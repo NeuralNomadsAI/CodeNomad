@@ -6,9 +6,13 @@
 
 The revision is SHA-256 over all fields. Human review includes `flagged` and, for flagged entries, `warning: suspected_injection`. Agent lists contain safe headers and revisions; reads add the safe text. Save acknowledges ID, revision and flag. Errors expose fixed business codes and optional capacity titles.
 
+Mutation input is strict `{ title, type, text }`; header validation also requires a nonempty `sessionId` of at most 200 code points. Memory business errors are `invalid` (400), `disabled` (403), `full` or `conflict` (409), `malformed` (422), and `unreadable` or `git_unavailable` (503). Capacity errors advise merging or deleting entries.
+
 ## Project identity
 
-`packages/server-rs/src/memory/identity.rs` starts with the server-authorized directory. It selects `origin`, otherwise the lexically first Git remote. Network remotes (HTTP(S), SSH, Git and SCP-style) normalize to `authority/repository-path`: lowercase the host, discard credentials and URL query/fragment, strip the terminal `.git`, preserve explicit ports and path case, and decode and re-encode path segments as UTF-8. Equivalent HTTPS and SSH/SCP addresses without an explicit port share an identity. Invalid or absent remote URLs fall back to the canonical shared repository root (the parent of `.git`, or the Git common directory for other layouts). A verified non-Git folder uses its canonical path; other discovery failures remain errors. Git runs on the backend host with inherited `GIT_*` redirections cleared. Windows local identities are case-folded.
+`packages/server-rs/src/memory/identity.rs` starts with the server-authorized directory. It selects `origin`, otherwise the lexically first Git remote. Network remotes (HTTP(S), SSH, Git and SCP-style) normalize to `authority/repository-path`: lowercase the host, discard credentials and URL query/fragment, strip the terminal `.git`, preserve explicit ports and path case, and decode and re-encode path segments as UTF-8. Empty, dot-only, control and encoded separator segments fail validation. Equivalent HTTPS and SSH/SCP addresses without an explicit port share an identity.
+
+With no selected remote or a successfully read URL that cannot be normalized, use the canonical shared repository root (the parent of `.git`, or the Git common directory for other layouts). A failed `git remote get-url` is an error. A verified non-Git folder uses its canonical path; other discovery failures remain errors. Git runs on the backend host with inherited `GIT_*` redirections cleared. Windows local identities are case-folded.
 
 The resolver returns only the SHA-256 of `remote:<normalized-remote>` or `local:<canonical-path>` as the namespace. Linked worktrees share it, and clones with the same normalized network remote share it. Re-resolve on authoritative operations so moves and remote changes take effect.
 
@@ -16,17 +20,25 @@ The resolver returns only the SHA-256 of `remote:<normalized-remote>` or `local:
 
 `packages/server-rs/src/memory/store.rs` stores `<settings-base>/memory/global/<id>.md` and `memory/projects/<projectId>/<id>.md` in a private local Git repository. Empty reads leave pristine storage uncreated. Files and journals are capped at 16 KiB; validation rejects malformed frontmatter, duplicate keys, filename/header mismatch, symbolic links and case collisions. Missing folders read as empty; unreadable or malformed scopes remain explicit errors. Markdown bodies preserve literal content.
 
+The frontmatter is a block mapping of string fields between `---` lines, followed immediately by the literal body (`packages/server-rs/src/memory/yaml.rs`). The reader accepts quoted or plain string scalars and their folded continuations; it rejects unsupported YAML forms and unknown header fields. Keep one Markdown file per ID; the store ignores its own temporary-file names.
+
 The repository lock covers recovery, the fresh scope read and the write decision. A synced, same-directory temporary is atomically renamed to publish `.transaction.json`; execution continues if the caller loses its acknowledgement. An initial entry replacement or deletion failure discards the journal; a failed Git commit retains it for recovery on the next access. Recovery uses the transaction ID and tree to avoid duplicate commits.
 
 `packages/server-rs/src/memory/git.rs` initializes the repository without templates and bypasses hooks, signing, system/global Git configuration and content filters. It uses a private transaction index, exact-byte Git plumbing and a compare-and-swap branch update. Git history retains prior versions and deleted text; treat it as sensitive.
 
+Git commits use the local identity `CodeNomad Memory <memory@codenomad.local>` on `refs/heads/main`, with automatic GC and fsmonitor disabled. Missing host Git reports `git_unavailable`; failed or timed-out `git --version` qualification reports a retryable `conflict`. Corrupt journal or repository data leaves memory unavailable until repaired.
+
 `packages/server-rs/src/memory/lock.rs` publishes a populated `memory.lock/` beside the repository. The owner records host, platform, PID, start identity and nonce. Windows and Linux qualify process generations natively; where unavailable the current process uses a private lifetime nonce. Recover only after confirmed exit or a proven different process generation. A matching live owner has a 30-second wait budget; unknown or foreign ownership fails closed. Recovery rechecks the exact owner and retains fencing markers while earlier contenders may resume. Release verifies ownership before retiring the public name and cleaning the private directory.
+
+Linux qualifies the process with boot ID and start ticks; Windows uses creation time. A PID-only owner qualifies for recovery after confirmed exit. Recovery retires the lock to a nonce-specific marker and prunes markers only after checking outstanding acquisition candidates. Release retries sharing failures before retirement for up to 30 seconds; private cleanup after retirement leaves the public lock name available. Age bounds an attempt; use process evidence to decide owner death.
 
 ## Duplicate, capacity and safety rules
 
 `packages/server-rs/src/memory/rules.rs` resolves duplicates under the repository lock. Exact titles after NFKC, lowercase and whitespace normalization win. Otherwise distinct significant words compare by Jaccard similarity (at least four words on each side, threshold 0.75); closest wins, ties by ID. `packages/server-rs/src/memory/text.rs` applies Unicode word boundaries and ten locales' stopwords; a comparison requiring unsupported word segmentation returns `invalid`. A save replaces at most one entry and keeps its ID and creation time. An explicit edit whose duplicate is a different entry conflicts. Flagged entries count toward capacity; replacements remain possible at capacity.
 
 The server recomputes injection flags from title and text, including external file edits. Flagged content stays visible in human review and is withheld from agent results and capacity titles. Treat all entries as untrusted; never discover or import another agent's memory automatically. The memory service treats reference values as literal text.
+
+Word comparison counts only unique tokens containing a Unicode letter. The flag heuristic checks normalized title and body for suspicious instruction, credential and role-spoofing patterns, with invisible format controls removed. An agent's explicit edit or delete of a flagged entry is refused; humans review the original text.
 
 ## Authorized HTTP operations
 
@@ -36,6 +48,8 @@ The server recomputes injection flags from title and text, including external fi
 
 The remote gate (`packages/server-rs/src/auth/remote.rs`) admits paired browsers to the memory routes only with explicit `ui.settings.multiBackend: true` (`packages/server-rs/src/previews/backend.rs`). Authenticated server-device requests use the direct HTTPS listener.
 
+Agent lists return `{ entries }` with headers; reads return `{ entry }` with `entry: null` for a miss. Human lists additionally return `scopeKey`, `observedAt` captured before the read, and `cleanupWritable`. Any list with an authorized project context, including a global-scope list, also returns `cleanupDirectory`: the canonical execution-host directory, rechecked after the read. Reads and acknowledgements recheck namespace and session/project ownership after storage work; agent replies also recheck enablement. The dedicated preference write merges the current server owner on disk and can disable memory even if a scope is malformed.
+
 ## Bundled native tool
 
 `packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts` supplies `codenomad_memory` (`list`, `read`, `save`, `delete`) while a live backend lease requests memory. `packages/server-rs/src/extensions/lifecycle.rs` publishes that request when the automation bridge is published and memory is enabled. The plugin reloads its tool registration on request changes; runtimes without tool reload keep the registration and let execution enforce enablement.
@@ -44,11 +58,17 @@ Every action requires `scope: "global" | "project"`. Read takes `query`; save ta
 
 `packages/opencode-plugins/src/opencode/automation-plugin.ts` probes the authenticated loopback bridge for exactly one backend that owns the session. The Rust bridge in `packages/server-rs/src/memory/routes.rs` checks ownership for `memory-probe` and again for the actual operation. Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write.
 
+The backend publishes `{"version":1,"memory":true}` for a requested memory lease, or an empty lease when unavailable or disabled. Tool cancellation fences bridge discovery and dispatch; an admitted storage transaction follows journal recovery. Enablement changes are picked up by the plugin's presence cycle.
+
+For a plugin running inside WSL, shared bridge discovery can include the Windows registration directory. The plugin resolves it with cancellable interop commands, caches a successful path, and retries failed discovery on later cancellable calls. The receiving backend still verifies native session ownership.
+
 ## Session instruction synchronization
 
 `packages/server-rs/src/memory/routes.rs` prepares the single named instruction `codenomad.memory`. The authorized proxy (`packages/server-rs/src/opencode/proxy/mutation.rs`) refreshes it before prompt and command sends, and the Missions bridge (`packages/server-rs/src/missions/bridge.rs`) refreshes it before its owned input paths. The two-second memory budget is advisory; the caller's ownership and connection fences remain mandatory.
 
 The instruction contains recording and safety rules plus sorted safe title/type pairs in an escaped JSON block, never memory bodies. It uses round-robin scope selection under an 8,000 UTF-16-unit budget and reports omitted titles. Unreadable scopes are absent; readable empty scopes are empty lists. Disablement, failed preparation or an uncertain put trigger best-effort removal of the named entry within the available budget. Preserve every other instruction key.
+
+Recording rules cover user corrections and preferences, successful unusual approaches and costly facts absent from code or docs. They exclude one-off approvals, resolved incidents and ongoing work. Record one fact per entry, save before the final response and acknowledge the save in one sentence. Read and verify stored claims before acting on them. Use `list` for the whole title set when the instruction omits entries. If cleanup itself fails, a later admission can reconcile the named entry.
 
 ### Optional native instructions capability
 
@@ -64,11 +84,20 @@ Rune's **General → Memory** (`packages/rune-app/src/settings/memory.rs` and `p
 
 `packages/rune-app/src/settings/memory/seen.rs` records the successful read's `observedAt` only while Entries is expanded. The consultation mark is keyed by backend and namespace and persisted through the native preference store or Web local storage. A visit uses the prior mark to label new and modified entries. Flagged entries retain **Needs review**.
 
+The disclosure starts folded and renders rows when expanded. Its summary repeats **New**, **Modified** and **Needs review** badges from the rows. Failed reads leave the previous consultation mark intact and report a retryable error. The editor confirms before discarding a draft or reloading a conflicting entry. Review reads revalidate backend identity across asynchronous work; unknown write outcomes reconcile through the current scope snapshot (`packages/rune-app/src/settings/memory/review.rs`). `memory.changed` and connection recovery invalidate the relevant review.
+
 ## Cleanup sessions from Preferences
 
-**Tidy up** captures the authorized project directory and selected scope, including for global memory, and asks for confirmation. It requires enabled memory, a safe entry and a fresh `cleanupWritable` probe. The probe checks the local Git branch and required storage paths without changing entries or history.
+**Tidy up** captures the authorized project directory and selected scope, including for global memory, and asks for confirmation. It requires enabled memory, a safe entry and a fresh `cleanupWritable` probe. The probe checks the local Git branch, creates and removes temporary files in required storage directories and opens existing entry/index/ref files for update while preserving bytes and history. Rune requires the fresh list's `cleanupDirectory` to match the captured directory before creating a session; recheck write authority again on actual mutations.
 
 `packages/rune-app/src/settings/memory/cleanup.rs` rechecks backend, project, preference and scope before one session-creation attempt. It verifies the returned Location before activating the conversation and sending the fixed prompt. The prompt asks the agent to verify claims and tidy the chosen scope, preserve external references and unverifiable claims, and report its changes. After an uncertain attempt, check the project's conversation list before starting another cleanup.
+
+The cleanup prompt restricts edits to the selected scope, requires fresh revisions, and asks for created, modified, merged, deleted, unchanged and unverifiable entries in the result. A failed post-creation check leaves the new conversation in the project's inventory.
+
+## Agent conventions
+
+- Keep entry validation, storage, identity, admission and review projections separate. Decide capacity and duplicates under the repository lock for every entry point.
+- Surface unreadable scopes as unavailable. Keep references literal and leave their targets to explicit user-directed work.
 
 ## Validation
 

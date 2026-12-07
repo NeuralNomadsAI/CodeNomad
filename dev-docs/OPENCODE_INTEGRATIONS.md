@@ -6,13 +6,17 @@ An integration connects OpenCode to an application. The public [integration spec
 
 `packages/server-rs/src/integrations/contract.rs` parses native outputs for spec marker version 0 and RPC contract 1. The backend selects the RPC ID from the reviewed catalog and calls fixed methods. Validate each output before projection; unknown fields are dropped, except that `bindingRead` has a closed schema including its authority and binding objects. Status markers must match the catalog ID and family. Host labels, document names and application versions must also pass the path check.
 
+The Rust reader validates value shapes, bounds and patterns independently of native RPC registration. The `bindingRead` authority carries service generation, registry generation and a safe-integer revision; the HTTP projection carries state and, for an attached binding, a display label. Use the catalog and inventory to recognise an integration; let the native RPC error distinguish a missing method from an unavailable host.
+
 Integration routes in `packages/server-rs/src/integrations/mod.rs` use strict request selectors and `Cache-Control: no-store`. Inventory GET validation and read failures return `{ error }`; installation and attachment refusals use fixed business codes. Use fixed route templates for diagnostics (`packages/server-rs/src/bench.rs`); never log request parameters, native errors, host tokens, ports or script handles. The event bridge in `packages/server-rs/src/events/bridge/mod.rs` projects `rpc.neuralnomads.<app>.status_changed` and `.hosts_changed` as payload-free notifications with their Location.
 
 ## Catalog
 
-`packages/server-rs/src/plugin_controls/catalog.rs` reads the unauthenticated GitHub Releases API for `NeuralNomadsAI/opencode-integrations`. It selects the highest `catalog-v<n>` on the first qualifying page (up to five pages, ignoring drafts and prereleases) and fetches its exact `catalog.json` asset via the API. Limits are 1 MiB per list page, 256 KiB and 64 entries for the asset, and ten seconds per refresh. Validation rejects duplicate IDs, packages, plugin IDs and RPC IDs.
+`packages/server-rs/src/plugin_controls/catalog.rs` reads the unauthenticated GitHub Releases API for `NeuralNomadsAI/opencode-integrations`. It selects the highest `catalog-v<n>` on the first qualifying page (up to five 100-entry pages, ignoring drafts and prereleases) and fetches its exact `catalog.json` asset via the API. Follow same-origin `rel="next"` links and select the asset URL from the API origin. Limits are 1 MiB per list page, 256 KiB and 64 entries for the asset, and ten seconds per refresh. Validation rejects duplicate IDs, packages, plugin IDs and RPC IDs.
 
 Refreshes share one in-flight operation and a 30-second attempt window. The release list uses an ETag when reusable; assets are keyed by tag, asset ID and update time. Rate-limit responses can defer refresh for up to an hour. The last valid catalog persists as `integrations-catalog.json` under the backend data directory. Reads report `fresh`, `stale` with the last valid catalog, or `unavailable`. `Prefer: codenomad-cached-catalog` may return the known catalog during a refresh; a newly fetched revision publishes `integrations.catalogChanged`. Keep refresh demand-driven.
+
+The conditional ETag request is for page one. A new asset revision downloads again even if the release tag matches. HTTP 403/429 `retry-after` or `x-ratelimit-reset` can defer attempts; failed refreshes retain the last valid catalog with its `fetchedAt`. `unavailable` carries an empty catalog. Read this catalog through the shared backend source; never add a bundled copy or a polling timer.
 
 ## Recognition and state
 
@@ -24,11 +28,13 @@ The query parser also recognises `workspaceID`; Location authorization rejects i
 
 Writable source/rule references carry scope, index and an optional confirmed document revision. Rune correlates these references only when scope and index match, the declaration's path matches the scope's exact write target under server path rules, and the nonempty revision matches that target (`packages/rune-app/src/shell/status_services/plugins.rs`). A native inventory ID can identify the display row independently of removal authority.
 
+`plugin.declared` means a recognised source exists, and `plugin.runtime` describes a loaded or failed inventory entry when present. An exact disable rule by itself gives recognition but neither fact. Ambiguous source recognition withholds the runtime and shared or foreign source attribution; a mismatched status marker preserves the source and runtime facts and sets `non-conforming`. A status response supplies only the projected fields, not the catalog's RPC ID or package selectors. Native connection status includes offer counts; exact binding reads own conversation-level attachment.
+
 ### Installation by catalog ID
 
 `POST /api/workspaces/{id}/integrations/{integrationId}/install?directory=…` accepts `{ scope }`. `packages/server-rs/src/integrations/install.rs` derives `<package>@<range>` from a fresh or stale valid catalog and uses the [ordinary serialized add](PLUGIN_CONTROLS.md#source-declarations), pinned to the original connection and physical Location. Native integrations require Global. Ambiguous entries and an existing source or runtime entry are refused; retained activation rules alone allow installation.
 
-Success returns `{ scope, spec, reloadPending: true }`. A post-write authority failure returns `uncertain`: reconcile before another explicit action. Rune creates its pending hint only after a confirmed write and follows the ordinary source install/reconciliation path.
+Success returns `{ scope, spec, reloadPending: true }`. Usual refusals are `not-found` (404), `forbidden` (403), `global-only` or `refused` (422), `ambiguous`, `duplicate` or `stale` (409), and `unavailable` or `timeout` (503). The pinned Location and connection are checked again after the write; a failed check at that point returns `uncertain`: reconcile before another explicit action. Rune creates its pending hint only after a confirmed write and follows the ordinary source install/reconciliation path.
 
 ## Application attachment
 
@@ -41,9 +47,13 @@ Native host routes below share `/api/workspaces/{id}/integrations/{integrationId
 | `POST /attach` | `{ offerID, sessionID }` | `{ outcome: "attached" \| "busy" \| "gone" \| "refused" }` |
 | `POST /detach` | `{ sessionID }` | `{ outcome: "detached" \| "none" }` |
 
+`binding`, `attach` and `detach` validate `sessionID` before native I/O: 1–128 ASCII letters, digits, underscores or hyphens, beginning with `ses`. Attach accepts an 8–64 character `offerID` with the same character set (`packages/server-rs/src/integrations/contract.rs`).
+
 `packages/server-rs/src/integrations/attachments.rs` uses one eight-second deadline per operation. Session-scoped calls recheck the exact native session and its canonical Location around RPC and metadata operations, including connection, principal and workspace ownership. Hosts and attach verify the status marker and refuse an `unsupported` host before reading offers. Attach re-reads offers and requires a compatible match. Detach goes straight to `detachHost` after authorization, so it can run after the application closes or becomes unsupported. Binding reads use exact native session lookup, validate complete authority for `attached`/`none`, and project only the state and safe label. Inconclusive reads return `unknown`; invalid, unauthenticated and forbidden requests return HTTP 400, 401 and 403 respectively. A Location ownership refusal is forbidden.
 
-Attach and detach serialize per session. Attach writes `metadata["codenomad.integrationAttachment"] = { integration, label, attachedAt }` after a successful attachment; detach removes it for `detached` or `none`. The backend reads the current metadata before replacing the native metadata object to preserve its other keys. Live plugin bindings own attachment state.
+The exact Location check refuses a session moved to another worktree, even on the same backend. Binding reads use native `session.get` by exact ID and the plugin's fixed `bindingRead` RPC; keep session enumeration and stored metadata out of binding authority. An authoritative `none` is a conforming reply with its complete authority object.
+
+Attach and detach serialize per session. Attach writes `metadata["codenomad.integrationAttachment"] = { integration, label, attachedAt }` after a successful attachment; detach removes it for `detached` or `none`. The hint uses catalog ID, the offer label and Unix milliseconds. The backend reads the current metadata immediately before replacing the native metadata object to preserve its other keys. Other native clients share whole-object replacement semantics. Live plugin bindings own attachment state.
 
 ### Confirmed source removal
 
@@ -51,7 +61,7 @@ The [source mutation contract](PLUGIN_CONTROLS.md#mutation-guarantees) applies t
 
 ### Application installation
 
-`POST /api/workspaces/{id}/integrations/{integrationId}/install-host?directory=…` takes `{}` and returns only `outcome`: `installed`, `updated`, `unchanged`, `refused` or `failed`. The backend validates active recognition and status then calls `installHost({ target: "default" })` on the OpenCode machine. Authorization uses the known/persisted catalog without a network refresh, and needs neither a session nor an offer.
+`POST /api/workspaces/{id}/integrations/{integrationId}/install-host?directory=…` takes `{}` and returns only `outcome`: `installed`, `updated`, `unchanged`, `refused` or `failed`. The backend validates active recognition and status then calls `installHost({ target: "default" })` on the OpenCode machine, including a remote OpenCode host. It checks the complete output including optional detail before projecting the outcome. Authorization uses the known/persisted catalog without a network refresh, and needs neither a session nor an offer.
 
 The route refuses WSL before catalog or installer IO, including a Linux backend reporting `WSL_DISTRO_NAME` or a Microsoft kernel. An unreadable Linux kernel identity also fails closed. Never replay an install request after an uncertain result.
 
@@ -60,6 +70,8 @@ The route refuses WSL before catalog or installer IO, including a Linux backend 
 Rune's **Status → Plugins** (`packages/rune-app/src/shell/status_services/plugins_view.rs`) presents the integration name, installed package version, scope switches and one application/connection state line. Native integrations have a locked Project switch. The row menu offers the reviewed documentation link and, when supported, the application install/update/reinstall action alongside ordinary plugin actions. Integration dialogs use the active backend and Location. Application confirmation (`packages/rune-app/src/settings/integrations/installation.rs`) displays the integration version from its `status` RPC and names the OpenCode machine. Navigation, reconnect and relevant invalidations revoke unsent consent.
 
 **Add an integration…** opens the reviewed catalog with family, scope and catalog availability. Its install and host actions live in `packages/rune-app/src/shell/status_services/plugins/integration_actions.rs`; shared catalog UI lives in `packages/rune-app/src/settings/integrations/`. Plugin, integration and catalog events dirty the view. `packages/rune-app/src/shell/status_services/plugins.rs` reads only when visible and expanded, holds back refresh while a write is unresolved and discards results superseded by navigation or invalidation.
+
+Install and application dialogs initially focus Cancel and guard the scoped gesture. A recognised integration keeps ordinary package and source actions where available; ambiguous sources remain unassociated. Fresh host status selects install, update or reinstall. Reopening or refreshing Plugins reconciles its current Location; keep catalog loads and status reads on demand.
 
 ## Test fixtures
 
