@@ -8,7 +8,8 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 ## Launch
 
-For a fresh standalone profile, run `codenomad-rs serve --generate-token` to set up a persistent password, or set `CODENOMAD_SERVER_PASSWORD` and run `codenomad-rs serve`. Once a password is saved, start with `codenomad-rs serve` using the same profile.
+- **Paired headless access:** `codenomad-rs serve --remote-control` starts or resumes Remote Control under the configuration's owner lease, without requiring a password. Startup prints a one-use pairing link and QR code only in a terminal. Run `codenomad-rs pair` in a terminal as the server user with the same configuration for a fresh link. Without a password, loopback sign-in requires a bootstrap token requested with `--generate-token`.
+- **Local password:** For a fresh profile, run `codenomad-rs serve --generate-token` to set up a persistent password, or set `CODENOMAD_SERVER_PASSWORD` and run `codenomad-rs serve`. Once a password is saved, start without the token flag using the same profile.
 
 `src/host/cli.rs` parses launch flags and their environment equivalents. `--config` selects a directory or YAML file (default `~/.config/codenomad/config.yaml`). `src/settings/` owns `config.yaml`, `state.yaml` and the stable server identity claim; owner patches preserve unrelated keys and refuse unreadable documents. The backend keeps instance records, auth/TLS data, paired devices, memory and permission receipts under the selected storage directory.
 
@@ -43,6 +44,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/meta.rs`, `service.rs`, `workspaces.rs`, `storage.rs` | Server identity, user service mode, workspace lifecycle, per-instance documents |
 | `src/settings/` | YAML owner reads and merge patches, Missions conditions, server identity, OpenCode config file editor |
 | `src/auth/` | Local password session (`auth.json`, bootstrap token, `/login`); paired devices, HTTPS admission, TLS |
+| `src/remote_control/` | Tunnel ownership and launch resume, paired-device management, and the local `pair` command |
 | `src/opencode/` | Shared daemon connection, `/instance` relay, executable validation and update status, OpenCode installation and updates without Node or npm (`install/`) |
 | `src/events/` | Per-session daemon event routing and per-subscriber SSE queues (4 MiB each, 32 MiB shared). Backlogs fold superseding events; overflow triggers workspace resynchronization. |
 | `src/files/`, `search/`, `git/` | Project files and links, folder browser (any local folder with `--unrestricted-root`), file search, Git status/diff/history/mutations |

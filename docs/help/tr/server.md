@@ -15,6 +15,8 @@ Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullan�
 
 ## Çalıştırın veya kurun {#run}
 
+Başsız sunucuyu eşleştirilmiş cihazlarla kullanmak için [Uzaktan Kontrol](remote-control.md#headless-server) sayfasına bakın.
+
 Kabuk geçmişine parola koymak yerine tek kullanımlık bir yerel önyükleme belirteciyle `codenomad-rs` sunucusunu ön planda başlatın:
 
 ```sh
@@ -45,9 +47,9 @@ Masaüstü uygulamasını (`codenomad-rune`) mı başlatıyorsunuz? `--new-windo
 
 Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan bayraklar `--flag <value>` veya `--flag=<value>` kabul eder; anahtarlar değer almaz. HTTPS/HTTP değerleri büyük/küçük harfe duyarsız olarak `1`, `true`, `yes`, `y` ve `on` değerlerini etkin sayar; açıklık için açıkça `true`/`false` kullanın.
 
-**Katı boole ortam değişkenleri** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` ve `CODENOMAD_SKIP_AUTH`), büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak `1`, `true`, `yes` veya `on` ile anahtarlarını etkinleştirir. `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişkenler anahtarları kapalı bırakır. Diğer tüm değerler, ilgili CLI bayrağı verilse bile sunucunun başlamasını engeller. CLI bayrağı, geçerli bir kapalı değeri geçersiz kılarak anahtarı etkinleştirir; aksi halde aşağıdaki `false` varsayılanları uygulanır.
+**Katı boole ortam değişkenleri** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ve `CODENOMAD_SKIP_AUTH`), büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak `1`, `true`, `yes` veya `on` ile anahtarlarını etkinleştirir. `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişkenler anahtarları kapalı bırakır. Diğer tüm değerler, ilgili CLI bayrağı verilse bile sunucunun başlamasını engeller. CLI bayrağı, geçerli bir kapalı değeri geçersiz kılarak anahtarı etkinleştirir; aksi halde aşağıdaki `false` varsayılanları uygulanır.
 
-| Bayrak | Ortam değişkeni | Varsayılan ve etki |
+| Bayrak veya komut | Ortam değişkeni | Varsayılan ve etki |
 | --- | --- | --- |
 | `-h, --help` | — | Yardımı yazdırın ve çıkın. |
 | `-v, --version` | — | Sunucu sürümünü yazdırın ve çıkın. |
@@ -69,6 +71,8 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Ayarlanmadı; yalnızca çalışma zamanı parolası, yönetilen kimlik doğrulama dosyasına göre önceliklidir. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; harfler, rakamlar, `_` ve `-` dışındaki karakterler `_` olur. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme belirteci yazdırın. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; parola gerektirmeden Uzaktan Kontrolü başlatır. Standart çıkış bir terminale bağlıysa tek kullanımlık bir eşleştirme bağlantısı ve QR kodu yazdırır. |
+| `pair [--config <path>]` | `CLI_CONFIG` | Uzaktan Kontrol için yeni bir eşleştirme bağlantısı ve QR kodu yazdırır. Komutu sunucunun çalıştığı ana bilgisayarda, bir terminalde, `serve` ile aynı kullanıcı hesabıyla ve aynı yapılandırmayla çalıştırın. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; doğrudan dinleyici kimlik doğrulamasını devre dışı bırakır. Tehlikeli: bkz. [Güvenlik](security.md). Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | İkili dosyanın yanındaki `public/` (veya macOS `.app` paketinde `Contents/Resources/public`); açık bir geçersiz kılma o WebAssembly arayüz paketini sunar. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |

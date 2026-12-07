@@ -15,6 +15,8 @@ Sans Git, les conversations restent disponibles uniquement dans le dossier physi
 
 ## Exécuter ou installer {#run}
 
+Pour utiliser un serveur sans écran avec des appareils appairés, consultez [Contrôle à distance](remote-control.md#headless-server).
+
 Démarrez `codenomad-rs` au premier plan avec un jeton d’initialisation locale à usage unique plutôt que d’inscrire un mot de passe dans l’historique du shell :
 
 ```sh
@@ -45,9 +47,9 @@ Vous lancez l’application de bureau (`codenomad-rune`) ? Voir [Arguments de la
 
 Les options remplacent leurs équivalents d’environnement. Les options à valeur acceptent `--flag <value>` ou `--flag=<value>` ; les commutateurs ne prennent pas de valeur. Les valeurs HTTPS/HTTP reconnaissent `1`, `true`, `yes`, `y` et `on` comme activées, sans distinction de casse ; utilisez explicitement `true`/`false` pour plus de clarté.
 
-**Les variables d’environnement booléennes strictes** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` et `CODENOMAD_SKIP_AUTH`) activent leur commutateur avec `1`, `true`, `yes` ou `on`, sans tenir compte de la casse ni des espaces autour. `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie laissent le commutateur désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI correspondante. L’option CLI active le commutateur malgré une valeur valide de désactivation ; sinon, les valeurs par défaut `false` ci-dessous s’appliquent.
+**Les variables d’environnement booléennes strictes** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` et `CODENOMAD_SKIP_AUTH`) activent leur commutateur avec `1`, `true`, `yes` ou `on`, sans tenir compte de la casse ni des espaces autour. `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie laissent le commutateur désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI correspondante. L’option CLI active le commutateur malgré une valeur valide de désactivation ; sinon, les valeurs par défaut `false` ci-dessous s’appliquent.
 
-| Option | Environnement | Valeur par défaut et effet |
+| Option ou commande | Environnement | Valeur par défaut et effet |
 | --- | --- | --- |
 | `-h, --help` | — | Affiche l’aide et quitte. |
 | `-v, --version` | — | Affiche la version du serveur et quitte. |
@@ -69,6 +71,8 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Non défini ; mot de passe limité à l’exécution, prioritaire sur le fichier d’authentification géré. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session` ; les caractères autres que lettres, chiffres, `_` et `-` deviennent `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false` ; affiche un jeton d’initialisation locale à usage unique valable 60 secondes. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false` ; démarre le Contrôle à distance sans mot de passe. Affiche un lien d’appairage à usage unique et un QR code lorsque la sortie standard est reliée à un terminal. |
+| `pair [--config <path>]` | `CLI_CONFIG` | Affiche un nouveau lien d’appairage du Contrôle à distance et un QR code. Exécutez la commande dans un terminal sur la machine qui héberge le serveur en cours d’exécution, avec le même compte utilisateur et la même configuration que `serve`. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false` ; désactive l’authentification de l’écoute directe. Dangereux : voir [Sécurité](security.md). Le Contrôle à distance exige toujours l’appairage de l’appareil. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` à côté du binaire (ou `Contents/Resources/public` dans un paquet `.app` macOS) ; un remplacement explicite sert ce paquet d’interface WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Non défini ; relaie l’interface via l’écoute HTTP locale. Pour le développement, utilisez `--https=false --http=true` ; l’écoute HTTPS ne relaie pas l’interface de développement. |

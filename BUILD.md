@@ -116,7 +116,7 @@ node scripts/rune/bundle-web.mjs \
   --out target/rune-web
 ```
 
-`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. On a fresh profile, serve the bundle with `codenomad-rs serve --ui-dir target/rune-web --generate-token`; omit the token flag after saving a password. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
+`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. For a fresh local profile, serve the bundle with `codenomad-rs serve --ui-dir target/rune-web --generate-token`; omit the token flag after saving a password. For [paired headless access](docs/help/en/remote-control.md#headless-server), use `codenomad-rs serve --ui-dir target/rune-web --remote-control`. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
 
 ### Windows installer (`x64`)
 

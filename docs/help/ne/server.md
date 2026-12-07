@@ -15,6 +15,8 @@ Git बिना स्पष्ट खोलिएको physical folder मा
 
 ## चलाउनुहोस् वा स्थापना {#run}
 
+pair गरिएका उपकरणसँग headless सर्भर चलाउन [Remote Control](remote-control.md#headless-server) हेर्नुहोस्।
+
 शेल इतिहासमा पासवर्ड राख्नुको सट्टा एकपटक मात्र प्रयोग हुने स्थानीय bootstrap टोकनसहित foreground मा `codenomad-rs` सुरु गर्नुहोस्:
 
 ```sh
@@ -45,9 +47,9 @@ listener exposure, certificate, VPN/SSH र reverse proxy का लागि [�
 
 flag ले environment counterpart override गर्छन्। मान लिने flag ले `--flag <value>` वा `--flag=<value>` स्वीकार्छन्; switch ले मान लिँदैनन्। HTTPS/HTTP मानले case-insensitive `1`, `true`, `yes`, `y` र `on` लाई enabled मान्छन्; स्पष्टताका लागि `true`/`false` प्रयोग गर्नुहोस्।
 
-**कडा boolean environment variable** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` र `CODENOMAD_SKIP_AUTH`) ले `1`, `true`, `yes` वा `on` हुँदा switch सक्षम गर्छन्; ठूला/साना अक्षर र सुरु तथा अन्त्यका whitespace बेवास्ता गरिन्छन्। `0`, `false`, `no`, `off`, खाली वा whitespace मात्र भएका मान र unset variable ले switch बन्द नै राख्छन्। अन्य कुनै मानले सम्बन्धित CLI flag भए पनि server सुरु हुन दिँदैन। CLI flag ले मान्य बन्द मानलाई उछिनेर switch सक्षम गर्छ; अन्यथा तलका `false` default लागू हुन्छन्।
+**कडा boolean environment variable** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` र `CODENOMAD_SKIP_AUTH`) ले `1`, `true`, `yes` वा `on` हुँदा switch सक्षम गर्छन्; ठूला/साना अक्षर र सुरु तथा अन्त्यका whitespace बेवास्ता गरिन्छन्। `0`, `false`, `no`, `off`, खाली वा whitespace मात्र भएका मान र unset variable ले switch बन्द नै राख्छन्। अन्य कुनै मानले सम्बन्धित CLI flag भए पनि server सुरु हुन दिँदैन। CLI flag ले मान्य बन्द मानलाई उछिनेर switch सक्षम गर्छ; अन्यथा तलका `false` default लागू हुन्छन्।
 
-| Flag | Environment | Default र असर |
+| Flag वा आदेश | Environment | Default र असर |
 | --- | --- | --- |
 | `-h, --help` | — | मद्दत छापेर बाहिरिने। |
 | `-v, --version` | — | सर्भर संस्करण छापेर बाहिरिने। |
@@ -69,6 +71,8 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | unset; runtime-only password, managed auth file भन्दा अघि पर्छ। |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; अक्षर, अङ्क, `_` र `-` बाहेक character `_` बन्छन्। |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; one-use, 60-second local bootstrap token छाप्छ। |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; पासवर्डबिना Remote Control सुरु गर्छ। standard output टर्मिनलमा जोडिएको भए एकपटक मात्र प्रयोग गर्न मिल्ने pairing link र QR कोड छाप्छ। |
+| `pair [--config <path>]` | `CLI_CONFIG` | Remote Control को नयाँ pairing link र QR कोड छाप्छ। सर्भर चलिरहेको होस्टको टर्मिनलमा `serve` कै प्रयोगकर्ता खाताबाट उही configuration सहित यो आदेश चलाउनुहोस्। |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; direct-listener authentication अक्षम। खतरनाक: [सुरक्षा](security.md) हेर्नुहोस्। Remote Control लाई अझै device pairing चाहिन्छ। |
 | `--ui-dir <path>` | `CLI_UI_DIR` | बाइनरी छेउको `public/` (वा macOS `.app` बन्डलमा `Contents/Resources/public`); स्पष्ट ओभरराइडले त्यो WebAssembly UI बन्डल serve गर्छ। |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |

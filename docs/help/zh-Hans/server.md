@@ -15,6 +15,8 @@
 
 ## 运行或安装 {#run}
 
+要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)。
+
 在前台启动 `codenomad-rs` 并使用一次性本地初始化令牌，而非将密码写入 Shell 历史：
 
 ```sh
@@ -45,9 +47,9 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 
 标志覆盖对应环境变量。带值标志接受 `--flag <value>` 或 `--flag=<value>`；开关不带值。HTTPS/HTTP 值不区分大小写，将 `1`、`true`、`yes`、`y` 和 `on` 识别为启用；为清晰起见请显式使用 `true`/`false`。
 
-**严格布尔环境变量**（`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CODENOMAD_GENERATE_TOKEN` 和 `CODENOMAD_SKIP_AUTH`）在值为 `1`、`true`、`yes` 或 `on` 时启用相应开关，忽略大小写及两端空白。`0`、`false`、`no`、`off`、空值、仅含空白的值或未设置的变量均让开关保持关闭。任何其他值都会阻止服务器启动，即使指定了对应的 CLI 标志。CLI 标志可覆盖有效的关闭值并启用开关；否则使用下列 `false` 默认值。
+**严格布尔环境变量**（`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN` 和 `CODENOMAD_SKIP_AUTH`）在值为 `1`、`true`、`yes` 或 `on` 时启用相应开关，忽略大小写及两端空白。`0`、`false`、`no`、`off`、空值、仅含空白的值或未设置的变量均让开关保持关闭。任何其他值都会阻止服务器启动，即使指定了对应的 CLI 标志。CLI 标志可覆盖有效的关闭值并启用开关；否则使用下列 `false` 默认值。
 
-| 标志 | 环境变量 | 默认值与影响 |
+| 标志或命令 | 环境变量 | 默认值与影响 |
 | --- | --- | --- |
 | `-h, --help` | — | 打印帮助并退出。 |
 | `-v, --version` | — | 打印服务器版本并退出。 |
@@ -69,6 +71,8 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | 未设置；仅运行时密码，优先于受管理认证文件。 |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`；字母、数字、`_` 和 `-` 之外的字符变为 `_`。 |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`；打印一次性、有效 60 秒的本地初始化令牌。 |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`；启动远程控制，无需密码。标准输出连接到终端时，会打印一次性配对链接和二维码。 |
+| `pair [--config <path>]` | `CLI_CONFIG` | 打印新的远程控制配对链接和二维码。请在运行服务器的主机终端中执行此命令，使用与 `serve` 相同的用户账户和配置。 |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；禁用直接监听器认证。危险：参阅[安全](security.md)。远程控制仍要求设备配对。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | 二进制文件旁的 `public/`（或 macOS `.app` 应用包中的 `Contents/Resources/public`）；显式覆盖时提供该 WebAssembly 界面包。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |

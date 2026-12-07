@@ -66,11 +66,21 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Place the WebAssembly UI bundle in `public/` beside the binary or pass `--ui-dir <path>`.
 
+**Headless Remote Control:** Start the server without a password or an inbound port:
+
+```bash
+codenomad-rs serve --remote-control
+```
+
+In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. For another device, or if the server runs with redirected output, run `codenomad-rs pair` in a terminal on the host as the server user with the same configuration. See [Headless server](docs/help/en/remote-control.md#headless-server).
+
+**Local sign-in or direct HTTPS:** On a fresh profile, start with a local bootstrap token:
+
 ```bash
 codenomad-rs serve --generate-token
 ```
 
-Startup prints the **Local Connection URL**, **Remote Connection URL**, and a short-lived, one-use `CODENOMAD_BOOTSTRAP_TOKEN`. On the host, open `<Local Connection URL>/auth/token#<token>` to establish a local session and save a persistent password in **Preferences → Remote Access**. Omit `--generate-token` on subsequent starts. Alternatively, supply `CODENOMAD_SERVER_PASSWORD` at startup.
+On the host, use the printed **Local Connection URL** and one-use `CODENOMAD_BOOTSTRAP_TOKEN` to open `<Local Connection URL>/auth/token#<token>`, then save a persistent password in **Preferences → Remote Access**. Omit `--generate-token` on subsequent starts with that password. Alternatively, supply `CODENOMAD_SERVER_PASSWORD` at startup. For local sign-in alongside passwordless Remote Control, request the token explicitly with `--generate-token`.
 
 The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from **Preferences → Remote Access** or `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
 
