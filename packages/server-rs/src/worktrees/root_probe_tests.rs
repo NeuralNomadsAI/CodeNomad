@@ -299,6 +299,13 @@ async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     assert_eq!(non_git.git_runs("root-only"), 1, "non-Git root_only must run through git::run semaphore");
     assert_eq!(non_git.rev_parse_runs("root-only"), 1);
 
+    let child = non_git.ws.path.join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(non_git.ws.path.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let resolve = |strict| ownership::resolve_checked(&non_git.app, &non_git.ws, child.to_str().unwrap(), strict);
+    assert!(resolve(false).await.unwrap().is_some(), "Git with a stray HEAD still permits non-Git browsing");
+    assert!(resolve(true).await.is_err(), "a stray HEAD prevents strict proof that the folder is non-Git");
+
     // Broken gitfile ("fatal: not a git repository: ..."): display list falls back to isGitRepo=false
     // (TS native-worktree-fallback.test.ts), while authority checks fail closed (503) and strict
     // readable_checkout returns false (no departure verdict).

@@ -222,6 +222,7 @@ await withCodenomadRs({
   await client.session.update({ sessionID: created.id, title: "Renamed after child creation" }, native)
   await observed("session.created", explicit.id, start)
   assert.equal(await setMode(b, explicit, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(created) ?? [], [], "switching the child removes the root's refreshed managed block")
   assert.deepEqual(await perms(explicit), explicit.permissions)
   await assertEffect(explicit, "shell", deny.resource, "deny")
   const ask = await permission(explicit, "shell", "echo explicitly configured")
