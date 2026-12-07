@@ -18,14 +18,16 @@ await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetc
   `)
   const workspace = await openWorkspace(project)
   const { pid } = await client.server.info({ signal })
+  const update = value => request(fetch, "/api/storage/config/server", {
+    method: "PATCH", body: { environmentVariables: { [variable]: value } },
+  })
+  // The fixture owns TEMP/TMP/TMPDIR and admits this profile variable for replacement checks.
+  await update("first")
   const create = async () => (await request(fetch, `${workspace.proxyPath}/api/session`, {
     method: "POST", body: { location: workspace.location },
   })).data
   const a = await create()
   const b = await create()
-  const update = value => request(fetch, "/api/storage/config/server", {
-    method: "PATCH", body: { environmentVariables: { [variable]: value } },
-  })
   const view = session => request(fetch, `${workspace.proxyPath}/api/session/${session.id}`)
   const probe = async (session, label, expected, proxy, command = `node probe.cjs ${label}.json`) => {
     if (proxy) {
@@ -44,8 +46,7 @@ await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetc
     await client.session.wait({ sessionID: session.id }, { signal })
     assert.deepEqual(output, { value: expected, tmpdir: env.TEMP, path: true }, label)
   }
-  // The fixture owns TEMP/TMP/TMPDIR and admits this profile variable for replacement checks.
-  await update("first")
+  await probe(b, "new-session-baseline", null, false)
   await view(a)
   await probe(a, "read-only-baseline", null, false)
   await probe(a, "first-a", "first", true)

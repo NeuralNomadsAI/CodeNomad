@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { isDeepStrictEqual } from "node:util"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { request } from "./fixtures/workspaces-native.mjs"
@@ -244,14 +245,19 @@ await withCodenomadRs({
   assert.deepEqual(await perms(distinct), distinct.permissions)
   await assertEffect(distinct, "shell", copyDeny.resource, "deny")
 
-  // Use native configuration plus an inserted session rule to verify that event refresh
-  // projects the rule before the appended managed ask, and removal preserves the base.
+  // Both inserted denies stay in the base and are projected into the managed block.
   await configEdit(config)
   await setMode(a, created, "supervised")
   const inserted = [rule("shell", "echo inserted", "deny"), rule("edit", path.join(root, "private.txt"), "deny")]
+  const beforeProjection = [...inserted, ...expected, appended]
+  const afterProjection = [...inserted, ...expected, ...inserted, appended]
   start = events.length
-  await client.session.update({ sessionID: created.id, permissions: [...inserted, ...expected, appended] }, native)
-  await observed("session.permissions", created.id, start, data => data.permissions.length === expected.length + 5)
+  await client.session.update({ sessionID: created.id, permissions: beforeProjection }, native)
+  const originalEvent = await observed("session.permissions", created.id, start,
+    data => isDeepStrictEqual(data.permissions, beforeProjection))
+  await observed("session.permissions", created.id, events.indexOf(originalEvent) + 1,
+    data => isDeepStrictEqual(data.permissions, afterProjection))
+  assert.deepEqual(await perms(created), afterProjection)
   for (const entry of inserted) await assertEffect(created, entry.action, entry.resource, "deny")
   assert.equal(await setMode(a, created, "autonomous"), "autonomous")
   assert.deepEqual(await perms(created), [...inserted, appended])

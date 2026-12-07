@@ -6,7 +6,7 @@ import { request } from "./fixtures/workspaces-native.mjs"
 
 const cases = {
   "zai-coding-plan": ["{file:./synthetic-key.txt}", "synthetic-file-key"],
-  "zai": ["{env:OPENCODE_TEST_HOME}", root => root],
+  "zai": ["{env:OPENCODE_DISABLE_MODELS_FETCH}", "1"],
   "z.ai": ["{env:USAGE_SYNTHETIC_UNSET}", ""],
   "zhipuai-coding-plan": ["{file:./absent-synthetic-key.txt}", ""],
 }
@@ -29,12 +29,11 @@ await withCodenomadRs({
     res.setHeader("content-type", "application/json")
     res.end(JSON.stringify({ data: { limits: [{ type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 25 }] } }))
   },
-}, async ({ client, root, openWorkspace, fetch, signal }) => {
+}, async ({ client, openWorkspace, fetch, signal }) => {
   const { id, location } = await openWorkspace()
   const session = await client.session.create({ location }, { signal })
   const query = new URLSearchParams({ instanceId: id, sessionId: session.id, modelId: "fixture" })
-  for (const [providerID, [, value]] of Object.entries(cases)) {
-    const expected = typeof value === "function" ? value(root) : value
+  for (const [providerID, [, expected]] of Object.entries(cases)) {
     const native = await client.provider.get({ providerID, location }, { signal })
     assert.match(native.data.settings.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/v1$/, providerID)
     assert.equal(native.data.settings?.apiKey?.trim(), expected, providerID)
