@@ -479,6 +479,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 ui.entries[index]
                     .idle_markers
                     .mark_viewed(&viewed_id, keep_unseen, known_root);
+                changed |= s.notifications.read_session(&viewed_id);
             }
         }
 

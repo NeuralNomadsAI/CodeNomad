@@ -225,6 +225,15 @@ impl Host {
         }
     }
 
+    /// Viewing a conversation reads its notifications, so the badge clears without the bell.
+    pub(crate) fn read_session(&mut self, session: &str) -> bool {
+        let changed = self.in_app.read_session(session);
+        if changed {
+            self.sync_badge();
+        }
+        changed
+    }
+
     pub(crate) fn clear_badge(&mut self) {
         if self.badge.update(0) {
             self.publish_badge();

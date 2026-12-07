@@ -107,7 +107,7 @@ Par défaut, **Une session attend votre réponse** et **Une session est terminé
 
 La permission navigateur/système appartient à l’appareil et à l’origine applicative ; une préférence enregistrée ne peut pas contourner un refus. Si elle est bloquée, activez les notifications dans les paramètres du navigateur ou du système, puis revenez ici. Les environnements non pris en charge, y compris l’application Android, gardent la colonne **Système** et **Notifier lorsque l'application est au premier plan** désactivées (les notifications intégrées et l’historique restent disponibles).
 
-Le nombre de non-lus de la cloche/de l’historique, qui ne compte que les notifications dirigées vers l’Historique, pilote le point de favicon et le badge de l’application native.
+Le nombre de non-lus de la cloche/de l’historique, qui ne compte que les notifications dirigées vers l’Historique, pilote le point de favicon et le badge de l’application native. Afficher une conversation marque ses notifications comme lues.
 
 Si le système prend en charge les actions de notification, un clic affiche la conversation si elle est toujours ouverte. Le passage de la fenêtre au premier plan dépend de l’environnement de bureau.
 
