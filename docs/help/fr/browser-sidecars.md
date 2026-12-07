@@ -22,7 +22,7 @@ L’aperçu distant passe par le serveur du projet et affiche l’URL de l’app
 
 Les commandes d’aperçu s’affichent lorsque l’hôte et le serveur du projet distant confirment que les aperçus sont disponibles.
 
-Sur ordinateur, les aperçus distants se comportent comme les aperçus locaux : menus contextuels, presse-papiers, glisser de liens, impression, dialogues de page, fenêtres surgissantes et téléchargements fonctionnent. Une adresse interne copiée depuis un lien ou imprimée avec une page ne s’ouvre que sur cet ordinateur, tant que l’aperçu est ouvert. Caméra, micro, position et notifications restent refusés. Enregistrez le travail de la page avant de fermer.
+Sur ordinateur, les aperçus distants se comportent comme les aperçus locaux : menus contextuels, presse-papiers, glisser de liens et téléchargements fonctionnent, ainsi que l’impression et les dialogues de page sous Windows et Linux. Une adresse interne copiée depuis un lien ou imprimée avec une page ne s’ouvre que sur cet ordinateur, tant que l’aperçu est ouvert. Caméra, micro, position et notifications restent refusés. Enregistrez le travail de la page avant de fermer.
 
 Pour le Contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Désactiver l’interrupteur arrête les aperçus et leurs WebSockets ; le rechargement masque **Ouvrir l'aperçu web**. Se déconnecter ou révoquer un appareil appairé arrête ses aperçus et leurs WebSockets.
 
@@ -42,16 +42,16 @@ L’agent prend un instantané avant d’agir sur l’aperçu ou de le capturer.
 
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
-| Bureau Windows | Aperçu intégré WebView2 ; pop-ups OAuth, téléchargements et dialogues | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité de pixels |
-| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; pop-ups OAuth, téléchargements et dialogues | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
+| Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité de pixels |
+| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
 | Application Android | Aperçu intégré Android WebView | Aucune cible locale de bureau | S’adapte à la zone d’aperçu disponible |
 | Navigateur web / vue distante | Iframe de repli | Aucune cible locale de bureau | Dimensions seules |
 
 Activez le **Mode commentaire** dans la barre d’outils de l’aperçu (disponible dans les aperçus de bureau et web), sélectionnez un élément sur la page, saisissez votre note, puis choisissez **Ajouter le commentaire** pour l’insérer dans le brouillon de la conversation. Pour les sites bloquant l’iframe dans une vue navigateur, ouvrez-les dans un navigateur externe.
 
-Les pop-ups natifs partagent les connexions de l’aperçu, conservent `opener`/`postMessage` et se ferment avec leur page d’origine. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans Téléchargements, avec des noms assainis et uniques, sans écrasement ni ouverture automatique. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Les aperçus de bureau gèrent les dialogues de page `alert`, `confirm` et `prompt`.
+Les liens et scripts qui ouvrent une nouvelle fenêtre l’ouvrent dans le navigateur du système. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans Téléchargements, avec des noms assainis et uniques, sans écrasement ni ouverture automatique. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Sous Windows et Linux, les aperçus gèrent les dialogues de page `alert`, `confirm` et `prompt` ainsi que l’impression.
 
-Les sites peuvent demander confirmation à la fermeture d’un pop-up natif. Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeNomad qui l’héberge.
+Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeNomad qui l’héberge.
 
 ## Choisir parmi six modèles de zone d’affichage {#templates}
 

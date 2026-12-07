@@ -805,7 +805,9 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         if let Some(args) = args {
             let (disposed, restricted) = perm_inner
                 .try_borrow()
-                .map(|g| (g.disposed, locked(g.kind, g.restricted)))
+                // Remote previews keep refusing every permission request, automatic download
+                // batches included.
+                .map(|g| (g.disposed, g.restricted))
                 .unwrap_or((true, true));
             // SAFETY: `args` is provided by WebView2 for the duration of the callback; no borrow held.
             unsafe {

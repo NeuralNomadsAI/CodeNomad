@@ -628,7 +628,8 @@ impl PlatformWebView {
             wk_config.setWebsiteDataStore(&store);
             let prefs = wk_config.preferences();
             #[allow(deprecated)]
-            prefs.setJavaScriptCanOpenWindowsAutomatically(!locked);
+            // A remote page reaches the system browser only from a user gesture.
+            prefs.setJavaScriptCanOpenWindowsAutomatically(!config.restricted);
         }
 
         let initial_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));

@@ -251,7 +251,8 @@ impl PlatformWebView {
         let locked = config.restricted && config.kind == ViewKind::OfflineHtml;
         if let Some(settings) = WebViewExt::settings(&webview) {
             settings.set_enable_developer_extras(config.kind == ViewKind::WebPreview);
-            settings.set_javascript_can_open_windows_automatically(!locked);
+            // A remote page reaches the system browser only from a user gesture.
+            settings.set_javascript_can_open_windows_automatically(!config.restricted);
         }
         if locked {
             webview.set_has_tooltip(false);

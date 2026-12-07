@@ -20,7 +20,7 @@ Cada pestaña guarda su elección de chat/vista previa; la sesión guarda la URL
 
 Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Cerrar la vista previa o su pestaña, desconectar el servidor o salir termina la página activa. Al reabrir se cargan la dirección y el historial, no los cambios sin guardar. Mantén privadas las direcciones internas.
 
-En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces, la impresión, los diálogos de página, las ventanas emergentes y las descargas. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
+En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces y las descargas, y también la impresión y los diálogos de página en Windows y Linux. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
 
 Los controles aparecen cuando el anfitrión y el servidor del proyecto remoto confirman que las vistas previas están disponibles.
 
@@ -42,16 +42,16 @@ El agente toma una instantánea antes de interactuar con la vista previa o captu
 
 | Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
 | --- | --- | --- | --- |
-| Escritorio Windows | Vista previa integrada WebView2; ventanas OAuth, descargas y diálogos | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
-| Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux); ventanas OAuth, descargas y diálogos | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
+| Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
+| Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux); descargas; diálogos e impresión en Linux | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
 | Aplicación de Android | Vista previa integrada Android WebView | Sin objetivo local de escritorio | Se ajusta al área de vista previa disponible |
 | Navegador web / vista remota | Alternativa iframe | Sin objetivo local de escritorio | Solo dimensiones |
 
 Activa **Modo de comentarios** en la barra de herramientas de la vista previa (disponible en vistas previas de escritorio y web), selecciona un elemento de la página, escribe tu nota y elige **Agregar comentario** para añadirlo al borrador de la conversación. Para sitios que bloqueen la inserción en iframe en una vista de navegador, ábrelos en un navegador externo.
 
-Las ventanas emergentes nativas comparten las sesiones de la vista previa, conservan `opener`/`postMessage` y se cierran con su página de origen. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas usan nombres saneados y únicos en Descargas, sin sobrescribir ni abrir archivos automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. Las vistas previas de escritorio admiten los diálogos de página `alert`, `confirm` y `prompt`.
+Los enlaces y scripts que abren una ventana nueva la abren en el navegador del sistema. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas usan nombres saneados y únicos en Descargas, sin sobrescribir ni abrir archivos automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. En Windows y Linux, las vistas previas admiten los diálogos de página `alert`, `confirm` y `prompt` y la impresión.
 
-Los sitios pueden pedir confirmación al cerrar una ventana emergente nativa. Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
+Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
 
 ## Elegir una de seis plantillas de área visible {#templates}
 
