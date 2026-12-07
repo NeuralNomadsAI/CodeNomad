@@ -118,12 +118,18 @@ before the first move. A changed family signature restarts admission within
 the retry bound. The server moves same-location subtrees as units, verifies
 resulting locations and guards rollback against concurrent changes
 (`packages/server-rs/src/worktrees/linked/placement.rs`).
+
+The family-move task retains its verification and rollback obligations after
+the HTTP observer disconnects. Each subsequent forward move still requires
+a live principal and current workspace.
+
 Removal blocks and drains the checkout being deleted, the evacuation
 destination, and the checkouts implicated by the affected families. The
 server rereads the family inventory under those fences and refuses evacuation
 if it now requires a checkout outside the fenced set. Before deletion it
-moves affected sessions to the opened workspace's exact native Location
-(the `root` inventory row's service directory), which may be a nested
+moves entire affected families, including members already in other checkouts,
+and verifies that every member reached the opened workspace's exact native
+Location (the `root` inventory row's service directory), which may be a nested
 folder or a linked checkout. An ambiguous deletion leaves evacuated sessions
 at that Location. A confirmed failure allows rollback only after revalidating
 the checkout and checking each session's project, placement and inactivity

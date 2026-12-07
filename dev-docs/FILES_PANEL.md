@@ -71,8 +71,10 @@ With restoration enabled, the separate durable draft store retains up to 32
 entries within 256 KiB of encoded data. The key binds the server, project,
 resolved native project identity (or its confirmed absence), checkout and
 path. While the native project identity read is unresolved, the editor
-stays read-only and waits to open the stored draft. Source selections and
-scroll positions have a separate five-entry in-memory cache
+stays read-only and waits to open the stored draft. On the first successful
+file read, Rune compares the current version with the saved baseline. It
+keeps the recovered text; a mismatch is marked `ChangedOnDisk`. Source
+selections and scroll positions have a separate five-entry in-memory cache
 (`packages/rune-app/src/files/document/editor.rs`,
 `packages/rune-app/src/files/document/store.rs`,
 `packages/rune-app/src/workspace/persistence.rs`).

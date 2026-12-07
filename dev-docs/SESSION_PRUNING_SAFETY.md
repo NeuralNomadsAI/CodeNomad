@@ -10,7 +10,11 @@ daemon owns database writes.
 the durable native `session_v2.time_suspended` claim. Native execution commits
 that claim before entering the runner. A claim committed before the plugin's
 SQLite write lock blocks the prune; a later writer waits for the transaction.
-Claim ownership remains with OpenCode. The plugin also rechecks
+The [native execution service](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/execution.ts)
+releases the claim when committing terminal success, failure or deliberate
+interruption. Shutdown preserves it for recovery. The plugin requires a
+cleared claim inside the transaction, including after the process has stopped.
+It also rechecks
 `time_compacting`, staged `revert`, directory, project and workspace under
 the same lock.
 

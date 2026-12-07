@@ -53,8 +53,8 @@ the same endpoint skips activation. A declared missing or unavailable RPC
 on that path triggers one reactivation and retry before capability absence
 can be reported.
 It verifies registered-only checkout ownership, connection and deletion
-scope before and after native I/O. Optional historical candidates can be
-excluded with fresh filesystem proof; an exclusion supplies no queue coverage.
+scope before and after native I/O. Validated directory reads establish queue
+coverage. Fresh filesystem proof can exclude optional historical candidates.
 Missing required candidates, unverified placements and partial reads preserve
 uncertainty. For its inventory-derived global Form scan, the client uses the
 service directory where supplied and skips worktrees marked `nestedFolderMissing`
@@ -68,8 +68,8 @@ strict native HTTP 400 `RpcError` with type `rpc.method_not_found` or
 the exact owned root. Other snapshot failures stay unavailable. The client's
 Form path tries ordinary scoped lists for up to 16 directories per sweep on
 unsupported capability; failed snapshots retain incomplete coverage. With no
-candidate inventory it can make a best-effort default-scope Form read. These reads carry their
-own coverage and provide no external permission snapshot. Rune keeps
+candidate inventory it can make a best-effort default-scope Form read.
+These fallback reads supply Form coverage. Rune keeps
 uncovered queues and form drafts and uses bounded follow-ups for incomplete
 project scans.
 
@@ -87,9 +87,10 @@ across at most eight pages per entry.
 Other Forms are presented through the request dock.
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
-in atomic per-request records under `permission-receipts`. The
-namespace binds execution host, native discovery root and authenticated service
-channel. The stored request is limited to request/session IDs, resources,
+in atomic per-request records under `permission-receipts`. The namespace hashes
+the backend OS tag, the native configuration discovery path (normalized on
+Windows) and the Basic credential fingerprint. The stored request is limited
+to request/session IDs, resources,
 optional action and message, and optional source message/tool-call IDs.
 Settlement adds decision, provenance, resolution time and an optional reason.
 Keep raw native metadata and permission diffs out of the durable record.
@@ -132,7 +133,8 @@ closed. Matching project Always Allow approvals can still settle an `ask`;
 other actions retain their native rules.
 
 The backend records an exact contiguous owned span and session identity.
-Returning to Autonomous removes only that span. For a fork with only an
+An Autonomous write removes only that span. A fork that retains an inherited
+Supervised block after removal returns `supervised`. For a fork with only an
 unverified copied Supervised block, the change to Autonomous returns HTTP 409
 `PERMISSION_BLOCK_UNVERIFIED` and preserves the native rules. An explicit
 Supervised write may append a separately identifiable block. A verified root
