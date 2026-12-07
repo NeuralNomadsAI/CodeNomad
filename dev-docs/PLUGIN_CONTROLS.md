@@ -21,7 +21,7 @@ Rune defaults to Global; its Project add form exposes the project/GUI caveat on 
 
 Rune groups unmatched declarations into one row per exact target and collects every matching scoped removal action there. An ID-less failed package keeps its package action and matching scoped source removal by exact target. An ID-less failed local module shows its failure separately; its declaration keeps its own removal. Activation switches require a plugin ID. A verified integration can join its exact disable rule and declaration on one row.
 
-Scoped removal initially focuses **Close** and warns about interrupted availability and connections, including affected conversations in other projects for Global. Consent becomes available after 600 ms and expires after 120 seconds; navigation, invalidation and disconnection revoke unsent consent. A submitted request goes out once. Reconcile a lost acknowledgement with a fresh snapshot.
+Scoped removal initially focuses **Close** and warns about interrupted availability and connections, including affected conversations in other projects for Global. Both scopes warn that reinstalling may restore availability, a reload or reattachment may be needed, and interrupted operations may remain stopped. Consent becomes available after 600 ms and expires after 120 seconds; navigation, invalidation and disconnection revoke unsent consent. A submitted request goes out once. Reconcile a lost acknowledgement with a fresh snapshot.
 
 ### Loader proof
 
