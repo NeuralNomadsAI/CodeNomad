@@ -47,10 +47,10 @@ and managed-session cleanup need an owning backend. See the
 ## Mission profile selection and creation recovery
 
 - `mission.inspect({ start })` attaches the calling root as coordinator of a
-  prepared Mission. `mission.prepare` creates a separate one-time Mission;
-  it can use an explicitly selected owned coordinator. Both accept objective,
-  optional single-line title (1–60 characters), verbatim notes, playbook, profiles,
-  task mode and the one-time `coordinatorGoal` choice. `missionID` selects an
+  prepared Mission. `mission.prepare` creates a separate one-time Mission with
+  a new coordinator. Both accept objective, optional single-line title (1–60
+  characters), verbatim notes, playbook, profiles, task mode and the one-time
+  `coordinatorGoal` choice. `missionID` selects an
   existing Mission and is exclusive with `start`. For repeating or event-driven
   criteria, `mission.prepare` returns `use-mission-program` before creation;
   save those with [`mission.program`](#mission-calendar-tool).
@@ -170,9 +170,10 @@ The plugin implements declaration and native evidence in
 [`native-call-reconciliation.ts`](../packages/opencode-plugins/src/missions/native-call-reconciliation.ts)
 and [`native-report-provenance.ts`](../packages/opencode-plugins/src/missions/native-report-provenance.ts).
 The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessions.rs)
-discovers canonical assignment children for display. A retired native task can
-be interrupted explicitly (`mission.interrupt`), after checking for live tasks
-in its families. Retirement preserves admitted work and late results.
+discovers canonical assignment children for display on native tasks launched
+directly by the coordinator (`parentTaskKey: null`). In that same scope, the
+coordinator can use `mission.interrupt` on a retired task after checking for
+live tasks in its families. Retirement preserves admitted work and late results.
 
 OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs/src/subagent_depth/)
 validates the runtime's integer schema, follows the highest-priority effective
@@ -222,24 +223,29 @@ specialist also needs its assignment to authorize it. Native permissions apply.
 ## Included playbooks
 
 - **Custom** uses a general coordinator and specialist assignment.
-- **Debugging** requires diagnosis, implementation, independent Standards and
-  Spec review, resolution and a fresh validation gate as applicable. A final
-  report before any task can cite the checks and `{ kind: "no-change" }` or
+- **Debugging** requires a structured artifact for each completed role report.
+  For plans with explicit task modes, the final evidence connects diagnosis,
+  independent Standards and Spec reviews, resolution and fresh validation to
+  the latest live implementation through task dependencies. A final report
+  before any task can cite the checks and `{ kind: "no-change" }` or
   `{ kind: "verified-completion" }`.
 - **Wayfinder Map** maps options, evidence and decisions before execution.
 - **Product delivery** classifies complexity and track, uses a Spec Change
   Request where required, and gates implementation on readiness and completion
   on QA, tech-lead evidence and documentation impact.
 - **Compare two models** uses byte-identical input/criteria briefs and different
-  provider/model pairs. A fresh comparator receives anonymized outputs and
-  returns a version-1 artifact with A/B run references, scores (0–10), evidence
-  and verdict `a`, `b`, `equivalent` or `inconclusive`. The coordinator's model
-  supplies the judge default.
+  provider/model pairs. Each model run uses its frozen role model and variant.
+  Both runs and the judge require fresh conversations. The judge receives
+  anonymized outputs and returns a version-1 artifact with A/B run references,
+  scores (0–10), evidence and verdict `a`, `b`, `equivalent` or `inconclusive`.
+  The coordinator's model supplies the judge default.
 
 The backend exports exact instructions at `GET /api/missions/playbooks?taskMode=`
 from its mode-specific playbook data
 ([`run.rs`](../packages/server-rs/src/missions/run.rs)); the plugin builds
-runtime instructions with [`recipes.ts`](../packages/opencode-plugins/src/missions/recipes.ts).
+runtime instructions with [`recipes.ts`](../packages/opencode-plugins/src/missions/recipes.ts)
+and enforces role and evidence requirements in
+[`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts).
 
 ## Durability and recovery
 
@@ -327,9 +333,10 @@ language. Keep technical identities, commands and checks in the evidence.
 ## Rune panel reads
 
 [`reads.rs`](../packages/server-rs/src/missions/reads.rs) brokers list, single map,
-task and content reads, plus a separate full-snapshot admission route. Rune
-uses `POST /api/workspaces/{id}/missions/panel-page` for bounded directory, map,
-task and activity demand. The plugin's
+task and content reads. The admission route reads the full project snapshot and
+returns the target's full map when present, its cleanup records and project-level
+status fields. Rune uses `POST /api/workspaces/{id}/missions/panel-page` for
+bounded directory, map, task and activity demand. The plugin's
 [`mission-panel-page.ts`](../packages/opencode-plugins/src/missions/mission-panel-page.ts)
 caps selectors at 16 KiB, serialized responses at 64 KiB and each transfer at
 50 pieces. `next` pins digest, row and offset; hash and assemble a complete row
@@ -391,8 +398,10 @@ Before first launch it may prepare a new map for changed instructions; edits
 after first launch preserve the running Mission's inputs. A paused calendar
 whose Mission disappeared can prepare another.
 `mission.program` uses the caller's directory; `save` requires a concrete agent
-and model for the coordinator and every role. Deleting programming leaves its
-current Mission available for normal one-time deletion.
+and model for the coordinator and every role. `paused: true` starts a new
+calendar paused; saving an existing calendar preserves its pause state.
+Deleting programming leaves its current Mission available for normal one-time
+deletion.
 
 The Automation's fixed Code Mode program calls `codenomad.mission_calendar_run`
 from its carrier. The [tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-tool.ts)
@@ -400,13 +409,17 @@ checks the carrier marker and Automation run message ID and reaches its own
 OpenCode process through the current authenticated registration. The
 [runner](../packages/opencode-plugins/src/missions/calendar-run.ts) saves
 current Mission, coordinator, checkpoints and 20 past launch outcomes in the
-shared calendar slot. While the current launch remains active, including when
-paused or awaiting its final report, the runner returns `waiting` before reading
-event news. It can finish a saved Start. Eligible first runs start the prepared
+shared calendar slot. On a new run, an active launch with no recorded outcome
+returns `waiting` before event reads, including when paused or awaiting a final
+report. If the runner has already recorded a terminal outcome, it reads events
+first: no change returns `idle`; with news, a recovered active launch returns
+`waiting` after saving the checkpoints. A source-read failure yields `unread`
+and preserves the checkpoint.
+
+The runner can finish a saved Start. Eligible first runs start the prepared
 Mission; later launches reuse an eligible coordinator when possible and retire
-the previous map with conversations retained. A source-read failure yields
-`unread`, preserving the checkpoint.
-Each Automation exposes its latest answer in `state.last`.
+the previous map with conversations retained. Each Automation exposes its
+latest answer in `state.last`.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection

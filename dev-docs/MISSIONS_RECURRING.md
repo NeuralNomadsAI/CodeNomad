@@ -40,8 +40,9 @@ The Rust [Form reply bridge](../packages/server-rs/src/missions/human_answer.rs)
 can mark a session-bound reply when it receives the human-answer opt-in
 header and verifies a local login cookie or an authorized paired device, exact
 Form target, owned Mission-family session and current connection. A backend
-callback revalidates the principal and placement at dispatch. A Form outside
-the eligible Mission family takes the ordinary reply path. Rune currently
+callback revalidates the principal and placement at dispatch. Missing proof
+prerequisites, failed or timed-out binding, and failed pre-dispatch revalidation
+fall back to the ordinary reply path under its usual admission checks. Rune
 uses ordinary Form replies through
 [`agent_api/actions.rs`](../crates/codenomad-client/src/agent_api/actions.rs);
 those replies leave the Wayfinder human-evidence gate unmet.
