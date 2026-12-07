@@ -27,19 +27,20 @@ pub fn reader_column(content: El) -> El {
 /// Standalone info icon row rendered below the Mission Reader header band. Like every "i", it
 /// shows its tip on click only.
 pub fn reader_info_row<S: 'static>(tip: &str, open: bool, toggle: impl Fn(&mut S) + 'static) -> El {
+    let toggle: crate::primitives::TxAction<S> = std::rc::Rc::new(move |s, _| toggle(s));
     let button = IconButton::action(&crate::timeline::icons::INFO, tip)
         .key("mission-reader-info")
         .size(20.0)
         .icon_size(14.0)
         .no_help()
         .description(tip)
-        .on_press_tx(move |s, _| toggle(s))
-        .build()
-        .expanded(open);
+        .activate_on_space(false)
+        .on_press_rc(toggle.clone())
+        .build();
     let button = if open {
-        button.help(tip).help_open(true)
+        crate::settings::pinned_info(button, tip, toggle)
     } else {
-        button
+        button.expanded(false)
     };
     row().full_width().center_y().child(button)
 }

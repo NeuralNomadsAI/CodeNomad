@@ -44,6 +44,15 @@ struct ServerEditorDraft {
     tls_help_open: bool,
 }
 
+impl ServerEditorDraft {
+    /// One pinned « i » tooltip at a time: the overlay draws a single tooltip.
+    fn close_help(&mut self) {
+        self.url_help_open = false;
+        self.ssh_help_open = false;
+        self.tls_help_open = false;
+    }
+}
+
 enum FlightResult {
     Saved {
         snapshot: serde_json::Value,
@@ -1138,7 +1147,9 @@ impl Servers {
                                         return;
                                     }
                                     let e = &mut access(s).editor;
-                                    e.url_help_open = !e.url_help_open;
+                                    let open = !e.url_help_open;
+                                    e.close_help();
+                                    e.url_help_open = open;
                                 },
                             ),
                         ))
@@ -1183,7 +1194,9 @@ impl Servers {
                                         return;
                                     }
                                     let e = &mut access(s).editor;
-                                    e.ssh_help_open = !e.ssh_help_open;
+                                    let open = !e.ssh_help_open;
+                                    e.close_help();
+                                    e.ssh_help_open = open;
                                 },
                             ),
                         ))
@@ -1222,7 +1235,9 @@ impl Servers {
                                 return;
                             }
                             let e = &mut access(s).editor;
-                            e.tls_help_open = !e.tls_help_open;
+                            let open = !e.tls_help_open;
+                            e.close_help();
+                            e.tls_help_open = open;
                         },
                     ),
                 ));
