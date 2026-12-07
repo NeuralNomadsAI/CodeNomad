@@ -13,7 +13,7 @@ Native Rune client for CodeNomad (`codenomad-rune`). It runs on desktop (Windows
 
 ## UI rules
 
-1. **No style value in application code.** Colours, sizes, radii, spacing, type and motion come from the theme (`crates/rune-theme-codenomad/assets/theme.json`, `palettes.json`). CI rejects style literals outside the theme crate.
+1. **No style value in application code.** Colours, sizes, radii, spacing, type and motion come from the theme crate (`crates/rune-theme-codenomad`: tokens in `assets/theme.json` and `palettes.json`, shell layout sizes in `src/shell.rs`). CI rejects style literals outside the theme crate.
 2. **Never adapt a component for one use.** A screen that needs something different gets a reviewed variant or option of the shared component.
 3. **Screens only assemble components**, `rune-kit` first, otherwise a shared CodeNomad component. Logic lives in state, not in views.
 4. **Text comes from the catalogues** (`crates/rune-theme-codenomad/assets/catalogues/<locale>.json`, ten locales); never written in Rust.
