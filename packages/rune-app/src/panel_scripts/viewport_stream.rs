@@ -155,9 +155,9 @@ pub(super) fn ensure_connected(
 
     // The map stays locked until the new stream is in place (lock order: streams, then pictures): the previous
     // stream's pictures are cleared before the new one can push its first frame, and nothing interleaves.
-    if map.remove(integration).is_some() {
-        forget_pictures(shared, integration);
-    }
+    // Includes an RPC picture of a previous host, which must not sit under the new host's controls.
+    drop(map.remove(integration));
+    forget_pictures(shared, integration);
     let (tx, rx) = mpsc::unbounded_channel::<String>();
     let live = Arc::new(AtomicBool::new(true));
     let task = tokio::spawn(run_stream(
