@@ -734,6 +734,10 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
   signal?.throwIfAborted()
   const active = await registrations({}, signal)
   signal?.throwIfAborted()
+  // A context read checks ownership itself. Only a choice between backends needs discovery.
+  if (mode === "memory-context" && active.length === 1) {
+    return callMemoryBridge(active[0]!, sessionID, mode, undefined, signal)
+  }
   const targets: DiscoveredBridgeRegistration[] = []
   let unowned = 0
   for (let index = 0; index < active.length && targets.length < 2; index += PROBE_CONCURRENCY) {
@@ -753,7 +757,14 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
   // attempt cleanup on transport failures; memory mutations retain strict ownership.
   if (mode === "memory-context" && active.length > 0 && unowned === active.length) return { supported: true, value: null }
   if (targets.length !== 1) throw new MemoryError(targets.length ? "conflict" : "unreadable", "Memory requires exactly one owning CodeNomad backend")
-  const response = await callBridge(targets[0]!, { mode, sessionID, ...(command ? { command } : {}) }, REQUEST_TIMEOUT_MS, signal)
+  return callMemoryBridge(targets[0]!, sessionID, mode, command, signal)
+}
+
+async function callMemoryBridge(registration: DiscoveredBridgeRegistration, sessionID: string, mode: "memory-input" | "memory-context", command?: MemoryOperation, signal?: AbortSignal): Promise<unknown> {
+  const response = await callBridge(registration, { mode, sessionID, ...(command ? { command } : {}) }, REQUEST_TIMEOUT_MS, signal)
+  if (mode === "memory-context" && response.status === 400 && response.body.code === "invalid") {
+    return { supported: true, value: null }
+  }
   if (response.status !== 200) {
     const codes: MemoryErrorCode[] = ["disabled", "full", "conflict", "invalid", "unreadable", "git_unavailable", "malformed"]
     const code = codes.find(code => code === response.body.code) ?? "unreadable"

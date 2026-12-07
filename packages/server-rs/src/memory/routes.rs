@@ -140,8 +140,8 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                 Ok(json!({"available": true}))
             }
             "memory-context" => {
-                service::session_target(app, session).await?;
-                Ok(prepare(app, session).await)
+                let directory = service::session_target(app, session).await?;
+                Ok(prepare_for_directory(app, session, Some(directory)).await)
             }
             _ => {
                 let task_app = app.clone();
@@ -271,7 +271,11 @@ fn encode_text(json_text: &str) -> String {
 }
 
 /// `prepareSessionMemoryContext`: optional failures request removal.
-pub async fn prepare(app: &Shared, session: &str) -> Value {
+pub(crate) async fn prepare(app: &Shared, session: &str) -> Value {
+    prepare_for_directory(app, session, None).await
+}
+
+async fn prepare_for_directory(app: &Shared, session: &str, directory: Option<String>) -> Value {
     let attempt = async {
         if !service::enabled(app)? {
             return Ok(json!({"supported": true, "value": null}));
@@ -279,7 +283,11 @@ pub async fn prepare(app: &Shared, session: &str) -> Value {
         match capability(app).await {
             "unsupported" => Ok(json!({"supported": false})),
             "supported" => {
-                let titles = service::session_titles(app, session).await?;
+                let directory = match directory {
+                    Some(directory) => directory,
+                    None => service::session_target(app, session).await?,
+                };
+                let titles = service::session_titles(app, session, &directory).await?;
                 Ok(json!({"supported": true, "value": titles.map(|t| build(&t))}))
             }
             _ => Ok(json!({"supported": true, "value": null})),

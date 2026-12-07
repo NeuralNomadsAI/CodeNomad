@@ -162,10 +162,10 @@ pub async fn session_target(app: &App, session: &str) -> Result<String> {
     let directory = location["directory"].as_str().ok_or_else(not_owned)?.to_owned();
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     for w in workspaces {
-        if let Some(owned) = crate::worktrees::ownership::resolve(app, &w, &directory).await
+        if let Some(owned) = crate::worktrees::ownership::resolve_owned_directory(app, &w, &directory).await
             && app.workspace(&w.id.to_string()).is_ok()
         {
-            return Ok(owned.directory);
+            return Ok(owned);
         }
     }
     Err(not_owned())
@@ -341,9 +341,8 @@ pub async fn execute_ui(
 
 pub type Titles = Vec<(Scope, Vec<(String, String)>)>;
 
-/// `sessionTitles`: both safe scope projections, `None` while disabled.
-pub async fn session_titles(app: &App, session: &str) -> Result<Option<Titles>> {
-    let target = session_target(app, session).await?;
+/// `sessionTitles`: both safe scope projections for the admitted directory, `None` while disabled.
+pub async fn session_titles(app: &App, session: &str, target: &str) -> Result<Option<Titles>> {
     if !enabled(app)? {
         return Ok(None);
     }
@@ -355,7 +354,7 @@ pub async fn session_titles(app: &App, session: &str) -> Result<Option<Titles>> 
             let ns = match scope {
                 Scope::Global => Namespace::Global,
                 Scope::Project => {
-                    let id = identity::resolve(&target).await?;
+                    let id = identity::resolve(target).await?;
                     project_id = Some(id.clone());
                     Namespace::Project(id)
                 }

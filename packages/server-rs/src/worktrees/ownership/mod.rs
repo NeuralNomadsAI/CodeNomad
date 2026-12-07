@@ -507,6 +507,14 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
     resolve_checked(app, w, directory, false).await.ok().flatten()
 }
 
+/// Resolves Location ownership without looking up checkout metadata for the exact opened root.
+pub(crate) async fn resolve_owned_directory(app: &App, w: &Workspace, directory: &str) -> Option<String> {
+    match resolve_location(app, w, directory, false, ResolveMode::Validated).await.ok()?? {
+        LocationOwner::OpenedRoot => Some(w.path.to_string_lossy().into_owned()),
+        LocationOwner::Checkout(owned) => Some(owned.directory),
+    }
+}
+
 /// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered
 /// worktree inventory (`ReadMode::Registered`) without triggering full `git worktree list` scans.
 pub async fn resolve_registered(app: &App, w: &Workspace, directory: &str) -> Option<Owned> {
@@ -515,7 +523,12 @@ pub async fn resolve_registered(app: &App, w: &Workspace, directory: &str) -> Op
 
 /// Admits a subfolder under a non-Git workspace root only while the opened root's physical path
 /// is unchanged (`inventory::probe_root_checkout`), never following a redirected root symlink.
-async fn admit_non_git(root: &Path, resolved: &Path, target_exists: bool, strict: bool) -> Result<Option<Owned>, ()> {
+async fn admit_non_git(
+    root: &Path,
+    resolved: &Path,
+    target_exists: bool,
+    strict: bool,
+) -> Result<Option<LocationOwner>, ()> {
     let root_owned = root.to_path_buf();
     let live = tokio::task::spawn_blocking(move || dunce::canonicalize(&root_owned).ok().as_ref() == Some(&root_owned))
         .await
@@ -527,7 +540,10 @@ async fn admit_non_git(root: &Path, resolved: &Path, target_exists: bool, strict
         return Err(());
     }
     if (!strict || target_exists) && within(root, resolved) {
-        return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout: root.to_path_buf() }));
+        return Ok(Some(LocationOwner::Checkout(Owned {
+            directory: resolved.to_string_lossy().into_owned(),
+            checkout: root.to_path_buf(),
+        })));
     }
     Ok(None)
 }
@@ -559,6 +575,27 @@ async fn resolve_checked_in(
     strict: bool,
     mode: ResolveMode,
 ) -> Result<Option<Owned>, ()> {
+    Ok(match resolve_location(app, w, directory, strict, mode).await? {
+        Some(LocationOwner::OpenedRoot) => {
+            Some(Owned { directory: w.path.to_string_lossy().into_owned(), checkout: repository_root(&w.path).await })
+        }
+        Some(LocationOwner::Checkout(owned)) => Some(owned),
+        None => None,
+    })
+}
+
+enum LocationOwner {
+    OpenedRoot,
+    Checkout(Owned),
+}
+
+async fn resolve_location(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+    strict: bool,
+    mode: ResolveMode,
+) -> Result<Option<LocationOwner>, ()> {
     let root = &w.path;
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
@@ -575,10 +612,7 @@ async fn resolve_checked_in(
         return Ok(None);
     }
     if target.as_deref() == Some(root.as_path()) {
-        return Ok(Some(Owned {
-            directory: root.to_string_lossy().into_owned(),
-            checkout: repository_root(root).await,
-        }));
+        return Ok(Some(LocationOwner::OpenedRoot));
     }
     if let Some(t) = &target
         && !t.starts_with(root)
@@ -612,7 +646,10 @@ async fn resolve_checked_in(
                 .await
                 .map_err(|_| ())?;
                 if let Some(checkout) = owner {
-                    return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout }));
+                    return Ok(Some(LocationOwner::Checkout(Owned {
+                        directory: resolved.to_string_lossy().into_owned(),
+                        checkout,
+                    })));
                 }
                 if !registered_only || mode == ResolveMode::RegisteredOnly {
                     return Ok(None);
@@ -657,7 +694,10 @@ async fn resolve_checked_in(
         .unwrap_or((None, false))
     };
     if let Some(checkout) = owner {
-        return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout }));
+        return Ok(Some(LocationOwner::Checkout(Owned {
+            directory: resolved.to_string_lossy().into_owned(),
+            checkout,
+        })));
     }
     if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
         let retry_mode = if root_live {
@@ -689,7 +729,10 @@ async fn resolve_checked_in(
         .await
         .unwrap_or(None);
         if let Some(checkout) = owner {
-            return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout }));
+            return Ok(Some(LocationOwner::Checkout(Owned {
+                directory: resolved.to_string_lossy().into_owned(),
+                checkout,
+            })));
         }
     }
     Ok(None)
