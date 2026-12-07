@@ -5,21 +5,22 @@
 ## Authority and persistence
 
 - `DictationRoute` (`packages/rune-app/src/platform/speech/mod.rs`) resolves dictation to `Api`, `HexReady`, `HexNotReady`, or `PreferenceUnavailable` from `device-speech/choice.json` in the shared CodeNomad application data base (independent of profile, server config and window restoration).
-- API is the default when `choice.json` is absent and can be selected explicitly. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a regular file of at most 256 bytes. A corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
+- API is the default when `choice.json` is absent and can be selected explicitly. `packages/rune-app/src/platform/speech/hex/preference.rs` validates the version, engine and 36-character revision (lowercase hexadecimal characters and hyphens) in a non-symlink regular file of at most 256 bytes. A symlinked, corrupt or unreadable choice yields `PreferenceUnavailable`; an unready selected Hex engine yields `HexNotReady`. Both keep recorded audio off the API path.
 - `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation.
 - When the cached desktop route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. A read before the first probe finishes yields `PreferenceUnavailable`. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
+- Desktop Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read resolves to API (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
 
 ## Native audio capture and limits
 
 - `packages/rune-app/src/platform/speech/wav.rs` defines `MAX_RECORDING_SECONDS = 120` and `MAX_WAV_BYTES = 44 + PCM_RATE * 2 * MAX_RECORDING_SECONDS`.
 - `packages/rune-app/src/platform/speech/capture.rs` defines:
   - Local Hex dictation: 16 kHz mono S16LE PCM (`HEX_PCM_RATE = 16_000`), bounded to `HEX_MAX_PCM_BYTES = 120 * 16_000 * 2` (120 seconds).
-  - API dictation: 8 kHz mono S16LE PCM (`API_PCM_RATE = 8_000`), bounded to `API_MAX_PCM_BYTES` so the encoded WAV fits inside `POST /api/speech/transcribe`'s 1 MiB JSON+base64 envelope (~49 seconds at 8 kHz).
+  - Native API dictation requests 8 kHz mono S16LE PCM (`API_PCM_RATE = 8_000`), bounded to `API_MAX_PCM_BYTES` so the encoded WAV fits inside `POST /api/speech/transcribe`'s 1 MiB JSON+base64 envelope (~49 seconds at 8 kHz).
 - Platform capture backends:
-  - **Windows**: native audio capture via `codenomad_host_process::audio` (`input_available`, `record_pcm16_mono`).
+  - **Windows**: `record_pcm16_mono` falls back to 16 kHz if opening the input at 8 kHz fails; Rune writes the actual sample rate into the WAV (`crates/codenomad-host-process/src/audio.rs`, `packages/rune-app/src/platform/speech/capture.rs`).
   - **macOS**: native CoreAudio `AudioQueue` capture in `capture/macos.rs` with permission checks in `capture/macos/permission.rs`, bounded by `MAX_RECORDING_SECONDS` (120 seconds).
   - **Linux**: native capture in `capture/unix.rs` and `capture/unix/native.rs` (`--rune-microphone-worker` subprocess, falling back to `parec`, `pw-record`, or `arecord`), bounded by `MAX_RECORDING_SECONDS` (120 seconds).
-  - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`, `WEB_MAX_CHUNKS_120S = 480`, 120-second ceiling), bounded to `API_MAX_PCM_BYTES`.
+  - **Web (WASM)**: browser `MediaRecorder` in a secure context (`WEB_AUDIO_BITS_PER_SECOND = 32_000`). It requests 250 ms chunks and stops at 480 chunks (nominally 120 seconds) or the capture byte budget. The first chunk can exceed that budget; the transcription client enforces the 1 MiB limit on the serialized request before upload (`crates/codenomad-client/src/speech.rs`).
   - **Android (`target_os = "android"`)**: excluded from native microphone capture, playback and live audio (`platform_microphone_available()` returns `false`, `start_capture` returns `Err(CaptureError::Unavailable)`).
 
 ## Remote-server windows
