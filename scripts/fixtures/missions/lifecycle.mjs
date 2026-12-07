@@ -60,9 +60,15 @@ export async function lifecycle() {
       }, "the exact parked report remains recorded and is admitted after Resume")
       const parked = await client.session.synthetic({ sessionID: runWorker, text: "Pending mission input", resume: false,
         metadata: { "codenomad.mission": { missionID: controlled.id, kind: "assignment" } } })
+      assert((await client.session.inbox.list({ sessionID: runWorker })).some(item => item.id === parked.id),
+        "The synthetic input is queued on the worker before Stop")
       await runAction("stop")
       assert.equal(controlled.status, "stopped")
       assert.equal(controlled.control.pending.length, 0)
+      const acknowledgement = controlled.control.receipts.find(receipt => receipt.sessionID === runWorker)?.nativeAcknowledgement
+      assert.equal(acknowledgement?.action, "stop")
+      assert.deepEqual(acknowledgement.cancellations.find(item => item.inboxID === parked.id),
+        { inboxID: parked.id, disposition: "native-acknowledged" }, "The worker's Stop receipt confirms cancellation")
       assert.ok(!(await client.session.inbox.list({ sessionID: runWorker })).some(item => item.id === parked.id))
       const restarted = await http({ method: "POST", url: `${missionURL}/${controlled.id}/control`, payload: { requestId: "restart-stopped", expectedRevision: controlled.revision, action: "start" } })
       assert.equal(restarted.statusCode, 409, restarted.body)

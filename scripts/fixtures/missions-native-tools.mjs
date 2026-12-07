@@ -4,13 +4,13 @@ import { mkdtemp, readFile, readdir, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { tsImport } from "tsx/esm/api"
 import { fixturePath } from "../native-fixture-location.mjs"
-import { missionRpc as CODENOMAD_MISSIONS_RPC, withMissions, writeProviderHook } from "./missions-native.mjs"
+import { missionRpc as CODENOMAD_MISSIONS_RPC, missionToolsFixture, withMissions, writeProviderHook } from "./missions-native.mjs"
 
 export const { compactMissionMap } = await tsImport(
   "../../packages/opencode-plugins/src/missions/mission-compact-map.ts", import.meta.url)
 
 export const invocation = {
-  id: "missions.fixture",
+  id: missionToolsFixture,
   methods: {
     activation: { input: { type: "object" }, output: { type: "string" } },
     indexClock: {
@@ -39,9 +39,6 @@ export function withMissionTools(run, options) {
   let holdNext = false
   return withMissions({
     ...options,
-    // Managed delegation makes two bridge calls, each with a 30 s probe and 95 s dispatch.
-    nativeRequestTimeout: (method, pathname) =>
-      method === "POST" && pathname === `/api/rpc/${invocation.id}/mutate` ? 300_000 : undefined,
     async respond(request, response) {
       const session = response.req.headers["x-fixture-session"]
       if (response.req.headers["x-fixture-kind"] !== "primary") return

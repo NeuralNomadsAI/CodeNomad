@@ -6,8 +6,16 @@ import { until as waitFor } from "../../packages/rune-app/fixtures/fixture-host.
 import { withCodenomadRs } from "../codenomad-rs-native.mjs"
 
 export const missionsPlugin = "codenomad.missions"
+export const missionToolsFixture = "missions.fixture"
 export const { CODENOMAD_MISSIONS_RPC: missionRpc } = await tsImport(
   "../../packages/opencode-plugins/src/missions/rpc.ts", import.meta.url)
+
+const mutationRPCs = new Set([
+  ...["create", "update", "delete", "recover", "lifecycle", "retireLegacySchedule"]
+    .map(method => `/api/rpc/${missionRpc.id}/${method}`),
+  `/api/rpc/${missionToolsFixture}/mutate`,
+  `/api/rpc/${missionToolsFixture}/indexClock`,
+])
 
 export async function activePlugin(client, location, id, signal) {
   const { data } = await client.plugin.list({ location }, { signal })
@@ -17,6 +25,9 @@ export async function activePlugin(client, location, id, signal) {
 export function withMissions({ prepare, respond, ...options } = {}, run) {
   return withCodenomadRs({
     cli: process.argv[2], plugins: "missions", missions: true, prepare, respond, ...options,
+    // Managed delegation makes two bridge calls, each with a 30 s probe and 95 s dispatch.
+    nativeRequestTimeout: (method, pathname) =>
+      method === "POST" && mutationRPCs.has(pathname) ? 300_000 : undefined,
   }, async fixture => {
     const { client, fetch, signal } = fixture
     const workspace = await fixture.openWorkspace()
