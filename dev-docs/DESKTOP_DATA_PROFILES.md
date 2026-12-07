@@ -4,9 +4,9 @@ Three independent notions:
 
 | Notion | What it is | Who chooses it | What it affects |
 |---|---|---|---|
-| Installed version | The build you run, e.g. `0.21.0` or `0.21.0-alpha.1` | The installer | Build code and resources. |
-| Update feed | Which releases are offered: `stable`, `preview`, or `alpha` | The user, in Settings → Info → Updates (`server.updateFeed`) | Update offers only. |
-| Data profile | Which desktop state is used: windows, tabs, drafts, WebView storage, singleton and CodeNomad backend | The user, in Settings → General → Restore previous state (**Data profile**); developers with `CODENOMAD_PROFILE` | Desktop data only. |
+| Installed version | The running build | The installer | Build code and resources. |
+| Update feed | `stable`, `preview`, or `alpha` | Preferences → Info → Updates (`server.updateFeed`) | Update offers. |
+| Data profile | The desktop scope | Preferences → General → Restore previous state (**Data profile**), or `CODENOMAD_PROFILE` | Windows, tabs, drafts, WebView storage, single-instance coordination and the embedded backend process. |
 
 OpenCode sessions and messages live in the shared OpenCode daemon and are the same in every profile. Server configuration (`CLI_CONFIG`, default `~/.config/codenomad/config.yaml`) is also independent of the profile; a non-default config file gets its own scope.
 
@@ -19,8 +19,8 @@ Precedence, frozen by `packages/rune-app/src/platform/data_profiles.rs` (`active
 1. Valid restart handoff: `RUNE_AUTOMATION_PROFILE` (when `platform::automation::has_valid_relaunch_handoff()` holds) or `RUNE_RESTORE_PROFILE` (for a restore launch via `platform::storage::native::windows::Start::Restore`).
 2. `CODENOMAD_PROFILE=<name>` — explicit profile (pinned).
 3. `CODENOMAD_UPDATE_CHANNEL=<value>` — fallback alias, only when `CODENOMAD_PROFILE` is unset or blank (pinned).
-4. Unpackaged debug builds (`cfg!(debug_assertions)`) — the `dev` profile (pinned).
-5. Packaged release builds — the remembered choice in `profile-selection/choices.json`, otherwise automatic detection (`data_profiles/transition.rs`), otherwise the default profile (`stable`, displayed as `default`).
+4. Debug builds (`cfg!(debug_assertions)`) — the `dev` profile (pinned).
+5. Release builds — the remembered choice in `profile-selection/choices.json`, then automatic detection (`packages/rune-app/src/platform/data_profiles/transition.rs`), then the default profile (`stable`, displayed as `default`).
 
 Updating CodeNomad or changing the update feed never changes the profile. **Restart in <name>** (`data_profiles::relaunch` / `finish_relaunch`) validates that no updater install or automation relaunch is pending, that the profile is not pinned, and that the remembered choice still matches the requested profile name; it spawns the current executable after saving the window so the new process resolves the remembered choice normally.
 
@@ -30,7 +30,7 @@ An [automation restart](BROWSER_AUTOMATION.md#desktop-instrumentation) keeps the
 
 Evaluated by `codenomad_desktop_webview::parse_profile_name` (`crates/codenomad-desktop-webview/src/storage.rs`): after trimming ASCII whitespace and lowercasing ASCII letters, 1–64 characters from `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit. Non-ASCII and other characters are rejected. `default` and `stable` both resolve to the default profile key `stable` (displayed as `default`). An invalid value stops startup; it never opens another profile.
 
-### Storage and read-only Tauri profile import
+### Storage and read-only snapshot import
 
 Rune stores its own desktop window state, file drafts, draft blobs and profile locks under `<localData>/CodeNomad/rune/<scope>` (or `<localData>/CodeNomad/rune/default` for the default profile), where `<localData>` is `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` / `~/.local/share` on Linux:
 
@@ -38,18 +38,18 @@ Rune stores its own desktop window state, file drafts, draft blobs and profile l
 - `packages/rune-app/src/platform/data_profiles/presence.rs` publishes a cleanup witness (`participant.<pid>.rune-storage-<nonce>.json`) in the shared `client-state/election` directory and holds `<scope>.profile.lock` for the lifetime of the open profile.
 - `packages/rune-app/src/workspace/tauri_import.rs` performs a bounded, read-only import of existing desktop client-state snapshots (v1, v2, and v3 envelopes; 32 MiB root limit, 1 MiB partition limit, 256 MiB graph limit, 4096 keys) into Rune's own `CodeNomad/rune/` store on first open, without joining any shared publication or election protocol. It verifies plain non-symlink parent directories and checks root-file stability across reads; for v3 multi-window envelopes it imports the active window (or the newest valid saved window when the active window has no recoverable state). An explicit restore-disabled flag or the `tauri-import-blocked` marker prevents import. Profiles prefixed with `trial-` or `compare-` skip import.
 
-Shared desktop scope layout:
+Desktop scope layout (including files read for snapshot import):
 
 - The default profile with the default config uses unscoped locations (`~/.codenomad/client-state/v2`, `<appData>/CodeNomad`, `<localData>/ai.neuralnomads.codenomad.client-v2`, and `<localData>/CodeNomad/rune/default`).
 - Every other profile/config pair uses `<scope> = <key>-sha256(key + "\0" + configIdentity)[0..16]`: `<appData>/CodeNomad/scopes/<scope>`, `<localData>/ai.neuralnomads.codenomad.client-v2/scopes/<scope>`, and `<localData>/CodeNomad/rune/<scope>`. The default profile's key is `stable`, so folders such as `dev-<hash>` and `dev-v2-<hash>` are reached with `CODENOMAD_PROFILE=dev` / `dev-v2`.
 - Embedded WebView storage (`crates/codenomad-desktop-webview/src/storage.rs` `resolve_storage`) isolates previews (`browser/shared-v1`) and SideCars (`sidecars/shared-v1`) per `(profile, configIdentity)` pair. On Windows and Linux these live inside the scoped WebView directory; on macOS each uses a 16-byte SHA-256 identifier over length-prefixed `[domain, profile, configIdentity]` in WebKit's container.
-- Every backend launch (`codenomad-rs`) receives the resolved profile scope (`CODENOMAD_UPDATE_CHANNEL=<profile key>`, `CODENOMAD_PROFILE_CONFIG_IDENTITY=<config identity>`, and the selected `CLI_CONFIG`) for Mission profile scoping. The backend strips these variables and `CODENOMAD_PROFILE` from the environment of the shared OpenCode daemon it starts so agent shells never pin a desktop launched from them to this profile.
+- A desktop backend launch receives `CODENOMAD_UPDATE_CHANNEL=<profile key>`, `CODENOMAD_PROFILE_CONFIG_IDENTITY=<config identity>` and the selected `CLI_CONFIG` (`packages/rune-app/src/platform/host/config.rs`). The daemon launch environment filters the profile selectors (`packages/server-rs/src/opencode/launch.rs`).
 
 ## Automatic choice
 
 On a packaged launch without `CODENOMAD_PROFILE`/alias and without a usable remembered choice, `packages/rune-app/src/platform/data_profiles/selection.rs` and `transition.rs` decide read-only without prompting:
 
-1. Inspects, read-only and size-bounded (`STATE_LIMIT = 32 MiB`, `SNAPSHOT_LIMIT = 1 MiB`), the default profile and the `dev` and `dev-v2` scopes for the same config identity. A store counts only when a restore-enabled window holds a workspace tab (sidecar-only tabs never count). Older default client-state files count only while `~/.codenomad/client-state/v2/client-state.json` is absent.
+1. Checks the default profile and the `dev` and `dev-v2` scopes for the same config identity (32 MiB per root and 1 MiB per snapshot). A restore-enabled inline snapshot needs a workspace tab; a restore-enabled partitioned snapshot needs a valid session partition reference and at least one other partition key. Default app-specific snapshots are considered when `~/.codenomad/client-state/v2/client-state.json` is absent.
 2. None → default profile (`stable`). One → that profile. Several → the most recently modified client-state write (ties go to `stable`, then `dev`, then `dev-v2`).
 3. Remembers the result in `<appData>/CodeNomad/profile-selection/choices.json` (Windows `%APPDATA%/CodeNomad`, macOS `~/Library/Application Support/CodeNomad`, Linux `$XDG_CONFIG_HOME/CodeNomad`): `{ "version": 1, "choices": { "<sha256(choice identity)>": "<profile name>" } }`. Names only, never paths; atomic write; at most 64 KiB and 256 entries.
 
@@ -59,7 +59,7 @@ Writes to `choices.json` take `profile-selection/choices.lock` (exclusive create
 
 ## Profile manager
 
-Settings → General's startup card (**Restore previous state**, `packages/rune-app/src/settings/data_profiles.rs` over `packages/rune-app/src/platform/data_profiles.rs`) shows a folded line naming the open profile ("Default" for the default profile) on desktop builds and hides itself on Web/remote views. Unfolded, it lists the open profile first, then other discovered profiles sorted by last use, with size, creation date and last use:
+Preferences → General's startup card (**Restore previous state**, `packages/rune-app/src/settings/data_profiles.rs` over `packages/rune-app/src/platform/data_profiles.rs`) shows a folded line naming the open profile on local desktop. Unfolded, it lists the open profile first, then other discovered profiles sorted by last use, with size, creation date and last use:
 
 - Size walks are read-only, never follow symlinks or junctions, and cap at `MAX_SCOPE_ENTRIES = 512` scopes per root, `MAX_SIZE_ENTRIES = 20_000` entries and `MAX_SIZE_DEPTH = 32` per profile (marking `size_complete = false` when capped).
 - A radio chooses the profile the next launch opens (`choose_next_launch`) among selectable profiles of the current configuration. **New profile** validates the `CODENOMAD_PROFILE` grammar and saves it to `choices.json` (creating its plain `scopes/<scope>` folder inside the lock so the remembered check retains it).
