@@ -37,10 +37,11 @@ export async function sseReader(send, onFrame, openTimeout = 15_000, { route = "
     const decoder = new TextDecoder()
     let buffer = ""
     for await (const chunk of response.body) {
+      if (cancelled()) break
       const at = now()
       buffer += decoder.decode(chunk, { stream: true }).replaceAll("\r", "")
       let i
-      while ((i = buffer.indexOf("\n\n")) >= 0) {
+      while (!cancelled() && (i = buffer.indexOf("\n\n")) >= 0) {
         const lines = buffer.slice(0, i).split("\n")
         const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n")
         buffer = buffer.slice(i + 2)

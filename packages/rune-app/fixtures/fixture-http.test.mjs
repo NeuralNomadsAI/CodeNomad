@@ -3,6 +3,7 @@ import {execFile,spawn} from 'node:child_process'
 import {Agent,createServer,request} from 'node:http'
 import net from 'node:net'
 import {test} from 'node:test'
+import {setImmediate as nextTurn} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {createAttestedFetch,createAttestedHttpAgent,createAttestedRelay,createAttestedTcpRelay,createStreamRedactor,fixtureFetch,relayTarget,verifyLoopbackConnectionPeer,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {sseReader} from '../../../scripts/perf/lib.mjs'
@@ -95,6 +96,24 @@ test('sseReader bounds silent opens and cancels an idle open SSE body cleanly',{
   assert.equal(received,1)
   await stop()
   await Promise.race([closed,new Promise((_,reject)=>setTimeout(()=>reject(Error('SSE socket did not close on server')),3000))])
+})
+
+test('sseReader drops buffered frames when unsubscribing during an async handler',{timeout:8000},async()=>{
+  const {promise:entered,resolve:enter}=Promise.withResolvers()
+  const {promise:held,resolve:release}=Promise.withResolvers()
+  const frames=[]
+  const body=new TextEncoder().encode('data: first\n\ndata: second\n\n')
+  const stop=await sseReader(async()=>new Response(body,{headers:{'content-type':'text/event-stream'}}),async frame=>{
+    frames.push(frame)
+    enter()
+    await held
+  })
+  await entered
+  // Keep the process alive while unsubscribe waits out its unref'ed timer.
+  const keepAlive=setTimeout(()=>{},5000)
+  try{await stop()}finally{clearTimeout(keepAlive);release()}
+  await nextTurn()
+  assert.deepEqual(frames,['first'])
 })
 
 test('createAttestedFetch serves concurrent POST while an SSE stream stays open and closes immediately',{timeout:15000},async t=>{

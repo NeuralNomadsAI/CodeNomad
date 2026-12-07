@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
-import { lstat, mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { existsSync, mkdtempSync } from "node:fs"
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
@@ -123,11 +123,14 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
   assert(!registry || /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry), "A fixture registry must be loopback")
   await assertNoSystemOpenCodeConfig()
-  const root = await mkdtemp(path.join(await fixtureParent({ projectConfig }), "product-native-"))
-  let removal
-  const remove = () => removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 })
+  const parent = await fixtureParent({ projectConfig })
+  let root, removal
+  const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const untrack = cleanup ? onFixtureSignal(remove) : undefined
   try {
+    assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
+    // Install the signal hook before allocation, then publish the path in the same JS turn.
+    root = mkdtempSync(path.join(parent, "product-native-"))
     return await runProductRuntime(root, cli, prepare, run, options)
   } finally {
     try { if (cleanup) await remove() } finally { untrack?.() }

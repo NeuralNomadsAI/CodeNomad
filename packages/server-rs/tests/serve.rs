@@ -1,5 +1,7 @@
 //! The binary started as Tauri's `cli_manager.rs` starts the reference: same arguments and variables,
 //! then the ready line, the token exchange, the UI, the TLS files and a clean stop over stdin.
+#[path = "serve/opencode_fixture.rs"]
+mod opencode_fixture;
 #[path = "serve/settings_layout.rs"]
 mod settings_layout;
 

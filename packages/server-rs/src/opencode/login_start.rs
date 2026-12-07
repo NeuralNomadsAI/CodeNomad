@@ -82,8 +82,12 @@ fn status(on: bool) -> Json<Value> {
     Json(json!({"state":if on { "on" } else { "off" }}))
 }
 
+fn host_owner() -> Option<platform::Owner> {
+    if crate::bench::isolated_opencode() { None } else { platform::Owner::host() }
+}
+
 pub(super) async fn read() -> Result<Json<Value>, Error> {
-    let Some(owner) = platform::Owner::host() else { return Ok(Json(json!({"state":"unavailable"}))) };
+    let Some(owner) = host_owner() else { return Ok(Json(json!({"state":"unavailable"}))) };
     let _guard = SERIAL.lock().await;
     Ok(status(owner.installed().await?))
 }
@@ -103,7 +107,7 @@ pub(super) async fn set(
     if !app.auth.human(&principal) {
         return Err(error(Status::UNAUTHORIZED, "login-start-human-required"));
     }
-    let owner = platform::Owner::host().ok_or(Failure::Unavailable)?;
+    let owner = host_owner().ok_or(Failure::Unavailable)?;
     let _guard = SERIAL.lock().await;
     principal.live()?;
     if input.enabled {
@@ -116,7 +120,7 @@ pub(super) async fn set(
 }
 
 pub(crate) fn refresh(app: &Shared) {
-    let Some(owner) = platform::Owner::host() else { return };
+    let Some(owner) = host_owner() else { return };
     let app = app.clone();
     tokio::spawn(async move {
         let _guard = SERIAL.lock().await;

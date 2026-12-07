@@ -302,7 +302,7 @@ pub async fn resolve_default() -> (String, Option<&'static str>) {
         return (command, Some("path"));
     }
     match binary
-        .filter(|b| (b.is_file() || crate::bench::private_npm_prefix_only()) && !launch::retired(&b.to_string_lossy()))
+        .filter(|b| (b.is_file() || crate::bench::isolated_opencode()) && !launch::retired(&b.to_string_lossy()))
     {
         Some(binary) => (binary.to_string_lossy().into_owned(), Some("user")),
         None => ("opencode2".into(), None),

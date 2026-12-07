@@ -16,7 +16,8 @@ admitted Location (its active state, or its own status RPC) before their first R
 
 `withCodenomadRs({ cli, ...options }, async fixture => { ... })` in
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
-with a synthetic provider. OpenCode installation routes select only the fixture's npm prefix.
+with a synthetic provider. The Rust server confines OpenCode executable probes and installation
+to the private home. Login-start is unavailable under an injected daemon.
 The fixture stops both processes and removes the private profile when the callback settles or
 it receives SIGINT or SIGTERM.
 
@@ -28,7 +29,8 @@ it receives SIGINT or SIGTERM.
   Promise client, and `fixture.requests` records synthetic provider requests.
 - `prepare({ root, configDirectory })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
-  options go to `withProductRuntime`. Use `plugins: true` for the default bundled set,
+  options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`
+  and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
 

@@ -26,7 +26,7 @@ fn failed(what: &str) -> String {
 pub async fn packument(client: &Client, config: &Config, name: &str) -> Result<Value, String> {
     let url = config.registry()?.join(&name.replacen('/', "%2f", 1)).map_err(|_| failed("name"))?;
     let response = config
-        .request(client, url)
+        .request(client, url)?
         .header("accept", "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*")
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -76,7 +76,7 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
     let url = manifest["dist"]["tarball"].as_str().and_then(|u| Url::parse(u).ok());
     let url = url.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or_else(|| failed("tarball"))?;
     let mut response = config
-        .request(client, url)
+        .request(client, url)?
         .timeout(std::time::Duration::from_secs(300))
         .send()
         .await

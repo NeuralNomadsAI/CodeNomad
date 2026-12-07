@@ -2,7 +2,13 @@
 //! endpoint, fixture-only features and traces. `serve` ignores the positional launch, fixture
 //! endpoints and Missions feature gates; other explicit `CNRS_FIXTURE_*` switches (startup,
 //! tracing, ingress, PATH and registry guards) still take effect when set in the environment.
-use std::{env, net::SocketAddr, path::PathBuf, sync::LazyLock, time::Duration};
+use std::{
+    env,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::Duration,
+};
 
 use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use tokio_util::sync::CancellationToken;
@@ -148,11 +154,44 @@ pub fn panic_on_start() {
 }
 /// `CNRS_FIXTURE_NO_USER_PATH=1`: an OpenCode installation leaves the account's PATH alone.
 pub fn skip_user_path() -> bool {
-    on("CNRS_FIXTURE_NO_USER_PATH")
+    isolated_opencode() || on("CNRS_FIXTURE_NO_USER_PATH")
 }
-/// An injected daemon fixture resolves installations only in its private npm prefix.
-pub fn private_npm_prefix_only() -> bool {
-    !crate::config::serve() && native_endpoint_set() && on("CNRS_FIXTURE_NPM_PREFIX_ONLY")
+/// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
+pub fn isolated_opencode() -> bool {
+    !crate::config::serve() && native_endpoint_set()
+}
+
+fn fixture_home() -> Option<PathBuf> {
+    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+pub fn fixture_opencode_path(path: &Path) -> Option<PathBuf> {
+    use crate::files::paths;
+    let home = fixture_home()?;
+    if !paths::under(&home, path) {
+        return None;
+    }
+    let home = paths::canonical(Path::new(""), home)?;
+    paths::resolve_under(&home, path)
+}
+
+pub fn fixture_npm_prefix() -> Option<PathBuf> {
+    fixture_opencode_path(&fixture_home()?.join("npm-prefix"))
+}
+
+pub fn fixture_npm_registry() -> Result<reqwest::Url, String> {
+    let url = env::var("npm_config_registry").ok().and_then(|raw| raw.parse::<reqwest::Url>().ok());
+    url.filter(|url| {
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+    .ok_or_else(|| "A loopback npm registry is required for OpenCode fixtures".into())
 }
 pub fn ingress() -> bool {
     on("CNRS_FIXTURE_INGRESS")

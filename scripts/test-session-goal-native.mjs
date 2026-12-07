@@ -22,12 +22,12 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
 
   const session = await client.session.create({ location: workspace.location })
   const read = id => fetch(`/api/workspaces/${id}/sessions/${session.id}/goal`)
-  const goal = async () => {
+  const readOwned = async () => {
     const response = await read(workspace.id)
     assert.equal(response.status, 200)
     const result = await response.json()
     assert.equal(result.status, "goal", JSON.stringify(result))
-    return result.goal
+    return result
   }
   const command = text => fetch(`${workspace.proxyPath}/api/session/${session.id}/command`, {
     method: "POST",
@@ -46,7 +46,7 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
   const changes = () => events.filter(({ type, event }) =>
     type === "instance.event" && event.type === changedType && event.data.sessionID === session.id)
 
-  assert.equal(await goal(), null, "a new session has no goal")
+  assert.deepEqual(await readOwned(), { status: "goal", goal: null }, "a new session has no goal")
   const foreign = await read(other.id)
   assert.equal(foreign.status, 403, await foreign.text())
   await refused("pause", /No active goal to pause/)
@@ -57,7 +57,7 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
   assert.equal(active.event.data.goal?.status, "active")
   assert.equal(active.event.data.goal.objective, objective)
   const paused = await until(async () => {
-    const value = await goal()
+    const { goal: value } = await readOwned()
     return value?.status === "paused" && value
   }, "the reviewer settles the goal", 60_000)
   assert.equal(paused.objective, objective)
@@ -72,8 +72,16 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
     "resuming publishes the active goal")
   await accepted("clear")
   await until(() => changes().at(-1)?.event.data.goal === null, "clearing publishes no goal")
-  assert.equal(await goal(), null, "the route reads the cleared goal")
+  assert.deepEqual(await readOwned(), { status: "goal", goal: null }, "the route reads the cleared goal")
   await refused("clear", /No goal is set/)
+
+  // The destination sees the move on the same per-workspace, per-session FIFO
+  // queue as earlier goal changes. Wait for it before checking for leaked events.
+  await client.session.move({ sessionID: session.id, directory: other.location.directory })
+  await until(() => events.some(({ type, instanceId, event }) =>
+    type === "instance.event" && instanceId === other.id &&
+    event.type === "session.moved" && event.data.sessionID === session.id),
+  "the foreign workspace has processed the session's earlier events")
 
   for (const change of changes()) {
     assert.equal(change.instanceId, workspace.id, "each change reaches only the owning workspace")

@@ -185,6 +185,9 @@ fn extension(path: &str) -> String {
 
 /// The user npm prefix (`npm_config_prefix`, else `%APPDATA%\npm` or `~/.local`).
 pub fn npm_prefix() -> Option<PathBuf> {
+    if crate::bench::isolated_opencode() {
+        return crate::bench::fixture_npm_prefix();
+    }
     let configured =
         env::vars().find(|(k, _)| k.eq_ignore_ascii_case("npm_config_prefix")).map(|(_, v)| PathBuf::from(v));
     if let Some(prefix) = configured.filter(|p| p.is_absolute()) {
@@ -202,7 +205,7 @@ pub fn npm_prefix() -> Option<PathBuf> {
 
 /// `findPathOpenCode`: the first `opencode2` or `opencode` command in PATH (PATHEXT order on Windows).
 pub fn path_command() -> Option<String> {
-    if crate::bench::private_npm_prefix_only() {
+    if crate::bench::isolated_opencode() {
         return None;
     }
     let extensions = if cfg!(windows) { extensions() } else { vec![String::new()] };
@@ -226,7 +229,7 @@ pub fn path_command() -> Option<String> {
 pub async fn resolve(identifier: &str) -> String {
     let path_like =
         identifier.contains(['/', '\\']) || identifier.starts_with('.') || Path::new(identifier).is_absolute();
-    if identifier.is_empty() || path_like {
+    if identifier.is_empty() || path_like || crate::bench::isolated_opencode() {
         return identifier.into();
     }
     let mut locator = tokio::process::Command::new(if cfg!(windows) { "where" } else { "which" });
@@ -262,6 +265,19 @@ pub fn spec(binary: &str, args: &[&str]) -> Result<Spec, String> {
     }
     if cfg!(windows) && binary.replace('/', "\\").starts_with("\\\\") {
         return Err("OpenCode binary must be on a local drive".into());
+    }
+    if crate::bench::isolated_opencode() {
+        let private = |path: &str| {
+            crate::bench::fixture_opencode_path(Path::new(path))
+                .map(|path| path.to_string_lossy().into_owned())
+                .ok_or_else(|| "OpenCode fixture requires an executable in its private home".to_owned())
+        };
+        let mut command = private(binary)?;
+        if cfg!(windows) && extension(&command) != ".exe" {
+            let target = npm_executable(&command).ok_or("OpenCode fixture requires a native executable")?;
+            command = private(&target)?;
+        }
+        return Ok(Spec { command, args: args.iter().map(|arg| arg.to_string()).collect(), verbatim: false });
     }
     current(binary)?;
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
