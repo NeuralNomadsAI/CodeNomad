@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { lstat, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginAccountLock, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginAccountLock, withLoginStartRoutes, writeLoginReceipt } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -128,6 +129,12 @@ if (recovering) {
 }
 const windowsProfile = await verifyLocalServiceProfile(account.home, undefined, { pristine: !recovering })
 let cli, selected, runCli, readRegistration, listenerProof, stopWslLaunch, checkPristine, removeServiceFiles
+const isWslLaunch = process => {
+  if (process.name.toLowerCase() !== "wsl.exe" || !process.line) return false
+  const [, option, name, exec, executable, verb, flag, ...rest] = parseWindowsCommandLine(process.line)
+  return option === "--distribution" && name?.toLowerCase() === distro.toLowerCase() &&
+    exec === "--exec" && executable === cli && verb === "serve" && flag === "--service" && !rest.length
+}
 try {
   if (distro) {
     cli = args[2]
@@ -136,15 +143,48 @@ try {
     distro = fixture.distro
     assert.equal(await linux(["/usr/bin/id", "-un"]), user, "The marker belongs to the default WSL user")
     stopWslLaunch = async () => {
-      // A detached launch may not have registered yet. Only signal the exact
-      // CLI and argv under the proven disposable user, never the distro.
       const command = `${cli.replaceAll(".", "\\.")} serve --service`
-      try { await linux(["/usr/bin/pkill", "-TERM", "-u", user, "-x", "-f", command]) }
-      catch (error) { if (error.code !== 1) throw error }
+      const daemonRunning = async () => {
+        try { await linux(["/usr/bin/pgrep", "-u", user, "-x", "-f", command]); return true }
+        catch (error) { if (error.code === 1) return false; throw error }
+      }
+      const stopDaemon = async () => {
+        if (!await daemonRunning()) return
+        try { await linux(["/usr/bin/pkill", "-TERM", "-u", user, "-x", "-f", command]) }
+        catch (error) { if (error.code !== 1) throw error }
+        await until(async () => !await daemonRunning(), "the fixture WSL daemon stops", 10_000)
+      }
+      const clientsRunning = async () => {
+        const rows = JSON.parse(await ps(`
+          $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $after=[DateTime]::Parse('${journal.createdAt}').ToUniversalTime()
+          $clients=@(Get-CimInstance Win32_Process -Filter "Name='wsl.exe' OR Name='opencode-login-launcher.exe'" |
+            Where-Object { $_.CreationDate -and $_.CreationDate.ToUniversalTime() -ge $after } |
+            ForEach-Object {
+              $client=$_
+              try { $owner=(Invoke-CimMethod -InputObject $client -MethodName GetOwnerSid).Sid }
+              catch {
+                if (Get-Process -Id $client.ProcessId -ErrorAction SilentlyContinue) { throw }
+                return
+              }
+              if ($owner -eq $sid) { @{ name=$client.Name; line=$client.CommandLine; image=$client.ExecutablePath } }
+            })
+          ConvertTo-Json -Compress -InputObject $clients
+        `))
+        return rows.some(process => isWslLaunch(process) || process.image?.toLowerCase() === launcher.toLowerCase())
+      }
       await until(async () => {
-        try { await linux(["/usr/bin/pgrep", "-u", user, "-x", "-f", command]); return false }
-        catch (error) { if (error.code === 1) return true; throw error }
-      }, "the fixture WSL launch stops", 10_000)
+        // A foreground WSL client may wait for the already-running daemon.
+        await stopDaemon()
+        return !await clientsRunning()
+      }, "the fixture's WSL clients exit", 25_000)
+      // Check for a delayed Linux launch after the last Windows client exits.
+      const deadline = Date.now() + 3_000
+      for (;;) {
+        await stopDaemon()
+        if (Date.now() >= deadline) break
+        await delay(200)
+      }
     }
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
@@ -261,7 +301,14 @@ try {
             `)
         }
       }
-      try { await stopTask() } finally { await removeServiceFiles() }
+      let settled = !taskArmed || !distro
+      try {
+        await stopTask()
+        settled = true
+      } finally {
+        // Keep the configured port if a pending WSL client cannot be drained.
+        if (settled) await removeServiceFiles()
+      }
       await rm(taskIntent, { force: true })
       await rm(receipt)
     })
@@ -275,7 +322,7 @@ try {
         assert.equal(await readTask(), null, "Refusing to configure the fixture over an existing task")
         assertLocked()
         const plan = { version: 1, selected, port, portEdited: true, createdAt: new Date().toISOString() }
-        await writeFile(receipt, JSON.stringify(plan), { flag: "wx", flush: true })
+        await writeLoginReceipt(receipt, plan)
         journal = plan
         await service("set", "port", String(port))
       })
@@ -328,12 +375,7 @@ try {
       `) || "[]")
       const rows = Array.isArray(processes) ? processes : [processes]
       assert.ok(!rows.some(process => process.image === launcher), "Task Scheduler no longer owns a launcher process")
-      const running = distro ? rows.filter(process => {
-        if (process.name.toLowerCase() !== "wsl.exe" || !process.line) return false
-        const [, option, name, exec, executable, verb, flag, ...rest] = parseWindowsCommandLine(process.line)
-        return option === "--distribution" && name?.toLowerCase() === distro.toLowerCase() &&
-          exec === "--exec" && executable === cli && verb === "serve" && flag === "--service" && !rest.length
-      }) : rows.filter(process => process.image === cli)
+      const running = distro ? rows.filter(isWslLaunch) : rows.filter(process => process.image === cli)
       // The System32 client can forward the same argv to the packaged WSL client.
       if (distro) assert.ok(running.length >= 1 && running.length <= 2, "expected the WSL launcher or forwarding pair")
       else {

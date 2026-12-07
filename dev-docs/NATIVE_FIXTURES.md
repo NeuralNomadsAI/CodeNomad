@@ -165,6 +165,7 @@ under that user's home before running the fixture. The fixture checks the marker
 through the running distro's share and leaves it running. To recover an interrupted
 Windows run, put `--cleanup` before the same CLI arguments. The receipt is written
 before configuring the port, and only one run can hold the account's lock.
+Run `--cleanup` before using the disposable account for anything else.
 On Linux, disable linger before the test and end the account's last login session
 between `install` and `run`. If interrupted between phases, use `cleanup` in place
 of `run` to remove the test unit and restore the service profile.
