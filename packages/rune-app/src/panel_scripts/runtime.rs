@@ -261,6 +261,8 @@ impl Services for Lent {
                         seq,
                         bytes,
                     }) => {
+                        // The raw surface is drawn first: drop any left by a previous host.
+                        shared.viewport_rgba.lock().unwrap().remove(&key);
                         shared
                             .viewport_frames
                             .lock()
