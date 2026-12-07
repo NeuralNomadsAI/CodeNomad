@@ -6,7 +6,7 @@ Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay f
 
 `packages/server-rs/src/remote_control/tunnel.rs` uses the Rust OpenTunnel client and the device's shared `default` identity. CodeNomad persists its own random `codenomad-<hex>` route. Keep per-route PROXY protocol off. Start allows five minutes for identity, certificate and attachment; Stop closes the bridge and preserves the shared identity.
 
-`packages/server-rs/src/remote_control/mod.rs` persists launch resume in the device registry. Automatic resume requires the private data directory's live-PID `remote-control.owner` lease (`lease.rs`) and exits if another backend holds it. Explicit Start can proceed while another backend holds the lease. A background resume issues no pairing code. Explicit Stop clears the launch choice; tunnel failure or backend shutdown leaves it available for a later launch. Rune Preferences → Remote Access (`packages/rune-app/src/settings/remote.rs`) polls while connecting, shows devices even when the tunnel is off and offers Stop after a failed resume with launch still enabled. Start and its cancellation carry the same `X-CodeNomad-Remote-Start` UUID; a late receipt is reconciled by `tunnelPairingId`. Whole-tunnel Stop uses DELETE or a POST Stop without a Start UUID.
+`packages/server-rs/src/remote_control/mod.rs` persists launch resume in the device registry. Automatic resume requires the private data directory's live-PID `remote-control.owner` lease (`lease.rs`) and exits if another backend holds it. An explicit Start request from the UI can proceed while another backend holds the lease. A background resume from the saved choice issues no pairing code. Explicit Stop clears the launch choice; tunnel failure or backend shutdown leaves it available for a later launch. Rune Preferences → Remote Access (`packages/rune-app/src/settings/remote.rs`) polls while connecting, shows devices even when the tunnel is off and offers Stop after a failed resume with launch still enabled. Start and its cancellation carry the same `X-CodeNomad-Remote-Start` UUID; a late receipt is reconciled by `tunnelPairingId`. Whole-tunnel Stop uses DELETE or a POST Stop without a Start UUID.
 
 ## Administrator policy
 
@@ -14,6 +14,12 @@ Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay f
 
 - `CODENOMAD_REMOTE_CONTROL=disabled` disables tunnel start/resume, pairing and device authorization. The host can still list and revoke devices. Settings follows `disabledByAdministrator`.
 - `CODENOMAD_LOCKED_HOST=<address>` overrides the launch address, `--host` and saved listening mode. `/api/meta` reports `listeningLocked`; Rune disables the listening switch.
+
+## Rust server CLI
+
+- `codenomad-rs serve --remote-control` (`CLI_REMOTE_CONTROL`) opts into launch-resume under the existing owner lease. Startup continues serving locally if the lease is held or the tunnel fails to connect. Administrator-disabled policy refuses this switch. Without a password, the loopback UI accepts only a bootstrap token if one was requested.
+- `codenomad-rs pair [--config <path>]` (`CLI_CONFIG`) issues a fresh five-minute link for one device. Launch and `pair` print links and QR codes only to a terminal.
+- The local HTTP listener alone mounts `POST /api/remote-control/local-pair`. It requires a loopback socket and authenticates a nonce with a constant-time HMAC check; the CLI authenticates the reply with the same secret. The active tunnel's launch-lease owner publishes its listener port and secret in private `remote-control-cli.json` (0600 on Unix; inherited private ACL on Windows). It removes the record when the tunnel stops, before releasing the lease. TLS listeners, tunnel ingress, device requests and browser requests cannot issue links through it.
 
 ## Admission
 

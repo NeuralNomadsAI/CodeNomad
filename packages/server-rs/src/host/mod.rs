@@ -56,6 +56,7 @@ pub struct Launch {
     pub auth: crate::auth::Settings,
     pub ui: ui::Source,
     pub serve: bool,
+    pub remote_control: bool,
 }
 
 #[cfg(test)]

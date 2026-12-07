@@ -15,6 +15,8 @@ Git がない場合、会話は明示的に開いた物理フォルダー内だ�
 
 ## 実行・インストール {#run}
 
+ヘッドレスサーバーをペアリング済み端末で利用するには、[リモートコントロール](remote-control.md#headless-server)を参照してください。
+
 シェル履歴にパスワードを残さず、使い捨てのローカル初期設定トークンを使ってフォアグラウンドで `codenomad-rs` を起動します。
 
 ```sh
@@ -45,9 +47,9 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 
 フラグは対応する環境変数より優先します。値を取るフラグは `--flag <value>` または `--flag=<value>` を受け付け、スイッチは値を取りません。HTTPS/HTTP の値は、大文字小文字を区別せず `1`、`true`、`yes`、`y`、`on` を有効と認識します。明確にするため `true`／`false` を明示してください。
 
-**厳密なブール値を取る環境変数**（`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CODENOMAD_GENERATE_TOKEN`、`CODENOMAD_SKIP_AUTH`）は、`1`、`true`、`yes`、`on` でスイッチを有効にします。大文字・小文字と前後の空白は無視されます。`0`、`false`、`no`、`off`、空または空白のみの値、未定義の変数ではスイッチは無効のままです。それ以外の値では、対応する CLI フラグを指定してもサーバーは起動しません。CLI フラグは、有効な無効化値より優先してスイッチを有効にします。それ以外の場合は下表の既定値 `false` が適用されます。
+**厳密なブール値を取る環境変数**（`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN`、`CODENOMAD_SKIP_AUTH`）は、`1`、`true`、`yes`、`on` でスイッチを有効にします。大文字・小文字と前後の空白は無視されます。`0`、`false`、`no`、`off`、空または空白のみの値、未定義の変数ではスイッチは無効のままです。それ以外の値では、対応する CLI フラグを指定してもサーバーは起動しません。CLI フラグは、有効な無効化値より優先してスイッチを有効にします。それ以外の場合は下表の既定値 `false` が適用されます。
 
-| フラグ | 環境変数 | 既定値と効果 |
+| フラグまたはコマンド | 環境変数 | 既定値と効果 |
 | --- | --- | --- |
 | `-h, --help` | — | ヘルプを表示して終了。 |
 | `-v, --version` | — | サーバーバージョンを表示して終了。 |
@@ -69,6 +71,8 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | 未設定。実行時のみのパスワード。管理対象の認証ファイルより優先。 |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`。英数字、`_`、`-` 以外の文字は `_` に置換。 |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`。使い捨てで 60 秒有効のローカル初期設定トークンを表示。 |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`。パスワードなしでリモートコントロールを開始。標準出力がターミナルに接続されている場合は、使い捨てのペアリングリンクと QR コードを表示。 |
+| `pair [--config <path>]` | `CLI_CONFIG` | リモートコントロールの新しいペアリングリンクと QR コードを表示。サーバーが稼働しているホストのターミナルで、`serve` と同じユーザーおよび設定で実行してください。 |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。直接リスナーの認証を無効化。危険：[セキュリティ](security.md)を参照。リモートコントロールには引き続き端末のペアリングが必要。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | バイナリ隣の `public/`（macOS `.app` バンドルでは `Contents/Resources/public`）。明示指定するとその WebAssembly UI バンドルを配信。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |

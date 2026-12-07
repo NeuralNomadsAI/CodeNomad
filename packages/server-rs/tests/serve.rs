@@ -1,5 +1,7 @@
 //! The binary started as Tauri's `cli_manager.rs` starts the reference: same arguments and variables,
 //! then the ready line, the token exchange, the UI, the TLS files and a clean stop over stdin.
+#[path = "serve/remote_control_cli.rs"]
+mod remote_control_cli;
 #[path = "serve/settings_layout.rs"]
 mod settings_layout;
 

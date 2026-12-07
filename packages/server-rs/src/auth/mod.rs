@@ -166,8 +166,16 @@ fn random_id() -> Option<String> {
 }
 
 impl Auth {
-    /// `AuthStore.ensureInitialized`: the runtime password, else `auth.json`, else bootstrap-only with a token.
     pub fn new(settings: Settings) -> Result<Self, String> {
+        Self::open(settings, false)
+    }
+
+    pub fn for_remote_control(settings: Settings) -> Result<Self, String> {
+        Self::open(settings, true)
+    }
+
+    /// Runtime password, saved credentials, or bootstrap-only admission.
+    fn open(settings: Settings, remote_control: bool) -> Result<Self, String> {
         let runtime = settings.password.as_deref().map(str::trim).filter(|p| !p.is_empty());
         let credentials = match (runtime, &settings.file) {
             _ if settings.skip => None,
@@ -183,7 +191,7 @@ impl Auth {
             }),
             (None, None) => None,
         };
-        if credentials.is_none() && !settings.token && !settings.skip {
+        if credentials.is_none() && !settings.token && !settings.skip && !remote_control {
             return Err(match &settings.file {
                 Some(file) => format!(
                     "No server password configured. Create {} or start with --password / CODENOMAD_SERVER_PASSWORD.",
