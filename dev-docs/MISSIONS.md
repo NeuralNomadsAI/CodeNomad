@@ -157,9 +157,10 @@ omitted profile slots from playbook defaults, then the global scope (global
 `specialist` supplies task roles other than the Compare judge), then OpenCode
 defaults. Each supplied slot bypasses profile inheritance. On a new root, `{}`
 leaves the choice to OpenCode, and an agent-only choice uses that agent's
-default model. On an attached coordinator, omitted selectors are unconstrained:
-`{}` preserves the current selection, and the plugin requests switches only for
-explicitly selected agent or model fields.
+default model. On an attached coordinator, explicit `{}` preserves the current
+selection. An omitted coordinator slot can inherit an agent or model from
+preferences; the plugin tries to apply the resolved selectors and leaves fields
+absent from that resolved slot unconstrained.
 Compare fills a missing judge model from the known coordinator model. Saved
 selection records the requested profiles, task mode and origins (`explicit`,
 `preference` or `opencode-default`). Actual execution is established by native
@@ -346,7 +347,9 @@ OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs
 validates the runtime's integer schema, follows the highest-priority effective
 `experimental` object, and compares the original project config before a JSONC
 edit. An override adds a marked General nesting allowance where the winning
-agent rules can carry it; Inherit removes marked, unchanged allowances and can
+agent rules can carry it. This project allowance can override General's
+subagent restrictions from other configuration files. OpenCode still blocks
+nesting at depth 1. Inherit removes marked, unchanged allowances and can
 repair a redundant empty project block. When the winning legacy General block
 cannot accept the nesting rule, Rust saves the depth and returns
 `project.nestingSkipped`; Rune shows its
@@ -756,9 +759,12 @@ Rune's [briefing controller](../packages/rune-app/src/missions/briefing.rs) firs
 reads the authoritative admission view and steers one fixed request on the
 existing coordinator profile. It tracks admission separately from a published
 briefing with the exact request ID. The controller checks view and connection
-before submitting its one prompt. An uncertain send is held for observation;
-an explicit follow-up has its own confirmation. Use Open conversation and the
-ordinary composer for other steering.
+before submitting its one prompt. Rune retains admitted or uncertain requests
+by stable Mission identity (server, project, canonical path, Mission and
+coordinator) and drains dispatched sends after navigation. It recognizes an
+exact answer through the retained briefing responses even when a later briefing
+is current. An explicit follow-up has its own confirmation. Use Open
+conversation and the ordinary composer for other steering.
 The [fixed prompt](../crates/codenomad-client/src/missions/briefing.rs) asks for
 an assessment of existing evidence across all requested workstreams. It directs
 the coordinator to avoid new tests, launching or replaying tasks, and changes
@@ -851,8 +857,13 @@ acknowledges child tasks through the observed watermark.
 The backend validates the persisted `phase: "context"` row's digest, identity
 and damage flags before observing, then returns `phase: "observed"` with
 coverage and `observedAt`. Keep `observed`, `partial` and `unknown` coverage
-distinct from the status of an individual actor. Continue actor windows with `actorOffset` and
-`actorOrder`, or mark windows with `missionOffset` and `missionOrder`.
+distinct from the status of an individual actor. With no higher-priority
+state, an idle root with an active descendant or related running Shell is
+`background`. Verified descendant activity can establish `background` even
+when the family exceeds the inventory bound. Queued family input yields
+`queued` when the actor is missing a report or has unsettled execution.
+Continue actor windows with `actorOffset` and `actorOrder`, or mark windows
+with `missionOffset` and `missionOrder`.
 Observation continuations re-observe native state; changed rows return `changed`
 and keep partial data outside the display. Owned visible requests can contribute
 positive evidence when other reads fail. An uncorrelated global request, failed

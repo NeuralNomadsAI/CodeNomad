@@ -6,21 +6,24 @@ The [bundled entry point](../packages/opencode-plugins/src/opencode/missions/man
 keeps the typed Mission RPC registered and forwards business calls through the
 active plugin registration. [Backend presence](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts)
 can install those handlers before any Mission exists. The entry point captures
-the current Effect graph at RPC, tool and session-hook entry. Document and
-human-answer checks acquire their services inside that invocation. Background
-journal reads use the activation's qualified range
-reader when available. Resolve private services by the consumed shape in the
-graph; never manufacture a service or use an unrelated root graph.
-`documentCapabilities` qualifies the receiving RPC graph independently of the
-presence-owned business handlers. Calendar steps reach a fresh receiving
+the current Effect graph for forwarded business RPCs, tools and session hooks.
+Business journal, document and human-decision checks use
+`nativeInvocation.check` within that invocation. Background journal reads use
+the activation's qualified range reader when available.
+
+The human-answer `binding`, `reply` and `verify` RPCs and `documentCapabilities`
+acquire services directly in their receiving Effect graph. These handlers are
+independent of the presence-owned business registration. Resolve private
+services by their consumed shape in the graph; never manufacture a service or
+use an unrelated root graph. Calendar steps reach a fresh receiving
 invocation via the service's own authenticated registration. Keep its discovery
 and process identity inside the trusted adapter; never accept endpoints or
 registration paths from model input. Human lifecycle and marked Form replies
 have their own authenticated admission.
 
 [`native-invocation.ts`](../packages/opencode-plugins/src/opencode/missions/native-invocation.ts)
-gives each check a 10-second budget and joins tracked Effect runtimes and their
-finalizers before graph release. A non-interruptible finalizer must finish
+gives each `nativeInvocation.check` a 10-second budget and joins tracked Effect
+runtimes and their finalizers before graph release. A non-interruptible finalizer must finish
 before release. A raw Promise inside `use(run)` can outlive cancellation;
 the cancelled runner refuses subsequent graph access. Keep reads interruptible
 and cleanup finite.
