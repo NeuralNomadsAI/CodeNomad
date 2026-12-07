@@ -40,7 +40,7 @@ Rune's desktop conversation owns one hold-scoped request channel (`packages/rune
 
 On Windows WebView2, `browser.evaluate({ tabID, script, ref? })` accepts an expression or a statement body with `return` and `await` in a direct session preview. Capability-backed previews refuse evaluation to keep their internal loading addresses private. With a snapshot `ref`, pass a function that receives the element. `frameID` is unsupported; omit it for the main frame or use a live element ref. The closed `PageOp::Evaluate` uses `Runtime.evaluate` in the main document and `DOM.resolveNode` / `Runtime.callFunctionOn` for an element, under the same preview lease and document checks as other page actions. It awaits promises, returns a JSON value (`undefined` becomes `null`), and grants no user gesture or access to the server's filesystem. Source is limited to 100,000 UTF-16 code units, JSON results to 100 KiB, and exception detail to 800 characters.
 
-The CDP main-page execution timeout is bounded by the remaining command time. The renderer settles the evaluation envelope at the deadline if the script's promise is still pending. The preview lease discards late replies; expiry may leave already-started page code running. WebKit hosts report evaluation as unsupported.
+The host's remaining command duration sets the CDP main-page execution timeout and the renderer's timer for pending promises. The preview lease enforces the deadline and discards late replies; expiry may leave already-started page code running. WebKit hosts report evaluation as unsupported.
 
 ## Remote preview content transport
 

@@ -1,6 +1,6 @@
 use crate::WebViewError;
 use serde_json::{Value, json};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 const MAX_RESULT_BYTES: usize = 100 * 1024;
 // Includes CDP's wrapper and a second round of JSON string escaping.
@@ -13,12 +13,10 @@ const TIMED_OUT: &str = "Page JavaScript did not settle before the preview deadl
 
 // Settle with a primitive: a page's Object.prototype.then cannot replace the envelope.
 const RESULT: &str = r#"
-    const remaining = Math.min({timeout}, {deadline} - Date.now());
-    if (remaining <= 0) return "t";
     const stringify = JSON.stringify;
     const stopTimer = clearTimeout.bind(globalThis);
     return new Promise(resolve => {
-        const timer = setTimeout(() => resolve("t"), remaining);
+        const timer = setTimeout(() => resolve("t"), {timeout});
         const finish = envelope => {
             resolve(envelope);
             stopTimer(timer);
@@ -28,7 +26,11 @@ const RESULT: &str = r#"
             try {
                 value = await run();
             } catch (error) {
-                finish("e" + String(error).slice(0, {exceptionLimit}).toWellFormed());
+                let envelope = "eUnknown exception";
+                try {
+                    envelope = "e" + String(error).slice(0, {exceptionLimit}).toWellFormed();
+                } catch {}
+                finish(envelope);
                 return;
             }
             try {
@@ -58,13 +60,7 @@ pub(super) fn call(
         "userGesture": false,
         "objectGroup": super::OBJECT_GROUP,
     });
-    let deadline_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        + remaining;
     let result = RESULT
-        .replace("{deadline}", &deadline_ms.to_string())
         .replace("{timeout}", &remaining.to_string())
         .replace("{limit}", &MAX_RESULT_BYTES.to_string())
         .replace("{exceptionLimit}", &MAX_EXCEPTION_CHARS.to_string());

@@ -519,7 +519,17 @@ mod tests {
             assert_eq!(params["userGesture"], false);
             assert_eq!(params["objectGroup"], OBJECT_GROUP);
             let source = params[source_field].as_str().unwrap();
-            assert!(source.contains("setTimeout(() => resolve(\"t\"), remaining)"));
+            let delay = source
+                .split_once("setTimeout(() => resolve(\"t\"), ")
+                .unwrap()
+                .1
+                .split_once(')')
+                .unwrap()
+                .0
+                .parse::<u64>()
+                .unwrap();
+            assert!((1..=2000).contains(&delay));
+            assert!(!source.contains("Date.now"));
             if let Some(handle) = handle {
                 assert_eq!(params["objectId"], handle);
                 assert_eq!(
@@ -530,7 +540,7 @@ mod tests {
                 assert!(params.get("timeout").is_none()); // CDP only accepts timeout for Runtime.evaluate.
             } else {
                 assert!(source.contains(script));
-                assert!((1..=2000).contains(&params["timeout"].as_u64().unwrap()));
+                assert_eq!(params["timeout"], delay);
                 assert!(params.get("contextId").is_none()); // The main frame's default context.
             }
         }
@@ -556,6 +566,12 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("Error: failed")
+        );
+        assert!(
+            normalize("eUnknown exception")["error"]
+                .as_str()
+                .unwrap()
+                .ends_with("Unknown exception")
         );
         assert!(
             normalize("vinvalid")["error"]
