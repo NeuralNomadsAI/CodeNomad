@@ -649,14 +649,20 @@ fn permission_state(kind: COREWEBVIEW2_PERMISSION_KIND) -> COREWEBVIEW2_PERMISSI
     }
 }
 
+/// Remote previews behave like local ones; only CodeNomad's offline documents stay locked down.
+fn locked(kind: ViewKind, restricted: bool) -> bool {
+    restricted && kind == ViewKind::OfflineHtml
+}
+
 fn configure_settings(webview: &ICoreWebView2, kind: ViewKind, restricted: bool) {
     // SAFETY: `webview` is a valid STA COM pointer; all settings calls are standard COM methods.
     let Ok(settings) = (unsafe { webview.Settings() }) else {
         return;
     };
-    let _ = unsafe { settings.SetIsStatusBarEnabled(!restricted) };
-    let _ = unsafe { settings.SetAreDevToolsEnabled(kind == ViewKind::WebPreview && !restricted) };
-    if restricted {
+    let locked = locked(kind, restricted);
+    let _ = unsafe { settings.SetIsStatusBarEnabled(!locked) };
+    let _ = unsafe { settings.SetAreDevToolsEnabled(kind == ViewKind::WebPreview) };
+    if locked {
         let _ = unsafe { settings.SetAreDefaultContextMenusEnabled(false) };
         let _ = unsafe { settings.SetAreDefaultScriptDialogsEnabled(false) };
         let _ = unsafe { settings.SetIsBuiltInErrorPageEnabled(false) };
@@ -799,7 +805,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         if let Some(args) = args {
             let (disposed, restricted) = perm_inner
                 .try_borrow()
-                .map(|g| (g.disposed, g.restricted))
+                .map(|g| (g.disposed, locked(g.kind, g.restricted)))
                 .unwrap_or((true, true));
             // SAFETY: `args` is provided by WebView2 for the duration of the callback; no borrow held.
             unsafe {

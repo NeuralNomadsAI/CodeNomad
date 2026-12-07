@@ -20,7 +20,7 @@ Jede Registerkarte speichert ihre Chat-/Vorschauwahl; die Sitzung speichert geme
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Schließen der Vorschau oder des Tabs, Trennen des Servers oder Beenden beendet die Live-Seite. Beim erneuten Öffnen werden Adresse und Verlauf geladen, ungespeicherte Eingaben gehen verloren. Halten Sie interne Ladeadressen privat.
 
-Native entfernte Vorschauen unterdrücken Kontextmenüs, Zwischenablageexport, Link-Ziehen, Drucken, Pop-ups, Downloads, Seitendialoge und Berechtigungsabfragen, damit interne Ladeadressen privat bleiben. Speichern Sie die Arbeit der Seite vor dem Schließen.
+Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwischenablage, Link-Ziehen, Drucken, Seitendialoge, Pop-ups und Downloads funktionieren. Eine interne Ladeadresse, die aus einem Link kopiert oder mit einer Seite gedruckt wird, öffnet sich nur auf diesem Computer, solange die Vorschau geöffnet ist. Kamera, Mikrofon, Standort und Benachrichtigungen bleiben verweigert. Speichern Sie die Arbeit der Seite vor dem Schließen.
 
 Die Vorschau-Bedienelemente erscheinen, sobald der Host und der Server des entfernten Projekts die Verfügbarkeit der Vorschau bestätigen.
 
@@ -49,7 +49,7 @@ Vor einer Aktion oder Aufnahme erstellt der Agent einen Snapshot der Vorschau. �
 
 Aktivieren Sie den **Kommentarmodus** in der Vorschau-Symbolleiste (verfügbar in Desktop- und Web-Vorschauen), wählen Sie ein Element auf der Seite, geben Sie Ihre Notiz ein und wählen Sie **Kommentar hinzufügen**, um sie in den Gesprächsentwurf einzufügen. Bei Websites, die eine Iframe-Einbettung in einer Browseransicht blockieren, öffnen Sie sie in einem externen Browser.
 
-Native Pop-ups teilen Vorschau-Anmeldungen, behalten `opener`/`postMessage` und schließen mit ihrer Ursprungsseite. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen mit bereinigten, eindeutigen Namen im Downloads-Ordner, ohne Überschreiben oder automatisches Öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Desktop-Vorschauen unterstützen `alert`-, `confirm`- und `prompt`-Dialoge der Seite (in eingeschränkten Remote-Vorschauen blockiert).
+Native Pop-ups teilen Vorschau-Anmeldungen, behalten `opener`/`postMessage` und schließen mit ihrer Ursprungsseite. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen mit bereinigten, eindeutigen Namen im Downloads-Ordner, ohne Überschreiben oder automatisches Öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Desktop-Vorschauen unterstützen `alert`-, `confirm`- und `prompt`-Dialoge der Seite.
 
 Websites können beim Schließen eines nativen Pop-ups eine Bestätigung verlangen. Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fenster schließen oder neu laden.
 

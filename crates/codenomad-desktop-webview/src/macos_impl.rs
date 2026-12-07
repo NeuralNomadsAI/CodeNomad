@@ -620,13 +620,15 @@ impl PlatformWebView {
             wake,
         }));
 
+        // Remote previews behave like local ones; only offline documents stay locked down.
+        let locked = config.restricted && config.kind == ViewKind::OfflineHtml;
         let store = select_data_store(config.kind, config.data_store_identifier, mtm);
         let wk_config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
             wk_config.setWebsiteDataStore(&store);
             let prefs = wk_config.preferences();
             #[allow(deprecated)]
-            prefs.setJavaScriptCanOpenWindowsAutomatically(!config.restricted);
+            prefs.setJavaScriptCanOpenWindowsAutomatically(!locked);
         }
 
         let initial_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
@@ -642,7 +644,7 @@ impl PlatformWebView {
         unsafe {
             webview.setHidden(true);
             webview.setAllowsBackForwardNavigationGestures(false);
-            if config.restricted {
+            if locked {
                 webview.setAllowsLinkPreview(false);
             }
             let nav_proto: &ProtocolObject<dyn WKNavigationDelegate> =
