@@ -35,7 +35,7 @@ Avec plusieurs identifiants enregistrés sur une intégration prise en charge, *
 
 Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console et Claude peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
 
-Ce n’est **pas un basculement en cours de requête**. Cela ne réessaie pas les requêtes échouées et ne rejoue ni prompts, ni commandes, ni modifications. Cela ne fait pas tourner les connexions d’environnement, fournisseurs arbitraires, soldes à l’usage ou connexions Claude Code externes.
+La sélection automatique s’effectue avant l’envoi et s’applique uniquement aux identifiants enregistrés admissibles ci-dessus. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
 
 ## Visibilité des modèles, favoris et Réflexion {#models}
 

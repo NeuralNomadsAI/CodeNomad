@@ -8,7 +8,7 @@
 
 En un proyecto local, el menú **Archivo** y la **Paleta de comandos** permiten abrir el árbol de trabajo activo en el gestor de archivos, la terminal o un editor compatible. Usa las acciones de cada fila en **Archivos → Espacio de trabajo** para abrir un archivo o una carpeta en el sistema.
 
-Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; consulta [Proyectos](projects.md). No uses el cierre de ventanas como prueba de que se ha detenido un agente o una Misión programada.
+Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Al cerrar o recargar una ventana, o salir de la aplicación, CodeNomad libera las conexiones de proyecto del servidor una vez guardado el estado de la ventana. La restauración al iniciar vuelve a conectar las pestañas guardadas; consulta [Proyectos](projects.md). No uses el cierre de ventanas como prueba de que se ha detenido un agente o una Misión programada.
 
 La automatización de escritorio permanece en la ventana inspeccionada por el agente, aunque cambies de ventana. Con `codenomad.inspect({targets:true})`, el agente puede enumerar las ventanas locales disponibles e inspeccionar otra por su identificador.
 La entrada nativa con puntero y teclado en la ventana de la aplicación se limita a su página principal. Usa las herramientas de vista previa web para la vista previa de una conversación.
@@ -38,7 +38,7 @@ Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes 
 
 ## Preferencias y restauración al iniciar {#preferences-startup}
 
-1. Abre Configuración desde la ventana que quieras configurar. Los puntos de entrada locales de escritorio enfocan la única ventana nativa de Preferencias con el proyecto/Location de esa ventana de origen.
+1. Abre **Configuración** desde la ventana de escritorio que quieras configurar. La ventana nativa usa la ubicación del proyecto activo, incluidos los proyectos remotos guardados.
 2. En **General**, activa o desactiva **Restaurar el estado anterior**.
 3. Para olvidar la disposición guardada de esa ventana, usa **Borrar el estado de inicio guardado**. Se aplica de inmediato, sin confirmación.
 
@@ -48,7 +48,7 @@ Cada pestaña de proyecto restaura su propia selección del panel derecho, modo 
 
 La ventana de Preferencias no tiene un estado de restauración independiente: estos controles apuntan a la ventana que la abrió. Si esa ventana se cerró, o es desconocida porque Preferencias se reabrió al iniciar, siguen la ventana usada más recientemente; un cambio preparado para otra ventana nunca se aplica, y los controles muestran primero el valor de la nueva ventana. Para configurar una ventana concreta, abre Preferencias desde ella. Los ajustes con ámbito de proyecto usan igualmente la Location de origen; sin ella no están disponibles. Cuando Preferencias se reabre al iniciar, se vuelven a conectar en cuanto ese proyecto termina de abrirse; mientras la carpeta sigue iniciándose, o está abierta en varias pestañas, permanecen no disponibles hasta que abras Preferencias desde la ventana deseada.
 
-Los clientes de navegador y remotos usan la configuración integrada.
+Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
 
 [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 

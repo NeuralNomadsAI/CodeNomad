@@ -4,7 +4,7 @@ Free and open-source (MIT). Desktop builds bundle the `codenomad-rs` backend and
 
 ## Desktop and mobile apps {#desktop}
 
-This guide covers CodeNomad 2.0. Open the [2.0 preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) and select the asset shown in the preview column. In the filenames below, `<version>` is `2.0.0-dev-20261207-3d6c77a8`. The automatic download button and the stable column are for the latest stable release.
+This guide covers CodeNomad 2.0. Open the [2.0 preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) and select the asset shown in the preview column. In the filenames below, `<version>` is `2.0.0-dev-20261207-3d6c77a8`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
 
 {{release}}
 

@@ -32,7 +32,7 @@ L’activation concerne tous les projets de la configuration, pas un dossier. Su
 
 Les extensions sont conservées à côté de la configuration CodeNomad (`panel-scripts.json`). Les profils qui partagent cette configuration partagent l’activation. Voir [Profils](desktop.md#data-profiles).
 
-**Réinitialiser** dans la personnalisation restaure seulement la disposition intégrée et n’active, ne désactive ni ne désinstalle les extensions.
+Dans la personnalisation, **Réinitialiser** restaure la disposition intégrée et conserve l’installation et l’activation des extensions.
 
 ## Remplacer ou supprimer {#replace-remove}
 

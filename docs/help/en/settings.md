@@ -4,8 +4,8 @@ Preferences uses the selected project's server for project settings, providers, 
 
 ## Open settings and identify the scope {#open-settings}
 
-1. Open **Settings** with the **Open settings** gear in the tab bar. Shortcuts such as **Manage Providers** in the model selector, the Missions panel gear or the **Settings** gear in the notification history open the matching section directly.
-2. Select a section. Local desktop windows open or focus one native Preferences window; browser, mobile and remote views use the embedded settings screen.
+1. Use the **Settings** gear in the tab bar. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
+2. Select a section. Shortcuts such as **Manage Providers** in the model selector and the gear in the Missions panel or notification history open the matching section directly.
 3. Check the setting's scope and any **Save** action before leaving.
 
 Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice API settings, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.

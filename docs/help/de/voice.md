@@ -4,7 +4,7 @@ Sprachfunktionen stehen auf dem Desktop und in unterstützten Browsern zur Verf�
 
 ## Sprache einrichten {#configure}
 
-Öffnen Sie **Einstellungen → Sprache**. Die Karten **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
+Öffnen Sie **Einstellungen → Sprache**. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext. **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
 
 1. Wählen Sie in **Diktat** in den lokalen Desktop-Einstellungen die [Geräte-Engine](#desktop-dictation). Browser verwenden die API.
 2. Öffnen Sie für API-Diktat und Wiedergabe **API-Zugangsdaten** auf einer der beiden Karten. Geben Sie den **API-Schlüssel** und optional **Basis-URL**, **Transkriptionsmodell** und **Sprachmodell (TTS)** ein. Für verschiedene Dienste aktivieren Sie **Getrennte Anbieter für Ein- und Ausgabe**, füllen deren Felder aus und wählen **Speichern**.
@@ -45,7 +45,7 @@ Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am 
 
 ### Desktop-Engine auswählen {#desktop-dictation}
 
-Wählen Sie in der lokalen Desktop-App unter **Einstellungen → Sprache → Diktat** die **Diktier-Engine auf diesem Gerät**. Die Wahl gilt für alle Projekte auf diesem Gerät. **API-Anbieter** nutzt die Einstellungen des verbundenen Servers und benötigt einen sicheren Kontext für das Mikrofon.
+Wählen Sie in der Desktop-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Die Auswahl gilt für alle Projekte auf diesem Gerät. **API-Anbieter** nutzt die Einstellungen des verbundenen Projektservers.
 
 - Ist die gespeicherte Engine nicht verfügbar, wählen Sie hier **Hex (lokal)**, sofern angeboten, oder **API-Anbieter**. Auf Intel-Macs und Macs mit macOS vor Version 15 verwenden Sie **API-Anbieter**.
 - Unter Sprache sehen Sie vorab, was Hex noch benötigt und wie groß der Download je Komponente und insgesamt ist. Ein Klick auf **Hex aktivieren** prüft kompatible Dateien, verwendet sie wieder, lädt Fehlendes und wählt das fertige Hex aus. Verfolgen Sie den Fortschritt dort; nutzen Sie **Hex-Aktivierung abbrechen** oder, wenn angeboten, **Hex-Aktivierung fortsetzen**. Bei Fehler oder Abbruch bleibt die bisherige Engine ausgewählt. Das Öffnen der Einstellungen, die Auswahl von bereits einsatzbereitem **Hex (lokal)** und das Diktieren lösen keinen Download aus.

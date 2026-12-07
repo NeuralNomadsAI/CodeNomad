@@ -8,7 +8,7 @@
 
 For a local project, the **File** menu and the Command Palette can open the active checkout in your file manager, terminal, or a supported editor. Use the actions on a row in **Files → Workspace** to open a file or folder in your system.
 
-Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. Closing a whole window, quitting or reloading preserves project connections for restoration; see [Projects](projects.md). Do not use closing windows as proof that an agent or scheduled Mission has stopped.
+Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. When you close or reload a window or quit the app, CodeNomad releases its backend project connections once the window state is saved. Startup restore reconnects the saved tabs; see [Projects](projects.md). Do not use closing windows as proof that an agent or scheduled Mission has stopped.
 
 Desktop automation stays on the window the agent inspected, even when you switch windows. The agent can list eligible local windows with `codenomad.inspect({targets:true})` and inspect another by its returned identifier.
 Native pointer and keyboard input in the app window requires its main page. Use the separate browser-preview tools for a conversation's web preview.
@@ -38,7 +38,7 @@ For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG`
 
 ## Preferences and startup restore {#preferences-startup}
 
-1. Open Settings from the window you want to configure. Local desktop entry points focus the single native Preferences window with that opener's project/Location.
+1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
 2. In **General**, turn **Restore previous state** on or off.
 3. To forget that window's saved layout, use **Clear saved startup state**. It applies immediately, without a confirmation.
 
@@ -48,7 +48,7 @@ Each project tab restores its own right-panel selection, Files mode and Mission 
 
 The Preferences window does not own a separate restore state: these controls target the window that opened it. When that window has closed, or is unknown because Preferences reopened at launch, they follow the most recently used window instead; a change prepared for another window is never applied, and the controls first show the new window's value. To configure a specific window, open Preferences from it. Project-scoped settings likewise use the opener's Location; they stay unavailable without one. When Preferences reopens at launch, they reconnect once that project has finished opening; while the folder is still starting, or open in several tabs, they stay unavailable until you open Preferences from the intended window.
 
-Browser and remote clients use embedded settings.
+Browser and mobile apps show settings inside the main view.
 
 [Restore remote tabs](projects.md#restore-remote-tabs).
 

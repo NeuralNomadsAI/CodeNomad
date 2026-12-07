@@ -28,7 +28,7 @@ CodeNomad conecta tu espacio de trabajo a un servicio compartido de OpenCode en 
 
 El sitio público de ayuda funciona sin CodeNomad, sin su backend y sin iniciar sesión. **Ayuda → Ayuda de CodeNomad** en escritorio y **Abrir ayuda** en la paleta de comandos lo abren por separado en el idioma actual de la interfaz. Los cambios de idioma no traducen las conversaciones almacenadas.
 
-**Configuración** abre la ventana nativa de **Preferencias** en un cliente de escritorio local; los clientes de navegador y remotos usan la configuración integrada. Las rutas como **Configuración → Proveedores** identifican la misma sección de configuración en ambas superficies.
+La aplicación de escritorio abre una ventana nativa de **Configuración**, incluso desde un proyecto remoto guardado. En el navegador y las aplicaciones móviles, los ajustes aparecen en la vista principal. Rutas como **Configuración → Proveedores** señalan la misma sección en ambas vistas.
 
 Para un espacio de trabajo de navegador independiente en un equipo preparado, la [guía del servidor](server.md) explica cómo ejecutar `codenomad-rs` y sus requisitos de autenticación y TLS:
 
@@ -41,7 +41,7 @@ codenomad-rs serve --generate-token
 | Función | Escritorio local | Navegador directo (WASM) | Aplicación Android y Control remoto |
 | --- | --- | --- | --- |
 | Proyectos, conversaciones, archivos e historial | Carpetas del backend y sesiones nativas | Carpetas y sesiones del servidor conectado | Superficies autorizadas del espacio de trabajo anfitrión (Android usa el selector de archivos del sistema para adjuntos y archivos guardados) |
-| Preferencias y ventanas de escritorio | Preferencias nativas y varias ventanas de escritorio | Configuración integrada en el navegador | Configuración integrada; los controles exclusivos del escritorio anfitrión no están disponibles |
+| Ajustes y ventanas | Ajustes nativos y varias ventanas de escritorio | Ajustes integrados | Ajustes integrados en móvil y web; ventana nativa en escritorio |
 | Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
 | Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
 | Autenticación | Sesión local gestionada o contraseña | Contraseña o token en HTTP de bucle local; emparejamiento en HTTPS | Enlace de emparejamiento; Android también escanea el código QR |

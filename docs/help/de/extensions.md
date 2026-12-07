@@ -32,7 +32,7 @@ Aktivierung gilt konfigurationsweit über Projekte hinweg, nicht pro Ordner. Bei
 
 Erweiterungen liegen neben der CodeNomad-Konfiguration (`panel-scripts.json`). Profile mit derselben Konfiguration teilen die Aktivierung. Siehe [Profile](desktop.md#data-profiles).
 
-**Zurücksetzen** in der Anpassung stellt nur integriertes Layout wieder her und aktiviert, deaktiviert oder deinstalliert keine Erweiterungen.
+**Zurücksetzen** stellt im Anpassungsmenü das integrierte Layout wieder her und lässt Installation und Aktivierung der Erweiterungen unverändert.
 
 ## Ersetzen oder entfernen {#replace-remove}
 

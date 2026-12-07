@@ -4,8 +4,8 @@ Das Einstellungsfenster verwendet den Server des ausgewählten Projekts für Pro
 
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 
-1. Öffnen Sie **Einstellungen** über das Zahnrad **Einstellungen öffnen** in der Tab-Leiste. Direktzugänge wie **Anbieter verwalten** in der Modellauswahl, das Zahnrad des Missionspanels oder das Zahnrad **Einstellungen** im Benachrichtigungsverlauf öffnen direkt den passenden Abschnitt.
-2. Wählen Sie einen Abschnitt. Lokale Desktop-Fenster öffnen oder fokussieren ein natives Einstellungsfenster; Browser-, Mobil- und Remote-Ansichten verwenden die eingebettete Einstellungsseite.
+1. Verwenden Sie das Zahnrad **Einstellungen** in der Tab-Leiste. Die Desktop-App öffnet ein natives Fenster, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen Einstellungen in der Hauptansicht.
+2. Wählen Sie einen Abschnitt. Aktionen wie **Anbieter verwalten** in der Modellauswahl und das Zahnrad im Missionsbereich oder Benachrichtigungsverlauf öffnen den passenden Abschnitt direkt.
 3. Prüfen Sie vor dem Verlassen den Geltungsbereich und mögliche **Speichern**-Aktionen.
 
 Die meisten Auswahlen wirken sofort, auch die Missionsvorgaben, die jede Änderung sofort speichern. Einstellungen für Sprach-APIs, eigene Palettenfarben und Konfigurationsdateien erfordern **Speichern**. Klicken oder tippen Sie auf das **i** neben dem Einstellungstitel oder drücken Sie Eingabe für eine kurze Erklärung; ein erneuter Klick schließt sie. Hat die Einstellung einen eigenen Hilfeabschnitt, öffnet das **i** diesen Abschnitt in der Oberflächensprache im Systembrowser oder in einem separaten Tab. **Einstellungen → Info** enthält außerdem die Karte **CodeNomad unterstützen**: **Sponsern oder mitwirken** öffnet die Seite [CodeNomad unterstützen](sponsor.md).

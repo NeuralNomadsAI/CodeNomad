@@ -8,7 +8,7 @@ Use the repository for bug reports, current releases and contributions. The [tro
 2. Select **Report a bug** to open the GitHub issue form.
 3. Review the prefilled version/client information. Add a minimal reproduction, expected behavior and actual result, then submit through GitHub.
 
-The action prefills only the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), your operating system, the client type (with the user agent in a web browser) and the server's operating system. Review the draft before submitting it on GitHub.
+The action prefills the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), client OS and runtime, window context, UI source, and server OS and architecture. In a browser it also includes the user agent. Review the draft before submitting it on GitHub.
 
 If you need more diagnostics, **Copy to clipboard** or **Download .txt** produces a separate report. That fuller report can contain local paths and network addresses: review and redact it before attaching it. A screenshot or log excerpt can still contain secrets even when the automatic diagnostic report excludes authentication secrets.
 

@@ -35,7 +35,7 @@ With multiple saved credentials on a supported integration, **Auto-select accoun
 
 Only a full current account triggers switching; merely having a fuller alternative does not. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console and Claude may use an unknown-quota candidate unless a recent native quota failure marks it exhausted.
 
-This is **not in-flight failover**. It neither retries failed requests nor replays prompts, commands or mutations. It does not rotate environment connections, arbitrary providers, pay-as-you-go balances or external Claude Code logins.
+Automatic selection applies before dispatch and only to the eligible saved credentials above. After a failure, check the session's state before resending a prompt, command or other action.
 
 ## Model visibility, favorites and Thinking {#models}
 

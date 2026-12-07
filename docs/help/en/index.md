@@ -28,7 +28,7 @@ CodeNomad connects your workspace to one shared OpenCode background service. Ses
 
 The public help site works without CodeNomad, its backend or a login. **Help → CodeNomad Help** on desktop and **Open help** in the command palette open it separately in the current UI language. Language changes do not translate stored conversations.
 
-**Settings** opens the native **Preferences** window in a local desktop client; browser and remote clients use embedded settings. Paths such as **Settings → Providers** identify the same settings section in either surface.
+The desktop app opens a native **Settings** window, including from saved remote projects. Browser and mobile apps show settings inside the main view. Paths such as **Settings → Providers** identify the same section in either view.
 
 For a standalone browser workspace on a prepared host, the [server guide](server.md) explains running `codenomad-rs` and its authentication/TLS requirements:
 
@@ -41,7 +41,7 @@ codenomad-rs serve --generate-token
 | Capability | Local desktop | Direct browser (WASM) | Android app & Remote Control |
 | --- | --- | --- | --- |
 | Projects, conversations, files and history | Backend's folders and native sessions | Connected server's folders and sessions | Host's authorized workspace surfaces (Android uses the system file picker for attachments and saved files) |
-| Preferences and desktop windows | Native Preferences and multiple desktop windows | Embedded settings in the browser | Embedded settings; host-only desktop controls unavailable |
+| Settings and windows | Native Settings and multiple desktop windows | Embedded settings | Embedded settings on mobile and web; native Settings in the desktop app |
 | Session browser preview | Native WebView (WebView2, WKWebView, WebKitGTK) on Windows, macOS and Linux | Iframe where available | Android WebView in the Android app; iframe in a browser while the host allows web previews |
 | Native desktop/browser automation | Owned local windows and previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
 | Authentication | Managed local session or password | Password/bootstrap on loopback HTTP; pairing on HTTPS | Pairing link; Android also scans the pairing QR code |

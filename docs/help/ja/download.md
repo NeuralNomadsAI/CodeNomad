@@ -4,7 +4,7 @@
 
 ## デスクトップとモバイルのアプリ {#desktop}
 
-このガイドは CodeNomad 2.0 に対応しています。[2.0 プレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)を開き、プレビュー列のファイルを選びます。下のファイル名の `<version>` は `2.0.0-dev-20261207-3d6c77a8` です。自動ダウンロードボタンと安定版の列は最新の安定版を提供します。
+このガイドは CodeNomad 2.0 に対応しています。[2.0 プレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)を開き、プレビュー列のファイルを選びます。下のファイル名の `<version>` は `2.0.0-dev-20261207-3d6c77a8` です。デスクトップでは自動ダウンロードボタンと安定版の列が最新の安定版を案内します。スマートフォンとタブレットではボタンが[モバイルアクセスガイド](mobile.md)を開きます。
 
 {{release}}
 

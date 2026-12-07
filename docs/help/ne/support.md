@@ -8,7 +8,7 @@ bug report, current release र contribution का लागि repository प�
 2. GitHub issue form खोल्न **बग रिपोर्ट गर्नुहोस्** चयन गर्नुहोस्।
 3. prefilled version/client जानकारी समीक्षा गर्नुहोस्। न्यूनतम reproduction, अपेक्षित व्यवहार र वास्तविक नतिजा थपेर GitHub बाट बुझाउनुहोस्।
 
-कार्यले CodeNomad र OpenCode संस्करण (चलिरहेको सेवा स्थापितभन्दा फरक भए त्यो पनि), OS, क्लाइन्ट प्रकार (ब्राउजर भए user agent) र सर्भरको OS मात्र भर्छ। GitHub मा पठाउनुअघि मस्यौदा समीक्षा गर्नुहोस्।
+कार्यले CodeNomad र OpenCode संस्करण (चलिरहेको सेवा स्थापितभन्दा फरक भए त्यो पनि), क्लाइन्ट OS र रनटाइम, सञ्झ्याल सन्दर्भ, UI स्रोत र सर्भरको OS तथा आर्किटेक्चर भर्छ। ब्राउजरमा user agent पनि समेटिन्छ। GitHub मा पठाउनुअघि मस्यौदा समीक्षा गर्नुहोस्।
 
 थप निदान चाहिए **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** ले छुट्टै report बनाउँछ। त्यस विस्तृत report मा local path र network address हुन सक्छन्: attach अघि review/redact गर्नुहोस्। automatic diagnostic report ले authentication secret हटाए पनि screenshot वा log अंशमा secret हुन सक्छन्।
 

@@ -4,7 +4,7 @@ Usa las funciones de voz en escritorio y navegadores compatibles. Las aplicacion
 
 ## Configurar Voz {#configure}
 
-Abre **Preferencias → Voz** (**Configuración → Voz** en un navegador o una ventana remota). Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
+Abre **Configuración → Voz**. En escritorio se abre la ventana nativa de ajustes también para proyectos remotos guardados. En el navegador, los ajustes están en la vista principal y la captura por micrófono requiere un contexto seguro. Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
 
 1. En **Dictado**, elige el [motor del dispositivo](#desktop-dictation) en las preferencias locales. El navegador usa la API.
 2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
@@ -45,7 +45,7 @@ Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones p
 
 ### Elegir un motor en el escritorio {#desktop-dictation}
 
-En **Preferencias → Voz → Dictado** de la aplicación de escritorio local, elige el **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos del dispositivo. **Proveedor de API** usa los ajustes del servidor conectado y necesita un contexto seguro para el micrófono.
+En escritorio, abre **Configuración → Voz → Dictado** y configura **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos de este dispositivo. **Proveedor de API** usa los ajustes del servidor del proyecto conectado.
 
 - Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o **Proveedor de API**. En los Mac Intel o con una versión anterior a macOS 15, usa **Proveedor de API**.
 - Voz muestra qué componentes faltan y el tamaño de descarga de cada uno y del total. Un clic en **Activar Hex** verifica y reutiliza los archivos compatibles, descarga lo que falta y selecciona Hex cuando está listo. Sigue el progreso en Voz. Puedes usar **Cancelar la activación de Hex** y, cuando aparezca, **Reanudar la activación de Hex**. Si falla o se cancela, se mantiene el motor anterior. Abrir Preferencias, seleccionar **Hex (local)** cuando ya está listo o dictar con él no inicia otra descarga.

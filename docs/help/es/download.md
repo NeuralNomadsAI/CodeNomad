@@ -4,7 +4,7 @@ Gratis y de código abierto (MIT). La aplicación de escritorio incluye `codenom
 
 ## Aplicaciones de escritorio y móviles {#desktop}
 
-Esta guía cubre CodeNomad 2.0. Abre la [versión preliminar 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) y elige el archivo de la columna de vista previa. En los nombres de abajo, `<version>` es `2.0.0-dev-20261207-3d6c77a8`. El botón automático y la columna estable ofrecen la última versión estable.
+Esta guía cubre CodeNomad 2.0. Abre la [versión preliminar 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) y elige el archivo de la columna de vista previa. En los nombres de abajo, `<version>` es `2.0.0-dev-20261207-3d6c77a8`. En el escritorio, el botón automático y la columna estable ofrecen la última versión estable. En teléfonos y tabletas, el botón abre la [guía de acceso móvil](mobile.md).
 
 {{release}}
 

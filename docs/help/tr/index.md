@@ -28,7 +28,7 @@ CodeNomad çalışma alanınızı tek, paylaşılan OpenCode arka plan hizmetine
 
 Kamu yardım sitesi CodeNomad, arka ucu veya oturum açma bilgileri olmadan çalışır. Masaüstündeki **Yardım → CodeNomad Yardımı** ve komut paletindeki **Yardımı aç**, onu geçerli kullanıcı arayüzü dilinde ayrı ayrı açar. Dil değişiklikleri saklanan konuşmaları çevirmez.
 
-**Ayarlar**, yerel **Preferences** penceresini yerel bir masaüstü istemcisinde açar; tarayıcı ve uzak istemciler yerleşik ayarları kullanır. **Ayarlar → Provider'lar** gibi yollar her iki yüzeyde de aynı ayarlar bölümünü tanımlar.
+Masaüstü uygulaması kayıtlı uzak projelerden de yerel **Ayarlar** penceresini açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir. **Ayarlar → Provider'lar** gibi yollar iki görünümde de aynı bölümü gösterir.
 
 Hazırlanmış bir ana bilgisayarda bağımsız bir tarayıcı çalışma alanı için, [sunucu kılavuzu](server.md) `codenomad-rs` çalıştırmayı ve kimlik doğrulama/TLS gereksinimlerini açıklar:
 
@@ -41,7 +41,7 @@ codenomad-rs serve --generate-token
 | Yetenek | Yerel masaüstü | Doğrudan tarayıcı (WASM) | Android uygulaması ve Uzaktan Kontrol |
 | --- | --- | --- | --- |
 | Projeler, konuşmalar, dosyalar ve geçmiş | Arka ucun klasörleri ve yerel oturumlar | Bağlı sunucunun klasörleri ve oturumları | Ana bilgisayarın yetkili çalışma alanı yüzeyleri (Android, ekler ve kaydedilen dosyalar için sistem dosya seçicisini kullanır) |
-| Tercihler ve masaüstü pencereleri | Yerel Tercihler ve birden çok masaüstü penceresi | Tarayıcıda yerleşik ayarlar | Yerel olmayan yerleşik ayarlar; yalnızca ana bilgisayara özgü masaüstü denetimleri kullanılamaz |
+| Ayarlar ve pencereler | Yerel ayar penceresi ve birden fazla masaüstü penceresi | Gömülü ayarlar | Mobil ve web’de gömülü ayarlar; masaüstü uygulamasında yerel pencere |
 | Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
 | Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
 | Kimlik doğrulama | Yönetilen yerel oturum veya parola | Döngüsel HTTP’de parola veya ilk kurulum belirteci; HTTPS’de eşleştirme | Eşleştirme bağlantısı; Android QR kodunu da tarar |

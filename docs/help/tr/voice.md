@@ -4,7 +4,7 @@ Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Androi
 
 ## Ses ayarlarını yapılandırın {#configure}
 
-**Tercihler → Ses** bölümünü açın (tarayıcıda veya uzak pencerede **Ayarlar → Ses**). **Dikte**, **Oynatma** ve **Sohbet** kartlarının her biri kendi durumunu gösterir.
+**Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
 
 1. Yerel masaüstü ayarlarında **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı API’yi kullanır.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
@@ -45,7 +45,7 @@ Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırı
 
 ### Masaüstünde motor seçin {#desktop-dictation}
 
-Yerel masaüstü uygulamasında **Tercihler → Ses → Dikte** bölümünden **Bu cihazdaki dikte motoru** seçeneğini ayarlayın. Seçim cihazdaki tüm projeler için geçerlidir. **API sağlayıcısı**, bağlı sunucunun ayarlarını kullanır ve mikrofon için güvenli bir bağlam gerektirir.
+Masaüstünde **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Seçim bu cihazdaki tüm projelere uygulanır. **API sağlayıcısı** bağlı projenin sunucu ayarlarını kullanır.
 
 - Kayıtlı motor kullanılamıyorsa burada varsa **Hex (yerel)** veya **API sağlayıcısı** seçin. Intel Mac’lerde ve macOS 15 öncesi sürümlerde **API sağlayıcısı** kullanın.
 - Ses bölümünde Hex için eksik bileşenler, her bileşenin indirme boyutu ve toplam boyut gösterilir. **Hex’i etkinleştir** düğmesine bir kez basmak uyumlu dosyaları doğrulayıp yeniden kullanır, eksikleri indirir ve hazır olduğunda Hex’i seçer. İlerlemeyi burada izleyin. **Hex etkinleştirmesini iptal et** ile durdurabilir, seçenek sunulduğunda **Hex etkinleştirmesini sürdür** ile devam edebilirsiniz. Başarısızlık veya iptal durumunda önceki motor seçili kalır. Ayarları açmak, hazır **Hex (yerel)** seçeneğini seçmek veya onunla dikte etmek yeniden indirme başlatmaz.

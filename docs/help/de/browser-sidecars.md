@@ -20,9 +20,9 @@ Jede Registerkarte speichert ihre Chat-/Vorschauwahl; die Sitzung speichert geme
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Schließen der Vorschau oder des Tabs, Trennen des Servers oder Beenden beendet die Live-Seite. Beim erneuten Öffnen werden Adresse und Verlauf geladen, ungespeicherte Eingaben gehen verloren. Halten Sie interne Ladeadressen privat.
 
-Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwischenablage, Link-Ziehen und Downloads funktionieren, unter Windows und Linux auch Drucken und Seitendialoge. Eine interne Ladeadresse, die aus einem Link kopiert oder mit einer Seite gedruckt wird, öffnet sich nur auf diesem Computer, solange die Vorschau geöffnet ist. Kamera, Mikrofon, Standort und Benachrichtigungen bleiben verweigert. Speichern Sie die Arbeit der Seite vor dem Schließen.
-
 Die Vorschau-Bedienelemente erscheinen, sobald der Host und der Server des entfernten Projekts die Verfügbarkeit der Vorschau bestätigen.
+
+Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwischenablage, Link-Ziehen und Downloads funktionieren, unter Windows und Linux auch Drucken und Seitendialoge. Eine interne Ladeadresse, die aus einem Link kopiert oder mit einer Seite gedruckt wird, öffnet sich nur auf diesem Computer, solange die Vorschau geöffnet ist. Kamera, Mikrofon, Standort und Benachrichtigungen bleiben verweigert. Speichern Sie die Arbeit der Seite vor dem Schließen.
 
 Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten beendet Vorschauen und ihre WebSockets; beim Neuladen verschwindet **Web-Vorschau öffnen**. Beenden Sie die Vorschauen eines gekoppelten Geräts mit [**Widerrufen** auf dem Host](remote-control.md#paired-devices).
 
@@ -70,7 +70,7 @@ Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fens
 | Mobile Ansichtsgröße | 390 × 844 |
 | Mobiles Querformat | 844 × 390 |
 
-Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität, Ausrichtung, Touch und DPR 2,75. Unter macOS und Linux verwenden sie eine mobile WebKit-Identität und passen den CSS-Viewport unabhängig vom App-Zoom an; native Grenzen für Pixeldichte und Eingabe gelten. Auf allen drei Plattformen lädt die Seite beim Aktivieren, Wechseln und Verlassen der mobilen Emulation neu. Im Browser-Iframe ändern sich nur die Maße. Speichern Sie Ihre Arbeit auf der Seite, bevor Sie die Vorgabe wechseln.
+Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität, Ausrichtung, Touch und DPR 2,75. Unter macOS und Linux verwenden sie eine mobile WebKit-Identität und passen den CSS-Viewport unabhängig vom App-Zoom an; native Grenzen für Pixeldichte und Eingabe gelten. Auf allen drei Plattformen lädt die Seite beim Aktivieren, Wechseln und Verlassen der mobilen Emulation neu. Im Browser-Iframe ändern sich nur die Maße. Die Profile dienen als Layoutreferenz. Telefontastaturen, Systemleisten und Texteinstellungen mobiler Betriebssysteme bleiben außen vor. Speichern Sie Ihre Arbeit auf der Seite, bevor Sie die Vorgabe wechseln.
 
 ## SideCar registrieren {#register-sidecar}
 

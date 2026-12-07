@@ -28,7 +28,7 @@ CodeNomad relie votre espace de travail à un service OpenCode partagé en arri�
 
 Le site d’aide public fonctionne sans CodeNomad, son backend ni connexion. **Aide → Aide de CodeNomad** sur ordinateur et **Ouvrir l’aide** dans la palette de commandes l’ouvrent séparément dans la langue actuelle de l’interface. Changer de langue ne traduit pas les conversations enregistrées.
 
-**Paramètres** ouvre la fenêtre native **Préférences** dans un client de bureau local ; les clients navigateur et distants utilisent les paramètres intégrés. Les chemins tels que **Paramètres → Fournisseurs** désignent la même section dans les deux interfaces.
+L’application de bureau ouvre une fenêtre native **Paramètres**, même depuis un projet distant enregistré. Dans les applications web et mobiles, les paramètres s’affichent dans la vue principale. Un chemin comme **Paramètres → Fournisseurs** désigne la même section dans les deux interfaces.
 
 Pour un espace de travail autonome dans un navigateur sur un hôte préparé, le [guide du serveur](server.md) explique comment exécuter `codenomad-rs` et ses exigences d’authentification/TLS :
 
@@ -41,7 +41,7 @@ codenomad-rs serve --generate-token
 | Fonctionnalité | Bureau local | Navigateur direct (WASM) | Application Android et Contrôle à distance |
 | --- | --- | --- | --- |
 | Projets, conversations, fichiers et historique | Dossiers du backend et sessions natives | Dossiers et sessions du serveur connecté | Surfaces autorisées de l’espace de travail de l’hôte (Android utilise le sélecteur de fichiers système pour les pièces jointes et les fichiers enregistrés) |
-| Préférences et fenêtres de bureau | Préférences natives et plusieurs fenêtres de bureau | Paramètres intégrés dans le navigateur | Paramètres intégrés ; commandes réservées au bureau hôte indisponibles |
+| Paramètres et fenêtres | Fenêtre native de paramètres et plusieurs fenêtres de bureau | Paramètres intégrés | Paramètres intégrés sur mobile et web ; fenêtre native sur ordinateur |
 | Aperçu navigateur de session | WebView native (WebView2, WKWebView, WebKitGTK) sous Windows, macOS et Linux | Iframe si disponible | WebView Android dans l’application Android ; iframe dans un navigateur tant que l’hôte autorise les aperçus web |
 | Automatisation native du bureau/navigateur | Fenêtres et aperçus locaux détenus | Ne remplace pas l’automatisation native du bureau | Points d’accès d’automatisation réservés à l’hôte indisponibles |
 | Authentification | Session locale gérée ou mot de passe | Mot de passe ou jeton sur HTTP de bouclage ; appairage en HTTPS | Lien d’appairage ; Android peut aussi scanner le QR code |

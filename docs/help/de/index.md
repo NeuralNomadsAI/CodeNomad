@@ -28,7 +28,7 @@ CodeNomad verbindet Ihren Arbeitsbereich mit einem gemeinsam genutzten OpenCode-
 
 Die öffentliche Hilfe funktioniert ohne CodeNomad, dessen Backend oder Anmeldung. **Hilfe → CodeNomad-Hilfe** auf dem Desktop und **Hilfe öffnen** in der Befehlspalette öffnen sie separat in der aktuellen Oberflächensprache. Sprachänderungen übersetzen keine gespeicherten Unterhaltungen.
 
-**Einstellungen** öffnet in einem lokalen Desktop-Client das native Fenster **Einstellungen**; Browser- und Remote-Clients verwenden eingebettete Einstellungen. Pfade wie **Einstellungen → Anbieter** bezeichnen auf beiden Oberflächen denselben Einstellungsbereich.
+Die Desktop-App öffnet ein natives Fenster **Einstellungen**, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen die Einstellungen in der Hauptansicht. Pfade wie **Einstellungen → Anbieter** meinen in beiden Ansichten denselben Abschnitt.
 
 Für einen eigenständigen Browser-Arbeitsbereich auf einem vorbereiteten Host erklärt die [Server-Anleitung](server.md) den Betrieb von `codenomad-rs` sowie die Anforderungen an Authentifizierung und TLS:
 
@@ -41,7 +41,7 @@ codenomad-rs serve --generate-token
 | Funktion | Lokaler Desktop | Direkter Browser (WASM) | Android-App & Fernsteuerung |
 | --- | --- | --- | --- |
 | Projekte, Unterhaltungen, Dateien und Verlauf | Ordner und native Sitzungen des Backends | Ordner und Sitzungen des verbundenen Servers | Autorisierte Arbeitsbereichsoberflächen des Hosts (Android nutzt die System-Dateiauswahl für Anhänge und gespeicherte Dateien) |
-| Einstellungen und Desktop-Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen im Browser | Eingebettete Einstellungen; nur auf dem Host verfügbare Desktop-Steuerung nicht verfügbar |
+| Einstellungen und Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen | Eingebettet in Browser- und Mobil-Apps; natives Fenster in der Desktop-App |
 | Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
 | Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
 | Authentifizierung | Verwaltete lokale Sitzung oder Kennwort | Kennwort oder Starttoken über Loopback-HTTP; Kopplung über HTTPS | Kopplungslink; Android scannt auch den QR-Code |

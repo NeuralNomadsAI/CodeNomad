@@ -4,7 +4,7 @@ Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs co
 
 ## Configurer la voix {#configure}
 
-Ouvrez **Préférences → Voix** (**Paramètres → Voix** dans un navigateur ou une fenêtre distante). Les cartes **Dictée**, **Lecture** et **Conversation** affichent chacune leur état.
+Ouvrez **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé. Les cartes **Dictée**, **Lecture** et **Conversation** affichent leur état.
 
 1. Dans **Dictée**, choisissez le [moteur de cet appareil](#desktop-dictation) dans les préférences locales. Le navigateur utilise l’API.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
@@ -45,7 +45,7 @@ Les enregistrements locaux Hex s’arrêtent à 120 secondes. Les enregistrement
 
 ### Choisir un moteur sur ordinateur {#desktop-dictation}
 
-Dans **Préférences → Voix → Dictée** sur le bureau local, sélectionnez **Moteur de dictée sur cet appareil**. Ce choix vaut pour tous les projets sur cet appareil. **Fournisseur API** utilise les réglages du serveur connecté et nécessite un contexte sécurisé pour le microphone.
+Sur ordinateur, ouvrez **Paramètres → Voix → Dictée** et réglez **Moteur de dictée sur cet appareil**. Le choix s’applique à tous les projets de cet appareil. **Fournisseur API** utilise les réglages du serveur du projet connecté.
 
 - Si le moteur enregistré est indisponible, choisissez ici **Hex (local)** s’il est proposé, ou **Fournisseur API**. Sur un Mac Intel ou sous macOS antérieur à la version 15, utilisez **Fournisseur API**.
 - Voix indique ce qui manque à Hex, le volume à télécharger pour chaque composant et le total. Un clic sur **Activer Hex** vérifie et réutilise les fichiers compatibles, télécharge ce qui manque, puis sélectionne Hex dès qu’il est prêt. Suivez la progression dans Voix ; utilisez **Annuler l’activation de Hex** pour arrêter et **Reprendre l’activation de Hex** lorsque l’action est proposée. En cas d’échec ou d’annulation, le moteur précédent reste sélectionné. Rouvrir les préférences, sélectionner **Hex (local)** déjà prêt ou dicter avec ne déclenche aucun téléchargement.

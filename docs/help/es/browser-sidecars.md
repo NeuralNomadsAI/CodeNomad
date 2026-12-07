@@ -20,9 +20,9 @@ Cada pestaña guarda su elección de chat/vista previa; la sesión guarda la URL
 
 Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Cerrar la vista previa o su pestaña, desconectar el servidor o salir termina la página activa. Al reabrir se cargan la dirección y el historial, no los cambios sin guardar. Mantén privadas las direcciones internas.
 
-En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces y las descargas, y también la impresión y los diálogos de página en Windows y Linux. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
-
 Los controles aparecen cuando el anfitrión y el servidor del proyecto remoto confirman que las vistas previas están disponibles.
+
+En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces y las descargas, y también la impresión y los diálogos de página en Windows y Linux. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
 
 En el host, **Vistas previas web** está activado por defecto en **Configuración → Acceso remoto → Control remoto**. Desactivarlo cierra las vistas previas y sus WebSockets; al recargar se oculta **Abrir vista previa web**. Para cerrar las vistas previas de un dispositivo emparejado, usa [**Revocar** en el host](remote-control.md#paired-devices).
 
@@ -70,7 +70,7 @@ Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNom
 | Área visible móvil | 390 × 844 |
 | Móvil horizontal | 844 × 390 |
 
-En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chromium, orientación, entrada táctil y DPR 2,75. En macOS y Linux aplican una identidad móvil WebKit y ajustan la ventana gráfica CSS independientemente del zoom, con los límites de densidad y entrada nativos. En las tres plataformas, la página se recarga al entrar, cambiar o salir de la emulación móvil. En el iframe del navegador solo cambian las dimensiones. Guarda el trabajo antes de cambiar el ajuste.
+En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chromium, orientación, entrada táctil y DPR 2,75. En macOS y Linux aplican una identidad móvil WebKit y ajustan la ventana gráfica CSS independientemente del zoom, con los límites de densidad y entrada nativos. En las tres plataformas, la página se recarga al entrar, cambiar o salir de la emulación móvil. En el iframe del navegador solo cambian las dimensiones. Estos perfiles sirven de referencia de diseño y quedan fuera de su alcance el teclado, las barras del sistema y los ajustes de texto del sistema móvil. Guarda el trabajo antes de cambiar el ajuste.
 
 ## Registrar un SideCar {#register-sidecar}
 

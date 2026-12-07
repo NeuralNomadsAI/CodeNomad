@@ -4,7 +4,7 @@ Gratuit et open source (MIT). L’application de bureau inclut `codenomad-rs` et
 
 ## Applications de bureau et mobiles {#desktop}
 
-Ce guide concerne CodeNomad 2.0. Ouvrez la [préversion 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) et prenez le fichier indiqué dans la colonne de préversion. Dans les noms ci-dessous, `<version>` vaut `2.0.0-dev-20261207-3d6c77a8`. Le téléchargement automatique et la colonne stable proposent la dernière version stable.
+Ce guide concerne CodeNomad 2.0. Ouvrez la [préversion 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) et prenez le fichier indiqué dans la colonne de préversion. Dans les noms ci-dessous, `<version>` vaut `2.0.0-dev-20261207-3d6c77a8`. Sur ordinateur, le bouton automatique et la colonne stable proposent la dernière version stable. Sur téléphone ou tablette, le bouton ouvre le [guide d’accès mobile](mobile.md).
 
 {{release}}
 

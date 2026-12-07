@@ -38,7 +38,7 @@
 3. `codenomad-rs` のバイナリと、隣接する `public/` および `plugins/` の両方を、同じサーバーアーカイブの内容に置き換えます。ソースから作成する場合は[ソースからのビルド](support.md#build-from-source)を参照してください。
 4. 同じ `--config` パス、認証および TLS フラグで `codenomad-rs` を再起動します。[スタンドアロンサーバー](server.md)を参照してください。
 
-対応するスタンドアロンインストールでは、`codenomad-rs --upgrade` で実行ファイル、Web UI、同梱プラグインを更新できます。[スタンドアロンサーバー](server.md)を参照してください。
+対応するスタンドアロンインストールでは、`codenomad-rs --upgrade` がバイナリ、Web UI、同梱プラグインを置き換えます。フィードは引数、`CODENOMAD_UPDATE_FEED`、インストール済みバージョンに基づく既定値の順で選びます。設定の **アップデートチャネル** はアプリで提示するリリースを決めます。[スタンドアロンサーバー](server.md)を参照してください。
 
 ## OpenCode の保守は分けて扱う {#opencode-separate}
 

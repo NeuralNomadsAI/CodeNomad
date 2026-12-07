@@ -35,7 +35,7 @@ Bei mehreren gespeicherten Zugangsdaten einer unterstützten Integration aktivie
 
 Nur ein ausgeschöpftes aktuelles Konto löst einen Wechsel aus; eine bloß größere verfügbare Alternative nicht. Codex, Copilot und Coding-Pläne benötigen einen nachweislich verfügbaren Kandidaten. Go, Console und Claude können Kandidaten mit unbekanntem Kontingent verwenden, sofern sie nicht durch einen kürzlichen nativen Kontingentfehler als ausgeschöpft markiert sind.
 
-Dies ist **kein Failover während der Ausführung**. Es wiederholt weder fehlgeschlagene Anfragen noch Prompts, Befehle oder Änderungen. Es rotiert keine Umgebungsverbindungen, beliebigen Anbieter, nutzungsabhängigen Guthaben oder externen Claude-Code-Anmeldungen.
+Die automatische Auswahl greift vor dem Senden und nur für die oben genannten geeigneten gespeicherten Zugangsdaten. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
 
 ## Modellsichtbarkeit, Favoriten und Denken {#models}
 

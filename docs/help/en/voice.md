@@ -4,7 +4,7 @@ Use voice features in a desktop client or supported browser. The Android and iPh
 
 ## Set up Voice {#configure}
 
-Open **Preferences → Voice** (**Settings → Voice** in a browser or remote window). The **Dictation**, **Playback** and **Conversation** cards each show their status.
+Open **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context. The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
 1. In **Dictation**, choose the [device engine](#desktop-dictation) in local desktop Preferences. Browser clients use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
@@ -45,7 +45,7 @@ Local Hex recordings stop at 120 seconds. API recordings stop automatically at t
 
 ### Choose a desktop engine {#desktop-dictation}
 
-In local desktop **Preferences → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected server's API settings and requires a secure context for microphone access.
+In desktop **Settings → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected project's server settings.
 
 - If your saved engine is unavailable, choose **Hex (local)** if offered, or **API provider**. On Intel Macs and Macs running versions before macOS 15, use **API provider**.
 - **Dictation** shows the remaining download size, per component and in total, before you choose **Activate Hex**. Activation verifies and reuses compatible files, downloads what is missing, and selects Hex when ready. Use **Cancel Hex activation** to stop or **Resume Hex activation** when offered. Failure or cancellation keeps your previous engine. Selecting ready **Hex (local)** starts no download.

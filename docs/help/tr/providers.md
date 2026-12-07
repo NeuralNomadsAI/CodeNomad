@@ -35,7 +35,7 @@ Desteklenen entegrasyonda birden fazla kayıtlı kimlik bilgisi varsa **Hesabı 
 
 Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console ve Claude, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
 
-Bu, **devam eden istek için otomatik geçiş değildir**. Başarısız istekleri yeniden denemez; istemleri, komutları veya değişiklik işlemlerini yeniden yürütmez. Ortam bağlantılarını, isteğe bağlı sağlayıcıları, kullandıkça öde bakiyelerini veya harici Claude Code girişlerini döndürmez.
+Otomatik seçim gönderimden önce yapılır ve yalnızca yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
 
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 

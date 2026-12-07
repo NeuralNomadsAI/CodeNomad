@@ -35,7 +35,7 @@ authorization link वा code निदानमा सार्वजनिक
 
 हाल प्रयोग भइरहेको खाताको कोटा सकिँदा मात्र switch हुन्छ; बढी क्षमता भएको विकल्प हुँदैमा हुँदैन। Codex, Copilot र coding plan लाई प्रमाणित उपलब्ध उम्मेदवार चाहिन्छ। Go, Console र Claude ले हालैको native quota failure ले exhausted नचिनाए unknown-quota उम्मेदवार प्रयोग गर्न सक्छन्।
 
-यो **चल्दाचल्दै failover होइन**। असफल अनुरोध पुनःप्रयास वा prompt, command अथवा परिवर्तन replay गर्दैन। environment जडान, मनपरी provider, pay-as-you-go balance वा बाह्य Claude Code login घुमाउँदैन।
+स्वतः चयन पठाउनुअघि हुन्छ र माथिका योग्य, सुरक्षित प्रमाणमा मात्र लागू हुन्छ। असफल भएपछि प्रम्प्ट, आदेश वा अर्को काम फेरि पठाउनुअघि सत्रको अवस्था जाँच्नुहोस्।
 
 ## मोडेल दृश्यता, मनपर्ने र Thinking {#models}
 

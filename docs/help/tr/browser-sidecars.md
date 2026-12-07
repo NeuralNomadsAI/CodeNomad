@@ -20,9 +20,9 @@ Her sekme sohbet/önizleme seçimini kaydeder; oturum ortak URL'yi, görünüm �
 
 Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapatmak, sunucu bağlantısını kesmek ya da uygulamadan çıkmak canlı sayfayı sonlandırır. Yeniden açtığınızda adres ve geçmiş yüklenir, kaydedilmemiş çalışmalar yüklenmez. Dahili yükleme adreslerini gizli tutun.
 
-Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme ve indirmeler çalışır; Windows ve Linux'ta yazdırma ve sayfa iletişim kutuları da çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
-
 Önizleme denetimleri, ana bilgisayar ve uzak proje sunucusu önizlemelerin kullanılabildiğini doğruladığında görünür.
+
+Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme ve indirmeler çalışır; Windows ve Linux'ta yazdırma ve sayfa iletişim kutuları da çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
 
 Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altında **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak önizlemeleri ve WebSocket’lerini bitirir; yeniden yükleme **Web önizlemesini aç** seçeneğini gizler. Eşleştirilmiş bir cihazın önizlemelerini bitirmek için [ana makinede **İptal et**](remote-control.md#paired-devices) seçin.
 
@@ -70,7 +70,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 | Mobil dikey | 390 × 844 |
 | Mobil yatay | 844 × 390 |
 
-Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, dokunma ve DPR 2,75 uygular. macOS ve Linux’ta mobil WebKit kimliğini uygular ve CSS görünüm alanını uygulamanın yakınlaştırmasından bağımsız ayarlar; yerel yoğunluk ve giriş sınırları geçerlidir. Üç platformda da mobil benzetim açıldığında, değiştiğinde veya kapandığında sayfa yenilenir. Tarayıcı iframe’inde yalnızca boyut değişir. Hazır ayarı değiştirmeden önce sayfadaki çalışmayı kaydedin.
+Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, dokunma ve DPR 2,75 uygular. macOS ve Linux’ta mobil WebKit kimliğini uygular ve CSS görünüm alanını uygulamanın yakınlaştırmasından bağımsız ayarlar; yerel yoğunluk ve giriş sınırları geçerlidir. Üç platformda da mobil benzetim açıldığında, değiştiğinde veya kapandığında sayfa yenilenir. Tarayıcı iframe’inde yalnızca boyut değişir. Bu profiller yerleşim için referans sağlar; telefon klavyeleri, sistem çubukları ve mobil işletim sistemi metin ayarlarını kapsamaz. Hazır ayarı değiştirmeden önce sayfadaki çalışmayı kaydedin.
 
 ## SideCar kaydedin {#register-sidecar}
 

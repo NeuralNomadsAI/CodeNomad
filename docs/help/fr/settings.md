@@ -4,8 +4,8 @@ Preferences utilise le serveur du projet sélectionné pour ses réglages, fourn
 
 ## Ouvrir les paramètres et identifier leur portée {#open-settings}
 
-1. Ouvrez **Paramètres** avec l’engrenage **Ouvrir les paramètres** de la barre d’onglets. Des raccourcis comme **Gérer les fournisseurs** dans le sélecteur de modèle, l’engrenage du panneau Missions ou l’engrenage **Paramètres** de l’historique des notifications ouvrent directement la section correspondante.
-2. Sélectionnez une section. Les fenêtres de bureau locales ouvrent ou focalisent une unique fenêtre native Preferences ; les vues navigateur, mobile et distantes utilisent l’écran de paramètres intégré.
+1. Utilisez l’engrenage **Paramètres** dans la barre d’onglets. L’application de bureau ouvre une fenêtre native, même depuis un projet distant enregistré. Les applications web et mobiles affichent les paramètres dans la vue principale.
+2. Sélectionnez une section. Les raccourcis tels que **Gérer les fournisseurs** dans le sélecteur de modèles et les engrenages du panneau Missions ou de l’historique des notifications ouvrent directement la bonne section.
 3. Vérifiez la portée du réglage et toute action **Enregistrer** avant de quitter.
 
 La plupart des choix s’appliquent immédiatement, y compris les préférences de Missions, qui enregistrent chaque changement au fur et à mesure. Les réglages des API vocales, les couleurs de palette personnalisées et les fichiers de configuration gardent un bouton **Enregistrer**. Cliquez, appuyez sur Entrée ou touchez le **i** à côté du titre d’un réglage pour une courte explication, et recommencez pour la fermer. Quand le réglage a sa propre section d’aide, le **i** ouvre cette section dans la langue de l’interface, dans le navigateur système ou un onglet séparé. **Paramètres → Info** contient aussi la carte **Soutenir CodeNomad** : **Parrainer ou contribuer** ouvre la page [Soutenir CodeNomad](sponsor.md).

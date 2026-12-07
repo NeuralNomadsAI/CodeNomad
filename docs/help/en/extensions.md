@@ -32,7 +32,7 @@ Activation is configuration-wide across projects, not per folder. On a remote co
 
 Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`). Desktop profiles sharing that configuration share extension activation. See [Desktop windows and data](desktop.md#data-profiles).
 
-**Reset** in customization only restores built-in layout and does not enable, disable or uninstall extensions.
+**Reset** in customization restores the built-in layout and preserves extension installation and activation.
 
 ## Replace or remove {#replace-remove}
 

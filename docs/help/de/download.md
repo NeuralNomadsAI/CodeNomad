@@ -4,7 +4,7 @@ Kostenlos und quelloffen (MIT). Die Desktop-App enthält `codenomad-rs` und verb
 
 ## Desktop- und Mobil-Apps {#desktop}
 
-Dieser Leitfaden gilt für CodeNomad 2.0. Öffnen Sie die [2.0-Vorschau](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) und wählen Sie die Datei in der Vorschau-Spalte. `<version>` steht unten für `2.0.0-dev-20261207-3d6c77a8`. Der automatische Download und die Spalte „Stabil“ bieten das neueste stabile Release.
+Dieser Leitfaden gilt für CodeNomad 2.0. Öffnen Sie die [2.0-Vorschau](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) und wählen Sie die Datei in der Vorschau-Spalte. `<version>` steht unten für `2.0.0-dev-20261207-3d6c77a8`. Auf dem Desktop bieten der automatische Download und die Spalte „Stabil“ das neueste stabile Release. Auf Smartphone oder Tablet öffnet die Schaltfläche die [Anleitung zum mobilen Zugriff](mobile.md).
 
 {{release}}
 

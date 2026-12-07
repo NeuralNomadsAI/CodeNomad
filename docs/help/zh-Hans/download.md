@@ -4,7 +4,7 @@
 
 ## 桌面及移动应用 {#desktop}
 
-本指南适用于 CodeNomad 2.0。请打开 [2.0 预览版发布页](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)，选择预览列中的文件。下表文件名中的 `<version>` 为 `2.0.0-dev-20261207-3d6c77a8`。自动下载按钮和稳定版列提供最新的稳定版。
+本指南适用于 CodeNomad 2.0。请打开 [2.0 预览版发布页](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)，选择预览列中的文件。下表文件名中的 `<version>` 为 `2.0.0-dev-20261207-3d6c77a8`。在桌面端，自动下载按钮和稳定版列指向最新的稳定版。在手机和平板电脑上，自动按钮会打开[移动访问指南](mobile.md)。
 
 {{release}}
 

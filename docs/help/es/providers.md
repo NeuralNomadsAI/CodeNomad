@@ -35,7 +35,7 @@ Con varias credenciales guardadas en una integración compatible, **Seleccionar 
 
 Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alternativa con más capacidad no basta. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console y Claude pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada.
 
-Esto **no es conmutación durante una solicitud en curso**. No reintenta solicitudes fallidas ni repite mensajes, comandos o modificaciones. No rota conexiones de entorno, proveedores arbitrarios, saldos de pago por uso ni inicios de sesión externos de Claude Code.
+La selección automática actúa antes del envío y solo con las credenciales guardadas aptas indicadas arriba. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
 ## Visibilidad de modelos, favoritos y Razonamiento {#models}
 

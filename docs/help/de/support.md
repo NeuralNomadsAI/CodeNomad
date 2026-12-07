@@ -8,7 +8,7 @@ Verwenden Sie das Repository für Fehlerberichte, aktuelle Releases und Beiträg
 2. Wählen Sie **Fehler melden**, um das GitHub-Issue-Formular zu öffnen.
 3. Prüfen Sie vorausgefüllte Versions-/Clientinformationen. Ergänzen Sie eine minimale Reproduktion, erwartetes Verhalten und tatsächliches Ergebnis und senden Sie dann über GitHub ab.
 
-Die Aktion trägt nur die Versionen von CodeNomad und OpenCode (einschließlich eines abweichenden Dienstes), das Betriebssystem, den Clienttyp (bei Browsern samt User-Agent) und das Serverbetriebssystem ein. Prüfen Sie den Entwurf vor dem Absenden auf GitHub.
+Die Aktion trägt die Versionen von CodeNomad und OpenCode (einschließlich eines abweichenden Dienstes), Client-Betriebssystem und Laufzeit, Fensterkontext, Quelle der Benutzeroberfläche sowie Serverbetriebssystem und -architektur ein. Im Browser kommt der User-Agent hinzu. Prüfen Sie den Entwurf vor dem Absenden auf GitHub.
 
 Benötigen Sie mehr Diagnosen, erzeugen **In Zwischenablage kopieren** oder **.txt herunterladen** einen separaten Bericht. Dieser ausführlichere Bericht kann lokale Pfade und Netzwerkadressen enthalten: Prüfen und schwärzen Sie ihn vor dem Anhängen. Screenshots oder Log-Auszüge können weiterhin Geheimnisse enthalten, selbst wenn der automatische Diagnosebericht Authentifizierungsgeheimnisse ausschließt.
 

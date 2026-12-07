@@ -32,7 +32,7 @@ La activación abarca todos los proyectos de la configuración, no una carpeta. 
 
 Las extensiones se guardan junto a la configuración de CodeNomad (`panel-scripts.json`). Los perfiles que comparten configuración comparten activación. Consulta [Perfiles](desktop.md#data-profiles).
 
-**Restablecer** en personalización solo restaura la disposición integrada y no activa, desactiva ni desinstala extensiones.
+En la personalización, **Restablecer** restaura el diseño integrado y conserva la instalación y la activación de las extensiones.
 
 ## Reemplazar o eliminar {#replace-remove}
 

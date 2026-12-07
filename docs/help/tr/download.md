@@ -4,7 +4,7 @@
 
 ## Masaüstü ve mobil uygulamalar {#desktop}
 
-Bu kılavuz CodeNomad 2.0 içindir. [2.0 önizleme sürümünü](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) açıp önizleme sütunundaki dosyayı seçin. Aşağıdaki adlarda `<version>`, `2.0.0-dev-20261207-3d6c77a8` anlamına gelir. Otomatik indirme düğmesi ve kararlı sütunu en son kararlı sürümü sunar.
+Bu kılavuz CodeNomad 2.0 içindir. [2.0 önizleme sürümünü](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) açıp önizleme sütunundaki dosyayı seçin. Aşağıdaki adlarda `<version>`, `2.0.0-dev-20261207-3d6c77a8` anlamına gelir. Masaüstünde otomatik indirme düğmesi ve kararlı sütunu en son kararlı sürüme gider. Telefon ve tabletlerde düğme [mobil erişim kılavuzunu](mobile.md) açar.
 
 {{release}}
 

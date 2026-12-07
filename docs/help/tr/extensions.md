@@ -32,7 +32,7 @@ Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genel
 
 Uzantılar CodeNomad yapılandırmasının yanında (`panel-scripts.json`) saklanır. Yapılandırmayı paylaşan profiller etkinleştirmeyi de paylaşır. Bkz. [Profiller](desktop.md#data-profiles).
 
-Özelleştirmede **Sıfırla** yalnızca yerleşik düzeni geri yükler ve uzantıları etkinleştirmez, devre dışı bırakmaz veya kaldırmaz.
+Özelleştirmede **Sıfırla** yerleşik düzeni geri yükler ve uzantıların kurulum ve etkinleştirme durumunu korur.
 
 ## Sürümü değiştirin veya kaldırın {#replace-remove}
 

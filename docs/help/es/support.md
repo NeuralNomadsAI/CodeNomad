@@ -8,7 +8,7 @@ Usa el repositorio para informes de errores, versiones actuales y contribuciones
 2. Selecciona **Informar de un error** para abrir el formulario de incidencias de GitHub.
 3. Revisa la información de versión/cliente rellenada. Añade una reproducción mínima, el comportamiento esperado y el resultado real y envíalo mediante GitHub.
 
-La acción solo rellena las versiones de CodeNomad y OpenCode (incluido el servicio activo si difiere del instalado), el sistema operativo, el tipo de cliente (con el agente de usuario si es un navegador) y el sistema del servidor. Revisa el borrador antes de enviarlo en GitHub.
+La acción rellena las versiones de CodeNomad y OpenCode (incluido el servicio activo si difiere del instalado), el sistema y el tipo de cliente, el contexto de la ventana, el origen de la interfaz y el sistema y la arquitectura del servidor. En el navegador también incluye el agente de usuario. Revisa el borrador antes de enviarlo en GitHub.
 
 Si necesitas más diagnósticos, **Copiar al portapapeles** o **Descargar .txt** produce un informe separado. Ese informe más completo puede contener rutas locales y direcciones de red: revísalo y oculta datos antes de adjuntarlo. Una captura o fragmento de registro puede contener secretos aunque el informe automático de diagnóstico excluya los secretos de autenticación.
 

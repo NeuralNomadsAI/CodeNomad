@@ -38,7 +38,7 @@ L’installation sur ordinateur enregistre l’état des fenêtres, ferme celles
 3. Remplacez le binaire `codenomad-rs` et les deux dossiers voisins, `public/` et `plugins/`, avec les fichiers de la même archive du serveur. Pour une compilation locale, voir [Compiler depuis les sources](support.md#build-from-source).
 4. Redémarrez `codenomad-rs` avec le même chemin `--config` et les mêmes options d’authentification et TLS ; voir [Serveur autonome](server.md).
 
-Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le binaire, l’interface web et les plugins fournis. Voir [Serveur autonome](server.md).
+Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le binaire, l’interface web et les plugins fournis. Il prend le canal indiqué en argument, puis `CODENOMAD_UPDATE_FEED`, puis une valeur par défaut adaptée à la version installée. **Flux de mises à jour** dans les paramètres règle les versions proposées par l’application. Voir [Serveur autonome](server.md).
 
 ## Garder la maintenance OpenCode séparée {#opencode-separate}
 
