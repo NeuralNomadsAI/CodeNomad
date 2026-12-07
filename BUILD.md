@@ -227,4 +227,4 @@ The logo is a hexagon framing a C and an n, drawn in equal bands: ring, gap, let
 - `packages/ui/src/images/CodeNomad-Logo-OnDark.svg` — cropped hexagon for dark palettes and the loading screen
 - `packages/ui/src/images/CodeNomad-Logo-OnLight.svg` — negative (black ring and letters, white gaps) for light palettes
 
-After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `npx playwright install chromium`). It renders every target size directly from the SVG and writes `images/CodeNomad-Icon.png`, `packages/ui/src/images/CodeNomad-Icon.png`, and platform icon files (`icon.png`, `icon.ico`, `icon.icns`, and Linux PNG sizes).
+After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `npx playwright install chromium`). It renders every target size directly from the SVG and writes Rune's `images/CodeNomad-Icon.png`, `.ico`, `.icns` and `-32.png`, plus `packages/ui/src/images/CodeNomad-Icon.png` and the Tauri platform icon files (`icon.png`, `icon.ico`, `icon.icns`, and Linux PNG sizes).

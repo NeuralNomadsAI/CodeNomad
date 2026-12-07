@@ -76,9 +76,9 @@ impl Mobile {
         }) = desired
         {
             let landscape = width > height;
-            let Ok(config) = serde_json::from_str::<Value>(include_str!(
-                "../../../../packages/ui/src/lib/native/browser-emulation.json"
-            )) else {
+            let Ok(config) =
+                serde_json::from_str::<Value>(include_str!("../../assets/browser-emulation.json"))
+            else {
                 state.borrow_mut().busy = false;
                 return;
             };

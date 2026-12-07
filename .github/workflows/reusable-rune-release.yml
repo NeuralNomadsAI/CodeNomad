@@ -1679,7 +1679,7 @@ jobs:
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
           cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
-          cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
+          cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1889,7 +1889,7 @@ jobs:
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
           cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
-          cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
+          cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -2360,7 +2360,7 @@ jobs:
           chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
           cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
-          cp packages/tauri-app/src-tauri/icon.png "${APPDIR}/codenomad-rune.png"
+          cp images/CodeNomad-Icon.png "${APPDIR}/codenomad-rune.png"
           cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
           [Desktop Entry]
           Name=CodeNomad Rune
@@ -2643,7 +2643,7 @@ jobs:
           chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
           cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
-          cp packages/tauri-app/src-tauri/icon.png "${APPDIR}/codenomad-rune.png"
+          cp images/CodeNomad-Icon.png "${APPDIR}/codenomad-rune.png"
           cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
           [Desktop Entry]
           Name=CodeNomad Rune
