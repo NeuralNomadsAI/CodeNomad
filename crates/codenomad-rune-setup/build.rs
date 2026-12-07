@@ -29,7 +29,7 @@ fn main() {
         let version =
             env("CODENOMAD_RUNE_VERSION").unwrap_or_else(|| env("CARGO_PKG_VERSION").unwrap());
         let dir = std::path::PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap());
-        let icon = dir.join("../../packages/tauri-app/src-tauri/icon.ico");
+        let icon = dir.join("../../images/CodeNomad-Icon.ico");
         let manifest = dir.join("setup.manifest");
         println!("cargo::rerun-if-changed={}", icon.display());
         println!("cargo::rerun-if-changed={}", manifest.display());

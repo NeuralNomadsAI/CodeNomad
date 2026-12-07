@@ -48,7 +48,7 @@ fn main() {
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo::rerun-if-env-changed=CODENOMAD_RUNE_VERSION");
-        let icon = "../tauri-app/src-tauri/icon.ico";
+        let icon = "../../images/CodeNomad-Icon.ico";
         println!("cargo::rerun-if-changed={icon}");
         let version = std::env::var("CODENOMAD_RUNE_VERSION")
             .ok()

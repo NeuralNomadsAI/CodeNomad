@@ -8,7 +8,7 @@ import {bundleAssetPaths,privateChromiumEnv} from './web-workspace-policy.mjs'
 import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
 import {navigatePair} from './web-live.mjs'
 
-const profile = JSON.parse(await readFile(new URL('../../packages/ui/src/lib/native/browser-emulation.json', import.meta.url)))
+const profile = JSON.parse(await readFile(new URL('../../crates/codenomad-desktop-webview/assets/browser-emulation.json', import.meta.url)))
 
 export function mobileContext(browser) {
   return {
