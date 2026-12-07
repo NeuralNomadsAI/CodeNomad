@@ -173,13 +173,14 @@ await withCodenomadRs({
       if (error._tag !== "ShellNotFoundError") throw error
       return error._tag
     })
-    console.log(`Shell after reload: ${state}, original process alive: ${heartbeat.alive}, heartbeat bytes at +4s and +5s: ${heartbeat.before}, ${heartbeat.after}`)
-    assert.equal(heartbeat.alive, false, "Reload left the original Shell process alive after 5 seconds")
+    assert.equal(state, "running", "reload preserves the background Shell")
+    assert.equal(heartbeat.alive, true, "the original Shell process survives reload")
+    assert.ok(heartbeat.after > heartbeat.before, "the surviving Shell continues to execute")
   } finally {
     released.resolve()
     subscription.abort()
     await subscriber
-    // Reload outcomes vary by resource; release any process still owned by the fixture.
+    // The background Shell survives reload and needs its own stop.
     const cleanup = async (action, missing) => {
       try { await action() } catch (error) { if (error._tag !== missing) throw error }
     }
