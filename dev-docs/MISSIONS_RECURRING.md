@@ -57,11 +57,12 @@ replay an uncertain answer.
 [`decision-gate.ts`](../packages/opencode-plugins/src/missions/decision-gate.ts)
 and [`decision-question-tag.ts`](../packages/opencode-plugins/src/missions/decision-question-tag.ts)
 bind the coordinator's root Form to one task per field. End the field's question
-with its `questionTag` and ask after declaration. Binding uses the question text
-and header together, with exactly one distinct tag. For a worker's own Form,
-the gate verifies an existing binding or qualified native return by its exact
-call and generation. An unbound worker instead needs the expected parent's
-subagent call carrying the exact canonical assignment prompt. Only local
+with its `questionTag`. Binding uses the question text and header together,
+with exactly one distinct tag, and requires a confirmed answer timestamp at or
+after task creation. For a worker's own Form, the gate verifies an existing
+binding or qualified native return by its exact call and generation. An unbound
+worker needs a fresh child-creating subagent call from the expected parent
+carrying the exact canonical assignment prompt. Only local
 native parts (`executed === false`) qualify. The gate rechecks stored question
 and answer provenance and the decision binding at final report.
 `mission.inspect({ taskKey })` lists verified candidates; omit the

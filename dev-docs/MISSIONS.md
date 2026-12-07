@@ -58,11 +58,14 @@ and managed-session cleanup need an owning backend. See the
   saved configurations, requested profiles, delegation and launch criteria.
   One-time creation may freeze followed conversation IDs; first Play captures
   their bounded stable prefixes. A moved or unreadable source blocks admission.
-- Preparation and Rune creation default to explicit Play. **Start automatically**
-  requires the user's choice and continues only a fresh creation acknowledgement.
-  The preparation tool additionally requires positive backend preparation and
-  native document capabilities. A recovered creation only observes the original
-  outcome. `mission.prepare` reports `prepared`, `activated`, `refused` or `uncertain`.
+- One-time Missions default to explicit Play. For Rune one-time creation and
+  `mission.prepare`, automatic first Play requires the user's choice and a fresh
+  creation acknowledgement. `mission.prepare` requires positive backend
+  preparation and native document capabilities and reports `prepared`,
+  `activated`, `refused` or `uncertain`. A recovered creation observes the
+  original outcome. For a new Rune calendar, **Start automatically** saves the
+  programming enabled when checked or paused when unchecked; the enabled calendar
+  launches according to its criteria.
 - On an uncertain creation, keep the original request, backend, project and
   Location. Rune checks `GET /api/workspaces/{id}/missions/creation/{request}`;
   the backend reconciles the native creation receipt under the original hold.
@@ -146,10 +149,11 @@ permission and evidence gates and serialize conflicting writes.
 
 - Native tasks declare a contract and return their canonical `assignmentPrompt`
   for an ordinary native subagent call when ready. Helpers return to their
-  actual parent, within native permissions and depth. The coordinator records
-  each declared task's business readout through `mission.report`. A qualified
-  native actor can report through the exact contract/generation path; business
-  settlement and native termination have separate evidence.
+  actual parent, within native permissions and depth. In the bundled plugin,
+  the coordinator records the business readout through `mission.report`;
+  exact-contract reports by native actors require an optional authorizer outside
+  the bundled setup. Business settlement and native termination have separate
+  evidence.
 - `reuseFromTaskKey` selects context independently of `blockedBy`. Reuse requires
   the exact live native source task with the same parent, an observed exact
   return and fresh idle admission. Debugging resolvers need dependency-connected
@@ -230,22 +234,27 @@ specialist also needs its assignment to authorize it. Native permissions apply.
   before any task can cite the checks and `{ kind: "no-change" }` or
   `{ kind: "verified-completion" }`.
 - **Wayfinder Map** maps options, evidence and decisions before execution.
-- **Product delivery** classifies complexity and track, uses a Spec Change
-  Request where required, and gates implementation on readiness and completion
-  on QA, tech-lead evidence and documentation impact.
+- **Product delivery** instructs the coordinator to classify complexity and
+  track, obtain approval for the Spec Change Request where required, review
+  readiness before implementation, and check QA, tech-lead evidence and
+  documentation impact before reporting completion.
 - **Compare two models** uses byte-identical input/criteria briefs and different
   provider/model pairs. Each model run uses its frozen role model and variant.
-  Both runs and the judge require fresh conversations. The judge receives
-  anonymized outputs and returns a version-1 artifact with A/B run references,
+  Both runs and the judge require fresh conversations. The recipe instructs the
+  coordinator to send anonymized outputs to the judge, whose default model is
+  the coordinator's. The judge returns a version-1
+  [artifact](../packages/opencode-plugins/src/missions/compare-artifact.ts) with
   scores (0–10), evidence and verdict `a`, `b`, `equivalent` or `inconclusive`.
-  The coordinator's model supplies the judge default.
+  For every verdict, `runRefs` names completed, unreplaced `model-a` and
+  `model-b` tasks in that order, each with a completed, non-late report.
 
 The backend exports exact instructions at `GET /api/missions/playbooks?taskMode=`
 from its mode-specific playbook data
 ([`run.rs`](../packages/server-rs/src/missions/run.rs)); the plugin builds
 runtime instructions with [`recipes.ts`](../packages/opencode-plugins/src/missions/recipes.ts)
-and enforces role and evidence requirements in
-[`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts).
+and uses [`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts)
+to validate role declarations and enforce Compare and Debugging completion
+evidence.
 
 ## Durability and recovery
 
@@ -255,10 +264,11 @@ native input IDs make exact replays observable. Revision compares under project
 exclusion; planned changes can retire or add tasks, rewire dependencies and edit
 text in one event. Reports, previous contracts and lineage remain evidence.
 One-time completion requires the coordinator's final completed report, completed
-live tasks and the playbook's evidence gates. Every tracked native call requires
-an observed invocation end, including calls on tasks with completed business
-readouts. Outstanding withdrawn work needs its actor's terminal report or an
-observed native end. Terminal Stop is a lifecycle operation.
+live tasks and applicable evidence checks, including Wayfinder's human-answer
+verification. Every tracked native call requires an observed invocation end,
+including calls on tasks with completed business readouts. Outstanding withdrawn
+work needs its actor's terminal report or an observed native end. Terminal Stop
+is a lifecycle operation.
 
 An independent actor's saved report and its notification have separate
 acknowledgements. [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
@@ -321,11 +331,15 @@ composer for other steering.
 
 [`briefing.ts`](../packages/opencode-plugins/src/missions/briefing.ts) binds the
 coordinator's narrative to an assessed revision and exact live task sources.
-Publish after initial planning, each settlement, when beginning to wait on a
-human and before the final report. Use `auto:<revision>` or `auto` for a milestone
-and the exact request ID for a human request. A briefing advances the journal
-and records narrative only; task results, observed activity and final outcomes
-have their own evidence. The snapshot retains the 16 latest explicit responses.
+The playbook asks the coordinator to publish after initial planning, each
+settlement, when beginning to wait on a human and before the final report.
+Use `auto:<revision>` or `auto` for a milestone and the exact request ID for a
+human request. If the latest automatic briefing is still the last journal event,
+`auto` without `basedOnRevision` resolves to its existing ID: exact content
+returns the saved result, and changed content is refused. A new briefing
+advances the journal and records narrative only; task results, observed activity
+and final outcomes have their own evidence. The snapshot retains the 16 latest
+explicit responses.
 
 Report and briefing summaries are short, outcome-first prose in the user's
 language. Keep technical identities, commands and checks in the evidence.
@@ -417,16 +431,20 @@ first: no change returns `idle`; with news, a recovered active launch returns
 and preserves the checkpoint.
 
 The runner can finish a saved Start. Eligible first runs start the prepared
-Mission; later launches reuse an eligible coordinator when possible and retire
-the previous map with conversations retained. Each Automation exposes its
-latest answer in `state.last`.
+Mission. For replacements, the runner tries the configured coordinator, then
+the previous launch's coordinator, then a new root. It retires the previous map
+with conversations retained and keeps failed deletions for retry on a later
+launch. Each Automation exposes its latest answer in `state.last`.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection
-when the launch changes. The [lifecycle controller](../packages/rune-app/src/missions/lifecycle/programming.rs)
-pauses the calendar before pausing its current Mission and resumes the Mission
-before resuming the calendar. See [launch criteria](MISSIONS_RECURRING.md#launch-criteria)
-for event and calendar constraints.
+when the launch changes. While a launch is underway, the
+[lifecycle controller](../packages/rune-app/src/missions/lifecycle/programming.rs)
+pauses the calendar before pausing the Mission and resumes the Mission before
+resuming the calendar. For a prepared or terminal Mission, the
+[toolbar](../packages/rune-app/src/missions/view/toolbar.rs) pauses or resumes
+the calendar alone; Stop asks for confirmation to delete the programming while
+retaining the Mission. See [launch criteria](MISSIONS_RECURRING.md#launch-criteria).
 
 ## Safety limits
 
