@@ -253,9 +253,16 @@ impl PlatformWebView {
             settings.set_enable_developer_extras(config.kind == ViewKind::WebPreview);
             // A remote page reaches the system browser only from a user gesture.
             settings.set_javascript_can_open_windows_automatically(!config.restricted);
+            if config.initial_mobile.is_some() {
+                settings.set_user_agent(Some(super::WEBKIT_MOBILE_USER_AGENT));
+            }
         }
         if locked {
             webview.set_has_tooltip(false);
+        }
+        if let Some([width, height]) = config.initial_mobile {
+            webview.set_size_request(width as i32, height as i32);
+            gtk_window.resize(width as i32, height as i32);
         }
         vbox.pack_start(&webview, true, true, 0);
 
@@ -338,7 +345,7 @@ impl PlatformWebView {
         pump_glib_nonblocking(16);
 
         Ok(Self {
-            mobile: None,
+            mobile: config.initial_mobile,
             inner,
             webview: Some(webview),
             x11: Some(X11Host {
@@ -931,6 +938,7 @@ mod tests {
             storage_directory: PathBuf::from("/tmp/codenomad-wayland-test"),
             data_store_identifier: [0u8; 16],
             initial_url: "https://example.com".to_owned(),
+            initial_mobile: None,
             restricted: false,
             initial_cookies: Vec::new(),
             allowed_path_prefix: None,

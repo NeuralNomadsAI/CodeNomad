@@ -134,7 +134,39 @@ async fn assert_current(app: &Shared, binary: &str) -> Result<(), String> {
     Ok(())
 }
 
+async fn reload_at(app: &Shared, endpoint: &std::sync::Arc<daemon::Endpoint>) -> Result<(), String> {
+    if !app.native.current(endpoint) {
+        return Err("OpenCode connection changed during reload".into());
+    }
+    // Explicit daemon-wide mutation: native reload cancels pending Forms and permissions.
+    let response = app
+        .native
+        .client
+        .post(endpoint.url.join("/api/location/reload").map_err(|e| e.to_string())?)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .timeout(RELOAD_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("OpenCode configuration reload failed (HTTP {})", response.status().as_u16()));
+    }
+    if !app.native.current(endpoint) {
+        return Err("OpenCode connection changed during reload".into());
+    }
+    Ok(())
+}
+
 async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, String> {
+    if action == Action::Reload && crate::bench::isolated_opencode() {
+        // The fixture owns this attested endpoint. Reload needs no authority to discover, start or stop a service.
+        let endpoint = app.native.acquire(Instant::now() + daemon::TIMEOUT).await.map_err(|e| e.to_string())?;
+        if !admission::inspect(&app.native.client, &endpoint).await.map_err(|e| e.to_string())?.reload {
+            return Err("OpenCode does not expose configuration reload".into());
+        }
+        reload_at(app, &endpoint).await?;
+        return Ok(update::status_value(app, false).await);
+    }
     let restart = action == Action::Restart;
     let installed_version = update::read_current_version(binary).await?;
     let lifecycle =
@@ -164,8 +196,6 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
             return Err("OpenCode does not expose configuration reload".into());
         }
         assert_current(app, binary).await?;
-        // Explicit daemon-wide mutation: never use this as an automatic watcher fallback,
-        // because native reload cancels pending Forms and permissions.
         let endpoint =
             app.native.reconnect(app, binary, Instant::now() + daemon::TIMEOUT).await.map_err(|e| e.to_string())?;
         assert_current(app, binary).await?;
@@ -182,23 +212,7 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
                 return Err("OpenCode connection changed during reload".into());
             }
         }
-        let mut reload_url = endpoint.url.clone();
-        reload_url.set_path("/api/location/reload");
-        let response = app
-            .native
-            .client
-            .post(reload_url)
-            .basic_auth("opencode", Some(&endpoint.password))
-            .timeout(RELOAD_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("OpenCode configuration reload failed (HTTP {})", response.status().as_u16()));
-        }
-        if !app.native.current(&endpoint) {
-            return Err("OpenCode connection changed during reload".into());
-        }
+        reload_at(app, &endpoint).await?;
         assert_current(app, binary).await?;
         return Ok(update::status_value(app, false).await);
     }

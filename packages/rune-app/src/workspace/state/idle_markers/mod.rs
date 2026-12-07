@@ -174,3 +174,13 @@ pub(crate) struct Tracker {
     reconciled_external_requests_rev: u64,
     settled_requests: crate::agent::SettledRequests,
 }
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+impl Tracker {
+    pub(super) fn live_sessions(&self) -> impl Iterator<Item = &str> {
+        self.sessions
+            .iter()
+            .filter(|(_, marker)| marker.has_live_activity())
+            .map(|(id, _)| id.as_str())
+    }
+}
