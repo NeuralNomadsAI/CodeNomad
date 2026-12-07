@@ -251,6 +251,7 @@ impl Queue {
             cancel,
             returned,
             suspended: false,
+            draft_at_start: Default::default(),
         });
     }
 }

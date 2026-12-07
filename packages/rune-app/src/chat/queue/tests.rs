@@ -1013,6 +1013,7 @@ fn unconfirmed_queued_prompt_reconciles_on_authoritative_inbox_and_confirmed_can
         cancel: cancel_tx,
         returned: done_rx,
         suspended: false,
+        draft_at_start: Default::default(),
     });
     done_tx
         .try_send(Ok(Outcome::Removed {
