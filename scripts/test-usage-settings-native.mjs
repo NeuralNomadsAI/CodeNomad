@@ -11,6 +11,7 @@ const cases = {
   "zhipuai-coding-plan": ["{file:./absent-synthetic-key.txt}", ""],
 }
 const tokens = []
+const settingsReads = []
 await withCodenomadRs({
   cli: process.argv[2],
   loopbackProviders: Object.keys(cases),
@@ -22,6 +23,13 @@ await withCodenomadRs({
         settings: { apiKey }, models: { fixture: {} },
       }])),
     }))
+  },
+  onNativeRequest(req, res, url) {
+    if (req.method !== "GET") return
+    const providerID = url.pathname.match(/^\/api\/provider\/([^/]+)$/)?.[1]
+    if (cases[providerID]?.[1] !== "") return
+    const directory = url.searchParams.get("location[directory]")
+    res.once("finish", () => settingsReads.push({ providerID, directory, status: res.statusCode }))
   },
   quota(req, res) {
     assert.equal(req.url, "/api.z.ai/api/monitor/usage/quota/limit")
@@ -38,6 +46,7 @@ await withCodenomadRs({
     assert.match(native.data.settings.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/v1$/, providerID)
     assert.equal(native.data.settings?.apiKey?.trim(), expected, providerID)
     const before = tokens.length
+    const beforeReads = settingsReads.length
     const usage = await request(fetch, `/api/usage/${providerID}?${query}`)
     assert.equal(usage.supported, true)
     assert.equal(usage.ok, Boolean(expected), providerID)
@@ -45,6 +54,7 @@ await withCodenomadRs({
       assert.equal(usage.windows["5h"].usedPercent, 25)
       assert.deepEqual(tokens.slice(before), [`Bearer ${expected}`], providerID)
     } else {
+      assert.deepEqual(settingsReads.slice(beforeReads), [{ providerID, directory: session.location.directory, status: 200 }])
       assert.deepEqual(usage.windows, {})
       assert.equal(tokens.length, before, `An empty native key must not reach quota transport (${providerID})`)
     }
