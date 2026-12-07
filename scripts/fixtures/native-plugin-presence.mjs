@@ -63,6 +63,6 @@ export function promptFixture(fixture, location) {
       body.messages.at(-1)?.role === "user" && JSON.stringify(body.messages.at(-1).content).includes(text)),
     `provider request for ${text}`, 10_000, signal)
     await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) })
-    return { session, tools: (request.tools ?? []).map(tool => tool.function?.name).filter(Boolean).sort() }
+    return { session, request, tools: (request.tools ?? []).map(tool => tool.function?.name).filter(Boolean).sort() }
   }
 }

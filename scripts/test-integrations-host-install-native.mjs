@@ -134,10 +134,9 @@ export default { id: marker.plugin, async setup(ctx) {
     })
     let stopSse
     try {
-      stopSse = await sseReader(fixture.fetchNative, data => {
-        check(data, "raw native SSE")
-        frames.push(data)
-      }, 15_000, { route: "/api/event", signal: streamSignal })
+      stopSse = await sseReader(fixture.fetchNative, data => frames.push(data), 15_000, {
+        route: "/api/event", signal: streamSignal, onRawFrame: frame => check(frame, "raw native SSE frame"),
+      })
       await until(() => events.length && frames.length, "native SDK and SSE connected", 15_000, signal)
       // Expire the catalog refresh window with both event streams already open.
       // The ensuing install events must reach subscribers past the ordinary HTTP deadline.
@@ -225,7 +224,9 @@ export default { id: marker.plugin, async setup(ctx) {
         frames.some(frame => frame.includes("rpc.neuralnomads.install-")), "real kit events on native SDK and raw SSE", 15_000, signal)
       assert.equal(fixture.requests.length, 0)
       await scanIntegrationLogs(fixture, host)
-      console.log("PASS real-kit WSL refusals, installer side effects, and local HTTP, native RPC/SSE and process log scans")
+      if (backendWsl) console.log("SKIP live-offer kit installHost refusal and positive install: the backend runs under a WSL kernel")
+      else console.log("PASS live-offer kit installHost refusal and positive install")
+      console.log("PASS WSL backend guards, direct kit refusals, and local HTTP, native RPC/SSE and process log scans")
     } finally {
       eventsLife.abort()
       await Promise.all([watch, stopSse?.()])

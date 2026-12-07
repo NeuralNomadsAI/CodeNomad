@@ -183,7 +183,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   let outage, release, contextStarted, heldSessionID, drop = false
   const operations = []
   const served503 = []
-  const ownershipRefusals = new Set()
+  const ownershipRefusals = new Map()
   const proxy = createServer(async (request, response) => {
     try {
       assert.equal(request.url, "/api/opencode-plugin/automation")
@@ -203,8 +203,9 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
       if (body.mode === "memory-input") operations.push(body.command.action)
       const upstream = await bridge.send(body)
       const output = await upstream.text()
-      if (body.mode === "memory-probe" && upstream.status === 400 && JSON.parse(output).code === "invalid")
-        response.once("finish", () => ownershipRefusals.add(body.sessionID))
+      if ((body.mode === "memory-probe" || body.mode === "memory-context") && upstream.status === 400 &&
+          JSON.parse(output).code === "invalid")
+        response.once("finish", () => ownershipRefusals.set(body.sessionID, body.mode))
       if (body.mode === "memory-input" && drop) {
         assert.equal(upstream.status, 200, "the real bridge confirms the commit before the response is lost")
         drop = false
@@ -221,6 +222,22 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   try {
     await writeFile(bridge.file, JSON.stringify({ ...bridge.record,
       url: `http://127.0.0.1:${proxy.address().port}/api/opencode-plugin/automation` }))
+    const unownedLocation = { directory: unowned }
+    const unownedSession = await client.session.create({ location: unownedLocation }, { signal })
+    await putEntry(unownedSession.id, "codenomad.memory", "STALE_MEMORY_CANARY")
+    await putEntry(unownedSession.id, "other-owner", "UNOWNED_OTHER_OWNER_CANARY")
+    assert(hasMemory(await entries(unownedSession.id)), "the unowned prompt starts with stale memory")
+    const { request: unownedPrompt } = await promptFixture(fixture, unownedLocation)("MEMORY_UNOWNED_STAYS_USABLE", unownedSession)
+    const refusalMode = ownershipRefusals.get(unownedSession.id)
+    assert(refusalMode, "the bridge refused the unowned location")
+    const unownedEntries = await entries(unownedSession.id)
+    assert(!hasMemory(unownedEntries))
+    assert.equal(unownedEntries.find(entry => entry.key === "other-owner")?.value, "UNOWNED_OTHER_OWNER_CANARY")
+    const unownedMessages = JSON.stringify(unownedPrompt.messages)
+    assert.doesNotMatch(unownedMessages, /STALE_MEMORY_CANARY|CodeNomad agent memory is enabled/)
+    assert.match(unownedMessages, /UNOWNED_OTHER_OWNER_CANARY/)
+    console.log(`PASS ${refusalMode} refusal keeps memory out of the unowned model input and preserves unrelated instructions`)
+
     assert(hasMemory(await entries(parent.id)), "the outage prompt starts with a memory entry")
     outage = "unavailable"
     await prompt("MEMORY_OUTAGE_STAYS_USABLE", parent)
@@ -243,17 +260,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
       assert(aborted && ms < 3_000, `the held call follows the 2,000 ms hook budget with scheduler allowance (${ms.toFixed(0)} ms)`)
       assert(otherOwner(await entries(hungSession.id)))
     } finally { outage = undefined; release.resolve() }
-    const unownedLocation = { directory: unowned }
-    const unownedSession = await client.session.create({ location: unownedLocation }, { signal })
-    await putEntry(unownedSession.id, "codenomad.memory", "STALE_MEMORY_CANARY")
-    await putEntry(unownedSession.id, "other-owner", "UNOWNED_OTHER_OWNER_CANARY")
-    assert(hasMemory(await entries(unownedSession.id)), "the unowned prompt starts with stale memory")
-    await promptFixture(fixture, unownedLocation)("MEMORY_UNOWNED_STAYS_USABLE", unownedSession)
-    assert(ownershipRefusals.has(unownedSession.id), "the bridge refused the unowned location")
-    const unownedEntries = await entries(unownedSession.id)
-    assert(!hasMemory(unownedEntries))
-    assert.equal(unownedEntries.find(entry => entry.key === "other-owner")?.value, "UNOWNED_OTHER_OWNER_CANARY")
-    console.log("PASS cancellation-bounded bridge failures and unowned locations preserve unrelated instructions")
+    console.log("PASS cancellation-bounded bridge failures preserve unrelated instructions")
 
     assert.deepEqual(success(await call({ action: "delete", id: ack.id, revision: read.revision })), { deleted: true })
     const count = operations.length

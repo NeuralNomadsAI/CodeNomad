@@ -77,6 +77,7 @@ export async function fixtureEnvironment(root, extra = {}) {
 
 export async function fixtureToolEnvironment(root) {
   const env = await fixtureEnvironment(root)
+  setFixtureLocations(env, env.HOME)
   setFixtureToolPath(env)
   env.GIT_ALLOW_PROTOCOL = "file"
   return env
