@@ -28,6 +28,10 @@ const serverEnvironment = [
   "CODENOMAD_PROFILE", "CODENOMAD_REMOTE_CONTROL", "CODENOMAD_NATIVE_PARENT",
 ]
 
+function assertPathEntry(directory) {
+  assert(!directory.includes(path.delimiter), `Fixture PATH entry contains the PATH delimiter: ${directory}`)
+}
+
 export function setFixtureToolPath(env) {
   const windows = process.platform === "win32"
   const system = windows
@@ -45,6 +49,7 @@ export function setFixtureToolPath(env) {
   assert(git, "An absolute local Git executable must be on PATH")
   const tools = [...new Set([path.dirname(git), path.dirname(process.execPath)].map(dir => realpathSync.native(dir)))]
   const search = [...new Set([...system.map(dir => realpathSync.native(dir)), ...tools])]
+  search.forEach(assertPathEntry)
   for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
   env.PATH = search.join(path.delimiter)
   env.CNRS_FIXTURE_TOOL_DIRS = tools.join(path.delimiter)
@@ -74,8 +79,15 @@ export function setFixtureLocations(env, root) {
   }
 }
 
-function prependFixtureForgeStubs(env, root) {
-  const bin = mkdtempSync(path.join(root, "fixture-forge-"))
+function fixtureToolTemp(env, root) {
+  const temp = fixturePath(root, env.TEMP)
+  assertPathEntry(temp)
+  mkdirSync(temp, { recursive: true })
+  return temp
+}
+
+function prependFixtureForgeStubs(env, temp) {
+  const bin = mkdtempSync(path.join(temp, "fixture-forge-"))
   const message = "Forge CLI access is unavailable in private fixtures"
   const windows = process.platform === "win32"
   const job = windows ? fixtureJobExecutable() : undefined
@@ -91,7 +103,7 @@ function prependFixtureForgeStubs(env, root) {
   if (windows) {
     // Older launchers do not recognize their forge aliases; probe without passing a command.
     const probe = spawnSync(path.join(bin, "gh.exe"), ["--probe-pid", "0"], {
-      cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
+      cwd: temp, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
     })
     assert(probe.status === 1 && probe.stderr?.trim() === message,
       `Rebuild the fixture launcher for private forge CLI stubs: \`${fixtureJobBuildCommand}\``)
@@ -101,7 +113,7 @@ function prependFixtureForgeStubs(env, root) {
   env.CNRS_FIXTURE_TOOL_DIRS = bin + path.delimiter + env.CNRS_FIXTURE_TOOL_DIRS
 }
 
-export function prepareRustFixtureLaunch(args, suppliedEnv) {
+export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false } = {}) {
   assert(args.length === 4 || args.length === 5, "Expected four positional fixture arguments and an optional private root")
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
   const root = requireFixtureRoot(supplied)
@@ -120,7 +132,7 @@ export function prepareRustFixtureLaunch(args, suppliedEnv) {
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
-  prependFixtureForgeStubs(env, root)
+  if (!mockSpawn) prependFixtureForgeStubs(env, fixtureToolTemp(env, root))
   authorizeFixtureEndpoint(env, root)
   return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
 }
@@ -196,6 +208,7 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
+  const toolTemp = fixtureToolTemp(env, root)
 
   env.GIT_ALLOW_PROTOCOL = "file"
 
@@ -203,7 +216,7 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   // provides OpenCode, put a private name ahead of that executable.
   const names = /^opencode2?(?:\.(?:exe|com|bat|cmd|ps1))?$/i
   if (env.PATH.split(path.delimiter).some(dir => readdirSync(dir).some(name => names.test(name)))) {
-    const bin = mkdtempSync(path.join(root, "fixture-bin-"))
+    const bin = mkdtempSync(path.join(toolTemp, "fixture-bin-"))
     if (process.platform === "win32") {
       assert.equal(path.extname(executable).toLowerCase(), ".exe", "Use a native private OpenCode executable")
       for (const name of ["opencode.exe", "opencode2.exe"]) {
@@ -216,6 +229,6 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
     }
     env.PATH = bin + path.delimiter + env.PATH
   }
-  prependFixtureForgeStubs(env, root)
+  prependFixtureForgeStubs(env, toolTemp)
   return env
 }

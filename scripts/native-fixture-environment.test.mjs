@@ -77,7 +77,7 @@ test("positional launch accepts a tool directory that also contains OpenCode", a
     })
     assert(env.CNRS_FIXTURE_TOOL_DIRS.split(path.delimiter).includes(tools))
     const [bin, ...search] = env.PATH.split(path.delimiter)
-    assert.equal(path.dirname(bin), root)
+    assert.equal(path.dirname(bin), env.TEMP)
     assert(search.includes(tools))
     assert((await readdir(bin)).includes(`gh${suffix}`))
   } finally {
@@ -101,6 +101,17 @@ test("Windows fixture launch reports how to build a missing launcher", { skip: p
     else process.env.CODENOMAD_FIXTURE_JOB_EXE = original
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }
+})
+
+test("launchers refuse a private tool path containing the PATH delimiter", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-fixture-path-delimiter-"))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const env = { TEMP: path.join(root, `temp${path.delimiter}split`) }
+    const denied = /Fixture PATH entry contains the PATH delimiter/
+    assert.throws(() => prepareFixtureDaemonEnvironment(process.execPath, root, env, root), denied)
+    assert.throws(() => prepareRustFixtureLaunch([root, path.join(root, "identity.json"), "0", "synthetic"], env), denied)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })
 
 test("the fixture SDK rejects foreign create, move, query, and terminal directories before sending", async () => {
@@ -184,9 +195,10 @@ test("daemon launch shadows forge CLIs and keeps co-located tools", async () => 
       process.env.CODENOMAD_FIXTURE_JOB_EXE = localJob
     }
     process.env.PATH = tools
-    const env = prepareFixtureDaemonEnvironment(process.execPath, root, {}, root)
+    const temp = path.join(root, "runtime", "tmp")
+    const env = prepareFixtureDaemonEnvironment(process.execPath, root, { TEMP: temp }, root)
     const [bin, ...search] = env.PATH.split(path.delimiter)
-    assert.equal(path.dirname(bin), root)
+    assert.equal(path.dirname(bin), temp)
     assert(search.includes(await realpath(tools)))
     for (const name of forges) assert.equal((await stat(path.join(bin, name + suffix))).nlink, 1)
     const transport = new URL("../packages/opencode-plugins/src/forge/transport.ts", import.meta.url)
