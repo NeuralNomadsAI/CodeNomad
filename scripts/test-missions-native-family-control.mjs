@@ -12,7 +12,8 @@ const respond = async (request, response) => {
   if (req.headers["x-fixture-kind"] !== "primary") return
   const sessionID = req.headers["x-fixture-session"]
   assert(sessionID)
-  const messages = JSON.stringify(request.messages)
+  const messages = request.messages.map(({ content }) =>
+    typeof content === "string" ? content : (content ?? []).map(part => part.text ?? "").join(""))
   const first = JSON.stringify(request.messages.find(message => message.role === "user")?.content ?? "")
   const marker = markers.find(value => first.includes(value)) ?? "coordinator"
   turns.push({ sessionID, messages })
@@ -100,18 +101,42 @@ await withMissions({
   assert.equal(mission.runState, "paused")
   assert.deepEqual(assertReceipt(mission, paused.family, "pause").cancellations, [])
   await assertQuiet("pause", paused.family)
-  const parked = (await inbox(paused.family.coordinator)).filter(item => item.payload?.metadata?.source === "subagent")
+  const sessionID = paused.family.coordinator
+  const parked = (await inbox(sessionID)).filter(item => item.type === "synthetic" && item.payload.metadata?.source === "subagent")
   assert(parked.length >= 1, "Interrupted child results stay parked at the coordinator")
+  const coordinatorMessages = (from = 0) => turns.slice(from).filter(turn => turn.sessionID === sessionID)
+    .flatMap(turn => turn.messages)
+  for (const item of parked) {
+    assert(!coordinatorMessages().some(message => message.includes(item.payload.text)),
+      `The coordinator has not received parked result ${item.id}`)
+  }
 
   const playMark = turns.length
   mission = await control(mission, "start", "family-play")
   assert.equal(mission.runState, "running")
-  const resumed = await until(() => turns.slice(playMark).find(value => value.sessionID === paused.family.coordinator),
-    "explicit Play wakes the coordinator")
-  await client.session.wait({ sessionID: paused.family.coordinator }, { signal })
-  assert.match(resumed.messages, /Start or resume existing mission/)
-  for (const id of [paused.family.a, paused.family.b]) assert(resumed.messages.includes(id), `Play names interrupted child ${id}`)
-  assert.deepEqual((await inbox(paused.family.coordinator)).filter(item => parked.some(old => old.id === item.id)), [],
+  const { nativeAcknowledgement: play } = mission.control.receipts.find(receipt =>
+    receipt.nativeAcknowledgement?.sessionID === sessionID)
+  assert.equal(play.disposition, "start-admitted")
+  assert.equal(play.operationID, mission.control.id)
+  assert.notEqual(play.admission.id, paused.mission.document.firstPlay.messageID)
+  const providerSaw = text => coordinatorMessages(playMark).some(message => message.includes(text))
+  await until(() => providerSaw(play.admission.payload.text), "the coordinator receives the new Play input")
+  const readMessage = messageID => client.session.message.get({ sessionID, messageID }, { signal })
+  const resume = await readMessage(play.admission.id)
+  assert.equal(resume.type, "synthetic")
+  assert.equal(resume.text, play.admission.payload.text)
+  assert.match(resume.text, /sub-agent conversations were interrupted when the mission was paused:/)
+  for (const id of [paused.family.a, paused.family.b, paused.family.leaf, paused.family.deep]) {
+    assert(resume.text.includes(id), `The new Play input names interrupted descendant ${id}`)
+  }
+  for (const item of parked) {
+    await until(() => providerSaw(item.payload.text), `the coordinator receives parked result ${item.id}`)
+    const delivered = await readMessage(item.id)
+    assert.equal(delivered.type, "synthetic")
+    assert.equal(delivered.text, item.payload.text)
+  }
+  await client.session.wait({ sessionID }, { signal })
+  assert.deepEqual((await inbox(sessionID)).filter(item => parked.some(old => old.id === item.id)), [],
     "Play consumes the parked results")
 
   const stopping = await runningFamily("stop")

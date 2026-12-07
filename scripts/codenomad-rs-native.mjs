@@ -23,7 +23,7 @@ const postJson = body => ({
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, missions = false,
-  routeTrace = false, rejectNativeRequest, ...runtimeOptions
+  routeTrace = false, rejectNativeRequest, observeNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -74,6 +74,7 @@ export async function withCodenomadRs({
       requireClientAttestation: true,
       injectAuthorization: authorization,
       onRequest(req, res, url) {
+        observeNativeRequest?.(req.method, url.pathname)
         if (!rejectNativeRequest?.(req.method, url.pathname)) return
         req.resume()
         res.writeHead(503, { "content-type": "application/json", connection: "close" })

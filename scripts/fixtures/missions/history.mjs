@@ -8,6 +8,7 @@ import { assertDocumentDeletion } from "./receipts.mjs"
 const gate = label => console.log(`PASS ${label}`)
 
 export async function history() {
+  let nativeSessionReads
   await withMissionTools(async fixture => {
     const { client, root, location, http, missionURL, play, requests, reload, createPrepared, invoke } = fixture
     let stage = "setup"
@@ -80,10 +81,10 @@ export async function history() {
       assert.equal(withHistory.discardedEvents, 0)
       assert.equal(withHistory.cleanups.length, 20)
       assert(!withHistory.cleanups.some(item => item.missionID === settled.at(-1).missionID), "The oldest settled deletion was purged")
-      // The panel's reads through the real routes and bundle: one row per live map, compact maps
-      // only for open and included missions, activity only for those maps.
+      // Inventory projects summaries and selected maps without starting live observation.
       const panel = (suffix = "") => http({ method: "GET", url: missionURL + suffix }).then(response => response.json())
       const finished = id => history.some(item => item.id === id)
+      nativeSessionReads = []
       const listed = await panel()
       assert.equal(listed.available, true)
       assert.ok(listed.summariesVersion, "The bundle answers the list RPC")
@@ -94,6 +95,19 @@ export async function history() {
       assert(!listed.missions.some(mission => finished(mission.id)), "No finished map is loaded unasked")
       // Panel reads carry each body's descriptor in its place, as the bundle computes them from the same map.
       const included = await panel(`?include=${history[1].id}&summaries=${listed.summariesVersion}`)
+      assert.deepEqual(nativeSessionReads, [], "Inventory reads do not observe native sessions, including omitted finished Missions")
+      const liveActivity = await http({ method: "POST", url: `${missionURL}/panel-page`,
+        payload: { source: "activity", missionID: live.id } })
+      const actorReads = nativeSessionReads.flatMap(path => path.match(/^\/api\/session\/(ses_[^/]+)$/)?.[1] ?? [])
+      nativeSessionReads = undefined
+      assert.equal(liveActivity.statusCode, 200, liveActivity.body)
+      const observation = liveActivity.json()
+      assert.deepEqual([observation.available, observation.phase, observation.page.next], [true, "observed", undefined])
+      const activity = JSON.parse(observation.page.pieces.map(piece => piece.text).join(""))
+      assert.equal(activity.context.id, live.id)
+      assert.deepEqual(activity.activity.actors.map(actor => actor.sessionId), [liveCoordinator])
+      assert.deepEqual([...new Set(actorReads)], [liveCoordinator],
+        "Live activity reads only the selected Mission's actor, even with finished history present")
       const finishedMap = compactMissionMap(withHistory.missions.find(mission => mission.id === history[1].id))
       assert.deepEqual(included.missions.find(mission => mission.id === history[1].id), finishedMap,
         "An included finished mission's range reads as its snapshot map, compact")
@@ -173,5 +187,9 @@ export async function history() {
     } catch (error) {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
     }
+  }, {
+    observeNativeRequest(method, pathname) {
+      if (method === "GET" && /^\/api\/session(?:\/|$)/.test(pathname)) nativeSessionReads?.push(pathname)
+    },
   })
 }
