@@ -3,9 +3,10 @@ import { createDeveloperToolTransform } from "../automation-plugin"
 import { followPresence } from "../desktop-plugin-presence"
 
 const browserGuideKey = "codenomad.browser"
+const availability = `A session exposes at most one owned preview, including while its conversation is in the background. tabs.focus only returns that tab; it does not switch conversations.
+tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Use tabs.open({url}) whether or not the conversation is displayed; omit focus.`
 const browserGuide = `OpenCode's browser skill documents tools.browser.* in Code Mode. The notes below describe CodeNomad's preview.
-A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
-tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.
+${availability}
 snapshot returns a bounded page accessibility outline with refs; find narrows it by text.
 Refs expire when the document changes, including on navigation or a submission that changes the document.
 Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, keyboard (press) and text input. macOS and Linux Rune (WebKit) lack those operations but support scripted selection in native HTML select controls.
@@ -19,6 +20,8 @@ tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipbo
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`
 
 const guideBlock = `<context key="${browserGuideKey}">\n${browserGuide}\n</context>`
+const previousGuideBlock = guideBlock.replace(availability, `A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
+tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.`)
 
 // OpenCode renders entries as keyed blocks in the prefix and as system messages
 // in chronological history. Those history messages can lack stored metadata.
@@ -48,11 +51,17 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
           const guide = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
             ? await ctx.session.hook("context", async ({ sessionID, system, messages, options }) => {
               let latest: string | undefined
+              let upgrade = false
               const keepLatest = (text: string) => {
                 const match = guideUpdate.exec(text)
                 if (!match) return text
                 if (latest !== undefined) return text.replace(match[0], "").trim()
                 latest = match[1] ?? ""
+                if (latest === previousGuideBlock) {
+                  upgrade = true
+                  latest = guideBlock
+                  return text.replace(previousGuideBlock, guideBlock)
+                }
                 return text
               }
               for (let index = messages.length - 1; index >= 0; index--) {
@@ -76,8 +85,8 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
               if (typeof claude === "string" && guideUpdate.exec(claude)?.[1] !== (latest ?? guideBlock)) {
                 options.claudeCodeInstructions = [claude.replace(guideUpdate, "").trim(), latest ?? guideBlock].filter(Boolean).join("\n\n")
               }
-              if (latest !== undefined) return
-              system.push({ type: "text", text: guideBlock })
+              if (latest === undefined) system.push({ type: "text", text: guideBlock })
+              else if (!upgrade) return
               await putGuide(sessionID)
             }) : undefined
           const created = guide && typeof ctx.event?.subscribe === "function" ? (async () => {

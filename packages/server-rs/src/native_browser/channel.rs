@@ -67,7 +67,7 @@ impl Window {
         self.notify.notify_one();
         tokio::select! {
             biased;
-            _ = self.ended.cancelled() => Err("The browser window stopped showing this conversation".into()),
+            _ = self.ended.cancelled() => Err("The browser window released this conversation".into()),
             reply = tokio::time::timeout(timeout, result) => match reply {
                 Ok(Ok(Reply::Ok { value })) => Ok(value),
                 Ok(Ok(Reply::Error { message })) => Err(message),

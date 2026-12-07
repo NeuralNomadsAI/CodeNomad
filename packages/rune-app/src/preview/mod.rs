@@ -33,6 +33,8 @@ mod native_browser_page;
 mod native_browser_snapshot;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native_browser_upload;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod native_browser_views;
 pub(crate) mod owners;
 pub(crate) mod state;
 #[cfg(all(
@@ -103,9 +105,11 @@ struct ProxyFlight {
 #[derive(Default)]
 pub(crate) struct Host {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    pub(crate) native_browser_hold: native_browser_hold::ViewHold,
+    pub(crate) native_browser_hold: native_browser_hold::SessionHolds,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     native_browser_bridge: Option<native_browser_bridge::Bridge>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    parked: HashMap<String, PlatformHost>,
     /// The session preview shown in its own window, if any.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) detached: Option<detached::Detached>,
@@ -401,8 +405,21 @@ pub(crate) fn open_session_preview(
     if let Some(closed) = s.preview.active_sidecar.take() {
         release_sidecar(Some(closed));
         s.preview.viewport_bounds = None;
-        s.preview.platform.close();
+        close_sidecar_platform(s);
     }
+    let backend = active_backend(s);
+    open_docked_preview(s, session_id, tab_key, url, transfer_revision, backend, tx);
+}
+
+fn open_docked_preview(
+    s: &mut State,
+    session_id: &str,
+    tab_key: &str,
+    url: Option<&str>,
+    transfer_revision: Option<u64>,
+    backend: Option<Backend>,
+    tx: &mut Tx,
+) {
     let (owner, _previous) =
         s.preview
             .owners
@@ -428,7 +445,7 @@ pub(crate) fn open_session_preview(
             Some(raw) => match previews::normalize_url(raw) {
                 Ok(normalized) => normalized,
                 Err(key) => {
-                    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+                    let is_remote = backend.as_ref().is_some_and(needs_backend_proxy);
                     let message = strings::with_locale(crate::settings::app_locale(s), || {
                         strings::t(key).to_owned()
                     });
@@ -452,7 +469,7 @@ pub(crate) fn open_session_preview(
                 .map(|p| p.target_url.clone())
                 .unwrap_or_else(|| DEFAULT_PREVIEW_URL.to_owned()),
         };
-        let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+        let is_remote = backend.as_ref().is_some_and(needs_backend_proxy);
         let entry = s
             .preview
             .sessions
@@ -473,17 +490,23 @@ pub(crate) fn open_session_preview(
                     cleanup_proxy_token(backend, token);
                 }
                 entry.resolved_url.clear();
-                start_proxy_preview(s, session_id, &desired_url);
+                start_proxy_preview_on(s, session_id, &desired_url, backend);
             }
         } else {
             if let Some((token, backend)) = take_entry_proxy_token(entry) {
                 cleanup_proxy_token(backend, token);
             }
             entry.resolved_url = desired_url.clone();
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            let host = native_browser_views::platform_mut(s, session_id);
+            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+            let host = s
+                .preview
+                .is_target(ViewKind::WebPreview, session_id)
+                .then_some(&mut s.preview.platform);
             if (url_changed || mode_changed)
-                && s.preview.platform.active_key()
-                    == Some(&(ViewKind::WebPreview, session_id.to_owned()))
-                && let Err(key) = s.preview.platform.navigate(&desired_url)
+                && let Some(host) = host
+                && let Err(key) = host.navigate(&desired_url)
                 && let Some(entry) = s.preview.sessions.get_mut(session_id)
             {
                 entry.error = Some(strings::t(key).to_owned());
@@ -634,9 +657,19 @@ pub(crate) fn close_sidecar_preview(s: &mut State, tx: &mut Tx) {
     if let Some(closed) = s.preview.active_sidecar.take() {
         release_sidecar(Some(closed));
         s.preview.viewport_bounds = None;
-        s.preview.platform.close();
+        close_sidecar_platform(s);
         sync(s);
         tx.instant();
+    }
+}
+
+fn close_sidecar_platform(s: &mut State) {
+    if s.preview
+        .platform
+        .active_key()
+        .is_some_and(|(kind, _)| *kind == ViewKind::SideCar)
+    {
+        s.preview.platform.close();
     }
 }
 
@@ -670,6 +703,8 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
                 .owners
                 .release_session_owner(&session_id, MAIN_WINDOW_ID, &tab_key);
         if released {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            s.preview.parked.remove(&session_id);
             cancel_session_proxy_flight(s, &session_id);
             if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
                 entry.loading = false;
@@ -966,6 +1001,8 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
     s.preview.shown.retain(|(tab, _)| tab != tab_key);
     let mut should_close_platform = false;
     for (session_id, _, _) in released {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        s.preview.parked.remove(&session_id);
         cancel_session_proxy_flight(s, &session_id);
         let detached = {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1006,6 +1043,11 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
 }
 
 pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        s.preview.parked.remove(session_id);
+        s.preview.native_browser_hold.forget_session(session_id);
+    }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if detached::is_detached(s, session_id) {
         detached::take(s);
@@ -1048,7 +1090,7 @@ pub(crate) fn on_sidecar_removed(s: &mut State, owner: Option<&str>, id: &str) {
     {
         release_sidecar(s.preview.active_sidecar.take());
         s.preview.viewport_bounds = None;
-        s.preview.platform.close();
+        close_sidecar_platform(s);
     }
 }
 
@@ -1060,7 +1102,7 @@ pub(crate) fn close_sidecar_for_owner(s: &mut State, owner: &str) {
     {
         release_sidecar(s.preview.active_sidecar.take());
         s.preview.viewport_bounds = None;
-        s.preview.platform.close();
+        close_sidecar_platform(s);
     }
 }
 
@@ -1068,6 +1110,7 @@ pub(crate) fn close_all(s: &mut State) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         s.preview.native_browser_bridge = None;
+        s.preview.parked.clear();
         detached::take(s);
     }
     s.preview.platform.close();
@@ -1230,6 +1273,8 @@ pub(crate) fn sync(s: &mut State) {
             .get(&id)
             .is_some_and(|entry| entry.error.is_some());
     if !occluded {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        native_browser_views::select(s, kind, &id);
         let auth_ref = sidecar_auth
             .as_ref()
             .map(|(backend, prefix)| (backend, prefix.as_str()));
@@ -1362,25 +1407,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         entry.error = Some(strings::t("rune.connect_error").to_owned());
                     }
                     cleanup_proxy_token(flight.backend, created.release_key().to_owned());
-                } else if s.preview.platform.active_key()
-                    == Some(&(ViewKind::WebPreview, session_id.clone()))
-                {
-                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-                    {
-                        let site = s.preview.sessions[&session_id].site();
-                        s.preview.platform.set_site(site);
-                    }
-                    let _ = s.preview.platform.navigate(&resolved);
                 } else {
                     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-                    if let Some(detached) = &mut s.preview.detached
-                        && detached.platform.active_key()
-                            == Some(&(ViewKind::WebPreview, session_id.clone()))
                     {
-                        detached
-                            .platform
-                            .set_site(s.preview.sessions[&session_id].site());
-                        let _ = detached.platform.navigate(&resolved);
+                        if let Some(detached) = &mut s.preview.detached
+                            && detached.platform.active_key()
+                                == Some(&(ViewKind::WebPreview, session_id.clone()))
+                        {
+                            detached
+                                .platform
+                                .set_site(s.preview.sessions[&session_id].site());
+                            let _ = detached.platform.navigate(&resolved);
+                        } else {
+                            native_browser_views::proxy_ready(s, &session_id, &resolved);
+                        }
+                    }
+                    #[cfg(not(any(
+                        target_os = "windows",
+                        target_os = "macos",
+                        target_os = "linux"
+                    )))]
+                    if s.preview.is_target(ViewKind::WebPreview, &session_id) {
+                        let _ = s.preview.platform.navigate(&resolved);
                     }
                 }
                 changed = true;
@@ -1428,6 +1476,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         changed |= detached::poll(s, tx);
+        changed |= native_browser_views::poll(s, tx);
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1465,11 +1514,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     // Keep GLib/WebKitGTK and macOS WKWebView responsive only while a native preview is visible.
     #[cfg(target_os = "linux")]
-    if needs_native_wake(s) {
+    if needs_native_wake(s)
+        || s.preview
+            .native_browser_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.busy())
+    {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
     #[cfg(target_os = "macos")]
-    if needs_native_wake(s) {
+    if needs_native_wake(s)
+        || s.preview
+            .native_browser_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.busy())
+    {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed
@@ -1597,7 +1656,18 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
             // The view never names a content address here: a proxied page opens its outside
             // links like any other.
             WebViewEvent::NewWindowRequested(url) => {
-                if previews::is_allowed_url(&url) {
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                let shown = if detached::is_detached(s, session_id) {
+                    detached::showing(s, session_id)
+                } else {
+                    active_session_id(s).as_deref() == Some(session_id)
+                        && is_showing_for_active_session(s)
+                        && s.preview.is_target(ViewKind::WebPreview, session_id)
+                        && s.preview.platform.document().visible
+                };
+                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                let shown = true;
+                if shown && previews::is_allowed_url(&url) {
                     let _ = tx.open_url(&url);
                 }
             }

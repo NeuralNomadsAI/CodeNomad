@@ -159,11 +159,7 @@ impl Cache {
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn is_hold_suspended(&self) -> bool {
-        self.stream_offline
-            || self.phase.reconnecting()
-            || self.phase == Phase::Failed
-            || self.launcher_visible
-            || self.files.as_ref().is_some_and(|files| !files.is_online())
+        self.stream_offline || self.files.as_ref().is_some_and(|files| !files.is_online())
     }
 
     fn is_detached(&self) -> bool {

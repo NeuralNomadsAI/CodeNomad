@@ -148,7 +148,7 @@ impl<'a> Tab<'a> {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let opening = command["action"] == "open";
         if self.ambiguous {
-            return Err("Several visible previews match this session".into());
+            return Err("Several previews match this session".into());
         }
         let id = if opening && self.target.is_none() { self.open_window } else { self.window };
         let chosen = id.and_then(|id| windows.iter().find(|(candidate, _)| *candidate == id));
@@ -304,7 +304,7 @@ impl<'a> Tab<'a> {
         let condition = action["condition"].as_str().unwrap_or("");
         let tab = self.id.clone();
         let started = Instant::now();
-        let gone_err = || failure("operation_failed", "This tab is no longer shown. Call browser.tabs.list({}).");
+        let gone_err = || failure("operation_failed", "This tab is no longer available. Call browser.tabs.list({}).");
 
         match condition {
             "delay" => {
@@ -423,7 +423,7 @@ impl<'a> Tab<'a> {
             })
         }) {
             let hint = match (kind, key.as_str()) {
-                ("tabs.open", "focus") => "Omit focus: false to open the preview in the foreground.",
+                ("tabs.open", "focus") => "Omit focus: false. The preview opens without switching conversations.",
                 ("tabs.open" | "navigate", _) => URL_GUIDANCE,
                 ("click", _) => "Use click({tabID, ref}) for one left click.",
                 ("press", _) => PRESS_GUIDANCE,
@@ -448,7 +448,7 @@ impl<'a> Tab<'a> {
             {
                 return failure(
                     "operation_failed",
-                    "No matching tab is shown. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
+                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
                 );
             }
             if !matches!(kind, "navigate" | "wait")
@@ -625,7 +625,7 @@ impl<'a> Tab<'a> {
                 || done["registration"].as_str() != self.registration.as_deref()
                 || done["target"].as_str().is_some_and(|target| Some(target) != self.target.as_deref())
             {
-                return failure("document_changed", "The preview that loaded is no longer shown.");
+                return failure("document_changed", "The preview that loaded is no longer available.");
             }
             if kind == "tabs.open" {
                 self.id = tab_id();
@@ -634,7 +634,7 @@ impl<'a> Tab<'a> {
             // Input that moved the page on (followed link, submitted form) succeeded (#1762).
             self.refresh(owners).await;
             if self.target.is_none() || self.id != prev_tab_id {
-                return failure("operation_failed", "This tab is no longer shown. Call browser.tabs.list({}).");
+                return failure("operation_failed", "This tab is no longer available. Call browser.tabs.list({}).");
             }
             return success(self.tab());
         }
@@ -1027,7 +1027,7 @@ pub(super) fn matches_url(url: &str, pattern: &str) -> bool {
 
 fn unsupported(action: &str) -> Value {
     let hint = match action {
-        "target inspection" => return unavailable(action, "Use snapshot or find to inspect the visible preview."),
+        "target inspection" => return unavailable(action, "Use snapshot or find to inspect the session's preview."),
         "evaluate" => {
             "Use snapshot or find to inspect the page. Evaluation requires a direct Windows Rune (WebView2) preview."
         }

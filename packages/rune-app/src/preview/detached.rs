@@ -36,9 +36,6 @@ pub(crate) struct Detached {
     backend: Option<Backend>,
     /// The tab last confirmed that binding's authority.
     hold_live: bool,
-    hold: native_browser_hold::ViewHold,
-    /// Whether the page was last shown: hiding it retires the agent's refs.
-    shown: bool,
     title_locale: Option<&'static str>,
     close_button: crate::components::window_close_button::WindowCloseState,
 }
@@ -103,6 +100,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
     if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone())) {
         s.preview.platform.close();
     }
+    s.preview.parked.remove(&session_id);
     s.preview.viewport_bounds = None;
     let locale = crate::settings::app_locale(s);
     let connection = active_backend(s);
@@ -172,8 +170,6 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         connection,
         hold_live: backend.is_some(),
         backend,
-        hold: Default::default(),
-        shown: false,
         title_locale,
         close_button: Default::default(),
     });
@@ -202,7 +198,6 @@ pub(super) fn take(s: &mut State) -> Option<Detached> {
     let mut detached = s.preview.detached.take()?;
     detached.window.hide();
     detached.platform.close();
-    detached.hold.close();
     Some(detached)
 }
 
@@ -248,8 +243,7 @@ fn window_shown(s: &State, detached: &Detached) -> bool {
     detached.visible && detached.window.is_ready() && !minimized(&detached.window) && !owner_hidden
 }
 
-/// True while the floating window shows `session_id`'s ready page to the person: the one
-/// visibility check that admits the agent's operations.
+/// True while the floating window shows `session_id`'s ready page to the person.
 pub(super) fn showing(s: &State, session_id: &str) -> bool {
     s.preview.detached.as_ref().is_some_and(|d| {
         let document = d.platform.document();
@@ -278,7 +272,6 @@ pub(super) fn sync(s: &mut State) {
         .map(|entry| (entry.resolved_url.clone(), entry.restricted));
     let (Some((url, restricted)), true) = (target, detached.window.is_ready()) else {
         detached.platform.hide();
-        retire_hidden_refs(detached);
         return;
     };
     let key = (ViewKind::WebPreview, detached.session_id.clone());
@@ -302,20 +295,7 @@ pub(super) fn sync(s: &mut State) {
     detached
         .platform
         .sync_geometry(Some(&detached.window), bounds, visible, preset);
-    retire_hidden_refs(detached);
-}
-
-/// A hidden or minimized page ends the agent's document: refs from before cannot act on the
-/// page shown again.
-fn retire_hidden_refs(detached: &mut Detached) {
-    let shown = detached.platform.document().visible;
-    if detached.shown && !shown {
-        let document = detached.platform.document_mut();
-        document.revision += 1;
-        document.read_token = None;
-        document.refs = Default::default();
-    }
-    detached.shown = shown;
+    detached.platform.ensure_hidden_bounds();
 }
 
 enum Authority {
@@ -332,16 +312,6 @@ enum Authority {
 fn owner_tab_left_project(s: &State, detached: &Detached) -> bool {
     match detached.workspace_id.as_deref() {
         Some(ws_id) => {
-            let auth_screen_for_same_project = s.screen.is_launcher()
-                && s.screen.launcher().is_some_and(|l| {
-                    l.authentication_required
-                        && l.project
-                            .as_ref()
-                            .is_some_and(|project| project.id == ws_id)
-                });
-            if s.screen.is_launcher() && !auth_screen_for_same_project {
-                return true;
-            }
             if s.screen.launcher().is_some_and(|l| {
                 l.project.as_ref().map(|project| project.id.as_str()) != Some(ws_id)
             }) {
@@ -374,22 +344,19 @@ fn inactive_server_unauthenticated(s: &State, detached: &Detached) -> bool {
 /// it, the same connection showing another conversation keeps it, lost authority (offline,
 /// reconnecting, unauthenticated, another connection) suspends it, and leaving or stopping the
 /// owning tab's project closes the floating preview.
-pub(super) fn sync_hold(s: &mut State) {
+pub(super) fn sync_authority(s: &mut State) {
     let current = authority(s);
     match current {
         Authority::Close => {
             if let Some(detached) = take(s) {
                 release(s, &detached.session_id, &detached.tab_key);
             }
-            return;
         }
         Authority::Suspend => {
             let Some(detached) = &mut s.preview.detached else {
                 return;
             };
             detached.hold_live = false;
-            detached.hold.sync(None);
-            return;
         }
         Authority::Update {
             backend,
@@ -407,11 +374,6 @@ pub(super) fn sync_hold(s: &mut State) {
         }
         Authority::Keep => {}
     }
-    let Some(detached) = &mut s.preview.detached else {
-        return;
-    };
-    let desired = detached.backend.clone().filter(|_| detached.hold_live);
-    detached.hold.sync(desired);
 }
 
 /// The floating binding's current authority from either its active tab or its inactive tab state.
@@ -463,11 +425,21 @@ fn authority(s: &State) -> Authority {
                 connection: matching_connection,
             }
         }
-        None => Authority::Update {
-            backend: detached.backend.clone(),
-            live: false,
-            connection: None,
-        },
+        None => {
+            let live = detached.backend.as_ref().is_some_and(|confirmed| {
+                crate::workspace::browser_projects(s).any(|(key, backend)| {
+                    key == detached.tab_key
+                        && backend.workspace == confirmed.workspace
+                        && backend.base == confirmed.base
+                        && backend.client.same_connection(&confirmed.client)
+                })
+            });
+            Authority::Update {
+                backend: detached.backend.clone(),
+                live,
+                connection: matching_connection,
+            }
+        }
     }
 }
 

@@ -627,7 +627,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
             let background = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/","focus":false}}), &owners).await;
             assert_eq!(background["code"], "unsupported");
-            assert!(background["message"].as_str().unwrap().contains("Omit focus: false to open the preview in the foreground."));
+            assert!(background["message"].as_str().unwrap().contains("The preview opens without switching conversations."));
             for action in [
                 json!({"type":"preview","path":"index.html"}),
                 json!({"type":"navigate.path","tabID":"tab_fixture","path":"index.html"}),

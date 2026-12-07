@@ -75,6 +75,7 @@ fn open_refusal(message: &str) -> Response {
     let code = if message.contains("Multiple owning tabs") {
         "ambiguous-target"
     } else if message.contains("No visible local window has the owning project tab")
+        || message.contains("No connected desktop window has the owning project tab")
         || message.contains("Owning project tabs are unavailable")
     {
         "no-occurrence"
@@ -193,7 +194,11 @@ pub(super) async fn handle(app: &App, mode: &str, id: &str, body: &Value) -> Res
         "browser-probe" => {
             match native_parent::request_until("browser.probe", json!({ "sessionID": id }), deadline).await {
                 _ if Instant::now() >= until => inventory_unavailable(),
-                Ok(found) if found["available"] == false => native_refusal("No visible browser target", true),
+                Ok(found) if found["available"] == false => refusal(
+                    Status::NOT_FOUND,
+                    "hidden-preview",
+                    "This session has no available preview. Use browser.tabs.open({ url }).",
+                ),
                 Ok(found) if found["available"] == true && target(&found["target"]).is_some() => {
                     result(json!({ "available": true, "target": found["target"] }))
                 }
