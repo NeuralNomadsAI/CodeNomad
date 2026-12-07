@@ -37,7 +37,7 @@ Readers that use effective `baseURL` or `apiKey` consume location-scoped `provid
 | z.ai and Zhipu (`plans.rs`) | Effective native key takes precedence. The reader projects credit, token and separate MCP-tool windows; automatic selection excludes the MCP-tool window. Business failures expose only the allowlisted numeric code. |
 | Kimi (`plans.rs`) | Prefers the session integration and shares a 12-second quota budget among distinct active host/key pairs. Supports five-hour, weekly, monthly total and monthly coding windows; monthly caps apply to selection. |
 | MiniMax (`plans.rs`) | Tries Token Plan, then Coding Plan for the selected region. A successful response with no shared quota rows yields `minimax-limits-not-shared`. |
-| OpenRouter (`plans.rs`) | An invalid effective `baseURL` yields `invalid-base-url`. The reader sends the bearer key only when provider settings are available. With available settings, an absent `baseURL` selects `https://openrouter.ai/api/v1`; an admissible configured HTTPS prefix is preserved. `/key` supplies the key limit; an optional `/credits` read supplies a separate row. |
+| OpenRouter (`plans.rs`) | The reader resolves a usable key first and returns the credential error if that fails. It then validates `baseURL` (`invalid-base-url` on failure) and requires available provider settings before sending the bearer key. With available settings, an absent `baseURL` selects `https://openrouter.ai/api/v1`; an admissible configured HTTPS prefix is preserved. `/key` supplies the key limit; an optional `/credits` read supplies a separate row. |
 
 The relative Rust filenames in this table are under `packages/server-rs/src/provider_usage/`.
 
