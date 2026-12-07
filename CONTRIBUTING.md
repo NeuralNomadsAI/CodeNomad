@@ -122,7 +122,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app` | Native desktop (`codenomad-rune`), WebAssembly browser, and Android application |
 | `packages/server-rs` | Rust server (`codenomad-rs`) — workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
 | `crates/codenomad-client` | Shared asynchronous HTTP/SSE/WebSocket protocol client (native and `wasm32-unknown-unknown`) |
-| `crates/rune-theme-codenomad` | Generated design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
+| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
 | `crates/codenomad-desktop-webview` | Embedded native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
 | `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |

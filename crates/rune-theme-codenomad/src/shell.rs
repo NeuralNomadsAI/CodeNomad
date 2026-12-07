@@ -1071,8 +1071,8 @@ mod tests {
             ("minimumSessionCenterWidth", CENTER_MIN),
         ] {
             assert_eq!(
-                theme["layout"][key].as_f64(),
-                Some(f64::from(value)),
+                theme["layout"][key].as_f64().map(|v| v as f32),
+                Some(value),
                 "{key}"
             );
         }
