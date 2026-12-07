@@ -2,20 +2,19 @@
 
 ## Status and safety boundary
 
-A native local plugin entry registers `preview` and `prune`.
-Unsupported or absent plugins produce a localized failure, never a
-legacy API fallback or optimistic deletion. Version labels never gate it; see
-[the audited boundary](SESSION_PRUNING_SAFETY.md).
+The bundled native plugin registers `preview` and `prune`. Unavailable
+capability yields a localized refusal. Writes require explicit selection and
+the [audited storage and execution checks](SESSION_PRUNING_SAFETY.md).
 
 ## Integration
 
-Pruning edits stored messages through this plugin's own SQLite access and RPC
-methods, the integration OpenCode's maintainers recommend for plugins
-([guidance](https://github.com/anomalyco/opencode/issues/44984#issuecomment-5602099543)).
+Pruning edits stored messages through the plugin's own SQLite connection and
+fixed RPCs. The Rust broker validates request and response shape and keeps
+generic RPC access closed.
 
 ## Modules and request flow
 
-`packages/server/src/opencode/session-pruning/`:
+`packages/opencode-plugins/src/opencode/session-pruning/`:
 
 - `contract.ts`: bounded, strict RPC schemas, no SQL/path/replacement-content inputs.
 - `revision.ts`: browser-safe canonical content hashing.
@@ -31,24 +30,26 @@ methods, the integration OpenCode's maintainers recommend for plugins
 - `plugin.ts`: native RPC registration and post-commit notifications.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
 - `history-ranked-service.ts`: the presence-owned Code Mode `codenomad.session_search` tool and versioned ranked-history RPC; ranking, scope and bounds are specified in [full-history queries](SESSION_HISTORY_QUERIES.md).
-- `desktop-plugin.ts` / `presence.ts`: register RPC while a CodeNomad backend is present; dispose on final close or lease expiry. At load, before following presence, the entry also registers the Design agent and skills that backend leases request (`../design/register.ts`, contract in [OpenCode compatibility](OPENCODE_COMPATIBILITY.md#agent-conventions)).
-  The initial effect awaits registration reconciliation before native activation completes. Each successful presence registration acquires a fresh scope incarnation for the Location's `ctx.location.directory`. Targeted preparation observes that incarnation through a nonce-correlated ACK, a live owned backend lease and the scope's presence record. The wire format, quantitative bounds and cleanup ownership are specified in the compatibility contract above; `desktop-plugin-readiness.test.ts` exercises that protocol and the lifecycle seam.
+- `desktop-plugin.ts` / `presence.ts`: register RPC while a CodeNomad backend is present; dispose on final close or lease expiry. The entry also registers backend-requested agents and skills at load (`packages/opencode-plugins/src/opencode/extension-agents.ts`).
+  The initial effect awaits registration reconciliation before native activation completes. Each successful presence registration acquires a fresh scope incarnation for the Location's `ctx.location.directory`. Targeted preparation observes that incarnation through a nonce-correlated ACK, a live owned backend lease and the scope's presence record. The wire format, quantitative bounds and cleanup ownership are specified in the compatibility contract; `packages/opencode-plugins/src/opencode/desktop-plugin-readiness.test.ts` exercises that protocol.
   Closing the native plugin scope stops its follower and joins that follower's admitted readiness writes before releasing its observations. Other live followers retain their registrations and writes; backend shutdown removes its own lease while OpenCode continues independently.
-  Readiness files retain their exclusive creator's handle for identity-checked cleanup: backends own requests, followers own ACKs, scope records and reservations. Reconciliation validates its complete bounded snapshot before publishing new ACKs. Scope admission reserves a file under `presence/readiness/<SHA-256 of the exact native directory>/`, counting all entries in that Location's namespace, including crash residues, against a 256-entry scan/refusal bound. Presence leases and other Locations have independent capacity. Root scope proofs retain their nonce-correlated wire paths; cleanup preserves foreign replacements. Targeted cancellation aborts and joins its owned catalogue transport before returning; shared installation claims retain their own lifetimes.
+  Readiness cleanup uses the creator's file identity. Backends own requests;
+  followers own ACKs, scope records and reservations. The Location namespace
+  under `presence/readiness/` bounds each admission scan to 256 entries,
+  including crash residues. Presence leases and other Locations retain their
+  own capacity.
 
-`pruning-lifecycle.ts` and `pruning-installation.ts` beside that directory own
-automatic provisioning and backend leases. The server build bundles the payload
-and its dependencies under `dist/plugins/session-pruning/`, copied by both desktop hosts.
-Provisioning and lease placement follow the `OPENCODE_COMPATIBILITY.md` Agent conventions.
+`packages/opencode-plugins/scripts/build-session-pruning.mjs` builds
+`dist/plugins/session-pruning/` within the plugin workspace.
+`packages/server-rs/src/extensions/` provisions the bundled entry, owns
+backend leases and obtains per-Location readiness proofs. See
+[OpenCode compatibility](OPENCODE_COMPATIBILITY.md).
 
-`WorkspaceManager.desktopPluginsReady(target)` exposes Location-local preparation
-for fixed pruning consumers. The caller authorizes the exact native directory
-before invoking it and supplies its captured connection, cancellation/budget and
-monotone authority/placement assertion. The five-second preparation budget covers
-catalogue activation and fresh presence proof. A result attests observed registration
-for this wait; callers retain adjacent authorization, cancellation, connection and
-deletion-fence checks and issue one useful RPC. The no-argument overload retains
-its startup-marker semantics for existing callers.
+Pruning and history brokers authorize the exact native directory before
+preparing it, cap that preparation at five seconds inside the route budget,
+and revalidate connection, placement, deletion and cancellation before RPC
+dispatch and publication (`packages/server-rs/src/sessions/pruning.rs`,
+`packages/server-rs/src/sessions/history/`).
 
 The fixed brokers capture the published workspace record, native root Location,
 connection object and monotone deletion/display fences before preparation. Session
@@ -58,30 +59,24 @@ continuation. Session and directory ownership are revalidated after preparation 
 after native IO. The navigation outline retains its `outlineLayout` to `outline`
 adaptation exclusively for `rpc.method_not_found`.
 
-Pruning, history, navigation and extension assets use a 15-second request budget;
-batch pruning uses 30 seconds. Preparation consumes the remaining budget, with its
-own five-second admission bound. API 4 retains its 19-second route budget and
-eight-second reads. Cancellation and connection assertions sit immediately beside
-the fixed dispatch. Native carrier guards share the pruning request's signal and
-current-placement assertion. Responses retain their connection/ownership fences.
+Pruning and history navigation use a 15-second request budget; batch pruning
+uses 30 seconds. A dispatched write retains its deletion permit through native
+settlement, with a bounded 60-second drain after observer detachment.
 
-Extension assets and API 4 reauthorize the exact enabled package and permission
-after preparation and before publication. Images conversation resolution retains
-its entered deletion fence through the settlement of admitted IO and uses one
-connection throughout Location resolution, preparation, dispatch and Git exclusion.
-API 4 passes its captured outer connection and current grant into that resolver.
+The [panel script broker](PANEL_EXTENSIONS.md) checks its enabled package digest
+and method grant and rechecks the grant before publication
+(`packages/server-rs/src/extensions/scripts.rs`).
 
-Pending recovery sends a single loaded-only snapshot request at its established,
-authorized execution-host root after the root's catalogue reports the plugin active.
-Candidate ownership is checked before dispatch and before publication.
-Root identity, compaction admission, cancellation and
-connection are checked beside dispatch. The validated response provides coverage;
-per-directory failures retain existing queues.
+The [pending-request broker](NATIVE_INTERRUPTION_UX.md#pending-recovery)
+uses the same bundle for a loaded-only snapshot at its owned bootstrap
+Location. Coverage remains per directory; an error keeps existing queues.
 
-The UI offers individual, per-message, group and session cleanup entry points. It
-fetches the native message, resolves selected tools by ID and reasoning by a unique
-content/time match, then sends indexes plus a canonical SHA-256 content revision.
-Ambiguous reasoning or stale content fails closed. It never submits replacement text.
+Rune offers part, message, group and session cleanup. For a selected part,
+`crates/codenomad-client/src/message_actions.rs` reads the native message,
+resolves tools by ID and reasoning by content identity, then sends the
+indexes and canonical SHA-256 content revision. Ambiguous selections and
+stale content fail closed. Whole-session cleanup uses compact planning and
+batch pruning through the [history routes](SESSION_HISTORY_QUERIES.md).
 The plugin compares that revision with the reconstructed native read form (`message-storage.ts`, `media-blob.ts`),
 deletes selected split rows and removes selected entries from the inline tail under the same write lock.
 Retained split rows keep their original ordinals and JSON bytes; native readers order ordinals without requiring contiguous values.
@@ -102,12 +97,11 @@ Ordinary single-message and batch pruning apply the shared Mission schedule inpu
 guard before native content writes. Technical carrier sessions stay read-only
 through these brokers; their preview and history reads remain available.
 
-After commit the caller re-reads native history, never a synthesized remainder.
-`rpc.codenomad.session-pruning.pruned` contains session/message IDs and the content
-revision. The UI invalidates both message-load authority and its native SDK transcript,
-including pending rotations, then coalesces active-session reloads. Late reads cannot
-overwrite a newer pruning invalidation. Reconnect uses authoritative reconciliation.
-Other clients may display cached history until they reload.
+After commit the caller re-reads native history.
+`rpc.codenomad.session-pruning.pruned` contains session/message IDs and the
+content revision. Rune invalidates affected history displays and fences
+stale window completions (`packages/rune-app/src/chat/message_actions.rs`,
+`packages/rune-app/src/chat/events/`).
 
 The receipt and content change commit together; an identical retry returns the same
 receipt and re-emits the event. Receipts contain no deleted content. Event delivery
@@ -116,10 +110,10 @@ re-read or retry the **same** request, never assume no mutation occurred.
 
 ## Image gallery
 
-Fixed methods recompute every answer from one session's transcript inside a
-`BEGIN … ROLLBACK` read, through `withHistoryDatabase` and `ownedSession`: no cache,
-index, copy, file access or `kv` lookup beyond the storage challenge. Every query
-stops before the revert boundary (`id < revert.messageID`).
+Fixed methods recompute every answer from one owned session's stored transcript
+within a read transaction, through `withHistoryDatabase` and `ownedSession`.
+They read the stored tool payloads and blob metadata under the revert boundary
+(`id < revert.messageID`).
 
 - `images({ sessionID, cursor?, prompts? })` lists, newest first, one `image` entry
   per image file (`image/png|jpeg|gif|webp|avif`) of a `read` tool part and one
@@ -203,41 +197,22 @@ and creates through `ctx.session.create` only when `absent`; `new` always create
 The lock serializes the callers of one OpenCode process; two processes sharing a
 database can each create one, and the lookup then picks the newest.
 
-`POST /api/workspaces/:id/images-conversation` (`server/routes/images-conversation.ts`)
-brokers it for `{ directory, mode, title?, agent?, model? }`: the workspace manager
-authorizes the directory and the worktree deletion fence is entered before any OpenCode
-request (reading a Location boots its services); only then is the Location read and
-checked again. RPC ID and method are pinned, and
-a missing method, malformed answer or timeout is `blocked: unavailable`, never a
-fallback. In the UI (`ui/src/stores/images-conversation.ts`), `resolveImagesConversation`
-refreshes the current location's agent catalog and sends the localized title,
-`agent: "design"` only when the catalog lists it, and the model `getDefaultModel`
-resolves for that agent; the plugin applies them only when it creates. The agent list
-counts only when it was read for that Location (`agentCatalogLocations`); otherwise the
-answer is `unknown` and nothing is created.
-`showImagesConversation` then hydrates and selects a found conversation and requests
-composer focus, so a caller can answer before navigating; nothing is ever sent. After a successful `open`
-or `new` the route excludes the Location's `.codenomad/design/` (`workspaces/design-git-exclude.ts`)
-and answers `gitExclusion`: the execution host's Git (`wsl.exe --distribution <owned>
---exec git` for WSL, in the C locale) resolves `rev-parse --show-prefix --git-path info/exclude`,
-the path is translated for host access, and `appendCodenomadGitExclude` appends the
-rule under `# codenomad` without rewriting existing bytes, never `.gitignore`. At a
-worktree top the rule is `.codenomad/design/`; a nested Location gets
-`/<prefix>.codenomad/design/` with glob characters escaped, since slash-containing
-patterns anchor at the worktree top (the shared `info/exclude` applies at each
-worktree's top). Existing lines compare as Git reads them: a final `\r` and unescaped
-trailing spaces are ignored, leading whitespace is part of the pattern. Only
-Git's explicit "not a git repository (or any …)" answer is `not-repository`; Git
-missing, an unfollowable `.git` pointer, a failed translation or a location removed
-meanwhile write nothing and give `unavailable`.
+The panel script broker maps `conversation.status`, `conversation.open` and
+`conversation.startNew` to the fixed `imagesConversation` RPC. It uses the
+displayed session's owned directory, or the workspace's native directory for
+an empty selection. Open/New supplies the Design title and the configured
+new-conversation rules. The broker returns the resolved session identity for
+navigation (`packages/server-rs/src/extensions/scripts.rs`,
+`packages/server-rs/src/sessions/pruning.rs`).
 
 ## Version and loading notes
 
 `history` and `pruneBatch` extend this plugin; see
 [full-history queries](SESSION_HISTORY_QUERIES.md).
 
-- The broker uses the published low-level `rpc.call` transport. The plugin builds through `packages/server/scripts/native-plugin-build.mjs`, which bundles application dependencies and leaves `effect` and `@opencode/plugin` to the daemon (never embed them); startup installs nothing from npm, and discovery is never gated on an exact runtime version. The native test runs the stable client against an explicitly supplied isolated official runtime, including RPC, custom events and the guarded UI proxy.
-- The plugin contract lacks `ctx.session.message` and `ctx.db`; the plugin opens its own SQLite connection.
+- The Rust broker posts to fixed native RPC paths. The plugin build bundles
+  application dependencies and lets OpenCode supply Effect and the native plugin
+  SDK (`packages/opencode-plugins/scripts/native-plugin-build.mjs`).
 - SQLite unit tests use Node's `node:sqlite`; the native test also exercises that
   driver **inside the official compiled runtime**.
 - The module has a packable manifest with `index.ts` and `./rpc` entrypoints.
@@ -262,29 +237,16 @@ restart) and gallery membership on that stored tool file. Unit tests cover rollb
 and client projection/read races; the gallery tests replay proof mutations on
 Images transcripts with and without media blobs
 (`assets-gallery-fixture.json`).
-`scripts/test-design-companion-native.mjs` drives an Images conversation end to end with a
-scripted chat model and a fake image model on the shipped bundle: two series of read images
-under `.codenomad/design/`, proven with prompt, lineage and pixels, then a completed
-generation without read-back whose reference is sent and read more than 32 assistant
-messages later (pixels, unverifiable origin). With `--ui <Design ZIP>` the same request is
-prefilled from the installed Design extension through the real right panel, API 4 routes
-and composer, sent, and its relative Markdown image is checked in the real transcript.
-The mock's usage numbers are synthetic; never cite them as provider token savings.
-
-Unvalidated: native WSL runs, two desktop windows/scroll,
-provider-specific continuation state and budgets, and interactive bulk
-progress/cancel. Never describe these as passed on the strength of HTTP or
-mocked cache tests.
+The design fixture uses scripted chat and image providers to exercise gallery
+lineage and reference reads through the shipped plugin.
 
 ## Checks
 
 ```powershell
-node --import tsx --test packages/server/src/opencode/session-pruning/*.test.ts packages/server/src/server/routes/session-pruning.test.ts packages/server/src/server/__tests__/instance-proxy.test.ts
-node --import tsx --test packages/server/src/server/routes/images-conversation.test.ts packages/server/src/workspaces/design-git-exclude.test.ts  # CODENOMAD_TEST_WSL_DISTRO=<distro> adds the real WSL case
-node scripts/test-session-pruning-native.mjs C:/isolated-install/opencode2.exe
-node --import tsx scripts/test-pruning-location-ready-native.mjs C:/isolated-install/opencode2.exe
-node scripts/test-design-companion-native.mjs C:/isolated-install/opencode2.exe  # gallery end to end, scripted chat and image models
-npm run typecheck --workspace @neuralnomads/codenomad
+node --import tsx --test 'packages/opencode-plugins/src/opencode/session-pruning/*.test.ts'
+cargo +1.99.1 test -p codenomad-rs sessions::pruning
+npm run build:pruning --workspace @codenomad/opencode-plugins
+node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 ```
 
 The separate native test creates its own DB/config/home,
@@ -300,4 +262,7 @@ explicit lifecycle assertions in the bundled run.
 
 ## Agent conventions
 
-- Session pruning is a narrow V2 plugin/RPC exception under `packages/server/src/opencode/session-pruning/`. Bundle it with the shared server for both desktop hosts and provision through normal native plugin discovery. RPC registrations follow backend presence; clean shutdown removes that backend's lease and crashes expire. Loading never deletes content. Deletion occurs only on an explicit pruning request, never behind an enable-write switch or version gate. Keep generic RPC proxy access closed. Writes validate actual storage, a fresh daemon-storage identity challenge and the native durable execution claim inside a synchronous SQLite transaction. Run isolated native concurrency/payload and client-cache regressions; tests must never target the shared daemon or a user's database.
+- Keep pruning explicit and capability-checked. The plugin writes only inside
+  the synchronous transaction under a verified storage identity and native
+  execution claim fence. Keep generic RPC access closed and native fixtures
+  isolated from shared services and user databases.

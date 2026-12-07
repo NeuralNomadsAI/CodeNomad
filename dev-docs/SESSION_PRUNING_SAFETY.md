@@ -1,40 +1,24 @@
 # Pruning safety boundary
 
-Pruning relies on OpenCode's internal storage contract described here. Runtime
-version labels never enable or disable pruning: actual storage, identity and
-claim checks decide each request. Custom Core patches and arbitrary direct SQL
-writers are unsupported.
+Pruning relies on OpenCode's internal storage contract. Each write checks the
+live storage, identity and execution claim. Coordination assumes one native
+daemon owns database writes.
 
 ## Native ownership
 
-- `session/execution.ts`: `Execution.Started` commits `store.claim` before the runner.
-  Success/failure/deliberate interruption releases on terminal commit. Shutdown keeps
-  the claim for recovery. The plugin never impersonates these lifecycle events.
-- `session/run-coordinator.ts`: the started hook completes before the first drain;
-  queued/steered successor drains stay within the same busy period. The coordinator
-  is process-local, so the plugin never relies on its in-memory `isActive` value.
-- `session/store.ts`: the durable claim is `session_v2.time_suspended`. Under our
-  SQLite write lock either the native claim committed first (refuse) or its write
-  waits until we finish (the runner subsequently reads the pruned history).
-- `session/history.ts` / `runner/index.ts`: runner history is loaded from SQL, so
-  a subsequent primary request and a restart both see pruned content (native
-  smoke test).
-- `session/projector.ts` / `bus.ts`: native projections run transactionally. The
-  plugin changes only an already-completed assistant's stored content, with exact-data
-  CAS on its envelope and split-part deletions under the same write lock; it never manufactures sequence values or emits replacement events.
+`packages/opencode-plugins/src/opencode/session-pruning/claim-fence.ts` consumes
+the durable native `session_v2.time_suspended` claim. Native execution commits
+that claim before entering the runner. A claim committed before the plugin's
+SQLite write lock blocks the prune; a later writer waits for the transaction.
+Claim ownership remains with OpenCode. The plugin also rechecks
+`time_compacting`, staged `revert`, directory, project and workspace under
+the same lock.
 
-Recheck directory/project/workspace identity and staged-revert/compaction state
-*inside* the transaction.
-Other native writes serialize on SQLite; the plugin preserves snapshots, metadata,
-IDs and ordering. A concurrently staged revert may apply after the prune, just as
-it can apply after another committed operation. It must not restore deleted payloads.
-
-`session/generate.ts` previews history and issues a read-only auxiliary request
-without claiming or mutating the session. Readers that captured a pre-commit
-snapshot, including HTTP readers and auxiliary generations, may finish with that
-old snapshot, and requests already assembled or sent keep their content; only
-fresh reads observe the committed history. Titles and already-written summaries
-keep their text.
+Pre-commit readers and requests already assembled can finish with the snapshot
+they captured. Fresh native history observes the committed result. The isolated
+`scripts/test-session-pruning-native.mjs` fixture exercises active-generation
+refusal, the next primary request, fork isolation, pre-compaction content and
+daemon restart.
 
 ## Identity, transaction and replay
 
@@ -45,9 +29,11 @@ keep their text.
 2. Use synchronous `node:sqlite`, `busy_timeout=0`, then `BEGIN IMMEDIATE`. Do not
    await anything while holding the write lock. This avoids blocking a native async
    transaction that needs the same JS event loop to complete.
-3. Recheck identity and claim. Reject unknown schema/query failures, attachments,
-   remote event ownership, retained event rows for the aggregate, any trigger whose
-   definition is not one audited in `derived-triggers.ts` (OpenCode's `session_search` index
+3. Recheck identity and claim. Reject unknown schema/query failures, attached
+   databases, remote event ownership, retained event rows for the aggregate, and
+   trigger definitions outside the audit in
+   `packages/opencode-plugins/src/opencode/session-pruning/derived-triggers.ts`
+   (OpenCode's `session_search` index
    triggers in either of OpenCode's layouts, `compact` or `text`, the Missions journal-head
    triggers), any object named like one of their tables or the source view (in any case)
    with another definition or from the other layout, any added index on them or the FTS5
@@ -66,24 +52,25 @@ keep their text.
 6. Emit the custom event after commit. A failed notification cannot undo the write.
    The caller re-reads via the native API; reconnect reconciles authoritative data.
 
-Coordination covers the native writers of the single shared daemon only. Use that
-daemon (other clients may connect to it normally); arbitrary tools writing
-`opencode.db` directly, other unsafe plugins and several Core servers sharing one
-DB are unsupported.
+The write path lives in `packages/opencode-plugins/src/opencode/session-pruning/service.ts`
+and `packages/opencode-plugins/src/opencode/session-pruning/transaction.ts`.
+Use the shared daemon for native writes; keep direct writers and concurrent
+daemon instances away from its database.
 
 ## Meaning of deletion
 
-- **UI**: re-read stored history. The SDK projection is invalidated too, so a later
-  native delta cannot resurrect deleted parts from its old cache.
+- **UI**: Rune invalidates the affected display and re-reads native history.
+  `crates/codenomad-client/src/recovery/transport.rs` converts the pruning
+  notification into a history invalidation; warm displays also carry a
+  history fence.
 - **Model context**: future primary reads omit deleted technical blocks when that
   history is in the context window. Copied summaries, native checkpoints and forks
   keep their content. Provider-specific state continuation and budget estimates
   need their own validation.
 - **Persistence**: only selected V2 technical content changes, in split rows or inline arrays. Usage/cost record past
   execution and stay unchanged.
-- **Physical storage**: freed SQLite pages become reusable. The DB file shrinks
-  only through separately consented maintenance such as VACUUM; this plugin never
-  runs such maintenance or restores backups.
+- **Physical storage**: freed SQLite pages become reusable. Physical compaction
+  is separate maintenance.
 
 SQLite integrity, application replay, UI cache state and provider payload correctness
 are distinct checks. Never point a real daemon at an offline-pruned database copy.

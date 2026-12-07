@@ -2,17 +2,16 @@
 
 ## Entry points
 
-The non-modal transcript search window (Ctrl/Cmd+F or the header toggle) can
-query the entire session or workspace. Conversation scope uses a literal phrase
-and chronological result pages. Workspace scope sends one debounced ranked request
-and displays up to 40 results in returned order, with all query terms highlighted.
-Opening a ranked result in its conversation carries those term highlights to the
-destination transcript. The command palette's
-remove-tools-and-reasoning command plans against the same stored history. Navigation:
-[SESSION_HISTORY_NAVIGATION.md](SESSION_HISTORY_NAVIGATION.md).
+Rune's non-modal transcript search opens from the header or the `session-search`
+shortcut. It debounces text edits by 250 ms and requires at least three UTF-16
+units. Conversation scope uses literal chronological pages. Workspace scope
+uses ranked windows and carries its term highlights into the destination.
+The command palette plans technical cleanup against the same stored history.
+See [bounded navigation](SESSION_HISTORY_NAVIGATION.md).
 
-Both paths use the bundled `codenomad-session-pruning` plugin's authenticated RPC,
-with fixed CodeNomad routes:
+Rune's `packages/rune-app/src/timeline/search/` uses `crates/codenomad-client/src/search/`.
+The fixed authenticated CodeNomad routes in `packages/server-rs/src/sessions/`
+call the bundled `codenomad-session-pruning` plugin:
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`
@@ -32,7 +31,8 @@ owns both the tool and RPC registrations.
 
 With `experimental.part_rows`, native assistant parts can reside in `session_part`
 beside an inline tail. CodeNomad's SQL history, search, outline/navigation, gallery
-and pruning readers use the shared `session-pruning/message-storage.ts` relation:
+and pruning readers use the shared
+`packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` relation:
 ordinal split rows precede the inline tail, and all resulting part indexes use that
 combined order. Stored-byte bounds cover both forms before reconstruction. Existing
 split rows retain this read behavior after `part_rows` is disabled. Missions uses
@@ -62,11 +62,9 @@ Never add an index, trigger, FTS table or persistent transcript copy.
 
 Cursors bind scope and query; the broker also binds the authorized directory
 inventory. A rowid horizon excludes new rows appended during each location scan.
-The search window never starts a separate statistics traversal, and an empty
-query scans nothing. Its progress (visible results and messages scanned for the
-current page) updates as batches arrive and resets on pagination or a new search.
-The technical-content switch changes only the search, never triggering a
-tools/reasoning count.
+Rune publishes incremental literal results and scanned counts for the current
+page, resetting on pagination or a new query. The technical switch changes the
+query; the UI admits search reads only for a valid query.
 The separate stats RPC serves explicit callers; message-only stats read metadata
 without decoding JSON. A traversal spans many reads: concurrent
 edits/deletes/moves can affect later pages, and different locations start at
@@ -78,29 +76,21 @@ names/arguments/text output/errors and readable native user/system/synthetic/
 skill/shell/compaction text, skipping attachments and opaque continuation state.
 With the technical-content switch off, SQLite reads/parses the stored JSON
 but projects only readable text into JavaScript, retaining original part positions.
-For conversation scope the UI combines scan batches until it has at least 32 results or reaches the end,
-displaying partial results as they arrive. It retains one bounded result page
-(at most 63 hits, to retain the final transport batch without losing its cursor).
+For conversation scope the client combines scan batches until it gets 32 results,
+reaches the end, or uses its 4,096-batch limit. It displays partial results as
+they arrive and keeps the final batch whole (at most 63 hits per display page).
 The next-results action advances by result page, independently of scanned rows.
 Ownership checks are shared by identical locations only within each broker request
 and revalidated on subsequent requests. Closing the window,
 changing query/scope or leaving the session cancels obsolete UI work. Resident matches scroll to their existing row without a network read.
 
-Ranked workspace results retain rank order, with only consecutive hits sharing a
-session header. Each header names its
-conversation and the worktree (label, normally its branch) that currently holds
-the session's native location; never label hits with a commit (messages have
-none). Titles and locations come from the session store, or from one
-`session.get` per distinct unloaded session (older catalog pages, collapsed
-subsessions), at most four in flight. These display reads never add sessions
-to the list. Queued reads follow the visible results: a new query or page drops
-sessions it no longer shows, session scope and closing abort them, and a
-reconnect discards resolved labels. Only a not-found session is labelled
-unavailable; other read failures retry on the next result update. The
-preview's "Open in session" hydrates only that session and its parents, stores
-the hit as its transcript anchor, selects it and returns its central surface to
-chat, so the destination restores the bounded window around the message
-through its normal anchor path.
+Ranked rows keep broker order. Consecutive hits share a session header, with
+title and worktree from the catalogue or an owned placement read. Labels keep
+at most four reads in flight and follow the current result IDs. Selecting a
+match in another session reads a single owned message and shows up to 4,096
+bytes in up to 32 preview blocks. **Open conversation** resolves the
+destination placement and a bounded anchor window before selecting it,
+retaining highlights and respecting the message-content filters.
 
 ### Workspace ranked broker and UI
 
@@ -134,12 +124,9 @@ search**, an explicit return to the newest window with the same query/options.
 Backend cursor rejection, native issuer-key expiration, plugin re-registration and
 unavailable ranked capability during continuation share this recovery. Ordinary
 transport/read failures retain **Retry** and the current cursor.
-Ranked preview blocks use the shared
-excerpt renderer and native query terms, preserving their original text while
-highlighting the same Unicode terms as excerpts and the destination transcript.
-Preview and Open in session retain their bounded reads and navigation fences;
-ranked destination highlights are
-ephemeral and exact-instance/session-owned, cleared on close or leaving that view.
+Rune's result excerpts, preview and destination use shared literal or ranked
+highlighting (`crates/rune-theme-codenomad/src/timeline/search.rs`). Keep
+preview and navigation reads scoped to the selected result.
 
 The first actual RPC response negotiates ranked capability for its authenticated
 connection. A declared `rpc.method_not_found` yields `status: "unsupported"`,
@@ -149,6 +136,9 @@ Other failures use the shared blocked/error handling. Never fall back from ranke
 workspace search to literal traversal or expose a generic RPC proxy.
 
 ## Ranked agent search
+
+The ranked store, directory proof, prefilter and scorer live together in
+`packages/opencode-plugins/src/opencode/session-pruning/`.
 
 `codenomad.session_search({ query, since?, until?, limit?, includeTechnical? })`
 searches the calling session's Location directory tree, native workspace identity,
@@ -306,20 +296,19 @@ Text and message/session metadata remain intact. A changed message is refused
 rather than silently expanding what the user confirmed. Pre-compaction messages
 are included; active/incomplete content is skipped. Whole-session cleanup commits
 per message: a later conflict leaves earlier successful messages pruned.
-Progress and cancellation are displayed above the transcript. Cancellation stops
-future batches; an already dispatched batch may commit. Ambiguous acknowledgments
-invalidate the active window; identical retries use the same durable receipts.
-The ordinary custom pruning events coalesce native-window refreshes in other
-clients. Cleanup never creates or resumes generation.
+Rune confirms the plan before sending it and reports how many messages
+were pruned or skipped. The confirmation stays busy during submission.
+An ambiguous acknowledgement revalidates the active history; identical
+retries use the same durable receipts. The custom pruning event invalidates
+native history in other connected Rune views.
 
 ## Validation
 
-SQLite/plugin and route regressions cover pagination beyond 200 messages, project/
-directory/legacy identity isolation, cursor binding, scan horizon, unsupported
-payload reporting, active claims, rollback and batch receipt validation. UI store
-tests cover compact planning, changed-content refusal, cancellation and late pages.
-The Chromium fixture exercises the real search window with HTTP responses and
-asserts that searches/counts and selected previews never page the transcript.
+Plugin regression cases live beside the readers in
+`packages/opencode-plugins/src/opencode/session-pruning/`. Rune exercises
+scoped preview and anchor behavior in `packages/rune-app/src/timeline/search/tests.rs`
+and command-palette confirmation in
+`packages/rune-app/src/shell/command_palette/p0_tests.rs`.
 
 `scripts/test-session-history-native.mjs` runs only inside the isolated pruning
 fixture, checking counts, search, cleanup, exact batch replays and multi-session
@@ -356,4 +345,7 @@ query plan and first hit. The fixture uses its own in-memory database and isolat
 ## Agent conventions
 
 - Ranked search belongs in `history-ranked-store.ts`, with pure ranking in `history-ranking.ts` and the necessary byte predicate in `history-ranked-prefilter.ts`; share scope SQL, readable extraction, text projection and message bounds through `history-content.ts`. Preserve newest-first bounded streaming, deterministic recent-window coverage and the raw-predicate superset property; use native-style indexes in latency regressions. Compute masks only from decoded shared readable sources; unknown projections stay outside IDF and behind known candidates. Preserve the literal `history` RPC contract. Keep Unicode/control-escape selectivity, dotted-I self-matches, tool-heavy rarity/unknown ordering, large-projection responsiveness/reporting, partial results at the judge deadline and verified-match provenance tests whenever ranking changes. `history-ranked-ownership.ts` owns request-local physical ownership and the uncached publication fence; bind both root and common-directory device/inode identities. The shared filesystem reader stays inside the packable plugin and is imported by workspace discovery; keep depth limits explicit at plugin calls. Never add Git process spawns to ranked ownership, caller scope selectors, caller-supplied regular-expression execution, transcript indexes or generic RPC routes. Tool registration and disposal follow the pruning bundle's backend presence.
-- Full-history search/counts use the bundled pruning plugin's bounded queries, outside the transcript store. Current-session results and the global timeline navigate through bounded anchor windows; other-session previews fetch one native message only. Search/results/progress styles live in `styles/components/history-search.css`. Workspace results preserve rank with consecutive-session headers via `components/history-search-results.tsx`; unloaded labels and Open in session live in `stores/history-search-sessions.ts`. Reuse native `searchTerms` through `lib/ranked-search.ts` for excerpts and destination highlighting; conversation highlights retain literal semantics. Keep ranked capability connection-scoped and unsupported explicit. Older ranked windows replace the bounded list and label their examined range; reuse the existing tertiary action. Never show raw native IDs in results, regroup away ranking, compare scores across independently weighted windows or re-scan earlier windows for continuation.
+- Run search outside the transcript store. Keep ranked capability scoped to the
+  connection, preserve broker order, and report each ranked window's examined
+  range. Never compare scores across independently weighted windows or replay
+  earlier windows to reach a continuation.
