@@ -43,7 +43,7 @@ Extension data is stored beside the selected CodeNomad configuration (`panel-scr
 3. Reactivate through the normal checkbox only after deciding to trust the replacement.
 4. To uninstall, use **Remove…** and **Confirm removal** after reviewing the target.
 
-Every replacement revokes activation across all projects, even if the permission list is unchanged, and clears the panel's own saved settings. There are no silent extension updates. Removal deletes the package, its activation settings and its saved panel settings, not OpenCode sessions or project files. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
+Every replacement revokes activation across all projects, even if the permission list is unchanged, and clears the panel's own saved settings. There are no silent extension updates, except one: a panel shipped by an active OpenCode integration follows that integration's updates when the new version is newer, comes from the same integration, author and repository, and asks for no new permission; it stays active and keeps its settings. Removal deletes the package, its activation settings and its saved panel settings, not OpenCode sessions or project files. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
 
 ## Context, asset consent and sandbox limits {#permissions-sandbox}
 

@@ -321,30 +321,45 @@ pub(super) async fn discover_integration_panels(
 /// installing the integration's update is consent to its panel's, as long as the same author and repository
 /// ask for no new permission. It replaces the installed one in place, enabled state and preferences kept;
 /// anything else waits for an explicit review in Extensions.
-pub(super) async fn follow_integration_panels(app: Shared, principal: Principal) {
+pub(super) async fn follow_integration_panels(app: Shared, principal: Principal, instance_id: Option<String>) {
     let Ok(installed) = super::scripts::installed(&app) else {
         return;
     };
     if installed.is_empty() {
         return;
     }
-    for (_integration_id, record, _description) in integration_bundles(&app, &principal, None).await {
+    // Abandoned when the session that asked goes away.
+    let bundles = tokio::select! {
+        biased;
+        _ = principal.0.cancelled() => return,
+        bundles = integration_bundles(&app, &principal, instance_id.as_deref()) => bundles,
+    };
+    for (integration_id, record, _description) in bundles {
         let Some(current) = installed.iter().find(|row| row.manifest.id == record.manifest.id) else {
             continue;
         };
-        if may_follow(current, &record) && !principal.0.is_cancelled() {
+        if may_follow(&integration_id, current, &record) && !principal.0.is_cancelled() {
             // A change meanwhile (another update, a removal) wins: this one is skipped.
             let _ = super::scripts::follow(&app, record, &current.digest);
         }
     }
 }
 
-/// Whether `update` may replace the installed `current` without a new review.
-fn may_follow(current: &Record, update: &Record) -> bool {
-    current.digest != update.digest
+/// Whether `update`, shipped by `integration_id`, may replace the installed `current` without a new review:
+/// that integration's own panel, from the same author and repository, newer, runnable by the store, and asking
+/// for no new permission.
+fn may_follow(integration_id: &str, current: &Record, update: &Record) -> bool {
+    let newer =
+        match (semver::Version::parse(&current.manifest.version), semver::Version::parse(&update.manifest.version)) {
+            (Ok(current), Ok(update)) => update > current,
+            _ => false,
+        };
+    update.manifest.id == format!("neuralnomads.{integration_id}")
+        && newer
         && current.manifest.author == update.manifest.author
         && current.manifest.repository == update.manifest.repository
         && update.manifest.permissions.iter().all(|permission| current.manifest.permissions.contains(permission))
+        && super::scripts::runnable(update)
 }
 
 /// The panel bundles of the workspace's active integrations, each validated and hashed.
@@ -532,12 +547,16 @@ mod tests {
         };
         let usual = json!(["session.context", "integration.viewport"]);
         let installed = bundle("0.1.0", "NeuralNomadsAI", usual.clone());
-        assert!(may_follow(&installed, &bundle("0.2.2", "NeuralNomadsAI", usual.clone())));
-        assert!(may_follow(&installed, &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context"]))));
-        assert!(!may_follow(&installed, &bundle("0.1.0", "NeuralNomadsAI", usual.clone())), "same bytes");
-        assert!(!may_follow(&installed, &bundle("0.2.2", "Someone else", usual)), "another author");
+        let newer = bundle("0.2.2", "NeuralNomadsAI", usual.clone());
+        assert!(may_follow("usd", &installed, &newer));
+        assert!(may_follow("usd", &installed, &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context"]))));
+        assert!(!may_follow("fyrox", &installed, &newer), "another integration's panel");
+        assert!(!may_follow("usd", &installed, &bundle("0.1.0", "NeuralNomadsAI", usual.clone())), "same version");
+        assert!(!may_follow("usd", &newer, &installed), "never a downgrade");
+        assert!(!may_follow("usd", &installed, &bundle("0.2.2", "Someone else", usual)), "another author");
         assert!(
             !may_follow(
+                "usd",
                 &installed,
                 &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context", "integration.viewport", "panel.notes"]))
             ),

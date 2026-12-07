@@ -301,6 +301,10 @@ async fn get_integrations(
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .any(|value| value.trim().eq_ignore_ascii_case("codenomad-cached-catalog"));
+    // Status reads again after plugins change: an updated integration's installed panel follows it.
+    if let Some(Extension(principal)) = &principal {
+        crate::extensions::scripts::follow_integrations(&app, principal, Some(workspace_id.clone()));
+    }
     match reader::read(&app, &workspace_id, &location, principal_token(principal).as_ref(), reuse_catalog).await {
         Ok(view) => no_store((Status::OK, Json(view)).into_response()),
         Err(Fail::Status(status, message)) => no_store((status, Json(json!({ "error": message }))).into_response()),

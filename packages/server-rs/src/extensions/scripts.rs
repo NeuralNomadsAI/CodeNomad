@@ -362,6 +362,11 @@ pub(super) fn installed(app: &App) -> Result<Vec<Record>, Failure> {
     read(app)
 }
 
+/// Whether the store would run `record` once stored (an unrunnable one would hide the panel it replaces).
+pub(super) fn runnable(record: &Record) -> bool {
+    valid_manifest(&record.manifest) && digest(&record.digest) && valid_files(&record.manifest, &record.files)
+}
+
 /// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
 /// state and preferences: an update the user already consented to (see `follow_integration_panels`).
 pub(super) fn follow(app: &App, mut record: Record, seen: &str) -> Result<(), Failure> {
@@ -375,20 +380,38 @@ pub(super) fn follow(app: &App, mut record: Record, seen: &str) -> Result<(), Fa
     save(app, &data)
 }
 
-/// At most one integration panel follow-up at a time, and not more often than this.
-const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-static FOLLOWED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
+struct Following {
+    running: bool,
+    again: Option<(Principal, Option<String>)>,
+}
+static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: None });
 
-/// Checks, in the background, whether active integrations ship newer versions of installed panels.
-fn follow_integrations(app: &Shared, principal: &Principal) {
+/// Checks, in the background, whether active integrations (of `instance_id`'s workspace, or any) ship newer
+/// versions of installed panels.
+pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, instance_id: Option<String>) {
     {
-        let mut last = FOLLOWED.lock().unwrap();
-        if last.is_some_and(|last| last.elapsed() < FOLLOW_EVERY) {
+        let mut state = FOLLOWING.lock().unwrap();
+        if state.running {
+            state.again = Some((principal.clone(), instance_id));
             return;
         }
-        *last = Some(std::time::Instant::now());
+        state.running = true;
     }
-    tokio::spawn(super::scripts_integration::follow_integration_panels(app.clone(), principal.clone()));
+    let (app, mut principal, mut instance_id) = (app.clone(), principal.clone(), instance_id);
+    tokio::spawn(async move {
+        loop {
+            super::scripts_integration::follow_integration_panels(app.clone(), principal, instance_id).await;
+            let mut state = FOLLOWING.lock().unwrap();
+            match state.again.take() {
+                Some(next) => (principal, instance_id) = next,
+                None => {
+                    state.running = false;
+                    return;
+                }
+            }
+        }
+    });
 }
 fn listed(rows: Vec<Record>) -> Value {
     json!(
@@ -411,7 +434,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
     let result = async {
         if req.method() == Method::GET {
             // An update applies by changing the store, which tells clients to list again.
-            follow_integrations(&app, &principal);
+            follow_integrations(&app, &principal, None);
             return Ok(listed(read(&app)?));
         }
         let p: Install = payload(req, REQUEST_LIMIT).await?;
