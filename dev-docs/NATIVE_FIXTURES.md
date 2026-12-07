@@ -131,8 +131,8 @@ The install fixtures download published tarballs from the public npm registry,
 verify their published SHA-512 digests and serve those bytes from a private loopback registry.
 The installer CLI uses an empty tools directory on PATH for a fresh install,
 then checks discovery with the installed command directory on PATH. The POSIX check
-sources its private shell profile. The Windows check skips writing the account's
-PATH and maps the actual installed executable for the repair preflight.
+sources its private shell profile. The Windows check records the user PATH registration
+request in the private fixture root and maps the actual installed executable for the repair preflight.
 Replacement seeds the OpenCode 1.x package using npm with scripts disabled, then
 runs its verified postinstall to select the platform image;
 `CODENOMAD_FIXTURE_NPM_CLI` selects `npm-cli.js` if it is installed separately from Node.

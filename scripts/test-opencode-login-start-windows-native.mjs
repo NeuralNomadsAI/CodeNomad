@@ -128,63 +128,31 @@ if (recovering) {
   await assert.rejects(lstat(taskIntent), { code: "ENOENT" }, "The task intent belongs to an interrupted run")
 }
 const windowsProfile = await verifyLocalServiceProfile(account.home, undefined, { pristine: !recovering })
-let cli, selected, runCli, readRegistration, listenerProof, stopWslLaunch, checkPristine, removeServiceFiles
-const isWslLaunch = process => {
-  if (process.name.toLowerCase() !== "wsl.exe" || !process.line) return false
-  const [, option, name, exec, executable, verb, flag, ...rest] = parseWindowsCommandLine(process.line)
-  return option === "--distribution" && name?.toLowerCase() === distro.toLowerCase() &&
-    exec === "--exec" && executable === cli && verb === "serve" && flag === "--service" && !rest.length
-}
-try {
+{
+  let cli, selected, runCli, readRegistration, listenerProof, stopWslDaemon, checkPristine, removeServiceFiles
+  const isWslLaunch = process => {
+    if (process.name.toLowerCase() !== "wsl.exe" || !process.line) return false
+    const [, option, name, exec, executable, verb, flag, ...rest] = parseWindowsCommandLine(process.line)
+    return option === "--distribution" && name?.toLowerCase() === distro.toLowerCase() &&
+      exec === "--exec" && executable === cli && verb === "serve" && flag === "--service" && !rest.length
+  }
   if (distro) {
     cli = args[2]
     const fixture = await verifyRunningWslFixture(distro, cli, runWsl)
     const { home, user } = fixture
     distro = fixture.distro
     assert.equal(await linux(["/usr/bin/id", "-un"]), user, "The marker belongs to the default WSL user")
-    stopWslLaunch = async () => {
+    stopWslDaemon = async () => {
       const command = `${cli.replaceAll(".", "\\.")} serve --service`
       const daemonRunning = async () => {
         try { await linux(["/usr/bin/pgrep", "-u", user, "-x", "-f", command]); return true }
         catch (error) { if (error.code === 1) return false; throw error }
       }
-      const stopDaemon = async () => {
-        if (!await daemonRunning()) return
-        try { await linux(["/usr/bin/pkill", "-TERM", "-u", user, "-x", "-f", command]) }
-        catch (error) { if (error.code !== 1) throw error }
-        await until(async () => !await daemonRunning(), "the fixture WSL daemon stops", 10_000)
-      }
-      const clientsRunning = async () => {
-        const rows = JSON.parse(await ps(`
-          $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          $after=[DateTime]::Parse('${journal.createdAt}').ToUniversalTime()
-          $clients=@(Get-CimInstance Win32_Process -Filter "Name='wsl.exe' OR Name='opencode-login-launcher.exe'" |
-            Where-Object { $_.CreationDate -and $_.CreationDate.ToUniversalTime() -ge $after } |
-            ForEach-Object {
-              $client=$_
-              try { $owner=(Invoke-CimMethod -InputObject $client -MethodName GetOwnerSid).Sid }
-              catch {
-                if (Get-Process -Id $client.ProcessId -ErrorAction SilentlyContinue) { throw }
-                return
-              }
-              if ($owner -eq $sid) { @{ name=$client.Name; line=$client.CommandLine; image=$client.ExecutablePath } }
-            })
-          ConvertTo-Json -Compress -InputObject $clients
-        `))
-        return rows.some(process => isWslLaunch(process) || process.image?.toLowerCase() === launcher.toLowerCase())
-      }
-      await until(async () => {
-        // A foreground WSL client may wait for the already-running daemon.
-        await stopDaemon()
-        return !await clientsRunning()
-      }, "the fixture's WSL clients exit", 25_000)
-      // Check for a delayed Linux launch after the last Windows client exits.
-      const deadline = Date.now() + 3_000
-      for (;;) {
-        await stopDaemon()
-        if (Date.now() >= deadline) break
-        await delay(200)
-      }
+      if (!await daemonRunning()) return false
+      try { await linux(["/usr/bin/pkill", "-TERM", "-u", user, "-x", "-f", command]) }
+      catch (error) { if (error.code !== 1) throw error }
+      await until(async () => !await daemonRunning(), "the fixture WSL daemon stops", 10_000)
+      return true
     }
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
@@ -261,54 +229,89 @@ try {
     })
     const cleanup = serviceFixtureCleanup(async () => {
       if (!journal?.portEdited) return
-      assertLocked()
-      await verifyTaskEnvironment()
-      if (taskArmed) await verifyLocalProfilePath(launcher, true)
-      const stopTask = async () => {
-        if (!taskArmed) return
-        // Quiesce the task first so it cannot launch after the final process check.
+      const confirmTaskDisabled = async () => {
         const row = await readTask()
-        if (row) {
-          verifyRegisteredTask(row)
-          await ps(`Disable-ScheduledTask ${task} | Out-Null`)
-          const current = await readTask()
-          verifyRegisteredTask(current)
-          if (row.state === "Running") await ps(`Stop-ScheduledTask ${task}`)
-        }
-        assert.equal(await disable(route), "off")
-        if (distro) await stopWslLaunch()
-        else {
-            const selectedImage = `'${cli.replaceAll("'", "''")}'`
-            // Catch a detached startup before it has published a listener.
-            await ps(`
-                $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                $after=[DateTime]::Parse('${journal.createdAt}').ToUniversalTime()
-                foreach ($row in Get-CimInstance Win32_Process) {
-                  if ($row.ExecutablePath -ine ${selectedImage} -or $row.CommandLine -notmatch ' serve --service$' -or
-                      $row.CreationDate.ToUniversalTime() -lt $after) { continue }
-                  if ((Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid).Sid -ne $sid) { continue }
-                  $p=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
-                  if (!$p) { continue }
-                  try {
-                    $null=$p.Handle
-                    if ($p.Path -ieq ${selectedImage} -and
-                        [Math]::Abs(($p.StartTime.ToUniversalTime()-$row.CreationDate.ToUniversalTime()).TotalMilliseconds) -lt 2) {
-                      $p.Kill()
-                      if (!$p.WaitForExit(3000)) { throw 'Fixture process did not exit' }
-                    }
-                  } finally { $p.Dispose() }
+        if (!row) return
+        verifyRegisteredTask(row)
+        assert.equal(row.state, "Disabled", "The fixture scheduled task is still enabled")
+      }
+      const drainWindowsLaunches = async () => {
+        const selectedImage = distro ? "$null" : `'${cli.replaceAll("'", "''")}'`
+        const launcherImage = `'${launcher.replaceAll("'", "''")}'`
+        const rows = JSON.parse(await ps(`
+          $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $after=[DateTime]::Parse('${journal.createdAt}').ToUniversalTime()
+          $bin=${selectedImage}
+          $seen=@(
+            foreach ($row in Get-CimInstance Win32_Process) {
+              $daemon=$bin -and $row.ExecutablePath -ieq $bin -and $row.CommandLine -match ' serve --service$'
+              $launcher=$row.ExecutablePath -ieq ${launcherImage}
+              $wsl=!$bin -and $row.Name -ieq 'wsl.exe'
+              if ((!$launcher -and !$daemon -and !$wsl) -or !$row.CreationDate -or
+                  $row.CreationDate.ToUniversalTime() -lt $after) { continue }
+              try { $owner=(Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid).Sid }
+              catch {
+                if (Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue) { throw }
+                continue
+              }
+              if ($owner -ne $sid) { continue }
+              @{ name=$row.Name; line=$row.CommandLine; launcher=$launcher; daemon=[bool]$daemon }
+              if (!$daemon) { continue }
+              $p=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
+              if (!$p) { continue }
+              try {
+                $null=$p.Handle
+                if ($p.Path -ieq $bin -and
+                    [Math]::Abs(($p.StartTime.ToUniversalTime()-$row.CreationDate.ToUniversalTime()).TotalMilliseconds) -lt 2) {
+                  $p.Kill()
+                  if (!$p.WaitForExit(3000)) { throw 'Fixture process did not exit' }
                 }
-            `)
-        }
+              } finally { $p.Dispose() }
+            }
+          )
+          ConvertTo-Json -Compress -InputObject $seen
+        `))
+        return rows.some(process => process.launcher || process.daemon || (distro && isWslLaunch(process)))
       }
-      let settled = !taskArmed || !distro
       try {
-        await stopTask()
-        settled = true
-      } finally {
-        // Keep the configured port if a pending WSL client cannot be drained.
-        if (settled) await removeServiceFiles()
+        assertLocked()
+        await verifyTaskEnvironment()
+        if (taskArmed) {
+          await verifyLocalProfilePath(launcher, true)
+          const row = await readTask()
+          if (row) {
+            verifyRegisteredTask(row)
+            await ps(`Disable-ScheduledTask ${task} | Out-Null`)
+            const current = await readTask()
+            if (current) {
+              verifyRegisteredTask(current)
+              if ([row.state, current.state].includes("Running")) await ps(`Stop-ScheduledTask ${task}`)
+            }
+          }
+          assert.equal(await disable(route), "off")
+          await confirmTaskDisabled()
+          let quietSince
+          await until(async () => {
+            // A foreground WSL client may be waiting on the daemon.
+            const daemonSeen = await stopWslDaemon?.()
+            if (await drainWindowsLaunches() || daemonSeen) quietSince = undefined
+            else {
+              const now = performance.now()
+              quietSince ??= now
+              if (now - quietSince >= 3_000) return true
+            }
+            await delay(200)
+            return false
+          }, "the login launcher and OpenCode stay stopped for 3 seconds", 25_000)
+          await confirmTaskDisabled()
+        } else {
+          assert.equal(await readTask(), null, "A login task exists without fixture task intent")
+        }
+        assertLocked()
+      } catch (cause) {
+        throw new Error(`Login-start cleanup kept the service configuration and receipt: ${cause.message}`, { cause })
       }
+      await removeServiceFiles()
       await rm(taskIntent, { force: true })
       await rm(receipt)
     })
@@ -396,7 +399,6 @@ try {
     } finally { await cleanup.cleanup() }
   })
   if (!recovering) assert.equal(await service("status"), "stopped")
-} finally {
   await verifyPristineServiceProfile(windowsProfile)
 }
 

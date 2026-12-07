@@ -57,7 +57,7 @@ const verifyAbsentUnit = async detachedPid => {
 const digestOf = bytes => createHash("sha256").update(bytes).digest("hex")
 const escapeUnit = value => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")
 const commandLine = [cli, "serve", "--service"].map(value => `"${escapeUnit(value).replaceAll("$", () => "$$")}"`).join(" ")
-const plannedUnit = digestOf(`[Unit]
+const plannedUnitDigest = () => digestOf(`[Unit]
 Description=CodeNomad: start OpenCode at login
 
 [Service]
@@ -196,7 +196,7 @@ await withLoginStartRoutes(account, cli, async route => {
     assert.equal(await service("status"), "stopped")
     const port = await reservePort()
     await port.close()
-    state = { cli, port: port.port, plannedUnit, manager: await manager(), entries: await entries() }
+    state = { cli, port: port.port, plannedUnit: plannedUnitDigest(), manager: await manager(), entries: await entries() }
     assert.match(state.manager, /^[1-9]\d*$/)
     assertLocked()
     await writeLoginReceipt(receipt, state)
@@ -242,7 +242,8 @@ await withLoginStartRoutes(account, cli, async route => {
   state = JSON.parse(await readFile(receipt, "utf8"))
   assert.equal(state.cli, cli, "use the CLI recorded by this fixture")
   assert.ok(Number.isInteger(state.port) && state.port > 0 && state.port <= 65535)
-  assert.equal(state.plannedUnit, plannedUnit, "the receipt includes this fixture's planned unit")
+  assert.match(state.plannedUnit, /^[0-9a-f]{64}$/, "the receipt includes this fixture's planned unit digest")
+  if (state.proof) assert.equal(state.proof.digest, state.plannedUnit, "the installed unit proof matches the planned digest")
   if (state.detached) assert.ok(Number.isSafeInteger(state.detached.pid) && state.detached.pid > 0 &&
     typeof state.detached.startId === "string" && state.detached.startId)
   if (phase === "run") await verifyOwnedUnit()

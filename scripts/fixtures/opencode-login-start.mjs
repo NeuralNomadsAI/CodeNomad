@@ -34,8 +34,9 @@ export async function withLoginAccountLock(account, run) {
     ? [path.join(account.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]]
     : ["/usr/bin/flock", ["-n", "-F", "--", file, "/bin/sh", "-c", "printf 'owned\\n'; IFS= read -r line || :"]]
+  // On Linux, terminal Ctrl+C must leave the helper alive until cleanup closes stdin.
   const child = spawn(executable, args,
-    { cwd: account.home, env: { ...account.env, CODENOMAD_LOGIN_LOCK: file }, windowsHide: true })
+    { cwd: account.home, env: { ...account.env, CODENOMAD_LOGIN_LOCK: file }, detached: !windows, windowsHide: true })
   child.stdin.on("error", () => {})
   let exited = false
   const closed = new Promise(resolve => {

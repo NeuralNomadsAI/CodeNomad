@@ -16,8 +16,11 @@ await withPublishedRegistry(async registry => {
     const env = await installCliEnvironment(root, registry)
     const install = code => runInstaller(root, env, ["install", target], code)
     const status = () => runInstaller(root, env, ["status"])
+    const pathRegistration = path.join(root, "user-path-registration.txt")
     assert.equal((await status()).installed.version, null)
+    if (windows) await assert.rejects(access(pathRegistration), { code: "ENOENT" })
     assert.deepEqual(await install(), { ok: true, installed: { prefix, binary, version: target, previous: null } })
+    if (windows) assert.equal(await readFile(pathRegistration, "utf8"), commands, "install requests user PATH registration")
     assert.deepEqual((await status()).resolved, { path: binary, source: "user" })
     assert.equal(await version(binary, root, env), target)
     const terminalPath = { ...env, PATH: `${commands}${path.delimiter}${env.PATH}` }
