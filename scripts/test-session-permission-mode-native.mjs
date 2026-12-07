@@ -164,6 +164,8 @@ await withCodenomadRs({
   await client.session.update({ sessionID: original.id, permissions: [...managed, appended] }, native)
   assert.equal(await setMode(b, original, "autonomous"), "autonomous")
   assert.deepEqual(await perms(original), [initial, appended])
+  assert.deepEqual(await perms(child), managed)
+  assert.equal((await getMode(a, child)).mode, "autonomous")
   assert.ok((await client.permission.list({ sessionID: original.id }, native)).some(entry => entry.id === pending.id))
   await reply(original, pending.id, "reject")
   const forkOnly = rule("read", "fork-only.txt", "deny")
@@ -347,6 +349,8 @@ await withCodenomadRs({
   const checkout = await client.location.get({ location: { directory: linkedDirectory } }, native)
   const target = { directory: checkout.directory }
   assert.notDeepEqual(target, location)
+  // A body-only linked Location conflicts with the effective query Location (the opened root).
+  await request(fetch, `${a.proxyPath}/api/session`, { method: "POST", body: { location: target }, status: 403 })
   createConfigReads = []
   const placed = await create({ location: target }, `?${new URLSearchParams(target)}`)
   assert.ok(createConfigReads.includes(target.directory), "creation reads the permission configuration at the selected checkout")
