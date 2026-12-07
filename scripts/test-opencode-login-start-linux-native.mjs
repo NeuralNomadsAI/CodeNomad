@@ -287,8 +287,14 @@ await withLoginStartRoutes(account, cli, async route => {
       // systemctl may report a failed job if the executable already exited.
       if (startError && !(attempted.Result === "exit-code" && attempted.ExecMainCode === "1" &&
         Number(attempted.ExecMainStatus) > 0 && Number(attempted.ExecMainStatus) < 200)) throw startError
+      const exited = async () => {
+        const row = await show()
+        return row.MainPID === "0" && ["inactive", "failed"].includes(row.ActiveState)
+      }
+      await until(exited, "the attempted service exits on the occupied port", 15_000)
       await delay(7_000)
       assert.equal((await show()).NRestarts, before.NRestarts, "the occupied port triggers no restart loop")
+      assert.ok(await exited(), "the failed launch stays stopped")
     } finally {
       try { await unitMutation(["stop", name]) } finally { await occupied.close() }
     }

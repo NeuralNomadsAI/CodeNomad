@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync } from "node:fs"
 import { lstat, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
@@ -17,6 +17,45 @@ const exec = promisify(execFile)
 export async function loginCommand(exe, args, cwd, env) {
   const { stdout } = await exec(exe, args, { cwd, env, windowsHide: true, timeout: 15_000 })
   return stdout.trim()
+}
+
+export async function withWindowsAccountLock(account, run) {
+  const file = path.join(account.home, ".codenomad-login-fixture.lock")
+  await verifyLocalProfilePath(file, true)
+  // Use an OS handle, so a forced runner exit closes the pipe and releases the
+  // lock without making the next recovery run steal a stale PID-based lock.
+  const script = `
+    $ErrorActionPreference='Stop'
+    $lock=[IO.File]::Open($env:CODENOMAD_LOGIN_LOCK, 'OpenOrCreate', 'ReadWrite', 'None')
+    try { [Console]::WriteLine('owned'); $null=[Console]::In.ReadLine() }
+    finally { $lock.Dispose() }
+  `
+  const child = spawn(path.join(account.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { cwd: account.home, env: { ...account.env, CODENOMAD_LOGIN_LOCK: file }, windowsHide: true })
+  child.stdin.on("error", () => {})
+  let exited = false
+  const closed = new Promise(resolve => {
+    const finish = () => { exited = true; resolve() }
+    child.once("close", finish)
+    child.once("error", finish)
+  })
+  let output = "", work, release, interrupted = false
+  child.stdout.on("data", chunk => { output += chunk })
+  child.stderr.resume()
+  const unlock = () => release ??= (async () => { child.stdin.end(); await closed })()
+  const untrack = onFixtureSignal(async () => {
+    await work?.catch(() => {})
+    await unlock()
+  }, () => { interrupted = true }, { untilSettled: true })
+  try {
+    const assertHeld = () => assert.ok(!exited && child.exitCode === null && child.signalCode === null,
+      "Another login fixture holds this account's lock, or the lock process exited")
+    await until(() => { assertHeld(); return output.trim() === "owned" }, "acquire the Windows login fixture lock", 5_000)
+    assert(!interrupted, "Login fixture is shutting down")
+    work = Promise.resolve().then(() => run(assertHeld))
+    return await work
+  } finally { try { await unlock() } finally { untrack() } }
 }
 
 export function serviceFixtureCleanup(dispose) {

@@ -167,12 +167,11 @@ that delay; automatic reads never do. Synchronous resolution (workspace launch,
 binary validation) only reads the cache and starts a background probe on a miss or an expired unknown; status reads and
 installation await the bounded probe first, and the backend warms it at startup.
 
-`node --import tsx scripts/test-opencode-legacy-replacement-native.mjs` installs the
-published `opencode-ai` (default 1.18.10, `CODENOMAD_FIXTURE_LEGACY_VERSION`) into
-an isolated prefix/cache/home, checks that plain npm installation of
-`@opencode/cli` fails with EEXIST and leaves 1.x in place, checks that a stale
-consent is refused and that the native images are found, then performs the
-confirmed replacement and verifies the installed 2.x command. It never runs a service.
+`npm run test:native:opencode-replacement -- <absolute-private-cli>` seeds the
+published `opencode-ai` (default 1.18.10, `CODENOMAD_FIXTURE_LEGACY_VERSION`) in
+an isolated prefix, tests consent and mapped-image protection, then verifies
+the replacement 2.x command. See [native fixtures](NATIVE_FIXTURES.md#opencode-runtime)
+for the private CLI.
 
 An exclusive `.codenomad-opencode-install.lock` in the npm prefix serializes
 CodeNomad backends; the version is re-probed under that lock. A competing backend
@@ -200,12 +199,10 @@ backend that acquires a fresh lock removes retained installer directories. Clean
 never masks the execution error. Native upgrade and direct npm both verify version
 and launcher after installation.
 
-`node --import tsx scripts/test-opencode-upgrade-native.mjs` runs the real
-installer against an isolated prefix/home/service: the installed CLI upgrades
-while the running daemon keeps its PID and version. `CODENOMAD_FIXTURE_NODE`
-selects a Node executable with npm beside it; cleanup
-uses the isolated CLI only. The install, upgrade and legacy replacement fixtures
-set `ELECTRON_RUN_AS_NODE=1`.
+`npm run test:native:opencode-upgrade` upgrades the CLI in an isolated profile
+while the daemon keeps its PID and version, then verifies explicit activation
+with a new PID. `CODENOMAD_FIXTURE_NPM_CLI` selects `npm-cli.js` for seeding
+published packages.
 
 Explicit custom binaries stay selected. WSL and custom installations receive
 execution-host instructions.

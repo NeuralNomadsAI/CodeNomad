@@ -7,7 +7,7 @@ import { launchFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import {
   installCliEnvironment, installation, publishOpenCode, recommended, runInstaller, seedPublishedNpmPackage,
-  terminalVersion, version, windows, withPublishedRegistry,
+  terminalVersion, version, waitForWritableImage, windows, withPublishedRegistry,
 } from "./fixtures/opencode-installation.mjs"
 
 const legacyVersion = process.env.CODENOMAD_FIXTURE_LEGACY_VERSION ?? "1.18.10"
@@ -102,6 +102,7 @@ await withPublishedRegistry(async registry => {
         assert.equal(old.child.exitCode, null, "preflight leaves the mapped 1.x image alive")
         await verifyLegacy()
       } finally { await old.stop() }
+      await waitForWritableImage(nativeImage)
     }
     await update({ replaceLegacy: identity }, 200, { success: true, version: recommended })
     await assert.rejects(access(legacyRoot), { code: "ENOENT" })

@@ -5,7 +5,7 @@ import path from "node:path"
 import { launchFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import {
   command, installCliEnvironment, installation, minimumVersion, publishOpenCode,
-  reportedVersion, runInstaller, terminalVersion, version, windows, withInstallRoot, withPublishedRegistry,
+  reportedVersion, runInstaller, terminalVersion, version, waitForWritableImage, windows, withInstallRoot, withPublishedRegistry,
 } from "./fixtures/opencode-installation.mjs"
 
 const target = await minimumVersion()
@@ -54,6 +54,7 @@ await withPublishedRegistry(async registry => {
         await assert.rejects(access(path.join(commands, commandName)), { code: "ENOENT" })
         assert.equal(mapped.child.exitCode, null, "repair leaves the mapped executable alive")
       } finally { await mapped.stop() }
+      await waitForWritableImage(binary)
       assert.equal((await install()).installed.version, target)
       assert.equal(await readTerminalVersion(), target)
     }

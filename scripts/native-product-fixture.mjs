@@ -291,9 +291,13 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     const port = Number(new URL(endpoint.url).port)
     await verifyLoopbackListenerOwner(port, pid)
     attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
-    const boundedFetch = fixtureOpenCodeFetch(root, request => attestedFetch(request, {
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
-    }))
+    const boundedFetch = fixtureOpenCodeFetch(root, request => {
+      // Event subscribers are cancelled by their consumer or fixture teardown.
+      if (request.method === "GET" && new URL(request.url).pathname === "/api/event") {
+        return attestedFetch(request)
+      }
+      return attestedFetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]) })
+    })
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)

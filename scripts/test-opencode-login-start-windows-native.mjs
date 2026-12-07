@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
-import { lstat, readFile } from "node:fs/promises"
+import { lstat, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes, withWindowsAccountLock } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
-const args = process.argv.slice(2)
+const recovering = process.argv[2] === "--cleanup"
+const args = process.argv.slice(recovering ? 3 : 2)
 let distro = args[0] === "--wsl" ? args[1] : undefined
 assert.equal(args.length, distro ? 3 : 1, "<absolute OpenCode CLI> or --wsl CodeNomad-Native-Fixture <Linux CLI>")
 const system = path.join(account.env.SystemRoot, "System32")
@@ -66,16 +67,19 @@ const readTask = async () => JSON.parse(await ps(`
     if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; 'null'; exit 0
   }
   $x=[xml](Export-ScheduledTask ${task})
-  $trigger=[string]$x.Task.Triggers.LogonTrigger.UserId
-  if ($trigger -notmatch '^S-1-') {
-    $trigger=[Security.Principal.NTAccount]::new($trigger).Translate([Security.Principal.SecurityIdentifier]).Value
+  function Sid([string]$id) {
+    if ($id -match '^S-1-') { return $id }
+    return [Security.Principal.NTAccount]::new($id).Translate([Security.Principal.SecurityIdentifier]).Value
   }
   $i=Get-ScheduledTaskInfo ${task}
   @{
-    sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; trigger=$trigger
+    sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    trigger=(Sid $x.Task.Triggers.LogonTrigger.UserId)
+    principal=(Sid $t.Principal.UserId); description=$t.Description
     triggers=@($x.Task.Triggers.ChildNodes | ForEach-Object {$_.LocalName})
     logon=[string]$x.Task.Principals.Principal.LogonType; level=[string]$t.Principal.RunLevel
-    execute=$t.Actions[0].Execute; arguments=$t.Actions[0].Arguments
+    actionCount=@($t.Actions).Count; execute=$t.Actions[0].Execute; arguments=$t.Actions[0].Arguments
+    directory=$t.Actions[0].WorkingDirectory
     state=[string]$t.State; result=[int64]$i.LastTaskResult
   } | ConvertTo-Json -Compress
 `))
@@ -94,20 +98,35 @@ const visibleWindows = async () => JSON.parse(await ps(`
   }'
   ConvertTo-Json -Compress -InputObject @([Windows]::Visible())
 `))
-// The registered task name is machine-wide. Even a fresh account needs a fresh VM.
-assert.equal(await readTask(), null, "Refusing to touch an existing login task")
-await verifyTaskEnvironment({ fresh: true })
 const wsl = path.join(system, "wsl.exe")
 const runWsl = passed => loginCommand(wsl, passed, account.home, { ...account.env, WSL_UTF8: "1" })
 const linux = passed => runWsl(["--distribution", distro, "--exec", ...passed])
-const windowsProfile = await verifyLocalServiceProfile(account.home)
 const launcher = path.join(account.env.LOCALAPPDATA, "CodeNomadOpenCodeLogin", "opencode-login-launcher.exe")
 const verifyNewLauncher = async () => {
   await verifyLocalProfilePath(path.dirname(launcher))
   await assert.rejects(lstat(launcher), { code: "ENOENT" }, "The disposable launcher destination must be absent")
 }
-await verifyNewLauncher()
+const receipt = path.join(account.home, ".codenomad-login-windows-run.json")
+const taskIntent = `${receipt}.task`
 
+await withWindowsAccountLock(account, async assertLocked => {
+// The registered task name is machine-wide. Refuse an existing task on a fresh run.
+await verifyTaskEnvironment({ fresh: !recovering })
+let journal
+await verifyLocalProfilePath(receipt, true)
+await verifyLocalProfilePath(taskIntent, true)
+if (recovering) {
+  journal = JSON.parse(await readFile(receipt, "utf8"))
+  assert.ok(journal.version === 1 && journal.portEdited === true && Number.isInteger(journal.port) &&
+    journal.port > 0 && journal.port <= 65535 && new Date(journal.createdAt).toISOString() === journal.createdAt,
+  "Use the receipt from this fixture's interrupted run")
+} else {
+  assert.equal(await readTask(), null, "Refusing to touch an existing login task")
+  await verifyNewLauncher()
+  await assert.rejects(lstat(receipt), { code: "ENOENT" }, "Recover the previous login fixture with --cleanup")
+  await assert.rejects(lstat(taskIntent), { code: "ENOENT" }, "The task intent belongs to an interrupted run")
+}
+const windowsProfile = await verifyLocalServiceProfile(account.home, undefined, { pristine: !recovering })
 let cli, selected, runCli, readRegistration, listenerProof, stopWslLaunch, checkPristine, removeServiceFiles
 try {
   if (distro) {
@@ -129,7 +148,7 @@ try {
     }
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
-    const profile = await verifyWslServiceProfile(home, linux, runCli)
+    const profile = await verifyWslServiceProfile(home, linux, recovering ? undefined : runCli, { pristine: !recovering })
     checkPristine = () => verifyWslServiceProfile(home, linux)
     removeServiceFiles = async () => {
       await verifyWslServiceProfile(home, linux, undefined, { pristine: false })
@@ -151,7 +170,7 @@ try {
     cli = resolveLocalExecutable(args[0], "disposable Windows OpenCode executable")
     selected = cli
     runCli = passed => account.run(cli, passed)
-    const profile = await verifyLocalServiceProfile(account.home, runCli)
+    const profile = await verifyLocalServiceProfile(account.home, recovering ? undefined : runCli, { pristine: !recovering })
     checkPristine = () => verifyLocalServiceProfile(account.home)
     removeServiceFiles = () => removeFixtureServiceFiles(profile)
     readRegistration = state => {
@@ -160,39 +179,70 @@ try {
     }
   }
   const service = (...passed) => runCli(["service", ...passed])
-  assert.equal(await service("status"), "stopped")
-  const reservation = await reservePort()
-  await reservation.close()
-  const port = reservation.port
+  let port
+  if (recovering) {
+    assert.equal(journal.selected, selected, "Recovery must select the CLI recorded by this fixture")
+    port = journal.port
+  } else {
+    assert.equal(await service("status"), "stopped")
+    const reservation = await reservePort()
+    await reservation.close()
+    port = reservation.port
+  }
+  const expectedArgs = distro ? ["--", wsl, "--distribution", distro, "--exec", cli, "serve", "--service"]
+    : ["--", cli, "serve", "--service"]
+  const verifyRegisteredTask = row => {
+    assertLocked()
+    assert.ok(row, "The fixture task must exist")
+    assert.equal(row.description, "CodeNomad: start OpenCode at login")
+    assert.equal(row.principal, row.sid, "The task must belong to this disposable account")
+    assert.deepEqual(row.triggers, ["LogonTrigger"])
+    assert.equal(row.trigger, row.sid)
+    assert.equal(row.logon, "InteractiveToken")
+    assert.equal(row.level, "Limited")
+    assert.equal(row.actionCount, 1)
+    assert.equal(row.execute, launcher)
+    assert.equal(row.directory, account.home)
+    assert.deepEqual(parseWindowsCommandLine(`launcher ${row.arguments}`).slice(1), expectedArgs)
+  }
+  const disable = async route => {
+    await verifyLocalProfilePath(launcher, true)
+    assertLocked()
+    const row = await readTask()
+    if (row) verifyRegisteredTask(row)
+    return route(false)
+  }
   const proof = () => serviceInfo(runCli, readRegistration, port, { listenerProof, anonymous: !!distro })
 
   await withLoginStartRoutes(account, selected, async route => {
-    assert.equal(await route(), "off")
-    let armedAt, portEdited = false
+    if (!recovering) assert.equal(await route(), "off")
+    let taskArmed = recovering && !!await lstat(taskIntent).catch(error => {
+      if (error.code !== "ENOENT") throw error
+    })
     const cleanup = serviceFixtureCleanup(async () => {
-      if (!portEdited) return
+      if (!journal?.portEdited) return
+      assertLocked()
       await verifyTaskEnvironment()
-      if (armedAt) await verifyLocalProfilePath(launcher, true)
-      try {
-        if (!armedAt) return
+      if (taskArmed) await verifyLocalProfilePath(launcher, true)
+      const stopTask = async () => {
+        if (!taskArmed) return
         // Quiesce the task first so it cannot launch after the final process check.
-        await ps(`
-          try { $row=Get-ScheduledTask ${task} } catch {
-            if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; exit 0
-          }
-          if ($row.Description -cne 'CodeNomad: start OpenCode at login') { throw 'Foreign login task' }
-          Disable-ScheduledTask ${task} | Out-Null
-          if ($row.State -eq 'Running') { Stop-ScheduledTask ${task} }
-        `)
-      } finally {
-        try { if (armedAt) assert.equal(await route(false), "off") } finally {
-          if (armedAt && distro) await stopWslLaunch()
-          if (armedAt && !distro) {
+        const row = await readTask()
+        if (row) {
+          verifyRegisteredTask(row)
+          await ps(`Disable-ScheduledTask ${task} | Out-Null`)
+          const current = await readTask()
+          verifyRegisteredTask(current)
+          if (row.state === "Running") await ps(`Stop-ScheduledTask ${task}`)
+        }
+        assert.equal(await disable(route), "off")
+        if (distro) await stopWslLaunch()
+        else {
             const selectedImage = `'${cli.replaceAll("'", "''")}'`
             // Catch a detached startup before it has published a listener.
             await ps(`
                 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                $after=[DateTime]::Parse('${armedAt.toISOString()}').ToUniversalTime()
+                $after=[DateTime]::Parse('${journal.createdAt}').ToUniversalTime()
                 foreach ($row in Get-CimInstance Win32_Process) {
                   if ($row.ExecutablePath -ine ${selectedImage} -or $row.CommandLine -notmatch ' serve --service$' -or
                       $row.CreationDate.ToUniversalTime() -lt $after) { continue }
@@ -209,38 +259,43 @@ try {
                   } finally { $p.Dispose() }
                 }
             `)
-          }
-          await removeServiceFiles()
         }
       }
+      try { await stopTask() } finally { await removeServiceFiles() }
+      await rm(taskIntent, { force: true })
+      await rm(receipt)
     })
     try {
+      if (recovering) return
       await cleanup.mutate(async () => {
+        assertLocked()
         await verifyTaskEnvironment({ fresh: true })
         await checkPristine()
         await verifyNewLauncher()
-        portEdited = true
+        assert.equal(await readTask(), null, "Refusing to configure the fixture over an existing task")
+        assertLocked()
+        const plan = { version: 1, selected, port, portEdited: true, createdAt: new Date().toISOString() }
+        await writeFile(receipt, JSON.stringify(plan), { flag: "wx", flush: true })
+        journal = plan
         await service("set", "port", String(port))
       })
       assert.equal(await cleanup.mutate(async () => {
+        assertLocked()
         await verifyNewLauncher()
-        armedAt = new Date()
+        await writeFile(taskIntent, "", { flag: "wx", flush: true })
+        taskArmed = true
+        assert.equal(await readTask(), null, "Refusing to replace an existing scheduled task")
+        assertLocked()
         return route(true)
       }), "on")
       assert.equal(await cleanup.mutate(async () => {
         await verifyLocalProfilePath(launcher, true)
+        assertLocked()
+        verifyRegisteredTask(await readTask())
         return route(true)
       }), "on")
       const registered = await readTask()
-      assert.deepEqual(registered.triggers, ["LogonTrigger"])
-      assert.equal(registered.trigger, registered.sid)
-      assert.equal(registered.logon, "InteractiveToken")
-      assert.equal(registered.level, "Limited")
-      assert.equal(registered.execute, launcher)
-      const quote = value => value.includes(" ") ? `"${value}"` : value
-      assert.equal(registered.arguments, (distro
-        ? ["--", wsl, "--distribution", distro, "--exec", cli, "serve", "--service"]
-        : ["--", cli, "serve", "--service"]).map(quote).join(" "))
+      verifyRegisteredTask(registered)
       const bytes = await readFile(launcher)
       const pe = bytes.readUInt32LE(0x3c)
       assert.equal(bytes.readUInt16LE(pe + 0x5c), 2, "the copied launcher is a GUI-subsystem image")
@@ -248,7 +303,9 @@ try {
 
       const visibleBefore = new Set(await visibleWindows())
       await cleanup.mutate(async () => {
+        assertLocked()
         await verifyTaskEnvironment()
+        verifyRegisteredTask(await readTask())
         await ps(`Start-ScheduledTask ${task}`)
       })
       const info = await proof()
@@ -290,19 +347,16 @@ try {
         !visibleBefore.has(window) && testedWindows.has(window.split(":")[1])), [],
       "the launch creates no visible daemon, WSL or console window")
 
-      const disable = async () => {
-        await verifyLocalProfilePath(launcher, true)
-        return route(false)
-      }
-      assert.equal(await cleanup.mutate(disable), "off")
-      assert.equal(await cleanup.mutate(disable), "off")
+      assert.equal(await cleanup.mutate(() => disable(route)), "off")
+      assert.equal(await cleanup.mutate(() => disable(route)), "off")
       assert.equal(await readTask(), null)
       assert.deepEqual(await proof(), info, "disabling login start does not stop or replace the daemon")
     } finally { await cleanup.cleanup() }
   })
-  assert.equal(await service("status"), "stopped")
+  if (!recovering) assert.equal(await service("status"), "stopped")
 } finally {
   await verifyPristineServiceProfile(windowsProfile)
 }
 
-console.log(`PASS ${distro ? "Windows-to-WSL" : "Windows"} login-start task and hidden detached service`)
+console.log(`PASS ${distro ? "Windows-to-WSL" : "Windows"} login-start ${recovering ? "recovery" : "task and hidden detached service"}`)
+})

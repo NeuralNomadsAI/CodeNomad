@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { launchFixture, onFixtureSignal } from "../../packages/rune-app/fixtures/fixture-host.mjs"
+import { launchFixture, onFixtureSignal, until } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { setFixtureToolPath } from "../native-fixture-environment.mjs"
 import { fixtureFetch, resolveLocalExecutable } from "../native-fixture-http.mjs"
 import { fixtureEnvironment, fixtureParent } from "../native-product-fixture.mjs"
@@ -125,6 +125,18 @@ export async function command(file, args, cwd, env, code = 0) {
 
 export async function runInstaller(root, env, args, code) {
   return JSON.parse(await command(rustServer(), ["opencode", ...args], root, env, code))
+}
+
+export async function waitForWritableImage(binary) {
+  await until(async () => {
+    let handle
+    try { handle = await open(binary, "r+") } catch (error) {
+      if (["EACCES", "EBUSY", "EPERM"].includes(error.code)) return false
+      throw error
+    }
+    await handle.close()
+    return true
+  }, `Windows releases ${path.basename(binary)}`, 10_000)
 }
 
 export async function version(binary, root, env) {

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const release = Promise.withResolvers()
+async function* subscriber(body) {
+  for await (const chunk of body) yield chunk
+}
 let holding = false
 let entered = false
 await withCodenomadRs({
@@ -15,7 +19,7 @@ await withCodenomadRs({
       await release.promise
     }
   },
-}, async ({ root, client, git, openWorkspace, subscribeEvents, stopServer, signal }) => {
+}, async ({ root, client, git, fetch, openWorkspace, subscribeEvents, stopServer, signal }) => {
   const repo = path.join(root, "main")
   const linked = path.join(root, "linked")
   await mkdir(repo)
@@ -77,6 +81,35 @@ await withCodenomadRs({
     await wait(() => routed(slow.id).length >= titles.length, "slow recipient drains after release")
     assert.deepEqual(routed(slow.id), titles)
 
+    for (const mode of ["abort", "return", "throw"]) {
+      const controller = new AbortController()
+      const ids = new URLSearchParams({ clientId: randomUUID(), connectionId: randomUUID() })
+      const response = await fetch(`/api/events?${ids}`, { signal: controller.signal })
+      assert.equal(response.status, 200)
+      const consumer = subscriber(response.body)
+      try {
+        assert.equal((await consumer.next()).done, false, `${mode} has an open CodeNomad subscription`)
+        if (mode === "abort") {
+          controller.abort()
+          await assert.rejects(async () => { for await (const _ of consumer) { /* drain buffered frames */ } },
+            { name: "AbortError" })
+        } else if (mode === "return") {
+          assert.equal((await consumer.return()).done, true)
+        } else {
+          const error = Error("end this consumer")
+          await assert.rejects(consumer.throw(error), received => received === error)
+        }
+      } finally {
+        controller.abort()
+        await consumer.return()
+      }
+      const title = `surviving subscriber after ${mode}`
+      await client.session.update({ sessionID: session.id, title })
+      await wait(() => routed(fast.id).includes(title) && renames(native).includes(title),
+        `other subscribers continue after ${mode}`)
+      assert.equal((await client.server.info()).pid, info.pid)
+    }
+
     await unsubscribe()
     await stopServer()
     await client.session.update({ sessionID: session.id, title: "after Rust relay shutdown" })
@@ -91,4 +124,4 @@ await withCodenomadRs({
   }
 })
 
-console.log("PASS native event relay: per-recipient FIFO, independent subscriber and daemon continuity")
+console.log("PASS native event relay: FIFO, abort/return/throw isolation and independent subscriber continuity")

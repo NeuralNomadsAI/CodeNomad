@@ -160,7 +160,9 @@ npm run test:native:login-start-linux -- run <absolute-cli>
 On Windows, run from the disposable account's interactive session. For WSL,
 start the dedicated distro with the same marked default user and the native CLI
 under that user's home before running the fixture. The fixture checks the marker
-through the running distro's share and leaves it running. On Linux, disable linger
-before the test and end the account's last login session between `install` and `run`. If interrupted
-between phases, use `cleanup` in place of `run` to remove the test unit and
-restore the service port.
+through the running distro's share and leaves it running. To recover an interrupted
+Windows run, put `--cleanup` before the same CLI arguments. The receipt is written
+before configuring the port, and only one run can hold the account's lock.
+On Linux, disable linger before the test and end the account's last login session
+between `install` and `run`. If interrupted between phases, use `cleanup` in place
+of `run` to remove the test unit and restore the service profile.
