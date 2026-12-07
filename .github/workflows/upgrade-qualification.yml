@@ -1,0 +1,43 @@
+name: Windows native upgrade qualification
+on:
+  push:
+    branches: ["qa/upgrade-windows-*"]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Prepare fixture dependencies
+        shell: pwsh
+        run: |
+          $lock = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable
+          $undici = $lock.packages['node_modules/undici'].version
+          $client = $lock.packages['node_modules/@opencode/client'].version
+          npm install --prefix "$env:RUNNER_TEMP\cn-upgrade-deps" --ignore-scripts --no-audit --no-fund "undici@$undici" "@opencode/client@$client"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item "$env:RUNNER_TEMP\cn-upgrade-deps\node_modules" .
+          node -e "import('./scripts/fixtures/opencode-login-start.mjs')"
+      - name: Build server and fixture launcher
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $PWD target
+          rustup toolchain install 1.99.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml --bin codenomad-rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job
+      - name: Run isolated upgrade once
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $PWD target
+          node scripts/test-opencode-upgrade-native.mjs
