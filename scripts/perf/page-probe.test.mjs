@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { rm } from "node:fs/promises"
+import { temporaryFixtureRoot } from "../native-fixture-root.mjs"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -8,7 +9,7 @@ import { chromium } from "playwright"
 import { fixtureEnvironment } from "../native-product-fixture.mjs"
 
 test("renderer probe counts attributes but observes only visible markers and composer input", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "cn-perf-probe-"))
+  const root = temporaryFixtureRoot(path.join(os.tmpdir(), "cn-perf-probe-"))
   let browser
   try {
     browser = await chromium.launch({ headless: true, env: await fixtureEnvironment(root) })

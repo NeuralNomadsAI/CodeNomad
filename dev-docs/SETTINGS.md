@@ -31,7 +31,11 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 
 `settings/{appearance,contrast,web_contrast,palettes}.rs` separates contrast writes from palette edits and reconciles failed contrast writes authoritatively. Host `ui.settings.highContrast` defaults to `auto`, following the platform contrast preference, including `prefers-contrast: more` on Web. The 13-color workbench supports live drafts and built-in overrides and reset. The 50-preset limit applies to creation; valid saved presets beyond it remain readable. Preserve unrelated slots and merge only edited fields into a freshly read preset. See [contrast curve](PALETTE_SOURCES.md#contrast-curve).
 
-Notifications reach `packages/rune-app/src/shell/notifications/`; only History-routed notices contribute to its unread count and `platform/notification_badge.rs` projection. System callbacks are one-shot, revoke on drop and revalidate the destination. Background Shells and OpenCode logs share the viewport-clamped, non-modal draggable `crates/rune-theme-codenomad/src/output_window.rs`. OpenCode logs are bounded to 128 KiB, read on open or refresh, and cancelled on close or authority change (`settings/opencode/logs.rs`).
+Notifications reach `packages/rune-app/src/shell/notifications/`; only History-routed notices contribute to its unread count and `platform/notification_badge.rs` projection. The focused conversation's History notices are marked read when viewed and on delivery (`workspace::viewed_session`). System callbacks are one-shot, revoke on drop and revalidate the destination.
+
+**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`) switches the icon from unread notices to conversations awaiting input and finished, unseen top-level conversations. `workspace::publish_icon_status` runs after Settings polling and counts each conversation once per window. Windows shows Paused while a conversation waits and Busy while one works. Linux sums the per-window counts; mobile hides the option.
+
+Background Shells and OpenCode logs share the viewport-clamped, non-modal draggable `crates/rune-theme-codenomad/src/output_window.rs`. OpenCode logs are bounded to 128 KiB, read on open or refresh, and cancelled on close or authority change (`settings/opencode/logs.rs`).
 
 Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the localized sponsor page. Keep listener addresses, paths, credentials and conversation data out of bug-report prefills.
 

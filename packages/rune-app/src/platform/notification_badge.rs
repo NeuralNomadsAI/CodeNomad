@@ -26,9 +26,14 @@ impl Count {
     }
 
     #[cfg(target_os = "windows")]
-    pub(crate) fn taskbar(self) -> rune::Taskbar {
-        let description =
-            crate::strings::t("toastHistory.unread").replace("{count}", &self.0.to_string());
+    /// `sessions` counts conversations needing the person instead of unread notifications.
+    pub(crate) fn taskbar(self, sessions: bool) -> rune::Taskbar {
+        let key = if sessions {
+            "settings.notifications.icon.count"
+        } else {
+            "toastHistory.unread"
+        };
+        let description = crate::strings::t(key).replace("{count}", &self.0.to_string());
         rune::Taskbar::new().badge(self.0, description)
     }
 }
@@ -82,7 +87,7 @@ fn badge_labels_are_bounded_and_zero_clears_the_platform_count() {
         assert!(count.update(unread));
         assert_eq!(count.label(), Some(unread.to_string()));
         #[cfg(target_os = "windows")]
-        assert_eq!(count.taskbar().count(), unread as u32);
+        assert_eq!(count.taskbar(false).count(), unread as u32);
     }
     assert!(count.update(100));
     assert_eq!(count.label().as_deref(), Some("99+"));
@@ -91,5 +96,5 @@ fn badge_labels_are_bounded_and_zero_clears_the_platform_count() {
     assert!(count.update(0));
     assert_eq!(count.label(), None);
     #[cfg(target_os = "windows")]
-    assert_eq!(count.taskbar().count(), 0);
+    assert_eq!(count.taskbar(false).count(), 0);
 }

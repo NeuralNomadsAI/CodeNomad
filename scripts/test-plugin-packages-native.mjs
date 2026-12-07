@@ -23,14 +23,13 @@ await new Promise(resolve => registry.listen(0, "127.0.0.1", resolve))
 base = `http://127.0.0.1:${registry.address().port}`
 try {
   await withProductRuntime(process.argv[2], async ({ root }) => {
-    await writeFile(path.join(root, ".npmrc"), `registry=${base}\naudit=false\nfund=false\n`)
     for (const v of ["1.0.0", "1.1.0"]) {
       const directory = path.join(root, v), pkg = path.join(directory, "package")
       await mkdir(pkg, { recursive: true })
       await writeFile(path.join(pkg, "package.json"), JSON.stringify({ name: "fixture-plugin", version: v, type: "module", exports: { ".": "./index.js" } }))
       await writeFile(path.join(pkg, "index.js"), 'export default { id: "fixture.package", setup() {} }\n')
       const tarball = path.join(root, `${v}.tgz`)
-      const tar = spawnSync("tar", ["-czf", tarball, "-C", directory, "package"], { encoding: "utf8" })
+      const tar = spawnSync("tar", ["-czf", tarball, "-C", directory, "package"], { encoding: "utf8", windowsHide: true })
       assert.equal(tar.status, 0, tar.stderr)
       archives.set(`${v}.tgz`, await readFile(tarball))
     }
@@ -56,5 +55,5 @@ try {
     await client.plugin.update({ location, targets: ["fixture-plugin@latest"] })
     await waitFor(info => info.state.status === "active" && info.source.version === "1.1.0" && !info.source.updating)
     console.log("PASS isolated registry package check/update, unknown-target rejection and native live reload")
-  })
+  }, { registry: base, cleanup: true })
 } finally { registry.closeAllConnections(); await new Promise(resolve => registry.close(resolve)) }

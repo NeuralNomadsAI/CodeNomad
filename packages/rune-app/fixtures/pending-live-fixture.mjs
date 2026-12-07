@@ -6,7 +6,7 @@ import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 import {fixtureTarget,requirePrivateCli,withNative} from './live-access.mjs'
-import {launchFixture,rustOrigin} from './fixture-host.mjs'
+import {launchFixture,launchRustFixture,rustOrigin} from './fixture-host.mjs'
 import {createAttestedFetch,createAttestedRelay,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveWorktreePackage} from '../../../scripts/native-fixture-http.mjs'
 
 const {OpenCode}=await import(resolveWorktreePackage('@opencode/client'))
@@ -52,7 +52,7 @@ try{
   await until(()=>proof.events.some(e=>e.type==='server.connected'),'native SSE')
   session=await client.session.create({location:{directory:project},title:'Rune private native pending UI',permissions:[{action:'*',resource:'*',effect:'deny'},{action:'rune_fixture',resource:'*',effect:'ask'}]});assert.equal(path.resolve(session.location.directory),project);proof.session=session.id
   const rustPassword=randomUUID()
-  rust=launchFixture(serverBinary,[path.dirname(project),path.join(root,'rust-identity.json'),'0','private-rune-native-pending'],{cwd:root,shutdown:'shutdown\n',redact:[password,rustPassword],env:{...env,CNRS_FIXTURE_URL:native.relay,CNRS_FIXTURE_PASSWORD:native.relayPassword,CNRS_SERVER_PASSWORD:rustPassword,CNRS_FIXTURE_STDIN_STOP:'1'}})
+  rust=launchRustFixture(serverBinary,[path.dirname(project),path.join(root,'rust-identity.json'),'0','private-rune-native-pending'],{cwd:root,shutdown:'shutdown\n',redact:[password,rustPassword],env:{...env,CNRS_FIXTURE_URL:native.relay,CNRS_FIXTURE_PASSWORD:native.relayPassword,CNRS_SERVER_PASSWORD:rustPassword,CNRS_FIXTURE_STDIN_STOP:'1'}})
   native.allowRelayClient(rust.pid(),rust.closed)
   origin=await rust.ready(rustOrigin)
   const rustPid=await rust.pid()

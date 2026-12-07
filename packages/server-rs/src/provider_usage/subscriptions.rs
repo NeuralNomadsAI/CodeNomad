@@ -269,6 +269,9 @@ fn parse_claude_usage(p: &Value) -> Quota {
 }
 
 pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
+    if crate::bench::isolated_opencode() {
+        return Ok(Value::Null);
+    }
     let configured = app.settings.raw_config_owner("server").map_err(|_| ())?;
     let configured = match configured.get("environmentVariables") {
         None => None,
@@ -315,11 +318,11 @@ pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
         } else {
             format!("-{}", &format!("{:x}", Sha256::digest(dir.to_string_lossy().as_bytes()))[..8])
         };
-        let mut command = tokio::process::Command::new("/usr/bin/security");
+        let mut command = crate::bench::command("/usr/bin/security");
         command
             .args(["find-generic-password", "-s", &format!("Claude Code-credentials{suffix}"), "-w"])
             .kill_on_drop(true);
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(10), command.output()).await
+        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(10), crate::bench::output(&mut command)).await
             && output.status.success()
             && let Some(entry) = parse(&output.stdout)
         {

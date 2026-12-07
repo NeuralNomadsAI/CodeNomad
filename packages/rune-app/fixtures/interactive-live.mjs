@@ -5,7 +5,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import path from 'node:path'
 import {args,requirePrivateCli,withNative} from './live-access.mjs'
-import {launchFixture,rustOrigin} from './fixture-host.mjs'
+import {launchFixture,launchRustFixture,rustOrigin} from './fixture-host.mjs'
 import {createAttestedFetch,createAttestedRelay,RELAY_PLACEHOLDER_PASSWORD} from '../../../scripts/native-fixture-http.mjs'
 import {prepareRealHistory} from './real-history-prepare.mjs'
 import {seedRealHistory} from './real-history-seed.mjs'
@@ -27,7 +27,7 @@ const verified=(await native.read(`/api/session/${fork.id}`)).data;assert.deepEq
 const copied=await native.read(`/api/session/${fork.id}/message?limit=200`);assert.equal(copied.data.length,200);assert(copied.cursor?.next)
 const rustPassword=randomUUID()
 const env={...native.runtimeEnv,CNRS_FIXTURE_URL:native.relay,CNRS_FIXTURE_PASSWORD:native.relayPassword,CNRS_SERVER_PASSWORD:rustPassword,CNRS_FIXTURE_STDIN_STOP:'1'}
-const server=launchFixture(serverBinary,[directory,path.join(profile,'backend.json'),'0','existing-opencode'],{cwd:profile,env,shutdown:'shutdown\n',redact:[native.password,rustPassword]})
+const server=launchRustFixture(serverBinary,[directory,path.join(profile,'backend.json'),'0','existing-opencode'],{cwd:profile,env,shutdown:'shutdown\n',redact:[native.password,rustPassword]})
 native.allowRelayClient(server.pid(),server.closed)
 let child,observer,stream,watchTask,guardTask,rustFetch,rustRelay,stopped=false,newID,guardError=null
 const guarded=new Set([source.id,fork.id])

@@ -253,6 +253,7 @@ pub fn install_checked(
     let marker = marker(feature);
     let hash = artifact::sha256_hex(bundle);
     let entry = paths.config.join("plugins").join(format!("codenomad-{feature}.ts"));
+    crate::bench::checked_fixture_path(&entry)?;
     let existing = read_regular_shim(&entry)?;
     if existing.as_ref().is_some_and(|s| !s.starts_with(&marker) && !(feature == "automation" && legacy_automation(s)))
     {
@@ -262,6 +263,12 @@ pub fn install_checked(
         Some(s) => parse_entry(feature, s).map_err(fail)?,
         None => None,
     };
+    if let Some(storage) = &storage {
+        crate::bench::checked_fixture_path(&storage.directory)?;
+        for presence in &storage.presence {
+            crate::bench::checked_fixture_path(presence)?;
+        }
+    }
     let retained = storage.as_ref().filter(|s| !within(&s.directory, &paths.config));
     let directory = retained.map_or_else(|| paths.data.join(feature), |s| s.directory.clone());
     let leases = directory.join("presence");
@@ -285,7 +292,9 @@ pub fn install_checked(
         presence_arg,
         artifacts.map(|a| format!(", {a}")).unwrap_or_default()
     );
+    crate::bench::checked_fixture_path(&leases)?;
     fs::create_dir_all(&leases)?;
+    crate::bench::checked_fixture_path(&leases)?;
     fs::create_dir_all(entry.parent().expect("entry has a parent"))?;
     // Immutable, content-addressed payloads keep running instances independent of upgrades.
     let mut runtime_id = artifact::install(&plugin, bundle, &hash)?;
@@ -342,7 +351,7 @@ pub fn dispose_checked(installed: &[Installed]) -> io::Result<()> {
     let mut first_err = None;
     for i in installed {
         for path in [&i.lease, &ready_marker(&i.lease)] {
-            if let Err(e) = fs::remove_file(path)
+            if let Err(e) = crate::bench::checked_fixture_path(path).and_then(|path| fs::remove_file(path.as_ref()))
                 && e.kind() != io::ErrorKind::NotFound
                 && first_err.is_none()
             {
@@ -468,6 +477,8 @@ pub async fn discovery_at(app: &Shared, endpoint: &crate::opencode::Endpoint) ->
         .and_then(|x| x["path"].as_str())
         .ok_or_else(|| failed("no directory"))?;
     let paths = namespace(directory)?;
+    crate::bench::checked_fixture_path(&paths.config).map_err(|err| err.to_string())?;
+    crate::bench::checked_fixture_path(&paths.data).map_err(|err| err.to_string())?;
     if let Some(root) = crate::config::plugin_profile_root() {
         let root = dunce::canonicalize(root).map_err(|_| "Plugin profile root is unavailable".to_owned())?;
         let config = dunce::canonicalize(&paths.config).unwrap_or_else(|_| paths.config.clone());

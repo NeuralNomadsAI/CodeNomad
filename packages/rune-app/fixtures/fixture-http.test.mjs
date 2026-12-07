@@ -3,6 +3,7 @@ import {execFile,spawn} from 'node:child_process'
 import {Agent,createServer,request} from 'node:http'
 import net from 'node:net'
 import {test} from 'node:test'
+import {setImmediate as nextTurn} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {createAttestedFetch,createAttestedHttpAgent,createAttestedRelay,createAttestedTcpRelay,createStreamRedactor,fixtureFetch,relayTarget,verifyLoopbackConnectionPeer,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {sseReader} from '../../../scripts/perf/lib.mjs'
@@ -95,6 +96,24 @@ test('sseReader bounds silent opens and cancels an idle open SSE body cleanly',{
   assert.equal(received,1)
   await stop()
   await Promise.race([closed,new Promise((_,reject)=>setTimeout(()=>reject(Error('SSE socket did not close on server')),3000))])
+})
+
+test('sseReader drops buffered frames when unsubscribing during an async handler',{timeout:8000},async()=>{
+  const {promise:entered,resolve:enter}=Promise.withResolvers()
+  const {promise:held,resolve:release}=Promise.withResolvers()
+  const frames=[]
+  const body=new TextEncoder().encode('data: first\n\ndata: second\n\n')
+  const stop=await sseReader(async()=>new Response(body,{headers:{'content-type':'text/event-stream'}}),async frame=>{
+    frames.push(frame)
+    enter()
+    await held
+  })
+  await entered
+  // Keep the process alive while unsubscribe waits out its unref'ed timer.
+  const keepAlive=setTimeout(()=>{},5000)
+  try{await stop()}finally{clearTimeout(keepAlive);release()}
+  await nextTurn()
+  assert.deepEqual(frames,['first'])
 })
 
 test('createAttestedFetch serves concurrent POST while an SSE stream stays open and closes immediately',{timeout:15000},async t=>{
@@ -486,6 +505,8 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   await mkdir(path.join(neighbor,'workspace'),{recursive:true})
   const dummyScript=path.join(tmpRoot,'dummy-server.mjs')
   await writeFile(dummyScript,'console.log("READY"); setInterval(() => {}, 1000)\n')
+  // Node's entry operand occupies the workspace slot in these synthetic process rows.
+  await writeFile(path.join(profile,'projects'),'console.log("READY"); setInterval(() => {}, 1000)\n')
   const httpModUrl=new URL('../../../scripts/native-fixture-http.mjs',import.meta.url).href
   const launcherScript=path.join(tmpRoot,'private-launcher.mjs')
   const spoofLauncherScript=path.join(tmpRoot,'other-launcher.mjs')
@@ -506,8 +527,8 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   const launcherBody=`
     import {spawn} from 'node:child_process'
     const [mode, dummyScript, runnerScript, profile, neighbor, allowedLauncher] = process.argv.slice(2)
-    const spawnDummy = args => new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [dummyScript, ...args], {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true})
+    const spawnDummy = (args, entry = dummyScript) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [entry, ...args], {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true})
       child.once('error', reject)
       child.stdout.once('data', () => resolve(child))
     })
@@ -535,10 +556,17 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
         const badDupConfig = await spawnDummy(['--config', profile + '/config.yaml', '--config', neighbor + '/config.yaml', '--workspace-root', profile + '/workspace'])
         const badNeighbor = await spawnDummy(['--config', neighbor + '/config.yaml', '--workspace-root', neighbor + '/workspace'])
         const badUnrelated = await spawnDummy(['--note', profile])
-        children.push(badDupConfig, badNeighbor, badUnrelated)
+        const positional = [profile + '/identity.json', '0', profile + '/disabled-opencode-cli.exe']
+        const legacyPositional = await spawnDummy(positional, profile + '/projects')
+        const rootedPositional = await spawnDummy([...positional, profile], profile + '/projects')
+        const wrongRoot = await spawnDummy([...positional, neighbor], profile + '/projects')
+        children.push(badDupConfig, badNeighbor, badUnrelated, legacyPositional, rootedPositional, wrongRoot)
         const base = {launcherPid: process.pid, profile, root: process.cwd(), allowedLaunchers: [allowedLauncher], allowedServerExecutables: [process.execPath]}
         const res = await runProbes({
           good: {...base, targetPid: good.pid},
+          legacyPositional: {...base, targetPid: legacyPositional.pid},
+          rootedPositional: {...base, targetPid: rootedPositional.pid},
+          wrongRoot: {...base, targetPid: wrongRoot.pid},
           badDupConfig: {...base, targetPid: badDupConfig.pid},
           badNeighbor: {...base, targetPid: badNeighbor.pid},
           badUnrelated: {...base, targetPid: badUnrelated.pid},
@@ -572,6 +600,10 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   const mainRes=JSON.parse(mainRun.stdout.trim())
   assert.equal(mainRes.good.ok,true,`good probe failed: ${mainRes.good.error}`)
   assert(mainRes.good.value.targetStartId)
+  assert(mainRes.legacyPositional.ok, mainRes.legacyPositional.error)
+  assert(mainRes.rootedPositional.ok, mainRes.rootedPositional.error)
+  assert.equal(mainRes.wrongRoot.ok,false)
+  assert.match(mainRes.wrongRoot.error,/canonically confined/i)
   assert.equal(mainRes.badDupConfig.ok,false)
   assert.match(mainRes.badDupConfig.error,/canonically confined/i)
   assert.equal(mainRes.badNeighbor.ok,false)

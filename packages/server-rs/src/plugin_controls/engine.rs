@@ -102,7 +102,7 @@ async fn resolve_owned_directory(app: &App, workspace: &Workspace, directory: &s
     let root = workspace.path.clone();
     let scope = app.scope.clone();
     let is_root = tokio::task::spawn_blocking(move || {
-        let target = dunce::canonicalize(&dir).ok()?;
+        let target = crate::bench::checked_fixture_path(Path::new(&dir)).and_then(dunce::canonicalize).ok()?;
         if !target.starts_with(&scope) {
             return Some(false);
         }
@@ -241,7 +241,7 @@ async fn resolve_local_identities(
 
     tokio::task::spawn_blocking(move || {
         let inventory: Vec<_> =
-            runtime_local.into_iter().map(|(id, service)| resolve_inventory_item(id, service)).collect();
+            runtime_local.into_iter().filter_map(|(id, service)| resolve_inventory_item(id, service)).collect();
         let mut identities = HashMap::new();
         for target in targets {
             let Some(Some(selected)) = declared_entrypoint_of(Path::new(&target)) else { continue };
@@ -440,6 +440,9 @@ async fn verify_discovered_entrypoints(
             let Some(child) = discovery_child(style, &folders, &file) else { continue };
             let Some(Some(selected)) = discovery_entrypoint_of(Path::new(&child)) else { continue };
             let file_path = Path::new(&file);
+            if crate::bench::checked_fixture_path(file_path).is_err() {
+                continue;
+            }
             let same = selected == file_path
                 || (dunce::canonicalize(&selected)
                     .ok()
@@ -475,7 +478,7 @@ async fn compute_discovery_loaders(ctx: &ReadContext) -> Option<Vec<Vec<String>>
         .collect();
     tokio::task::spawn_blocking(move || {
         let inventory: Vec<_> =
-            runtime_local.into_iter().map(|(id, service)| resolve_inventory_item(id, service)).collect();
+            runtime_local.into_iter().filter_map(|(id, service)| resolve_inventory_item(id, service)).collect();
         discovery_loaders(&folders, &inventory, &managed, style)
     })
     .await

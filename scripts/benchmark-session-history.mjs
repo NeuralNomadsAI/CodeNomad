@@ -24,16 +24,17 @@ for (const [name, contents] of [
   implementations.push([name, queryHistoryPage])
 }
 const db = new DatabaseSync(":memory:")
-db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT, workspace_id TEXT, project_id TEXT);
-  CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT);
-  INSERT INTO session_v2 VALUES ('s', '/repo', NULL, 'p')`)
-const insert = db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?)")
+db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT, workspace_id TEXT, project_id TEXT, revert TEXT);
+  CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT, seq INTEGER NOT NULL, data TEXT);
+  CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+  INSERT INTO session_v2 VALUES ('s', '/repo', NULL, 'p', NULL)`)
+const insert = db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)")
 const payload = JSON.stringify({ content: [
   { type: "reasoning", text: "thinking ".repeat(10000) },
   { type: "tool", state: { content: [{ type: "text", text: "large output ".repeat(80000) }] } },
   { type: "text", text: "A searchable needle answer" },
 ] })
-for (let n = 0; n < 128; n++) insert.run(`m-${n}`, payload)
+for (let n = 0; n < 128; n++) insert.run(`m-${n}`, n + 1, payload)
 let materialized = 0
 const prepare = db.prepare.bind(db)
 db.prepare = sql => {

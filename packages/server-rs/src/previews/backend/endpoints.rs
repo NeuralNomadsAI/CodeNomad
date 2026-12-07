@@ -345,6 +345,9 @@ pub(super) async fn ssh_hosts(State(app): State<Shared>, request: Request) -> Re
     if !guard(&app, &request) {
         return deny();
     }
+    if crate::bench::isolated_opencode() {
+        return Json(json!({ "hosts": [] })).into_response();
+    }
     let hosts = tokio::task::spawn_blocking(ssh::hosts).await.unwrap_or_default();
     Json(json!({ "hosts": hosts })).into_response()
 }
