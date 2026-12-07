@@ -24,7 +24,7 @@ Precedence, frozen by `packages/rune-app/src/platform/data_profiles.rs` (`active
 
 Updating CodeNomad or changing the update feed never changes the profile. **Restart in <name>** (`data_profiles::relaunch` / `finish_relaunch`) validates that no updater install or automation relaunch is pending, that the profile is not pinned, and that the remembered choice still matches the requested profile name; it spawns the current executable after saving the window so the new process resolves the remembered choice normally.
 
-An [automation restart](BROWSER_AUTOMATION.md#desktop-instrumentation) keeps the running profile's exact storage key (`RUNE_AUTOMATION_PROFILE`) and configuration source for that launch, without changing the profile manager's next choice.
+An [automation restart](BROWSER_AUTOMATION.md#desktop-instrumentation) keeps the configuration source for that launch. It passes the exact storage key via `RUNE_AUTOMATION_PROFILE` for an unpinned profile, and clears the handoff variable for a pinned profile so ordinary profile selection applies. The profile manager's next choice stays unchanged.
 
 ### `CODENOMAD_PROFILE` grammar
 

@@ -2,7 +2,7 @@
 
 ## Admission
 
-The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. A stopped status can fall back to bounded, read-only registration/configuration discovery and authenticated identity checks before any start. The `status` and `health` endpoints are diagnostic fallbacks after a 404 at `/api/info`. OpenCode owns its service files and database.
+The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start. On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api/status`, then to `/api/health`. A valid reply supplies the endpoint's version and PID; `packages/server-rs/src/opencode/mod.rs` then applies API admission. OpenCode owns its service files and database.
 
 `packages/server-rs/src/opencode/admission.rs` rejects plain releases below **2.4.2** and numbered `0.0.0-beta-*` builds (`426`, `opencode_update_required`). The exact minimum uses the known contract. Every other label goes through authenticated, read-only recognition of `/openapi.json`: session, permission, Form and inbox shapes; the session environment PUT; and assistant and compaction replay fields. Recognition also records optional configuration-reload and on-demand automation capabilities. See [qualification policy](OPENCODE_COMPATIBILITY.md#qualification-policy) for the plugin pins and required behaviours.
 

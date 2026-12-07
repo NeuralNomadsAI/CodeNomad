@@ -19,11 +19,11 @@ both bundled binaries before assembly. Android arm64 is optional; the APK enters
 the update feed when signed with the configured Android release keystore.
 
 Stable Rune builds require `TAURI_UPDATER_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY`.
-For signed releases, the publication job verifies the five signed desktop
-fragments and the fragment for any release-keystore-signed APK. It downloads
-those assets from the draft and verifies minisign and
-SHA-256 over those bytes. It signs `latest-rune.json`, verifies the signature and
-checks the uploaded manifest and signature digests before publishing the draft.
+For signed releases, the publication job signs and merges five desktop and five
+standalone-server fragments, plus the APK fragment when release-signed. It
+downloads those assets from the draft and verifies minisign and SHA-256 over the
+bytes. It signs `latest-rune.json`, verifies the signature and checks both
+uploaded digests before publishing the draft.
 
 `crates/codenomad-desktop-updater/src/github.rs` and `manifest.rs` select the
 release. Stable requires a published, non-prerelease Rune manifest and ranks

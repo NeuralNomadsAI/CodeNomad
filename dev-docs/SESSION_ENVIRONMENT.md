@@ -1,6 +1,8 @@
 # Profile environment at send time
 
-The Rust backend applies `server.environmentVariables` before a conversation's next prompt, custom command or session shell request. `packages/server-rs/src/opencode/proxy/mutation.rs` validates ownership and worktree admission, sends a complete `PUT /api/session/{sessionID}/environment` with `{ variables }`, then rechecks its authority before forwarding the input on the same connection. A failed snapshot or native write refuses the input with `session_environment_failed`; logs carry a fixed diagnostic and omit values and request bodies. Session carrier protections are checked through `packages/server-rs/src/opencode/proxy/guards.rs`.
+The Rust backend applies `server.environmentVariables` before a conversation's next prompt, custom command or session shell request. `packages/server-rs/src/opencode/proxy/mutation.rs` validates ownership and worktree admission, sends a complete `PUT /api/session/{sessionID}/environment` with `{ variables }`, then rechecks its authority before forwarding the input on the same connection. A failed snapshot or native write refuses the input with `session_environment_failed`; logs carry a fixed diagnostic and omit values and request bodies.
+
+The ordinary session mutation guard (`packages/server-rs/src/opencode/proxy/guards.rs`) refuses `ses_cn_schedule_` IDs even if the carrier's mutable metadata, model or title have been removed. Ordinary input and writes reject the reserved metadata keys `schedule`, `automation` and `codenomad.schedule-carrier`. The workspace mutation gate excludes `POST /api/experimental/session/import` entirely.
 
 ## Fresh profile reads at admission
 
