@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch } from "./native-fixture-environment.mjs"
+import { fixtureJobExecutable } from "./native-fixture-job.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { fixtureEndpoint } from "./native-fixture-proof.mjs"
 import { createFixtureRoot } from "./native-fixture-root.mjs"
@@ -156,6 +157,7 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
     assert(!search.includes(host))
     const alias = path.join(bin, `opencode${suffix}`)
     assert.equal(await readFile(alias, "utf8"), suffix ? "private executable" : "#!/bin/sh\nexit 127\n")
+    for (const name of ["opencode", "opencode2"]) assert.equal((await stat(path.join(bin, name + suffix))).nlink, 1)
   } finally {
     if (original === undefined) delete process.env.PATH
     else process.env.PATH = original
@@ -166,6 +168,7 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
 test("daemon launch shadows forge CLIs and keeps co-located tools", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-forge-"))
   const original = process.env.PATH
+  const originalJob = process.env.CODENOMAD_FIXTURE_JOB_EXE
   try {
     const root = createFixtureRoot(path.join(parent, "fixture"))
     const tools = path.join(parent, "tools")
@@ -175,9 +178,17 @@ test("daemon launch shadows forge CLIs and keeps co-located tools", async () => 
     for (const name of ["git", "GH", "glab", "tea"]) {
       await writeFile(path.join(tools, name + suffix), "#!/bin/sh\nexit 42\n", { mode: 0o700 })
     }
+    if (suffix) {
+      const localJob = path.join(parent, "codenomad-fixture-job.exe")
+      await copyFile(fixtureJobExecutable(), localJob)
+      process.env.CODENOMAD_FIXTURE_JOB_EXE = localJob
+    }
     process.env.PATH = tools
     const env = prepareFixtureDaemonEnvironment(process.execPath, root, {}, root)
-    assert(env.PATH.split(path.delimiter).includes(await realpath(tools)))
+    const [bin, ...search] = env.PATH.split(path.delimiter)
+    assert.equal(path.dirname(bin), root)
+    assert(search.includes(await realpath(tools)))
+    for (const name of forges) assert.equal((await stat(path.join(bin, name + suffix))).nlink, 1)
     const transport = new URL("../packages/opencode-plugins/src/forge/transport.ts", import.meta.url)
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
       import { runProcess } from ${JSON.stringify(transport.href)};
@@ -196,6 +207,8 @@ test("daemon launch shadows forge CLIs and keeps co-located tools", async () => 
   } finally {
     if (original === undefined) delete process.env.PATH
     else process.env.PATH = original
+    if (originalJob === undefined) delete process.env.CODENOMAD_FIXTURE_JOB_EXE
+    else process.env.CODENOMAD_FIXTURE_JOB_EXE = originalJob
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }
 })

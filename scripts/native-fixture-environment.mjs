@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { accessSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
+import { accessSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
@@ -81,8 +81,8 @@ function prependFixtureForgeStubs(env, root) {
   const job = windows ? fixtureJobExecutable() : undefined
   for (const name of ["gh", "glab", "tea"]) {
     if (windows) {
-      const stub = path.join(bin, `${name}.exe`)
-      try { linkSync(job, stub) } catch { copyFileSync(job, stub, constants.COPYFILE_EXCL) }
+      // Saved fixture profiles require single-link files even on the launcher's volume.
+      copyFileSync(job, path.join(bin, `${name}.exe`), constants.COPYFILE_EXCL)
       writeFileSync(path.join(bin, `${name}.cmd`), `@echo ${message} 1>&2\r\n@exit /b 1\r\n`, { flag: "wx" })
     } else {
       writeFileSync(path.join(bin, name), `#!/bin/sh\nprintf '%s\\n' '${message}' >&2\nexit 1\n`, { flag: "wx", mode: 0o700 })
@@ -206,9 +206,9 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
     const bin = mkdtempSync(path.join(root, "fixture-bin-"))
     if (process.platform === "win32") {
       assert.equal(path.extname(executable).toLowerCase(), ".exe", "Use a native private OpenCode executable")
-      const local = path.join(bin, "opencode.exe")
-      try { linkSync(executable, local) } catch { copyFileSync(executable, local, constants.COPYFILE_EXCL) }
-      linkSync(local, path.join(bin, "opencode2.exe"))
+      for (const name of ["opencode.exe", "opencode2.exe"]) {
+        copyFileSync(executable, path.join(bin, name), constants.COPYFILE_EXCL)
+      }
     } else {
       for (const name of ["opencode", "opencode2"]) {
         writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 127\n", { flag: "wx", mode: 0o700 })
