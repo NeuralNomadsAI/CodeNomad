@@ -27,7 +27,7 @@ const ORIGIN: &str = "https://192.168.1.20:9898";
 const HOST: &str = "192.168.1.20:9898";
 
 #[tokio::test]
-async fn direct_https_preview_content_follows_its_token_and_the_previews_switch() {
+async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let dir = TempDir(std::env::temp_dir().join(format!("cn-direct-preview-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir_all(&dir.0).unwrap();
     let devices_lock = devices::open_for_test(&dir.0, ORIGIN.into(), vec![ORIGIN.to_owned()]);
@@ -97,7 +97,7 @@ async fn direct_https_preview_content_follows_its_token_and_the_previews_switch(
     assert_eq!(admitted.status(), Status::OK);
     assert_eq!(admitted.text().await.unwrap(), "preview page");
 
-    // Turning remote previews off closes the direct listener's content too.
+    // With remote previews off, the direct listener refuses new content requests.
     let disabled =
         devices::set_previews(State(app.clone()), axum::body::Bytes::from_static(br#"{"enabled":false}"#)).await;
     assert_eq!(disabled.status(), Status::OK);

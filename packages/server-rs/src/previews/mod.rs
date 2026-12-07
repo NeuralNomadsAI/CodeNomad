@@ -433,11 +433,15 @@ pub async fn admit_remote(app: &Shared, req: Request) -> Response {
     if !device_allowed(app) || !safe_request(&req, Some(&channel.origin)) {
         return not_found();
     }
-    // Bind the remote relay (including upgraded WebSockets) to both the preview's own lifetime
-    // and the remote preview switch / ingress socket, without cancelling local viewers. A direct
-    // listener ends its socket token once an upgrade hands the stream over, so direct content
-    // follows the preview and the switch only.
-    let socket = if channel.ingress { channel.socket.clone() } else { CancellationToken::new() };
+    // Bind ingress relays (including upgraded WebSockets) to the preview's own lifetime, the
+    // remote preview switch and the ingress socket, without cancelling local viewers. Direct
+    // content follows the preview only: the direct listener ends its socket token once an
+    // upgrade hands the stream over, and the shared cutoff also fires when Remote Control stops.
+    let (socket, remote_gate) = if channel.ingress {
+        (channel.socket.clone(), remote_gate)
+    } else {
+        (CancellationToken::new(), CancellationToken::new())
+    };
     let preview_until = preview.until.clone();
     let combined = CancellationToken::new();
     let combined_link = combined.clone();
