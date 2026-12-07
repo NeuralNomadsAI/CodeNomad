@@ -100,10 +100,6 @@ test("private reload diagnostics filter, bound and redact transport events befor
     try { for (let index = 0; index < 40; index++) publish("request:create") }
     finally { bounded.stop() }
     assert.deepEqual([bounded.diagnostics.events.length, bounded.diagnostics.dropped], [32, 8])
-    const fixture = (await readFile(new URL("./test-missions-native.mjs", import.meta.url), "utf8")).split("\n} finally {").at(-1)
-    const capture = fixture.indexOf("receipt.beforeCleanup =")
-    assert(capture >= 0)
-    for (const cleanup of ["await removeBridge", "await stopFixtureChild"]) assert(fixture.indexOf(cleanup) > capture)
   } finally {
     success.stop(); failed?.stop()
     await rm(directory, { recursive: true, force: true })

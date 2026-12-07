@@ -8,7 +8,7 @@ on:
       - 'Cargo.*'
       - 'packages/rune-app/**'
       - 'packages/server-rs/**'
-      - 'packages/server/src/server/routes/auth-pages/**'
+      - 'packages/opencode-plugins/src/automation/page/**'
       - 'crates/**'
       - 'scripts/rune/**'
       - 'scripts/native-fixture-*'

@@ -11,7 +11,7 @@ import {androidDevice,androidLease} from './android-device.mjs'
 import {serverBinary} from './fixture-binaries.mjs'
 
 export async function launchWeb({
-  root,profile,project,browserOutput,ui,manifest,solid,ts,env,origin,serverPid,runLog,http,mobile,restart,
+  root,profile,project,browserOutput,ui,manifest,solid,env,origin,serverPid,runLog,http,mobile,restart,
   webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive,mobileSessionSearch,webMissions,webGitImages,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard,webRestore,webTimeline,webTouchHistory,webSearch,webOutline,
 }, state) {
   if(webTimeline||webSearch||webOutline){
@@ -22,7 +22,7 @@ export async function launchWeb({
   const storage=path.join(profile,'browser-storage.json')
   let uiOrigin=origin,paired
   if(webMobile){
-    uiOrigin=ts?.https??runLog.match(/^HTTPS (https:\/\/127\.0\.0\.1:\d+)\r?$/m)?.[1]
+    uiOrigin=runLog.match(/^HTTPS (https:\/\/127\.0\.0\.1:\d+)\r?$/m)?.[1]
     assert(uiOrigin,'HTTPS fixture missing')
     if(!webAndroid){
       const issue=await http.post('/api/remote-control/pairings')
@@ -45,7 +45,7 @@ export async function launchWeb({
   const sha256=createHash('sha256').update(await asset.body()).digest('hex')
   assert.equal(sha256,solid?createHash('sha256').update(await readFile(path.join(solid,'index.html'))).digest('hex'):
     manifest.files.find(file=>file.file==='app_bg.wasm').sha256)
-  state.staticProof={sha256,testSupport:manifest.testSupport,origin,workspace,backend:ts?'ts':'rust',serverBinary:ts?.args[0]??serverBinary,ui:solid||ui,paired}
+  state.staticProof={sha256,testSupport:manifest.testSupport,origin,workspace,backend:'rust',serverBinary,ui:solid||ui,paired}
 
   const runner=webAndroid?'web-android.mjs':webRestore?'web-restore.mjs':'web-smoke.mjs'
   const args=webAndroid
@@ -113,7 +113,7 @@ export async function launchWeb({
           }
           return {value:resumed.value}
         }
-        return {value:await mobile.command(action,http,ts?.https)}
+        return {value:await mobile.command(action,http)}
       }catch(error){return {error:String(error.message)}}
     })().then(reply=>{if(client.connected)client.send(reply,()=>{})})
   })

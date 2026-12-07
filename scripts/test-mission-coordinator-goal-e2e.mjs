@@ -21,16 +21,16 @@ import { pathToFileURL } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/service"
-import { CODENOMAD_MISSIONS_RPC } from "../packages/server/src/missions/rpc.ts"
-import { controlResumeAdmissionID } from "../packages/server/src/missions/receipt-identity.ts"
-import { COORDINATOR_GOAL_WATCHDOG_NAME } from "../packages/server/src/opencode/missions/native-coordinator-goal.ts"
+import { CODENOMAD_MISSIONS_RPC } from "../packages/opencode-plugins/src/missions/rpc.ts"
+import { controlResumeAdmissionID } from "../packages/opencode-plugins/src/missions/receipt-identity.ts"
+import { COORDINATOR_GOAL_WATCHDOG_NAME } from "../packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 import { stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
-const bundlePath = path.resolve("packages/server/dist/plugins/missions/plugin.mjs")
+const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/missions/plugin.mjs")
 const root = await mkdtemp(path.join(await fixtureParent(), "mission-coord-goal-e2e-"))
 const presenceDir = path.join(root, "presence")
 const presenceFile = path.join(presenceDir, `${randomUUID()}.lease`)

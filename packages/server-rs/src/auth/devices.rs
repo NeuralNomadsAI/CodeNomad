@@ -1003,7 +1003,7 @@ fn device_name(agent: &str) -> String {
     format!("{os} · {browser}")
 }
 pub async fn page() -> Response {
-    pairing_page(Html(include_str!("../../../server/src/server/routes/auth-pages/remote-pair.html")).into_response())
+    pairing_page(Html(include_str!("pages/remote-pair.html")).into_response())
 }
 pub(super) fn pairing_page(mut response: Response) -> Response {
     for (name, value) in [

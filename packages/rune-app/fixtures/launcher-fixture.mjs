@@ -17,7 +17,6 @@ import {pendingOpenFixture} from './pending-open-fixture.mjs'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 import {webLiveFixture} from './web-live-fixture.mjs'
 import {seedGitImages} from '../../../scripts/rune/web-git-images.mjs'
-import {androidTsServer} from './android-ts-server.mjs'
 import {launchWeb} from './launcher-web.mjs'
 import {launchFixture,rustOrigin,signInFixture} from './fixture-host.mjs'
 import {assertWorktreeTestRoot} from '../../../scripts/rune/web-workspace-policy.mjs'
@@ -46,8 +45,6 @@ const solid=webAndroid&&process.env.RUNE_ANDROID_SOLID_DIR
 const compare=webAndroid&&process.env.RUNE_ANDROID_COMPARE
 const probeGpu=webAndroid&&process.env.RUNE_ANDROID_GPU_PROBE==='only'
 const sampleScroll=webAndroid&&process.env.RUNE_ANDROID_SAMPLE==='scroll'
-const useTs=webAndroid&&process.env.RUNE_ANDROID_TS_SERVER==='1'
-assert(!useTs||solid&&compare,'The TS restart control runs the same Solid build and conversation')
 const sameOriginPairing=process.argv.includes('--same-origin-pairing')
 const webTouchHistory=process.argv.includes('--web-touch-history')
 const webTimeline=process.argv.includes('--web-timeline')||webTouchHistory
@@ -247,7 +244,6 @@ const upstream=createServer(async(req,res)=>{
     assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${nativePassword}`).toString('base64')}`)
     let raw='';for await(const chunk of req){raw+=chunk;assert(raw.length<262144)}
     const json=data=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(data))}
-    if(useTs&&url.pathname==='/api/info')return json({version:'2.3.2',pid:process.pid})
     if(url.pathname==='/api/config')return json([{type:'directory',path:project}])
     if(web){
       assert(!(url.pathname.endsWith('/interrupt')||url.pathname.endsWith('/prompt')&&!webAndroid&&!webMoreActions)&&
@@ -502,15 +498,14 @@ if(gitPanel)env.CODENOMAD_PROFILE='trial-git-panel'
 Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http://127.0.0.1:${upstream.address().port}/`,CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'})
 if(web)env.CNRS_FIXTURE_UI_DIR=solid||ui
 if(webMobile)Object.assign(env,{CODENOMAD_REMOTE_CONTROL:'',CNRS_HTTPS_BIND:'127.0.0.1:0',CNRS_HTTPS_NAME:'127.0.0.1',CNRS_FIXTURE_INGRESS:'1'})
-const ts=useTs?await androidTsServer({root,profile,project,ui:solid,env}):null
 let host,server,log='',client,clientRelay,androidCleanup,result=1,http,expired=false
 const webState={diagnostic:''}
 async function startServer(){
   const blockedCli=path.join(profile,'disabled-opencode-cli.exe')
-  host=launchFixture(ts?.command??serverBinary,ts?.args??[path.dirname(project),path.join(profile,'identity.json'),'0',blockedCli],
-    {cwd:profile,env,shutdown:ts?'codenomad:shutdown\n':'shutdown\n',graceMs:ts?15000:3000})
+  host=launchFixture(serverBinary,[path.dirname(project),path.join(profile,'identity.json'),'0',blockedCli],
+    {cwd:profile,env,shutdown:'shutdown\n',graceMs:3000})
   server=host.child
-  return host.ready(ts?stdout=>ts.ready(stdout):rustOrigin)
+  return host.ready(rustOrigin)
 }
 async function stopServer(){
   if(!host)return
@@ -525,13 +520,13 @@ async function signIn(origin){
 async function restartWeb(previous,uiOrigin){
   const {serverId}=await (await previous.get('/api/meta')).json()
   const older=(await (await previous.get('/api/workspaces')).json()).map(row=>row.id)
-  assert(older.length>=(ts?1:2))
+  assert(older.length>=2)
   mobile.restartHistory()
   await stopServer()
   assert.equal(server.exitCode,0,'The original listener must actually exit')
-  if(!ts)env.CNRS_HTTPS_BIND=new URL(uiOrigin).host
+  env.CNRS_HTTPS_BIND=new URL(uiOrigin).host
   await signIn(await startServer())
-  if(!ts)assert(host.stdout().includes(`HTTPS ${uiOrigin}`))
+  assert(host.stdout().includes(`HTTPS ${uiOrigin}`))
   assert.equal((await (await http.get('/api/meta')).json()).serverId,serverId)
   const opened=await http.post('/api/workspaces',{data:{path:project}})
   assert(opened.ok())
@@ -543,7 +538,7 @@ try{
   const clientEnv=stripFixtureServerSecrets(env)
   if(web){
     await signIn(origin)
-    await launchWeb({root,profile,project,browserOutput,ui,manifest,solid,ts,env:clientEnv,origin,serverPid,runLog:host.stdout(),http,mobile,restart:restartWeb,
+    await launchWeb({root,profile,project,browserOutput,ui,manifest,solid,env:clientEnv,origin,serverPid,runLog:host.stdout(),http,mobile,restart:restartWeb,
       webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive:()=>mobile.menuLive(records.get('ses_existing')),mobileSessionSearch,webMissions,webGitImages,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard:()=>{keyboardPermissionSettled=false;keyboardFormSettled=false},webRestore,webTimeline,webTouchHistory,webSearch,webOutline},webState)
     client=webState.client
   }else if(pendingOpen){
@@ -645,7 +640,7 @@ try{
   await http?.dispose()
   await stopServer()
   for(const stream of streams)stream.destroy();upstream.closeAllConnections();upstream.close()
-  await writeFile(path.join(profile,'proof.json'),JSON.stringify({result:androidCleanup?.length?1:result,stats,visibleProof,restoreStages,restorePrompts,filesStages,filesProof,requests,static:webState.staticProof,profile,project,forbidden,androidCleanup,expired,clientExitSignal:client?.signalCode,serverExitCode:server?.exitCode,serverExitSignal:server?.signalCode},null,2));await writeFile(path.join(profile,ts?'ts.log':'rust.log'),log)
+  await writeFile(path.join(profile,'proof.json'),JSON.stringify({result:androidCleanup?.length?1:result,stats,visibleProof,restoreStages,restorePrompts,filesStages,filesProof,requests,static:webState.staticProof,profile,project,forbidden,androidCleanup,expired,clientExitSignal:client?.signalCode,serverExitCode:server?.exitCode,serverExitSignal:server?.signalCode},null,2));await writeFile(path.join(profile,'rust.log'),log)
   if(!web)await writeFile(path.join(profile,'client.log'),clientLog)
   if(web)await writeFile(path.join(profile,'browser-run.log'),webState.diagnostic)
   if(result===0){

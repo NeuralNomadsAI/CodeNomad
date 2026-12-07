@@ -14,31 +14,31 @@ Before changing code in an area listed under [Area conventions](#area-convention
 - Keep modules narrowly scoped with only the public API callers need (KISS); share helpers through dedicated modules instead of copy/paste (DRY); split files when concerns diverge (state, actions, API, events); isolate platform integrations (HTTP/SSE, IPC, native APIs) in thin adapters surfacing typed events/actions.
 - Follow `dev-docs/CACHE_REFRESH_CONVENTIONS.md` for display snapshots, coalesced trailing refreshes, stale-response fencing and authoritative mutation reads. Check existing feature semantics before adding another cache or refresh policy.
 - CodeNomad integrates with an independently installed and updated OpenCode service: compatibility depends only on the API/capability contracts actually consumed; the versions pinned to build or test CodeNomad only make its own build reproducible. Never turn tested versions into a daemon allowlist or block a runtime/feature only because its version is untested; a version-specific restriction needs a demonstrated failing test or an identified breaking change in a consumed contract, cited with why the restriction is necessary. Review upstream changes and affected callers rigorously (private API use needs contract scrutiny) instead of exhaustively retesting unchanged contracts. Missing capabilities must fail safely without destructive or mass-loading fallbacks.
-- Never stop a process tree with `taskkill /T` or a walk over parent process IDs alone: an orphan keeps its dead parent's ID, which Windows reuses. Use a Job Object or process group created with the process (`crates/codenomad-host-process`), or in the TypeScript server `stopWindowsProcessTree`/`processTreeRows` (`packages/server/src/process-tree.ts`), which admit a child only when it started no earlier than its parent.
+- Never stop a process tree with `taskkill /T` or a walk over parent process IDs alone: an orphan keeps its dead parent's ID, which Windows reuses. Use a Job Object or process group created with the process (`crates/codenomad-host-process`), or in Node fixtures `stopWindowsProcessTree`/`processTreeRows` (`packages/opencode-plugins/src/process-tree.ts`), which admit a child only when it started no earlier than its parent.
 - Never modify OpenCode for Missions autonomy: use and qualify existing native service/plugin mechanisms, and never infer an upstream-extension requirement from the absence of a named scheduling API.
 
 ## Area conventions
-Paths are under `packages/rune-app/src/` (Rune) or `packages/server/src/` (server) unless stated.
+Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (server) or `packages/opencode-plugins/src/` (bundled OpenCode plugins) unless stated.
 
 - **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): `dev-docs/RUNE.md`.
-- **Missions** (server `missions/`, `opencode/missions-plugin.ts`, `server/routes/mission-*`, `host-lifetime/`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; launch criteria, documents and Wayfinder human gates (its "Wayfinder human decision mark" section) `dev-docs/MISSIONS_RECURRING.md`.
-- **Questions, permissions and pending-request recovery** (interruption dock, conversation permission modes and receipts; server `permissions/`, `server/routes/session-permission-mode.ts`, `server/routes/pending-requests.ts`, `workspaces/pending-discovery.ts`; Rune `shell/status_permissions*`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
+- **Missions** (server `missions/`; plugins `missions/`, `opencode/missions/`, `opencode/missions-plugin.ts`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; launch criteria, documents and Wayfinder human gates (its "Wayfinder human decision mark" section) `dev-docs/MISSIONS_RECURRING.md`.
+- **Questions, permissions and pending-request recovery** (interruption dock, conversation permission modes and receipts; server `sessions/`; Rune `shell/status_permissions*`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
 - **Long text**: display bounds `dev-docs/TEXT_DISPLAY_BOUNDS.md`.
 - **Timeline, transcript scrolling and history search** (Rune `timeline/`): `dev-docs/SESSION_HISTORY_NAVIGATION.md`, `dev-docs/SESSION_HISTORY_QUERIES.md`.
 - **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar`): `dev-docs/UI_SHELL.md`.
 - **Session state and recovery** (saved activity reconciliation, blank-session cleanup): `dev-docs/SESSION_RECOVERY.md`.
-- **Agent memory** (server `memory/`, `opencode/memory/`, `server/routes/memory.ts`, `workspaces/session-memory-context.ts`; Rune `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
+- **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
 - **Settings and Preferences** (settings rows/actions, Preferences window and project context, Providers/Web search, Stats, notifications, bug report): `dev-docs/SETTINGS.md`; provider accounts and usage `dev-docs/PROVIDER_ACCOUNTS.md`; hotkeys `dev-docs/HOTKEYS.md`; palettes `dev-docs/PALETTE_SOURCES.md`; plugin controls `dev-docs/PLUGIN_CONTROLS.md`; right-panel customization and panel extensions `dev-docs/PANEL_EXTENSIONS.md`.
 - **Projects and tabs** (closing tabs, temporary workspaces, new-instance launcher, Git-unavailable mode): `dev-docs/PROJECTS.md`.
 - **Files panel and Git** (Workspace/Changes/Commits, file watches, Git init, whitespace filter; Rune `files/`, `git/`): `dev-docs/FILES_PANEL.md`.
-- **Worktrees and event ownership** (`workspaces/native-worktrees.ts`, `workspaces/worktree-inventory.ts`): `dev-docs/WORKTREE_SESSION_PLACEMENT.md`.
-- **OpenCode runtime, setup, upgrades and OpenCode settings**: `dev-docs/OPENCODE_RUNTIME_SETUP.md`; bundled plugin builds, provisioning, presence readiness, the event relay and the Design agent and skills (`opencode/design/`): `dev-docs/OPENCODE_COMPATIBILITY.md`; connection budget: `dev-docs/CACHE_REFRESH_CONVENTIONS.md`; session environment: `dev-docs/SESSION_ENVIRONMENT.md`; pruning: `dev-docs/SESSION_PRUNING_RPC.md`.
-- **OpenCode integrations** (`opencode/integrations/`, `integration-types.ts`; fixtures `scripts/fixtures/fake-integration/`, `scripts/fixtures/fake-npm-registry.mjs`): `dev-docs/OPENCODE_INTEGRATIONS.md`; native fixtures `dev-docs/NATIVE_FIXTURES.md`.
+- **Worktrees and event ownership** (server `worktrees/`, `events/`): `dev-docs/WORKTREE_SESSION_PLACEMENT.md`.
+- **OpenCode runtime, setup, upgrades and OpenCode settings**: `dev-docs/OPENCODE_RUNTIME_SETUP.md`; bundled plugin builds, provisioning, presence readiness, the event relay and the Design agent and skills: `dev-docs/OPENCODE_COMPATIBILITY.md`; connection budget: `dev-docs/CACHE_REFRESH_CONVENTIONS.md`; session environment: `dev-docs/SESSION_ENVIRONMENT.md`; pruning: `dev-docs/SESSION_PRUNING_RPC.md`.
+- **OpenCode integrations** (server `integrations/`): `dev-docs/OPENCODE_INTEGRATIONS.md`; native fixtures (`scripts/fixtures/fake-npm-registry.mjs`) `dev-docs/NATIVE_FIXTURES.md`.
 - **Remote Control and Remote Access settings**: `dev-docs/REMOTE_CONTROL.md`; **SideCars**: `dev-docs/architecture.md`.
 - **Browser previews and automation**: `dev-docs/BROWSER_AUTOMATION.md`, `dev-docs/BROWSER_DEVICE_EMULATION.md`.
 - **Desktop hosts**: data profiles `dev-docs/DESKTOP_DATA_PROFILES.md`; updates and update feed `dev-docs/TAURI_UPDATER.md`; vendored crates `vendor/README.md`.
 - **Public help** (`docs/help/`, help entry points): `dev-docs/USER_HELP.md`.
-- **Rust server** (`packages/server-rs/`: behaviour matches `packages/server`, checked by its comparison bench): `packages/server-rs/README.md`.
+- **Rust server** (`packages/server-rs/`): `packages/server-rs/README.md`.
 
 ## Multi-Language Support (i18n)
 

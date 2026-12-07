@@ -67,7 +67,7 @@ Si la compilation utilise une cible Cargo dédiée, pointer `RUNE_SERVER_EXE` ve
 
 Les délais de sélection et d'envoi démarrent au même toucher CDP, après résolution de la cible dans chaque client. Le lanceur garde la réservation ADB : il arrête Chrome et retire le reverse de l'essai même si le processus client est tué. `RUNE_ANDROID_CLIENT_BUDGET_MS` permet de raccourcir l'échéance pour vérifier ce nettoyage. `RUNE_ANDROID_TRACE=display` ajoute un deuxième geste pour mesurer les images présentées par Chrome ; `RUNE_ANDROID_TRACE=1` produit la trace détaillée et les compteurs Rune.
 
-`RUNE_ANDROID_GPU_PROBE=only` s'arrête au lanceur et consigne la demande d'adaptateur de Rune, les appels témoins et la configuration Chrome. `RUNE_ANDROID_TS_SERVER=1`, en mode Solid, utilise le serveur TS compilé du checkout et un nom HTTPS de fixture résolu par Chrome pour comparer la reprise après redémarrage.
+`RUNE_ANDROID_GPU_PROBE=only` s'arrête au lanceur et consigne la demande d'adaptateur de Rune, les appels témoins et la configuration Chrome.
 
 Le build WASM inclut le repli WebGL2 de Rune ; WebGPU conserve la priorité. Pour le qualifier, `RUNE_ANDROID_GPU_PROBE=webgl` exige la fin de la bascule vers WebGL2 et vérifie qu'il reste actif pendant la conversation et après la reprise.
 

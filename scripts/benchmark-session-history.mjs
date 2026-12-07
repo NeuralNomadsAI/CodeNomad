@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
-const source = "packages/server/src/opencode/session-pruning/history-store.ts"
+const source = "packages/opencode-plugins/src/opencode/session-pruning/history-store.ts"
 const baseline = process.argv[2] ?? "HEAD"
 const implementations = []
 for (const [name, contents] of [

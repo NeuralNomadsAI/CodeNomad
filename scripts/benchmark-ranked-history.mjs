@@ -7,9 +7,9 @@ import { build } from "esbuild"
 import { tsImport } from "tsx/esm/api"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
-const source = "packages/server/src/opencode/session-pruning/history-ranked-store.ts"
+const source = "packages/opencode-plugins/src/opencode/session-pruning/history-ranked-store.ts"
 const baseline = process.argv[2] ?? "HEAD"
-const { rankedBenchmarkDatabase, instrumentRankedScan } = await tsImport("../packages/server/src/opencode/session-pruning/history-ranked-benchmark-fixture.ts", import.meta.url)
+const { rankedBenchmarkDatabase, instrumentRankedScan } = await tsImport("../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-benchmark-fixture.ts", import.meta.url)
 const db = rankedBenchmarkDatabase(Number(process.env.RANKED_BENCHMARK_ROWS ?? 40_000))
 try {
   for (const [name, contents] of [[baseline, execFileSync("git", ["show", `${baseline}:${source}`], { cwd: root, encoding: "utf8" })],

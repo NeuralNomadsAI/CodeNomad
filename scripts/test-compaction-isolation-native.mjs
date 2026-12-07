@@ -32,12 +32,12 @@ Object.assign(env, {
 })
 const runtimeVersion = execFileSync(cli, ["--version"], { cwd: root, env, encoding: "utf8" }).trim().replace(/^opencode2? v/, "")
 // Follows the technical minimum: any published release at or above it, patches included.
-const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await tsImport("../packages/server/src/opencode/runtime-support.ts", import.meta.url)
+const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await tsImport("../packages/opencode-plugins/src/opencode/runtime-support.ts", import.meta.url)
 assert.ok(/^\d+\.\d+\.\d+$/.test(runtimeVersion) && !isBelowOpenCodeMinimum(runtimeVersion),
   `This fixture qualifies published OpenCode ${MINIMUM_OPENCODE_VERSION} or newer, not ${runtimeVersion}`)
 await Promise.all(["config", "plugin", "pruning"].map(name => mkdir(path.join(root, name), { recursive: true })))
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("../packages/server/src/opencode/session-pruning/plugin.ts", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts", import.meta.url))],
   bundle: true, platform: "node", format: "esm", target: "node22", write: false,
   banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
 })

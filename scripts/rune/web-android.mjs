@@ -16,8 +16,7 @@ import {observeGpu,gpuState,chromeGraphicsReport,observeBoot,bootActivity} from 
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const [origin,profile,project,bundle,rawServerPid,rawLauncherPid]=process.argv.slice(2)
-const useTs=process.env.RUNE_ANDROID_TS_SERVER==='1'
-assert.match(origin,useTs?/^https:\/\/rune-server\.fixture\.test:\d+$/:/^https:\/\/127\.0\.0\.1:\d+$/)
+assert.match(origin,/^https:\/\/127\.0\.0\.1:\d+$/)
 assert(process.send&&path.basename(profile).startsWith('launcher-'))
 let currentServerPid=Number(rawServerPid)
 const launcherPid=Number(rawLauncherPid)
@@ -66,8 +65,7 @@ async function runAndroid() {
   device=matched
   context=await device.launchBrowser({noDefaultViewport:true,serviceWorkers:'block',
     args:[`--ignore-certificate-errors-spki-list=${pin}`,'--disable-background-networking',
-      ...(useTs?['--host-resolver-rules="MAP rune-server.fixture.test 127.0.0.1"']:[]),
-      ...(process.env.RUNE_ANDROID_GPU_CHROME_FLAGS?.split(' ').filter(Boolean)??[])]})
+            ...(process.env.RUNE_ANDROID_GPU_CHROME_FLAGS?.split(' ').filter(Boolean)??[])]})
   page=context.pages()[0]??await context.newPage()
   const httpErrors=[]
   let events=0
@@ -107,7 +105,7 @@ async function runAndroid() {
   const assets=solid?new Set((await readdir(path.join(solid,'assets'))).map(file=>`/assets/${file}`)):await bundleAssetPaths(bundle)
   assets.add('/remote-pair')
   const start=performance.now()
-  await navigatePair(page,link,{fromLink:!useTs,assets,waitForRune:!solid,returnLocale:solid?null:locale})
+  await navigatePair(page,link,{fromLink:true,assets,waitForRune:!solid,returnLocale:solid?null:locale})
   const connect=solid?page.locator('.folder-home-root').first():page.getByRole('button',{name:messages['folderSelection.servers.dialog.connect'],exact:true})
   const paint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   await connect.waitFor()

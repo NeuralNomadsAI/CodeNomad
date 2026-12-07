@@ -4,8 +4,8 @@
 import { DatabaseSync } from "node:sqlite"
 import os from "node:os"
 import path from "node:path"
-import { missionCalendarAutomations } from "../packages/server/src/missions/calendar-automation.ts"
-import { missionConfigurationSchema, requiresMissionCalendar } from "../packages/server/src/missions/launch-policy.ts"
+import { missionCalendarAutomations } from "../packages/opencode-plugins/src/missions/calendar-automation.ts"
+import { missionConfigurationSchema, requiresMissionCalendar } from "../packages/opencode-plugins/src/missions/launch-policy.ts"
 
 const file = process.argv[2] ?? path.join(os.homedir(), ".local", "share", "opencode", "opencode.db")
 const db = new DatabaseSync(file, { readOnly: true })

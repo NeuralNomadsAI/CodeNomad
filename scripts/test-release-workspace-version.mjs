@@ -33,10 +33,6 @@ try {
   for (const workspace of workspaces) {
     const source = readJson(path.join(root, workspace, "package.json"))
     const target = { name: source.name, version: source.version, private: true }
-    // Keep the real internal dependency; external packages are irrelevant to local linking.
-    if (workspace === "packages/server") {
-      target.devDependencies = { "@codenomad/remote-tunnel": source.devDependencies["@codenomad/remote-tunnel"] }
-    }
     mkdirSync(path.join(directory, workspace), { recursive: true })
     writeFileSync(path.join(directory, workspace, "package.json"), JSON.stringify(target))
   }
@@ -49,12 +45,12 @@ try {
       assert.equal(lock.packages[workspace].version, version)
     }
     npm(["ci", "--workspaces", "--include=optional", "--ignore-scripts", "--offline", "--no-audit", "--no-fund"])
-    assert.equal(
-      realpathSync(path.join(directory, "node_modules/@codenomad/remote-tunnel")),
-      realpathSync(path.join(directory, "packages/remote-tunnel")),
-    )
+    for (const workspace of workspaces) {
+      const { name } = readJson(path.join(directory, workspace, "package.json"))
+      assert.equal(realpathSync(path.join(directory, "node_modules", name)), realpathSync(path.join(directory, workspace)))
+    }
   }
-  console.log("Stable and prerelease versioning + clean install retain the local remote-tunnel workspace, offline.")
+  console.log("Stable and prerelease versioning + clean install retain the local workspaces, offline.")
 } finally {
   rmSync(directory, { recursive: true, force: true })
 }

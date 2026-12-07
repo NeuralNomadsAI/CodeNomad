@@ -10,7 +10,7 @@ import { createServer } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
 import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
-import { nativePluginBuild } from "../packages/server/scripts/native-plugin-build.mjs"
+import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { fixtureChildPid, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const [cli, root] = process.argv.slice(2), approved = path.resolve(process.env.LOCALAPPDATA, "codenomad-agent-scratch/issue-926/impl")

@@ -2,7 +2,7 @@
 
 ## OpenChamber
 
-The provider usage adapters are derived from OpenChamber:
+The provider usage adapters (`packages/server-rs/src/provider_usage/`) are derived from OpenChamber:
 https://github.com/openchamber/openchamber
 
 MIT License
@@ -59,8 +59,8 @@ SOFTWARE.
 
 ## OpenCode
 
-The browser console and network diagnostics (`packages/server/src/opencode/native-browser/diagnostics.ts`,
-`diagnostics-machine.ts`) are ported from OpenCode's desktop browser, v2.4.1:
+The browser console and network diagnostics (`packages/server-rs/src/native_browser/diagnostics.rs`,
+`crates/codenomad-desktop-webview/src/windows_impl/diagnostics.rs`) are ported from OpenCode's desktop browser, v2.4.1:
 https://github.com/anomalyco/opencode
 
 MIT License

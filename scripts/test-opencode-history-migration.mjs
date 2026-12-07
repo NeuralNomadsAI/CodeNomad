@@ -226,8 +226,8 @@ await writeFile(path.join(root, "forms-restart-control.json"), JSON.stringify(fo
 const target = await start(newCli, migratedDb, "target")
 let shared
 try {
-  const { OpenCodeCliService } = await tsImport("../packages/server/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/server/src/workspaces/opencode-service.ts", import.meta.url)
+  const { OpenCodeCliService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts", import.meta.url)
+  const { OpenCodeSharedService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-service.ts", import.meta.url)
   const lifecycle = new OpenCodeCliService({ label: "Migration fixture", timeoutMs: 30_000, command: args => ({ command: newCli, args, options: {} }) },
     { execFile: async (_file, args) => ({ stdout: args.at(-1) === "password" ? password : target.baseUrl, stderr: "" }) })
   shared = new OpenCodeSharedService({ headers: Service.headers, makeClient: options => OpenCode.make({ ...options,

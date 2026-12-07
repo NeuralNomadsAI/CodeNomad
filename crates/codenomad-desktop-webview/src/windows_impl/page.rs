@@ -20,7 +20,7 @@ fn registry() -> &'static Value {
     static REGISTRY: OnceLock<Value> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         serde_json::from_str(include_str!(
-            "../../../../packages/server/src/automation/page/functions.generated.json"
+            "../../../../packages/opencode-plugins/src/automation/page/functions.generated.json"
         ))
         .expect("generated fixed function registry")
     })
