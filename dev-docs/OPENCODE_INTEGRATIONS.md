@@ -63,7 +63,7 @@ The [source mutation contract](PLUGIN_CONTROLS.md#mutation-guarantees) applies t
 
 `POST /api/workspaces/{id}/integrations/{integrationId}/install-host?directory=…` takes `{}` and returns only `outcome`: `installed`, `updated`, `unchanged`, `refused` or `failed`. The backend validates active recognition and status then calls `installHost({ target: "default" })` on the OpenCode machine, including a remote OpenCode host. It checks the complete output including optional detail before projecting the outcome. Authorization uses the known/persisted catalog without a network refresh, and needs neither a session nor an offer.
 
-The route refuses WSL before catalog or installer IO, including a Linux backend reporting `WSL_DISTRO_NAME` or a Microsoft kernel. An unreadable Linux kernel identity also fails closed. Never replay an install request after an uncertain result.
+Before catalog or installer I/O, the route refuses a workspace configured for a WSL OpenCode service, including when the backend runs on Windows. The separate host check refuses a Linux backend reporting `WSL_DISTRO_NAME` or a Microsoft kernel. An unreadable Linux kernel identity also fails closed. Never replay an install request after an uncertain result.
 
 ## UI read model
 
