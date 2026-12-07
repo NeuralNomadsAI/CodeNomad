@@ -136,7 +136,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `crates/codenomad-windows-notifications` | Profile-scoped Windows WinRT toast notifications |
 | `crates/codenomad-windows-install` | Per-user Windows install registration, Start menu shortcut, and uninstall support |
 | `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
-| `crates/rune-style-policy` | AST checker rejecting style literals outside `crates/rune-theme-codenomad` |
+| `crates/rune-style-policy` | AST checker for style literals in `packages/rune-app/src/` |
 | `packages/opencode-plugins` | Bundled OpenCode plugin sources and Rune's page automation scripts |
 | `docs/help` | Multilingual static user help (ten locales) |
 

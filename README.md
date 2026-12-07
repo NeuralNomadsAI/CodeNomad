@@ -70,7 +70,7 @@ Run `codenomad-rs` on your development machine and connect from a browser, mobil
 codenomad-rs serve --generate-token
 ```
 
-Startup prints the **Local Connection URL**, **Remote Connection URL**, and a short-lived, one-use `CODENOMAD_BOOTSTRAP_TOKEN`. On the host, open `<Local Connection URL>/auth/token#<token>` to establish a local session. Set a persistent password in **Preferences → Remote Access** for future sign-ins, or start the server with `CODENOMAD_SERVER_PASSWORD`.
+Startup prints the **Local Connection URL**, **Remote Connection URL**, and a short-lived, one-use `CODENOMAD_BOOTSTRAP_TOKEN`. On the host, open `<Local Connection URL>/auth/token#<token>` to establish a local session and save a persistent password in **Preferences → Remote Access**. Omit `--generate-token` on subsequent starts. Alternatively, supply `CODENOMAD_SERVER_PASSWORD` at startup.
 
 The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from **Preferences → Remote Access** or `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
 
@@ -180,7 +180,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for web bun
 | **[crates/codenomad-desktop-updater](crates/codenomad-desktop-updater)** | Signed desktop and Android updater (`latest-rune.json` + minisign verification) |
 | **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision, wake locks, and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
-| **[crates/rune-style-policy](crates/rune-style-policy)** | AST style-policy checker enforcing theme-only styling outside `rune-theme-codenomad` |
+| **[crates/rune-style-policy](crates/rune-style-policy)** | AST checker for style literals in `packages/rune-app/src/` |
 | **[packages/opencode-plugins](packages/opencode-plugins)** | Bundled OpenCode plugin sources and Rune's page automation scripts |
 
 ### Quick Start

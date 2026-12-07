@@ -5,10 +5,12 @@
 | Branch | Role |
 |---|---|
 | `dev` | Development and PR target. [`dev-release.yml`](../.github/workflows/dev-release.yml) packages previews (`vX.Y.Z-dev-*`) on the nightly schedule and on manual runs. This branch is also eligible for manual Rune stable releases. |
-| `main` | Unified stable releases (`vX.Y.Z`) and the public help site. [`release.yml`](../.github/workflows/release.yml) starts the unified pipeline on a push to `main`. |
+| `main` | Stable releases (`vX.Y.Z`) and the public help site. **Release Binaries** starts on pushes to this branch. |
 | `legacy` | CodeNomad 1.x maintenance base. |
 
-[`reusable-release.yml`](../.github/workflows/reusable-release.yml) creates the draft and calls [`reusable-rune-release.yml`](../.github/workflows/reusable-rune-release.yml) with `publish_release: false` to assemble, sign and upload artifacts. The wrapper's `publish-release` job verifies the uploaded assets, including both updater manifest files for stable releases, then publishes the draft. See [release deliverables](../BUILD.md#release-workflows-and-deliverables).
+Before 2.0 promotion, `main` carries 1.3.0. Its release workflow specifies `@neuralnomads/codenomad` and uses `rust` as the Rune build source when unified Rune builds are enabled; `rust` is absent on origin. **Publish help** deploys the catalogue from `main`, which includes 1.x assets.
+
+The 2.0 workflows and download catalogue on `dev` take effect on `main` with promotion. [`reusable-release.yml`](../.github/workflows/reusable-release.yml) creates the draft and calls [`reusable-rune-release.yml`](../.github/workflows/reusable-rune-release.yml) with `publish_release: false` to assemble, sign and upload artifacts. The wrapper's `publish-release` job verifies the uploaded assets, including both updater manifest files for stable releases, then publishes the draft. See [release deliverables](../BUILD.md#release-workflows-and-deliverables).
 
 The separate [**Rune Stable Release** workflow](../.github/workflows/rune-release.yml) uses the manually dispatched commit, including a dispatch on `dev`, and publishes `rune-vX.Y.Z`.
 
@@ -28,7 +30,8 @@ Before promoting changes to `main`:
 
 ## Rollback Procedure
 
-1. Pause further stable promotions and cancel any in-progress release jobs for the affected commit. Check whether its draft was published.
-2. Restore the last known-good `main` tree through a revert PR, or land a verified correction if it is ready. Keep released tags and artifacts immutable.
+1. Pause further stable promotions. Disable **Release Binaries** in GitHub Actions before merging a revert, and cancel any in-progress release jobs for the affected commit. Check whether its draft was published.
+2. Restore the last known-good `main` tree through a revert PR while **Release Binaries** is disabled. A revert push can start a release run and reuse a tag derived from the restored `package.json`. If it already started, cancel that run and check its selected release. Keep released tags and artifacts immutable.
 3. If the affected release is public, decide which feeds to withdraw it from. Marking it as a prerelease withdraws it from Stable while leaving it eligible on Preview and Alpha. For all-feed withdrawal, remove it from the public release listing.
-4. After withdrawal, run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and offers on the affected feeds. Already-updated installations need a corrective release with a higher version or their installation-specific rollback.
+4. After withdrawal, run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and offers on the affected feeds.
+5. Re-enable **Release Binaries** before merging a verified corrective release at a new version. Already-updated installations can take that release or use their installation-specific rollback.
