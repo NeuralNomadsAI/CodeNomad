@@ -99,7 +99,6 @@ for(const mode of ['immediate','focus-after']){
   interaction.dialogClose.push({mode,trace:record.trace,focus:'actions:trigger',tree:record.tree,script:record.script})
 }
 await writeFile(path.join(out,'native-captures.json'),JSON.stringify({provenance,viewport:[480,360],records,deferredHelp,
-  limitations:['Hover pixels compare the initial state before deferred help. Mature Rune help is captured separately; Chromium screenshots omit native title tooltips.',
-    'Pixel budgets and complete Source interaction parity require separate qualification.']},null,2)+'\n')
+  limitations:['Hover captures show the initial state before deferred help; mature Rune help is captured separately.']},null,2)+'\n')
 await writeFile(path.join(out,'native-interaction-proof.json'),JSON.stringify(interaction,null,2)+'\n')
 console.log(out)
