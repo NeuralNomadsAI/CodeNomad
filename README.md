@@ -58,7 +58,7 @@ chmod +x "$appimage"
 
 Without FUSE (for example in a container), start the AppImage with `--appimage-extract-and-run`.
 
-Desktop packages bundle `codenomad-rune`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad uses a discoverable compatible OpenCode executable automatically. If setup is needed, select an executable or install OpenCode there. Manage the executable, updates, and shared service in **Preferences → OpenCode**.
+Desktop packages bundle `codenomad-rune`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad looks for OpenCode automatically and offers setup when needed.
 
 Open a project folder, connect your model provider, and start a session. Git must be available to the CodeNomad backend for repository and worktree features; see [Requirements](#requirements).
 
@@ -85,7 +85,8 @@ See the [standalone server guide](docs/help/en/server.md) for CLI flags, environ
 CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.4.5** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](https://codenomad.neuralnomadsai.org/en/opencode.html).
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
-- **Use an existing CLI or install from CodeNomad.** Compatible executables on `PATH` are preferred, and **Preferences → OpenCode** lets you select an explicit executable. To install, roll back, or check OpenCode directly without Node.js or npm, use desktop setup or run `codenomad-rs opencode install [<version>] | rollback | status`.
+- **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Preferences → OpenCode**.
+- **Install or roll back.** Install through desktop setup or use `codenomad-rs opencode install [<version>]` on the backend host. Use `codenomad-rs opencode status` to inspect the selection and `codenomad-rs opencode rollback` to restore a previous managed installation when available.
 - **Updating the CLI and restarting its service are separate actions.** Use the service controls in **Preferences → OpenCode** when you want the running daemon to switch to an updated executable.
 
 For a manual CLI installation, follow the [OpenCode V2 installation guide](https://opencode.ai/v2/docs/). The npm package is `@opencode/cli` and the command is `opencode`.

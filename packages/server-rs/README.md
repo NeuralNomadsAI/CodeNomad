@@ -14,7 +14,7 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 Use `codenomad-rs upgrade [stable|preview|alpha]` for signed standalone updates. Upgrading and `upgrade --check` both require the updater public key embedded at build time (`src/host/upgrade/mod.rs`). For a source build with upgrade support, set `TAURI_UPDATER_PUBKEY` to the intended feed's base64-encoded minisign public key before compiling.
 
-Use an IP literal or `localhost` for `--host`. `--launch` is rejected; start the client separately.
+Use an IP literal or `localhost` for `--host`. An HTTP-only standalone launch requires the host to resolve to `127.0.0.1`; leave `--host` unset or use `127.0.0.1` or `localhost`. `--launch` is rejected; start the client separately.
 
 With HTTPS enabled, `--host 0.0.0.0` listens on all IPv4 interfaces; `--host ::` listens on all IPv6 interfaces and enables IPv4 on the same socket when the OS permits dual stack (`src/host/mod.rs`). `CODENOMAD_LOCKED_HOST` takes precedence over `--host` and `CLI_HOST`. With `--host-from-config` and no address override, a native desktop launch uses `0.0.0.0` for `server.listeningMode: all` in the selected configuration, and `127.0.0.1` otherwise. Only local requests may change the saved listening mode. HTTPS application routes use paired-device admission; `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing. The local URL always points to the HTTP listener on `127.0.0.1`.
 
