@@ -953,9 +953,11 @@ pub fn url_display_host(raw: &str) -> Option<String> {
 
 /// Read the persisted desktop voice conversation engine (`GET /api/speech/conversation/engine`).
 /// A saved server's session follows this app's own choice, read from the local host.
+/// `Ok(None)`: the host keeps no desktop engine setting (404); `Err` for any other failure.
+#[allow(clippy::result_unit_err)]
 pub async fn read_desktop_voice_conversation_engine(
     backend: &Backend,
-) -> Option<VoiceConversationEngine> {
+) -> Result<Option<VoiceConversationEngine>, ()> {
     let request = backend
         .client
         .get(format!(
@@ -965,12 +967,17 @@ pub async fn read_desktop_voice_conversation_engine(
         .header(reqwest::header::CACHE_CONTROL, "no-store");
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_cache_no_store();
-    let response = request.send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
+    let response = request.send().await.map_err(drop)?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
     }
-    let value = read_json(response).await.ok()?;
+    if !response.status().is_success() {
+        return Err(());
+    }
+    let value = read_json(response).await.map_err(drop)?;
     VoiceConversationEngine::parse(value.get("engine").and_then(Value::as_str))
+        .map(Some)
+        .ok_or(())
 }
 
 /// Persist the desktop voice conversation engine (`PATCH /api/speech/conversation/engine`).
