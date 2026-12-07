@@ -124,7 +124,7 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
         .layer(Extension(source))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub(super) manifest: Manifest,
@@ -381,30 +381,31 @@ pub(super) fn follow(app: &App, mut record: Record, seen: &str) -> Result<(), Fa
 }
 
 /// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
+type FollowTarget = Option<(String, crate::plugin_controls::snapshot::ControlLocation)>;
 struct Following {
     running: bool,
-    again: Option<(Principal, Option<String>)>,
+    again: Option<(Principal, FollowTarget)>,
 }
 static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: None });
 
-/// Checks, in the background, whether active integrations (of `instance_id`'s workspace, or any) ship newer
-/// versions of installed panels.
-pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, instance_id: Option<String>) {
+/// Checks, in the background, whether active integrations (at `target`'s workspace and location, or any
+/// workspace's root) ship newer versions of installed panels.
+pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: FollowTarget) {
     {
         let mut state = FOLLOWING.lock().unwrap();
         if state.running {
-            state.again = Some((principal.clone(), instance_id));
+            state.again = Some((principal.clone(), target));
             return;
         }
         state.running = true;
     }
-    let (app, mut principal, mut instance_id) = (app.clone(), principal.clone(), instance_id);
+    let (app, mut principal, mut target) = (app.clone(), principal.clone(), target);
     tokio::spawn(async move {
         loop {
-            super::scripts_integration::follow_integration_panels(app.clone(), principal, instance_id).await;
+            super::scripts_integration::follow_integration_panels(app.clone(), principal, target).await;
             let mut state = FOLLOWING.lock().unwrap();
             match state.again.take() {
-                Some(next) => (principal, instance_id) = next,
+                Some(next) => (principal, target) = next,
                 None => {
                     state.running = false;
                     return;

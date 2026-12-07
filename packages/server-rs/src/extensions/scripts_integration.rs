@@ -303,7 +303,7 @@ pub(super) async fn discover_integration_panels(
     principal: &Principal,
     instance_id: Option<&str>,
 ) -> Vec<Value> {
-    integration_bundles(app, principal, instance_id)
+    integration_bundles(app, principal, instance_id, None, None)
         .await
         .into_iter()
         .map(|(integration_id, record, description)| {
@@ -321,26 +321,41 @@ pub(super) async fn discover_integration_panels(
 /// installing the integration's update is consent to its panel's, as long as the same author and repository
 /// ask for no new permission. It replaces the installed one in place, enabled state and preferences kept;
 /// anything else waits for an explicit review in Extensions.
-pub(super) async fn follow_integration_panels(app: Shared, principal: Principal, instance_id: Option<String>) {
+pub(super) async fn follow_integration_panels(
+    app: Shared,
+    principal: Principal,
+    target: Option<(String, ControlLocation)>,
+) {
     let Ok(installed) = super::scripts::installed(&app) else {
         return;
     };
-    if installed.is_empty() {
+    // Only integrations whose own panel is installed are asked.
+    let wanted: HashSet<String> =
+        installed.iter().filter_map(|row| row.manifest.id.strip_prefix("neuralnomads.")).map(str::to_owned).collect();
+    if wanted.is_empty() {
         return;
     }
+    let (instance_id, location) = target.unzip();
     // Abandoned when the session that asked goes away.
     let bundles = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return,
-        bundles = integration_bundles(&app, &principal, instance_id.as_deref()) => bundles,
+        bundles = integration_bundles(&app, &principal, instance_id.as_deref(), location, Some(&wanted)) => bundles,
     };
     for (integration_id, record, _description) in bundles {
         let Some(current) = installed.iter().find(|row| row.manifest.id == record.manifest.id) else {
             continue;
         };
-        if may_follow(&integration_id, current, &record) && !principal.0.is_cancelled() {
-            // A change meanwhile (another update, a removal) wins: this one is skipped.
-            let _ = super::scripts::follow(&app, record, &current.digest);
+        if !may_follow(&integration_id, current, &record) {
+            continue;
+        }
+        // A brief store contention (another write) is retried; a change meanwhile (another update, a removal)
+        // wins, since the replacement requires the digest read above.
+        for _ in 0..5 {
+            if principal.0.is_cancelled() || super::scripts::follow(&app, record.clone(), &current.digest).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 }
@@ -362,11 +377,14 @@ fn may_follow(integration_id: &str, current: &Record, update: &Record) -> bool {
         && super::scripts::runnable(update)
 }
 
-/// The panel bundles of the workspace's active integrations, each validated and hashed.
+/// The panel bundles of the active integrations at `location` (by default the workspace's root), each
+/// validated and hashed; only those named in `only` when given.
 async fn integration_bundles(
     app: &Shared,
     principal: &Principal,
     instance_id: Option<&str>,
+    location: Option<ControlLocation>,
+    only: Option<&HashSet<String>>,
 ) -> Vec<(String, Record, String)> {
     let workspace = match instance_id {
         Some(id) => app.workspace(id).ok(),
@@ -376,8 +394,9 @@ async fn integration_bundles(
         return Vec::new();
     };
     let ws_id = workspace.id.to_string();
-    let dir = workspace.path.to_string_lossy().into_owned();
-    let location = ControlLocation::new(dir.clone(), None);
+    let location =
+        location.unwrap_or_else(|| ControlLocation::new(workspace.path.to_string_lossy().into_owned(), None));
+    let dir = location.directory.clone();
     let Ok((snapshot, _ws, endpoint, _pin)) =
         engine::read_bound(app, &ws_id, &location, Some(&principal.0), None).await
     else {
@@ -392,7 +411,8 @@ async fn integration_bundles(
                 && (entry.features.rpc == Some(true) || entry.features.server == Some(true))
         })
         .filter_map(|entry| entry.id.as_deref()?.strip_prefix("neuralnomads."))
-        .filter(|id| valid_integration_id(id) && seen.insert((*id).to_owned()))
+        .filter(|id| valid_integration_id(id) && only.is_none_or(|only| only.contains(*id)))
+        .filter(|id| seen.insert((*id).to_owned()))
         .take(MAX_INTEGRATION_PROBES)
         .map(str::to_owned)
         .collect();
@@ -401,17 +421,17 @@ async fn integration_bundles(
         let (app, endpoint, dir) = (app.clone(), endpoint.clone(), dir.clone());
         async move {
             let route = format!("neuralnomads.{integration_id}/panelBundle");
-            let resp =
-                tokio::time::timeout(BUNDLE_PROBE_TIMEOUT, app.native.rpc(&endpoint, &route, &dir, &json!({})).send())
-                    .await
-                    .ok()?
-                    .ok()?;
-            if !resp.status().is_success() {
-                return None;
-            }
-            let body = read_json_bounded(resp, 4 * 1024 * 1024).await.ok()?;
-            let out = body.get("output").unwrap_or(&body);
-            let (record, description) = parse_panel_bundle(out).ok()?;
+            // The whole answer within the probe's time, so one slow integration never holds the others.
+            let out = tokio::time::timeout(BUNDLE_PROBE_TIMEOUT, async {
+                let resp = app.native.rpc(&endpoint, &route, &dir, &json!({})).send().await.ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                read_json_bounded(resp, 4 * 1024 * 1024).await.ok()
+            })
+            .await
+            .ok()??;
+            let (record, description) = parse_panel_bundle(out.get("output").unwrap_or(&out)).ok()?;
             Some((integration_id, record, description))
         }
     });
