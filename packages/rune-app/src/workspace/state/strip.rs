@@ -47,9 +47,11 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         .map(|e| match &e.saved {
             Tab::Blank => (strings::t("newTab.title").to_owned(), None, true, false),
             Tab::SideCar(id) => {
-                let name = sidecars
+                let name = e
+                    .remote_sidecar
                     .as_ref()
-                    .and_then(|sidecars| sidecars.iter().find(|sidecar| sidecar.id == *id))
+                    .map(|(sidecar, _)| sidecar)
+                    .or_else(|| sidecars.as_ref()?.iter().find(|sidecar| sidecar.id == *id))
                     .map_or_else(
                         || strings::t("settings.nav.sidecars").to_owned(),
                         |sidecar| sidecar.name.clone(),

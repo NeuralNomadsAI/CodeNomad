@@ -43,6 +43,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         && let Some(sidecar) = &s.preview.active_sidecar
     {
         let locked_base = sidecar.locked_base_label();
+        let remote = sidecar.remote.is_some();
         let native = s.preview.is_native_active();
         let can_back = (native && sidecar.native_can_back) || sidecar.history.can_back();
         let can_forward = (native && sidecar.native_can_forward) || sidecar.history.can_forward();
@@ -82,35 +83,38 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
                 }
             },
             screen::action_tx(&scope, submit_address),
-            Some(theme::external_button(
-                t("remoteAccess.address.open"),
-                screen::action_tx(&scope, open_external),
-            )),
+            // A saved server's SideCar content address stays confined to the embedded view.
+            (!remote).then(|| {
+                theme::external_button(
+                    t("remoteAccess.address.open"),
+                    screen::action_tx(&scope, open_external),
+                )
+            }),
             close,
         );
         let error = sidecar.error.as_deref().map(theme::error_banner);
+        let shown_address = if remote {
+            locked_base.as_str()
+        } else {
+            sidecar.current_url.as_str()
+        };
         let content = if !native {
-            let reason = s
-                .preview
-                .unavailable_key()
-                .map(t)
-                .unwrap_or(sidecar.current_url.as_str());
-            theme::status_card(
-                &sidecar.sidecar.name,
-                Some(reason),
-                vec![button_tx(
+            let reason = s.preview.unavailable_key().map(t).unwrap_or(shown_address);
+            let open = (!remote).then(|| {
+                button_tx(
                     "web-preview-open-external-fallback",
                     t("remoteAccess.address.open"),
                     false,
                     screen::action_tx(&scope, open_external),
-                )],
-            )
-        } else if is_occluded(s) {
+                )
+            });
             theme::status_card(
                 &sidecar.sidecar.name,
-                Some(&sidecar.current_url),
-                Vec::new(),
+                Some(reason),
+                open.into_iter().collect(),
             )
+        } else if is_occluded(s) {
+            theme::status_card(&sidecar.sidecar.name, Some(shown_address), Vec::new())
         } else {
             rune::el()
         };

@@ -177,11 +177,28 @@ pub(crate) struct SideCarPreview {
     pub(crate) native_can_back: bool,
     pub(crate) native_can_forward: bool,
     pub(crate) error: Option<String>,
+    /// A saved server's SideCar: shown as that server's preview content, without the application
+    /// privileges a host SideCar has.
+    pub(crate) remote: Option<RemoteContent>,
+}
+
+/// The content capability a saved server's SideCar is shown through.
+#[derive(Clone, Default)]
+pub(crate) struct RemoteContent {
+    /// The content address standing for the SideCar's root, once issued.
+    pub(crate) base: Option<String>,
+    /// What `previews::delete` takes to release it.
+    pub(crate) release: Option<String>,
 }
 
 impl SideCarPreview {
     pub(crate) fn new(sidecar: SideCar, backend: Backend) -> Self {
-        let current_url = sidecar.shell_url(&backend.base);
+        let remote = backend.client.relayed().then(RemoteContent::default);
+        let current_url = if remote.is_some() {
+            String::new()
+        } else {
+            sidecar.shell_url(&backend.base)
+        };
         Self {
             sidecar,
             backend,
@@ -191,7 +208,37 @@ impl SideCarPreview {
             native_can_back: false,
             native_can_forward: false,
             error: None,
+            remote,
         }
+    }
+
+    /// The address a saved server reaches its own SideCar at, under its own prefix in preserve
+    /// mode, as its `/sidecars/<id>/` proxy would.
+    pub(crate) fn remote_target(&self) -> String {
+        let mut target = self.sidecar.direct_url();
+        if self.sidecar.prefix_mode == PrefixMode::Preserve {
+            target.push_str(self.sidecar.proxy_base_path().trim_start_matches('/'));
+            target.push('/');
+        }
+        target
+    }
+
+    /// Records the issued content capability and shows the SideCar's root through it.
+    pub(crate) fn set_remote_content(&mut self, content_url: &str, release: String) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
+        remote.base = Some(content_url.trim_end_matches('/').to_owned());
+        remote.release = Some(release);
+        self.current_url = content_url.to_owned();
+        self.history = BrowserHistory::new(content_url.to_owned());
+        self.path_edit = TextEdit::new("/");
+        self.error = None;
+    }
+
+    /// The capability to release once this SideCar stops showing.
+    pub(crate) fn remote_release(&self) -> Option<&str> {
+        self.remote.as_ref()?.release.as_deref()
     }
 
     pub(crate) fn locked_base_label(&self) -> String {
@@ -211,6 +258,9 @@ impl SideCarPreview {
     }
 
     pub(crate) fn base_url_prefix(&self) -> String {
+        if let Some(remote) = &self.remote {
+            return remote.base.clone().unwrap_or_default();
+        }
         format!(
             "{}{}",
             self.backend.base.trim_end_matches('/'),

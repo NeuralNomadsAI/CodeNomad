@@ -94,6 +94,8 @@ SideCar, korumalı alana alınmış bir önizleme değil, CodeNomad'ın güvenil
 
 SideCar içeriği (`/sidecars/`) ve SideCar WebSocket'leri, ana bilgisayarda loopback bağlantısı gerektirir. Bunları başka cihazlardan da açmak için ana bilgisayarda **Ayarlar → SideCars** içindeki **SideCars'ı HTTPS üzerinden aç** seçeneğini açın: bu sunucunun HTTPS adresleri veya TLS ters proxy gibi `CODENOMAD_ALLOWED_ORIGINS` içindeki bir HTTPS origin üzerinden oturum açmış tarayıcılar SideCars açabilir. Düz HTTP, `localhost` adresleri ve Uzaktan Kontrol yalnızca ana bilgisayarda kalır. `/api/sidecars` üzerinden kayıt, eşleştirilmiş cihazlar ve kimliği doğrulanmış doğrudan LAN istemcileri için kullanılabilir. Etkin önizleme içeriği (`/previews/`), geçerli bir yetenek belirteciyle doğrudan LAN erişiminde kullanılabilir; [Uzaktan Kontrol](remote-control.md#remote-surface) web önizlemeleri etkin oldukları sürece yetenek belirteçleriyle kullanılabilir kalır. Doğrudan erişim gereksinimleri için bkz. [İzin verilen kaynaklar](remote-access.md#upgrading).
 
+Boş bir sekmede kayıtlı bir sunucuya gözatarken **Gözat**, o sunucuda çalışan SideCar'ları da listeler. Her biri, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Sekmesi yeniden başlatmadan sonra geri yüklenmez.
+
 ## OpenVSCode Sunucu tarifi {#openvscode}
 
 1. Arka uç ana bilgisayarda Docker'ı geri döngüye bağlı hizmetle çalıştırın:

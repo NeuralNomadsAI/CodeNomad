@@ -78,7 +78,7 @@ impl PlatformHost {
         _window: Option<&WindowHandle>,
         key: (ViewKind, String),
         url: &str,
-        _restricted: bool,
+        restricted: bool,
         _sidecar_auth: Option<(&Backend, &str)>,
         wake: codenomad_client::Wake,
     ) {
@@ -108,7 +108,13 @@ impl PlatformHost {
         if key.0 == ViewKind::WebPreview {
             iframe.set_title(crate::strings::t("sessionPreview.title"));
         } else {
-            let _ = iframe.set_attribute("sandbox", SIDECAR_SANDBOX);
+            // A saved server's SideCar is preview content: an opaque origin, never the app's.
+            let sandbox = if restricted {
+                WEB_PREVIEW_SANDBOX
+            } else {
+                SIDECAR_SANDBOX
+            };
+            let _ = iframe.set_attribute("sandbox", sandbox);
             iframe.set_src(url);
         }
         let style = iframe.style();

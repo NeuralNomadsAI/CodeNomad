@@ -473,8 +473,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Vec::new()
     };
     let remote = l.saved_server.as_ref();
+    // A browsed saved server's SideCars, shown as that server's preview content.
+    let remote_sidecars: Vec<_> = launcher::remote_sidecars::browsed_server(l)
+        .map(|server| {
+            launcher::remote_sidecars::items(l)
+                .iter()
+                .map(|sidecar| (sidecar.clone(), server.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     let (source_icon, source_label) = source_display(l);
-    let browse_count = recent::format_item_count(1 + sidecars.len());
+    let browse_count = recent::format_item_count(1 + sidecars.len() + remote_sidecars.len());
     let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
         .then(|| settings::with_shortcut_label(s, source_label, "browse-folder"));
     let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
@@ -520,12 +529,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             col().full_width().separate(Space::Sm).children(folder_rows),
         ));
     }
-    for sidecar in sidecars {
+    let sidecar_rows = sidecars.into_iter().map(|sidecar| (sidecar, None)).chain(
+        remote_sidecars
+            .into_iter()
+            .map(|(sidecar, server)| (sidecar, Some(server))),
+    );
+    for (sidecar, server) in sidecar_rows {
         let status_key = match sidecar.status {
             codenomad_client::sidecars::SideCarStatus::Running => "sidecars.status.running",
             codenomad_client::sidecars::SideCarStatus::Stopped => "sidecars.status.stopped",
         };
-        let row_key = format!("launcher-sidecar-{}", sidecar.id);
+        let row_key = if server.is_some() {
+            format!("launcher-remote-sidecar-{}", sidecar.id)
+        } else {
+            format!("launcher-sidecar-{}", sidecar.id)
+        };
         let name = sidecar.name.clone();
         let row_disabled = l.pending || waiting || !sidecar.status.is_running();
         let open_target = sidecar.clone();
@@ -536,8 +554,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(t(status_key)),
             None,
             row_disabled,
-            screen::action_tx(&scope, move |s, tx| {
-                crate::workspace::open_sidecar_in_tab(s, open_target.clone(), None, tx);
+            screen::action_tx(&scope, move |s, tx| match &server {
+                Some(server) => {
+                    crate::workspace::open_remote_sidecar_in_tab(
+                        s,
+                        open_target.clone(),
+                        server.clone(),
+                        tx,
+                    );
+                }
+                None => {
+                    crate::workspace::open_sidecar_in_tab(s, open_target.clone(), None, tx);
+                }
             }),
         ));
     }
