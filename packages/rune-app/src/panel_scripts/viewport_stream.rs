@@ -144,20 +144,20 @@ pub(super) fn ensure_connected(
     wake: codenomad_client::Wake,
 ) {
     let mut map = shared.direct_streams.lock().unwrap();
-    if let Some(existing) = map.get(integration)
-        && existing.matches(&endpoint, session.as_deref())
+    // `closed` is set before the panel's reset takes this lock, so a late answer never outlives the panel.
+    if shared.closed.load(Ordering::SeqCst)
+        || map
+            .get(integration)
+            .is_some_and(|existing| existing.matches(&endpoint, session.as_deref()))
     {
         return;
     }
 
-    // Clear the previous stream's pictures before the new one can push its first frame and state.
-    let previous = map.remove(integration);
-    drop(map);
-    if let Some(previous) = previous {
-        drop(previous);
+    // The map stays locked until the new stream is in place (lock order: streams, then pictures): the previous
+    // stream's pictures are cleared before the new one can push its first frame, and nothing interleaves.
+    if map.remove(integration).is_some() {
         forget_pictures(shared, integration);
     }
-
     let (tx, rx) = mpsc::unbounded_channel::<String>();
     let live = Arc::new(AtomicBool::new(true));
     let task = tokio::spawn(run_stream(
@@ -168,7 +168,7 @@ pub(super) fn ensure_connected(
         rx,
         wake,
     ));
-    shared.direct_streams.lock().unwrap().insert(
+    map.insert(
         integration.to_owned(),
         DirectStream {
             endpoint,
@@ -178,15 +178,16 @@ pub(super) fn ensure_connected(
             task: task.abort_handle(),
         },
     );
+    drop(map);
 
     let shared_ref = shared.clone();
     let key = integration.to_owned();
     platform::spawn(async move {
         let _ = task.await;
+        // Locked while clearing, so a replacing stream cannot publish in between and lose its first frame.
         let mut map = shared_ref.direct_streams.lock().unwrap();
         if map.get(&key).is_some_and(|s| Arc::ptr_eq(&s.live, &live)) {
             map.remove(&key);
-            drop(map);
             forget_pictures(&shared_ref, &key);
         }
     });

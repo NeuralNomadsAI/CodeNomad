@@ -45,7 +45,7 @@ pub(super) struct Lent {
     session: Rc<RefCell<Option<String>>>,
     cache: ImageCache,
     images: RefCell<HashMap<String, rune::Image>>,
-    viewport_images: RefCell<HashMap<String, (u64, rune::Image)>>,
+    viewport_images: RefCell<HashMap<String, (Arc<[u8]>, rune::Image)>>,
     ready: Cell<usize>,
     wake: codenomad_client::Wake,
 }
@@ -67,6 +67,8 @@ pub(super) struct Shared {
     pub(super) viewport_epochs: Mutex<HashMap<String, u64>>,
     /// Conversation the viewport streams, pictures and states above belong to.
     viewport_session: Mutex<Option<String>>,
+    /// Set when the panel goes away: no late answer may open a stream any more.
+    pub(super) closed: std::sync::atomic::AtomicBool,
     /// State updates waiting to be delivered to the panel script via `viewport.changed`.
     pub(super) pushed_states: Mutex<Vec<(String, serde_json::Value)>>,
     requests: Mutex<Vec<Request>>,
@@ -210,6 +212,12 @@ impl Services for Lent {
                 })));
                 return;
             }
+            let epoch = *shared
+                .viewport_epochs
+                .lock()
+                .unwrap()
+                .entry(key.clone())
+                .or_default();
             platform::spawn(async move {
                 let fetched = backend
                     .fetch_panel_viewport_frame(
@@ -221,9 +229,10 @@ impl Services for Lent {
                     )
                     .await
                     .ok();
-                // Held while storing: a frame fetched for a previous conversation never lands in the new one.
-                let current = shared.viewport_session.lock().unwrap();
-                let fetched = fetched.filter(|_| *current == session);
+                // Held while storing: a frame fetched before a newer state request (a host that stopped, another
+                // conversation) never lands over what that request found.
+                let epochs = shared.viewport_epochs.lock().unwrap();
+                let fetched = fetched.filter(|_| epochs.get(&key) == Some(&epoch));
                 let summary = match fetched {
                     Some(ViewportFramePayload::Rgba {
                         width,
@@ -269,7 +278,7 @@ impl Services for Lent {
                     }
                     _ => serde_json::json!({ "status": "unavailable" }),
                 };
-                drop(current);
+                drop(epochs);
                 done.complete(data(&summary));
                 wake();
             });
@@ -478,15 +487,16 @@ impl Services for Lent {
             .unwrap()
             .get(integration)
             .cloned();
-        let (seq, bytes) = latest?;
+        let (_, bytes) = latest?;
         let mut cache = self.viewport_images.borrow_mut();
-        if let Some((cached_seq, image)) = cache.get(integration)
-            && *cached_seq == seq
+        // Keyed by the stored bytes themselves: two hosts can number their frames alike.
+        if let Some((cached, image)) = cache.get(integration)
+            && Arc::ptr_eq(cached, &bytes)
         {
             return Some(ViewportSurface::Encoded(image.clone()));
         }
-        let image = self.cache.load(bytes);
-        cache.insert(integration.to_owned(), (seq, image.clone()));
+        let image = self.cache.load(bytes.clone());
+        cache.insert(integration.to_owned(), (bytes, image.clone()));
         Some(ViewportSurface::Encoded(image))
     }
 }
@@ -545,6 +555,9 @@ impl Lent {
 impl Drop for Lent {
     /// Stream tasks hold `Shared`, which holds the streams: close them when the panel goes away.
     fn drop(&mut self) {
+        self.shared
+            .closed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         super::viewport_stream::reset(&self.shared);
     }
 }
