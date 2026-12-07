@@ -196,9 +196,27 @@ pub fn panic_on_start() {
         panic!("CNRS_FIXTURE_PANIC: bench-requested startup panic");
     }
 }
-/// `CNRS_FIXTURE_NO_USER_PATH=1`: an OpenCode installation leaves the account's PATH alone.
-pub fn skip_user_path() -> bool {
-    isolated_opencode() || on("CNRS_FIXTURE_NO_USER_PATH")
+/// Record Windows PATH registration in the marked installer fixture instead of touching HKCU.
+pub fn fixture_user_path_registration(bin: &Path) -> Option<Result<(), String>> {
+    if isolated_opencode() {
+        return Some(Ok(()));
+    }
+    if !on("CNRS_FIXTURE_NO_USER_PATH") {
+        return None;
+    }
+    Some((|| {
+        if cfg!(windows)
+            && let Some(root) = env::var_os("USERPROFILE").map(PathBuf::from)
+            && fixture_env::require_marker(&root).is_ok()
+        {
+            let record = fixture_env::confined(&root, &root.join("user-path-registration.txt"))
+                .filter(|_| fixture_env::confined(&root, bin).is_some())
+                .ok_or("PATH registration escapes the private fixture root")?;
+            std::fs::write(record, bin.to_string_lossy().as_bytes())
+                .map_err(|error| format!("Could not record fixture PATH registration: {error}"))?;
+        }
+        Ok(())
+    })())
 }
 /// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
 pub fn isolated_opencode() -> bool {

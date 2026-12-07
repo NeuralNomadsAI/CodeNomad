@@ -782,15 +782,19 @@ export async function verifyLoopbackConnectionPeer(localPort,remotePort,pid,forb
 }
 
 export async function attestPeerWithRetry(localPort,remotePort,pid,checkPeer,isClosed){
+  // TCP_DEFER_ACCEPT can leave an idle Linux peer in SYN_RECV until the kernel
+  // promotes it. Wait for the owned socket without sending HTTP bytes first.
+  const attempts=process.platform==='linux'?26:6
+  const interval=process.platform==='linux'?100:20
   let lastError
-  for(let attempt=0;attempt<6;attempt++){
+  for(let attempt=0;attempt<attempts;attempt++){
     if(isClosed())throw Error('Attested transport is closed')
     try{
       await checkPeer(localPort,remotePort,pid)
       return
     }catch(error){
       lastError=error
-      if(attempt<5&&!isClosed())await new Promise(resolve=>setTimeout(resolve,20))
+      if(attempt+1<attempts&&!isClosed())await new Promise(resolve=>setTimeout(resolve,interval))
     }
   }
   throw lastError
