@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "L’exécutable OpenCode est disponible.",
   "settings.opencode.setup.recommended": "Version recommandée",
   "settings.opencode.setup.reload": "Recharger la configuration OpenCode",
-  "settings.opencode.setup.reloadDescription": "Le rechargement peut interrompre le travail actif de tous les clients connectés. Il annule les demandes d’autorisation et formulaires en attente et ferme les terminaux et commandes d’arrière-plan. L’historique des sessions est conservé.",
+  "settings.opencode.setup.reloadDescription": "Le rechargement peut interrompre le travail actif de tous les clients connectés. Il annule les demandes d’autorisation et formulaires en attente et ferme les terminaux interactifs. L’historique des sessions est conservé.",
   "settings.opencode.setup.reloaded": "La configuration OpenCode a été rechargée.",
   "settings.opencode.setup.required": "Configuration d’OpenCode requise",
   "settings.opencode.setup.restart": "Redémarrer le service partagé",

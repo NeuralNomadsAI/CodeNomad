@@ -250,7 +250,6 @@ pub struct Catalogue {
     pub parent: PathBuf,
     pub main: PathBuf,
     pub(in crate::worktrees) observation: u64,
-    pub(in crate::worktrees) complete: bool,
     by_path: HashMap<PathBuf, usize>,
     by_registered: HashMap<PathBuf, usize>,
     by_slug: HashMap<String, usize>,
@@ -264,7 +263,6 @@ impl Catalogue {
         parent: PathBuf,
         main: PathBuf,
         observation: u64,
-        complete: bool,
     ) -> Self {
         let mut by_path = HashMap::with_capacity(trees.len());
         let mut by_registered = HashMap::with_capacity(trees.len());
@@ -278,18 +276,7 @@ impl Catalogue {
                 has_projected_link = true;
             }
         }
-        Self {
-            project,
-            trees,
-            parent,
-            main,
-            observation,
-            complete,
-            by_path,
-            by_registered,
-            by_slug,
-            has_projected_link,
-        }
+        Self { project, trees, parent, main, observation, by_path, by_registered, by_slug, has_projected_link }
     }
 
     pub fn get(&self, slug: &str) -> Result<&Tree, Error> {
@@ -445,7 +432,6 @@ mod tests {
             main_canon.join(".codenomad/worktrees"),
             main_canon.clone(),
             1,
-            true,
         );
 
         for slug in ["root", "worktree-nested", "worktree-external"] {

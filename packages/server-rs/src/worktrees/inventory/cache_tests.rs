@@ -846,47 +846,6 @@ async fn refreshed_on_miss_is_atomic_and_passive_refresh_retries_after_invalidat
     );
 }
 
-#[tokio::test]
-async fn memory_ownership_refreshes_a_cached_miss_even_after_an_earlier_refresh() {
-    let _git = crate::git::test_git_serial().await;
-    let h = Harness::new("memory-ownership-fresh-miss").await;
-    let linked = h.add_linked("linked").await;
-    h.native.extra.lock().unwrap().clear();
-    let initial = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
-    http_read(&h.app, &h.ws, ReadMode::RefreshOnMiss(initial.generation)).await.unwrap();
-    let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
-    assert!(cached.from_cache && cached.refreshed_on_miss);
-
-    h.native.extra.lock().unwrap().push(linked.clone());
-    let before = h.gets();
-    let directory = linked.to_str().unwrap();
-    let budget = AtomicUsize::new(1);
-    let owned = crate::worktrees::ownership::resolve_owned_directory(&h.app, &h.ws, directory, &budget).await.unwrap();
-    assert_eq!(owned.as_deref(), Some(directory));
-    assert_eq!(h.gets(), before + 1, "a cached absence must be checked against the live registration");
-    assert!(crate::worktrees::ownership::resolve_owned_directory(&h.app, &h.ws, directory, &budget).await.is_err());
-    assert_eq!(h.gets(), before + 1, "an exhausted request budget must not start another scan");
-}
-
-#[tokio::test]
-async fn incomplete_native_inventory_cannot_prove_memory_non_ownership() {
-    let _git = crate::git::test_git_serial().await;
-    let h = Harness::new("memory-incomplete-ownership").await;
-    let linked = h.add_linked("linked-unregistered").await;
-    h.native.extra.lock().unwrap().clear();
-    let budget = AtomicUsize::new(3);
-    let directory = linked.to_str().unwrap();
-    use crate::worktrees::ownership::resolve_owned_directory;
-    assert_eq!(resolve_owned_directory(&h.app, &h.ws, directory, &budget).await.unwrap(), None);
-
-    let unlisted = h._dir.0.join("not-in-git-list");
-    std::fs::create_dir(&unlisted).unwrap();
-    for dropped in [h._dir.0.join("missing-native-row"), unlisted] {
-        *h.native.extra.lock().unwrap() = vec![dropped];
-        assert!(resolve_owned_directory(&h.app, &h.ws, directory, &budget).await.is_err());
-    }
-}
-
 #[test]
 fn worktree_error_wrappers_report_real_caller_line() {
     let capture = crate::automation::diagnostics::TestCapture::new();

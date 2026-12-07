@@ -2,8 +2,7 @@
 //! `memory/instructions-capability.ts` and `workspaces/session-memory-context.ts`.
 
 use super::model::{self, Code, MemoryError, Scope, fail};
-use super::service::{self, SessionLookup, Target};
-use crate::opencode::Endpoint;
+use super::service::{self, Target};
 use crate::shared::fastify;
 use crate::{Error, Shared, auth::Principal};
 use axum::{
@@ -14,10 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{
-    sync::{Arc, Mutex, Weak},
-    time::Duration,
-};
+use std::{sync::Mutex, time::Duration};
 
 pub const KEY: &str = "codenomad.memory";
 
@@ -140,22 +136,18 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
     let outcome = async {
         match mode {
             "memory-probe" => {
-                let lookup = SessionLookup::default();
-                Ok(json!({"available": service::session_owner(app, session, &lookup).await?.is_some()}))
+                service::session_target(app, session).await?;
+                Ok(json!({"available": true}))
             }
             "memory-context" => {
-                let lookup = SessionLookup::default();
-                let endpoint =
-                    app.native.endpoint().ok_or_else(|| fail(Code::Unreadable, "Memory session is unavailable"))?;
-                let directory = service::session_target(app, session, &lookup).await?;
-                Ok(prepare_for_directory(app, session, Some((directory, endpoint)), &lookup).await)
+                service::session_target(app, session).await?;
+                Ok(prepare(app, session).await)
             }
             _ => {
                 let task_app = app.clone();
                 let cmd = command.unwrap_or(Value::Null);
                 let session_id = session.to_owned();
-                let target = Target::Session(session_id, Arc::new(SessionLookup::default()));
-                tokio::spawn(async move { service::execute(&task_app, &cmd, target, None).await })
+                tokio::spawn(async move { service::execute(&task_app, &cmd, Target::Session(session_id), None).await })
                     .await
                     .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")))
             }
@@ -185,24 +177,16 @@ fn contract(document: &Value) -> &'static str {
     "supported"
 }
 
-/// Caches authoritative answers for the exact native endpoint and reports whether discovery made a request.
-async fn capability(app: &Shared, endpoint: &Arc<Endpoint>) -> (&'static str, bool) {
-    static CACHE: Mutex<Vec<(Weak<Endpoint>, &'static str)>> = Mutex::new(Vec::new());
-    if !app.native.current(endpoint) {
-        return ("unavailable", false);
+/// Only authoritative answers are retained, per native connection generation.
+async fn capability(app: &Shared) -> &'static str {
+    static CACHE: Mutex<Option<(u64, &'static str)>> = Mutex::new(None);
+    let generation = app.inner.lock().unwrap().generation;
+    if let Some((g, v)) = *CACHE.lock().unwrap()
+        && g == generation
+    {
+        return v;
     }
-    let key = Arc::downgrade(endpoint);
-    if let Some((_, result)) = CACHE.lock().unwrap().iter().find(|(cached, _)| cached.ptr_eq(&key)) {
-        return (*result, false);
-    }
-    let response = app
-        .native
-        .client
-        .get(endpoint.url.join("/openapi.json").expect("static native path"))
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await;
+    let response = app.native.get("/openapi.json").timeout(Duration::from_secs(5)).send().await;
     let result = match response {
         Ok(r) if r.status() == Status::UNAUTHORIZED || r.status() == Status::FORBIDDEN => "authentication",
         Ok(r) if r.status().is_success() => match crate::opencode::read_json(r, 8 * 1024 * 1024).await {
@@ -212,15 +196,10 @@ async fn capability(app: &Shared, endpoint: &Arc<Endpoint>) -> (&'static str, bo
         },
         _ => "unavailable",
     };
-    if !app.native.current(endpoint) {
-        return ("unavailable", true);
-    }
     if matches!(result, "supported" | "unsupported") {
-        let mut cache = CACHE.lock().unwrap();
-        cache.retain(|(cached, _)| cached.strong_count() > 0 && !cached.ptr_eq(&key));
-        cache.push((key, result));
+        *CACHE.lock().unwrap() = Some((generation, result));
     }
-    (result, true)
+    result
 }
 
 const RULES: &str = "CodeNomad agent memory is enabled. Use codenomad_memory to maintain your own persistent memory.
@@ -292,48 +271,15 @@ fn encode_text(json_text: &str) -> String {
 }
 
 /// `prepareSessionMemoryContext`: optional failures request removal.
-pub(crate) async fn prepare(app: &Shared, session: &str) -> Value {
-    prepare_for_directory(app, session, None, &SessionLookup::default()).await
-}
-
-async fn prepare_for_directory(
-    app: &Shared,
-    session: &str,
-    admitted: Option<(String, Arc<Endpoint>)>,
-    lookup: &SessionLookup,
-) -> Value {
+pub async fn prepare(app: &Shared, session: &str) -> Value {
     let attempt = async {
         if !service::enabled(app)? {
             return Ok(json!({"supported": true, "value": null}));
         }
-        let endpoint = admitted
-            .as_ref()
-            .map(|(_, endpoint)| endpoint.clone())
-            .or_else(|| app.native.endpoint())
-            .ok_or_else(|| fail(Code::Unreadable, "Memory session is unavailable"))?;
-        match capability(app, &endpoint).await {
-            ("unsupported", _) => Ok(json!({"supported": false})),
-            ("supported", probed) => {
-                let directory = match (admitted, probed) {
-                    (Some((_, endpoint)), _) if !app.native.current(&endpoint) => {
-                        return Err(fail(Code::Unreadable, "Memory session is unavailable"));
-                    }
-                    (Some((directory, _)), false) => directory,
-                    (admitted, _) => {
-                        // Discovery can suspend long enough for the native session to move.
-                        // Authorize again before opening storage, whose reads can recover a journal.
-                        let current = service::session_target(app, session, lookup).await?;
-                        if admitted.is_some_and(|(directory, _)| directory != current) || !app.native.current(&endpoint)
-                        {
-                            return Err(fail(Code::Conflict, "Memory session moved"));
-                        }
-                        current
-                    }
-                };
-                let titles = service::session_titles(app, session, &directory, lookup).await?;
-                if !app.native.current(&endpoint) {
-                    return Err(fail(Code::Unreadable, "Memory session is unavailable"));
-                }
+        match capability(app).await {
+            "unsupported" => Ok(json!({"supported": false})),
+            "supported" => {
+                let titles = service::session_titles(app, session).await?;
                 Ok(json!({"supported": true, "value": titles.map(|t| build(&t))}))
             }
             _ => Ok(json!({"supported": true, "value": null})),

@@ -242,6 +242,31 @@ impl Harness {
 }
 
 #[tokio::test]
+async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("memory-exact-root", true, false).await;
+    let mut root = h.ws.clone();
+    root.path = dunce::canonicalize(&root.path).unwrap();
+    let mut nested = root.clone();
+    nested.id = Uuid::new_v4();
+    nested.path = root.path.join("sub");
+    std::fs::create_dir(&nested.path).unwrap();
+    nested.location = json!({"directory": nested.path});
+
+    for workspaces in [vec![nested.clone(), root.clone()], vec![root, nested]] {
+        h.app.inner.lock().unwrap().workspaces = workspaces;
+        let response = REQUEST
+            .scope(("memory-root", h.trace.clone()), crate::memory::bridge(&h.app, "memory-probe", "ses_linked", None))
+            .await
+            .unwrap();
+        assert_eq!(response.0["result"]["available"], true);
+    }
+    assert_eq!(h.git_runs("memory-root"), 0);
+    assert_eq!(h.native_calls("native GET /api/worktree"), 0);
+    assert_eq!(h.native_calls("native POST /api/worktree/refresh"), 0);
+}
+
+#[tokio::test]
 async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     let _git = crate::git::test_git_serial().await;
     let git_h = Harness::new("root-only-git", true, false).await;

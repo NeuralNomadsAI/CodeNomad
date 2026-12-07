@@ -292,12 +292,13 @@ their own admission boundaries. Their instruction client preserves the synchrono
 Missions authority checkpoint at each native put/remove, and full session,
 connection and authority checks run again before the input dispatch.
 
-`session_titles` takes the admitted session directory, checks the fresh preference
-and independently reads both safe scope projections. It rechecks session
-ownership, project identity and enablement after the reads.
+`MemoryService.sessionTitles` resolves the native session's current authorized
+directory, checks the fresh preference and independently reads both safe scope
+projections. It rechecks session ownership and enablement after the reads.
 Unreadable scopes stay absent; missing folders supply empty title lists.
-Disabled memory reads its preference first, bypasses capability discovery and
-storage, and attempts removal of only `codenomad.memory`. Preparation failures
+Disabled preparation checks the preference before capability discovery and
+storage and attempts removal of only `codenomad.memory`. The native bridge
+verifies ownership before preparation. Preparation failures
 and uncertain instruction puts also attempt removal of that key. Discovery,
 storage and instruction transport failures leave ordinary admission available;
 cancellation, retired connections and Missions authority fences remain blocking.
@@ -321,31 +322,20 @@ sorting and round-robin scope selection make truncation stable; `omittedTitles`
 counts exclusions and the instructions direct the agent to `list` for all titles.
 
 The native plugin awaits `memory-context` through the authenticated bridge before
-every prompt admission, including children outside the proxy. A single registered
-backend checks ownership in that call; multiple registrations use `memory-probe`
-and require one owner and verified non-ownership from all peers. A verified native
-session-not-found response or a confirmed, well-formed Location elsewhere
-establishes non-ownership. A worktree inventory miss needs a fresh, complete
-inventory. An exact opened root is checked first and needs no inventory. The
-request shares a bounded inventory budget across ownership checks and prefers
-the last verified workspace on recheck. Unreadable registries, redirects,
-malformed probe envelopes and discovery limits leave ownership unknown.
-The context call rechecks ownership before opening storage when capability
-discovery made a native request. A cached capability answer belongs to its exact
-native endpoint and lets the call reuse the initial authorized directory.
-The call rechecks session ownership, project identity and enablement before
-returning titles. If a move invalidates the directory, the hook attempts removal
-within the shared budget; the next admission resolves the new Location.
-The bridge uses the same capability and scope projection as direct sends.
+every prompt admission, including children outside the proxy. The bridge applies
+the same capability, ownership, preference and scope projection as direct sends.
+A sole registered backend verifies ownership in the context call. Discovery
+among multiple backends uses ownership probes. The server checks exact opened
+roots before worktree inventory resolution.
 The hook shares the two-second memory budget across discovery, publication and
-cleanup. Content-free plugin warnings distinguish retrieval timeout from
-instruction publication timeout or failure. Tool cancellation propagates through
-ownership discovery and is checked again immediately before dispatch; admitted
-writes retain transaction recovery.
+cleanup. Content-free warnings distinguish retrieval timeout from instruction
+publication timeout or failure. Tool cancellation propagates through ownership
+discovery and is checked again immediately before dispatch; admitted writes
+retain transaction recovery.
 Each activation owns and disposes its prompt hook with its tool registration.
-When every peer verifies non-ownership, the hook admits the prompt and attempts
-removal of its named entry. Missing or ambiguous backends and transport failures
-also trigger best-effort removal.
+An explicit ownership refusal from every live backend clears the named entry and
+leaves unrelated native Locations usable. Missing/ambiguous backends and transport
+failures trigger the same best-effort named-entry cleanup and admit the prompt.
 
 ## Preferences review, editing and badges
 
