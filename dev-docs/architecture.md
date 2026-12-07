@@ -45,7 +45,7 @@ OpenCode owns its service database and startup environment. When starting a miss
 
 ## Client And Events
 
-`packages/server-rs/src/events/bridge/` connects to the shared OpenCode stream, orders work per session or location, verifies placement and emits `instance.event`. `events/upstream.rs` bounds and decodes native SSE frames. `events/mod.rs` multiplexes native and workspace events at `/api/events` and receives `/api/client-connections/pong`. Reconnect revalidates sessions, pending requests through the loaded-only broker, and file/config state. Use native `session.execution.*` for execution state and `shell.*`, `filesystem.changed` and `config.updated` for their invalidations. See [consumed contracts](OPENCODE_COMPATIBILITY.md).
+`packages/server-rs/src/events/bridge/` connects to the shared OpenCode stream, orders work per session or location, verifies placement and emits `instance.event`. `events/upstream.rs` bounds and decodes native SSE frames. `events/mod.rs` multiplexes native and CodeNomad events at `/api/events` and receives `/api/client-connections/pong`. Reconnect revalidates sessions, pending requests through the loaded-only broker, and file/config state. Use native `session.execution.*` for execution state and `shell.*`, `filesystem.changed` and `config.updated` for their invalidations. CodeNomad also emits `workspace.filesChanged` for workspace file watches and `storage.configChanged` and `storage.stateChanged` for settings writes. See [consumed contracts](OPENCODE_COMPATIBILITY.md).
 
 ### Deferred transcript media
 

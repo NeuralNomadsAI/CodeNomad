@@ -86,7 +86,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | --- | --- |
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`；查询发行版本的仓库。 |
 | `CODENOMAD_REMOTE_CONTROL_API` | 未设置：托管 OpenTunnel API。自托管中继部署时设置 `http`/`https` 来源。 |
-| `CODENOMAD_REMOTE_CONTROL` | 未设置：用户可以启动远程控制。`disabled`：已被管理员关闭（[策略](remote-control.md#administrator-policy)）；未设置或为空表示无策略，任何其他值（包括空格）都会阻止启动。 |
+| `CODENOMAD_REMOTE_CONTROL` | 未设置或值为空时不启用管理员策略。`disabled` 会关闭远程控制（[策略](remote-control.md#administrator-policy)），忽略大小写和首尾空白字符。其他值（包括仅含空白字符的值）会阻止启动。 |
 | `CODENOMAD_LOCKED_HOST` | 未设置或为空：使用 `--host`；仅含空格会阻止启动。一个 IP 地址：无论 `--host`、`CLI_HOST` 或监听开关如何设置，服务器都在该地址监听（[策略](remote-access.md#administrator-policy)）。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接会话过期的正整数秒数（默认：空闲 `86400`，绝对 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | 可选的额外 PEM CA 文件，用于 SideCar 上游 HTTPS 验证，并在启动缺失的 OpenCode 守护进程时传递。不改变已运行守护进程。 |
@@ -118,6 +118,6 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 
 需要隔离 CodeNomad 设置时，请有意使用单独的 `--config` 路径；运行另一个二进制文件不会隔离共享 OpenCode 存储。**设置 → 信息 → 更新 → 更新通道**控制提供的版本，而非后端数据身份或已安装的二进制文件。
 
-要更新独立的 `codenomad-rs` 部署，请停止正在运行的进程，替换 `codenomad-rs` 二进制文件及其 `public/` WebAssembly 界面包（或从源码重新构建），然后使用目标配置和标志重新启动。更新 `codenomad-rs` 不会重启或更新共享 OpenCode 服务。
+要手动更新独立服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 和 `plugins/` 目录一起替换，或从同一源码版本重新构建这三项。然后使用所需配置和标志重新启动。此更新不会重启或更新共享 OpenCode 服务。
 
 桌面和 Android 维护参阅[更新](updates.md)，源码构建命令参阅[从源码构建](support.md#build-from-source)，提供商计划用量参阅[提供商](providers.md)。

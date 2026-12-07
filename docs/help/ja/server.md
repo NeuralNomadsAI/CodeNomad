@@ -86,7 +86,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | --- | --- |
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`。リリース提示の問い合わせ先リポジトリ。 |
 | `CODENOMAD_REMOTE_CONTROL_API` | 未設定ならホスト型 OpenTunnel API。セルフホストのリレー配備には `http`/`https` オリジンを指定。 |
-| `CODENOMAD_REMOTE_CONTROL` | 未設定: ユーザーはリモートコントロールを開始できます。`disabled`: 管理者により無効 ([ポリシー](remote-control.md#administrator-policy))。未設定または空はポリシーなし、それ以外の値 (空白を含む) では起動しません。 |
+| `CODENOMAD_REMOTE_CONTROL` | 未設定または空なら管理者ポリシーなし。`disabled` はリモートコントロールを無効にします（[ポリシー](remote-control.md#administrator-policy)）。大文字・小文字の違いと前後の空白は無視されます。空白のみの値を含め、それ以外の値では起動しません。 |
 | `CODENOMAD_LOCKED_HOST` | 未設定または空: `--host` が適用されます。空白のみでは起動しません。IP アドレス: `--host`、`CLI_HOST`、待ち受けスイッチにかかわらず、サーバーはそこで待ち受けます ([ポリシー](remote-access.md#administrator-policy))。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接セッションの有効期限（秒単位の正の整数。既定値：アイドル `86400`、絶対 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | SideCar のアップストリーム HTTPS 検証用に読み込み、不足している OpenCode デーモンを起動するときにも渡される任意の追加 PEM CA ファイル。既に稼働中のデーモンは変更しません。 |
@@ -118,6 +118,6 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 
 CodeNomad 設定を分離する必要がある場合は、意図的に別の `--config` パスを使用してください。別のバイナリを実行しても共有 OpenCode ストレージは分離されません。**設定 → 情報 → 更新 → アップデートチャネル** が制御するのは、提示されるリリースであり、バックエンドのデータ識別やインストール済みバイナリではありません。
 
-スタンドアロンの `codenomad-rs` 環境を更新するには、実行中のプロセスを停止し、`codenomad-rs` バイナリと `public/` WebAssembly UI バンドルを置き換えて（またはソースから再ビルドして）、意図した設定とフラグで再起動します。`codenomad-rs` を更新しても、共有 OpenCode サービスは再起動も更新もされません。
+スタンドアロンサーバーを手動で更新するには、実行中のプロセスを停止します。同じリリースの `codenomad-rs` バイナリと `public/`、`plugins/` ディレクトリにまとめて置き換えるか、同じソースリビジョンから 3 つとも再ビルドします。目的の設定とフラグで再起動してください。この更新で共有 OpenCode サービスが再起動または更新されることはありません。
 
 デスクトップと Android の保守は[更新](updates.md)、ソースビルドコマンドは[ソースからビルドする](support.md#build-from-source)、プロバイダープランの使用量は[プロバイダー](providers.md)を参照してください。

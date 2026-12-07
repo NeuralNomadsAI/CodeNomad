@@ -52,7 +52,7 @@ Für einen Remote-Server verwaltet **Einstellungen → OpenCode** dessen OpenCod
 | --- | --- |
 | CLI aktualisieren | Ändert die unterstützte installierte Programmdatei; startet den laufenden Daemon nicht implizit neu. |
 | Dienst neu starten | Ersetzt den gemeinsamen Prozess und unterbricht aktive Arbeit in allen verbundenen OpenCode-Clients; Sitzungsverlauf bleibt erhalten. |
-| OpenCode-Konfiguration neu laden | Behält den Prozess. Bricht für alle verbundenen Clients offene Berechtigungen/Forms ab, schließt Terminals/Hintergrundbefehle und kann aktive Arbeit unterbrechen. |
+| OpenCode-Konfiguration neu laden | Der Prozess läuft weiter. Das Neuladen bricht für alle verbundenen Clients ausstehende Berechtigungsanfragen und Formulare ab, schließt interaktive Terminals und kann aktive Arbeit unterbrechen. Shell-Befehle im Hintergrund laufen weiter. |
 
 Verwenden Sie **OpenCode-Konfiguration neu laden** (unter **Fehlerbehebung**, wenn der laufende Dienst es unterstützt), wenn gespeicherte Konfiguration oder installierte Plugins weiter fehlen. Lesen und bestätigen Sie die Warnung: Das Neuladen kann aktive Arbeit in allen verbundenen Clients unterbrechen. CodeNomad verwendet keine ältere ausgewählte CLI, um einen neueren laufenden Daemon herunterzustufen.
 

@@ -86,7 +86,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | --- | --- |
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad` ; dépôt interrogé pour les versions proposées. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Non défini : API OpenTunnel hébergée. Définissez une origine `http`/`https` pour un déploiement de relais auto-hébergé. |
-| `CODENOMAD_REMOTE_CONTROL` | Non définie : les utilisateurs peuvent démarrer le contrôle à distance. `disabled` : désactivé par un administrateur ([politique](remote-control.md#administrator-policy)) ; non définie ou vide : aucune politique, toute autre valeur (espaces compris) empêche le démarrage. |
+| `CODENOMAD_REMOTE_CONTROL` | Non définie ou vide : aucune politique administrateur. `disabled` désactive le contrôle à distance ([politique](remote-control.md#administrator-policy)) ; la casse et les espaces en début ou fin de valeur sont ignorés. Toute autre valeur, y compris une valeur composée uniquement d’espaces, empêche le démarrage. |
 | `CODENOMAD_LOCKED_HOST` | Non définie ou vide : `--host` s’applique ; des espaces seuls empêchent le démarrage. Une adresse IP : le serveur écoute sur celle-ci, quels que soient `--host`, `CLI_HOST` ou l’interrupteur d’écoute ([politique](remote-access.md#administrator-policy)). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Entiers positifs en secondes pour l’expiration des sessions directes (par défaut : `86400` d’inactivité, `604800` absolu). |
 | `NODE_EXTRA_CA_CERTS` | Fichier d’AC PEM supplémentaire facultatif chargé pour la vérification HTTPS amont des SideCars et transmis au lancement d’un démon OpenCode manquant. Ne modifie pas un démon déjà actif. |
@@ -118,6 +118,6 @@ Une reconnexion n’autorise pas à répéter un envoi, une suppression, une ré
 
 Utilisez un chemin `--config` délibérément distinct si vous souhaitez isoler les paramètres CodeNomad ; exécuter un autre binaire n’isole pas le stockage OpenCode partagé. **Paramètres → Info → Mises à jour → Flux de mises à jour** contrôle les versions proposées, pas l’identité des données du backend ni le binaire installé.
 
-Pour mettre à jour un déploiement autonome de `codenomad-rs`, arrêtez le processus en cours, remplacez le binaire `codenomad-rs` et son paquet `public/` d’interface WebAssembly (ou recompilez-les depuis les sources), puis redémarrez avec votre configuration et vos options prévues. Mettre à jour `codenomad-rs` ne redémarre ni ne met à jour le service OpenCode partagé.
+Pour mettre à jour manuellement un serveur autonome, arrêtez le processus en cours. Remplacez ensemble le binaire `codenomad-rs` et ses dossiers `public/` et `plugins/` par ceux de la même version, ou reconstruisez les trois à partir de la même révision des sources. Redémarrez avec la configuration et les options prévues. Cette mise à jour ne redémarre pas le service OpenCode partagé et ne le met pas à jour.
 
 Consultez [Mises à jour](updates.md) pour la maintenance sur ordinateur et Android, [Compiler depuis les sources](support.md#build-from-source) pour les commandes de compilation, et [Fournisseurs](providers.md) pour l’utilisation des forfaits fournisseurs.

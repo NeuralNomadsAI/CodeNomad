@@ -86,7 +86,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | --- | --- |
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; Repository für Release-Angebote. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Nicht gesetzt: gehostete OpenTunnel-API. Setzen Sie einen `http`-/`https`-Ursprung für ein selbst gehostetes Relay. |
-| `CODENOMAD_REMOTE_CONTROL` | Nicht gesetzt: Benutzer können die Fernsteuerung starten. `disabled`: von einem Administrator ausgeschaltet ([Richtlinie](remote-control.md#administrator-policy)); nicht gesetzt oder leer bedeutet keine Richtlinie, jeder andere Wert (auch Leerzeichen) verhindert den Start. |
+| `CODENOMAD_REMOTE_CONTROL` | Nicht gesetzt oder leer: keine Administratorrichtlinie. `disabled` deaktiviert die Fernsteuerung ([Richtlinie](remote-control.md#administrator-policy)); Groß-/Kleinschreibung und Leerraum am Anfang oder Ende werden ignoriert. Andere Werte, auch reiner Leerraum, verhindern den Start. |
 | `CODENOMAD_LOCKED_HOST` | Nicht gesetzt oder leer: `--host` gilt; nur Leerzeichen verhindern den Start. Eine IP-Adresse: Der Server lauscht dort, unabhängig von `--host`, `CLI_HOST` oder dem Abhörschalter ([Richtlinie](remote-access.md#administrator-policy)). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Positive Ganzzahlen in Sekunden für den Ablauf direkter Sitzungen (Standard: `86400` bei Inaktivität, `604800` absolut). |
 | `NODE_EXTRA_CA_CERTS` | Optionale zusätzliche PEM-CA-Datei, die für die Upstream-HTTPS-Prüfung von SideCars geladen und beim Start eines fehlenden OpenCode-Daemons übergeben wird. Ändert keinen bereits laufenden Daemon. |
@@ -118,6 +118,6 @@ Wiederverbindung erlaubt kein erneutes Senden, Löschen, Antworten oder andere �
 
 Verwenden Sie bewusst einen separaten `--config`-Pfad, wenn Sie isolierte CodeNomad-Einstellungen benötigen; eine andere Programmdatei auszuführen isoliert keinen gemeinsamen OpenCode-Speicher. **Einstellungen → Info → Updates → Update-Kanal** steuert angebotene Releases, nicht die Backend-Datenidentität oder die installierte Programmdatei.
 
-Um eine eigenständige `codenomad-rs`-Bereitstellung zu aktualisieren, stoppen Sie den laufenden Prozess, ersetzen die `codenomad-rs`-Programmdatei und ihr `public/`-WebAssembly-UI-Bundle (oder bauen beides aus dem Quellcode neu) und starten mit Ihrer vorgesehenen Konfiguration und Ihren Flags neu. Das Aktualisieren von `codenomad-rs` startet oder aktualisiert den gemeinsamen OpenCode-Dienst nicht.
+Stoppen Sie für ein manuelles Update den laufenden Prozess. Ersetzen Sie die Programmdatei `codenomad-rs` und ihre Verzeichnisse `public/` und `plugins/` gemeinsam durch die Dateien derselben Version, oder bauen Sie alle drei Komponenten aus demselben Quellcode-Stand. Starten Sie den Server mit der vorgesehenen Konfiguration und den gewünschten Optionen neu. Das Update startet oder aktualisiert den gemeinsamen OpenCode-Dienst nicht.
 
 Siehe [Updates](updates.md) für Desktop- und Android-Wartung, [Aus Quellcode bauen](support.md#build-from-source) für Build-Befehle und [Anbieter](providers.md) für die Anbieterplannutzung.

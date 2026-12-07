@@ -27,4 +27,4 @@ Server paths below are relative to `packages/server-rs/src/`; client paths are r
 
 ## Events
 
-`events/{upstream.rs,bridge/,hub.rs}` receives and routes native events; `/api/events` combines them with workspace and config/state invalidation. `stream.rs` and `stream_browser.rs` receive them. Recover authoritative state after disconnect; use `session.execution.*` for execution state and `filesystem.changed` and `config.updated` for invalidation.
+`events/{upstream.rs,bridge/,hub.rs}` receives and routes native events; `/api/events` combines them with CodeNomad’s `workspace.filesChanged`, `storage.configChanged` and `storage.stateChanged` invalidations. `stream.rs` and `stream_browser.rs` receive them. Recover authoritative state after disconnect; use native `session.execution.*` for execution state and `filesystem.changed` and `config.updated` for invalidation.

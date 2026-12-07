@@ -68,4 +68,4 @@ npx playwright install chromium
 
 Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
 
-`node scripts/rune/web-loopback-links.mjs <bundle>` verifies loopback conversation link behavior in mobile Chromium using the `transcript-loopback` scene from a bundle built and packaged with `test-support`.
+`node scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.

@@ -86,7 +86,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | --- | --- |
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; sürüm teklifleri için sorgulanan depo. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Ayarlanmadı: barındırılan OpenTunnel API. Kendi barındırdığınız bir aktarım dağıtımı için bir `http`/`https` kaynağı ayarlayın. |
-| `CODENOMAD_REMOTE_CONTROL` | Ayarlanmamış: kullanıcılar Uzaktan Kontrol'ü başlatabilir. `disabled`: bir yönetici tarafından kapatıldı ([ilke](remote-control.md#administrator-policy)); ayarlanmamış veya boş: ilke yok, başka herhangi bir değer (boşluklar dahil) başlatmayı engeller. |
+| `CODENOMAD_REMOTE_CONTROL` | Ayarlanmamış veya boş: yönetici ilkesi yok. `disabled` Uzaktan Kontrol’ü kapatır ([ilke](remote-control.md#administrator-policy)); büyük/küçük harf farkı ile baştaki ve sondaki boşluklar yok sayılır. Yalnızca boşluk içerenler de dahil olmak üzere diğer değerler sunucunun başlatılmasını engeller. |
 | `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boş: `--host` geçerlidir; yalnızca boşluk başlatmayı engeller. Bir IP adresi: sunucu `--host`, `CLI_HOST` veya dinleme anahtarından bağımsız olarak orada dinler ([ilke](remote-access.md#administrator-policy)). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Doğrudan oturumun süresi dolması için saniye cinsinden pozitif tam sayılar (varsayılanlar: `86400` boşta, `604800` mutlak). |
 | `NODE_EXTRA_CA_CERTS` | SideCar giden HTTPS doğrulaması için yüklenen ve eksik bir OpenCode daemon'ı başlatılırken iletilen isteğe bağlı ek PEM CA dosyası. Çalışan bir daemon'ı değiştirmez. |
@@ -118,6 +118,6 @@ Yeniden bağlanma, yanıtı kaybolan bir gönderme, silme, yanıtlama veya başk
 
 Yalıtılmış CodeNomad ayarlarına ihtiyacınız varsa bilinçli olarak ayrı bir `--config` yolu kullanın; başka bir ikili dosya çalıştırmak paylaşılan OpenCode depolama alanını izole etmez. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, arka ucun veri kimliğini veya yüklü ikili dosyayı değil, sunulan sürümleri kontrol eder.
 
-Bağımsız bir `codenomad-rs` dağıtımını güncellemek için çalışan işlemi durdurun, `codenomad-rs` ikili dosyasını ve `public/` WebAssembly arayüz paketini değiştirin (veya kaynaktan yeniden derleyin) ve amaçlanan yapılandırma ve bayraklarla yeniden başlatın. `codenomad-rs`'nin güncellenmesi paylaşılan OpenCode hizmetini yeniden başlatmaz veya güncellemez.
+Bağımsız sunucuyu elle güncellemek için çalışan işlemi durdurun. `codenomad-rs` ikili dosyasını ve `public/` ile `plugins/` dizinlerini aynı sürümdekilerle birlikte değiştirin veya üçünü de aynı kaynak revizyonundan yeniden oluşturun. İstediğiniz yapılandırma ve bayraklarla yeniden başlatın. Bu güncelleme paylaşılan OpenCode hizmetini yeniden başlatmaz veya güncellemez.
 
 Masaüstü ve Android bakımı için [Güncellemeler](updates.md) sayfasına, kaynaktan derleme komutları için [Kaynaktan derleyin](support.md#build-from-source) bölümüne ve sağlayıcı planı kullanımı için [Sağlayıcılar](providers.md) sayfasına bakın.
