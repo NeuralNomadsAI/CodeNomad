@@ -1,6 +1,5 @@
 //! Scoped desktop relaunch and reconnect handoff for `developer.restartScope` and
-//! `developer.reconnect`, matching `packages/server-rs/src/automation/developer/restart.rs`
-//! and `packages/tauri-app/src-tauri/src/{developer_mode,developer_relaunch}.rs`.
+//! `developer.reconnect`, matching `packages/server-rs/src/automation/developer/restart.rs`.
 use super::{AutomationBridge, HostIdentity, MAIN_WINDOW_ID};
 use serde_json::{Value, json};
 use std::{

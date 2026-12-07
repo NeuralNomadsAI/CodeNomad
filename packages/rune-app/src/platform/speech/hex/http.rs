@@ -1,5 +1,4 @@
-//! Loopback HTTP client and proxy-blocking sandbox for the embedded Hex service,
-//! ported from `packages/tauri-app/src-tauri/src/device_speech_hex_http.rs`.
+//! Loopback HTTP client and proxy-blocking sandbox for the embedded Hex service.
 use std::{
     io,
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},

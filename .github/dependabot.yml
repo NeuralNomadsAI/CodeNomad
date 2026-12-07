@@ -6,13 +6,11 @@ version: 2
 updates:
   # All Cargo dependencies, including transitives, from the workspace lockfile.
   # allow.update-types limits routine updates only; security fixes may cross majors.
-  # Group related Tauri security fixes; unmatched dependencies stay individual.
-  # Explicit security rules override repository/organization grouping here.
-  # Re-qualify local path patches before merging
-  # (packages/tauri-app/vendor/README.md; dev-docs/RUNTIME_MAINTENANCE.md).
+  # Each dependency stays individual. Re-qualify local path patches before merging
+  # (vendor/README.md).
   # Use the default branch (dev) so security updates share this configuration.
   - package-ecosystem: cargo
-    directory: /packages/tauri-app
+    directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
@@ -21,22 +19,6 @@ updates:
         update-types:
           - version-update:semver-minor
           - version-update:semver-patch
-    groups:
-      tauri-security:
-        applies-to: security-updates
-        patterns:
-          - tauri
-          - tauri-*
-          - wry
-      tauri:
-        applies-to: version-updates
-        patterns:
-          - tauri
-          - tauri-*
-          - wry
-        update-types:
-          - minor
-          - patch
 
   - package-ecosystem: github-actions
     directory: /

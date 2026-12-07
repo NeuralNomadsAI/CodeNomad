@@ -37,4 +37,3 @@ runStep(
   "npm version"
 )
 
-runStep(["run", "sync:version", "--workspace", "@codenomad/tauri-app"], "tauri version sync")

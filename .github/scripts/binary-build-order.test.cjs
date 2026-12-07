@@ -6,23 +6,6 @@ const yaml = require("yaml")
 
 const workflow = (name) => yaml.parse(fs.readFileSync(path.join(__dirname, "../workflows", name), "utf8"))
 
-test("Tauri Windows is the first binary build and gates every other platform", () => {
-  const { jobs } = workflow("build-and-upload.yml")
-  const first = jobs["build-tauri-windows"]
-  assert.match(first["runs-on"], /^windows-/)
-  assert.equal(first.needs, undefined)
-  assert.equal(first.if, undefined)
-  assert.equal(first["continue-on-error"], undefined)
-  for (const [id, job] of Object.entries(jobs)) {
-    if (!id.startsWith("build-") || id === "build-tauri-windows") continue
-    assert.equal(job.needs, "build-tauri-windows", id)
-    assert.equal(job["continue-on-error"], undefined, id)
-  }
-  assert.deepEqual(jobs["publish-tauri-updater"].needs, [
-    "build-tauri-windows", "build-tauri-macos", "build-tauri-macos-arm64", "build-tauri-linux",
-  ])
-})
-
 test("release channels share reusable-release and publish Rune-only artifacts after verification", () => {
   const { jobs } = workflow("reusable-release.yml")
   assert.equal(workflow("dev-release.yml").jobs.prerelease.uses, "./.github/workflows/reusable-release.yml")

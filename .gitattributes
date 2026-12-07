@@ -1,6 +1,5 @@
 # Vendored-crate patches apply to the published LF crates; keep them byte-exact on every checkout.
-packages/tauri-app/vendor/patches/*.patch -text
-packages/tauri-app/tests/webkit-capabilities/*.sh text eol=lf
+vendor/patches/*.patch -text
 
 # Rune generators write LF; preserve their output when Git checks out on Windows.
 crates/rune-theme-codenomad/assets/*.json text eol=lf

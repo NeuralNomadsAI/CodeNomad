@@ -1,7 +1,7 @@
 //! Fail-closed minisign Ed25519 verification (`ED` BLAKE2b-512 prehash + legacy `Ed`)
 //! and pure-Rust RFC 7693 BLAKE2b-512 streaming hasher.
 //!
-//! Matches `packages/tauri-app/scripts/updater-artifacts.mjs` and Tauri's updater contract:
+//! Matches `scripts/rune/updater-artifacts.mjs` and Tauri's updater signature contract:
 //! both the artifact signature and the trusted-comment global signature must verify against
 //! the pinned public key, and the trusted comment must bind `version:<version>`.
 

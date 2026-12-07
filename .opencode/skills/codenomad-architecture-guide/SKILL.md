@@ -12,7 +12,7 @@ description: |
 - UI: read `references/ui-conventions.md`; use i18n for visible text.
 - Server: read `references/server-conventions.md` and `references/feature-traces.md`.
 - OpenCode: read the three `sdk-*.md` references before changing client calls or service lifecycle.
-- Desktop: read `references/desktop-conventions.md`.
+- Desktop (native Rune app): read `dev-docs/RUNE.md`.
 - Desktop automation and browser previews: read `dev-docs/BROWSER_AUTOMATION.md`.
 
 ## Native OpenCode V2 Baseline
@@ -39,7 +39,7 @@ author code into the primary renderer, expose generic RPC or grant native comman
 
 - `packages/server/`: Fastify control API, shared OpenCode service, locations, auth, filesystem, Git, permissions, speech.
 - `packages/ui/`: SolidJS application, generated client adapters, stores, components, i18n.
-- `packages/tauri-app/`: Tauri host.
+- `packages/rune-app/`: native Rune app (desktop, web and Android) on the Rust server `packages/server-rs/`.
 - `packages/cloudflare/`: edge deployment.
 
 ## Integration Paths
@@ -53,7 +53,7 @@ author code into the primary renderer, expose generic RPC or grant native comman
 - Native session calls: `packages/ui/src/stores/session-api.ts`, `session-actions.ts`
 - Git mutations: `packages/server/src/workspaces/git-mutations.ts`
 - Conversation permissions: `packages/server/src/permissions/`, `packages/server/src/server/routes/session-permission-mode.ts`
-- Desktop host: `packages/tauri-app/src-tauri/src/`
+- Desktop host: `packages/rune-app/src/platform/`
 - Desktop automation: `packages/server/src/opencode/automation-plugin.ts`, `packages/server/src/opencode/automation/desktop-plugin.ts`, `packages/server/src/server/routes/automation-plugin.ts`, `packages/server/src/developer-cdp.ts`, `packages/server/src/automation/page/`
 
 ## Rules
@@ -83,4 +83,3 @@ author code into the primary renderer, expose generic RPC or grant native comman
 - `references/sdk-critical-behaviors.md`
 - `references/feature-traces.md`
 - `references/ui-conventions.md`
-- `references/desktop-conventions.md`

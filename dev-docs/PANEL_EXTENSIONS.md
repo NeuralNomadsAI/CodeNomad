@@ -529,10 +529,6 @@ only future online installation; installed copies and local ZIP installation rem
 node --import tsx --test packages/server/src/panel-extensions/extension.test.ts
 node --import tsx --test packages/server/src/panel-extensions/catalog.test.ts
 node --import tsx --test packages/server/src/opencode/session-pruning/assets.test.ts packages/server/src/server/routes/panel-extension-assets.test.ts
-node scripts/test-panel-extension-native.mjs # isolated Tauri: WebView2, WKWebView or WebKitGTK
-node scripts/test-panel-extension-native.mjs --api2
-node scripts/test-panel-extension-native.mjs --api3
-node scripts/test-panel-extension-native.mjs --api4
 node --import tsx --test packages/server/src/forge/forge.test.ts packages/server/src/forge/work-item-branches.test.ts packages/server/src/server/routes/panel-extension-work-items.test.ts
 node --conditions=browser --import tsx --test packages/ui/src/components/panel-extensions/work-items-channel.test.ts
 node --conditions=browser --import tsx --test packages/ui/src/lib/backend-panel-extensions-routing.test.ts
@@ -551,36 +547,6 @@ concurrent changes and corrupt-state preservation. Catalogue checks cover SSRF/r
 verification, metadata-only discovery and withdrawn selections after warm reads.
 Rendered tests use the real right panel, installer, routes and event dispatcher
 for online browse/search/consent, offline fallback, incompatibility and lifecycle.
-The native runners share `scripts/panel-extension-native-probe.mjs`: the frame is
-built from `PANEL_EXTENSION_SANDBOX` and `panelExtensionDocument` (the real panel
-must use that constant as its only sandbox), and must report `self.origin === "null"`,
-an unreachable `parent.document`, no native line besides the host's positive
-control, no request to the loopback leak counter (fetch, XHR, beacons, sockets,
-event streams, workers, images, scripts, styles, fonts, media, frames, objects,
-forms, popups) and exactly one port answer per declared method. Each run also hosts
-the same frame with `allow-same-origin` added and with the CSP meta removed, and
-fails unless the probe detects both.
-
-The macOS (WKWebView) and Linux (WebKitGTK) runs are manual, on the macOS and
-Ubuntu test VMs, after each change to the frame document, bridge, panel iframe or
-desktop hosts. Each host needs a checkout of the change with `npm ci`, the Node
-release pinned in `.node-version`, Rust's `cargo` on `PATH` and Tauri 2's platform
-prerequisites (Xcode Command Line Tools; WebKitGTK 4.1 and libsoup 3 development
-packages). Both webviews need the desktop session of a logged-in user:
-
-- **Ubuntu (GNOME Wayland)**: with the user logged in at the console, a shell over
-  SSH reaches that session by exporting
-  `WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus XDG_SESSION_TYPE=wayland`,
-  then runs `node scripts/test-panel-extension-native.mjs` with no option and with
-  `--api2`, `--api3` and `--api4`.
-- **macOS**: log in to the desktop at the VM console (after resuming, correct the
-  clock with `sudo sntp -sS time.apple.com`), open Terminal in that session, and run
-  the same five commands. Over SSH without a desktop login the WKWebView host
-  never loads its page and the runner fails on its 60-second limit.
-
-A run counts only when every command prints its summary and exits 0; record the
-host, OS version and each summary's `real` line in the review.
-
 ## Agent conventions
 
 - Right-panel customization (`packages/rune-app/src/shell/right_panel_customize.rs`) keeps Extensions below a separator in a disclosure collapsed on each popup opening. Expanding mounts one compact searchable list combining installed and online addons, deduplicated by ID; collapse, dismissal and inactive/instance changes dispose its requests and confirmations; never add separate list modes or a floating extension window. The per-addon checkbox above the disclosure is the sole activation control, including for disabled installed addons; never add a manager switch or a per-window visibility gate. Reset changes built-in layout only, never addon consent. Keep metadata on hover/focus and technical consent details folded; retain explicit trust and digest-bound replacement/removal. Installation and activation are profile-wide.

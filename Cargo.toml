@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/rune-app", "crates/codenomad-client", "crates/rune-theme-codenomad", "crates/codenomad-host-process", "crates/codenomad-windows-notifications", "crates/codenomad-windows-install", "crates/codenomad-windows-webview", "crates/codenomad-desktop-webview", "crates/codenomad-desktop-updater", "crates/codenomad-rune-setup", "crates/rune-style-policy", "crates/codenomad-panel-script"]
+members = ["packages/rune-app", "crates/codenomad-client", "crates/rune-theme-codenomad", "crates/codenomad-host-process", "crates/codenomad-windows-notifications", "crates/codenomad-windows-install", "crates/codenomad-windows-webview", "crates/codenomad-desktop-webview", "crates/codenomad-desktop-updater", "crates/codenomad-rune-setup", "crates/rune-style-policy", "crates/codenomad-panel-script", "vendor/glib-variant-str"]
 exclude = ["packages/server-rs"]
 
 [workspace.package]
@@ -23,8 +23,8 @@ accesskit_windows = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf
 accesskit_atspi_common = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
 accesskit_macos = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
 sctk-adwaita = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
-# GLib: mutable variant out-pointer correction for the GTK binding family (packages/tauri-app/vendor/README.md).
-glib = { path = "packages/tauri-app/vendor/glib-0.18.5" }
+# GLib: mutable variant out-pointer correction for the GTK binding family (vendor/README.md).
+glib = { path = "vendor/glib-0.18.5" }
 
 [profile.dev]
 debug = 0

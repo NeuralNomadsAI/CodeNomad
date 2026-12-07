@@ -8,17 +8,13 @@
     "packages": [
       "packages/server",
       "packages/ui",
-      "packages/tauri-app",
       "packages/remote-tunnel"
     ]
   },
   "scripts": {
-    "dev:tauri": "npm run dev --workspace @codenomad/tauri-app",
-    "build:tauri": "npm run build --workspace @codenomad/tauri-app",
     "build:ui": "npm run build --workspace @codenomad/ui",
     "typecheck": "npm run typecheck --workspace @codenomad/remote-tunnel && npm run typecheck --workspace @codenomad/ui",
     "bumpVersion": "node ./scripts/bump-version.js",
-    "check:runtime": "node .github/scripts/runtime-maintenance.cjs",
     "build:help": "node scripts/build-help.mjs",
     "test:help": "node scripts/test-help.mjs",
     "test:long-mission-journal": "node --import tsx --expose-gc scripts/benchmark-mission-journal.mts --accept"

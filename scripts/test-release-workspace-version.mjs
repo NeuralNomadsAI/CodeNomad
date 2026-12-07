@@ -14,11 +14,6 @@ for (const workspace of ["", ...workspaces]) {
   assert.equal(readJson(path.join(root, workspace, "package.json")).version, manifest.version, `${workspace || "root"} version`)
   assert.equal(committedLock.packages[workspace].version, manifest.version, `${workspace || "root"} lock version`)
 }
-assert.equal(readJson(path.join(root, "packages/tauri-app/src-tauri/tauri.conf.json")).version, manifest.version, "Tauri version")
-assert.equal(readFileSync(path.join(root, "packages/tauri-app/src-tauri/Cargo.toml"), "utf8")
-  .match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1], manifest.version, "Cargo package version")
-assert.equal(readFileSync(path.join(root, "packages/tauri-app/Cargo.lock"), "utf8")
-  .match(/name = "codenomad-tauri"\r?\nversion = "([^"]+)"/)?.[1], manifest.version, "Cargo lock version")
 // The UI consumes the conversation permissions API.
 assert.equal(readJson(path.join(root, "packages/cloudflare/release-config.json")).minServerVersion, "1.2.0", "Remote UI server floor")
 const directory = mkdtempSync(path.join(tmpdir(), "codenomad-release-version-"))
