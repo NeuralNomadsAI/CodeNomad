@@ -21,9 +21,9 @@ cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-The default target directories are `target/debug/` and `packages/server-rs/target/debug/`. Copy `codenomad-rs` beside `codenomad-rune` for local desktop autolaunch. Build the [OpenCode plugin assets](BUILD.md#generated-sources-and-bundled-opencode-plugins) and copy the resulting `dist/plugins` directory beside the server binary as `plugins/`.
+Copy the built `codenomad-rs` from `packages/server-rs/target/debug/` into `target/debug/` beside `codenomad-rune`. Build the [OpenCode plugin assets](BUILD.md#generated-sources-and-bundled-opencode-plugins) and copy `packages/opencode-plugins/dist/plugins` to `target/debug/plugins/`. Desktop autolaunch and the separate server command below use this same staged binary and its plugins.
 
-To run the server separately, set `CODENOMAD_SERVER_PASSWORD` to a development password and run `./packages/server-rs/target/debug/codenomad-rs serve --https=false --http=true` from the repository root (use `codenomad-rs.exe` at that path on Windows). Launch `target/debug/codenomad-rune` with `RUNE_BACKEND` set to the printed **Local Connection URL**, and sign in with that password.
+To run the server separately, set `CODENOMAD_SERVER_PASSWORD` to a development password and run `./target/debug/codenomad-rs serve --https=false --http=true` from the repository root (use `codenomad-rs.exe` at that path on Windows). Launch `target/debug/codenomad-rune` with `RUNE_BACKEND` set to the printed **Local Connection URL**, and sign in with that password.
 
 ## Finding Issues to Work On
 
@@ -108,7 +108,7 @@ the question to move behind newer entries and break interruption order."
 ### 5. Push and Create a PR
 
 ```bash
-git push origin your-branch-name
+git push origin fix/your-branch-name
 ```
 
 Then open a pull request on GitHub targeting `dev`.

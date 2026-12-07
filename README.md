@@ -26,7 +26,7 @@ CodeNomad is a **desktop, browser, and mobile workspace for OpenCode V2** — bu
 - **📎 Files and attachments** — Pick, paste, or drop device files; use `@` references for project files and browse or edit workspace files from the Files panel.
 - **🌐 Remote access and mobile** — Connect to a `codenomad-rs` backend from desktop, a WebAssembly browser workspace, or the native mobile client. Pair over direct HTTPS or turn on **Remote Control** to pair through an [OpenTunnel](https://github.com/anomalyco/opentunnel) relay without opening inbound ports; TLS terminates on your machine.
 - **🧩 Tools, SideCars, and panel extensions** — Monitor native background shells, manage MCP connections and Global/Project plugin activation, open trusted local web tools as SideCars, and run sandboxed JavaScript/TypeScript right-panel extensions in native builds.
-- **🔎 Agent-driven browser previews** — Let your agent open and inspect a visible embedded preview on Windows (WebView2), macOS (WKWebView), and Linux (WebKitGTK 4.1).
+- **🔎 Agent-driven browser previews** — Let your agent open and inspect an embedded preview on Windows (WebView2), macOS (WKWebView), or Linux (WebKitGTK 4.1 with X11 or XWayland).
 - **🎙️ Voice input and speech** — Dictate prompts, listen to responses, and hold live voice conversations.
 - **⌨️ A workspace you can adapt** — Command palette, notifications, customizable panels, built-in and custom light/dark palettes, configurable keyboard shortcuts, and ten interface languages.
 
@@ -42,7 +42,7 @@ For CodeNomad 2.0, choose a published `v2.0.0-dev-*` Preview from [Releases](htt
 | --- | --- | --- | --- |
 | Windows | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | x64 | Per-user installer, Windows 10 or later, WebView2 previews |
 | macOS | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` | Apple Silicon (`arm64`), Intel (`x64`) | Extracts `CodeNomad Rune.app`, WKWebView previews |
-| Linux | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` | x64, arm64 | x64 built on Ubuntu 22.04 (glibc 2.35+), arm64 on Ubuntu 24.04 (glibc 2.39+), WebKitGTK 4.1 previews |
+| Linux | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` | x64, arm64 | x64 built on Ubuntu 22.04 (glibc 2.35+), arm64 on Ubuntu 24.04 (glibc 2.39+), WebKitGTK 4.1 previews on X11/XWayland |
 | Android | `CodeNomad-Rune-android-arm64-<version>.apk` | arm64 | Android 8.0 (API 26) or later; remote client connecting to a running `codenomad-rs` backend (alpha builds without release keystore secrets publish `-debug.apk`) |
 | iOS | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | arm64 | iOS 16 or later; unsigned package for sideloading, when included in the release |
 
@@ -72,9 +72,9 @@ codenomad-rs serve --generate-token
 
 Startup prints the **Local Connection URL**, **Remote Connection URL**, and a short-lived, one-use `CODENOMAD_BOOTSTRAP_TOKEN`. On the host, open `<Local Connection URL>/auth/token#<token>` to establish a local session. Set a persistent password in **Preferences → Remote Access** for future sign-ins, or start the server with `CODENOMAD_SERVER_PASSWORD`.
 
-The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0`; HTTP stays on loopback. Remote devices on HTTPS or OpenTunnel authenticate with a one-time pairing link generated from **Preferences → Remote Access** or `/api/remote-control/pairings`.
+The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from **Preferences → Remote Access** or `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
 
-> **TLS certificates:** With HTTPS enabled (the default), the server generates a local self-signed CA that signs its server certificate. Binding `--host 0.0.0.0` does not add client-facing LAN hostnames or IPs automatically: pass them via `--tlsSANs` and trust the generated CA on each client device ([Use the generated local CA](https://codenomad.neuralnomadsai.org/en/remote-access.html#generated-certificates)), or supply a trusted certificate covering those names with `--tls-cert` and `--tls-key`. For loopback-only HTTP, pass `--https=false --http=true`.
+> **TLS certificates:** With the generated certificate, include the advertised LAN IP in `--tlsSANs` and trust the [generated local CA](https://codenomad.neuralnomadsai.org/en/remote-access.html#generated-certificates) on the client. With `--tls-cert` and `--tls-key`, supply a trusted certificate covering that IP. Certificate SANs control TLS verification; the listener admits direct pairing origins from its advertised IP addresses. For loopback-only HTTP, pass `--https=false --http=true`.
 
 See the [standalone server guide](docs/help/en/server.md) for CLI flags, environment variables, and TLS configuration, and [`packages/server-rs/install/README.md`](packages/server-rs/install/README.md) for signed unattended user-service installations on Linux (`systemd --user`) and Windows.
 
@@ -98,7 +98,7 @@ SideCars let you open trusted web tools running on the CodeNomad server host ins
 
 Local SideCars run with the application's access. Add only services and content you trust. SideCars from saved servers open as isolated previews.
 
-Session web previews are also available from the conversation toolbar. Agent-driven native browser automation runs on Windows, macOS, and Linux desktop via `crates/codenomad-desktop-webview`; browsers use a sandboxed iframe preview. See [Browser Automation](dev-docs/BROWSER_AUTOMATION.md) for platform details.
+Open a session web preview from the conversation toolbar. Desktop agent automation uses the embedded preview, which requires X11 or XWayland on Linux. Browser clients use a sandboxed iframe. See [Browser Automation](dev-docs/BROWSER_AUTOMATION.md).
 
 <details>
 <summary><strong>Configuration</strong></summary>
@@ -213,7 +213,7 @@ On Intel Macs, also check **System Settings → Privacy & Security** on first la
 </details>
 
 <details>
-<summary><strong>Linux: AppImage without FUSE or WebKitGTK preview issues on Wayland + NVIDIA</strong></summary>
+<summary><strong>Linux: AppImage without FUSE or WebKitGTK preview issues</strong></summary>
 
 Use your downloaded AppImage filename in the examples below. If FUSE is unavailable:
 
@@ -221,7 +221,7 @@ Use your downloaded AppImage filename in the examples below. If FUSE is unavaila
 ./CodeNomad-Rune-linux-x64-2.0.0.AppImage --appimage-extract-and-run
 ```
 
-If an embedded WebKitGTK preview fails under Wayland + NVIDIA DMA-BUF/GBM:
+Run CodeNomad in an X11 session or through XWayland for embedded WebKitGTK previews. For an NVIDIA DMA-BUF/GBM rendering issue in that configuration, try:
 
 ```bash
 WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Rune-linux-x64-2.0.0.AppImage
