@@ -10,7 +10,7 @@ const gate = label => console.log(`PASS ${label}`)
 export async function history() {
   let nativeSessionReads
   await withMissionTools(async fixture => {
-    const { client, root, location, http, missionURL, play, requests, reload, createPrepared, invoke } = fixture
+    const { client, root, location, http, missionURL, play, requests, reload, createPrepared, invoke, setIndexClock } = fixture
     let stage = "setup"
     try {
       stage = "finished mission history and journal index"
@@ -115,9 +115,8 @@ export async function history() {
       assert.ok(finishedMap.bodies.objective?.digest && finishedMap.objective === undefined && finishedMap.excerpt, "with body descriptors in place of its bodies")
       assert.ok(withHistory.missions.find(mission => mission.id === history[1].id).objective, "The snapshot keeps its bodies")
       stage = "damaged native journal reads and write fence"
-      // Probe which reads see the whole journal: a damaged entry written beside the
-      // bundle (as another process would) is visible to full reads at once and to
-      // the activation's index only after its next rebuild, a minute away.
+      // Out-of-band damage is visible to full journal reads immediately. Warm
+      // clean hints with the fixture's fixed index clock before testing that split.
       const database = new DatabaseSync(path.join(root, "fixture.db"))
       try {
         database.exec("PRAGMA busy_timeout = 10000")
@@ -126,8 +125,20 @@ export async function history() {
         const liveKey = database.prepare("SELECT key FROM kv WHERE key LIKE ? LIMIT 1").get(`${namespace}codenomad-missions/v2/%/${live.id}/%`)?.key
         assert.ok(liveKey, "The live mission's journal range is in the isolated native KV table")
         const strayKey = `${liveKey.slice(0, liveKey.indexOf(`/${live.id}/`))}/stray-history-probe`
-        database.prepare("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?,?,?,?)").run(strayKey, JSON.stringify({ damaged: true }), Date.now(), Date.now())
+        const insertStray = () => database.prepare("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?,?,?,?)")
+          .run(strayKey, JSON.stringify({ damaged: true }), Date.now(), Date.now())
+        const removeStray = () => database.prepare("DELETE FROM kv WHERE key=?").run(strayKey)
         try {
+          // Both steps advance beyond the staleness budget. The dirty/clean
+          // transitions prove that real index rebuilds observed the fixture clock.
+          const frozen = Number.MAX_SAFE_INTEGER - 120_000
+          insertStray()
+          await setIndexClock(frozen)
+          assert.equal((await panel()).discardedEvents, 1, "The clock advance rebuilds the index over the stray entry")
+          removeStray()
+          await setIndexClock(Number.MAX_SAFE_INTEGER)
+          assert.equal((await panel()).discardedEvents, 0, "A clean index is rebuilt and held at the fixed clock")
+          insertStray()
           assert.equal((await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })).discardedEvents, 1, "Full reads see the entry at once")
           const inspectedLive = await invoke("inspect", { missionID: live.id }, liveCoordinator, "history-inspect")
           assert.equal(inspectedLive.mission.id, live.id)
@@ -141,7 +152,10 @@ export async function history() {
           assert(!turn.messages.includes("Do not continue mission work"), "A full read would have stamped the damage and paused the context")
           // The fixture RPC reports tool errors as opaque defects; the retry below names the cause.
           await assert.rejects(invoke("delegate", { ...liveTask, taskKey: "history-refused" }, liveCoordinator, "history-refused"))
-        } finally { database.prepare("DELETE FROM kv WHERE key=?").run(strayKey) }
+        } finally {
+          removeStray()
+          await setIndexClock()
+        }
         // A private range's damage travels with every bounded view, even when the map can
         // no longer be reconstructed. This uses only this fixture's own newly created KV.
         const panelID = "msn_native_panel_damage", creationKey = `${journalRange}${panelID}/evt_created`, badKey = `${journalRange}${panelID}/evt_bad`

@@ -13,6 +13,10 @@ export const invocation = {
   id: "missions.fixture",
   methods: {
     activation: { input: { type: "object" }, output: { type: "string" } },
+    indexClock: {
+      input: { type: "object", properties: { now: { type: "integer" } } },
+      output: { type: "boolean" },
+    },
     observedPresence: {
       input: { type: "object", properties: { directory: { type: "string" } }, required: ["directory"] },
       output: { type: "string", enum: ["present", "absent", "unconfirmed"] },
@@ -57,6 +61,12 @@ export function withMissionTools(run, options) {
           const activation = randomUUID()
           yield* ctx.rpc.register(Rpc.define(${JSON.stringify(invocation)}), {
             activation: () => Effect.succeed(activation),
+            indexClock: ({ now }) => Effect.sync(() => {
+              const key = Symbol.for("codenomad.missions.fixture-journal-clock")
+              if (now === undefined) delete globalThis[key]
+              else globalThis[key] = now
+              return true
+            }),
             observedPresence: ({ directory }) => Effect.sync(() => {
               // Followers publish their acknowledgement after the retention decision.
               const presence = globalThis[Symbol.for("codenomad.desktop-plugin-presence.snapshot.v2")]?.get(directory)
@@ -98,7 +108,6 @@ export function withMissionTools(run, options) {
       if (missionID === undefined) return result
       const { missions } = await rpc.snapshot({}, { location, signal })
       const mission = missions.find(mission => mission.id === missionID)
-      if (mission) delete mission.creationDefaults
       return { ...result, mission }
     }
     const createPrepared = input => rpc.create({ ...input, prepared: true }, { location, signal })
@@ -188,7 +197,8 @@ export function withMissionTools(run, options) {
       }, "a fresh native plugin activation serves the Missions snapshot")
     }
     try {
-      return await run({ ...fixture, rpc, activation, reload, observedPresence, invoke, createPrepared, play,
+      const setIndexClock = now => invokeRpc.indexClock(now === undefined ? {} : { now }, { location, signal })
+      return await run({ ...fixture, rpc, activation, reload, observedPresence, invoke, createPrepared, play, setIndexClock,
         setConfig, probeEnvironment, requests, blockSessions, heldSessions, blockNext, release, hideBridge, hidePresence })
     } finally {
       for (const id of heldSessions.keys()) release(id)

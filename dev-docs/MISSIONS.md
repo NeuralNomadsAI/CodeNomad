@@ -1348,7 +1348,9 @@ roots, fresh actor environments, exact CRUD/cleanup receipts, and lifecycle and
 presence changes. Panel cases cover 12 actors and 107 tasks, including bounded task
 and activity pages. The history case reads 100 finished Missions alongside
 a range of over 10,000 events, checks native purge after deletion, and verifies
-how indexed reads and authoritative writes handle damaged native storage.
+how indexed reads and authoritative writes handle damaged native storage. It
+forces and observes index rebuilds with a fixed freshness clock in the private
+fixture, while native message and event timestamps use wall time.
 See [Native fixtures](NATIVE_FIXTURES.md#missions) for setup and case selection.
 
 The notification recovery regression refuses the coordinator's native synthetic

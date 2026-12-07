@@ -9,7 +9,8 @@ export async function admissions() {
   await withMissionTools(async fixture => {
     const { client, location, play, requests, until, setConfig, probeEnvironment,
       blockNext, heldSessions, release, countRouteTrace } = fixture
-    const preferenceReads = () => countRouteTrace("mission-profile-defaults read")
+    const preferenceReads = sessionID => countRouteTrace(`mission-profile-defaults read ${sessionID}`)
+    let replayCaller
     let readsBeforeReplay
     const coordinator = await client.session.create({ location, title: "Missions fixture coordinator" })
     const invoke = (tool, input, sessionID = coordinator.id, callID) =>
@@ -20,6 +21,7 @@ export async function admissions() {
       {
         const caller = await client.session.create({ location, title: "Private preference preflight", agent: "build",
           model: { providerID: "fixture", id: "fixture" } })
+        replayCaller = caller.id
         const profiles = { coordinator: { agent: "build", model: { providerID: "fixture", id: "fixture" } },
           roles: { specialist: { agent: "reviewer", model: { providerID: "fixture", id: "selected", variant: "careful" } } } }
         const preferred = { template: "all", profiles, taskMode: "independent" }
@@ -48,7 +50,7 @@ export async function admissions() {
         assert.equal(prepared.acknowledgement, "fresh")
         assert.equal(prepared.target.kind, "one-time")
         assert.deepEqual(prepared.target.mission.selection, selection)
-        assert.equal("creationDefaults" in prepared.target.mission, false)
+        assert.equal("creationDefaults" in prepared.target.mission, false, "The native preparation target exposes only the saved selection")
         const saved = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
         for (const result of [selected, prepared]) {
           const mission = saved.missions.find(mission => mission.id === result.mission.id)
@@ -60,8 +62,8 @@ export async function admissions() {
             mission.creationDefaults.origins.taskMode].filter(origin => origin === "preference").length, 3)
         }
         await setConfig("ui", { settings: { missionProfileDefaults: [] } })
-        await until(() => preferenceReads() >= 3, "the fresh inspect and prepare calls read owner preferences")
-        readsBeforeReplay = preferenceReads()
+        await until(() => preferenceReads(caller.id) >= 2, "the fresh inspect and prepare calls read owner preferences")
+        readsBeforeReplay = preferenceReads(caller.id)
         assert.deepEqual((await invoke("inspect", { start }, caller.id, "preferences-create")).selection, selection)
         const recovered = await invoke("prepare", { requestID: "preferences-handoff", objective: "Preferred hand-off", template: "custom" },
           caller.id, "preferences-prepare")
@@ -69,7 +71,7 @@ export async function admissions() {
         assert.equal(recovered.acknowledgement, "recovered")
         assert.equal(recovered.target.kind, "one-time")
         assert.deepEqual(recovered.target.mission.selection, selection)
-        assert.equal(preferenceReads(), readsBeforeReplay, "Exact replay does not read current preferences")
+        assert.equal(preferenceReads(caller.id), readsBeforeReplay, "Exact replay does not read current preferences")
         const finished = await invoke("report", { missionID: selected.mission.id, outcome: "completed", summary: "Preferences verified", final: true },
           caller.id, "preferences-finish")
         assert.equal(finished.mission.status, "completed")
@@ -81,9 +83,9 @@ export async function admissions() {
         gate("nonempty owner preferences: a conversation on another agent takes the coordinator's, both creation paths persist profiles/policy/provenance and replay frozen choices")
       }
       const inspected = await invoke("inspect", { catalog: true, start: { objective: "Native integration", template: "custom" } })
-      // This fresh read follows both retries in the same trace stream.
-      await until(() => preferenceReads() > readsBeforeReplay, "the fresh inspect reads owner preferences")
-      assert.equal(preferenceReads(), readsBeforeReplay + 1, "Only the fresh inspect reads the updated preferences")
+      // This unique session's read follows both retries in the same trace stream.
+      await until(() => preferenceReads(coordinator.id) === 1, "the fresh inspect reads preferences for its own session")
+      assert.equal(preferenceReads(replayCaller), readsBeforeReplay, "Neither replay read the updated preferences")
       assert.equal(inspected.selection.preferences, undefined, "The owning fixture backend supplied readable preferences")
       assert.equal(inspected.selection.origins.coordinator, "opencode-default")
       assert(inspected.catalog.agents.some(agent => agent.id === "reviewer"))
