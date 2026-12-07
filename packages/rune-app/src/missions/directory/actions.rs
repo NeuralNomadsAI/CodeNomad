@@ -1,4 +1,4 @@
-use super::{Panel, known_revision, title};
+use super::{Panel, delete_target};
 use crate::missions::{calendars, one_time};
 use codenomad_client::missions::{Cleanup, TaskMode, Template};
 
@@ -213,27 +213,9 @@ impl Panel {
 
     pub(in crate::missions) fn open_delete_mission(&mut self, id: &str) {
         self.overflow_menu_open = false;
-        // The newer of the row and the loaded detail names and versions the deletion; a restored
-        // selection beyond the loaded rows deletes from its detail alone.
-        let row = self
-            .summaries
-            .iter()
-            .find(|row| row.id == id)
-            .map(|row| (row.revision, title(row).to_owned()));
-        let detail = self
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| {
-                let root = &s.header.root;
-                let name = root.title.as_deref().filter(|text| !text.is_empty());
-                (root.revision, name.unwrap_or(&root.excerpt).to_owned())
-            });
-        let Some((revision, mission_title)) = (match (row, detail) {
-            (Some(row), Some(detail)) => Some(if detail.0 >= row.0 { detail } else { row }),
-            (row, detail) => row.or(detail),
-        }) else {
+        // A restored selection beyond the loaded rows deletes from its loaded detail alone.
+        let Some((revision, mission_title)) = delete_target(&self.summaries, &self.detail, id)
+        else {
             return;
         };
         let revision = revision.max(1);
@@ -267,7 +249,7 @@ impl Panel {
             return;
         };
         if accept {
-            let current = known_revision(&self.summaries, &self.detail, &mission_id);
+            let current = delete_target(&self.summaries, &self.detail, &mission_id);
             self.one_time.reconfirm_delete(current);
             self.one_time.submit(&self.backend, &self.wake);
         } else if !self.one_time.busy {

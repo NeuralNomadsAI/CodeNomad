@@ -493,20 +493,21 @@ impl OneTimeController {
 
     /// A confirmation by the user: deletes the newest revision the directory shows, with its
     /// own automatic stale-revision resend.
-    pub(in crate::missions) fn reconfirm_delete(&mut self, current: Option<u64>) {
+    pub(in crate::missions) fn reconfirm_delete(&mut self, current: Option<(u64, String)>) {
         self.adopt_delete_revision(current);
         if let Some(Mode::Delete(draft)) = &mut self.mode {
             draft.rebased = false;
         }
     }
 
-    /// Adopts a newer revision the directory shows for the pending deletion.
-    pub(in crate::missions) fn adopt_delete_revision(&mut self, current: Option<u64>) {
+    /// Adopts a newer revision known for the pending deletion, with the title it shows.
+    pub(in crate::missions) fn adopt_delete_revision(&mut self, current: Option<(u64, String)>) {
         if let Some(Mode::Delete(draft)) = &mut self.mode
-            && let Some(current) = current
+            && let Some((current, title)) = current
             && current > draft.expected_revision
         {
             draft.expected_revision = current;
+            draft.title = title;
             draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
             draft.sent_sessions = None;
             draft.attempted = false;

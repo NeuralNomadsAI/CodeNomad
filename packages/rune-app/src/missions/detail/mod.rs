@@ -311,13 +311,6 @@ impl Detail {
     pub(in crate::missions) fn loading(&self, id: &str) -> bool {
         self.id == id && self.busy()
     }
-    /// The loaded revision of Mission `id`, when it is the one shown.
-    pub(in crate::missions) fn revision_of(&self, id: &str) -> Option<u64> {
-        self.snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| s.header.root.revision)
-    }
     #[cfg(test)]
     pub fn fixture_snapshot_and_lookup(
         &mut self,

@@ -647,14 +647,30 @@ impl Panel {
     }
 }
 
-/// The newest revision known for Mission `id`: its row, or the loaded detail when newer (a row
-/// beyond the first page keeps its revision until the whole directory reloads).
-pub(super) fn known_revision(summaries: &[Summary], detail: &Detail, id: &str) -> Option<u64> {
+/// The newest revision known for Mission `id` with its title: its row, or the loaded detail when
+/// at least as new (a row beyond the first page keeps its revision until the directory reloads).
+pub(super) fn delete_target(
+    summaries: &[Summary],
+    detail: &Detail,
+    id: &str,
+) -> Option<(u64, String)> {
     let row = summaries
         .iter()
         .find(|row| row.id == id)
-        .map(|row| row.revision);
-    row.max(detail.revision_of(id))
+        .map(|row| (row.revision, title(row).to_owned()));
+    let detail = detail
+        .snapshot
+        .as_ref()
+        .filter(|s| s.header.root.id == id)
+        .map(|s| {
+            let root = &s.header.root;
+            let name = root.title.as_deref().filter(|text| !text.is_empty());
+            (root.revision, name.unwrap_or(&root.excerpt).to_owned())
+        });
+    match (row, detail) {
+        (Some(row), Some(detail)) => Some(if detail.0 >= row.0 { detail } else { row }),
+        (row, detail) => row.or(detail),
+    }
 }
 
 pub(super) fn title(row: &Summary) -> &str {

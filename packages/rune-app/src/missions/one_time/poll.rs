@@ -173,7 +173,7 @@ impl OneTimeController {
         backend: &Backend,
         wake: &Wake,
         directory_settled: bool,
-        revision: impl Fn(&str) -> Option<u64>,
+        revision: impl Fn(&str) -> Option<(u64, String)>,
     ) {
         if self.busy {
             return;
@@ -190,7 +190,7 @@ impl OneTimeController {
             }
             draft.awaiting_revision = false;
             match revision(&draft.mission_id) {
-                Some(current) if current > draft.expected_revision => {
+                Some(current) if current.0 > draft.expected_revision => {
                     self.adopt_delete_revision(Some(current));
                 }
                 // No newer revision known (or no row nor detail left): the server's refusal

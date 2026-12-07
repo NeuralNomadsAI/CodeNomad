@@ -213,6 +213,8 @@ impl DeleteMissionRequest {
 pub enum DeleteMissionOutcome {
     Deleted,
     PendingCleanup,
+    /// `cleanup-pending` before the deletion is confirmed: retry the same request.
+    RetryPending,
     RevisionConflict,
     RequestConflict,
     ControlPending,
@@ -431,6 +433,7 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
         StatusCode::SERVICE_UNAVAILABLE => match error_code(body).as_deref() {
             Some("control-pending") => DeleteMissionOutcome::ControlPending,
             // `cleanup-pending` can precede the deletion itself: retry the same request.
+            Some("cleanup-pending") => DeleteMissionOutcome::RetryPending,
             _ => DeleteMissionOutcome::Unconfirmed,
         },
         _ => DeleteMissionOutcome::Unconfirmed,

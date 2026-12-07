@@ -1,4 +1,4 @@
-use super::{KINDS, Kind, Panel, Read, SelectedTask, known_revision, row_activity::RowObservation};
+use super::{KINDS, Kind, Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
 use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
@@ -189,7 +189,7 @@ impl Panel {
         let (summaries, detail) = (&self.summaries, &self.detail);
         self.one_time
             .advance_delete(&self.backend, &self.wake, settled, |id| {
-                known_revision(summaries, detail, id)
+                delete_target(summaries, detail, id)
             });
         changed |= self.poll_row_activities();
         changed | self.poll_control_fields()
