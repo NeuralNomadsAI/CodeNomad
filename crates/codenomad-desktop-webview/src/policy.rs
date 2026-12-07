@@ -128,9 +128,77 @@ pub fn extract_origin(raw: &str) -> Option<String> {
     ))
 }
 
+/// A download's file in `dir`: the page's suggested name reduced to one safe file name, made
+/// unique with ` (n)` before its extension so no existing file is overwritten. `None` once 999
+/// copies exist.
+pub fn download_destination(dir: &std::path::Path, suggested: &str) -> Option<std::path::PathBuf> {
+    let base = suggested.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut name: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+        .collect();
+    name = name
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_owned();
+    if name.is_empty() {
+        name = "download".to_owned();
+    }
+    let (mut stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 && name.len() - i <= 16 => (name[..i].to_owned(), name[i..].to_owned()),
+        _ => (name.clone(), String::new()),
+    };
+    // Shorten the stem, keeping the extension.
+    while stem.len() + ext.len() > 200 {
+        stem.pop();
+    }
+    // Only a missing entry is free: a dangling link or an unreadable entry is taken.
+    (0..1000)
+        .map(|n| {
+            if n == 0 {
+                format!("{stem}{ext}")
+            } else {
+                format!("{stem} ({n}){ext}")
+            }
+        })
+        .map(|candidate| dir.join(candidate))
+        .find(|path| {
+            std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_destination_keeps_one_safe_name_and_never_overwrites() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("cn-download-{}-{nanos}", std::process::id()));
+        // A fresh directory this test owns: creation fails if it already exists.
+        std::fs::create_dir(&dir).unwrap();
+        let name = |s: &str| {
+            download_destination(&dir, s)
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(name("../../etc/report.csv"), "report.csv");
+        assert_eq!(name("C:\\Users\\x\\a:b?.txt"), "ab.txt");
+        assert_eq!(name("  .hidden.  "), "hidden");
+        assert_eq!(name(""), "download");
+        std::fs::write(dir.join("report.csv"), b"x").unwrap();
+        assert_eq!(name("report.csv"), "report (1).csv");
+        std::fs::write(dir.join("report (1).csv"), b"x").unwrap();
+        assert_eq!(name("report.csv"), "report (2).csv");
+        let long = format!("{}.pdf", "a".repeat(300));
+        assert!(name(&long).ends_with(".pdf") && name(&long).len() <= 200);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn navigation_policy_blocks_credentials_and_unsafe_schemes() {

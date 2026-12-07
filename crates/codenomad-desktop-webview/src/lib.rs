@@ -47,8 +47,8 @@ pub mod android_install {
 }
 
 pub use policy::{
-    download_url_allowed, extract_origin, is_allowed_navigation_url, is_private_preview_url,
-    sidecar_url_allowed, site_url_allowed,
+    download_destination, download_url_allowed, extract_origin, is_allowed_navigation_url,
+    is_private_preview_url, sidecar_url_allowed, site_url_allowed,
 };
 pub use storage::{
     DEFAULT_PROFILE_KEY, DEFAULT_PROFILE_NAME, ProfileScope, ResolvedStorage, StorageIdentity,

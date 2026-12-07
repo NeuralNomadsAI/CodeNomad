@@ -51,7 +51,7 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 
 Turn on **Comment mode** in the preview toolbar (available on desktop and web previews), select an element on the page, enter your note, and choose **Add comment** to append it to the conversation draft. For sites blocking iframe embedding in a browser view, open them in an external browser.
 
-Links and scripts that open a new window open it in your system browser. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
+Links and scripts that open a new window open it in your system browser. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to your downloads folder, never overwrite a file and never open automatically. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
 
 Save page work before closing or reloading the owning CodeNomad window.
 
