@@ -124,7 +124,7 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
         .layer(Extension(source))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub(super) manifest: Manifest,
@@ -355,6 +355,77 @@ pub(super) fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Re
         save(app, &data)?;
     }
     Ok(json!({"installed":true}))
+}
+
+/// The store lock is held by another write: worth another try, unlike any other failure.
+pub(super) const BUSY: Failure = (axum::http::StatusCode::SERVICE_UNAVAILABLE, "busy");
+
+/// The installed packages this version runs.
+pub(super) fn installed(app: &App) -> Result<Vec<Record>, Failure> {
+    read(app)
+}
+
+/// Whether the store would run `record` once stored (an unrunnable one would hide the panel it replaces).
+pub(super) fn runnable(record: &Record) -> bool {
+    valid_manifest(&record.manifest) && digest(&record.digest) && valid_files(&record.manifest, &record.files)
+}
+
+/// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
+/// state and preferences: an update the user already consented to (see `follow_integration_panels`).
+pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failure> {
+    let _locked = lock_store(app).map_err(|_| BUSY)?;
+    let mut data = read(app)?;
+    let position =
+        data.iter().position(|row| row.manifest.id == record.manifest.id && row.digest == seen).ok_or(CONFLICT)?;
+    // In place: the panel keeps its tab position.
+    let previous = std::mem::replace(&mut data[position], record);
+    (data[position].enabled, data[position].preferences) = (previous.enabled, previous.preferences);
+    save(app, &data)
+}
+
+/// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
+type FollowTarget = (String, crate::plugin_controls::snapshot::ControlLocation);
+/// Requests made meanwhile wait their turn, one per workspace and location (the latest one for each).
+struct Following {
+    running: bool,
+    again: Vec<(Principal, FollowTarget)>,
+}
+static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: Vec::new() });
+
+/// Checks, in the background, whether active integrations at `target`'s workspace and location ship newer
+/// versions of installed panels.
+pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: FollowTarget) {
+    {
+        let mut state = FOLLOWING.lock().unwrap();
+        if state.running {
+            let same = |(_, (workspace, location)): &(Principal, FollowTarget)| {
+                *workspace == target.0 && location.directory == target.1.directory
+            };
+            // One per workspace and location (so bounded by them): the latest request replaces the one waiting,
+            // in its place in line; revoked sessions leave.
+            state.again.retain(|queued| !queued.0.0.is_cancelled());
+            match state.again.iter_mut().find(|queued| same(queued)) {
+                Some(queued) => *queued = (principal.clone(), target),
+                None => state.again.push((principal.clone(), target)),
+            }
+            return;
+        }
+        state.running = true;
+    }
+    let (app, mut principal, mut target) = (app.clone(), principal.clone(), target);
+    tokio::spawn(async move {
+        loop {
+            super::scripts_integration::follow_integration_panels(app.clone(), principal, target).await;
+            let mut state = FOLLOWING.lock().unwrap();
+            match (!state.again.is_empty()).then(|| state.again.remove(0)) {
+                Some(next) => (principal, target) = next,
+                None => {
+                    state.running = false;
+                    return;
+                }
+            }
+        }
+    });
 }
 fn listed(rows: Vec<Record>) -> Value {
     json!(
