@@ -19,6 +19,14 @@ the control gives the actual added count or **Show all** for the last step. A
 single source is borrowed; a multipart source joins only the visible prefix.
 The status may also count content beyond the retained source.
 
+Oversized structured tool output shows **Content too large to display.**
+Structured input uses byte-bounded pretty JSON formatting and shows the
+same message when it exceeds the ordinary pane's 10,000-byte budget. Search
+can match against a larger bounded prefix
+(`packages/rune-app/src/chat/tools/render/output_section.rs`,
+`packages/rune-app/src/chat/tools/render/body.rs`,
+`packages/rune-app/src/chat/tools/format.rs`).
+
 Markdown highlights code up to 100,000 units when settled and 10,000 while
 streaming. Larger streaming Markdown and reasoning renders use the 200 ms
 render clock in `packages/rune-app/src/chat/actions.rs`; completion renders

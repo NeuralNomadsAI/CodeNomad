@@ -27,9 +27,11 @@ successful status with parseable JSON (`packages/server-rs/src/worktrees/linked.
 
 Ordinary removal checks for other open workspaces and session-family blockers,
 keeps the branch and conversation history, and verifies absence from the
-filesystem and inventory. By default Rust checks Git cleanliness before and after evacuation.
+filesystem and inventory. The main checkout, locked worktrees and other
+non-removable targets are refused in both modes. By default Rust checks Git
+cleanliness before and after evacuation.
 Rune offers an unchecked **Force** checkbox when the backend advertises
-`force-worktree-delete`. Checking it skips both cleanliness checks and
+`force-worktree-delete`. Checking it skips only the server's two cleanliness checks and
 forwards `force: true` to native deletion; ownership, session and running
 terminal safeguards still apply (`packages/server-rs/src/worktrees/linked/remove.rs`).
 

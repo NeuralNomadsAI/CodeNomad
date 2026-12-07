@@ -107,9 +107,10 @@ fence. It pins `codenomad.session-pruning`, the method and runtime location; the
 instance proxy blocks arbitrary RPC. Server authentication middleware protects
 these routes.
 
-Ordinary single-message and batch pruning apply the shared Mission schedule input
-guard before native content writes. Technical carrier sessions stay read-only
-through these brokers; their preview and history reads remain available.
+Single-message and batch pruning call the broker's `is_ordinary_session` check
+before dispatch. It screens session ID, carrier metadata, model provider and
+title. The broker supports preview and history reads for technical carrier
+sessions (`packages/server-rs/src/sessions/pruning.rs`).
 
 After commit the caller re-reads native history.
 `rpc.codenomad.session-pruning.pruned` contains session/message IDs and the
@@ -152,7 +153,8 @@ a missing boundary row leaves the full sequence visible.
   target `{ messageID, part, call?, digest }` (`call` indexes `metadata.toolCalls`
   on an `execute` part; `digest` is `SHA-256(part id, [call,] NUL, jobID)`) and returns
   `{ path }` relative to the location, or `refused` with `unverifiable`, `outside`,
-  `changed`, `not-gallery` or `missing`. A target is never substituted.
+  `changed`, `not-gallery` or `missing`. A returned path belongs to the exact
+  target.
 
 Generation annotations (`generationKey`, `parentKeys`, `otherRefs`) appear only on
 proven images; other images are `origin: "unverifiable"` and keep their pixels.
@@ -178,9 +180,12 @@ every other image tool part (streaming, running, errored or completed without
 `metadata.path`) may write any file, so it leaves every proof and reference it could
 affect unverifiable. Relative read names and parent references resolve lexically against the session directory in the daemon's
 path style (Windows without case); one outside the location has no label and no
-reference. Generation states are the native part status and, when established, the
-outcome of its unique decoded notice (`completed`, `error`, `cancelled`), else
-`unknown`. `prompts: true` adds `prompt` (8 KiB of UTF-8, then `promptTruncated`)
+reference. Generation entries carry a tool state and a job outcome. A
+non-completed tool has outcome `none`; a direct completed call lacking a
+job ID has tool state `unknown` and outcome `none`. Other completed calls
+use the outcome of their verified unique notice (`completed`, `error`,
+`cancelled`) or `unknown` if unresolved.
+`prompts: true` adds `prompt` (8 KiB of UTF-8, then `promptTruncated`)
 and `model` to generations and proven images only in a root session marked
 `codenomad.companion: design`; the host grants it. Entries never carry paths,
 directories, job, notification or call IDs, or notice and error text.
@@ -236,8 +241,8 @@ navigation (`packages/server-rs/src/extensions/scripts.rs`,
   Local configuration must target the **directory**, never `plugin.ts`.
 - An automatically provisioned entry in the global OpenCode `plugins` directory is
   discovered for all projects. Its small lifecycle module stays loaded; pruning
-  RPCs exist only while CodeNomad is present. Pruning commands never upgrade or
-  restart the daemon.
+  RPCs exist only while CodeNomad is present. Pruning runs on the current
+  authenticated daemon connection.
 
 ## Coordination and validation coverage
 
@@ -273,7 +278,8 @@ node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 The separate native test creates its own DB/config/home,
 starts `serve --port 0` directly (never service discovery), supplies a local provider,
 and terminates only its own child. It retains its synthetic fixture/logs for inspection.
-An optional third argument tests an independently installed plugin package directory.
+The optional second script argument, immediately after the CLI path, selects
+an independently installed plugin package by absolute directory.
 The pruning driver awaits the exact `codenomad-session-pruning` active catalogue
 entry in each captured Location, with that client's location options and a 60-second
 abort deadline, before its first useful RPC and after daemon restart. The shared

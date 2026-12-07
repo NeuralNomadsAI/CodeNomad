@@ -112,7 +112,10 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   a usable version stops the editor before dispatching a write
   (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).
 - The server stages and flushes data alongside the resolved target before
-  replacement. New files publish without clobbering a concurrently created
+  replacement. Immediately before publication it rechecks the parent and
+  target identities and compares the expected version again for a conditional
+  save. Edits made during staging can therefore produce a conflict. New files
+  publish without clobbering a concurrently created
   target, using an exclusive publication operation or exclusive create when
   the filesystem requires that fallback. Symlinks retain their target. Replace
   retains Unix ownership and ordinary permission bits, copies supported ACLs

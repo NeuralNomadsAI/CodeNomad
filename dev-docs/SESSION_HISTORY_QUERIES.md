@@ -286,8 +286,8 @@ history contract for conversation search; generic RPC proxy access stays closed.
 
 ## Cleanup semantics
 
-Planning returns compact message IDs, content hashes and technical-part counts;
-it never downloads transcripts. The confirmation reports eligible
+Planning reads compact candidates containing message IDs, content hashes and
+technical-part counts. The confirmation reports eligible
 tools/reasoning and explicitly reports skipped content. Execution sends at most
 16 candidates per RPC. Each message independently uses the synchronous
 write transaction, fresh DB challenge, durable native claim/ownership checks,
@@ -349,7 +349,7 @@ query plan and first hit. The fixture uses its own in-memory database and isolat
 
 ## Agent conventions
 
-- Ranked search belongs in `history-ranked-store.ts`, with pure ranking in `history-ranking.ts` and the necessary byte predicate in `history-ranked-prefilter.ts`; share scope SQL, readable extraction, text projection and message bounds through `history-content.ts`. Preserve newest-first bounded streaming, deterministic recent-window coverage and the raw-predicate superset property; use native-style indexes in latency regressions. Compute masks only from decoded shared readable sources; unknown projections stay outside IDF and behind known candidates. Preserve the literal `history` RPC contract. Keep Unicode/control-escape selectivity, dotted-I self-matches, tool-heavy rarity/unknown ordering, large-projection responsiveness/reporting, partial results at the judge deadline and verified-match provenance tests whenever ranking changes. `history-ranked-ownership.ts` owns request-local physical ownership and the uncached publication fence; bind both root and common-directory device/inode identities. The shared filesystem reader stays inside the packable plugin and is imported by workspace discovery; keep depth limits explicit at plugin calls. Never add Git process spawns to ranked ownership, caller scope selectors, caller-supplied regular-expression execution, transcript indexes or generic RPC routes. Tool registration and disposal follow the pruning bundle's backend presence.
+- Ranked search belongs in `history-ranked-store.ts`, with pure ranking in `history-ranking.ts` and the necessary byte predicate in `history-ranked-prefilter.ts`; share scope SQL, readable extraction, text projection and message bounds through `history-content.ts`. Preserve newest-first bounded streaming, deterministic recent-window coverage and the raw-predicate superset property; use native-style indexes in latency regressions. Compute masks only from decoded shared readable sources; unknown projections stay outside IDF and behind known candidates. Preserve the literal `history` RPC contract. Keep Unicode/control-escape selectivity, dotted-I self-matches, tool-heavy rarity/unknown ordering, large-projection responsiveness/reporting, partial results at the judge deadline and verified-match provenance tests whenever ranking changes. `history-ranked-ownership.ts` owns request-local physical ownership and the uncached publication fence; bind both root and common-directory device/inode identities. It uses the plugin's `checkout-identity.ts` with explicit depth limits. Rust implements its own workspace discovery in `packages/server-rs/src/worktrees/`. Never add Git process spawns to ranked ownership, caller scope selectors, caller-supplied regular-expression execution, transcript indexes or generic RPC routes. Tool registration and disposal follow the pruning bundle's backend presence.
 - Run search outside the transcript store. Keep ranked capability scoped to the
   connection, preserve broker order, and report each ranked window's examined
   range. Never compare scores across independently weighted windows or replay

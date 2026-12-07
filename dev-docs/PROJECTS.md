@@ -55,8 +55,10 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
   Tab rename is stored with its project view
   (`packages/rune-app/src/workspace/state/tabs.rs`, `packages/rune-app/src/workspace/mod.rs`).
 - Ordinary close detaches the tab and asks its backend to release the logical
-  workspace. Native window exit captures restorable state and gives record
-  release a separate one-second budget. Native sessions continue after a
+  workspace. On native exit, cleanup of unattached openings can proceed
+  independently. Rune releases attached records only if the snapshot and
+  file-draft flushes succeed and no oversized unsaved drafts remain.
+  Release has a separate one-second budget. Native sessions continue after a
   record is released (`packages/rune-app/src/workspace/persistence.rs`,
   `packages/rune-app/src/platform/mod.rs`).
 - Web departure keeps the records while restore state is frozen or unknown.

@@ -124,8 +124,12 @@ Supervised write may append a separately identifiable block. A verified root
 fork copy can be rewritten or removed.
 Verified copies in children or unowned forks permit additive deny refreshes.
 Mode writes, refresh and proxy permission PATCH use a per-session lock and
-fresh reads. Independent native clients can still write between the read and
-whole-array update.
+fresh reads. The backend confirms a replacement only when a fresh native read
+matches the entire intended array, including when the PATCH acknowledgement
+is lost. A refresh records the old and proposed blocks before dispatch and
+retains both until readback confirms the replacement. Independent native
+clients can still write between the read and whole-array update
+(`packages/server-rs/src/sessions/permission_mode/mod.rs`).
 
 CodeNomad refreshes known blocks before forwarding prompt, command or shell
 sends, and after native connection, configuration or permission events.
