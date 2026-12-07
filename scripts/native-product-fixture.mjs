@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
@@ -129,8 +129,22 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   const startup = new AbortController()
   const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const untrack = cleanup ? onFixtureSignal(async () => {
-    await preparation?.catch(() => {})
-    await remove()
+    const timer = new AbortController()
+    const finished = await Promise.race([
+      Promise.resolve(preparation).then(() => true, () => true),
+      delay(12_000, false, { signal: timer.signal }),
+    ])
+    timer.abort()
+    if (finished || !root) return remove()
+    // Keep the abandoned path occupied until this process exits so a late mkdir
+    // in the cancelled callback cannot recreate the profile during cleanup.
+    const abandoned = `${root}.abandoned-${randomUUID()}`
+    renameSync(root, abandoned)
+    writeFileSync(root, "", { flag: "wx" })
+    removal = rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
+    try { await removal } finally {
+      return () => rmSync(root, { force: true })
+    }
   }, () => startup.abort(), { untilSettled: true }) : undefined
   try {
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
@@ -146,7 +160,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   }
 }
 
-async function prepareProductRuntime(root, prepare, { projectConfig, registry, flags, isolatedPath }, signal) {
+async function prepareProductRuntime(root, prepare, { projectConfig, registry, flags, isolatedPath, cleanup }, signal) {
   const password = randomUUID()
   const env = await fixtureEnvironment(root, {
     ...(registry ? { npm_config_registry: registry, npm_config_audit: "false", npm_config_fund: "false" } : {}),
@@ -173,7 +187,7 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   signal.throwIfAborted()
   if (!existsSync(path.join(root, ".git"))) {
     await execFileAsync("git", ["-c", "core.hooksPath=", "init", "--quiet", "--template=", root], {
-      windowsHide: true, timeout: isolatedPath ? 5_000 : 30_000, env: daemonEnv,
+      windowsHide: true, timeout: cleanup ? 5_000 : 30_000, env: daemonEnv,
     })
   }
   return { password, env, daemonEnv, configuration }

@@ -1,7 +1,8 @@
 // Isolated real Rust backend + synthetic OpenCode storage/events + loopback fault proxy.
 import assert from 'node:assert/strict'
 import {createServer,request} from 'node:http'
-import {spawnFixtureChild as spawn} from '../../../scripts/native-fixture-guards.mjs'
+import {spawnFixtureChild as spawn,spawnRustFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
@@ -32,7 +33,7 @@ const emit=(type,data)=>{
   for(const stream of nativeStreams)stream.write(`data: ${JSON.stringify(event)}\n\n`)
 }
 function cutTransport(){for(const item of proxyStreams){item.res.destroy();item.up.destroy()}}
-const native=createServer(async(req,res)=>{
+const native=fixtureEndpoint(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   assert.equal(req.headers.authorization,`Basic ${Buffer.from('opencode:fixture-native').toString('base64')}`)
   let raw='';for await(const chunk of req){raw+=chunk;assert(raw.length<262144)}
@@ -106,7 +107,7 @@ const native=createServer(async(req,res)=>{
 await new Promise(r=>native.listen(0,'127.0.0.1',r))
 const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:'fixture-backend',CNRS_FIXTURE_URL:`http://127.0.0.1:${native.address().port}/`,
   CNRS_FIXTURE_PASSWORD:'fixture-native',CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'}
-const server=spawn(serverBinary,
+const server=spawnRustFixtureChild(serverBinary,
   [path.dirname(project),path.join(profile,'identity.json'),'0','synthetic-only'],{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
 let log='',child,proxy
 server.stdout.on('data',d=>log+=d);server.stderr.on('data',d=>log+=d)

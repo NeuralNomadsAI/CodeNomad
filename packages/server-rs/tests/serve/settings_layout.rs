@@ -20,8 +20,6 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
     let session_location = location.clone();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let native = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let native_url = format!("http://{}/", native.local_addr().unwrap());
     let stub = Router::new()
         .route("/api/location", get(move || async move { Json(location()) }))
         .route(
@@ -49,7 +47,7 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
                 },
             ),
         );
-    tokio::spawn(async move { axum::serve(native, stub).await.unwrap() });
+    let (native_url, proof) = owned_mock(&root, stub).await;
 
     let config_dir = root.join("config");
     fs::create_dir_all(&config_dir).unwrap();
@@ -61,6 +59,7 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
     let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
     let mut server = Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |cmd| {
         cmd.env("CNRS_FIXTURE_URL", native_url)
+            .env("CNRS_FIXTURE_PROOF", proof)
             .env("CNRS_FIXTURE_PASSWORD", "fixture-daemon")
             .env("CNRS_SERVER_PASSWORD", "fixture-only")
             .env("CNRS_FIXTURE_STDIN_STOP", "1");

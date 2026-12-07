@@ -8,7 +8,7 @@ import {privateEnvironment} from './private-profile.mjs'
 import {clientBinary,serverBinary,requireTestSupport} from './fixture-binaries.mjs'
 import {preparePruning} from '../../../scripts/perf/pruning.mjs'
 import {privatePath} from '../../../scripts/perf/isolation.mjs'
-import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureChildPid,spawnFixtureChild,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {assertNoSystemOpenCodeConfig,attestNative,ensurePrivateGitRepo} from './live-access.mjs'
 import {createAttestedFetch,createAttestedRelay,createStreamRedactor,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable,resolveWorktreePackage,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {onFixtureSignal,registerFixtureChild,rustOrigin} from './fixture-host.mjs'
@@ -46,7 +46,8 @@ let pruning,native,server,client,failure,rustPassword,attested,rustFetch
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const group=process.platform!=='win32'
 function launch(name,binary,args,childEnv,cwd=root,redact=[]){
-  const child=spawnFixtureChild(binary,args,{cwd,env:withoutFixtureProxy(childEnv),detached:group,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  const spawn=name==='rust'?spawnRustFixtureChild:spawnFixtureChild
+  const child=spawn(binary,args,{cwd,env:withoutFixtureProxy(childEnv),detached:group,windowsHide:true,stdio:['pipe','pipe','pipe']})
   const outRedactor=createStreamRedactor(redact)
   const errRedactor=createStreamRedactor(redact)
   const appendOut=chunk=>{if(chunk){stdouts[name]=(stdouts[name]+chunk).slice(-1048576);logs[name]=(logs[name]+chunk).slice(-1048576)}}

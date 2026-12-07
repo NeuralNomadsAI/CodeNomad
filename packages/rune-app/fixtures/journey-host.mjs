@@ -8,7 +8,7 @@ import {privatePath, runDirectory} from '../../../scripts/perf/isolation.mjs'
 import {createAttestedRelay,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD} from '../../../scripts/native-fixture-http.mjs'
 import {acquireProfileLock, assertNoSystemOpenCodeConfig, attestNative} from './live-access.mjs'
 import {privateEnvironment} from './private-profile.mjs'
-import {launchFixture,onFixtureSignal,rustOrigin} from './fixture-host.mjs'
+import {launchFixture,launchRustFixture,onFixtureSignal,rustOrigin} from './fixture-host.mjs'
 
 export const title = 'Rune private journey'
 export const filename = 'journey.txt'
@@ -136,7 +136,7 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
     nativeRelay=await createAttestedRelay(daemon,pid,{requireClientAttestation:true,injectAuthorization:authorization})
     const ownedRust={CNRS_FIXTURE_PASSWORD:RELAY_PLACEHOLDER_PASSWORD,CNRS_SERVER_PASSWORD:password}
     try{
-      server=launchFixture(rust,[profile,path.join(profile,'backend.json'),'0','fixture-only'],{cwd:profile,shutdown:'shutdown\n',redact:secrets,env:assertPrivateChild({
+      server=launchRustFixture(rust,[profile,path.join(profile,'backend.json'),'0','fixture-only'],{cwd:profile,shutdown:'shutdown\n',redact:secrets,env:assertPrivateChild({
         ...env,...ownedRust,CNRS_FIXTURE_URL:nativeRelay.origin,CNRS_FIXTURE_STDIN_STOP:'1',
         ...(mode==='web'?{CNRS_FIXTURE_UI_DIR:web}:{}),
       },ownedRust)})

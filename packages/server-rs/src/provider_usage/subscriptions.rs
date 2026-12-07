@@ -269,6 +269,9 @@ fn parse_claude_usage(p: &Value) -> Quota {
 }
 
 pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
+    if crate::bench::isolated_opencode() {
+        return Ok(Value::Null);
+    }
     let configured = app.settings.raw_config_owner("server").map_err(|_| ())?;
     let configured = match configured.get("environmentVariables") {
         None => None,

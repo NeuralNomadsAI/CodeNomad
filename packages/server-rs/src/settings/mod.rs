@@ -113,6 +113,9 @@ impl From<Unreadable> for Failure {
 
 impl Settings {
     pub fn open(location: Location) -> std::io::Result<Self> {
+        for path in [&location.config, &location.state, &location.legacy_json, &location.instances] {
+            crate::bench::checked_fixture_path(path)?;
+        }
         migrate::layout(&location)?;
         Ok(Self::new(location))
     }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {spawnFixtureChild as spawn} from '../../../scripts/native-fixture-guards.mjs'
+import {spawnFixtureChild as spawn,spawnRustFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {once} from 'node:events'
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises'
 import {createServer, request} from 'node:http'
@@ -33,7 +34,7 @@ git('-c','user.name=Fixture','-c','user.email=fixture@example.test','-c','commit
 const counts = {nativeCreates:0,nativePrompts:0,forwardedCreates:0,lostCreations:0}
 const sessions = []
 const promptedSessions = []
-const native = createServer(async (req,res) => {
+const native = fixtureEndpoint(async (req,res) => {
   const url = new URL(req.url,'http://127.0.0.1')
   let raw = ''
   for await (const chunk of req) raw += chunk
@@ -67,7 +68,7 @@ const native = createServer(async (req,res) => {
   res.writeHead(404).end()
 })
 await new Promise(resolve=>native.listen(0,'127.0.0.1',resolve))
-const rust = spawn(serverBinary,[profile,path.join(profile,'identity.json'),'0','synthetic-only'],{
+const rust = spawnRustFixtureChild(serverBinary,[profile,path.join(profile,'identity.json'),'0','synthetic-only'],{
   cwd:profile,windowsHide:true,stdio:['pipe','pipe','pipe'],
   env:{...env,CNRS_SERVER_PASSWORD:'fixture-backend',CNRS_FIXTURE_URL:`http://127.0.0.1:${native.address().port}/`,
     CNRS_FIXTURE_PASSWORD:'fixture-native',CNRS_FIXTURE_STDIN_STOP:'1'},
@@ -88,6 +89,10 @@ try {
     body:JSON.stringify({username:'codenomad',password:'fixture-backend'})})
   assert.equal(login.status,200)
   const cookie = login.headers.get('set-cookie').split(';')[0]
+  const recent = await fetch(`${origin}/api/storage/state/ui`,{method:'PATCH',
+    headers:{cookie,'content-type':'application/json'},
+    body:JSON.stringify({recentFolders:[{path:project,projectName:'Memory fixture project',lastAccessed:Date.now()}]})})
+  assert(recent.ok, 'The fixture project must be listed in Recents')
   proxy = createServer(async(req,res)=>{
     const url = new URL(req.url,origin)
     if (files.has(url.pathname)) {
@@ -127,21 +132,17 @@ try {
   const click = name=>button(name).click({force:true,timeout:15_000})
   await page.goto(`http://127.0.0.1:${proxy.address().port}/?locale=en`)
   await click('Connect')
-  await button('Open').waitFor({state:'attached',timeout:10_000})
-  const field = page.locator('textarea:focus')
-  for (let i=0; i<16 && (!await field.count() || await field.getAttribute('aria-label')!=='Folder'); i++) {
-    await page.keyboard.press('Tab')
-    await page.waitForTimeout(20)
-  }
-  assert.equal(await field.getAttribute('aria-label',{timeout:3000}),'Folder')
-  await field.fill(project)
-  await page.keyboard.press('Enter')
-  await page.getByText('No session selected',{exact:true}).waitFor({state:'attached'})
+  await page.getByRole('button',{name:/^Memory fixture project · /}).click({force:true,timeout:15_000})
+  await page.getByText('Start a conversation',{exact:true}).waitFor({state:'attached'})
   await click('Settings')
-  await page.getByRole('radio',{name:'About you',exact:true}).click({force:true})
+  const chooseAboutYou = async () => {
+    await page.getByRole('combobox',{name:'Memory scope',exact:true}).click({force:true})
+    await page.getByRole('option',{name:'About you',exact:true}).click({force:true})
+  }
+  await chooseAboutYou()
   const confirm = async (before) => {
     await page.getByRole('button',{name:/^Entries 1\/60/}).waitFor({state:'attached'})
-    await click('Tidy up')
+    await button('Tidy up').first().click({force:true,timeout:15_000})
     await page.getByText('Review and tidy “About you” in a new project session?',{exact:true}).waitFor({state:'attached'})
     assert.equal(counts.nativeCreates,before,'No new creation before consent')
     await button('Tidy up').last().click({force:true})
@@ -151,7 +152,7 @@ try {
     const alert = page.getByText("Cleanup could not be confirmed. Check the project's sessions before trying again.",{exact:true})
     await alert.waitFor({state:'attached'})
     // Activate the visible control if projected, or attempt keyboard activation.
-    if (await button('Tidy up').count()) await click('Tidy up')
+    if (await button('Tidy up').count()) await button('Tidy up').first().click({force:true,timeout:15_000})
     else await page.keyboard.press('Enter')
     assert.equal(await page.getByText('Review and tidy “About you” in a new project session?',{exact:true}).count(),0)
     assert.deepEqual(counts,{nativeCreates:1,nativePrompts:0,forwardedCreates:1,lostCreations:1})
@@ -159,6 +160,7 @@ try {
     const inventory = await fetch(`${origin}${creationPath}`,{headers:{cookie}})
     assert((await inventory.json()).data.some(row=>row.id===sessions[0].id),'the created session remains discoverable')
     await click('Settings')
+    await chooseAboutYou()
     await alert.waitFor({state:'detached'})
     await confirm(1)
   }

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "../native-fixture-guards.mjs"
+import { fixtureChildPid, spawnFixtureChild, spawnRustFixtureChild, stopFixtureChild } from "../native-fixture-guards.mjs"
 import { createAttestedFetch, createStreamRedactor, fixtureAttestationEnv, redactSecrets, resolveLocalExecutable, withoutFixtureProxy } from "../native-fixture-http.mjs"
 import { registerFixtureChild } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { privatePath } from "./isolation.mjs"
@@ -24,7 +24,8 @@ export async function withBackend(daemon, tree, root, followLongReplies, run, {r
     "--ui-dir", path.dirname(assetsDirectory(tree)), "--config", config, "--workspace-root", daemon.project,
   ]]
   const group = process.platform !== "win32"
-  const child = spawnFixtureChild(...command, { env: withoutFixtureProxy({ ...daemon.env, CLI_CONFIG: config, ...(resolvedRust ? {} : { PERF_SERVER_DIST: path.join(tree, "packages/server/dist") }),
+  const spawn = resolvedRust ? spawnRustFixtureChild : spawnFixtureChild
+  const child = spawn(...command, { env: withoutFixtureProxy({ ...daemon.env, CLI_CONFIG: config, ...(resolvedRust ? {} : { PERF_SERVER_DIST: path.join(tree, "packages/server/dist") }),
     PERF_DAEMON_URL: daemon.url, PERF_DAEMON_PID: String(daemon.pid), CODENOMAD_SERVER_PASSWORD: password,
     ...(resolvedRust
       ? {CNRS_FIXTURE_URL: daemon.relayUrl ?? daemon.url, CNRS_FIXTURE_PASSWORD: daemon.relayPassword ?? daemon.password, CNRS_SERVER_PASSWORD: password, CNRS_FIXTURE_STDIN_STOP: "1"}

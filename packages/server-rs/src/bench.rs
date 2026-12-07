@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{auth, host};
 
+mod fixture_daemon;
 mod fixture_env;
 
 fn on(name: &str) -> bool {
@@ -22,6 +23,7 @@ fn on(name: &str) -> bool {
 }
 
 static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static FIXTURE_ENDPOINT: OnceLock<(reqwest::Url, String)> = OnceLock::new();
 
 /// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
@@ -99,8 +101,8 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
 }
 
 /// The fixture daemon (`CNRS_FIXTURE_URL`, `CNRS_FIXTURE_PASSWORD`), in place of the CLI lifecycle.
-pub fn native_endpoint() -> Result<(String, String), env::VarError> {
-    Ok((env::var("CNRS_FIXTURE_URL")?, env::var("CNRS_FIXTURE_PASSWORD")?))
+pub fn native_endpoint() -> Option<&'static (reqwest::Url, String)> {
+    FIXTURE_ENDPOINT.get()
 }
 pub fn native_endpoint_set() -> bool {
     FIXTURE_ROOT.get().is_some()
@@ -180,6 +182,22 @@ pub fn skip_user_path() -> bool {
 /// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
 pub fn isolated_opencode() -> bool {
     native_endpoint_set()
+}
+
+pub async fn attest_fixture_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    if isolated_opencode() {
+        FIXTURE_ENDPOINT.set(fixture_daemon::attest().await?).map_err(|_| "The fixture daemon was already attested")?;
+    }
+    Ok(())
+}
+
+pub fn checked_fixture_path(path: &Path) -> std::io::Result<std::borrow::Cow<'_, Path>> {
+    if !isolated_opencode() {
+        return Ok(std::borrow::Cow::Borrowed(path));
+    }
+    fixture_opencode_path(path)
+        .map(std::borrow::Cow::Owned)
+        .ok_or_else(|| std::io::Error::other("Path escapes the private fixture root"))
 }
 
 pub fn fixture_opencode_path(path: &Path) -> Option<PathBuf> {

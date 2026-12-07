@@ -22,8 +22,11 @@ tool directories. OpenCode executable probes and installation stay inside the fi
 Login-start is unavailable under an injected daemon.
 The optional fifth positional argument sets the private root when it differs from the workspace
 root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
+Positional launchers use the shared preparation to issue a private, one-use daemon challenge.
+The server proves ownership through the fixture mock or PID-attested relay before sending credentials.
 The fixture stops both processes and removes the private profile when the callback settles or
-it receives SIGINT or SIGTERM.
+it receives SIGINT or SIGTERM. Shutdown gives preparation twelve seconds to settle before
+discarding the profile and exiting.
 
 - `fixture.root` holds the test's project folders; `openWorkspace(directory = root)`
   opens one through HTTP and returns the workspace record.
@@ -64,6 +67,7 @@ Use `<private-prefix>/node_modules/@opencode/cli-windows-x64/bin/opencode.exe`.
 Select the matching platform package on macOS and Linux, where the binary is
 `bin/opencode`. The platform packages contain the executable directly and work
 with npm 12's install-script policy. Pass the prefix through `cliInstallRoot`
-or `CODENOMAD_NATIVE_CLI_ROOT`. A relative `cli` can select an executable
+or `CODENOMAD_NATIVE_CLI_ROOT`; the private npm prefix is separate from the user's home and
+other per-user directories. A relative `cli` can select an executable
 prepared inside the fixture itself. The daemon and backend receive a PATH
 containing only system directories and the Git and Node tool directories.

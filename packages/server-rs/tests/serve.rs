@@ -130,16 +130,16 @@ fn choose_scratch_base(temp: &Path, actual_home: Option<&Path>, cargo_tmp: Optio
             .is_some_and(|canonical| actual_home.as_ref().is_none_or(|home| !canonical.starts_with(home)))
     };
     if outside_home(temp) && !inside_git_tree(temp) {
-        return temp.to_path_buf();
+        return dunce::canonicalize(temp).expect("scratch directory was canonicalizable");
     }
     if let Some(cargo_tmp) = cargo_tmp
         && fs::create_dir_all(cargo_tmp).is_ok()
         && outside_home(cargo_tmp)
         && !inside_git_tree(cargo_tmp)
     {
-        return cargo_tmp.to_path_buf();
+        return dunce::canonicalize(cargo_tmp).expect("Cargo scratch directory was canonicalizable");
     }
-    temp.to_path_buf()
+    dunce::canonicalize(temp).unwrap_or_else(|_| temp.to_path_buf())
 }
 
 fn scratch_base() -> PathBuf {
@@ -191,6 +191,29 @@ fn private_fixture_environment(command: &mut Command, root: &Path) {
     }
     #[cfg(not(windows))]
     command.env("PATH", "/usr/bin:/bin");
+}
+
+async fn owned_mock(root: &Path, stub: axum::Router) -> (String, PathBuf) {
+    use axum::{extract::Path as RoutePath, routing::get};
+    use sha2::{Digest, Sha256};
+    use uuid::Uuid;
+    let id = Uuid::new_v4();
+    let secret = Uuid::new_v4();
+    let proof = root.join(format!("proof-{id}.json"));
+    fs::write(&proof, serde_json::json!({"id":id,"secret":secret}).to_string()).unwrap();
+    let stub = stub.route(
+        "/__codenomad_fixture/{id}/{challenge}",
+        get(move |RoutePath((received, challenge)): RoutePath<(Uuid, Uuid)>| async move {
+            if received != id {
+                return (axum::http::StatusCode::NOT_FOUND, String::new());
+            }
+            (axum::http::StatusCode::OK, format!("{:x}", Sha256::digest(format!("{secret}:{challenge}"))))
+        }),
+    );
+    let native = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", native.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(native, stub).await.unwrap() });
+    (url, proof)
 }
 
 impl Server {
@@ -655,8 +678,6 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
     let directory = dunce::canonicalize(&project).unwrap();
-    let native = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let native_url = format!("http://{}/", native.local_addr().unwrap());
     let waiting = std::sync::Arc::new(tokio::sync::Notify::new());
     let entered = waiting.clone();
     let stub = axum::Router::new()
@@ -671,7 +692,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
                 std::future::pending::<axum::http::StatusCode>().await
             }),
         );
-    tokio::spawn(async move { axum::serve(native, stub).await });
+    let (native_url, proof) = owned_mock(&root, stub).await;
     let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
@@ -685,6 +706,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
         .env("GIT_CEILING_DIRECTORIES", &root)
         .env("CNRS_SERVER_PASSWORD", "fixture-only")
         .env("CNRS_FIXTURE_URL", native_url)
+        .env("CNRS_FIXTURE_PROOF", proof)
         .env("CNRS_FIXTURE_PASSWORD", "fixture-daemon")
         .env("CNRS_FIXTURE_STDIN_STOP", "1")
         .args([root.as_os_str(), root.join("identity.json").as_os_str(), "0".as_ref(), "fixture".as_ref()])

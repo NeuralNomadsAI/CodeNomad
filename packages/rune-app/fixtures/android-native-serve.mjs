@@ -155,12 +155,16 @@ export async function runAndroidNativeServe({
   assert(values.password===undefined||values.password.length>=8,'Pass --password of at least 8 characters')
   const password=values.password??randomUUID(),nativePassword=randomUUID(),requests=path.join(profile,'native-requests.log')
   const upstream=await syntheticOpenCode({project,password:nativePassword,requests})
-  const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
-    CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
-  // The fourth argument names no executable: with the synthetic endpoint set, none is started.
-  const args=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
-  const server=spawnChild(serverBinary,args,
-    {cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  let server
+  try{
+    const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
+      CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
+    const args=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
+    server=spawnChild(serverBinary,args,{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  }catch(error){
+    await upstream.close()
+    throw error
+  }
   let spawnError=null
   server.once('error',error=>{spawnError=error})
   server.stdin?.on('error',()=>{})

@@ -3,6 +3,7 @@ import {writeFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createAttestedFetch,createStreamRedactor,fixtureTarget,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
+import {prepareRustFixtureLaunch} from '../../../scripts/native-fixture-environment.mjs'
 
 const activeChildren=new Set()
 const signalAborts=new Set()
@@ -30,8 +31,14 @@ function onSignal(signal){
     await Promise.allSettled([...signalCleanups].map(cleanup=>cleanup()))
   })()
   Promise.race([teardown,delay(10000,undefined,{ref:false})])
-    .finally(()=>Promise.allSettled(finalizers.map(cleanup=>Promise.resolve().then(cleanup))))
-    .finally(()=>process.exit(signal==='SIGINT'?130:143))
+    .catch(()=>{})
+    .then(()=>Promise.allSettled(finalizers.map(cleanup=>Promise.resolve().then(cleanup))))
+    .then(results=>{
+      for(const result of results){
+        if(result.status==='fulfilled'&&typeof result.value==='function')try{result.value()}catch{}
+      }
+      process.exit(signal==='SIGINT'?130:143)
+    })
 }
 export function fixtureShuttingDown(){return cleaningSignals}
 export function registerFixtureChild(stop){
@@ -108,6 +115,11 @@ export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=
 }
 
 export const rustOrigin=stdout=>stdout.match(/^(http:\/\/127\.0\.0\.1:\d+)\r?\n/m)?.[1]
+
+export function launchRustFixture(binary,args,options){
+  const env={...options.env}
+  return launchFixture(binary,prepareRustFixtureLaunch(args,env),{...options,env})
+}
 
 export async function signInFixture(origin,password,targetPid){
   assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)

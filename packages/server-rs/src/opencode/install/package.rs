@@ -71,7 +71,18 @@ fn integrity(manifest: &Value) -> Result<Vec<u8>, String> {
 
 /// Downloads `manifest`'s tarball into `file`, hashing it on the way; a hash other than
 /// `dist.integrity` removes the file before anything reads it.
-pub async fn download(client: &Client, config: &Config, manifest: &Value, file: &Path) -> Result<fs::File, String> {
+#[derive(Debug)]
+pub struct VerifiedArchive {
+    file: fs::File,
+    digest: Vec<u8>,
+}
+
+pub async fn download(
+    client: &Client,
+    config: &Config,
+    manifest: &Value,
+    file: &Path,
+) -> Result<VerifiedArchive, String> {
     let expected = integrity(manifest)?;
     let url = manifest["dist"]["tarball"].as_str().and_then(|u| Url::parse(u).ok());
     let url = url.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or_else(|| failed("tarball"))?;
@@ -103,13 +114,40 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
         return Err(format!("integrity_mismatch: {name} does not match its registry integrity"));
     }
     out.rewind().map_err(|_| "Cannot rewind the verified OpenCode download".to_owned())?;
-    Ok(out)
+    Ok(VerifiedArchive { file: out, digest: expected })
+}
+
+struct HashingReader<R> {
+    inner: R,
+    digest: Sha512,
+    bytes: u64,
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(out)?;
+        self.digest.update(&out[..count]);
+        self.bytes += count as u64;
+        Ok(count)
+    }
+}
+
+pub fn extract(archive: VerifiedArchive, wanted: &[(&str, &Path)]) -> Result<(), String> {
+    // Hash the compressed bytes actually consumed by the decoder, including buffered bytes.
+    // Extracted files remain in staging until this second integrity check succeeds.
+    let mut reader = HashingReader { inner: archive.file.take(MAX_TARBALL + 1), digest: Sha512::new(), bytes: 0 };
+    let extraction = extract_entries(&mut reader, wanted);
+    std::io::copy(&mut reader, &mut std::io::sink()).map_err(|_| failed("cannot recheck archive integrity"))?;
+    if reader.bytes > MAX_TARBALL || reader.digest.finalize().as_slice() != archive.digest {
+        return Err("integrity_mismatch: OpenCode archive changed before extraction".into());
+    }
+    extraction
 }
 
 /// Copies the regular files of `tarball` whose path below its top folder is in `wanted` to the
 /// paired targets. Any link, device or unsafe path in the archive refuses the whole package; the
 /// targets come from the caller, never from entry names.
-pub fn extract(tarball: impl Read, wanted: &[(&str, &Path)]) -> Result<(), String> {
+fn extract_entries(tarball: impl Read, wanted: &[(&str, &Path)]) -> Result<(), String> {
     let invalid = |why: &str| format!("Unsafe OpenCode package ({why})");
     let mut tar = flate2::read::GzDecoder::new(std::io::BufReader::new(tarball));
     let mut found = vec![false; wanted.len()];
@@ -361,7 +399,10 @@ mod tests {
             ]),
         )
         .unwrap();
-        let admitted = fs::File::open(&archive).unwrap();
+        let admitted = VerifiedArchive {
+            file: fs::File::open(&archive).unwrap(),
+            digest: Sha512::digest(fs::read(&archive).unwrap()).to_vec(),
+        };
         fs::rename(&archive, dir.join("original.tgz")).unwrap();
         fs::write(&archive, tgz(&[("package/package.json", b'0', b"replacement")])).unwrap();
         extract(admitted, &[("package.json", &manifest), ("bin/opencode", &binary)]).unwrap();
@@ -373,14 +414,34 @@ mod tests {
         ] {
             fs::write(&archive, tgz(&bad)).unwrap();
             assert!(
-                extract(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)]).unwrap_err().contains(why),
+                extract_entries(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)])
+                    .unwrap_err()
+                    .contains(why),
                 "{why}"
             );
         }
         fs::write(&archive, tgz(&[("package/other", b'0', b"x")])).unwrap();
         assert_eq!(
-            extract(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)]).unwrap_err(),
+            extract_entries(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)]).unwrap_err(),
             "The OpenCode package has no package.json"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn extraction_rechecks_the_bytes_read_from_a_modified_verified_handle() {
+        let dir = crate::shared::test_dir("install-modified-archive");
+        fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("archive.tgz");
+        let original = tgz(&[("package/package.json", b'0', b"verified manifest")]);
+        fs::write(&archive, &original).unwrap();
+        let admitted =
+            VerifiedArchive { file: fs::File::open(&archive).unwrap(), digest: Sha512::digest(&original).to_vec() };
+        fs::write(&archive, tgz(&[("package/package.json", b'0', b"replacement")])).unwrap();
+        assert!(
+            extract(admitted, &[("package.json", &dir.join("package.json"))])
+                .unwrap_err()
+                .starts_with("integrity_mismatch:")
         );
         fs::remove_dir_all(dir).unwrap();
     }

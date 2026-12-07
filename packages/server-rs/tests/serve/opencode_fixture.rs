@@ -15,6 +15,159 @@ impl Drop for Scratch {
     }
 }
 
+fn fixture_command(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command.env_clear();
+    private_fixture_environment(&mut command, root);
+    command
+        .args([root.as_os_str(), root.join("identity.json").as_os_str(), "0".as_ref(), "fixture".as_ref()])
+        .env("CNRS_FIXTURE_PASSWORD", "private-password")
+        .env("CNRS_SERVER_PASSWORD", "fixture-only")
+        .kill_on_drop(true);
+    command
+}
+
+#[tokio::test]
+async fn injected_opencode_refuses_an_unproven_listener_without_sending_credentials() {
+    let scratch = Scratch(scratch("unproven-daemon"));
+    let root = &scratch.0;
+    fs::create_dir_all(root).unwrap();
+    let (_, proof) = owned_mock(root, axum::Router::new()).await;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let stub = axum::Router::new().fallback(move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+        let record = record.clone();
+        async move {
+            record.lock().unwrap().push((uri.path().to_owned(), headers.contains_key("authorization")));
+            "not a fixture proof"
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
+    let result = timeout(
+        Duration::from_secs(12),
+        fixture_command(root).env("CNRS_FIXTURE_URL", url).env("CNRS_FIXTURE_PROOF", proof).output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!result.status.success() && result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Fixture daemon did not prove ownership"));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].0.starts_with("/__codenomad_fixture/") && !seen[0].1);
+}
+
+#[tokio::test]
+async fn injected_opencode_refuses_a_derived_config_path_outside_the_root() {
+    let scratch = Scratch(scratch("escaped-config"));
+    let root = scratch.0.join("fixture");
+    let config = root.join("config");
+    let foreign = scratch.0.join("foreign");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&foreign).unwrap();
+    let witness = foreign.join("config.yaml");
+    fs::write(&witness, "server: {}\n").unwrap();
+    let derived = config.join("config.yaml");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&witness, &derived).unwrap();
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_file(&witness, &derived).is_err() {
+        // A junction is available without the optional Windows symlink privilege.
+        assert!(
+            Command::new("cmd.exe")
+                .creation_flags(0x0800_0000)
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&derived)
+                .arg(&foreign)
+                .output()
+                .await
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    let (url, proof) = owned_mock(&root, axum::Router::new()).await;
+    let result = timeout(
+        Duration::from_secs(12),
+        fixture_command(&root)
+            .env("CNRS_FIXTURE_URL", url)
+            .env("CNRS_FIXTURE_PROOF", proof)
+            .env("CLI_CONFIG", &config)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!result.status.success() && result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Path escapes the private fixture root"));
+    assert_eq!(fs::read_to_string(witness).unwrap(), "server: {}\n");
+    assert!(!foreign.join("config.yaml.server-id").exists());
+}
+
+#[tokio::test]
+async fn injected_opencode_refuses_storage_from_a_copied_managed_plugin_shim() {
+    let scratch = Scratch(scratch("escaped-plugin"));
+    let root = scratch.0.join("fixture");
+    let config = root.join("native-config");
+    let foreign = scratch.0.join("foreign/session-pruning");
+    let assets = root.join("assets");
+    fs::create_dir_all(config.join("plugins")).unwrap();
+    fs::create_dir_all(&foreign).unwrap();
+    fs::create_dir_all(assets.join("session-pruning")).unwrap();
+    fs::write(assets.join("session-pruning/plugin.mjs"), "test bundle").unwrap();
+    let old = reqwest::Url::from_file_path(foreign.join(format!("{}.mjs", "a".repeat(64)))).unwrap();
+    let shim = format!(
+        "// Managed by CodeNomad: session pruning lifecycle v1\nimport {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
+        json!(old.as_str()),
+        json!(foreign.join("presence"))
+    );
+    let entry = config.join("plugins/codenomad-session-pruning.ts");
+    fs::write(&entry, &shim).unwrap();
+    let discovery = config.clone();
+    let stub = axum::Router::new().route(
+        "/api/config",
+        axum::routing::get(move || async move { axum::Json(json!([{"type":"directory","path":discovery}])) }),
+    );
+    let (url, proof) = owned_mock(&root, stub).await;
+    let identity = root.join("identity.json");
+    let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
+    let mut server = Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |cmd| {
+        cmd.env("CNRS_FIXTURE_URL", url)
+            .env("CNRS_FIXTURE_PROOF", proof)
+            .env("CNRS_FIXTURE_PASSWORD", "private-password")
+            .env("CNRS_SERVER_PASSWORD", "fixture-only")
+            .env("CNRS_FIXTURE_STDIN_STOP", "1")
+            .env("CNRS_PLUGIN_PROFILE_ROOT", &root)
+            .env("CNRS_PLUGIN_ASSETS", &assets)
+            .env("CNRS_PROVISION_PLUGINS", "session-pruning");
+    });
+    assert!(server.line().await.starts_with("http://127.0.0.1:"));
+    let status_file = identity.with_extension("data").join("plugin-provision.json");
+    let status: Value = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(bytes) = fs::read(&status_file)
+                && let Ok(status) = serde_json::from_slice::<Value>(&bytes)
+                && !status["error"].is_null()
+            {
+                break status;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(status["state"], "failed");
+    assert!(status["error"].as_str().unwrap().contains("Path escapes the private fixture root"), "{status}");
+    assert_eq!(fs::read_to_string(entry).unwrap(), shim);
+    assert_eq!(fs::read_dir(foreign).unwrap().count(), 0);
+    server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
+}
+
 #[tokio::test]
 async fn injected_opencode_cannot_use_host_setup() {
     let scratch = Scratch(scratch("private-opencode"));
@@ -47,9 +200,11 @@ async fn injected_opencode_cannot_use_host_setup() {
 
     let identity = fixture.join("identity.json");
     let args = [fixture.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
+    let (native_url, proof) = owned_mock(&fixture, axum::Router::new()).await;
     let mut server = Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |cmd| {
         cmd.env_clear()
-            .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
+            .env("CNRS_FIXTURE_URL", native_url)
+            .env("CNRS_FIXTURE_PROOF", proof)
             .env("CNRS_FIXTURE_PASSWORD", "placeholder")
             .env("CNRS_SERVER_PASSWORD", "fixture-only")
             .env("CNRS_FIXTURE_STDIN_STOP", "1")

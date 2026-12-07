@@ -2,8 +2,9 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { constants, accessSync, realpathSync } from "node:fs"
 import { access } from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
-import { launchFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedRelay, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { withProductRuntime } from "./native-product-fixture.mjs"
 import { sseReader } from "./perf/lib.mjs"
@@ -39,13 +40,17 @@ export async function withCodenomadRs({
         /^cli(?:-[a-z0-9-]+)?$/.test(relative[2]) && relative[3] === "bin" &&
         /^opencode(?:\.exe)?$/.test(relative[4]), "OpenCode CLI must belong to the allowlisted private npm install")
       accessSync(path.join(prefix, "package-lock.json"), constants.R_OK)
-      if (process.platform === "win32" && process.env.APPDATA) {
-        let userNpm = path.join(process.env.APPDATA, "npm")
-        try { userNpm = realpathSync.native(userNpm) } catch (error) {
+      const locationNames = /^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|XDG_(CONFIG|DATA|STATE|CACHE)_HOME|XDG_RUNTIME_DIR|npm_config_prefix)$/i
+      const userLocations = [os.homedir(), ...Object.entries(process.env)
+        .filter(([name]) => locationNames.test(name)).map(([, value]) => value)]
+      for (let location of userLocations.filter(isLocalAbsolutePath)) {
+        try { location = realpathSync.native(location) } catch (error) {
           if (error.code !== "ENOENT") throw error
         }
-        assert(!within(userNpm, candidate), "The user's OpenCode installation cannot be used by the fixture")
+        assert(path.relative(location, prefix) && !within(location, prefix) && !within(prefix, location),
+          "The private OpenCode install root must be separate from the user's directories")
       }
+      assert(path.dirname(prefix) !== prefix, "The private OpenCode install must be in a dedicated directory")
     }
     accessSync(candidate, constants.X_OK)
     return candidate
@@ -71,7 +76,7 @@ export async function withCodenomadRs({
     const lifetime = new AbortController()
     const untrackSignal = onFixtureSignal(() => relay.close(), () => lifetime.abort())
     try {
-      host = launchFixture(server, [root, path.join(root, "identity.json"), "0", "fixture-opencode"], {
+      host = launchRustFixture(server, [root, path.join(root, "identity.json"), "0", "fixture-opencode"], {
         cwd: root,
         env: {
           ...stripFixtureServerSecrets(env),

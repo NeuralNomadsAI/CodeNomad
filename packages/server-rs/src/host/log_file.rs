@@ -190,6 +190,7 @@ impl LogFile {
         if self.file.is_some() {
             return Ok(());
         }
+        crate::bench::checked_fixture_path(&self.path)?;
         if let Some(config_dir) = &self.private_config_dir {
             reject_link_or_reparse_dir(config_dir)?;
             crate::shared::data_owner::protect(config_dir)?;
@@ -219,6 +220,8 @@ impl LogFile {
     }
 
     fn rotate(&mut self) -> io::Result<()> {
+        crate::bench::checked_fixture_path(&self.path)?;
+        crate::bench::checked_fixture_path(&previous_log_file(&self.path))?;
         // Close our handle first so Windows permits replacing the previous file.
         self.file = None;
         // Another backend may hold either file open: keep appending and retry a file later.

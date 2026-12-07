@@ -105,6 +105,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     if !root.to_str().is_some_and(files::paths::local_absolute) {
         return Err("Workspace root must be a local absolute path".into());
     }
+    bench::attest_fixture_daemon().await?;
     let auth = auth::Auth::new(launch.auth)?;
     if let Some(token) = auth.bootstrap_token().filter(|_| launch.serve) {
         host::line(&format!("CODENOMAD_BOOTSTRAP_TOKEN:{token}"));

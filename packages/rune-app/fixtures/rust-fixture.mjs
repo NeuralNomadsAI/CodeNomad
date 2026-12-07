@@ -1,8 +1,8 @@
 // Real, unmodified CodeNomad Rust server; only its upstream OpenCode service is synthetic.
 import assert from 'node:assert/strict'
-import {createServer} from 'node:http'
+import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {execFileSync} from 'node:child_process'
-import {fixtureChildPid,spawnFixtureChild as spawn,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureChildPid,spawnFixtureChild as spawn,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createAttestedFetch,createAttestedRelay,RELAY_PLACEHOLDER_PASSWORD,stripFixtureServerSecrets,verifyLoopbackListenerOwner} from '../../../scripts/native-fixture-http.mjs'
 import {mkdir, writeFile} from 'node:fs/promises'
 import path from 'node:path'
@@ -52,7 +52,7 @@ const commands = []
 let attachmentPrompts=0, attachmentReads=0, projectionReads=0
 let turn = 0
 const backendPassword=randomUUID(),nativePassword=randomUUID()
-const upstream = createServer(async(req,res)=>{
+const upstream = fixtureEndpoint(async(req,res)=>{
   const url = new URL(req.url,'http://127.0.0.1')
   requests.push(`${req.method} ${url.pathname}`)
   assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${nativePassword}`).toString('base64')}`)
@@ -165,7 +165,7 @@ await new Promise(r=>upstream.listen(0,'127.0.0.1',r))
 Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http://127.0.0.1:${upstream.address().port}/`,
   CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,
   CODENOMAD_REMOTE_CONTROL:'disabled',RUST_BACKTRACE:'1'})
-const server=spawn(serverBinary,
+const server=spawnRustFixtureChild(serverBinary,
   [path.dirname(project),path.join(profile,'identity.json'),'0','synthetic-only'],{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
 const serverClosed=new Promise(r=>server.once('close',r))
 let log='',stdoutLog='';server.stdout.on('data',d=>{stdoutLog+=d;log+=d});server.stderr.on('data',d=>log+=d)

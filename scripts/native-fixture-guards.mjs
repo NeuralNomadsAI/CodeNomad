@@ -35,10 +35,6 @@ export function spawnFixtureChild(command, args, options) {
     throw new Error("The fixture launcher accepts executable arguments and standard streams only")
   }
   const env = { ...(options?.env ?? process.env), CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
-  if (env.CNRS_FIXTURE_URL && (args.length === 4 || args.length === 5) &&
-      path.isAbsolute(args[0]) && path.isAbsolute(args[1]) && /^\d+$/.test(args[2])) {
-    args = prepareRustFixtureLaunch(args, env)
-  }
   const inheritedGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)
   const requestedGrace = options?.graceMs != null ? Math.floor(options.graceMs / 2) : 0
   const graceCandidates = [inheritedGrace, requestedGrace].filter(v => Number.isFinite(v) && v >= 50 && v <= 2000)
@@ -119,6 +115,11 @@ export function spawnFixtureChild(command, args, options) {
     child.once("error", () => finish(undefined))
   }))
   return child
+}
+
+export function spawnRustFixtureChild(command, args, options) {
+  const env = { ...options.env }
+  return spawnFixtureChild(command, prepareRustFixtureLaunch(args, env), { ...options, env })
 }
 
 export async function fixtureChildPid(child, timeoutMs = 10_000) {

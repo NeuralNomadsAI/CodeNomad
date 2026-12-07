@@ -6,7 +6,8 @@ import {createServer,request} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {privateEnvironment} from './private-profile.mjs'
-import {spawnFixtureChild as spawn,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {spawnFixtureChild as spawn,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 
 const repository=path.resolve(import.meta.dirname,'../../..')
 const write=process.argv.includes('--write')
@@ -34,7 +35,7 @@ await copyFile(source,binary);proof.serverSha256=createHash('sha256').update(awa
 const password=randomUUID(),nativePassword=randomUUID(),env=await privateEnvironment(root)
 let server,serverStopped,cargo,cargoStopped,proxy,failure,serverLog='',clientLog='',cookie,origin,workspace
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-const fake=createServer((req,res)=>{
+const fake=fixtureEndpoint((req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');proof.nativeRequests.push({method:req.method,path:url.pathname})
   res.setHeader('content-type','application/json')
   if(req.method==='GET'&&url.pathname==='/api/location'&&url.searchParams.get('location[directory]')===directory)
@@ -49,7 +50,7 @@ const call=async(route,method='GET',body)=>{
   assert(response.ok,`Fixture setup ${method} ${route}: ${response.status}`);return response
 }
 try{
-  server=spawn(binary,[root,path.join(root,'identity.json'),'0','fixture-only'],{cwd:root,windowsHide:true,stdio:['pipe','pipe','pipe'],
+  server=spawnRustFixtureChild(binary,[root,path.join(root,'identity.json'),'0','fixture-only'],{cwd:root,windowsHide:true,stdio:['pipe','pipe','pipe'],
     env:{...env,CNRS_FIXTURE_URL:`http://127.0.0.1:${fake.address().port}/`,CNRS_FIXTURE_PASSWORD:nativePassword,
       CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_STDIN_STOP:'1'}})
   let spawnError

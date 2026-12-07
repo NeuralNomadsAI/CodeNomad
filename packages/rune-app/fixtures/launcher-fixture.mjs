@@ -1,6 +1,5 @@
 // Real CodeNomad Rust + synthetic OpenCode; no native window or user profile.
 import assert from 'node:assert/strict'
-import {createServer} from 'node:http'
 import {spawn,execFile} from 'node:child_process'
 import {spawnFixtureChild,stopFixtureChild,fixtureChildPid} from '../../../scripts/native-fixture-guards.mjs'
 import {RELAY_PLACEHOLDER_PASSWORD,createAttestedRelay,stripFixtureServerSecrets} from '../../../scripts/native-fixture-http.mjs'
@@ -18,7 +17,8 @@ import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.m
 import {webLiveFixture} from './web-live-fixture.mjs'
 import {seedGitImages} from '../../../scripts/rune/web-git-images.mjs'
 import {launchWeb} from './launcher-web.mjs'
-import {launchFixture,rustOrigin,signInFixture} from './fixture-host.mjs'
+import {launchRustFixture,rustOrigin,signInFixture} from './fixture-host.mjs'
+import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {assertWorktreeTestRoot} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {needsOwnedWindowsWorker} from './launcher-worker-guard.mjs'
 const webMoreActions=process.argv.includes('--web-mobile-more-actions')
@@ -237,7 +237,7 @@ let keyboardPermissionSettled=false,keyboardFormSettled=false
 if(withTools)stores.get('ses_existing').rows[1].content.push({type:'tool',id:'historical-read',name:'read',state:{status:'completed',input:{file:'synthetic.rs'},content:[{type:'text',text:'fn historical() {}'}]}})
 const control=controls?controlsFixture({records,stores,streams,project,stats}):null
 const backendPassword=randomUUID(),nativePassword=randomUUID()
-const upstream=createServer(async(req,res)=>{
+const upstream=fixtureEndpoint(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://127.0.0.1');requests.push(`${req.method} ${url.pathname}`)
     if(filesState||gitPanel)assert(!(url.pathname==='/api/session'&&req.method==='POST')&&!url.pathname.endsWith('/prompt'),'Read-only native session fixture')
@@ -502,7 +502,7 @@ let host,server,log='',client,clientRelay,androidCleanup,result=1,http,expired=f
 const webState={diagnostic:''}
 async function startServer(){
   const blockedCli=path.join(profile,'disabled-opencode-cli.exe')
-  host=launchFixture(serverBinary,[path.dirname(project),path.join(profile,'identity.json'),'0',blockedCli],
+  host=launchRustFixture(serverBinary,[path.dirname(project),path.join(profile,'identity.json'),'0',blockedCli],
     {cwd:profile,env,shutdown:'shutdown\n',graceMs:3000})
   server=host.child
   return host.ready(rustOrigin)
