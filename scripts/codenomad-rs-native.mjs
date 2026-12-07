@@ -22,7 +22,7 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, ...runtimeOptions
+  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, missions = false, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -88,6 +88,7 @@ export async function withCodenomadRs({
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
           CNRS_FIXTURE_STDIN_STOP: "1",
           CNRS_SERVER_PASSWORD: password,
+          ...(missions ? { CNRS_FIXTURE_MISSIONS_READ: "1", CNRS_FIXTURE_MISSIONS_RUN: "1" } : {}),
           ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
         },
         shutdown: "shutdown\n",

@@ -1,0 +1,77 @@
+import assert from "node:assert/strict"
+import { mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { tsImport } from "tsx/esm/api"
+import { until as waitFor } from "../../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "../codenomad-rs-native.mjs"
+
+export const missionsPlugin = "codenomad.missions"
+export const { CODENOMAD_MISSIONS_RPC: missionRpc } = await tsImport(
+  "../../packages/opencode-plugins/src/missions/rpc.ts", import.meta.url)
+
+export async function activePlugin(client, location, id, signal) {
+  const { data } = await client.plugin.list({ location }, { signal })
+  return data.find(entry => entry.id === id && entry.state.status === "active")
+}
+
+export function withMissions({ prepare, respond, ...options } = {}, run) {
+  return withCodenomadRs({
+    cli: process.argv[2], plugins: "missions", missions: true, prepare, respond, ...options,
+  }, async fixture => {
+    const { client, fetch, signal } = fixture
+    const workspace = await fixture.openWorkspace()
+    const { location, proxyPath } = workspace
+    const until = (check, label = "Missions fixture condition", timeout = 45_000) =>
+      waitFor(check, label, timeout, signal)
+    const plugin = await until(() => activePlugin(client, location, missionsPlugin, signal),
+      "the shipped Missions plugin becomes active")
+    const missionURL = `/api/workspaces/${workspace.id}/missions`
+    const http = async ({ method = "GET", url, payload, headers, authenticated }) => {
+      headers = new Headers(headers)
+      if (payload !== undefined) headers.set("content-type", "application/json")
+      const response = await fetch(url, {
+        method, headers, authenticated, body: JSON.stringify(payload),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+      })
+      const body = await response.text()
+      return { statusCode: response.status, body, bytes: Buffer.byteLength(body), json: () => JSON.parse(body) }
+    }
+    const create = async input => {
+      const result = await http({ method: "POST", url: missionURL, payload: input })
+      assert.equal(result.statusCode, 200, result.body)
+      return result.json().mission
+    }
+    const control = async (mission, action, requestId, extra = {}) => {
+      const result = await http({
+        method: "POST", url: `${missionURL}/${mission.id}/control`,
+        payload: { requestId, expectedRevision: mission.revision, action, ...extra },
+      })
+      assert.equal(result.statusCode, 200, result.body)
+      return result.json().mission
+    }
+    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control })
+  })
+}
+
+export async function writeProviderHook(root, { id, setup = "" }) {
+  const configDirectory = path.join(root, "config", "plugins")
+  await mkdir(configDirectory, { recursive: true })
+  await writeFile(path.join(configDirectory, `${id}.ts`), `
+    export default { id: ${JSON.stringify(id)}, async setup(ctx) {
+      await ctx.session.hook("http.request", event => {
+        event.request.headers.set("x-fixture-kind", event.kind)
+        event.request.headers.set("x-fixture-session", event.sessionID)
+      })
+      await ctx.session.hook("retry", event => { event.decision = { retry: false } })
+      ${setup}
+    } }`)
+}
+
+export const call = (tool, input, id) => ({ tool, input, id })
+
+export function providerDelta(answer) {
+  if (typeof answer === "string") return { role: "assistant", content: answer }
+  return { role: "assistant", tool_calls: [answer].flat().map(({ tool, input, id }, index) => ({
+    index, id, type: "function", function: { name: tool, arguments: JSON.stringify(input) },
+  })) }
+}

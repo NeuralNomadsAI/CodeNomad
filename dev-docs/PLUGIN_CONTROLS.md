@@ -427,6 +427,10 @@ guessed paths.
 
 ## Validation
 
+- `npm run test:missions-activation-native -- <absolute-isolated-cli>` checks
+  authenticated global hot activation across two Locations, tool visibility in the
+  same native conversation, and preservation of other JSONC settings. See
+  [Native fixtures](NATIVE_FIXTURES.md#missions) for setup.
 - Backend-owned plugin controls/sources, native package actions, MCP reads/toggles
   and skill discovery, missing owners, refusal handling, local wire parity and
   attachment revocation: `packages/ui/src/lib/backend-plugin-routing.test.ts`.

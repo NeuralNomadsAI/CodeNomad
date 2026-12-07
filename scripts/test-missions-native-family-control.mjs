@@ -1,0 +1,128 @@
+import assert from "node:assert/strict"
+import { setTimeout as delay } from "node:timers/promises"
+import { call, missionRpc, providerDelta, withMissions, writeProviderHook } from "./fixtures/missions-native.mjs"
+
+const markers = ["FAMILY_A", "FAMILY_B", "FAMILY_LEAF", "FAMILY_DEEP"]
+const turns = []
+const held = new Map()
+const launch = marker => call("subagent", { agent: "family_child", description: `Family ${marker}`,
+  prompt: `${marker}: hold until mission control.` }, `launch_${marker}`)
+const respond = async (request, response) => {
+  const { req, destroyed } = response
+  if (req.headers["x-fixture-kind"] !== "primary") return
+  const sessionID = req.headers["x-fixture-session"]
+  assert(sessionID)
+  const messages = JSON.stringify(request.messages)
+  const first = JSON.stringify(request.messages.find(message => message.role === "user")?.content ?? "")
+  const marker = markers.find(value => first.includes(value)) ?? "coordinator"
+  turns.push({ sessionID, messages })
+  const turn = turns.filter(value => value.sessionID === sessionID).length
+  assert(turns.length < 200, "Provider request budget")
+  if (turn === 1) {
+    if (marker === "coordinator") return providerDelta([launch("FAMILY_A"), launch("FAMILY_B")])
+    if (marker === "FAMILY_A") return providerDelta(launch("FAMILY_LEAF"))
+    if (marker === "FAMILY_LEAF") return providerDelta(launch("FAMILY_DEEP"))
+  }
+  const holdTurn = ["coordinator", "FAMILY_A", "FAMILY_LEAF"].includes(marker) ? 2 : 1
+  if (turn === holdTurn && !destroyed) {
+    held.set(marker, sessionID)
+    await new Promise(resolve => response.once("close", resolve))
+  }
+  return providerDelta(`${marker} done`)
+}
+
+await withMissions({
+  respond,
+  prepare: async ({ root }) => {
+    await writeProviderHook(root, { id: "missions.family.fixture" })
+    return {
+      update: "disable", snapshots: false, experimental: { subagent_depth: 4 },
+      permissions: [{ action: "*", resource: "*", effect: "allow" }, { action: "execute", resource: "*", effect: "deny" }],
+      agents: { family_child: { mode: "all", description: "Private recursive background fixture", steps: 12,
+        permissions: [{ action: "subagent", resource: "*", effect: "allow" }] } },
+    }
+  },
+}, async ({ client, location, until, create, control, signal }) => {
+  const info = await client.server.info()
+  const rpc = client.rpc(missionRpc)
+  const active = () => client.session.active({}, { signal })
+  const children = async parentID => (await client.session.list({ location, parentID, limit: 32 }, { signal })).data
+  const inbox = sessionID => client.session.inbox.list({ sessionID }, { signal })
+  const runningFamily = async label => {
+    held.clear()
+    let mission = await create({ requestId: `family-${label}-create`, objective: `Family ${label}`, template: "custom" })
+    const coordinator = mission.coordinatorSessionId
+    mission = await control(mission, "start", `family-${label}-start`)
+    await until(() => held.get("coordinator") === coordinator && markers.every(marker => held.has(marker)),
+      `${label}: whole family held`)
+    const [a, b, leaf, deep] = markers.map(marker => held.get(marker))
+    const family = { coordinator, a, b, leaf, deep }
+    assert.deepEqual((await children(coordinator)).map(value => value.id).sort(), [a, b].sort())
+    assert.deepEqual((await children(a)).map(value => value.id), [leaf])
+    assert.deepEqual((await children(leaf)).map(value => value.id), [deep])
+    const running = await active()
+    for (const id of Object.values(family)) assert(running[id], `${label}: ${id} active before control`)
+    const latest = (await rpc.snapshot({}, { location, signal })).missions.find(value => value.id === mission.id)
+    return { mission: latest, family }
+  }
+  const assertQuiet = async (label, family) => {
+    const ids = Object.values(family)
+    const running = await active()
+    assert.deepEqual(ids.filter(id => running[id]), [], `${label}: no family session remains active`)
+    for (const sessionID of ids) {
+      assert.equal((await client.session.get({ sessionID }, { signal })).outcome, "interrupted",
+        `${label}: ${sessionID} interrupted`)
+    }
+    const mark = turns.length
+    await delay(2_500, undefined, { signal })
+    assert.deepEqual(turns.slice(mark).filter(value => ids.includes(value.sessionID)), [], `${label}: no family wake`)
+    const after = await active()
+    assert.deepEqual(ids.filter(id => after[id]), [], `${label}: family stays inactive`)
+  }
+  const assertReceipt = (mission, family, action) => {
+    const acks = mission.control.receipts.map(receipt => receipt.nativeAcknowledgement)
+      .filter(ack => ack?.sessionID === family.coordinator && ack.action === action)
+    assert.equal(acks.length, 1, `${action}: one coordinator receipt`)
+    const [ack] = acks
+    assert.equal(ack.disposition, "interrupt-observed")
+    const { observed, interrupted, unconfirmed, complete, sessions } = ack.descendants
+    assert.deepEqual({ observed, interrupted, unconfirmed, complete },
+      { observed: 4, interrupted: 4, unconfirmed: 0, complete: true })
+    const { a, b, leaf, deep } = family
+    assert.deepEqual([...sessions].sort(), [a, b, leaf, deep].sort())
+    assert(sessions.indexOf(deep) < sessions.indexOf(leaf) && sessions.indexOf(leaf) < sessions.indexOf(a),
+      `${action}: deepest first`)
+    return ack
+  }
+
+  const paused = await runningFamily("pause")
+  let mission = await control(paused.mission, "pause", "family-pause")
+  assert.equal(mission.runState, "paused")
+  assert.deepEqual(assertReceipt(mission, paused.family, "pause").cancellations, [])
+  await assertQuiet("pause", paused.family)
+  const parked = (await inbox(paused.family.coordinator)).filter(item => item.payload?.metadata?.source === "subagent")
+  assert(parked.length >= 1, "Interrupted child results stay parked at the coordinator")
+
+  const playMark = turns.length
+  mission = await control(mission, "start", "family-play")
+  assert.equal(mission.runState, "running")
+  const resumed = await until(() => turns.slice(playMark).find(value => value.sessionID === paused.family.coordinator),
+    "explicit Play wakes the coordinator")
+  await client.session.wait({ sessionID: paused.family.coordinator }, { signal })
+  assert.match(resumed.messages, /Start or resume existing mission/)
+  for (const id of [paused.family.a, paused.family.b]) assert(resumed.messages.includes(id), `Play names interrupted child ${id}`)
+  assert.deepEqual((await inbox(paused.family.coordinator)).filter(item => parked.some(old => old.id === item.id)), [],
+    "Play consumes the parked results")
+
+  const stopping = await runningFamily("stop")
+  mission = await control(stopping.mission, "stop", "family-stop")
+  assert.equal(mission.status, "stopped")
+  assertReceipt(mission, stopping.family, "stop")
+  await assertQuiet("stop", stopping.family)
+  for (const id of Object.values(stopping.family)) {
+    assert.deepEqual((await inbox(id)).filter(item => item.type === "user" || item.type === "synthetic"), [],
+      `Stop drains queued deliveries for ${id}`)
+  }
+  assert.equal((await client.server.info()).pid, info.pid)
+})
+console.log("PASS native Mission family: depth-three Pause, parked results consumed on Play, and recursive Stop")

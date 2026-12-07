@@ -64,6 +64,13 @@ discarding the profile and exiting.
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+  The synthetic `fixture` provider accepts additional models from
+  `prepare`'s `providers.fixture.models`. `respond(request, response)` can
+  observe the private provider request headers and hold a turn until the
+  response closes.
+  `missions: true` enables the positional server's Mission reads and mutations.
+  Use `fixture.fetch(path, { authenticated: false, ...init })` for cookie-free requests
+  to the same attested server.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -97,3 +104,21 @@ allowlisted system variables and use a PATH restricted to system and Git/Node to
 Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
 and accepts only a loopback npm registry. A private PATH entry takes precedence over OpenCode
 names found beside the system or developer tools.
+
+### Missions
+
+After building the server, launcher and bundled plugins, run each script with
+`npm run <script> -- <absolute-path-to-private-opencode-binary>`:
+
+| Script | Coverage |
+|---|---|
+| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.4.5 in separate private prefixes. |
+| `test:mission-document-native` | Prepared document, creation receipt, and authenticated exactly-once Play. |
+| `test:missions-activation-native` | Global plugin controls, two Locations, and tool visibility in one existing conversation. |
+| `test:missions-native-family-control` | Depth-three Pause, Play and Stop with parked native child results. |
+| `test:missions-native-trajectory` | Parallel native returns, Wayfinder decisions and blind Compare. |
+| `test:missions-native` | Independent admissions, recovery, CRUD and cleanup, lifecycle, presence, paged reads and journal history. |
+
+`test:missions-native` accepts an optional final argument: `admissions`, `cleanup`,
+`lifecycle`, `presence`, `panel`, or `history`. Each case starts its own fixture
+and closes it before the next case.

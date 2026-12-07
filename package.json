@@ -13,7 +13,13 @@
     "typecheck": "npm run typecheck --workspace @codenomad/opencode-plugins",
     "bumpVersion": "node ./scripts/bump-version.js",
     "build:help": "node scripts/build-help.mjs",
-    "test:help": "node scripts/test-help.mjs"
+    "test:help": "node scripts/test-help.mjs",
+    "test:missions-native": "node scripts/test-missions-native.mjs",
+    "test:missions-native-contract": "node scripts/test-missions-native-contract.mjs",
+    "test:missions-native-family-control": "node scripts/test-missions-native-family-control.mjs",
+    "test:missions-native-trajectory": "node scripts/test-missions-native-trajectory.mjs",
+    "test:mission-document-native": "node scripts/test-mission-document-native.mjs",
+    "test:missions-activation-native": "node scripts/test-missions-activation-native.mjs"
   },
   "dependencies": {
     "7zip-bin": "^5.2.0",

@@ -1,0 +1,128 @@
+import assert from "node:assert/strict"
+import { readFile, readdir, rename, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { tsImport } from "tsx/esm/api"
+import { fixturePath } from "../native-fixture-location.mjs"
+import { missionRpc as CODENOMAD_MISSIONS_RPC, withMissions, writeProviderHook } from "./missions-native.mjs"
+
+export const { compactMissionMap } = await tsImport(
+  "../../packages/opencode-plugins/src/missions/mission-compact-map.ts", import.meta.url)
+
+export const invocation = {
+  id: "missions.fixture",
+  methods: {
+    invoke: { input: { type: "object" }, output: { type: "string" } },
+    panelShape: { input: { type: "object" }, output: CODENOMAD_MISSIONS_RPC.methods.panelPage.output },
+  },
+  events: {},
+}
+
+export const task = {
+  taskKey: "native-review", title: "Review", brief: "Conclude briefly", role: "reviewer",
+  executionMode: { kind: "independent", reason: "lifetime", explanation: "Exercise the durable independent root." },
+  execution: { agent: "reviewer", model: { providerID: "fixture", id: "selected", variant: "careful" } },
+}
+
+export function withMissionTools(run) {
+  const requests = [], heldSessions = new Map(), blockSessions = new Set()
+  let holdNext = false
+  return withMissions({
+    async respond(request, response) {
+      const session = response.req.headers["x-fixture-session"]
+      if (response.req.headers["x-fixture-kind"] !== "primary") return
+      requests.push({ session, model: request.model, messages: JSON.stringify(request.messages) })
+      if (!holdNext && !blockSessions.delete(session)) return
+      holdNext = false
+      await new Promise(resolve => {
+        heldSessions.set(session, resolve)
+        response.once("close", resolve)
+      })
+    },
+    prepare: async ({ root }) => {
+      await writeProviderHook(root, { id: "missions.fixture.provider" })
+      // Run tools in the receiving Effect graph so they can acquire the same
+      // native services as calls from the provider loop.
+      await writeFile(path.join(root, "config", "plugins", `${invocation.id}.ts`), `
+        import { Plugin, Rpc } from "@opencode/plugin/effect"
+        import { Cause, Effect } from "effect"
+        export default Plugin.define({ id: ${JSON.stringify(invocation.id)}, effect: Effect.fn(function*(ctx) {
+          yield* ctx.rpc.register(Rpc.define(${JSON.stringify(invocation)}), {
+            invoke: Effect.fn(function*(input) {
+              const signal = yield* Effect.abortSignal
+              const tool = (yield* ctx.tool.list()).find(tool => tool.id === "mission_" + input.tool)
+              if (!tool) throw new Error("Mission tool unavailable")
+              const result = yield* tool.execute(input.input, { sessionID: input.sessionID,
+                agent: "build", messageID: "msg_fixture", id: input.callID, progress: () => Effect.void,
+                signal }).pipe(Effect.catchCause(cause =>
+                  Effect.succeed({ content: JSON.stringify({ fixtureToolError: Cause.pretty(cause) }) })))
+              return result.content
+            }),
+            panelShape: input => Effect.succeed(input),
+          })
+        }) })
+      `)
+      return { update: "disable", snapshots: false, permissions: [{ action: "*", resource: "*", effect: "allow" }],
+        agents: { reviewer: { mode: "all", description: "Fixture reviewer" } },
+        providers: { fixture: { models: { selected: { variants: [{ id: "careful" }] } } } } }
+    },
+  }, async fixture => {
+    const { client, root, location, http, control, signal, until } = fixture
+    const rpc = client.rpc(CODENOMAD_MISSIONS_RPC)
+    const invokeRpc = client.rpc(invocation)
+    await until(async () => (await rpc.snapshot({}, { location, signal })).missions, "Missions journal is available")
+    const invoke = async (tool, input, sessionID, callID = `fixture-${tool}`) => {
+      const result = JSON.parse(await invokeRpc.invoke({ tool, input, sessionID, callID }, { location, signal }))
+      if (typeof result.fixtureToolError === "string") throw new Error(result.fixtureToolError)
+      if (result.mission) return result
+      const missionID = result.missionID ?? result.target?.mission?.missionID
+      if (missionID === undefined) return result
+      const { missions } = await rpc.snapshot({}, { location, signal })
+      const mission = missions.find(mission => mission.id === missionID)
+      if (mission) delete mission.creationDefaults
+      return { ...result, mission }
+    }
+    const createPrepared = input => rpc.create({ ...input, prepared: true }, { location, signal })
+    const play = async mission => {
+      assert.equal(mission.runState, "prepared")
+      const running = await control(mission, "start", `play-${mission.id}`)
+      assert.equal(running.runState, "running")
+      await client.session.wait({ sessionID: mission.coordinatorSessionId }, { signal })
+      return running
+    }
+    const setConfig = async (owner, payload) => {
+      const response = await http({ method: "PATCH", url: `/api/storage/config/${owner}`, payload })
+      assert.equal(response.statusCode, 200, response.body)
+    }
+    const blockNext = () => { holdNext = true }
+    const release = session => {
+      heldSessions.get(session)?.()
+      heldSessions.delete(session)
+    }
+    // Both files live under the freshly allocated, privately owned fixture root.
+    const hideOwnedFile = async (requested, suffix) => {
+      const directory = fixturePath(root, requested)
+      const names = (await readdir(directory)).filter(name => name.endsWith(suffix))
+      assert.equal(names.length, 1, `Expected one fixture ${suffix} in ${directory}`)
+      const name = path.join(directory, names[0])
+      const hidden = `${name}.parked`
+      fixturePath(root, name)
+      fixturePath(root, hidden)
+      await rename(name, hidden)
+      return () => rename(hidden, name)
+    }
+    const hideBridge = () => hideOwnedFile(path.join(root, process.platform === "win32"
+      ? "AppData/Local/CodeNomad/automation-bridges" : ".config/codenomad/automation-bridges"), ".json")
+    const hidePresence = async () => {
+      const shim = await readFile(path.join(root, "config", "plugins", "codenomad-missions.ts"), "utf8")
+      const [, presence] = shim.match(/export default desktopPlugin\(("(?:[^"\\]|\\.)+")/) ?? []
+      assert(presence, "Expected the fixture's managed plugin shim to name one presence directory")
+      return hideOwnedFile(JSON.parse(presence), ".lease")
+    }
+    try {
+      return await run({ ...fixture, rpc, invoke, createPrepared, play, setConfig, requests, blockSessions,
+        heldSessions, blockNext, release, hideBridge, hidePresence })
+    } finally {
+      for (const id of heldSessions.keys()) release(id)
+    }
+  })
+}

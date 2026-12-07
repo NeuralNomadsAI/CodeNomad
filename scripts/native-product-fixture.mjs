@@ -209,7 +209,8 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       const request = JSON.parse(raw)
       requests.push(request)
       res.setHeader("Content-Type", "text/event-stream")
-      const scripted = await respond?.(request)
+      const scripted = await respond?.(request, res)
+      if (res.destroyed) return
       const firstDelta = scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }
       for (const [delta, finish_reason] of [[firstDelta, null], [{}, firstDelta.tool_calls ? "tool_calls" : "stop"]]) {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
@@ -243,7 +244,8 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
       ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
-        package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
+        package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" },
+        models: { fixture: {}, ...configuration?.providers?.fixture?.models },
       } },
     })
     child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
