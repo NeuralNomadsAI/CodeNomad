@@ -210,11 +210,11 @@ try {
       }) : rows.filter(process => process.image === cli)
       // The System32 client can forward the same argv to the packaged WSL client.
       if (distro) assert.ok(running.length >= 1 && running.length <= 2, "expected the WSL launcher or forwarding pair")
-      else assert.equal(running.length, 1)
-      for (const process of running) {
-        assert.match(process.line, /serve --service$/)
-        assert.equal(process.window, 0)
+      else {
+        assert.equal(running.length, 1)
+        assert.match(running[0].line, /serve --service$/)
       }
+      for (const process of running) assert.equal(process.window, 0)
       const testedWindows = new Set(rows.filter(process => !["wsl.exe", "opencode-login-launcher.exe"].includes(process.name))
         .concat(running).map(process => String(process.id)))
       assert.deepEqual((await visibleWindows()).filter(window =>
