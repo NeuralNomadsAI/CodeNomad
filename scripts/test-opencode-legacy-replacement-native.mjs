@@ -38,7 +38,7 @@ await withPublishedRegistry(async registry => {
       assert.equal(await version(launcher, root, env), legacyVersion)
       return {}
     },
-  }, async ({ root, fetch }) => {
+  }, async ({ root, fetch, serverOutput }) => {
     const { prefix, commands, binary } = installation(root)
     const legacyCommand = path.join(commands, windows ? "opencode.cmd" : "opencode")
     const status = async () => {
@@ -60,7 +60,7 @@ await withPublishedRegistry(async registry => {
         body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000),
       })
       assert.deepEqual({ status: response.status, body: await response.json() },
-        { status: expectStatus, body: expectBody })
+        { status: expectStatus, body: expectBody }, serverOutput().slice(-3000))
     }
     const needsConsent = { success: false, error: "legacy_replacement_required" }
     const verifyLegacy = async () => {

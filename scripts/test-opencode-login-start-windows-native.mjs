@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { resolveLocalExecutable } from "./native-fixture-http.mjs"
+import { command } from "./fixtures/opencode-installation.mjs"
 import { disposableAccount, reservePort, serviceInfo, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
@@ -53,7 +54,8 @@ const visibleWindows = async () => JSON.parse(await ps(`
 // The registered task name is machine-wide. Even a fresh account needs a fresh VM.
 assert.equal(await readTask(), null, "Refusing to touch an existing login task")
 const wsl = path.join(system, "wsl.exe")
-const linux = passed => account.run(wsl, ["--distribution", distro, "--exec", ...passed])
+const runWsl = passed => command(wsl, passed, account.home, { ...account.env, WSL_UTF8: "1" })
+const linux = passed => runWsl(["--distribution", distro, "--exec", ...passed])
 const hostRegistration = path.join(account.home, ".local/state/opencode/service.json")
 const fingerprint = async () => {
   try {
@@ -72,9 +74,9 @@ try {
     assert.match(distro, /^CodeNomad-Native-Fixture(?:-[a-z\d]+)?$/)
     cli = args[2]
     assert.match(cli, /^\/home\/cn-native-fixture(?:-[a-z\d]+)?\/[a-zA-Z0-9._/-]+$/)
-    const distros = (await account.run(wsl, ["--list", "--running", "--quiet"])).replaceAll("\0", "").split(/\r?\n/).map(s => s.trim())
+    const distros = (await runWsl(["--list", "--running", "--quiet"])).replaceAll("\0", "").split(/\r?\n/).map(s => s.trim())
     assert.ok(!distros.includes(distro), "The test owns the full lifetime of its disposable distro")
-    terminate = () => account.run(wsl, ["--terminate", distro])
+    terminate = () => runWsl(["--terminate", distro])
     const user = await linux(["/usr/bin/id", "-un"])
     assert.match(user, /^cn-native-fixture(?:-[a-z\d]+)?$/)
     const home = `/home/${user}`

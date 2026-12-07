@@ -3,7 +3,8 @@ use std::{path::Path, process::Command};
 
 fn run_fixture(script: &str) {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cli = std::env::var_os("CODENOMAD_NATIVE_CLI").expect("Set CODENOMAD_NATIVE_CLI to the private OpenCode executable");
+    let cli =
+        std::env::var_os("CODENOMAD_NATIVE_CLI").expect("Set CODENOMAD_NATIVE_CLI to the private OpenCode executable");
     let mut node = Command::new("node");
     node.current_dir(workspace).arg(script).arg(cli).env("RUNE_SERVER_EXE", env!("CARGO_BIN_EXE_codenomad-rs"));
     #[cfg(windows)]

@@ -171,7 +171,7 @@ export async function withCodenomadRs({
       }
       callback = Promise.resolve().then(() => run({
         root, fetch, openWorkspace, subscribeEvents, client, requests, git, signal: lifetime.signal,
-        stopServer: () => host.stop(),
+        stopServer: () => host.stop(), serverOutput: () => host.output(),
       }))
       return await Promise.race([eventsFailed, callback])
     } finally {

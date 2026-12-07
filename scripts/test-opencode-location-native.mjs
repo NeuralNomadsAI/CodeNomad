@@ -51,7 +51,10 @@ await withCodenomadRs({
   const workspace = await openWorkspace(repo)
   const api = `${workspace.proxyPath}/api`
   const worktrees = `/api/workspaces/${workspace.id}/worktrees`
-  const list = (suffix = "") => json(fetch(worktrees + suffix))
+  const list = (suffix = "", timeout = 40_000) =>
+    json(fetch(worktrees + suffix, { signal: AbortSignal.timeout(timeout) })).catch(cause => {
+      throw new Error(`Worktree inventory ${suffix || "display"} failed`, { cause })
+    })
   const rootLocation = await client.location.get({ location: { directory: repo } })
   const linkedLocation = await client.location.get({ location: { directory: linked } })
   const cloneLocation = await client.location.get({ location: { directory: clone } })
@@ -81,10 +84,11 @@ await withCodenomadRs({
   holdRefresh = () => { entered = true; return release.promise }
   const held = list("?fresh=true")
   void held.catch(() => {})
+  let cloneSession
   try {
     await until(() => entered, "fresh native refresh held", 10_000, signal)
     const linkedSession = await client.session.create({ location: { directory: linked } })
-    const cloneSession = await client.session.create({ location: { directory: clone } })
+    cloneSession = await client.session.create({ location: { directory: clone } })
     const renames = id => events.filter(event => event.instanceId === workspace.id &&
       event.type === "instance.event" && event.event.type === "session.renamed" &&
       event.event.data.sessionID === id).map(event => event.event.data.title)
@@ -95,8 +99,6 @@ await withCodenomadRs({
     await until(() => renames(linkedSession.id).length >= 2, "ordered renames during held discovery", 15_000, signal)
     assert.deepEqual(renames(linkedSession.id), titles)
     assert.deepEqual(renames(cloneSession.id), [])
-    const foreign = await fetch(`${api}/session/${cloneSession.id}`)
-    assert.equal(foreign.status, 403, await foreign.text())
     assert.equal(events.some(event => event.instanceId === workspace.id &&
       event.type === "instance.eventStatus" && event.status === "error"), false)
   } finally {
@@ -104,6 +106,8 @@ await withCodenomadRs({
     release.resolve()
     await held
   }
+  const foreign = await fetch(`${api}/session/${cloneSession.id}`)
+  assert.equal(foreign.status, 403, await foreign.text())
 
   const created = await json(fetch(worktrees, post({ slug: "feature/ui", fromSlug: source.slug })), 201)
   const checkout = created.registeredDirectory
@@ -128,7 +132,7 @@ await withCodenomadRs({
   let renamed
   try {
     await until(() => renameEntered, "fresh rename scan held", 10_000, signal)
-    assert.equal((await list()).worktrees.find(tree => tree.slug === created.slug)?.branch, "feature/ui",
+    assert.equal((await list("", 5_000)).worktrees.find(tree => tree.slug === created.slug)?.branch, "feature/ui",
       "display serves its last snapshot while the rename scan is pending")
   } finally {
     holdRefresh = undefined

@@ -69,6 +69,7 @@ discarding the profile and exiting.
   Rust request before forwarding it to the private daemon. Keep each hold bounded and release
   it in teardown. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
   `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
+  `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
