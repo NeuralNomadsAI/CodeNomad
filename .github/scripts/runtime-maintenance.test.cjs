@@ -2,14 +2,13 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const test = require('node:test')
-const { assessNode, assessNpm, auditNpm, electronNode, npmFindings, npmRuntimes, npmSemver, proposeNodeUpdate, proposeNpmUpdate } = require('./runtime-maintenance.cjs')
+const { assessNode, assessNpm, auditNpm, npmFindings, npmRuntimes, npmSemver, proposeNodeUpdate, proposeNpmUpdate } = require('./runtime-maintenance.cjs')
 
 const release = (version, npm = '11.19.0', lts = 'Krypton') => ({ version: `v${version}`, npm, lts })
 const releases = [release('24.20.0'), release('26.12.0', '12.2.0', 'Next'), release('24.9.0'), release('24.21.0')]
 const counts = { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 }
 // The semver the check itself uses: npm's own, found beside the running Node.
 const semver = npmSemver(undefined)
-const electronReleases = [{ version: '39.0.0', node: '22.20.0' }, { version: '42.0.0', node: '24.15.0' }]
 const npm12 = { version: '12.2.2', engines: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' } }
 
 test('proposes only a newer stable release of the pinned LTS major', () => {
@@ -23,33 +22,29 @@ test('invalid/missing metadata fails instead of claiming the runtime is current'
   for (const pin of ['24', '24.20.0\n::warning::test', '24.20.0-rc.1']) assert.throws(() => assessNode(pin, releases))
   assert.throws(() => assessNode('24.20.0', null))
   assert.throws(() => assessNode('24.20.0', []))
-  const runtimes = npmRuntimes('24.22.2', '42.0.0', '24.15.0')
+  const runtimes = npmRuntimes('24.22.2')
   for (const latest of [{ version: 'latest' }, null, { version: '12.2.2' }, { version: '12.2.2', engines: { node: '' } }, { version: '12.2.2', engines: { node: 'not a range' } }]) {
     assert.throws(() => assessNpm('11.19.1', latest, runtimes, semver))
   }
   assert.throws(() => assessNpm('11.19.1\n', npm12, runtimes, semver))
-  assert.throws(() => electronNode('39.0.0', [{ version: '39.0.0' }]))
-  assert.throws(() => electronNode('39.0.0', [{ version: '40.0.0', node: '24.11.1' }]))
-  assert.throws(() => electronNode('^39.0.0', electronReleases))
-  assert.throws(() => npmRuntimes('24.22.2', undefined, '22.20.0'))
+  assert.throws(() => npmRuntimes(undefined))
+  assert.throws(() => npmRuntimes('^24.22.2'))
 })
 
 test('a newer npm, majors included, is proposed only when every runtime satisfies its engines', () => {
-  assert.equal(electronNode('39.0.0', electronReleases), '22.20.0')
   // Every runtime accepted: a major update is proposed and labelled as such.
-  assert.deepEqual(assessNpm('11.19.1', npm12, npmRuntimes('24.22.2', '42.0.0', '24.15.0'), semver), {
+  assert.deepEqual(assessNpm('11.19.1', npm12, npmRuntimes('24.22.2'), semver), {
     pin: '11.19.1', target: '12.2.2', engine: npm12.engines.node, update: true, major: true, compatible: true, rejected: [],
   })
-  // Electron 39's Node 22.20.0 is below ^22.22.2: no proposal, and the blocking runtime is named.
-  const blocked = assessNpm('11.19.1', npm12, npmRuntimes('24.22.2', '39.0.0', '22.20.0'), semver)
+  // Node 24.14.0 is below ^24.15.0: no proposal, and the blocking runtime is named.
+  const blocked = assessNpm('11.19.1', npm12, npmRuntimes('24.14.0'), semver)
   assert.equal(blocked.compatible, false)
-  assert.deepEqual(blocked.rejected, ["Electron 39.0.0's Node 22.20.0"])
-  assert.deepEqual(assessNpm('11.19.1', npm12, npmRuntimes('24.14.0', '42.0.0', '24.15.0'), semver).rejected, ['Node 24.14.0 (.node-version: CI and Tauri)'])
-  const minor = assessNpm('11.19.1', { version: '11.20.0', engines: { node: '^20.17.0 || >=22.9.0' } }, npmRuntimes('24.22.2', '39.0.0', '22.20.0'), semver)
+  assert.deepEqual(blocked.rejected, ['Node 24.14.0 (.node-version: CI and Tauri)'])
+  const minor = assessNpm('11.19.1', { version: '11.20.0', engines: { node: '^20.17.0 || >=22.9.0' } }, npmRuntimes('24.22.2'), semver)
   assert.equal(minor.compatible, true)
   assert.equal(minor.major, false)
   for (const latest of [{ version: '11.19.1' }, { version: '11.18.0' }]) {
-    const current = assessNpm('11.19.1', latest, npmRuntimes('24.22.2', '39.0.0', '22.20.0'), semver)
+    const current = assessNpm('11.19.1', latest, npmRuntimes('24.22.2'), semver)
     assert.equal(current.update, false)
     assert.equal(current.compatible, false)
   }
@@ -155,12 +150,10 @@ test('a Node proposal changes only the pin, opens normally and never merges or c
 
 const cleanAudit = JSON.stringify({ info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 })
 const pinnedAudit = JSON.stringify({ info: 0, low: 1, moderate: 0, high: 2, critical: 0, total: 3 })
-function npmProposalFixture({ npmPin = '11.19.1', nodePin = '24.22.2', electron = '42.0.0', ...options } = {}) {
-  const fixture = proposalFixture({ ...options, currentPin: nodePin, files: {
-    '.npm-version': `${npmPin}\n`, 'packages/electron-app/package.json': JSON.stringify({ devDependencies: { electron } }),
-  } })
+function npmProposalFixture({ npmPin = '11.19.1', nodePin = '24.22.2', ...options } = {}) {
+  const fixture = proposalFixture({ ...options, currentPin: nodePin, files: { '.npm-version': `${npmPin}\n` } })
   return { ...fixture, pin: '11.19.1', target: '12.2.2', engine: npm12.engines.node, nodePin: '24.22.2',
-    electron: '42.0.0', electronNode: '24.15.0', audit: cleanAudit, pinnedAudit }
+    audit: cleanAudit, pinnedAudit }
 }
 
 test('an npm proposal changes only .npm-version, labels a major and lists what the maintainer checks', async () => {
@@ -177,9 +170,9 @@ test('an npm proposal changes only .npm-version, labels a major and lists what t
   assert.equal(pr.title, 'chore(runtime): update bundled npm to 12.2.2 (major 11.x → 12.x: maintainer qualification needed)')
   assert.match(pr.body, /\*\*Major npm update: maintainer qualification needed before merging\.\*\*/)
   assert.match(pr.body, /never adopts one/)
-  assert.match(pr.body, /includes Node 24\.22\.2 \(`\.node-version`: CI and Tauri\) and Node 24\.15\.0 integrated in Electron 42\.0\.0/)
+  assert.match(pr.body, /includes Node 24\.22\.2 \(`\.node-version`: CI and Tauri\)\./)
   assertDeclaredOnly(pr.body)
-  assert.match(pr.body, /legacy-replacement fixtures run locally against both packaged hosts/)
+  assert.match(pr.body, /legacy-replacement fixtures run locally against the packaged Tauri host/)
   assert.match(pr.body, /npm 12\.2\.2: 0 affected package entries .*pinned npm 11\.19\.1: 3 affected package entries \(0 critical, 2 high/)
   assert.match(pr.body, /https:\/\/github\.com\/npm\/cli\/releases\/tag\/v12\.2\.2/)
   assert.match(pr.body, /Before merging, check:\n- the release notes of every npm version after 11\.19\.1 up to 12\.2\.2/)
@@ -202,7 +195,7 @@ function assertDeclaredOnly(text) {
 }
 
 test('daily npm findings propose only a declared-compatible candidate with a completed audit and never claim validation', () => {
-  const runtimes = npmRuntimes('24.22.2', '45.2.3', '24.22.2')
+  const runtimes = npmRuntimes('24.22.2')
   const major = assessNpm('11.19.1', npm12, runtimes, semver)
   const proposable = npmFindings({ npmPin: '11.19.1', npm: major })
   assert.equal(proposable.proposable, true)
@@ -215,9 +208,9 @@ test('daily npm findings propose only a declared-compatible candidate with a com
   const unaudited = npmFindings({ npmPin: '11.19.1', npm: major, candidateError: 'npm audit could not complete' })
   assert.equal(unaudited.proposable, false)
   assert.match(unaudited.messages[0], /audit could not complete \(npm audit could not complete\)\. No npm proposal is opened this run/)
-  const excluded = npmFindings({ npmPin: '11.19.1', npm: assessNpm('11.19.1', npm12, npmRuntimes('24.22.2', '39.0.0', '22.20.0'), semver) })
+  const excluded = npmFindings({ npmPin: '11.19.1', npm: assessNpm('11.19.1', npm12, npmRuntimes('24.14.0'), semver) })
   assert.equal(excluded.proposable, false)
-  assert.match(excluded.messages[0], /excludes Electron 39\.0\.0's Node 22\.20\.0/)
+  assert.match(excluded.messages[0], /excludes Node 24\.14\.0 \(\.node-version: CI and Tauri\)/)
   assert.deepEqual(npmFindings({ npmPin: '12.2.2', npm: assessNpm('12.2.2', npm12, runtimes, semver) }), { proposable: false, messages: [] })
 })
 
@@ -234,13 +227,13 @@ test('a proposal branch left without a pull request blocks visibly and is never 
 })
 
 test('an npm proposal leaves existing proposals alone and refuses a basis that changed or invalid inputs', async () => {
-  for (const options of [{ previous: [{ state: 'closed' }] }, { npmPin: '11.20.0' }, { nodePin: '24.23.0' }, { electron: '43.0.0' }]) {
+  for (const options of [{ previous: [{ state: 'closed' }] }, { npmPin: '11.20.0' }, { nodePin: '24.23.0' }]) {
     const fixture = npmProposalFixture(options)
     await proposeNpmUpdate(fixture)
     assert.deepEqual(fixture.calls, [], JSON.stringify(options))
   }
   for (const invalid of [{ target: '11.19.1' }, { target: '11.18.0' }, { target: '12.2.2\nx' }, { engine: '`>=1`' }, { engine: undefined },
-    { audit: 'null' }, { audit: '{"total":-1}' }, { pinnedAudit: 'not JSON' }, { electronNode: '' }]) {
+    { audit: 'null' }, { audit: '{"total":-1}' }, { pinnedAudit: 'not JSON' }, { nodePin: '' }]) {
     const fixture = npmProposalFixture()
     await assert.rejects(proposeNpmUpdate({ ...fixture, ...invalid }))
     assert.deepEqual(fixture.calls, [])

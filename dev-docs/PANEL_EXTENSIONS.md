@@ -533,7 +533,6 @@ node scripts/test-panel-extension-native.mjs # isolated Tauri: WebView2, WKWebVi
 node scripts/test-panel-extension-native.mjs --api2
 node scripts/test-panel-extension-native.mjs --api3
 node scripts/test-panel-extension-native.mjs --api4
-node scripts/test-panel-extension-electron.mjs # real preload, createWindow webPreferences; Linux may add --no-sandbox
 node --import tsx --test packages/server/src/forge/forge.test.ts packages/server/src/forge/work-item-branches.test.ts packages/server/src/server/routes/panel-extension-work-items.test.ts
 node --conditions=browser --import tsx --test packages/ui/src/components/panel-extensions/work-items-channel.test.ts
 node --conditions=browser --import tsx --test packages/ui/src/lib/backend-panel-extensions-routing.test.ts
@@ -564,9 +563,8 @@ fails unless the probe detects both.
 
 The macOS (WKWebView) and Linux (WebKitGTK) runs are manual, on the macOS and
 Ubuntu test VMs, after each change to the frame document, bridge, panel iframe or
-desktop hosts. Each host needs a checkout of the change with `npm ci` and
-`npx --no install-electron` (Electron's binary), the Node release pinned in
-`.node-version`, Rust's `cargo` on `PATH` and Tauri 2's platform
+desktop hosts. Each host needs a checkout of the change with `npm ci`, the Node
+release pinned in `.node-version`, Rust's `cargo` on `PATH` and Tauri 2's platform
 prerequisites (Xcode Command Line Tools; WebKitGTK 4.1 and libsoup 3 development
 packages). Both webviews need the desktop session of a logged-in user:
 
@@ -574,10 +572,7 @@ packages). Both webviews need the desktop session of a logged-in user:
   SSH reaches that session by exporting
   `WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus XDG_SESSION_TYPE=wayland`,
   then runs `node scripts/test-panel-extension-native.mjs` with no option and with
-  `--api2`, `--api3` and `--api4`, and `node scripts/test-panel-extension-electron.mjs`.
-  Electron's OS sandbox needs `node_modules/electron/dist/chrome-sandbox` owned by
-  root with mode 4755; otherwise Electron refuses to start, and
-  `--no-sandbox` runs the probe without that OS layer.
+  `--api2`, `--api3` and `--api4`.
 - **macOS**: log in to the desktop at the VM console (after resuming, correct the
   clock with `sudo sntp -sS time.apple.com`), open Terminal in that session, and run
   the same five commands. Over SSH without a desktop login the WKWebView host

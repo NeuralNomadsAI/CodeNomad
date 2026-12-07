@@ -23,20 +23,10 @@ function assessNode(pin, releases) {
   return { pin, target, nodeUpdate: compare(target, pin) > 0 }
 }
 
-/** Electron's integrated Node for the exact Electron version CodeNomad pins. */
-function electronNode(electronVersion, releases) {
-  version(electronVersion)
-  if (!Array.isArray(releases)) throw new Error('Invalid Electron release index')
-  const node = releases.find(release => release.version === electronVersion)?.node
-  version(node)
-  return node
-}
-
-/** The runtimes the bundled npm runs under: CI and Tauri (`.node-version`) and Electron. */
-function npmRuntimes(nodePin, electronVersion, electronNodeVersion) {
-  for (const value of [nodePin, electronVersion, electronNodeVersion]) version(value)
-  return [{ name: `Node ${nodePin} (.node-version: CI and Tauri)`, node: nodePin },
-    { name: `Electron ${electronVersion}'s Node ${electronNodeVersion}`, node: electronNodeVersion }]
+/** The runtime the bundled npm runs under: CI and Tauri (`.node-version`). */
+function npmRuntimes(nodePin) {
+  version(nodePin)
+  return [{ name: `Node ${nodePin} (.node-version: CI and Tauri)`, node: nodePin }]
 }
 
 /** A newer npm is proposed, majors included, only when its engines accept every runtime. */
@@ -181,16 +171,16 @@ async function proposeNodeUpdate({ github, context, core, pin, target }) {
     title: `chore(runtime): update Node LTS to ${target}`,
     body: `Updates the exact Node pin from ${pin} to ${target} within the same LTS major.\n\n`
       + `[Node release notes](https://nodejs.org/en/blog/release/v${target}). [Maintenance report](${report(context)}).\n\n`
-      + 'This updates the Node archive used by CI and Tauri; both desktop hosts keep the npm pinned in `.npm-version`, '
+      + 'This updates the Node archive used by CI and Tauri; Tauri keeps the npm pinned in `.npm-version`, '
       + 'whose `engines.node` the desktop preparation checks against this Node. It does not change npm or merge itself.\n\n'
       + VALIDATION_NOTE })
 }
 
 /** Proposes `.npm-version` only; the check job established that the target's
- * engines accept `.node-version` and the pinned Electron's Node. */
-async function proposeNpmUpdate({ github, context, core, pin, target, engine, nodePin, electron, electronNode: electronNodeVersion, audit, pinnedAudit }) {
+ * engines accept `.node-version`. */
+async function proposeNpmUpdate({ github, context, core, pin, target, engine, nodePin, audit, pinnedAudit }) {
   if (compare(target, pin) <= 0) throw new Error('Only a newer npm release may be proposed')
-  for (const value of [nodePin, electron, electronNodeVersion]) version(value)
+  version(nodePin)
   if (typeof engine !== 'string' || !/^[\w.\s|<>=^~*-]{1,200}$/.test(engine)) throw new Error('Invalid npm engines.node range')
   const counts = auditCounts(audit), pinnedCounts = auditCounts(pinnedAudit)
   const major = version(target)[0] > version(pin)[0]
@@ -198,15 +188,14 @@ async function proposeNpmUpdate({ github, context, core, pin, target, engine, no
   await proposePin({ github, context, core, file: '.npm-version', pin, target, branch: `maintenance/npm-${target}`,
     message: `chore(runtime): propose npm ${target}`,
     title: `chore(runtime): update bundled npm to ${target}${major ? ` (major ${crossed}: maintainer qualification needed)` : ''}`,
-    basis: { '.node-version': text => text.trim() === nodePin,
-      'packages/electron-app/package.json': text => JSON.parse(text).devDependencies?.electron === electron },
-    body: `Proposes the bundled npm pin (\`.npm-version\`) of both desktop hosts from ${pin} to ${target}`
+    basis: { '.node-version': text => text.trim() === nodePin },
+    body: `Proposes the bundled npm pin (\`.npm-version\`) of Tauri from ${pin} to ${target}`
       + `${major ? ` (major update ${crossed})` : ''}.\n\n`
       + (major ? '**Major npm update: maintainer qualification needed before merging.** npm publishes fixes on its current '
         + 'major line, so the maintenance check proposes majors too, but never adopts one: its breaking changes need the '
         + 'maintainer\'s qualification with the checklist below.\n\n' : '')
-      + `npm ${target} declares \`engines.node\` \`${engine}\`, which includes Node ${nodePin} (\`.node-version\`: CI and Tauri) `
-      + `and Node ${electronNodeVersion} integrated in Electron ${electron}. ${DECLARED_ONLY}\n\n`
+      + `npm ${target} declares \`engines.node\` \`${engine}\`, which includes Node ${nodePin} (\`.node-version\`: CI and Tauri). `
+      + `${DECLARED_ONLY}\n\n`
       + `Audit of the published npm CLI and its bundled dependencies: npm ${target}: ${describeAudit(counts)}; `
       + `pinned npm ${pin}: ${describeAudit(pinnedCounts)}. The JSON reports are kept for seven days in the `
       + `[maintenance report](${report(context)}).\n\n`
@@ -217,11 +206,11 @@ async function proposeNpmUpdate({ github, context, core, pin, target, engine, no
       + '`install`/`uninstall --global --prefix`, flag parsing, configuration, and the dependency lifecycle-script '
       + 'policy (`allow-scripts`): OpenCode\'s postinstall must still run during installation and native upgrade;\n'
       + '- the PR build\'s desktop packaging tests, packaged-resources smoke (npm engines against each host\'s Node) and the '
-      + 'first-installation fixtures with Tauri\'s Node and with Electron\'s npm-only resources, which install OpenCode with this npm;\n'
-      + '- the native OpenCode install, upgrade and legacy-replacement fixtures run locally against both packaged hosts with this npm '
+      + 'first-installation fixture with Tauri\'s Node, which installs OpenCode with this npm;\n'
+      + '- the native OpenCode install, upgrade and legacy-replacement fixtures run locally against the packaged Tauri host with this npm '
       + '(`scripts/test-opencode-*-native.mjs`): the PR build runs only first installation with the bundled npm;\n'
       + '- the audit findings above for applicability.\n\n'
-      + 'This changes only `.npm-version`; Node and Electron are unchanged. It does not merge itself.\n\n'
+      + 'This changes only `.npm-version`; Node is unchanged. It does not merge itself.\n\n'
       + VALIDATION_NOTE })
 }
 
@@ -230,17 +219,15 @@ async function main() {
   const read = file => fs.readFileSync(path.join(root, file), 'utf8')
   const pin = read('.node-version').trim()
   const npmPin = read('.npm-version').trim()
-  const electron = JSON.parse(read('packages/electron-app/package.json')).devDependencies?.electron
   const json = async url => {
     const response = await fetch(url, { signal: AbortSignal.timeout(30000) })
     if (!response.ok) throw new Error(`Metadata request failed (${response.status})`)
     return response.json()
   }
-  const [releases, latestNpm, electronReleases] = await Promise.all([json('https://nodejs.org/dist/index.json'),
-    json('https://registry.npmjs.org/npm/latest'), json('https://releases.electronjs.org/releases.json')])
+  const [releases, latestNpm] = await Promise.all([json('https://nodejs.org/dist/index.json'),
+    json('https://registry.npmjs.org/npm/latest')])
   const node = assessNode(pin, releases)
-  const electronNodeVersion = electronNode(electron, electronReleases)
-  const npm = assessNpm(npmPin, latestNpm, npmRuntimes(pin, electron, electronNodeVersion), npmSemver())
+  const npm = assessNpm(npmPin, latestNpm, npmRuntimes(pin), npmSemver())
   const pinnedAudit = auditNpm(npmPin)
   let candidateAudit, candidateError
   if (npm.compatible) {
@@ -258,7 +245,7 @@ async function main() {
   for (const message of warnings) console.log(process.env.GITHUB_ACTIONS === 'true' ? `::warning::${message}` : `Warning: ${message}`)
   const summary = `## Bundled runtime maintenance\n\nNode pin: **${pin}**; latest LTS in this major: **${node.target}**.\n\n`
     + `Bundled npm pin: **${npmPin}**; latest published npm: **${npm.target}**`
-    + (npm.update ? ` (engines.node \`${npm.engine}\`)` : '') + `; Electron ${electron} integrates Node **${electronNodeVersion}**.\n\n`
+    + (npm.update ? ` (engines.node \`${npm.engine}\`)` : '') + '.\n\n'
     + `Published npm CLI and bundled dependency audit (affected package entries, not distinct CVEs): npm ${npmPin}: **${describeAudit(pinnedCounts)}**`
     + (candidateCounts ? `; npm ${npm.target}: **${describeAudit(candidateCounts)}**` : '') + '.\n\n'
     + warnings.map(message => `- ${message}`).join('\n')
@@ -270,9 +257,8 @@ async function main() {
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT,
     `pin=${pin}\ntarget=${node.target}\nnode-update=${node.nodeUpdate}\n`
     + `npm-pin=${npmPin}\nnpm-target=${npm.target}\nnpm-update=${findings.proposable}\nnpm-engine=${npm.engine ?? ''}\n`
-    + `electron=${electron}\nelectron-node=${electronNodeVersion}\n`
     + `npm-audit=${JSON.stringify(candidateCounts ?? null)}\nnpm-pinned-audit=${JSON.stringify(pinnedCounts)}\n`)
 }
 
-module.exports = { assessNode, assessNpm, auditNpm, electronNode, npmFindings, npmRuntimes, npmSemver, proposeNodeUpdate, proposeNpmUpdate }
+module.exports = { assessNode, assessNpm, auditNpm, npmFindings, npmRuntimes, npmSemver, proposeNodeUpdate, proposeNpmUpdate }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1 })

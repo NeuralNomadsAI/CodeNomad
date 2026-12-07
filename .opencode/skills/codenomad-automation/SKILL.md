@@ -13,4 +13,4 @@ description: Inspect, modify, rebuild, relaunch, and verify CodeNomad desktop bu
 
 An inspection keeps its window when focus changes. Use `codenomad.inspect({targets:true})` to list eligible local windows, then `codenomad.inspect({target})` with a returned identifier to choose another. If no target is found, open this session's project in a local CodeNomad desktop window. CodeNomad prepares automation at normal startup (`dev-docs/BROWSER_AUTOMATION.md`). Never install a build-specific global OpenCode plugin shim.
 
-For Electron, rebuild before relaunching. For Windows Tauri, stop and launch the rebuilt executable manually only when the Windows linker cannot replace the running binary.
+For Windows Tauri, stop and launch the rebuilt executable manually only when the Windows linker cannot replace the running binary.

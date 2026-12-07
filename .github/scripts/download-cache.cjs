@@ -6,7 +6,6 @@ const crypto = require("node:crypto")
 const fs = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
-const { pathToFileURL } = require("node:url")
 
 const root = path.resolve(__dirname, "../..")
 // Assets of releases that change in place ("continuous"): keyed and checked by
@@ -28,43 +27,12 @@ function lockedVersion(lock, name, workspace) {
   return version
 }
 
-function appBuilderVersion(lock) {
-  let selected
-  for (const owner of ["packages/electron-app/node_modules/app-builder-bin", "node_modules/app-builder-bin"]) {
-    if (!Object.hasOwn(lock.packages ?? {}, owner)) continue
-    const entry = lock.packages[owner]
-    let url
-    try { if (typeof entry?.resolved === "string") url = new URL(entry.resolved) } catch {}
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)
-      || typeof entry.version !== "string" || entry.version !== entry.version.trim()
-      || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(entry.version)
-      || !url || !entry.resolved.startsWith("https://") || /\s/.test(entry.resolved)
-      || url.protocol !== "https:" || !url.hostname || url.username || url.password
-      || typeof entry.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity)
-      || Buffer.from(entry.integrity.slice(7), "base64").toString("base64") !== entry.integrity.slice(7)) {
-      throw new Error(`package-lock.json has an invalid app-builder-bin identity at ${owner}`)
-    }
-    if (selected && ["version", "resolved", "integrity"].some((field) => selected[field] !== entry[field])) {
-      throw new Error("package-lock.json has conflicting app-builder-bin identities")
-    }
-    selected = entry
-  }
-  if (!selected) throw new Error("package-lock.json does not lock app-builder-bin for packages/electron-app")
-  return selected.version
-}
-
-// Defaults shared by @electron/get (env-paths), app-builder (GetCacheDirectory)
-// and tauri-bundler (dirs::cache_dir).
+// The default cache directory of tauri-bundler (dirs::cache_dir).
 function cacheHome({ env, platform, home }) {
   if (platform === "darwin") return path.join(home, "Library", "Caches")
   if (platform === "win32") return env.LOCALAPPDATA || path.join(home, "AppData", "Local")
   return env.XDG_CACHE_HOME || path.join(home, ".cache")
 }
-
-const electronDir = (host) => path.join(cacheHome(host), "electron", host.platform === "win32" ? "Cache" : "")
-// build-and-upload packages both macOS architectures on the Intel runner.
-const electronTargets = ({ platform, arch }) =>
-  platform === "darwin" && arch === "x64" ? ["darwin-x64", "darwin-arm64"] : [`${platform}-${arch}`]
 
 function cargoLock(text) {
   const crates = new Map()
@@ -80,17 +48,6 @@ function cargoLock(text) {
 function spec(kind, host, inputs) {
   const { env, platform, arch, home } = host
   const id = `${platform}-${arch}`
-  if (kind === "electron") {
-    // A relocated cache would not match the paths seeded here.
-    if (env.electron_config_cache || env.ELECTRON_CACHE || env.ELECTRON_BUILDER_CACHE) return null
-    const lock = JSON.parse(inputs.packageLock)
-    const paths = [electronDir(host)]
-    // electron-builder's own downloads: fpm (deb) and winCodeSign (rcedit).
-    if (platform !== "darwin") paths.push(path.join(cacheHome(host), "electron-builder", platform === "win32" ? "Cache" : ""))
-    const workspace = "packages/electron-app"
-    const key = `electron-${id}-${lockedVersion(lock, "electron", workspace)}-app-builder-bin-${appBuilderVersion(lock)}`
-    return { key, paths }
-  }
   if (kind === "cargo") {
     const cargoHome = path.join(home, ".cargo")
     if (env.CARGO_HOME && path.resolve(env.CARGO_HOME) !== cargoHome) return null
@@ -166,24 +123,6 @@ function verifiedFile(file, expected) {
   return false
 }
 
-// app-builder neither looks in @electron/get's cache nor checks Electron zips:
-// give it each zip @electron/get stores, after checking it against electron/checksums.json.
-function linkElectronZips(host, version, checksums) {
-  const dir = electronDir(host)
-  for (const target of electronTargets(host)) {
-    const name = `electron-v${version}-${target}.zip`
-    const entries = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []
-    const source = entries.filter((entry) => entry.isDirectory())
-      .map((entry) => path.join(dir, entry.name, name))
-      .find((file) => verifiedFile(file, checksums[name]))
-    if (!source) continue
-    const destination = path.join(dir, name)
-    fs.rmSync(destination, { force: true })
-    try { fs.linkSync(source, destination) } catch { fs.copyFileSync(source, destination) }
-    console.log(`Verified ${name} for electron-builder`)
-  }
-}
-
 async function main([command, kind]) {
   const host = { env: process.env, platform: process.platform, arch: process.arch, home: os.homedir() }
   const inputs = () => ({
@@ -208,22 +147,6 @@ async function main([command, kind]) {
     if (verifiedFile(file, process.env.CACHE_KEY.split("-").pop())) {
       fs.appendFileSync(process.env.GITHUB_ENV, `LDAI_RUNTIME_FILE=${file}\n`)
     }
-  } else if (command === "link" && kind === "electron") {
-    const electron = path.dirname(require.resolve("electron/package.json", { paths: [root] }))
-    linkElectronZips(host, require(path.join(electron, "package.json")).version, require(path.join(electron, "checksums.json")))
-  } else if (command === "seed" && kind === "electron") {
-    const electron = path.dirname(require.resolve("electron/package.json", { paths: [root] }))
-    const { downloadArtifact } = await import(pathToFileURL(require.resolve("@electron/get", { paths: [root] })))
-    const { version } = require(path.join(electron, "package.json"))
-    for (const target of electronTargets(host)) {
-      const [platform, arch] = target.split("-")
-      // As electron's install script: checked against the checksums the package ships.
-      await downloadArtifact({ version, artifactName: "electron", platform, arch, checksums: require(path.join(electron, "checksums.json")) })
-    }
-    // The archives electron-builder fetches itself, each checked against app-builder's SHA-512.
-    const { getBin } = require(require.resolve("app-builder-lib/out/binDownload", { paths: [root] }))
-    if (host.platform === "linux") await getBin("fpm")
-    if (host.platform === "win32") await getBin("winCodeSign")
   } else if (command === "seed" && kind === "appimage-runtime") {
     const response = await fetch(RUNTIME_URL)
     const data = Buffer.from(await response.arrayBuffer())
@@ -235,7 +158,7 @@ async function main([command, kind]) {
     fs.writeFileSync(process.env.CACHE_PATH, data, { mode: 0o755 })
     fs.appendFileSync(process.env.GITHUB_OUTPUT, "ready=true\n")
   } else {
-    throw new Error(`Usage: download-cache.cjs spec|verify|link|seed <kind>`)
+    throw new Error(`Usage: download-cache.cjs spec|verify|seed <kind>`)
   }
 }
 
@@ -246,4 +169,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { cargoLock, electronTargets, linkElectronZips, outputs, spec, verifyCrates }
+module.exports = { cargoLock, outputs, spec, verifyCrates }

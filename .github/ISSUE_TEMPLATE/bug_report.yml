@@ -15,7 +15,7 @@ body:
       description: Which build are you running when this issue appears?
       multiple: false
       options:
-        - Electron
+        - Rune
         - Tauri
         - Server CLI
     validations:

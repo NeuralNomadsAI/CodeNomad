@@ -6,7 +6,7 @@ const yaml = require("yaml")
 const os = require("node:os")
 const crypto = require("node:crypto")
 const zlib = require("node:zlib")
-const { MANAGED_NODE_VERSION, assembleRuntime, extractArchive, installedElectronNodeVersion, npmRelativePath, prepareBundledNodeRuntime } = require("./prepare-node-runtime.cjs")
+const { MANAGED_NODE_VERSION, assembleRuntime, extractArchive, npmRelativePath, prepareBundledNodeRuntime } = require("./prepare-node-runtime.cjs")
 const { NPM_VERSION, extractedPackage } = require("./bundled-npm.cjs")
 
 const root = path.resolve(__dirname, "..")
@@ -38,17 +38,12 @@ test("all Node setup steps use the checked-out runtime pin", () => {
   assert.ok(checked > 0)
 })
 
-test("Electron macOS requires the OS supported by Node 24", () => {
-  const electron = JSON.parse(read("packages/electron-app/package.json"))
-  assert.equal(electron.build.mac.minimumSystemVersion, "13.5")
-})
-
 test("Tauri macOS requires identified persistent WebKit data stores", () => {
   const tauri = JSON.parse(read("packages/tauri-app/src-tauri/tauri.conf.json"))
   assert.equal(tauri.bundle.macOS.minimumSystemVersion, "14.0")
 })
 
-test("both hosts' npm is pinned exactly and separately from the Node archive", () => {
+test("Tauri's npm is pinned exactly and separately from the Node archive", () => {
   // One exact version line; a Windows checkout may convert its LF to CRLF.
   assert.match(read(".npm-version"), /^\d+\.\d+\.\d+\r?\n$/)
   assert.equal(NPM_VERSION, read(".npm-version").trim())
@@ -111,21 +106,6 @@ function withResources(t) {
   return resourcesRoot
 }
 
-test("Electron's npm-only resources hold the verified registry package for every target", async t => {
-  for (const target of ["win32-x64", "linux-x64", "darwin-arm64"]) {
-    const resourcesRoot = withResources(t)
-    const { request, requests } = npmFixture()
-    await prepareBundledNodeRuntime({ resourcesRoot, target, npmOnly: true, runtimeNodeVersion: "22.20.0", request })
-    const runtime = path.join(resourcesRoot, "node", target)
-    assert.deepEqual(fs.readdirSync(runtime), ["npm"])
-    assert.ok(fs.existsSync(path.join(runtime, "npm/bin/npm-cli.js")))
-    assert.ok(fs.existsSync(path.join(runtime, "npm/node_modules/semver/index.js")))
-    assert.equal(fs.readFileSync(path.join(runtime, "npm/LICENSE"), "utf8"), "npm license")
-    if (process.platform !== "win32") assert.equal(fs.statSync(path.join(runtime, "npm/bin/node-gyp-bin/node-gyp")).mode & 0o111, 0o111)
-    assert.ok(requests.every(url => url.startsWith("https://registry.npmjs.org/")), "npm-only resources skip the Node archive")
-  }
-})
-
 test("Tauri's layout keeps the archive's Node and license beside the pinned npm where bundledNpm() looks", t => {
   for (const [target, binary, npm] of [["win32-x64", "node.exe", "node_modules/npm"], ["linux-x64", "bin/node", "lib/node_modules/npm"], ["darwin-x64", "bin/node", "lib/node_modules/npm"]]) {
     const root = withResources(t)
@@ -138,7 +118,7 @@ test("Tauri's layout keeps the archive's Node and license beside the pinned npm 
     }
     const destinationRoot = path.join(root, "out")
     assembleRuntime({ nodeRoot, npmRoot, destinationRoot, target, binaryRelativePath: binary })
-    assert.equal(npmRelativePath(target, false), path.normalize(npm))
+    assert.equal(npmRelativePath(target), path.normalize(npm))
     assert.equal(fs.readFileSync(path.join(destinationRoot, binary), "utf8"), "node")
     assert.equal(fs.readFileSync(path.join(destinationRoot, "LICENSE"), "utf8"), "node license")
     assert.equal(fs.readFileSync(path.join(destinationRoot, npm, "bin/npm-cli.js"), "utf8"), "pinned npm")
@@ -155,18 +135,14 @@ test("a registry package whose integrity, URL or version does not match fails be
   for (const options of [{ integrity: "sha512-AAAA" }, { integrity: "sha1-AAAA" }, { integrity: "" },
     { tarballUrl: "https://example.com/npm.tgz" }, { version: "0.0.1" }]) {
     const resourcesRoot = withResources(t)
-    await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot, target: "win32-x64", npmOnly: true, runtimeNodeVersion: "22.20.0",
+    await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot, target: "win32-x64",
       request: npmFixture(options).request }), /Integrity mismatch|no sha512|Unexpected registry metadata/)
     assert.equal(fs.existsSync(path.join(resourcesRoot, "node")), false)
   }
 })
 
-test("both hosts refuse an npm whose engines reject the Node it will run under", async t => {
+test("Tauri refuses an npm whose engines reject the Node it will run under", async t => {
   const engine = ">=99.0.0"
-  const electron = withResources(t)
-  await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot: electron, target: "linux-x64", npmOnly: true, runtimeNodeVersion: "22.20.0",
-    request: npmFixture({ engine }).request }), /requires Node >=99\.0\.0, but Electron's integrated runtime runs Node 22\.20\.0/)
-  assert.equal(fs.existsSync(path.join(electron, "node")), false)
   // Tauri's guard uses .node-version and runs before the Node archive is requested.
   const tauri = withResources(t)
   const { request, requests } = npmFixture({ engine })
@@ -227,7 +203,7 @@ test("an archived package root linked to host content is refused before any reso
   const before = fs.readdirSync(decoy).sort()
   const resourcesRoot = withResources(t)
   const { request } = npmFixture({ entries: [{ name: "package", type: "2", link: decoy }] })
-  await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot, target: "linux-x64", npmOnly: true, runtimeNodeVersion: "22.20.0", request }),
+  await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot, target: "linux-x64", request }),
     /Unsupported npm package entry: package$|Unexpected npm package contents/)
   assert.equal(fs.existsSync(path.join(resourcesRoot, "node")), false)
   assert.deepEqual(fs.readdirSync(decoy).sort(), before, "host content is left untouched")
@@ -238,12 +214,7 @@ test("an in-archive hard link is refused before any resources are written", asyn
   const entries = npmEntries().filter(entry => entry.name !== "package/bin/npm-cli.js")
   const { request } = npmFixture({ entries: [...entries, { name: "package/cli.js", data: "#!/usr/bin/env node\n", mode: 0o755 },
     { name: "package/bin/npm-cli.js", type: "1", link: "package/cli.js" }] })
-  await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot, target: "linux-x64", npmOnly: true, runtimeNodeVersion: "22.20.0", request }),
+  await assert.rejects(prepareBundledNodeRuntime({ resourcesRoot, target: "linux-x64", request }),
     /Unsupported npm package entry: package[\\/](bin[\\/]npm-cli|cli)\.js/)
   assert.equal(fs.existsSync(path.join(resourcesRoot, "node")), false)
-})
-
-test("Electron's integrated Node version comes from the installed executable", () => {
-  const version = installedElectronNodeVersion()
-  assert.match(version, /^\d+\.\d+\.\d+$/)
 })

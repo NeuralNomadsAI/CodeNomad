@@ -8,7 +8,7 @@ const { resolveNpmTarget, validateServerProductionLock } = require("./desktop-se
 const { resolveEsbuildExecutable } = require("../packages/tauri-app/scripts/prebuild.js")
 const { copyPackagedServerResources } = require("./desktop-server-resources.cjs")
 
-test("Electron resource verification requires the pinned npm only while Tauri requires Node beside it", t => {
+test("Tauri resource verification requires Node beside the pinned npm", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codenomad-runtime-contract-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const npmVersion = fs.readFileSync(path.join(__dirname, "..", ".npm-version"), "utf8").trim()
@@ -20,17 +20,13 @@ test("Electron resource verification requires the pinned npm only while Tauri re
   for (const [target, binary, npm] of [["win32-x64", "node.exe", "node_modules/npm"], ["linux-x64", "bin/node", "lib/node_modules/npm"]]) {
     const directory = path.join(root, "node", target)
     const verify = (...args) => spawnSync(process.execPath, [path.join(__dirname, "verify-bundled-node.cjs"), ...args, `${root}@${target}`])
-    writeNpm(path.join(directory, "npm"))
-    assert.equal(verify("--npm-only").status, 0)
-    assert.notEqual(verify().status, 0)
-    writeNpm(path.join(directory, "npm"), "0.0.1")
-    assert.notEqual(verify("--npm-only").status, 0, "a stale npm is refused")
-    fs.rmSync(directory, { recursive: true })
+    writeNpm(path.join(directory, npm))
+    assert.notEqual(verify().status, 0, "npm without Node is refused")
     fs.mkdirSync(path.dirname(path.join(directory, binary)), { recursive: true })
     fs.writeFileSync(path.join(directory, binary), "")
-    writeNpm(path.join(directory, npm))
-    assert.notEqual(verify("--npm-only").status, 0)
     assert.equal(verify().status, 0)
+    writeNpm(path.join(directory, npm), "0.0.1")
+    assert.notEqual(verify().status, 0, "a stale npm is refused")
   }
 })
 
@@ -120,8 +116,8 @@ test(`both desktop resource layouts retain a self-contained ${feature} bundle`, 
     entryPoints: [path.join(__dirname, `../packages/server/src/opencode/${feature}/desktop-plugin.ts`)],
     outfile: path.join(serverRoot, relative), bundle: true, platform: "node", format: "esm", target: "node22",
   })
-  for (const host of ["electron", "tauri"]) {
-    const serverDest = path.join(root, host, "server")
+  {
+    const serverDest = path.join(root, "tauri", "server")
     copyPackagedServerResources({ serverRoot, serverDest })
     const target = path.join(serverDest, relative)
     assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(serverRoot, relative)))

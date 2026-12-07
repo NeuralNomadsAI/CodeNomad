@@ -8,7 +8,6 @@ const source = fs.readFileSync(path.join(__dirname, "../dependabot.yml"), "utf8"
 const parse = (text) => yaml.parse(text, { strict: true, uniqueKeys: true })
 const minorPatch = ["version-update:semver-minor", "version-update:semver-patch"]
 const allDependencies = { "dependency-type": "all", "update-types": minorPatch }
-const electronMajor = { "dependency-name": "electron", "update-types": ["version-update:semver-major"] }
 const versionGroup = (patterns) => ({
   "applies-to": "version-updates", patterns, "update-types": ["minor", "patch"],
 })
@@ -36,7 +35,7 @@ function assertPolicy(config) {
   assert.equal(cloudflare["target-branch"], undefined, "keep worker security updates on the default branch")
   assert.equal(actions["target-branch"], "dev")
   assert.deepEqual(cargo.allow, [allDependencies], "all crates, including transitives; routine minor/patch only")
-  assert.deepEqual(npm.allow, [allDependencies, electronMajor], "all npm names; only Electron adds routine majors")
+  assert.deepEqual(npm.allow, [allDependencies], "all npm names; routine minor/patch only")
   assert.deepEqual(cloudflare.allow, [allDependencies], "worker updates keep independent all-package security coverage")
   assert.deepEqual(cloudflare.groups, {
     "cloudflare-security": { "applies-to": "security-updates", patterns: ["wrangler", "miniflare", "workerd", "@cloudflare/*"] },
@@ -49,11 +48,10 @@ function assertPolicy(config) {
     "tauri-security": { "applies-to": "security-updates", patterns: ["tauri", "tauri-*", "wry"] },
     tauri: versionGroup(["tauri", "tauri-*", "wry"]),
   })
-  assert.deepEqual(Object.keys(npm.groups), ["fastify-security", "electron-toolchain", "tauri-js", "opencode-sdk"],
-    "only related families share a group; Electron majors stay individual")
+  assert.deepEqual(Object.keys(npm.groups), ["fastify-security", "tauri-js", "opencode-sdk"],
+    "only related families share a group")
   assert.deepEqual(npm.groups, {
     "fastify-security": { "applies-to": "security-updates", patterns: ["fastify", "@fastify/*"] },
-    "electron-toolchain": versionGroup(["electron", "electron-builder", "electron-vite"]),
     "tauri-js": versionGroup(["@tauri-apps/*"]),
     "opencode-sdk": versionGroup(["@opencode/client", "@opencode/schema", "@opencode/plugin"]),
   })
@@ -85,7 +83,7 @@ test("policy check rejects security restrictions, broad majors and incorrect gro
     (config) => { config.updates[2].groups.catchall = versionGroup(["*"]) },
     (config) => { config.updates[2].groups["opencode-sdk"]["update-types"].push("major") },
     (config) => { config.updates[3].allow[0]["dependency-name"] = "wrangler" },
-    (config) => { config.updates[3].allow.push(electronMajor) },
+    (config) => { config.updates[3].allow.push({ "dependency-name": "wrangler", "update-types": ["version-update:semver-major"] }) },
     (config) => { config.updates[3]["target-branch"] = "other-branch" },
     (config) => { config.updates[3].groups = { catchall: versionGroup(["*"]) } },
     (config) => { config.updates[0].groups = Object.fromEntries(Object.entries(config.updates[0].groups).reverse()) },

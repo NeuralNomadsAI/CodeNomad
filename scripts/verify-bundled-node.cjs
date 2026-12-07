@@ -3,11 +3,10 @@ const path = require("path")
 const { NPM_VERSION } = require("./bundled-npm.cjs")
 const { npmRelativePath } = require("./prepare-node-runtime.cjs")
 
-const npmOnly = process.argv.includes("--npm-only")
-const targets = process.argv.slice(2).filter(arg => arg !== "--npm-only")
+const targets = process.argv.slice(2)
 
 if (targets.length === 0) {
-  console.error("Usage: node scripts/verify-bundled-node.cjs [--npm-only] <root>@<target> [...]")
+  console.error("Usage: node scripts/verify-bundled-node.cjs <root>@<target> [...]")
   process.exit(1)
 }
 
@@ -22,11 +21,8 @@ function verify(spec) {
   }
 
   const runtimeRoot = path.join(root, "node", target)
-  const npmRoot = path.join(runtimeRoot, npmRelativePath(target, npmOnly))
-  if (npmOnly && fs.existsSync(path.join(runtimeRoot, expectedBinary(target)))) {
-    throw new Error(`Electron resources must contain npm only: ${root}`)
-  }
-  for (const file of [...(npmOnly ? [] : [path.join(runtimeRoot, expectedBinary(target))]), path.join(npmRoot, "bin", "npm-cli.js")]) {
+  const npmRoot = path.join(runtimeRoot, npmRelativePath(target))
+  for (const file of [path.join(runtimeRoot, expectedBinary(target)), path.join(npmRoot, "bin", "npm-cli.js")]) {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
       throw new Error(`Missing bundled runtime file: ${file}`)
     }

@@ -55,9 +55,8 @@ Run the native harness with that action child as `--fixture` on macOS, Linux X11
 
 ```sh
 npx --no-install esbuild packages/tauri-app/tests/browser-parent/mobile-fixture.ts --bundle --platform=node --format=esm --outfile=.tmp/mobile-fixture.mjs
-node --import tsx scripts/compare-webkit-mobile.ts .tmp/mobile-comparison
 ```
 
-Pass `mobile-fixture.mjs` to the graphical harness on macOS, GTK X11 and `--nested-kde` Wayland; repeat X11 with `GDK_SCALE=2`. `mobile-result.json` reports all six CSS viewports, HTTP/JS user-agent identity, screen/orientation, density, media and touch support. Assertions cover renderer zoom 1.5, native trusted click/touch, unchanged-profile no-op, invalid-profile refusal, resize/replacement lifetime, desktop reset and independent renderer/preview state. The Chromium comparison uses the same HTML and production Electron emulation adapter and records `chromium-mobile.json`.
+Pass `mobile-fixture.mjs` to the graphical harness on macOS, GTK X11 and `--nested-kde` Wayland; repeat X11 with `GDK_SCALE=2`. `mobile-result.json` reports all six CSS viewports, HTTP/JS user-agent identity, screen/orientation, density, media and touch support. Assertions cover renderer zoom 1.5, native trusted click/touch, unchanged-profile no-op, invalid-profile refusal, resize/replacement lifetime, desktop reset and independent renderer/preview state.
 
 Build `mobile-trial.ts` the same way for isolated page-zoom, DPR override, layout/view-scale and native GDK-touch experiments. Trial controls compile only into this qualification executable; profile application uses the production modules. The native WebKit limitations and optional macOS density selector are specified in `dev-docs/BROWSER_DEVICE_EMULATION.md`.

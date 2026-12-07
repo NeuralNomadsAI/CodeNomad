@@ -30,14 +30,12 @@ The attribution for releases signed through the program will be:
 ## What is signed
 
 Only files built from this repository are signed; bundled third-party files
-keep their own signatures (the OpenJS Foundation's `node.exe`) or stay unsigned
-(Electron's Chromium libraries).
+keep their own signatures (the OpenJS Foundation's `node.exe`).
 
 | Release asset | Signed files |
 | --- | --- |
 | `CodeNomad-Tauri-windows-x64-<version>.exe` (installer, WinGet package and in-app update) | The installer and the `codenomad-tauri.exe` application it installs |
 | `CodeNomad-Rune-windows-x64-<version>-setup.exe` (installer, WinGet package and in-app update) | The Rune installer |
-| `CodeNomad-Electron-windows-x64-<version>.zip` (portable) | `CodeNomad.exe` inside the archive |
 
 The uninstaller the Tauri installer writes is generated while the installer is
 built and is not signed.
@@ -50,26 +48,18 @@ built and is not signed.
    (`.github/workflows/build-and-upload.yml`).
 2. Each job uploads the unsigned files as a GitHub Actions artifact and submits
    it to the SignPath project `CodeNomad` (`.github/actions/signpath-sign`),
-   which verifies the artifact's origin before signing. Three signing requests
-   are made per release: the Tauri application, then the Tauri installer that
-   packages the signed application, and the Electron archive.
+   which verifies the artifact's origin before signing. Two signing requests
+   are made per Tauri release: the Tauri application, then the Tauri installer
+   that packages the signed application.
 3. The artifact configurations in `.signpath/artifact-configurations/` (kept
    identical to those in SignPath) list the exact files and require the product
    name `CodeNomad` and the release version as the product version of every
-   signed file. Tauri writes the full release version; for Electron,
-   `packages/electron-app/scripts/build.js` passes it to electron-builder as
-   `shortVersionWindows`. Before invoking Windows packaging, it applies the
-   reviewed, hash-checked `patch-builder-resources.cjs` correction to the pinned
-   builder's resource editor. The editor writes the full `ProductVersion` and
-   `FileVersion` strings and their numeric Windows prefixes into `CodeNomad.exe`
-   before its signing call. An unexpected editor or builder version fails the build.
+   signed file. Tauri writes the full release version.
 4. Pascal André reviews and manually approves each release signing request in
    SignPath. The workflow waits up to two hours for each approval.
-5. Before submission the workflow checks each file's product name and version
-   (Electron's on every build); afterwards it verifies the returned
-   Authenticode signature, its timestamp, the SignPath Foundation signer and
-   the product version, and that the contents of the Electron archive differ
-   from the build only in `CodeNomad.exe`.
+5. Before submission the workflow checks each file's product name and version;
+   afterwards it verifies the returned Authenticode signature, its timestamp,
+   the SignPath Foundation signer and the product version.
 6. The Tauri updater signature is recomputed over the signed installer, and the
    update manifest, release asset digests and WinGet hash are taken from the
    published signed files. Release records identify the source commit and

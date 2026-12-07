@@ -4,7 +4,6 @@ release/
 .DS_Store
 *.log
 .vite/
-.electron-vite/
 out/
 .dir-locals.el
 .opencode/bashOutputs/

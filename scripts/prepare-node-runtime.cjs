@@ -134,39 +134,22 @@ function extractArchive(archivePath, destination) {
   run(tar, ["-xzf", path.basename(archivePath), "-C", path.relative(cwd, destination) || "."], { cwd })
 }
 
-/** Where bundledNpm() looks: beside Tauri's Node as in the official archive, or
- * directly under the target folder of Electron's npm-only resources. */
-function npmRelativePath(target, npmOnly) {
-  if (npmOnly) return "npm"
+/** Where bundledNpm() looks: beside Tauri's Node as in the official archive. */
+function npmRelativePath(target) {
   return target.startsWith("win32-") ? path.join("node_modules", "npm") : path.join("lib", "node_modules", "npm")
 }
 
-/** Assembles the runtime folder from the archive's Node binary and license
- * (Tauri only) and the separately verified npm package (both hosts). */
-function assembleRuntime({ nodeRoot, npmRoot, destinationRoot, target, binaryRelativePath, npmOnly = false }) {
+/** Assembles the runtime folder from the archive's Node binary and license and
+ * the separately verified npm package. */
+function assembleRuntime({ nodeRoot, npmRoot, destinationRoot, target, binaryRelativePath }) {
   fs.rmSync(destinationRoot, { recursive: true, force: true })
   fs.mkdirSync(destinationRoot, { recursive: true })
-  if (!npmOnly) {
-    const destinationBinary = path.join(destinationRoot, binaryRelativePath)
-    fs.mkdirSync(path.dirname(destinationBinary), { recursive: true })
-    fs.copyFileSync(path.join(nodeRoot, binaryRelativePath), destinationBinary)
-    fs.copyFileSync(path.join(nodeRoot, "LICENSE"), path.join(destinationRoot, "LICENSE"))
-  }
+  const destinationBinary = path.join(destinationRoot, binaryRelativePath)
+  fs.mkdirSync(path.dirname(destinationBinary), { recursive: true })
+  fs.copyFileSync(path.join(nodeRoot, binaryRelativePath), destinationBinary)
+  fs.copyFileSync(path.join(nodeRoot, "LICENSE"), path.join(destinationRoot, "LICENSE"))
   if (!fs.existsSync(path.join(npmRoot, "bin", "npm-cli.js"))) throw new Error("The npm package is missing npm-cli.js")
-  fs.cpSync(npmRoot, path.join(destinationRoot, npmRelativePath(target, npmOnly)), { recursive: true })
-}
-
-/** Electron runs the backend with its integrated Node: ask the installed Electron
- * executable, which electron-builder packages, for its Node version. */
-function installedElectronNodeVersion(electron = require("electron")) {
-  const result = spawnSync(electron, ["-p", "process.versions.node"], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", windowsHide: true, timeout: 60000,
-  })
-  const version = String(result.stdout ?? "").trim()
-  if (result.error || result.status !== 0 || !/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`Could not read the Node version of the installed Electron (${electron}); fetch it with npx --no install-electron`)
-  }
-  return version
+  fs.cpSync(npmRoot, path.join(destinationRoot, npmRelativePath(target)), { recursive: true })
 }
 
 async function prepareBundledNodeRuntime(options) {
@@ -197,40 +180,35 @@ async function prepareBundledNodeRuntime(options) {
     console.log(`[node-runtime] downloading npm ${NPM_VERSION}`)
     fs.mkdirSync(npmWork)
     const npmRoot = await downloadPinnedNpm({ request: get, extract: extractArchive, workRoot: npmWork })
-    const runtimeNode = options.npmOnly ? options.runtimeNodeVersion || installedElectronNodeVersion() : nodeVersion
-    const engine = checkNpmEngine(npmRoot, runtimeNode, options.npmOnly ? "Electron's integrated runtime" : "Tauri's bundled runtime")
-    console.log(`[node-runtime] npm ${NPM_VERSION} engine ok: Node ${runtimeNode} satisfies ${engine}`)
+    const engine = checkNpmEngine(npmRoot, nodeVersion, "Tauri's bundled runtime")
+    console.log(`[node-runtime] npm ${NPM_VERSION} engine ok: Node ${nodeVersion} satisfies ${engine}`)
 
-    if (!options.npmOnly) {
-      console.log(`[node-runtime] downloading ${spec.archive}`)
-      const expectedSha = await fetchExpectedSha(spec.archive)
-      await downloadFile(`https://nodejs.org/dist/${MANAGED_NODE_VERSION}/${spec.archive}`, archivePath)
-      const actualSha = sha256File(archivePath)
-      if (actualSha !== expectedSha) {
-        throw new Error(`Checksum mismatch for ${spec.archive}`)
-      }
-      extractArchive(archivePath, extractRoot)
-      if (!fs.existsSync(path.join(extractRoot, spec.root, spec.binary))) {
-        throw new Error(`Node binary missing after extraction: ${path.join(extractRoot, spec.root, spec.binary)}`)
-      }
+    console.log(`[node-runtime] downloading ${spec.archive}`)
+    const expectedSha = await fetchExpectedSha(spec.archive)
+    await downloadFile(`https://nodejs.org/dist/${MANAGED_NODE_VERSION}/${spec.archive}`, archivePath)
+    const actualSha = sha256File(archivePath)
+    if (actualSha !== expectedSha) {
+      throw new Error(`Checksum mismatch for ${spec.archive}`)
+    }
+    extractArchive(archivePath, extractRoot)
+    if (!fs.existsSync(path.join(extractRoot, spec.root, spec.binary))) {
+      throw new Error(`Node binary missing after extraction: ${path.join(extractRoot, spec.root, spec.binary)}`)
     }
 
     fs.mkdirSync(nodeRoot, { recursive: true })
     assembleRuntime({ nodeRoot: path.join(extractRoot, spec.root), npmRoot, destinationRoot: runtimeRoot, target,
-      binaryRelativePath: spec.binary, npmOnly: options.npmOnly })
-    if (!options.npmOnly && !target.startsWith("win32-")) {
+      binaryRelativePath: spec.binary })
+    if (!target.startsWith("win32-")) {
       fs.chmodSync(runtimeBinary, 0o755)
     }
 
-    if (options.npmOnly) {
-      console.log(`[node-runtime] ${target} keeps npm only; no Node executable to check`)
-    } else if (target === currentTarget()) {
+    if (target === currentTarget()) {
       run(runtimeBinary, ["--version"])
     } else {
       console.log(`[node-runtime] skipped ${target} execution check on ${currentTarget()} build host`)
     }
     console.log(`[node-runtime] prepared ${target} at ${runtimeRoot}`)
-    return { target, runtimeRoot, runtimeBinary: options.npmOnly ? undefined : runtimeBinary }
+    return { target, runtimeRoot, runtimeBinary }
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   }
@@ -240,7 +218,6 @@ module.exports = {
   MANAGED_NODE_VERSION,
   assembleRuntime,
   extractArchive,
-  installedElectronNodeVersion,
   npmRelativePath,
   prepareBundledNodeRuntime,
   normalizeTarget,
