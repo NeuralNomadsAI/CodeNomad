@@ -11,16 +11,17 @@ impl Tracker {
         session_id: &str,
         keep_unseen_subagent_idle_status: bool,
         known_root: bool,
-    ) {
+    ) -> bool {
         let viewed_is_root = self
             .sessions
             .get(session_id)
             .map(|marker| marker.parent_known && marker.parent_id.is_none())
             .unwrap_or(known_root);
+        let mut cleared = false;
         if let Some(marker) = self.sessions.get_mut(session_id)
             && !marker.working
         {
-            marker.idle_since = None;
+            cleared |= marker.idle_since.take().is_some();
         }
         if viewed_is_root && !keep_unseen_subagent_idle_status {
             let descendants = self.descendant_ids(session_id);
@@ -28,10 +29,11 @@ impl Tracker {
                 if let Some(marker) = self.sessions.get_mut(&child_id)
                     && !marker.working
                 {
-                    marker.idle_since = None;
+                    cleared |= marker.idle_since.take().is_some();
                 }
             }
         }
+        cleared
     }
 
     /// Evaluates Solid `getInstanceStatusPresentation` idle eligibility and wake deadline.
