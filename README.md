@@ -165,7 +165,7 @@ On Windows, install [Git for Windows](https://gitforwindows.org/) with the optio
 
 ## Development
 
-CodeNomad is built primarily in Rust with supporting Node.js tooling for generated design assets, bundled OpenCode plugins, and public help:
+CodeNomad is built primarily in Rust with supporting Node.js tooling for web bundling, bundled OpenCode plugins, and public help:
 
 | Package / Crate | Description |
 | --- | --- |

@@ -190,7 +190,7 @@ For signed unattended `codenomad-rs` deployments on Ubuntu (`systemd --user`) an
 
 | Workflow | Purpose |
 | --- | --- |
-| [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): generators, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
+| [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): script tests, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
 | [`.github/workflows/rune-ios.yml`](.github/workflows/rune-ios.yml) | iOS simulator verification and unsigned `.ipa` packaging |
 | [`.github/workflows/dev-release.yml`](.github/workflows/dev-release.yml) | Nightly and manual `dev` prereleases (`vX.Y.Z-dev-*`) via `reusable-release.yml` and `reusable-rune-release.yml` |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Stable `main` releases (`vX.Y.Z`) via `reusable-release.yml`, `reusable-rune-release.yml`, and `update-winget.yml` |
