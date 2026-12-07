@@ -89,11 +89,11 @@ npm run build --workspace @codenomad/opencode-plugins
 ```bash
 # Development builds
 cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
-cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml --target-dir packages/server-rs/target
 
 # Distribution builds
 cargo +1.99.1 build --locked --profile dist -p codenomad-rune-app
-cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml --target-dir packages/server-rs/target
 ```
 
 On Windows distribution builds, pass `--config scripts/rune/windows-dist.toml` for the client binary only:
@@ -116,7 +116,17 @@ rustup run 1.99.1 node scripts/rune/bundle-web.mjs \
   --out target/rune-web
 ```
 
-`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. For a fresh local profile, serve the bundle with `codenomad-rs serve --ui-dir target/rune-web --generate-token`; omit the token flag after saving a password. For [paired headless access](docs/help/en/remote-control.md#headless-server-headless-server), use `codenomad-rs serve --ui-dir target/rune-web --remote-control`. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
+`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. From the repository root, use the development server built above (`codenomad-rs.exe` on Windows):
+
+```bash
+# Local password setup. Omit --generate-token after saving a password.
+./packages/server-rs/target/debug/codenomad-rs serve --config target/rune-web-local --ui-dir target/rune-web --generate-token
+
+# Headless Remote Control with its own profile.
+./packages/server-rs/target/debug/codenomad-rs serve --config target/rune-web-remote --ui-dir target/rune-web --remote-control
+```
+
+See [headless pairing](docs/help/en/remote-control.md#headless-server-headless-server) for connecting devices. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
 
 ### Windows installer (`x64`)
 
@@ -126,7 +136,7 @@ Build `target/rune-web` with the same `CODENOMAD_RUNE_VERSION` as the installer 
 $version = '2.0.0'
 $env:CNRS_BUILD_VERSION = $version
 $env:CODENOMAD_RUNE_VERSION = $version
-cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml --target-dir packages/server-rs/target
 if ($LASTEXITCODE -ne 0) { throw 'codenomad-rs build failed' }
 cargo +1.99.1 --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app
 if ($LASTEXITCODE -ne 0) { throw 'codenomad-rune build failed' }

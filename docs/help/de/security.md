@@ -50,9 +50,9 @@ Die separate 30-Tage-Inaktivitätsgrenze und Fünf-Minuten-Kopplungslinks erläu
 
 Verwenden Sie vertrauenswürdiges HTTPS für direkten Fernzugriff. Reines HTTP offenbart Passwörter, Sitzungscookies und Arbeitsinhalte jedem, der diesen Netzwerkabschnitt beobachten kann. Endet TLS an einem Reverse-Proxy, halten Sie den Backend-Abschnitt auf Loopback oder einem anderen geschützten Netzwerk; Proxy-TLS verschlüsselt keine offenliegende Upstream-HTTP-Verbindung.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` deaktiviert CodeNomads Direkt-Listener-Anmeldung und behandelt Anfragen als authentifiziert. Dies macht eine Serverfreigabe **nicht** sicher. Ein ohne durchsetzende Schutzgrenze erreichbarer Listener gewährt jedem Erreichenden Zugriff; ein VPN allein unterscheidet keine vertrauenswürdigen von nicht vertrauenswürdigen VPN-Nutzern. Lassen Sie Authentifizierung aktiviert, sofern Sie nicht jeden Zugriffsweg unabhängig entworfen und geprüft haben. Fernsteuerung benötigt auch mit diesem Flag ein gekoppeltes Gerät.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Wer diesen Listener erreichen kann, auch über einen Reverse-Proxy, kann ihn ohne Passwort nutzen. Lassen Sie die Passwortauthentifizierung aktiviert, solange nicht jeder Zugriffsweg geschützt ist. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät.
 
-Prüfen Sie [Bindungsmatrix und TLS-Verfahren](remote-access.md), besonders den eigenständigen Nur-HTTP-Modus: Er beachtet `--host` und kann Klartext über Loopback hinaus freigeben. Beheben Sie Zertifikatsfehler niemals durch deaktivierte Prüfung.
+Siehe [Vertrauenswürdiges TLS konfigurieren](remote-access.md#tls). Beheben Sie Zertifikatsfehler niemals durch deaktivierte Prüfung.
 
 **`CODENOMAD_SKIP_AUTH=false` lässt die Authentifizierung aktiviert, sofern `--dangerously-skip-auth` nicht angegeben wird.** `1`, `true`, `yes` oder `on` aktivieren die Authentifizierungsumgehung; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie eine nicht gesetzte Variable lassen sie aus. Jeder andere Wert verhindert den Serverstart, auch mit dem CLI-Flag. Das Flag hat Vorrang vor einem gültigen Aus-Wert; siehe [CLI-Referenz](server.md#cli-reference).
 

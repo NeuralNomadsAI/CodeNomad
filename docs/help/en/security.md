@@ -50,9 +50,9 @@ See [Remote Control](remote-control.md) for its distinct 30-day inactivity expir
 
 Use trusted HTTPS for direct remote access. Plain HTTP exposes passwords, session cookies and working content to anyone able to observe that network hop. If TLS terminates at a reverse proxy, keep the backend hop on loopback or another protected network; proxy TLS does not encrypt an exposed upstream HTTP connection.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` disables CodeNomad's direct-listener login and treats requests as authenticated. It does **not** make the server safe to expose. A listener reachable without an enforcing perimeter grants access to whoever can reach it; a VPN connection alone does not distinguish trusted from untrusted VPN users. Keep authentication enabled unless you have independently engineered and verified every access path. Remote Control still requires a paired device, even with this flag.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` bypasses password authentication on loopback HTTP only. Anyone who can reach that listener, including through a reverse proxy, can use it without a password. Keep password authentication enabled unless every access path is protected. Direct HTTPS and OpenTunnel still require a paired device.
 
-Check the [binding matrix and TLS procedures](remote-access.md), especially standalone HTTP-only mode: it honors `--host` and can expose cleartext beyond loopback. Never solve certificate errors by disabling verification.
+See [Configure trusted TLS](remote-access.md#tls). Never solve certificate errors by disabling verification.
 
 **`CODENOMAD_SKIP_AUTH=false` keeps authentication enabled unless `--dangerously-skip-auth` is passed.** `1`, `true`, `yes` or `on` enable the auth bypass, ignoring case and surrounding whitespace; `0`, `false`, `no`, `off`, empty/whitespace-only values or an unset variable leave it off. Any other value prevents server startup, even with the CLI flag. The flag overrides a valid off value; see the [CLI reference](server.md#cli-reference).
 

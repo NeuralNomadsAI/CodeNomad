@@ -31,7 +31,7 @@ codenomad-rs serve --generate-token
 
 `codenomad-rs` foreground मा चल्छ। टर्मिनल बन्द वा Ctrl+C गर्दा त्यो ब्याकएन्ड र यसको Remote Control जडान रोकिन्छ। unattended उपलब्धतामा स्पष्ट configuration, working directory, environment र restart policy सहित OS process/service manager अन्तर्गत उही आदेश चलाउनुहोस्। service log वा सार्वजनिक unit file मा secret नराख्नुहोस्।
 
-browser बन्द गर्दा छुट्टै चलिरहेको standalone backend रोकिँदैन। project tab बन्द गर्दा त्यो परियोजनाको CodeNomad जडान हट्छ, तर सत्र OpenCode मा चलिरहन्छन्; परियोजना फेरि खोल्दा ती भेटिन्छन्। पूरै विन्डो बन्द गर्दा, एप बन्द गर्दा वा reload गर्दा परियोजना जडान पुनर्स्थापनाका लागि राखिन्छन्। backend shutdown ले पनि OpenCode सेवा चलिरहन्छ। CodeNomad नफर्केसम्म backend-dependent सुविधा अनुपलब्ध हुन्छन्; छुट्टै native scheduling आयुका लागि [मिसन](missions.md) हेर्नुहोस्।
+ब्राउजर बन्द गर्दा छुट्टै चलिरहेको ब्याकएन्ड चलिरहन्छ। परियोजना ट्याब बन्द गर्दा त्यो तुरुन्तै अलग हुन्छ र CodeNomad ले सर्भरमा रहेको त्यसको कार्यस्थान रेकर्ड पृष्ठभूमिमा मेटाउन प्रयास गर्छ। **अघिल्लो अवस्था पुनर्स्थापना गर्नुहोस्** ले क्लाइन्टमा बचत गरिएको अवस्थाबाट ट्याबहरू फेरि खोल्छ। ब्राउजरको पृष्ठ छोड्दा Rune ले त्यो अवस्था बचत गर्न र पुराना कार्यस्थान रेकर्ड मेटाउन पृष्ठभूमिमा अनुरोध पठाउन सक्छ। CodeNomad ब्याकएन्ड बन्द भए पनि OpenCode सत्र चलिरहन्छन्। CodeNomad नफर्केसम्म ब्याकएन्डमा निर्भर सुविधा उपलब्ध हुँदैनन्; नेटिभ तालिकाको छुट्टै जीवनचक्रका लागि [मिसन](missions.md) हेर्नुहोस्।
 
 ## ठेगाना र port {#addresses}
 
@@ -54,7 +54,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `-h, --help` | — | मद्दत छापेर बाहिरिने। |
 | `-v, --version` | — | सर्भर संस्करण छापेर बाहिरिने। |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` IPv4 loopback मा normalize हुन्छ। IP ठेगाना हुनैपर्छ; IPv6 zone identifier अस्वीकार हुन्छन्। HTTP सधैँ `127.0.0.1` मा मात्र bind हुन्छ। |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener। |
+| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener। HTTPS वा HTTP मध्ये कम्तीमा एउटा सक्रिय हुनुपर्छ। |
 | `--http <enabled>` | `CLI_HTTP` | `false`; loopback HTTP port छान्न `true` प्रयोग गर्नुहोस्। अन्यथा अपरेटिङ सिस्टमले निजी listener का लागि port तोक्छ। |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic। |
 | `--http-port <number>` | `CLI_HTTP_PORT` | HTTP स्पष्ट रूपमा सक्रिय गर्दा मात्र लागू हुन्छ; `9899` प्राथमिक, `0` स्वतः। |
@@ -73,7 +73,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; one-use, 60-second local bootstrap token छाप्छ। |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; पासवर्डबिना Remote Control सुरु गर्छ। standard output टर्मिनलमा जोडिएको भए एकपटक मात्र प्रयोग गर्न मिल्ने pairing link र QR कोड छाप्छ। |
 | `pair [--config <path>]` | `CLI_CONFIG` | Remote Control को नयाँ pairing link र QR कोड छाप्छ। सर्भर चलिरहेको होस्टको टर्मिनलमा `serve` कै प्रयोगकर्ता खाताबाट उही configuration सहित यो आदेश चलाउनुहोस्। |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; direct-listener authentication अक्षम। खतरनाक: [सुरक्षा](security.md) हेर्नुहोस्। Remote Control लाई अझै device pairing चाहिन्छ। |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; loopback HTTP मा मात्र पासवर्ड प्रमाणीकरण छोड्छ। सिधा HTTPS र OpenTunnel मा अझै जोडी बनाइएको उपकरण चाहिन्छ। [सुरक्षा](security.md) हेर्नुहोस्। |
 | `--ui-dir <path>` | `CLI_UI_DIR` | बाइनरी छेउको `public/` (वा macOS `.app` बन्डलमा `Contents/Resources/public`); स्पष्ट ओभरराइडले त्यो WebAssembly UI बन्डल serve गर्छ। |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |

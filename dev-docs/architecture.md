@@ -25,7 +25,7 @@ On Windows, `packages/server-rs/src/opencode/login_start_windows.rs` can registe
 
 OpenCode owns its service database and startup environment. When starting a missing daemon, `opencode/launch.rs` applies allowed `server.environmentVariables` from the configuration while preserving the ambient `NODE_EXTRA_CA_CERTS`. `opencode/session_environment.rs` applies the admitted profile snapshot before prompt, command and Shell sends. `OPENCODE_DB` and `XDG_STATE_HOME` are excluded. See [session environment](SESSION_ENVIRONMENT.md).
 
-`packages/server-rs/src/workspaces.rs` validates each selected directory against native location metadata and publishes a logical workspace occurrence. Closing its tab releases that occurrence via `DELETE /api/workspaces/:id`. The shared service retains native locations and conversations. See [projects](PROJECTS.md).
+`packages/server-rs/src/workspaces.rs` validates each selected directory against native location metadata and publishes a logical workspace occurrence. Closing a tab detaches it immediately and sends a best-effort background `DELETE /api/workspaces/:id` for its owned record. Tab restoration uses the saved client snapshot. On browser departure, `packages/rune-app/src/platform/storage/web.rs` can checkpoint that snapshot and send keepalive deletions for the old records. The shared service retains native locations and conversations. See [projects](PROJECTS.md).
 
 ## Native Profiles, Windows, And Client State
 

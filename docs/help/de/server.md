@@ -31,7 +31,7 @@ Standardmäßig liefert `codenomad-rs` das WebAssembly-UI-Bundle aus `public/` n
 
 `codenomad-rs` läuft im Vordergrund. Terminal-Schließen oder Ctrl+C stoppt dieses Backend und dessen Fernsteuerungsverbindung. Für unbeaufsichtigte Verfügbarkeit führen Sie denselben Befehl über Ihre OS-Prozess-/Dienstverwaltung mit expliziter Konfiguration, Arbeitsverzeichnis, Umgebung und Neustartrichtlinie aus. Schreiben Sie keine Geheimnisse in Dienstlogs oder öffentliche Unit-Dateien.
 
-Browser-Schließen stoppt kein separat laufendes eigenständiges Backend. Das Schließen eines Projekt-Tabs entfernt die CodeNomad-Verbindung dieses Projekts, aber Sitzungen laufen in OpenCode weiter; öffnen Sie das Projekt erneut, um sie wiederzufinden. Das Schließen eines ganzen Fensters, Beenden oder Neuladen bewahrt Projektverbindungen für die Wiederherstellung. Auch Backend-Ende lässt den OpenCode-Dienst laufen. Backend-abhängige Funktionen fehlen bis zur Rückkehr von CodeNomad; die separate Lebensdauer nativer Planung erläutert [Missionen](missions.md).
+Beim Schließen des Browsers läuft der eigenständige Server weiter. Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versucht im Hintergrund, seinen Arbeitsbereichseintrag auf dem Server zu löschen. **Vorherigen Zustand wiederherstellen** öffnet Tabs anhand des gespeicherten Clientzustands. Beim Verlassen einer Browserseite kann Rune diesen Zustand speichern und im Hintergrund die Löschung alter Arbeitsbereichseinträge anfordern. OpenCode-Sitzungen laufen auch weiter, wenn das CodeNomad-Backend beendet wird. Backendabhängige Funktionen sind erst wieder verfügbar, wenn CodeNomad zurückkehrt; zur unabhängigen nativen Planung siehe [Missionen](missions.md).
 
 ## Adressen und Ports {#addresses}
 
@@ -54,7 +54,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `-h, --help` | — | Hilfe ausgeben und beenden. |
 | `-v, --version` | — | Serverversion ausgeben und beenden. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` wird auf IPv4-Loopback normalisiert. Muss eine IP-Adresse sein; IPv6-Zonenkennungen werden abgelehnt. HTTP bindet immer nur an `127.0.0.1`. |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-Listener. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-Listener. Mindestens eines der Protokolle HTTPS oder HTTP muss aktiviert sein. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; mit `true` lässt sich der Loopback-HTTP-Port wählen. Andernfalls weist das Betriebssystem dem privaten Listener einen Port zu. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` bevorzugt; `0` automatisch. |
 | `--http-port <number>` | `CLI_HTTP_PORT` | Gilt nur bei ausdrücklich aktiviertem HTTP; `9899` bevorzugt, `0` automatisch. |
@@ -73,7 +73,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; einmaliges lokales Ersteinrichtungstoken mit 60 Sekunden Gültigkeit ausgeben. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; startet die Fernsteuerung ohne Passwort. Gibt einen einmalig nutzbaren Kopplungslink und einen QR-Code aus, wenn die Standardausgabe mit einem Terminal verbunden ist. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Gibt einen neuen Kopplungslink für die Fernsteuerung und einen QR-Code aus. Führen Sie den Befehl im Terminal auf dem Host des laufenden Servers unter demselben Benutzerkonto und mit derselben Konfiguration wie `serve` aus. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; deaktiviert Direkt-Listener-Authentifizierung. Gefährlich: siehe [Sicherheit](security.md). Fernsteuerung benötigt weiterhin Gerätekopplung. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät. Siehe [Sicherheit](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` neben der Programmdatei (oder `Contents/Resources/public` in einem macOS-`.app`-Bundle); eine explizite Überschreibung liefert dieses WebAssembly-UI-Bundle aus. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Nicht gesetzt; UI über den lokalen HTTP-Listener weiterleiten. Für Entwicklung `--https=false --http=true` verwenden; der HTTPS-Listener leitet die Entwicklungs-UI nicht weiter. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aus CLI-Kompatibilitätsgründen akzeptiert; `codenomad-rs` liefert seine gebündelte oder per `--ui-dir` angegebene UI direkt aus. |

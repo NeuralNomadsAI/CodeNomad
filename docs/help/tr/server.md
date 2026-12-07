@@ -31,7 +31,7 @@ Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın 
 
 `codenomad-rs` ön planda çalışır. Terminalin kapatılması veya Ctrl+C gönderilmesi bu arka ucu ve Uzaktan Kontrol bağlantısını durdurur. Gözetimsiz kullanılabilirlik için aynı komutu işletim sistemi işlem/hizmet yöneticiniz altında açık yapılandırma, çalışma dizini, ortam ve yeniden başlatma politikasıyla çalıştırın. Hizmet günlüklerine veya ortak birim dosyasına sır koymayın.
 
-Tarayıcıyı kapatmak ayrı çalışan bağımsız arka ucu durdurmaz. Proje sekmesini kapatmak o projenin CodeNomad bağlantısını kaldırır, ancak oturumlar OpenCode'da devam eder; onları yeniden bulmak için projeyi tekrar açın. Bir pencerenin tamamını kapatmak, uygulamadan çıkmak veya yeniden yüklemek proje bağlantılarını geri yükleme için korur. Arka ucu kapatmak da OpenCode hizmetini çalışır bırakır. CodeNomad dönene kadar arka uca bağlı özellikler kullanılamaz; ayrı yerel zamanlama ömrü için [Görevler](missions.md) sayfasına bakın.
+Tarayıcı kapatıldığında bağımsız arka uç çalışmayı sürdürür. Proje sekmesi kapatıldığında bağlantısı hemen kesilir ve CodeNomad sunucudaki çalışma alanı kaydını arka planda silmeye çalışır. **Önceki durumu geri yükle**, istemcide kaydedilen durumdan sekmeleri yeniden açar. Tarayıcı sayfasından ayrılırken Rune bu durumu kaydedebilir ve eski çalışma alanı kayıtlarını silmek için arka planda istek gönderebilir. CodeNomad arka ucu kapansa bile OpenCode oturumları devam eder. CodeNomad yeniden çalışana kadar arka uca bağlı özellikler kullanılamaz; yerel zamanlamanın ayrı yaşam döngüsü için [Görevler](missions.md) sayfasına bakın.
 
 ## Adresler ve bağlantı noktaları {#addresses}
 
@@ -54,7 +54,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `-h, --help` | — | Yardımı yazdırın ve çıkın. |
 | `-v, --version` | — | Sunucu sürümünü yazdırın ve çıkın. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost`, IPv4 geri döngüsüne normalleşir. Bir IP adresi olmalıdır; IPv6 bölge tanımlayıcıları reddedilir. HTTP her zaman yalnızca `127.0.0.1` adresine bağlanır. |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyici. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyicisi. HTTPS veya HTTP seçeneklerinden en az biri etkin olmalıdır. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` tercih edilir; `0` otomatik. |
 | `--http-port <number>` | `CLI_HTTP_PORT` | Yalnızca HTTP açıkça etkinleştirildiğinde geçerlidir; `9899` tercih edilir, `0` otomatik atamadır. |
@@ -73,7 +73,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme belirteci yazdırın. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; parola gerektirmeden Uzaktan Kontrolü başlatır. Standart çıkış bir terminale bağlıysa tek kullanımlık bir eşleştirme bağlantısı ve QR kodu yazdırır. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Uzaktan Kontrol için yeni bir eşleştirme bağlantısı ve QR kodu yazdırır. Komutu sunucunun çalıştığı ana bilgisayarda, bir terminalde, `serve` ile aynı kullanıcı hesabıyla ve aynı yapılandırmayla çalıştırın. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; doğrudan dinleyici kimlik doğrulamasını devre dışı bırakır. Tehlikeli: bkz. [Güvenlik](security.md). Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; parola doğrulamasını yalnızca geri döngü HTTP bağlantılarında atlar. Doğrudan HTTPS ve OpenTunnel hâlâ eşleştirilmiş bir cihaz gerektirir. Bkz. [Güvenlik](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | İkili dosyanın yanındaki `public/` (veya macOS `.app` paketinde `Contents/Resources/public`); açık bir geçersiz kılma o WebAssembly arayüz paketini sunar. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |

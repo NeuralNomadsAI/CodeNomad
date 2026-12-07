@@ -50,9 +50,9 @@ Consulta [Control remoto](remote-control.md) para su caducidad independiente de 
 
 Usa HTTPS de confianza para el acceso remoto directo. HTTP sin cifrar expone contraseñas, cookies de sesión y contenido de trabajo a quien pueda observar ese salto de red. Si TLS termina en un proxy inverso, mantén el salto al backend en loopback u otra red protegida; TLS del proxy no cifra una conexión HTTP expuesta al backend.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` desactiva el inicio de sesión del listener directo de CodeNomad y trata las solicitudes como autenticadas. **No** hace seguro exponer el servidor. Un listener accesible sin un perímetro que imponga controles concede acceso a cualquiera que pueda alcanzarlo; una conexión VPN por sí sola no distingue usuarios VPN fiables de no fiables. Mantén la autenticación activada salvo que hayas diseñado y verificado de forma independiente todas las vías de acceso. Control remoto sigue exigiendo un dispositivo emparejado, incluso con esta opción.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` omite la autenticación por contraseña solo en HTTP de bucle local. Cualquiera que pueda llegar a ese listener, incluso mediante un proxy inverso, puede usarlo sin contraseña. Mantén la autenticación por contraseña activada salvo que todas las vías de acceso estén protegidas. HTTPS directo y OpenTunnel siguen requiriendo un dispositivo emparejado.
 
-Comprueba la [matriz de escucha y los procedimientos TLS](remote-access.md), especialmente el modo independiente solo HTTP: respeta `--host` y puede exponer texto sin cifrar más allá de loopback. Nunca resuelvas errores de certificado desactivando la verificación.
+Consulta cómo [configurar TLS de confianza](remote-access.md#tls). Nunca resuelvas errores de certificado desactivando la verificación.
 
 **`CODENOMAD_SKIP_AUTH=false` mantiene la autenticación activada salvo que se pase `--dangerously-skip-auth`.** `1`, `true`, `yes` u `on` activan la omisión de autenticación, sin distinguir mayúsculas y minúsculas e ignorando los espacios alrededor; `0`, `false`, `no`, `off`, un valor vacío o solo con espacios o una variable sin definir la dejan desactivada. Cualquier otro valor impide que el servidor arranque, incluso con la opción CLI. La opción prevalece sobre un valor válido de desactivación; consulta la [referencia CLI](server.md#cli-reference).
 

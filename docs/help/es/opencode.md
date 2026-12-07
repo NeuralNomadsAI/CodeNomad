@@ -3,11 +3,11 @@
 ## Seleccionar o instalar la CLI {#select-cli}
 
 1. Abre **Configuración → OpenCode** y usa la tarjeta **Binario de OpenCode**, debajo de **Versión de OpenCode**, para seleccionar el ejecutable.
-2. Deja seleccionada la entrada automática o despliega **Elegir otro binario…** para usar **Explorar binario…** o introducir una ruta y elegir **Agregar**.
+2. Deja seleccionada la entrada automática o despliega **Elegir otro binario…**, introduce la ruta del ejecutable y elige **Agregar**.
 3. Usa **Comprobar estado y actualizaciones**. Si falta OpenCode, elige **Instalar e iniciar OpenCode**; revisa primero el equipo y el ámbito de instalación.
 4. Si la configuración inicial ofrece **Conectar y continuar**, úsalo tras resolver el problema indicado.
 
-**Instalar para el usuario y configurar PATH** cambia la configuración de terminal de ese usuario; abre una terminal nueva después. Un navegador se conecta al servidor de CodeNomad: su selector de archivos y selección de ejecutable se refieren a ese servidor, no al dispositivo que navega.
+**Instalar para el usuario y configurar PATH** cambia la configuración de terminal de ese usuario; abre una terminal nueva después. En el navegador, introduce una ruta del equipo donde se ejecuta el servidor de CodeNomad.
 
 Cuando un OpenCode anterior aparece primero en el PATH, la acción ofrecida depende de cómo se instaló. Para OpenCode 1.x instalado con npm, **Reemplazar OpenCode {version} por OpenCode 2** pide confirmación, elimina ese paquete npm e instala OpenCode 2 en la misma carpeta npm; la carpeta de datos de OpenCode se conserva, y OpenCode 2 importa por sí mismo las conversaciones de 1.x. Un OpenCode anterior o inutilizable instalado de otra forma (winget, Homebrew, manual) nunca se modifica: **Instalar OpenCode 2 para CodeNomad** instala OpenCode 2 en la carpeta npm del usuario junto a él, y CodeNomad usa después esa copia. Si ese comando anterior está en la propia carpeta npm del usuario (por ejemplo, un enlace en `~/.local/bin`), o no se puede escribir en esa carpeta, la configuración explica el motivo en lugar de ofrecer la acción: mueve el comando o cámbiale el nombre, o corrige los permisos de la carpeta, y luego elige **Comprobar estado y actualizaciones**. El comando `opencode` de una terminal puede seguir iniciando la versión anterior. Un ejecutable personalizado seleccionado explícitamente nunca se reemplaza.
 
@@ -25,7 +25,7 @@ La tarjeta **Versión de OpenCode** muestra **Servicio en ejecución** por separ
 
 En Windows, el servicio compartido requiere un ejecutable de Windows y la tarjeta **Binario de OpenCode** rechaza las rutas de WSL. **Iniciar al arrancar** puede ejecutar un binario de WSL en su distribución si su ruta ya está configurada en `server.opencodeBinary`.
 
-Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad; las sesiones siguen ejecutándose en OpenCode y vuelven a aparecer al reabrir el proyecto. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; ni esas acciones ni el apagado del backend detienen el daemon compartido. Consulta [Proyectos](projects.md).
+Al cerrar una pestaña de proyecto, se desvincula de inmediato y CodeNomad intenta eliminar en segundo plano su registro de espacio de trabajo en el servidor. **Restaurar el estado anterior** vuelve a abrir las pestañas a partir del estado guardado en el cliente; al salir de la página del navegador pueden liberarse los registros antiguos. El servicio compartido de OpenCode sigue en ejecución aunque se apague el backend de CodeNomad. Vuelve a abrir el proyecto para encontrar sus sesiones. Consulta [Proyectos](projects.md).
 
 ## Iniciar al arrancar {#login-start}
 

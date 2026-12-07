@@ -31,7 +31,7 @@ By default, `codenomad-rs` serves the WebAssembly UI bundle from `public/` besid
 
 `codenomad-rs` runs in the foreground. Closing the terminal or sending Ctrl+C stops that backend and its Remote Control connection. For unattended availability, run the same command under your OS process/service manager with explicit configuration, working directory, environment and restart policy. Do not put secrets in service logs or a public unit file.
 
-Closing a browser does not stop a separately running standalone backend. Closing a project tab removes that project's CodeNomad connection, but sessions continue in OpenCode; reopen the project to find them again. Closing a whole window, quitting or reloading preserves project connections for restoration. Backend shutdown likewise leaves the OpenCode service running. Backend-dependent features are unavailable until CodeNomad returns; see [Missions](missions.md) for the separate native scheduling lifetime.
+Closing a browser leaves a standalone backend running. Closing a project tab detaches it immediately and CodeNomad tries to delete its backend workspace record in the background. **Restore previous state** reopens tabs from saved client state. When you leave a browser page, Rune can save that state and send background requests to delete old workspace records. OpenCode sessions continue even if the CodeNomad backend shuts down. Backend-dependent features are unavailable until CodeNomad returns; see [Missions](missions.md) for the separate native scheduling lifetime.
 
 ## Addresses and ports {#addresses}
 
@@ -54,7 +54,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `-h, --help` | — | Print help and exit. |
 | `-v, --version` | — | Print the server version and exit. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` normalizes to IPv4 loopback. Must be an IP address; IPv6 zone identifiers are rejected. HTTP always binds to `127.0.0.1` only. |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener. At least one of HTTPS or HTTP must be enabled. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; use `true` to enable selection of the loopback HTTP port. Otherwise the private listener uses an OS-assigned port. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic. |
 | `--http-port <number>` | `CLI_HTTP_PORT` | Applies only with HTTP explicitly enabled; `9899` preferred, `0` automatic. |
@@ -73,7 +73,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; print a one-use, 60-second local bootstrap token. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; start Remote Control without requiring a password. Prints a one-use pairing link and QR code when stdout is a terminal. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Print a fresh Remote Control pairing link and QR code in a terminal on the running server's host, as its user. Use the same configuration as `serve`. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; disables direct-listener authentication. Dangerous: see [Security](security.md). Remote Control still requires device pairing. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; bypasses password authentication on loopback HTTP only. Direct HTTPS and OpenTunnel still require a paired device. See [Security](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` beside the binary (or `Contents/Resources/public` in a macOS `.app` bundle); an explicit override serves that WebAssembly UI bundle. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Accepted for CLI compatibility; `codenomad-rs` serves its bundled or `--ui-dir` UI directly. |

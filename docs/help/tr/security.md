@@ -50,9 +50,9 @@ Yetkisiz erişimden şüpheleniyorsanız:
 
 Doğrudan uzaktan erişimde güvenilir HTTPS kullanın. Düz HTTP, ağın o bölümünü gözlemleyebilen herkese parolaları, oturum çerezlerini ve çalışma içeriğini açığa çıkarır. TLS ters proxy'de sonlanıyorsa arka uca giden bağlantıyı loopback veya başka korunan ağda tutun; proxy TLS, açıkta kalan üst HTTP bağlantısını şifrelemez.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH`, CodeNomad'in doğrudan dinleyici girişini devre dışı bırakır ve istekleri kimliği doğrulanmış sayar. Sunucuyu dışarı açmayı güvenli **hale getirmez**. Erişimi zorunlu denetleyen bir sınır olmadan ulaşılabilen dinleyici, ulaşan herkese erişim verir; VPN tek başına güvenilir ve güvenilmeyen VPN kullanıcılarını ayırmaz. Her erişim yolunu bağımsız tasarlayıp doğrulamadıysanız kimlik doğrulamayı açık tutun. Bu bayrak kullanılsa da Uzaktan Kontrol eşleştirilmiş cihaz gerektirir.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` parola doğrulamasını yalnızca geri döngü HTTP bağlantılarında atlar. Ters proxy üzerinden de olsa bu dinleyiciye ulaşabilen herkes onu parolasız kullanabilir. Tüm erişim yolları korunmadıkça parola doğrulamasını açık tutun. Doğrudan HTTPS ve OpenTunnel hâlâ eşleştirilmiş bir cihaz gerektirir.
 
-[Bağlama matrisi ve TLS işlemlerini](remote-access.md), özellikle bağımsız yalnızca HTTP modunu kontrol edin: bu mod `--host` değerine uyar ve düz metni loopback dışına açabilir. Sertifika hatalarını doğrulamayı kapatarak çözmeyin.
+[Güvenilir TLS yapılandırmasına](remote-access.md#tls) bakın. Sertifika hatalarını doğrulamayı kapatarak çözmeyin.
 
 **`CODENOMAD_SKIP_AUTH=false`, `--dangerously-skip-auth` verilmedikçe kimlik doğrulamayı açık tutar.** `1`, `true`, `yes` veya `on`, büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak kimlik doğrulama atlamasını etkinleştirir; `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişken bu atlamayı kapalı bırakır. Diğer tüm değerler, CLI bayrağı verilse bile sunucunun başlamasını engeller. Bayrak, geçerli bir kapalı değerine göre önceliklidir; bkz. [CLI başvurusu](server.md#cli-reference).
 

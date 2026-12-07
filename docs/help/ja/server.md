@@ -31,7 +31,7 @@ codenomad-rs serve --generate-token
 
 `codenomad-rs` はフォアグラウンドで実行します。ターミナルを閉じるか Ctrl+C を送ると、そのバックエンドとリモートコントロール接続が停止します。無人で利用可能にするには、設定、作業ディレクトリ、環境、再起動ポリシーを明示して、OS のプロセス／サービス管理機能から同じコマンドを実行してください。サービスログや公開されたユニットファイルに秘密情報を入れないでください。
 
-ブラウザーを閉じても、別に稼働するスタンドアロンバックエンドは停止しません。 プロジェクトタブを閉じるとそのプロジェクトの CodeNomad 接続は削除されますが、セッションは OpenCode で続き、プロジェクトを開き直すと再び確認できます。 ウィンドウ全体を閉じる、終了する、再読み込みする場合は、復元のためにプロジェクト接続が保持されます。 バックエンドの終了時も同様に OpenCode サービスは稼働したままです。 CodeNomad が戻るまで、バックエンド依存の機能は利用できません。 独立したネイティブのスケジュールの寿命は、[ミッション](missions.md)を参照してください。
+ブラウザーを閉じても、スタンドアロンのバックエンドは動き続けます。プロジェクトタブを閉じると接続がすぐに解除され、CodeNomad は対応するサーバー上のワークスペースレコードの削除をバックグラウンドで試みます。**前回の状態を復元**ではクライアントに保存した状態からタブを開き直します。ブラウザーのページを離れる際に、Rune がその状態を保存し、古いレコードの削除をバックグラウンドで要求する場合があります。CodeNomad のバックエンドが終了しても OpenCode のセッションは続きます。バックエンドに依存する機能は CodeNomad が復帰するまで利用できません。ネイティブのスケジュールの独立したライフサイクルについては、[ミッション](missions.md)を参照してください。
 
 ## アドレスとポート {#addresses}
 
@@ -54,7 +54,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `-h, --help` | — | ヘルプを表示して終了。 |
 | `-v, --version` | — | サーバーバージョンを表示して終了。 |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`。`localhost` は IPv4 ループバックに正規化。IP アドレスである必要があり、IPv6 ゾーン識別子は拒否。HTTP は常に `127.0.0.1` のみにバインド。 |
-| `--https <enabled>` | `CLI_HTTPS` | `true`。HTTPS リスナー。 |
+| `--https <enabled>` | `CLI_HTTPS` | `true`。HTTPS リスナー。HTTPS と HTTP の少なくとも一方を有効にする必要があります。 |
 | `--http <enabled>` | `CLI_HTTP` | `false`。`true` にするとループバック HTTP ポートを選べます。それ以外は OS が非公開リスナーのポートを割り当てます。 |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` を優先。`0` は自動。 |
 | `--http-port <number>` | `CLI_HTTP_PORT` | HTTP を明示的に有効にした場合のみ適用。`9899` を優先し、`0` は自動割り当てです。 |
@@ -73,7 +73,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`。使い捨てで 60 秒有効のローカル初期設定トークンを表示。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`。パスワードなしでリモートコントロールを開始。標準出力がターミナルに接続されている場合は、使い捨てのペアリングリンクと QR コードを表示。 |
 | `pair [--config <path>]` | `CLI_CONFIG` | リモートコントロールの新しいペアリングリンクと QR コードを表示。サーバーが稼働しているホストのターミナルで、`serve` と同じユーザーおよび設定で実行してください。 |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。直接リスナーの認証を無効化。危険：[セキュリティ](security.md)を参照。リモートコントロールには引き続き端末のペアリングが必要。 |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。ループバック HTTP のパスワード認証のみ省略します。直接 HTTPS と OpenTunnel では引き続きペアリング済みの端末が必要です。[セキュリティ](security.md)を参照してください。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | バイナリ隣の `public/`（macOS `.app` バンドルでは `Contents/Resources/public`）。明示指定するとその WebAssembly UI バンドルを配信。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |

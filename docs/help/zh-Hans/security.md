@@ -50,9 +50,9 @@ LAN 客户端可以登录、退出和使用项目。密码更改、远程控制�
 
 直接远程访问请使用可信 HTTPS。明文 HTTP 会向任何能观察该网络链路的人暴露密码、会话 cookie 和工作内容。TLS 在反向代理终止时，请将后端链路保持在回环或其他受保护网络中；代理 TLS 不会加密暴露的上游 HTTP 连接。
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` 禁用 CodeNomad 直接监听器登录，并将请求视为已认证。它**不会**让服务器变得可以安全公开。监听器可达且没有强制访问边界时，任何能到达的人都会获得访问权限；仅有 VPN 连接不能区分可信和不可信 VPN 用户。除非已独立设计并验证每条访问路径，否则保持认证启用。即使使用此标志，远程控制仍要求配对设备。
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` 仅跳过回环 HTTP 的密码验证。任何能访问该监听器的人（包括通过反向代理访问的人）都可以不输入密码直接使用。除非所有访问路径均已受到保护，否则请保持密码验证启用。直接 HTTPS 和 OpenTunnel 仍要求设备已配对。
 
-请检查[绑定矩阵和 TLS 流程](remote-access.md)，尤其是独立 HTTP-only 模式：它遵循 `--host`，可能将明文暴露到回环之外。切勿通过禁用验证解决证书错误。
+参阅[配置受信任的 TLS](remote-access.md#tls)。切勿通过禁用验证解决证书错误。
 
 **`CODENOMAD_SKIP_AUTH=false` 会保持认证启用，除非指定了 `--dangerously-skip-auth`。**`1`、`true`、`yes` 或 `on` 会启用认证绕过，忽略大小写及两端空白；`0`、`false`、`no`、`off`、空值、仅含空白的值或未设置的变量均让绕过保持关闭。任何其他值都会阻止服务器启动，即使指定了 CLI 标志。该标志可覆盖有效的关闭值；参阅 [CLI 参考](server.md#cli-reference)。
 

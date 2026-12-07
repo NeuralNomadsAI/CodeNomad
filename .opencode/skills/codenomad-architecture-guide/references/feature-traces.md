@@ -6,7 +6,7 @@ Server paths below are relative to `packages/server-rs/src/`; client paths are r
 
 1. Rune opens a folder through `/api/workspaces`; `workspaces.rs` verifies the physical directory and native placement before publishing the occurrence.
 2. `opencode/{mod,daemon}.rs` acquires the shared authenticated daemon through the host CLI. `events/bridge/` publishes workspace-native status into `/api/events`.
-3. Tab close deletes the owned occurrence, leaving native sessions running. Window quit and startup restore use `packages/rune-app/src/workspace/persistence.rs`.
+3. Tab close detaches the view immediately and requests best-effort background deletion of the owned record; native sessions keep running. `packages/rune-app/src/workspace/persistence.rs` restores tabs from saved state. On browser departure, `packages/rune-app/src/platform/storage/web.rs` can save the snapshot and send keepalive deletions for old records.
 
 ## Prompt, Shell, Instructions, And PTYs
 

@@ -50,9 +50,9 @@ compromise शङ्का भए:
 
 direct remote access मा trusted HTTPS प्रयोग गर्नुहोस्। plain HTTP ले network hop हेर्न सक्नेलाई password, session cookie र काम सामग्री खोलिदिन्छ। TLS reverse proxy मा terminate भए backend hop loopback वा सुरक्षित network मा राख्नुहोस्; proxy TLS ले खुला upstream HTTP connection encrypt गर्दैन।
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` ले direct-listener login अक्षम गरी अनुरोध authenticated मान्छ। server सार्वजनिक गर्न सुरक्षित **बनाउँदैन**। सुरक्षा घेरा नलागेको reachable listener ले पुग्ने सबैलाई पहुँच दिन्छ; VPN मात्रले trusted र untrusted VPN user छुट्याउँदैन। हरेक access path स्वतन्त्र डिजाइन र प्रमाणित नगरेसम्म authentication enabled राख्नुहोस्। यो flag भए पनि Remote Control लाई paired device चाहिन्छ।
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` ले loopback HTTP मा मात्र पासवर्ड प्रमाणीकरण छोड्छ। रिभर्स प्रोक्सीमार्फत समेत त्यो listener सम्म पुग्ने जोकोहीले पासवर्डबिना प्रयोग गर्न सक्छ। सबै पहुँच मार्ग सुरक्षित नभएसम्म पासवर्ड प्रमाणीकरण सक्रिय राख्नुहोस्। सिधा HTTPS र OpenTunnel मा अझै जोडी बनाइएको उपकरण चाहिन्छ।
 
-[binding matrix र TLS प्रक्रिया](remote-access.md) जाँच्नुहोस्, विशेष गरी standalone HTTP-only मोड: यसले `--host` मान्छ र loopback बाहिर cleartext खोल्न सक्छ। certificate त्रुटि ठीक गर्न verification कहिल्यै अक्षम नगर्नुहोस्।
+[विश्वसनीय TLS कन्फिगरेसन](remote-access.md#tls) हेर्नुहोस्। प्रमाणपत्रको त्रुटि समाधान गर्न प्रमाणीकरण कहिल्यै बन्द नगर्नुहोस्।
 
 **`--dangerously-skip-auth` नदिएसम्म `CODENOMAD_SKIP_AUTH=false` ले authentication सक्षम नै राख्छ।** `1`, `true`, `yes` वा `on` ले authentication bypass सक्षम गर्छन्; ठूला/साना अक्षर र सुरु तथा अन्त्यका whitespace बेवास्ता गरिन्छन्। `0`, `false`, `no`, `off`, खाली वा whitespace मात्र भएको मान र unset variable ले bypass बन्द नै राख्छन्। अन्य कुनै मानले CLI flag भए पनि server सुरु हुन दिँदैन। flag ले मान्य बन्द मानलाई उछिन्छ; [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
 

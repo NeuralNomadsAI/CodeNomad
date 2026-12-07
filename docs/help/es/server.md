@@ -31,7 +31,7 @@ De forma predeterminada, `codenomad-rs` sirve el paquete de interfaz WebAssembly
 
 `codenomad-rs` se ejecuta en primer plano. Cerrar la terminal o enviar Ctrl+C detiene ese backend y su conexión de Control remoto. Para disponibilidad desatendida, ejecuta el mismo comando bajo el gestor de procesos/servicios del sistema operativo con configuración, directorio de trabajo, entorno y política de reinicio explícitos. No pongas secretos en registros de servicio ni en un archivo público de unidad.
 
-Cerrar un navegador no detiene un backend independiente que se ejecuta por separado. Cerrar una pestaña de proyecto retira la conexión de CodeNomad de ese proyecto, pero las sesiones siguen en OpenCode; vuelve a abrir el proyecto para encontrarlas. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas. Apagar el backend también deja el servicio OpenCode en ejecución. Las funciones dependientes del backend no están disponibles hasta que vuelva CodeNomad; consulta [Misiones](missions.md) para la duración separada de la programación nativa.
+Al cerrar el navegador, el backend independiente sigue en ejecución. Al cerrar una pestaña de proyecto, se desvincula de inmediato y CodeNomad intenta eliminar en segundo plano su registro de espacio de trabajo en el servidor. **Restaurar el estado anterior** vuelve a abrir las pestañas a partir del estado guardado en el cliente. Al salir de la página del navegador, Rune puede guardar ese estado y enviar en segundo plano solicitudes para eliminar registros antiguos. Las sesiones de OpenCode continúan aunque se apague el backend de CodeNomad. Las funciones que dependen del backend no están disponibles hasta que vuelva CodeNomad; consulta [Misiones](missions.md) para conocer el ciclo de vida independiente de la programación nativa.
 
 ## Direcciones y puertos {#addresses}
 
@@ -54,7 +54,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `-h, --help` | — | Mostrar la ayuda y salir. |
 | `-v, --version` | — | Mostrar la versión del servidor y salir. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` se normaliza a loopback IPv4. Debe ser una dirección IP; se rechazan los identificadores de zona IPv6. HTTP siempre escucha solo en `127.0.0.1`. |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; listener HTTPS. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`; listener HTTPS. Debe estar activado al menos uno de los dos protocolos, HTTPS o HTTP. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; usa `true` para poder elegir el puerto HTTP de bucle local. De lo contrario, el sistema operativo asigna un puerto al listener privado. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferido; `0` automático. |
 | `--http-port <number>` | `CLI_HTTP_PORT` | Solo se aplica si activas HTTP explícitamente; `9899` preferido, `0` automático. |
@@ -73,7 +73,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; muestra un token de inicialización local de un uso y 60 segundos. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; inicia Control remoto sin necesidad de contraseña. Muestra un enlace de emparejamiento de un solo uso y un código QR cuando la salida estándar está conectada a una terminal. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Muestra un nuevo enlace de emparejamiento de Control remoto y un código QR. Ejecuta el comando en una terminal del equipo donde se ejecuta el servidor, con la misma cuenta de usuario y la misma configuración que `serve`. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; desactiva la autenticación del listener directo. Peligroso: consulta [Seguridad](security.md). Control remoto sigue requiriendo emparejar el dispositivo. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; omite la autenticación por contraseña solo en HTTP de bucle local. HTTPS directo y OpenTunnel siguen requiriendo un dispositivo emparejado. Consulta [Seguridad](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` junto al binario (o `Contents/Resources/public` en un paquete `.app` de macOS); un valor explícito sirve ese paquete de interfaz WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aceptadas por compatibilidad de CLI; `codenomad-rs` sirve directamente su interfaz integrada o la indicada en `--ui-dir`. |
