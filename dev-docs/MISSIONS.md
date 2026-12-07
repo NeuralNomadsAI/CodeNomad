@@ -39,9 +39,9 @@ The plugin's [`sendMissionInput`](../packages/opencode-plugins/src/opencode/auto
 discovers ownership per send. A unique owner uses the Rust bridge for assignment
 and report inputs, root creation and lifecycle effects. The bridge applies the
 current profile environment before input and refreshes the optional named memory
-instruction where supported. Environment sync fails closed, including for a WSL
-session when the backend cannot supply its base environment. Native queues use
-the session's environment and model at execution time.
+instruction where supported. Environment sync fails closed. The Rust bridge
+refuses WSL workspaces at this step, before reading profile settings. Native
+queues use the session's environment and model at execution time.
 
 The [bridge listener](../packages/server-rs/src/automation/mod.rs) binds a private
 IPv4 loopback port and publishes its process registration before plugin
@@ -257,7 +257,10 @@ permission and evidence gates, and state what requires serial work.
   admission. Never turn a denied or depth-limited helper call into a root assignment.
   Managed root reuse preserves the original creation and cleanup provenance.
   A later assignment requires the original dispatch acknowledgement to reuse
-  the root.
+  the root. When dispatch is interrupted, repeating `mission.delegate` with
+  the same task key and contract resumes the saved dispatch using its recorded
+  actor, input ID and delivery mode. A task already queued or reported returns
+  `existing`.
 - `mission.inspect({ catalog: true })` returns the caller's Location catalog.
   Role and execution profile are independent: native tasks accept visible
   `subagent`/`all` agents, root actors visible `primary`/`all` agents. Explicit
@@ -287,8 +290,12 @@ validates the runtime's integer schema, follows the highest-priority effective
 `experimental` object, and compares the original project config before a JSONC
 edit. An override adds a marked General nesting allowance where the winning
 agent rules can carry it; Inherit removes marked, unchanged allowances and can
-repair a redundant empty project block. A retained block without depth selects
-the runtime default. The project limit and resolved native agent permissions
+repair a redundant empty project block. When the winning legacy General block
+cannot accept the nesting rule, Rust saves the depth and returns
+`project.nestingSkipped`; Rune shows its
+[warning](../packages/rune-app/src/settings/missions/depth_view.rs).
+A retained block without depth selects the runtime default. The project limit
+and resolved native agent permissions
 remain authoritative. The snapshot distinguishes configured, effective and
 origin values and reports whether a General target is allowed or the tool is
 hidden. The marked allowance belongs to the winning project `General` block
@@ -363,8 +370,11 @@ A human claim must pass the [Wayfinder human decision mark](MISSIONS_RECURRING.m
 In independent mode the worker reports its brief and the coordinator records the
 outcome and decision maker in the notes.
 
-The recipe instructions permit staging, committing, pushing, PR creation or
-issue changes only when the objective or notes explicitly ask for that action.
+Every task assignment includes the safety instructions. The Debugging,
+Wayfinder, Product delivery and Compare coordinator recipes supply that section
+to the shared coordinator prompt. The safety instructions permit staging,
+committing, pushing, PR creation or issue changes only when the objective or
+notes explicitly ask for that action.
 A specialist also needs its assignment to authorize it. Native permissions
 remain authoritative.
 The same instructions keep work inside the authorized checkout, preserve
@@ -501,8 +511,9 @@ work needs its actor's terminal report or an observed native end. Terminal Stop
 is a lifecycle operation.
 
 An independent actor's saved report and its notification have separate
-acknowledgements. A saved report succeeds even when the notification fails;
-the returned map exposes the pending notification.
+acknowledgements. An admitted independent actor can save its report during
+Pause. A saved report succeeds even when notification delivery is deferred
+or fails; the returned map exposes the pending notification.
 [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
 retries only the notification with its original native input ID. Retry selection
 and the pre-send check require a running Mission with no pending lifecycle
@@ -812,9 +823,11 @@ the same Start. An older occurrence can return `waiting` for a newer active
 launch.
 
 The runner can finish a saved Start. Eligible first runs start the prepared
-Mission. If that Mission was manually started or ended before the first
-scheduled launch, the runner counts it as a previous launch and waits if it
-is still active. For replacements, the runner tries the configured coordinator,
+Mission. An event-conditioned run checks its sources before inspecting the
+prepared Mission and can return `idle` or `unread` at that point. Once the
+event check lets the run proceed, a Mission manually started or ended before
+its first scheduled launch counts as a previous launch; the runner waits if
+it is still active. For replacements, the runner tries the configured coordinator,
 then the previous launch's coordinator, then a new root. It retires the previous map
 with conversations retained. Its deletion retry list holds at most eight
 previous Mission IDs, so older failed deletions can fall out when newer
