@@ -1255,6 +1255,7 @@ mod tests {
             }
         }
         assert_eq!(attempt(url.fragment().unwrap()).await.status(), Status::OK);
+        drop(app);
         fs::remove_dir_all(dir).unwrap();
     }
 
