@@ -10,7 +10,8 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let crate::Screen::Launcher(launcher) = &s.screen {
         s.panel_scripts.attach(launcher.project_backend().as_ref());
     }
-    let ready_to_list = s.shell.visible(1)
+    // A floating panel needs the list too (e.g. its integration updated it) even with the right pane hidden.
+    let ready_to_list = (s.shell.visible(1) || s.panel_scripts.has_floating())
         && !crate::shell::launcher_replaces_project(s)
         && (s.conversation_stream_connected
             || (s.loading_from_connected_workspace && !s.stream_offline)
