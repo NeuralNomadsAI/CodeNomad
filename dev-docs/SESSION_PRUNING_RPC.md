@@ -179,11 +179,13 @@ list an image whose URI cannot be embedded; `imageRead` returns
 The proof covers the window rows, up to 32 older assistant rows within 32 MiB, and
 one scan of at most 4,096 synthetic rows from the lowest covered `seq` to `through`,
 decoded by SQLite only for rows of at most 64 KiB. A read of file `F` over
-`[time.ran, time.completed]` is proven when the notice scan is complete, no
-undecoded row is dated at or before the read's end, the scan covers the item's whole
-range (its message and the 31 before it, within 32 MiB, unless the session starts
-sooner; an oversized row or scan cap can cut coverage). Candidates are calls
-that may write `F` and started by the read's end or at an unknown time. The
+`[time.ran, time.completed]` requires a complete notice scan and coverage of
+the item's whole range (its message and the 31 before it, within 32 MiB,
+unless the session starts sooner; an oversized row or scan cap can cut
+coverage). An undecoded row at or above the item's coverage floor blocks
+proof if it may be dated at or before the read's end. Writer candidates are
+calls from that floor through the read message's sequence that may write
+`F` and started by the read's end or at an unknown time. The
 proof requires one possible writer after excluding failed candidates whose
 unique decoded error notice predates the remaining writer's start. OpenCode
 delivers an error notice after the failed run settles. Cancelled calls remain
@@ -215,14 +217,18 @@ ordinals, a series key and time. Image entries add label, MIME, origin and
 optional `generationKey`, `parentKeys` and `otherRefs`; generation entries
 add their key, tool state and outcome (`assets-gallery-contract.ts`).
 
-References also require no later write: the newest 32 assistant rows within 32 MiB
-must reach the item, with a complete notice scan, no undecoded row dated from the
-read's start (a generation's notice time), no call that may write any file started
-from then (`unverifiable`), and no call to the same stem started from then or other
-notice naming the file after it (`changed`). A generation target is also refused as
+`imageReference` checks later writes recorded in the bounded transcript. The
+newest 32 assistant rows within 32 MiB must reach the item, with a complete
+notice scan. An undecoded row dated from the read's start (or the generation's
+notice time), or a call from then that may write any file, is `unverifiable`.
+A call to the same stem from then or another notice naming the file later
+returns `changed`. A generation target is also refused as
 `unverifiable` when the scan cuts its range, or while another call that may write
 its file, started before its notice (or at an unknown time) in the item's range or
 later, lacks a completion time or a decoded notice of its own.
+The result is a lexical Location-relative path for composer prefill. The RPC
+checks recorded calls and notices only. Opening the file requires normal
+file access checks.
 
 Consumed contracts: `read` tool `state.content` files, image tool parts under either name
 (`state.status`, `state.input.prompt|images`, `state.metadata.path` as the stem, `jobID`, `model`,

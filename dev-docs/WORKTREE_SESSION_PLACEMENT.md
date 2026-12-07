@@ -60,7 +60,7 @@ and service paths distinct. A registered checkout missing the mirrored project
 subfolder stays in the inventory with `nestedFolderMissing`. Rune excludes it
 as a placement target (`packages/rune-app/src/launcher/placement.rs`). The Rust
 family-move route can forward that row's service directory by slug; the
-[native move service](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/move.ts)
+[native move service](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/session/move.ts#L82-L87)
 rejects an absent destination before relocating the session. History and
 media can prove ownership of a genuinely absent projected folder under its
 verified checkout. Path resolution anchors it at the nearest existing
@@ -146,8 +146,11 @@ An ordinary family move enters deletion permits for the destination and
 every source checkout, then blocks conflicting requests for each family
 member. With those guards held, it checks inactivity and rereads the family
 before the first move. A changed family signature restarts admission within
-the retry bound. The server moves same-location subtrees as units, verifies
-resulting locations and guards rollback against concurrent changes
+the retry bound. The server groups the family into same-Location subtrees
+and calls native move once per subtree root that needs relocation, relying
+on the [native descendant cascade](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/session/move.ts#L169-L183).
+It verifies every moved group's members and then the whole family. A member
+left behind fails verification; rollback is guarded against concurrent changes
 (`packages/server-rs/src/worktrees/linked/placement.rs`).
 
 The family-move task retains its verification and rollback obligations after
@@ -201,8 +204,9 @@ Create a checkout and move the conversation as separate actions. A request to
 continue the conversation's task in the worktree authorizes a move unless
 the user asks to keep the current attachment. Use `workdir` for a one-off
 operation and read the target's applicable instructions. Keep a confirmed
-move as the attachment. Native agent moves can cascade to same-location
-children; use the UI transaction for a complete family with split placements.
+move as the attachment. An agent's native `session_move` attempts to cascade
+to descendants connected through the same Location. Use CodeNomad's guarded
+UI transaction to move the complete family when its members span Locations.
 
 ## Directory spelling
 

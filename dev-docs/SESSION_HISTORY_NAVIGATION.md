@@ -43,7 +43,9 @@ The bundled plugin implements these operations in
   windows overlap by up to 16 rows, with fewer possible under the attachment
   reference budget. Staged undo excludes the boundary and everything
   after it in sequence. A missing boundary row leaves the full sequence
-  visible; a missing or hidden navigation target returns `anchor_missing`.
+  visible. A target absent from the undo-visible sequence returns
+  `anchor_missing`. The content-filter pass preserves an explicitly requested
+  anchor row even when it would normally be filtered out.
   Exceeding the 16 MiB per-message or 24 MiB per-window output bound returns
   `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
@@ -53,8 +55,9 @@ The bundled plugin implements these operations in
   projection; if the required rows cannot fit, the read returns
   `blocked: unsupported_storage`. With filtering active, assistant rows count
   as zero bytes toward that raw budget; their projected bytes count toward
-  the output limits. `/api/events?userFiles=reference-v1`
-  selects references for queued input. The relay projects queued frames over
+  the output limits. Add `userFiles=reference-v1` to the `/api/events` stream
+  URL alongside its required `clientId` and `connectionId` to select
+  references for queued input. The relay projects queued frames over
   16 Mi UTF-16 units before routing, within the 32 MiB routing budget.
   For streams without the opt-in, the hub skips the projected frame and
   queues a workspace error followed by the current workspace status when
