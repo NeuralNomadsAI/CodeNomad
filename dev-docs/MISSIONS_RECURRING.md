@@ -30,11 +30,25 @@ interprets both persisted policy shapes.
 
 ## Wayfinder human decision mark — both execution modes
 
-A Wayfinder coordinator decision can be recorded with a structured
-`decidedBy: "coordinator"` artifact. A native decision task claiming a human
-answer requires a confirmed mark in `codenomad-missions/human-marks-v1`.
+Native decision readouts use strict
+[`decision-artifact.ts`](../packages/opencode-plugins/src/missions/decision-artifact.ts)
+shapes. A coordinator decision requires `kind: "decision"`,
+`decidedBy: "coordinator"`, `question`, `decision` and `rationale`, with optional
+`alternatives` and `reversal`. An explicit human artifact requires
+`kind: "decision"`, `question`, `answer`, and either `coordinator-form-answer`
+or `native-form-answer` provenance; `decidedBy: "human"` is optional. The
+human claim requires a confirmed mark in `codenomad-missions/human-marks-v1`.
 Independent decision workers return a brief; the coordinator records the
 decision in the Mission notes.
+
+The decision schema accepts nonempty text up to 20,000 characters, up to 16
+alternatives and an answer of one string or 1–32 strings. Both provenance forms
+identify the task contract generation, asking `sessionID`, `formID`, question
+`messageID` and `toolCallID`, and field key (`q0`–`q99`); `native-form-answer`
+also binds the exact parent session, parent message, delegation tool call and
+generation in `nativeCall`. The native gate checks the marked answer against
+that exact question and field. The role reserves decision-maker claims for
+the coordinator's readout.
 
 The Rust [Form reply bridge](../packages/server-rs/src/missions/human_answer.rs)
 can mark a session-bound reply when it receives the human-answer opt-in
@@ -58,8 +72,10 @@ replay an uncertain answer.
 
 [`decision-gate.ts`](../packages/opencode-plugins/src/missions/decision-gate.ts)
 and [`decision-question-tag.ts`](../packages/opencode-plugins/src/missions/decision-question-tag.ts)
-bind the coordinator's root Form to one task per field. End the field's question
-with its `questionTag`. Binding uses the question text and header together,
+bind the coordinator's root Form to one task per field. Native decision
+declaration and `mission.inspect({ taskKey })` return the task's `questionTag`;
+end the field's question with that tag. Binding uses the question text and
+header together,
 with exactly one distinct tag, and requires a confirmed answer timestamp at or
 after task creation. For a worker's own Form, the gate verifies an existing
 binding or qualified native return by its exact call and generation. An unbound

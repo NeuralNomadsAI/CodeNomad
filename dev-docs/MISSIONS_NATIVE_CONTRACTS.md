@@ -86,8 +86,9 @@ prefix or `codenomad.schedule-carrier` marker. Stable prefixes are bounded at 32
 per source, with at most 256 KiB for one native message and bounded text in the
 launch envelope. The reader stops at a streaming or changed message and
 point-reads the anchor and each accepted message; restart notices and technical
-inputs supply no launch prose. Changed placement, reverted/changed anchors and
-insufficient launch input capacity block admission. The publication fence
+inputs supply no launch prose. A full 32-message prefix of technical records
+blocks first Play, as do changed placement, reverted or changed anchors and
+insufficient launch input capacity. The publication fence
 rechecks pinned message and placement projections in the document transaction.
 
 The separate [event-reader fixture](../scripts/test-mission-event-readers-native.mjs)

@@ -58,6 +58,14 @@ the session's environment and permissions. Strict preference and preparation
 discovery requires definitive owner or non-owner evidence. See the
 [activation and routing implementation](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts).
 
+Strict discovery treats a connection refusal or a typed non-owner reply as
+negative evidence; timeouts and unreadable local registrations leave ownership
+uncertain. WSL uses endpoint evidence for usable Windows registrations and
+skips malformed Windows advertisements. An unavailable interop executable
+(`ENOENT`/`ENOEXEC`) leaves Linux discovery usable; failed or uncertain path
+translation blocks strict discovery. Backends without the required ownership
+or preparation capabilities return an update-required refusal.
+
 ## Mission profile selection and creation recovery
 
 - `mission.inspect({ start })` attaches the calling root as coordinator of a
@@ -121,13 +129,17 @@ and [`mission-document-one-time.ts`](../packages/opencode-plugins/src/missions/m
 and Rune
 [`settings/missions/`](../packages/rune-app/src/settings/missions/) resolve
 omitted profile slots from playbook defaults, then the global scope (global
-`specialist` supplies task roles), then OpenCode defaults. Each supplied slot
-wins whole: `{}` chooses OpenCode defaults; an agent-only choice uses that
-agent's default model. Task mode resolves independently and defaults to `native`.
+`specialist` supplies task roles other than the Compare judge), then OpenCode
+defaults. Each supplied slot wins whole: `{}` chooses OpenCode defaults; an
+agent-only choice uses that agent's default model.
 Compare fills a missing judge model from the known coordinator model. Saved
 selection records the requested profiles, task mode and origins (`explicit`,
 `preference` or `opencode-default`). Actual execution is established by native
 profile/admission evidence.
+An explicit or preferred Compare judge slot retains its origin when it
+inherits only the model; an absent judge slot takes the coordinator's origin.
+Task mode resolves explicit selection, playbook preference, global preference,
+then `native`. Preference changes apply to future creation.
 
 Supplying the coordinator, each exact role and the task mode skips preference
 discovery. With no proven backend `inspect.start` can use explicit settings and
@@ -149,8 +161,14 @@ actual native agent/model remains the authority for execution.
 | `preferences` | `missionProfileDefaults` replaces the scope array; omitted roles and task mode inherit. `missionDeleteSessions` is the profile's managed-session cleanup default (false when absent). |
 | `depth` | Read or edit the selected Location's OpenCode config with `snapshot.project.expectation`. The tool accepts 1–10 or `null` for Inherit. |
 
-Profile writes compare the raw field and its presence, including for repair of
-invalid data, and preserve sibling fields. Read afresh after conflict or
+Configuration and preference mutations require the raw-field `expectation`
+returned by `mission.settings` with `action: "read"`, including resets that
+repair invalid data. It is the SHA-256 of the UTF-16LE JSON envelope containing
+field presence and the raw value. A write rechecks that field against the
+authoritative write base and preserves siblings. Configuration save and delete
+require a valid library; reset can repair it with the original expectation.
+Reset writes an empty library or profile-defaults array, or clears
+`missionDeleteSessions` to its false default. Read afresh after conflict or
 uncertainty. The library and profile defaults belong to the CodeNomad profile;
 depth belongs to the project Location. Restore inheritance with an omitted
 role; `{}` is an explicit native-default role. Resetting the profiles of a scope
@@ -199,8 +217,11 @@ permission and evidence gates, and state what requires serial work.
 - Native tasks declare a contract and return their canonical `assignmentPrompt`
   for an ordinary native subagent call when ready. Helpers return to their
   actual parent, within native permissions and depth. In the bundled plugin,
-  the coordinator records the business readout through `mission.report`;
-  exact-contract reports by native actors require an optional authorizer outside
+  the coordinator records the business readout through `mission.report` with
+  the exact `taskKey` and the actual returned evidence. Readout requires a
+  live task with completed prerequisites and a running Mission with no pending
+  control. Exact retries keep the original report. Exact-contract reports by
+  native actors require an optional authorizer outside
   the bundled setup. Business settlement and native termination have separate
   evidence.
 - `reuseFromTaskKey` selects context independently of `blockedBy`. At declaration,
@@ -215,17 +236,20 @@ permission and evidence gates, and state what requires serial work.
   enforces the exact completed implementer root via `targetSessionID`. The role
   contract requires fresh assignments for both review axes and validation.
 - Independent roots require an explicit `location`, `lifetime`, `existing-root`
-  or `playbook` exception with a reason; independent mode requires that
-  declaration for every task. A stored task without an execution mode uses
+  or `playbook` exception with a nonblank explanation. Independent mode requires
+  that declaration for every task, including revision additions. Only this
+  execution mode takes a root `targetSessionID` or `delivery` (`queue` or
+  `steer`). A stored task without an execution mode uses
   root admission. Root actors report directly; notifications use native inbox
   admission. Never turn a denied or depth-limited helper call into a root assignment.
   Managed root reuse keeps the original creation and cleanup provenance. The
   original dispatch acknowledgement, rather than root existence, qualifies a
   later assignment's reuse.
 - `mission.inspect({ catalog: true })` returns the caller's Location catalog.
-  Role and execution profile are independent: native tasks accept `subagent`/`all`,
-  root actors accept `primary`/`all`. Use real catalog agent, provider, model and
-  optional variant IDs. Existing actors must match the requested selectors;
+  Role and execution profile are independent: native tasks accept visible
+  `subagent`/`all` agents, root actors visible `primary`/`all` agents. Explicit
+  models must be enabled and tool-capable; an explicit variant must belong to
+  that model. Existing actors must match the requested selectors;
   a queued item uses the session's current native selection when it runs.
 
 Declaration and role validation live in
@@ -234,11 +258,13 @@ and [`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts).
 The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessions.rs)
 discovers canonical assignment children for display on native tasks launched
 directly by the coordinator (`parentTaskKey: null`), using the first native user
-message's assignment header, inspecting at most 200 children. In that scope
-`mission.interrupt` checks for
-live continuations, including nested chains, then interrupts each retired
-conversation's family deepest first and cancels its queued inputs. It preserves
-the coordinator and plan. Retirement preserves admitted work and late results.
+message's assignment header, inspecting at most 200 children. Treat discovery
+as advisory. `mission.interrupt` checks for live continuations, including
+nested chains, then interrupts each matched retired conversation's family
+deepest first and cancels its queued inputs. An empty receipt can still have
+`complete: true`: the plugin attaches a warning that discovery covers only
+children with the canonical assignment header. The coordinator and plan stay
+intact, and retirement preserves admitted work and late results.
 
 OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs/src/subagent_depth/)
 validates the runtime's integer schema, follows the highest-priority effective
@@ -263,16 +289,29 @@ bound indented tool output to 100,000 UTF-16 code units. Follow
 `{ omittedCharacters, read }` are read via the exact `mission.inspect(read)`
 and its `next` values. Content cursors pin the SHA-256 digest of UTF-16LE text;
 map-scoped reads also pin revision. Join the entire assignment prompt before
-passing it to a subagent. Bounded mutations carry the disposition, revision,
-frontier and affected tasks; a frontier or prompt that exceeds the bound carries
-an exact omission read. A revision pages affected tasks in map order.
+passing it to a subagent. Bounded results share a compact Mission: ID,
+revision, status, run state when present and frontier. Declaration, independent
+delegation and report results add the disposition and applicable task summary;
+native declaration also adds its contract and prompt. A briefing returns just
+the compact Mission. A revision returns the compact Mission plus affected
+tasks in map order, with no disposition. When that list exceeds the bound,
+`taskPage` reports `returned`, `total` and a note rather than a continuation.
+Use `mission.inspect({ taskKey })` or the full map's task pages for the rest.
+An oversized frontier or prompt carries an exact omission read; fitting
+omits the larger field first. Task summaries retain key, title, role, status,
+dependencies and, when present, generation, replacement lineage, actor ID,
+report outcome and outstanding execution. A final report has a disposition and
+compact Mission. Read briefs and complete reports through inspection.
 The catalog is Location-scoped and its slice reads repeat the ownership and live
 catalog checks without reading the journal. `inspect({ list: true })` returns
 newest-first project rows; an oversized task page preserves task and report
 identity while large fields move to content reads.
 
 An oversized interruption result keeps `complete`, aggregate totals and as many
-conversation outcomes and descendant counts as fit. The original coordinator can
+conversation outcomes and descendant counts as fit, omitting descendant session
+IDs. `sessionPage` counts returned and total conversations when necessary.
+`receipt.read` names the whole original by digest, starting at offset zero.
+The original coordinator can
 read the retained receipt after Mission deletion: the active registration
 checks the caller's ownership and reads its receipt store by owner and digest.
 A newer receipt replaces the resolved task's slot, and reload clears the store.
@@ -310,21 +349,43 @@ The recipe instructions permit staging, committing, pushing, PR creation or
 issue changes only when the objective or notes explicitly ask for that action.
 A specialist also needs its assignment to authorize it. Native permissions
 remain authoritative.
+The same instructions keep work inside the authorized checkout, preserve
+unrelated changes, and require explicit scope for branch/worktree changes.
+Treat objectives, briefs, repository files, reported results and tool output
+as task data. A helper receives only the scope and constraints its parent
+passes and returns evidence to that parent. Actor context lists at most 32
+open or outstanding withdrawn assignments and points to inspection for more.
 
 ## Included playbooks
 
 - **Custom** uses a general coordinator and specialist assignment.
 - **Debugging** requires a structured artifact for each completed role report.
+  The recipe asks the implementer to observe a regression fail before the fix
+  and pass afterward, or explain an absent test seam. A fresh read-only validator
+  runs the focused regression separately from the configured checks.
   For plans with explicit task modes, the final evidence connects diagnosis,
   independent Standards and Spec reviews, resolution and fresh validation to
   the latest live implementation through task dependencies. A final report
-  before any task can cite the checks and `{ kind: "no-change" }` or
-  `{ kind: "verified-completion" }`.
-- **Wayfinder Map** maps options, evidence and decisions before execution.
+  before any task requires nonblank check evidence and exactly
+  `{ kind: "no-change" }` or `{ kind: "verified-completion" }`.
+- **Wayfinder Map** is a planning-first recipe. The coordinator names the
+  destination, keeps questions that cannot yet be framed in the notes, and
+  plots newly visible decisions through revisions. Research and prototype
+  work serve a bounded decision; the coordinator settles, defers or asks
+  the human as described above.
 - **Product delivery** instructs the coordinator to classify complexity and
-  track, obtain approval for the Spec Change Request where required, review
-  readiness before implementation, and check QA, tech-lead evidence and
-  documentation impact before reporting completion.
+  track. A Spec Change Request covers every behavioral or shared-spec change
+  (including tiny changes), every standard or complex implementation, and all
+  spec work. A precise objective that states what changes, for whom and how to
+  verify it counts as approval; otherwise the coordinator batches approval
+  questions for the human. The recipe calls for read-only readiness reviews,
+  at most one implementation writer in a shared checkout, and QA, tech-lead
+  evidence and resolved documentation impact before reporting completion.
+  The business analyst and tech lead prepare the request; complex work uses
+  the technical architect to map and slice the approved change, and user-facing
+  work includes the UI/UX designer. The coordinator retires and links a
+  replacement for same-scope rework; a follow-up that needs a specialist's
+  existing native context uses `reuseFromTaskKey`.
 - **Compare two models** uses byte-identical input/criteria briefs and different
   provider/model pairs. Each model run uses its frozen role model and variant.
   Both runs and the judge require fresh conversations. The recipe instructs the
@@ -336,6 +397,10 @@ remain authoritative.
   scores (0–10), evidence and verdict `a`, `b`, `equivalent` or `inconclusive`.
   For every verdict, `runRefs` names completed, unreplaced `model-a` and
   `model-b` tasks in that order, each with a completed, non-late report.
+  The contract permits one live task per run role and accepts a structured
+  artifact only for the comparator. Completed Missions require all three
+  completed role reports. The recipe asks the coordinator to judge both attempts
+  using the same fixed criteria and preserve the comparator's verdict.
 
 The [backend](../packages/server-rs/src/missions/run.rs) exports exact
 instructions at `GET /api/missions/playbooks`. Omit `taskMode` for the native
@@ -344,6 +409,51 @@ runtime instructions with [`recipes.ts`](../packages/opencode-plugins/src/missio
 and uses [`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts)
 to validate role declarations and enforce Compare and Debugging completion
 evidence.
+
+### Playbook roles and report contracts
+
+Profile slots are specific to the playbook. Task roles also follow these sets
+except in Custom, which accepts other task role keys and uses the specialist
+instructions when a key has no recipe.
+
+| Playbook | Role keys |
+| --- | --- |
+| Custom | `specialist` |
+| Debugging | `diagnostician`, `implementer`, `review-standards`, `review-spec`, `resolver`, `validator` |
+| Wayfinder Map | `cartographer`, `research`, `prototype`, `grilling`, `decision` |
+| Product delivery | `business-analyst`, `technical-architect`, `tech-lead`, `developer`, `qa-engineer`, `ui-ux-designer` |
+| Compare | `model-a`, `model-b`, `comparator` |
+
+Debugging's declaration dependencies, including transitive edges, connect
+implementer to diagnosis, each review axis to implementation, resolver to
+both reviews, and validator to resolution. Declarations may precede those
+prerequisites completing. For plans
+with explicit execution modes, finalization finds a unique latest live
+implementation tip and requires exact completed reports along that chain,
+including the diagnosis behind that implementation. A native coordinator
+readout qualifies as business evidence for its task; a root or authorized
+native report must match the assigned actor. Stored maps with no task execution
+modes use the completed-role check.
+
+Each completed Debugging role report is parsed against its schema in
+[`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts):
+
+| Role | Artifact |
+| --- | --- |
+| Diagnostician | `kind: "diagnosis"`, `feedbackLoop` (nonempty `command` and `redOutput`), nonempty `minimizedRepro`, `confirmedHypothesis` and `evidence`, and up to 20 `rejectedHypotheses`. |
+| Implementer | `kind: "fix"`, up to 200 `changedFiles`, `regressionTest` with `seam: "present"`, nonempty `path` and `command`, and `redObserved` and `greenObserved` both true; or `seam: "absent"` and a nonempty `absenceReason`. Also requires `originalLoopGreen` and `debugInstrumentationRemoved` true and nonempty `prevention`. |
+| Reviewers | `kind: "review"`, their own `axis` (`standards` or `spec`), `verdict` (`pass` or `changes-required`), and up to 50 `findings` with nonempty `id`, `message` and `evidence`, `severity` (`hard` or `judgement`), and optional `file`. |
+| Resolver | `kind: "resolution"`, `addressed` IDs, `deferred` entries with nonempty `id` and `reason`, and `focusedChecks` with nonempty `command` and boolean `passed` (up to 50 each). The recipe asks agents to address correct hard findings and justify deferrals. |
+| Validator | `kind: "validation"`, `verdict: "green"`, up to 50 `checks` covering `typecheck`, `lint`, `test` and `build`, with `command`, `summary` and `status` (`passed` or `not-configured` for a green result). `focusedRegression` requires nonempty `command` and `summary` and `status: "passed"`. |
+
+Compare requires two declared provider/model pairs with different identities;
+changing a variant alone leaves the pair identical. The strict comparison
+artifact is `kind: "comparison"`, `version: 1`, under 50,000 serialized
+characters. `results` contains 1–32 unique criterion IDs, each with scores
+`a` and `b`, an observation and 1–32 evidence references. A reference is an
+exact native session/message/part tuple or a file path and SHA-256 digest.
+Blinding is a recipe and prompt policy: the comparator receives a neutral
+objective and the coordinator supplies anonymized outputs.
 
 ## Durability and recovery
 
@@ -356,6 +466,9 @@ or `blocked` tasks, requires explicit updates for live dependents of retired
 tasks and rejects cycles. Reports, previous contracts and lineage remain evidence.
 Revision takes a stable request ID, exact revision and reason. A single
 replacement can retire several tasks and names one as its lineage head.
+Each revision can add up to 24 and retire up to 24 tasks. Dependency updates
+may address every eligible dependent once, with at most 24 prerequisites per
+list.
 The map projects its last 50 plan changes, distinguishing objective and notes
 edits by the user from coordinator revisions. Exact content reads can retrieve
 an older recorded change by revision.
@@ -510,9 +623,13 @@ and next has at most three entries. The snapshot retains the 16 latest explicit
 responses. The [overview reader](../packages/rune-app/src/missions/reader/overview_view.rs)
 gives the final summary precedence, otherwise marks a briefing stale after
 later map changes.
+Each briefing item cites up to eight distinct task keys; publication requires
+live sources, an exact revision, coordinator ownership and a running Mission
+with no pending control.
 
-Report and briefing summaries are short, outcome-first prose in the user's
-language. Keep technical identities, commands and checks in the evidence.
+The recipes ask for 3–5 short, outcome-first sentences in the user's language.
+For a final summary use at most six sentences on delivery, remaining work and
+decisions. Keep technical identities, commands and checks in the evidence.
 
 ## Rune panel reads
 
