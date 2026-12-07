@@ -263,9 +263,12 @@ The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessi
 discovers canonical assignment children for display on native tasks launched
 directly by the coordinator (`parentTaskKey: null`), using the first native user
 message's assignment header, inspecting at most 200 children. Treat discovery
-as advisory. `mission.interrupt` checks for live continuations, including
-nested chains, then interrupts each matched retired conversation's family
-deepest first and cancels its queued inputs. An empty receipt can still have
+as advisory. Before `mission.interrupt` acts on a matched conversation's
+family, the backend checks for live continuation and nested-task chains.
+It also returns `task-reused` if any matched conversation is the recorded
+actor of a non-withdrawn task in that Mission, even without such a chain.
+Allowed interruptions walk the family deepest first and cancel its queued
+inputs. An empty receipt can still have
 `complete: true`: the plugin attaches a warning that discovery covers only
 children with the canonical assignment header. The coordinator and plan stay
 intact, and retirement preserves admitted work and late results.
@@ -392,10 +395,10 @@ open or outstanding withdrawn assignments and points to inspection for more.
   existing native context uses `reuseFromTaskKey`.
 - **Compare two models** uses byte-identical input/criteria briefs and different
   provider/model pairs. Each model run uses its frozen role model and variant.
-  Both runs and the judge require fresh conversations. The recipe instructs the
-  coordinator to send both attempts to the judge with anonymized outputs,
-  including failures or missing output. A completed run report accounts for
-  the attempt and can record that it produced no usable output. The judge
+  Both runs and the judge require fresh conversations. The coordinator sets
+  fixed criteria and supplies both anonymized attempts, including failures or
+  missing output. A completed run report accounts for the attempt and can
+  record that it produced no usable output. The judge
   defaults to the coordinator's model and returns a version-1
   [artifact](../packages/opencode-plugins/src/missions/compare-artifact.ts) with
   scores (0–10), evidence and verdict `a`, `b`, `equivalent` or `inconclusive`.
@@ -403,8 +406,11 @@ open or outstanding withdrawn assignments and points to inspection for more.
   `model-b` tasks in that order, each with a completed, non-late report.
   The contract permits one live task per run role and accepts a structured
   artifact only for the comparator. Completed Missions require all three
-  completed role reports. The recipe asks the coordinator to judge both attempts
-  using the same fixed criteria and preserve the comparator's verdict.
+  completed role reports. The comparator scores both attempts blind and
+  returns the verdict; the recipe asks the coordinator to preserve it. Rune's
+  [Compare renderer](../packages/rune-app/src/missions/reader/compare_view.rs)
+  shows the verdict, model names and criterion scores in the current result
+  and report history.
 
 The [backend](../packages/server-rs/src/missions/run.rs) exports exact
 instructions at `GET /api/missions/playbooks`. Omit `taskMode` for the native
@@ -753,7 +759,10 @@ Save binds the same calendar ID to its rules and a prepared/current Mission.
 When the current Mission is active and prepared, every save first deletes it
 with conversations retained, then prepares its successor, even for unchanged
 instructions. Saving against a launched Mission preserves its recorded inputs.
-A paused calendar whose Mission disappeared can prepare another.
+Before any calendar operation, including List, the backend attempts to restore
+paused calendars whose Mission is missing. If preparation with the stored
+coordinator fails, restoration retries with a fresh root. A deleted map can
+therefore reappear as a new prepared Mission while its programming remains.
 `mission.program` uses the caller's directory; `save` requires a concrete agent
 and model for the coordinator and every role. Optional `configuration.coordinatorGoal`
 opts launches into coordinator `/goal` handling. A new `paused: true` save creates
