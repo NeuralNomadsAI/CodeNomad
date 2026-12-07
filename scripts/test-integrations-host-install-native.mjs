@@ -26,10 +26,8 @@ const probes = {
   linux: { env: {}, version: "Linux version 6.8.0-generic" },
 }
 const ids = Object.keys(probes).map(name => `install-${name}`)
-const host = await startFakeHost({ leaky: true })
-const catalog = await startCatalog(ids)
 const audit = auditNative()
-const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
+let host, catalog
 
 async function snapshot(root, backendLogs) {
   const files = {}
@@ -50,6 +48,9 @@ async function snapshot(root, backendLogs) {
 }
 
 try {
+  host = await startFakeHost({ leaky: true })
+  catalog = await startCatalog(ids)
+  const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
   await withCodenomadRs({ cli: process.argv[2], plugins: false, catalog: catalog.url, onNativeRequest: audit.observe,
     afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
@@ -175,6 +176,7 @@ export default { id: marker.plugin, async setup(ctx) {
           if (offered) {
             const { outcome } = await rpc(id, "advertise", host.advertiseInput())
             assert(outcome === "renewed" || outcome === "accepted", "a fresh offer precedes the measured install-host request")
+            if (backendWsl) assert.equal((await rpc(id, "installHost", { target: "default" })).outcome, "refused")
           }
           const refused = await request(id, offered && !backendWsl ? 200 : 409)
           assert.equal(await catalogReads(fixture) - readsBefore, backendWsl ? 0 : 1,
@@ -188,7 +190,7 @@ export default { id: marker.plugin, async setup(ctx) {
           if (!offered) assert.equal((await rpc(id, "installHost", { target: "default" })).outcome, "refused")
           if (offered) assert.equal((await rpc(id, "withdraw", { offer_key: FAKE_INTEGRATION_SENTINELS.offerKey, token: host.token })).outcome, "withdrawn")
           assert.deepEqual(await rpc(`${id}.audit`, "read"), {
-            ...before, installCalls: before.installCalls + Number(!offered || !backendWsl),
+            ...before, installCalls: before.installCalls + 1,
           })
           assert.equal(catalog.requests.length, catalogCount)
           assert.deepEqual(await snapshotFiles(), files, "WSL offers, status and refusals write no protected file")
@@ -232,7 +234,7 @@ export default { id: marker.plugin, async setup(ctx) {
       await until(() => events.some(event => event.type.startsWith("rpc.neuralnomads.install-")) &&
         frames.some(frame => frame.includes("rpc.neuralnomads.install-")), "real kit events on native SDK and raw SSE", 15_000, signal)
       assert.equal(fixture.requests.length, 0)
-      if (backendWsl) console.log("SKIP live-offer kit installHost refusal and positive install: the backend runs under a WSL kernel")
+      if (backendWsl) console.log("PASS direct live-offer kit refusal; SKIP backend forwarding and positive install under WSL")
       else console.log("PASS live-offer kit installHost refusal and positive install")
       console.log("PASS WSL backend guards, direct kit refusals, and local HTTP and native RPC/SSE secret scans")
     } finally {
@@ -242,5 +244,5 @@ export default { id: marker.plugin, async setup(ctx) {
     }
   })
 } finally {
-  await Promise.all([catalog.close(), host.close()])
+  await Promise.all([catalog?.close(), host?.close()])
 }

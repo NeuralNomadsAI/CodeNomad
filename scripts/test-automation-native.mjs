@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { watch } from "node:fs"
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
@@ -52,10 +52,19 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
   for (const key of ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"])
     await assert.rejects(readFile(path.join(fixture.root, `backend-${key}`, "plugins", "codenomad-automation.ts")), { code: "ENOENT" })
 
+  const presence = await pluginLeaseDirectory(path.join(config, "plugins", "codenomad-automation.ts"))
+  const liveLeases = async () => (await readdir(presence)).filter(name => name.endsWith(".lease")).sort()
+  const firstLeases = await liveLeases()
+  assert.equal(firstLeases.length, 1)
+  const lease = path.join(presence, firstLeases[0])
   const initialSetup = await readFile(setupLog, "utf8")
   const changes = []
   const watcher = watch(config, { recursive: true }, (event, name) => changes.push({ event, name }))
-  try { await delay(5_000, undefined, { signal }) } finally { watcher.close() }
+  try {
+    const { mtimeMs } = await stat(lease)
+    await delay(5_000, undefined, { signal })
+    assert((await stat(lease)).mtimeMs > mtimeMs, "the Rust backend renews the lease during the heartbeat observation")
+  } finally { watcher.close() }
   assert.deepEqual(changes, [], "heartbeats make no writes to the watched native config tree")
   assert.equal(await readFile(setupLog, "utf8"), initialSetup, "heartbeats do not reload plugins")
 
@@ -65,10 +74,6 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
     assert.equal((await jsonResponse(response, 404)).code, "no-window")
   } finally { await bridge.close() }
 
-  const presence = await pluginLeaseDirectory(path.join(config, "plugins", "codenomad-automation.ts"))
-  const liveLeases = async () => (await readdir(presence)).filter(name => name.endsWith(".lease")).sort()
-  const firstLeases = await liveLeases()
-  assert.equal(firstLeases.length, 1)
   const second = await start()
   const both = await until(async () => {
     const names = await liveLeases()

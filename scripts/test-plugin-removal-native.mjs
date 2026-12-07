@@ -9,12 +9,12 @@ import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
 import { jsonRequest, workspaceApi } from "./fixtures/native-product-http.mjs"
 
-const registry = await startFakeNpmRegistry()
-const host = await startFakeHost()
-const catalog = await startCatalog([], { unavailable: true })
 const audit = auditNative()
-let file, target, original, project, foreign
+let registry, host, catalog, file, target, original, project, foreign
 try {
+  registry = await startFakeNpmRegistry()
+  host = await startFakeHost()
+  catalog = await startCatalog([], { unavailable: true })
   await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url,
     onNativeRequest: audit.observe, afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
@@ -91,5 +91,5 @@ try {
     console.log("PASS authenticated exact-source removal, options staleness and live attachment preservation")
   })
 } finally {
-  await Promise.all([catalog.close(), host.close(), registry.close()])
+  await Promise.all([catalog?.close(), host?.close(), registry?.close()])
 }

@@ -18,11 +18,8 @@ const pythonPath = process.env.CODENOMAD_FIXTURE_PYTHON ?? (process.platform ===
 assert(path.isAbsolute(pythonPath), "Set CODENOMAD_FIXTURE_PYTHON to the absolute path of a Python 3 executable")
 const python = resolveLocalExecutable(pythonPath, "fixture Python 3 executable")
 const ids = ["fixture", "drift", "off", "absent", "broken", "later"]
-const registry = await startFakeNpmRegistry()
-const host = await startFakeHost({ leaky: true })
-const catalog = await startCatalog(ids)
 const audit = auditNative()
-let globalFile
+let registry, host, catalog, globalFile
 
 async function runPython(fixture, action, service) {
   const { root, env, signal } = fixture
@@ -68,6 +65,9 @@ async function runPython(fixture, action, service) {
 }
 
 try {
+  registry = await startFakeNpmRegistry()
+  host = await startFakeHost({ leaky: true })
+  catalog = await startCatalog(ids)
   await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url, onNativeRequest: audit.observe,
     afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
@@ -157,5 +157,5 @@ try {
     console.log("PASS Python discovery isolation, native integration host lifecycle, and RPC secret scans")
   })
 } finally {
-  await Promise.all([catalog.close(), host.close(), registry.close()])
+  await Promise.all([catalog?.close(), host?.close(), registry?.close()])
 }

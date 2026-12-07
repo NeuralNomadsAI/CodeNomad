@@ -413,7 +413,8 @@ Commands:
   Rust installation route against the built integration kit. Kit environment and kernel WSL probes
   run with and without an authenticated host offer. A non-WSL backend exercises the live-offer
   kit refusal and the Linux kit control, which invokes one installer callback and writes one
-  private sentinel. A WSL backend reports those two checks as skipped. A selected WSL executable
+  private sentinel. On WSL the fixture verifies the live-offer refusal by direct RPC and skips the
+  positive install. A selected WSL executable
   and a fixture-injected WSL kernel each refuse before catalog reads or native RPCs. The
   fixture also checks the backend's WSL environment guard on Linux.
   The local HTTP response headers and bodies, raw native RPC outputs, SDK events, raw SSE,
