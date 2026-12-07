@@ -73,6 +73,8 @@ fn literal_pages_publish_progress_and_preserve_the_last_whole_batch() {
     let route = "POST /api/workspaces/workspace/session-history/query HTTP/1.1";
     let input =
         json!({"sessionID":"session","query":"Été","includeTechnical":false,"purpose":"search"});
+    let mut after_empty = input.clone();
+    after_empty["cursor"] = json!("after-empty");
     let mut next = input.clone();
     next["cursor"] = json!("second");
     let reply = |range: std::ops::Range<usize>, cursor: &str| {
@@ -83,7 +85,13 @@ fn literal_pages_publish_progress_and_preserve_the_last_whole_batch() {
     };
     crate::timeline::tests::http_probe(
         vec![
-            (route, Some(input), reply(0..31, "second"), false),
+            (
+                route,
+                Some(input),
+                json!({"status":"page","scanned":802,"skipped":0,"hits":[],"cursor":"after-empty"}),
+                false,
+            ),
+            (route, Some(after_empty), reply(0..31, "second"), false),
             (route, Some(next), reply(31..63, "third"), false),
         ],
         async |backend, _| {
@@ -94,8 +102,8 @@ fn literal_pages_publish_progress_and_preserve_the_last_whole_batch() {
                 })
                 .await
                 .unwrap();
-            assert_eq!(batches, [(120, 31)]);
-            assert_eq!((page.scanned, page.skipped, page.hits.len()), (240, 2, 63));
+            assert_eq!(batches, [(802, 0), (922, 31)]);
+            assert_eq!((page.scanned, page.skipped, page.hits.len()), (1042, 2, 63));
             assert_eq!(page.hits[62].message, "m62");
             assert_eq!(page.cursor.as_deref(), Some("third"));
         },

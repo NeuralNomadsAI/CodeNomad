@@ -7,7 +7,7 @@ Saklanan geçmiş, konuşma dökümünün şu anda görüntüledikleri ve modeli
 1. Konuşma başlığında **Sohbet geçmişinde ara** öğesini açın veya yapılandırılmış kısayolunu (varsayılan **Ctrl/Cmd+F**) kullanın.
 2. **Tüm oturum** veya **Tüm çalışma alanı** öğesini seçin ve bir arama terimi girin.
 3. Okunabilir metnin yanı sıra teknik içeriğe de ihtiyacınız varsa **Araçları ve düşünceleri dahil et** öğesini etkinleştirin.
-4. Bir alıntı seçin. **Tüm oturum** kapsamında kronolojik sayfalarda ilerlemek için **Sonraki sonuçlar** öğesini kullanın.
+4. Bir alıntı seçin. **Tüm oturum** kapsamında en yeni sonuçlar önce gösterilir. Daha eski eşleşmeleri görmek için **Sonraki sonuçlar** öğesini kullanın.
 
 **Tüm oturum**, saklanan geçmişte büyük/küçük harfe duyarsız tam ifade arar. **Tüm çalışma alanı**, açık projenin yetkili dizin ve çalışma ağaçlarında en fazla altı terimle arama yapıp en iyi 40 sonucu tek listede sıralar. Her konuşmanın en iyi eşleşmesi önce gelir; başlıklar ve güncel çalışma ağacı etiketleri sıralamayı korur. Terimler alıntılarda ve **Oturumda aç** sonrasında hedef konuşmada vurgulanır. Okunabilir metin ve isteğe bağlı araçlar ile düşünceler aranır.
 
