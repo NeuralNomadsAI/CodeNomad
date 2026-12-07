@@ -78,6 +78,7 @@ pub(super) fn capture_child_environment() {
                         name.as_str(),
                         "PATH"
                             | "PATHEXT"
+                            | "NODEFAULTCURRENTDIRECTORYINEXEPATH"
                             | "SYSTEMROOT"
                             | "WINDIR"
                             | "SYSTEMDRIVE"
@@ -98,6 +99,32 @@ pub(super) fn capture_child_environment() {
             })
             .collect(),
     );
+}
+
+pub(crate) fn session_environment(root: &Path) -> Vec<(OsString, OsString)> {
+    let mut snapshot = CHILD_ENVIRONMENT.get().cloned().unwrap_or_default();
+    snapshot.retain(|(key, _)| !key.eq_ignore_ascii_case("GIT_ALLOW_PROTOCOL"));
+    let registry = crate::bench::fixture_npm_registry().ok();
+    let offline = if registry.is_none() { "true" } else { "false" };
+    snapshot.extend([
+        ("GIT_ALLOW_PROTOCOL".into(), "file".into()),
+        (
+            "npm_config_registry".into(),
+            registry.map_or_else(|| "http://127.0.0.1:0/".into(), |url| url.as_str().into()),
+        ),
+        ("npm_config_offline".into(), offline.into()),
+        ("npm_config_audit".into(), "false".into()),
+        ("npm_config_fund".into(), "false".into()),
+    ]);
+    for (name, default) in [
+        ("npm_config_prefix", "npm-prefix"),
+        ("npm_config_cache", "npm-cache"),
+        ("npm_config_userconfig", ".fixture-user.npmrc"),
+        ("npm_config_globalconfig", ".fixture-global.npmrc"),
+    ] {
+        snapshot.push((name.into(), env::var_os(name).unwrap_or_else(|| root.join(default).into_os_string())));
+    }
+    snapshot
 }
 
 pub(crate) fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {

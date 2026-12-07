@@ -75,7 +75,10 @@ test("positional launch accepts a tool directory that also contains OpenCode", a
       CNRS_FIXTURE_URL: `http://127.0.0.1:${endpoint.address().port}/`,
     })
     assert(env.CNRS_FIXTURE_TOOL_DIRS.split(path.delimiter).includes(tools))
-    assert(env.PATH.split(path.delimiter).includes(tools))
+    const [bin, ...search] = env.PATH.split(path.delimiter)
+    assert.equal(path.dirname(bin), root)
+    assert(search.includes(tools))
+    assert((await readdir(bin)).includes(`gh${suffix}`))
   } finally {
     if (original === undefined) delete process.env.PATH
     else process.env.PATH = original
@@ -133,7 +136,7 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
       CURSOR_ACCESS_TOKEN: "dummy", GIT_SSL_KEY: "dummy", HTTPS_PROXY: "dummy",
     }, root)
     for (const key of ["CURSOR_ACCESS_TOKEN", "GIT_SSL_KEY", "HTTPS_PROXY"]) assert.equal(env[key], undefined)
-    const [bin, ...search] = env.PATH.split(path.delimiter)
+    const [, bin, ...search] = env.PATH.split(path.delimiter)
     assert(search.includes(tools))
     assert(!search.includes(host))
     const alias = path.join(bin, `opencode${suffix}`)
@@ -145,7 +148,7 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
   }
 })
 
-test("daemon launch excludes forge CLIs beside an approved tool", async () => {
+test("daemon launch shadows forge CLIs and keeps co-located tools", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-forge-"))
   const original = process.env.PATH
   try {
@@ -154,25 +157,50 @@ test("daemon launch excludes forge CLIs beside an approved tool", async () => {
     await mkdir(tools)
     const suffix = process.platform === "win32" ? ".exe" : ""
     const forges = ["gh", "glab", "tea"]
-    for (const name of ["git", ...forges]) {
+    for (const name of ["git", "GH", "glab", "tea"]) {
       await writeFile(path.join(tools, name + suffix), "#!/bin/sh\nexit 42\n", { mode: 0o700 })
     }
     process.env.PATH = tools
     const env = prepareFixtureDaemonEnvironment(process.execPath, root, {}, root)
-    assert(!env.PATH.split(path.delimiter).includes(await realpath(tools)))
+    assert(env.PATH.split(path.delimiter).includes(await realpath(tools)))
     const transport = new URL("../packages/opencode-plugins/src/forge/transport.ts", import.meta.url)
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
       import { runProcess } from ${JSON.stringify(transport.href)};
       const results = await Promise.all(${JSON.stringify(forges)}.map(name => runProcess(name, ["api"])));
-      console.log(JSON.stringify(results.map(({ code }) => code)));
+      console.log(JSON.stringify(results.map(({ code, stderr }) => [code, stderr.trim()])));
     `], { cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000 })
     assert.equal(child.status, 0, child.error?.message ?? child.stderr)
-    assert.deepEqual(JSON.parse(child.stdout), forges.map(() => "ENOENT"))
+    assert.deepEqual(JSON.parse(child.stdout), forges.map(() => [1, "Forge CLI access is unavailable in private fixtures"]))
+    if (suffix) {
+      const shell = spawnSync(env.COMSPEC, ["/d", "/c", "GH.cmd"], {
+        cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
+      })
+      assert.equal(shell.status, 1)
+      assert.equal(shell.stderr.trim(), "Forge CLI access is unavailable in private fixtures")
+    }
   } finally {
     if (original === undefined) delete process.env.PATH
     else process.env.PATH = original
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }
+})
+
+test("daemon Git permits local repositories and refuses network transports", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-git-"))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const env = prepareFixtureDaemonEnvironment(process.execPath, root, {}, root)
+    const git = (...args) => spawnSync("git", args, { cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000 })
+    const init = git("init", "--quiet", "--bare", "local.git")
+    assert.equal(init.status, 0, init.stderr)
+    const local = git("ls-remote", path.join(root, "local.git"))
+    assert.equal(local.status, 0, local.stderr)
+    for (const protocol of ["https", "http", "git", "ssh"]) {
+      const remote = git("ls-remote", `${protocol}://127.0.0.1:9/repository`)
+      assert.notEqual(remote.status, 0)
+      assert.match(remote.stderr, new RegExp(`transport '${protocol}' not allowed`))
+    }
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })
 
 test("daemon launch defaults to offline npm and accepts only a loopback registry in a marked root", async () => {
@@ -191,6 +219,7 @@ test("daemon launch defaults to offline npm and accepts only a loopback registry
     const offline = prepare()
     assert.equal(offline.npm_config_registry, "http://127.0.0.1:0/")
     assert.equal(offline.npm_config_offline, "true")
+    assert.equal(prepareFixtureDaemonEnvironment(cli, root, offline, root).npm_config_offline, "true")
     for (const key of ["prefix", "cache", "userconfig", "globalconfig"]) {
       assert.equal(path.dirname(offline[`npm_config_${key}`]), root)
     }

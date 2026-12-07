@@ -125,6 +125,10 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
         let vars = pair[0].3["variables"].as_object().unwrap();
         assert_eq!(vars["CN_MIGRATION_TEST"], "from-legacy");
         assert!(!vars.contains_key("KUBECONFIG"));
+        assert_eq!(vars["GIT_ALLOW_PROTOCOL"], "file");
+        assert_eq!(vars["npm_config_offline"], "true");
+        assert_eq!(vars["npm_config_registry"], "http://127.0.0.1:0/");
+        assert_eq!(Path::new(vars["npm_config_cache"].as_str().unwrap()), root.join("npm-cache"));
         for key in ["HOME", "PATH", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"] {
             assert!(vars[key].as_str().is_some_and(|value| !value.is_empty()), "{key}");
         }

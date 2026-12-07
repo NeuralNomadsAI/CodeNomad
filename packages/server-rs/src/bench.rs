@@ -24,7 +24,7 @@ fn on(name: &str) -> bool {
 
 static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static FIXTURE_ENDPOINT: OnceLock<(reqwest::Url, String)> = OnceLock::new();
-pub(crate) use fixture_env::{allows_fixture_session_override, command, output, spawn, status};
+pub(crate) use fixture_env::{allows_fixture_session_override, command, output, session_environment, spawn, status};
 
 /// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
@@ -240,7 +240,7 @@ pub fn fixture_npm_registry() -> Result<reqwest::Url, String> {
     url.filter(|url| {
         url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")
-            && url.port().is_some()
+            && url.port().is_some_and(|port| port != 0)
             && url.username().is_empty()
             && url.password().is_none()
             && url.path() == "/"

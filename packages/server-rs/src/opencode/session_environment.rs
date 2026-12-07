@@ -41,7 +41,7 @@ pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, 
 
 fn read(file: &Path) -> Option<BTreeMap<String, String>> {
     const LIMIT: u64 = 1024 * 1024;
-    let fixture = crate::bench::isolated_opencode();
+    let fixture = crate::bench::fixture_root();
     let mut secure = BTreeSet::new();
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -75,7 +75,9 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
             let current = match document.remove("server") {
                 None => None,
                 Some(Value::Object(mut owner)) => {
-                    if fixture && let Some(Value::Array(keys)) = owner.remove("secureEnvVars") {
+                    if fixture.is_some()
+                        && let Some(Value::Array(keys)) = owner.remove("secureEnvVars")
+                    {
                         secure.extend(keys.iter().filter_map(Value::as_str).map(str::to_uppercase));
                     }
                     owner.remove("environmentVariables")
@@ -96,7 +98,7 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
 
 fn variables(
     configured: serde_json::Map<String, Value>,
-    fixture: bool,
+    fixture: Option<&Path>,
     secure: &BTreeSet<String>,
 ) -> Option<BTreeMap<String, String>> {
     let valid = |key: &str, value: &str| !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0');
@@ -109,7 +111,8 @@ fn variables(
             snapshot.insert(if cfg!(windows) { upper } else { key.clone() }, (key, value));
         }
     };
-    for (key, value) in std::env::vars_os() {
+    let environment = fixture.map_or_else(|| std::env::vars_os().collect(), crate::bench::session_environment);
+    for (key, value) in environment {
         if let (Ok(key), Ok(value)) = (key.into_string(), value.into_string())
             && valid(&key, &value)
         {
@@ -121,7 +124,9 @@ fn variables(
         if !valid(&key, &value) {
             return None;
         }
-        if fixture && (!crate::bench::allows_fixture_session_override(&key) || secure.contains(&key.to_uppercase())) {
+        if fixture.is_some()
+            && (!crate::bench::allows_fixture_session_override(&key) || secure.contains(&key.to_uppercase()))
+        {
             continue;
         }
         put(key, value);
