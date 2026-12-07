@@ -241,7 +241,11 @@ lifecycle action, whose receipt then records the supersession.
 Read an uncertain request by its original ID, including cleanup after the map
 disappears. Only explicit `retry: true` continues a positively read partial
 lifecycle or cleanup receipt, retaining the action, revision and options
-(including graceful Pause). Never resend from a passive read.
+(including graceful Pause). With no saved agent receipt, a read can reconstruct
+the current Rune-submitted lifecycle receipt for a matching request ID. For an
+exact retry, use the action in that receipt: native Start maps to `play`,
+graceful Pause to `pause`, and immediate Pause to `interrupt`. Never resend
+from a passive read.
 
 ## Native execution and new-mission policy
 
@@ -276,8 +280,11 @@ permission and evidence gates, and state what requires serial work.
   or `playbook` exception with a nonblank explanation. Independent mode requires
   that declaration for every task, including revision additions. Only this
   execution mode takes a root `targetSessionID` or `delivery` (`queue` or
-  `steer`). A stored task without an execution mode uses
-  root admission. Root actors report directly; notifications use native inbox
+  `steer`). An existing target must be an owned root other than the coordinator.
+  Selection returns `target-claimed` if another Mission records the root as an
+  actor and is either active or still has a pending control targeting it.
+  A stored task without an execution mode uses root admission. Root actors
+  report directly; notifications use native inbox
   admission. Never turn a denied or depth-limited helper call into a root assignment.
   Managed root reuse preserves the original creation and cleanup provenance.
   A later assignment requires the original dispatch acknowledgement to reuse
@@ -999,6 +1006,8 @@ Use private fixtures:
   panel, editor and lifecycle state.
 - `npm run test:native:subagent-nesting -- <absolute-cli>` checks depth settings,
   configuration inheritance and native nesting with an isolated OpenCode CLI.
+  Locally, set `CODENOMAD_NATIVE_FIXTURE_PARENT` to a directory outside your
+  home with no project configuration along its ancestor chain.
 - `node --import tsx --test packages/opencode-plugins/src/missions/native-wire-schema.test.ts`
   checks the native RPC wire schemas.
 - `node scripts/test-mission-journal-head-native.mjs <absolute-isolated-opencode-cli>`
