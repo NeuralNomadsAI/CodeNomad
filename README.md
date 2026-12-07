@@ -179,7 +179,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for web bun
 | **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision, wake locks, and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
 | **[crates/rune-style-policy](crates/rune-style-policy)** | AST style-policy checker enforcing theme-only styling outside `rune-theme-codenomad` |
-| **[packages/ui](packages/ui)** & **[packages/server](packages/server)** | Source CSS design tokens, ten-locale message catalogues, and bundled OpenCode plugin sources |
+| **[packages/server](packages/server)** | Bundled OpenCode plugin sources |
 
 ### Quick Start
 

@@ -113,7 +113,6 @@ const icoFile = ico(images)
 const icnsFile = icns(images)
 
 write("images/CodeNomad-Icon.png", master)
-write("packages/ui/src/images/CodeNomad-Icon.png", master)
 write("images/CodeNomad-Icon.ico", icoFile)
 write("images/CodeNomad-Icon.icns", icnsFile)
 write("images/CodeNomad-Icon-32.png", images.get(32).png)

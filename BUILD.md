@@ -226,4 +226,4 @@ The logo is a hexagon framing a C and an n, drawn in equal bands: ring, gap, let
 - `images/CodeNomad-Icon.svg` — vector source for the app icon (white ring and letters with black gaps on a transparent square canvas, legible on light and dark taskbars, docks, and tabs)
 - `crates/rune-theme-codenomad/src/empty_state.rs` — Rune's in-app logos as SVG paths: cropped hexagon for dark palettes, negative (black ring and letters, white gaps) for light palettes
 
-After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `npx playwright install chromium`). It renders every target size directly from the SVG and writes Rune's `images/CodeNomad-Icon.png`, `.ico`, `.icns` and `-32.png`, plus `packages/ui/src/images/CodeNomad-Icon.png`.
+After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `npx playwright install chromium`). It renders every target size directly from the SVG and writes Rune's `images/CodeNomad-Icon.png`, `.ico`, `.icns` and `-32.png`.

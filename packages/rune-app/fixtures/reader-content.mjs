@@ -1,7 +1,19 @@
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
-import {resolveEmbeddedDrawers} from '../../ui/src/components/instance/shell/drawer-layout.ts'
+
+// The reference drawer layout: narrowing shrinks the conversation to its minimum, then the right
+// panel to its minimum, where it hides; it docks only beside a wanted left panel at full width.
+function resolveEmbeddedDrawers(options) {
+  const availableWidth = Math.max(0, options.hostWidth - options.minimumCenterWidth)
+  const desiredLeftWidth = Math.max(options.minimumLeftWidth, options.leftWidth)
+  const desiredRightWidth = Math.max(options.minimumRightWidth, options.rightWidth)
+  const left = options.leftOpen && availableWidth >= options.minimumLeftWidth
+  const right = options.rightOpen && availableWidth >= options.minimumRightWidth + (options.leftOpen ? desiredLeftWidth : 0)
+  const leftWidth = left ? Math.min(desiredLeftWidth, availableWidth) : desiredLeftWidth
+  const rightWidth = right ? Math.min(desiredRightWidth, availableWidth - (left ? leftWidth : 0)) : desiredRightWidth
+  return { left, right, leftWidth, rightWidth }
+}
 
 const root=path.resolve(import.meta.dirname,'../../..')
 const cases=[]

@@ -14,8 +14,6 @@ for (const workspace of ["", ...workspaces]) {
   assert.equal(readJson(path.join(root, workspace, "package.json")).version, manifest.version, `${workspace || "root"} version`)
   assert.equal(committedLock.packages[workspace].version, manifest.version, `${workspace || "root"} lock version`)
 }
-// The UI consumes the conversation permissions API.
-assert.equal(readJson(path.join(root, "packages/cloudflare/release-config.json")).minServerVersion, "1.2.0", "Remote UI server floor")
 const directory = mkdtempSync(path.join(tmpdir(), "codenomad-release-version-"))
 
 function npm(args) {

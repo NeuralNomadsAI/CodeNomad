@@ -16,8 +16,6 @@ on:
       - 'scripts/perf/**'
       - 'scripts/vendored-patches.test.mjs'
       - 'vendor/**'
-      - 'packages/ui/src/**'
-      - 'packages/ui/tests/**'
       - '.github/workflows/rune-native.yml'
       - '.github/workflows/rune-alpha-release.yml'
       - 'package*.json'
@@ -84,7 +82,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Chromium for web checks
         id: setup_env
-        run: npx --workspace @codenomad/ui playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
       - name: Restore trusted Cargo downloads
         id: cargo_cache
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}

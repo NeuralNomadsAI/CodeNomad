@@ -19,7 +19,6 @@ import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute path to the CLI executable to test in isolation")
 const runtimeVersion = execFileSync(cli, ["--version"], { encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
-const ui = process.argv.includes("--ui")
 const splitParts = process.argv.includes("--part-rows")
 // OpenCode's full-text index adds derived triggers on session rows that pruning must keep intact.
 const searchIndex = process.argv.includes("--sqlite-fts")
@@ -34,11 +33,6 @@ await mkdir(temporaryRoot, { recursive: true })
 const root = await realpath(await mkdtemp(path.join(temporaryRoot, "codenomad-pruning-native-")))
 let output = ""
 const diagnostics = createNativeFixtureReporter(root, () => output)
-const pruningUI = ui ? await import("./test-session-pruning-ui.mjs") : undefined
-if (pruningUI) {
-  await pruningUI.loadPruningUIDependencies(diagnostics)
-  diagnostics.stage("ui-dependencies-ready-before-native-preamble")
-}
 const env = await fixtureEnvironment(root, {
   OPENCODE_CONFIG_DIR: path.join(root, "config"), OPENCODE_DB: path.join(root, "test.db"),
   OPENCODE_SERVER_PASSWORD: "isolated-pruning-fixture", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
@@ -117,7 +111,7 @@ export default { id:'pruning-test-fixture', async setup(ctx) {
   await ctx.tool.transform(editor => editor.add({ name:'prune_probe', description:'Fixture', input:{type:'object',properties:{}}, options:{codemode:false}, execute:async()=>({content:'TOOL_PRUNING_CANARY'}) }))
   await ctx.tool.transform(editor => editor.add(${mediaProbeTool}))
   await ctx.permission.hook('evaluate', event => { if(event.action === 'read') event.effect = 'ask' })
-  ${ui ? "await ctx.tool.transform(editor => editor.add({ name:'bash', description:'Isolated inert fixture', input:{type:'object',properties:{}}, options:{codemode:false}, execute:async()=>({content:'TOOL_PRUNING_CANARY'}) }))" : ""}
+  
 } }
 `)
 env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
@@ -182,68 +176,6 @@ try {
   console.log(`Testing official runtime ${runtimeVersion}`)
   const { testNativeLocationIdentity } = await import("./test-opencode-location-native.mjs")
   await testNativeLocationIdentity({ client, connection, root, service: sharedService })
-  const { testNativeProxy } = await import("./test-opencode-proxy-native.mjs")
-  await testNativeProxy({ client, baseUrl, root, runtimeFetch, connection, authorization: `Basic ${Buffer.from("opencode:isolated-pruning-fixture").toString("base64")}`,
-    exercise: async (proxy, sessionID) => {
-      const wait = () => proxy.session.wait({ sessionID }, { signal: AbortSignal.timeout(20_000) })
-      // Real UI pre-send sequence, both voice-off removal and voice-on put.
-      await proxy.session.instructions.entry.remove({ sessionID, key: "voice-mode" })
-      await proxy.session.prompt({ sessionID, text: "Conclude briefly." })
-      await wait()
-      await proxy.session.instructions.entry.put({ sessionID, key: "voice-mode", value: "Be brief." })
-      await proxy.session.command({ sessionID, name: "fixture", text: "" })
-      await wait()
-      await proxy.session.shell({ sessionID, command: "echo contract-fixture" })
-      await wait()
-      held = new Promise(resolve => { releaseProvider = resolve })
-      try {
-        const before = requests.length
-        await proxy.session.prompt({ sessionID, text: "Hold for inbox checks." })
-        await until(() => requests.slice(before).some(item => item.kind === "primary"))
-        const pending = await proxy.session.prompt({ sessionID, text: "Queued fixture", delivery: "queue" })
-        assert.equal(typeof pending.time.created, "number")
-        assert((await proxy.session.inbox.list({ sessionID })).some(item => item.id === pending.id && item.time.created === pending.time.created))
-        await proxy.session.inbox.update({ sessionID, inboxID: pending.id, delivery: "steer" })
-        await proxy.session.inbox.update({ sessionID, inboxID: pending.id, delivery: "queue" })
-        await proxy.session.inbox.cancel({ sessionID, inboxID: pending.id })
-        await proxy.session.interrupt({ sessionID, resume: false })
-      } finally { releaseProvider?.(); held = undefined }
-      await wait()
-      const messages = (await proxy.message.list({ sessionID, limit: 100 })).data
-      assert(messages.some(message => message.type === "assistant"))
-      await proxy.session.revert.stage({ sessionID, messageID: messages.find(message => message.type === "user").id, files: false })
-      await proxy.session.revert.clear({ sessionID })
-      const shell = await proxy.shell.create({ location: { directory: root }, cwd: root, command: "echo background-contract-fixture", timeout: 10_000 })
-      try {
-        await until(async () => (await proxy.shell.get({ id: shell.data.id, location: { directory: root } })).data.status !== "running")
-        const output = await proxy.shell.output({ id: shell.data.id, location: { directory: root }, limit: 8 })
-        const next = await proxy.shell.output({ id: shell.data.id, location: { directory: root }, cursor: output.data.cursor })
-        assert((output.data.output + next.data.output).includes("background-contract-fixture"))
-      } finally { await proxy.shell.remove({ id: shell.data.id, location: { directory: root } }) }
-      for (const mode of ["once", "reject"]) {
-        primaryCount = 0
-        probeName = "permission_probe"
-        try {
-          await proxy.session.prompt({ sessionID, text: "Use permission_probe." })
-          let pending
-          try {
-            await until(async () => {
-              pending = (await proxy.permission.request.list({ location: { directory: root } })).data.find(item => item.sessionID === sessionID)
-              return Boolean(pending)
-            })
-          } catch (error) {
-            console.error("Permission fixture", mode, primaryCount, JSON.stringify((await proxy.message.list({ sessionID, limit: 8 })).data))
-            throw error
-          }
-          await proxy.permission.reply({ sessionID, requestID: pending.id, decision: mode })
-          await wait()
-          assert(!(await proxy.permission.request.list({ location: { directory: root } })).data.some(item => item.id === pending.id))
-        } finally { probeName = "prune_probe" }
-      }
-      console.log("PASS: real proxy voice-off/on prompt, command, session Shell, pending inbox delivery/cancel, interrupt/wait")
-      console.log("PASS: real native permission replies through the UI proxy")
-    },
-  })
   primaryCount = 0
   const location = { directory: root }
   const { locationRequestOptions } = await tsImport("../packages/server/src/opencode/compatibility/location.ts", import.meta.url)
@@ -290,26 +222,6 @@ try {
   await testSessionHistoryNative({ client, location: historyLocation, locationOptions: locationRequestOptions(historyLocation), template: target, ready })
   const { testSessionNavigationNative } = await import("./test-session-navigation-native.mjs")
   await testSessionNavigationNative({ client, location, locationOptions, template: target, ready })
-  if (ui) {
-    await pruningUI.testPruningUI({ client, connection, baseUrl, root, location, diagnostics, busy: async (sessionID) => {
-      held = new Promise(resolve => { releaseProvider = resolve })
-      const before = requests.length
-      await client.session.prompt({ sessionID, text: "Keep this request in flight" })
-      await until(() => requests.slice(before).some(item => item.kind === "primary"))
-      return async () => {
-        releaseProvider(); held = undefined
-        await client.session.wait({ sessionID }, { signal: AbortSignal.timeout(20_000) })
-      }
-    }, generate: async (sessionID) => {
-      primaryCount = 0
-      toolSteps = 2
-      probeName = "bash"
-      try {
-        await client.session.prompt({ sessionID, text: "Use the inert fixture tools, then conclude" })
-        await client.session.wait({ sessionID }, { signal: AbortSignal.timeout(20_000) })
-      } finally { toolSteps = 1; probeName = "prune_probe" }
-    } })
-  }
   const fork = await client.session.fork({ sessionID: session.id, before: messages.at(-1).id })
   const forkTarget = (await client.message.list({ sessionID: fork.id, limit: 100, order: "asc" })).data.find(message => message.type === "assistant")
   assert.deepEqual(forkTarget.content, target.content)

@@ -94,7 +94,8 @@ describe("resolveUi local version preference", () => {
 
 describe("resolveUi manifest request", () => {
   it("keeps older servers on their local UI when the conversation permissions API is required", async t => {
-    const release = JSON.parse(readFileSync(new URL("../../../../cloudflare/release-config.json", import.meta.url), "utf8"))
+    // The hosted remote UI manifest's floor: the UI consumes the conversation permissions API.
+    const release = { minServerVersion: "1.2.0", latestServerUrl: "https://github.com/NeuralNomadsAI/CodeNomad/releases/latest" }
     const host = createServer((_request, response) => {
       response.setHeader("Content-Type", "application/json")
       response.end(JSON.stringify({ ...release, latestUIVersion: "1.2.0", sha256: "0".repeat(64),

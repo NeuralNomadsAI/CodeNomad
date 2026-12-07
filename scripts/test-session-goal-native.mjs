@@ -10,7 +10,6 @@ import { EventBus } from "../packages/server/src/events/bus.ts"
 import { InstanceEventBridge } from "../packages/server/src/workspaces/instance-events.ts"
 import { registerSessionGoalRoute } from "../packages/server/src/server/routes/session-goal.ts"
 import { GOAL_CHANGED_EVENT, goalChangedSchema } from "../packages/server/src/opencode/goal-contract.ts"
-import { getOpencodeErrorMessage } from "../packages/ui/src/lib/opencode-api.ts"
 
 await withProductRuntime(process.argv[2], async () => ({}), async ({ client, root, connection }) => {
   const owns = async (id, location) => id === "fixture" && location?.directory === root
@@ -52,7 +51,7 @@ await withProductRuntime(process.argv[2], async () => ({}), async ({ client, roo
     assert.equal((await read(session.id, "elsewhere")).status, 403, "another workspace cannot read it")
     const refused = await command("pause").then(() => undefined, error => error)
     assert.ok(refused, "pausing without a goal fails")
-    assert.match(getOpencodeErrorMessage(refused, ""), /No active goal to pause/, "the failure carries the plugin's message")
+    assert.match(JSON.stringify(refused), /No active goal to pause/, "the failure carries the plugin's message")
 
     // The kickoff runs a turn; the fixture provider's plain reply is no verdict, so the
     // reviewer pauses the goal on its own.
@@ -79,7 +78,7 @@ await withProductRuntime(process.argv[2], async () => ({}), async ({ client, roo
     await until(() => changes().at(-1)?.event.data.goal === null, "clearing publishes no goal")
     await until(async () => (await read()).body.goal === null, "the route reads the cleared goal")
     const cleared = await command("clear").then(() => undefined, error => error)
-    assert.match(getOpencodeErrorMessage(cleared, ""), /No goal is set/)
+    assert.match(JSON.stringify(cleared), /No goal is set/)
     console.log(`PASS native session goal: route read, refused pause, ${changes().length} relayed changes (set, reviewer pause: "${paused.reason}", resume, clear)`)
   } finally {
     bridge.shutdown()

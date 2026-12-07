@@ -8,8 +8,7 @@
 //          proven, with lineage and pixels.
 //   AC-52: a completed generation without read-back, its reference, the request sent, a read
 //          more than 32 messages later, shown with its pixels and an unverifiable origin.
-// Usage: node scripts/test-design-companion-native.mjs <absolute opencode executable> [--ui <design ZIP>]
-// `--ui` plays the AC-52 request through the real panel, composer and transcript (AC-54).
+// Usage: node scripts/test-design-companion-native.mjs <absolute opencode executable>
 // Requires the session-pruning bundle (npm run build:pruning --workspace @neuralnomads/codenomad).
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
@@ -32,12 +31,6 @@ const { imagesResultSchema } = await load("opencode/session-pruning/assets-galle
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
-const uiIndex = process.argv.indexOf("--ui")
-const designZip = uiIndex > 0 ? process.argv[uiIndex + 1] : undefined
-assert(uiIndex < 0 || (designZip && path.isAbsolute(designZip)), "--ui takes the absolute path of the packaged Design ZIP")
-// Browser dependencies load before the native preamble (see test-session-pruning-ui.mjs).
-const companionUI = designZip ? await import("./test-design-companion-ui.mjs") : undefined
-await companionUI?.loadDesignCompanionUIDependencies()
 // Project discovery walks every ancestor directory: outside CI the fixture lives outside the home.
 const root = await mkdtemp(path.join(await fixtureParent({ projectConfig: true }), "design-companion-"))
 const configDirectory = path.join(root, "config")
@@ -329,12 +322,9 @@ await lifecycle.setLeaseContent(JSON.stringify({ version: 1, opencode: { "agents
   const generatedAt = (await messages()).findLastIndex(message => message.type === "assistant" && message.content.some(part =>
     part.type === "tool" && (part.name === imageTool || (part.name === "execute" && part.state?.metadata?.toolCalls?.some(c => c.tool === imageTool)))))
 
-  if (companionUI) await companionUI.testDesignCompanionUI({ cli, client, url, password, root, location, sessionID, designZip, until, idle })
-  else {
-    // The Design extension's English request, as `composer.prefill` substitutes its reference.
-    await turn(`Read the generated image \`${reference.path}\` and show it here with your critique.`,
-      list => readParts(list).length >= 4 && answered(list, "Here it is"), "late read-back", 120_000)
-  }
+  // The Design extension's English request, as `composer.prefill` substitutes its reference.
+  await turn(`Read the generated image \`${reference.path}\` and show it here with your critique.`,
+    list => readParts(list).length >= 4 && answered(list, "Here it is"), "late read-back", 120_000)
 
   const after = await messages()
   const lateRead = readParts(after).at(-1)
@@ -350,8 +340,8 @@ await lifecycle.setLeaseContent(JSON.stringify({ version: 1, opencode: { "agents
   assert.deepEqual(await rpc("imageReference", { sessionID, target: late[0].target }), { status: "refused", reason: "unverifiable" })
   // The earlier series stay proven on older pages.
   assert.deepEqual(entries.filter(entry => entry.kind === "image" && entry.label !== "icon-mono-a").map(entry => entry.origin), ["proven", "proven", "proven"])
-  results.ac52 = { assistantMessagesBetween: between, origin: late[0].origin, ui: Boolean(designZip) }
-  console.log(`PASS AC-52${designZip ? " (native and browser)" : " (native)"}: no read-back, reference, request sent, read ${between} assistant messages later, pixels, unverifiable origin`)
+  results.ac52 = { assistantMessagesBetween: between, origin: late[0].origin }
+  console.log(`PASS AC-52 (native): no read-back, reference, request sent, read ${between} assistant messages later, pixels, unverifiable origin`)
   assert.equal(state.imageCalls.length, 4, "every image request reached the fake image provider")
   console.log(`PASS ${version}: ${JSON.stringify({ ...results, imageCalls: state.imageCalls.length, chatRequests: state.chat })}`)
   passed = true

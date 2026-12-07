@@ -4,9 +4,7 @@ import { copyFile, mkdir, readFile, writeFile, rm } from "node:fs/promises"
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Marked } from "marked"
-import { HELP_BASE_URL } from "../packages/ui/src/lib/help-url.ts"
-
-export { HELP_BASE_URL }
+export const HELP_BASE_URL = "https://codenomad.neuralnomadsai.org/"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const chrome = resolve(root, "docs/help")

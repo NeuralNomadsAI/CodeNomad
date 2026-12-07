@@ -132,7 +132,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `crates/codenomad-windows-install` | Per-user Windows install registration, Start menu shortcut, and uninstall support |
 | `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
 | `crates/rune-style-policy` | AST checker rejecting style literals outside `crates/rune-theme-codenomad` |
-| `packages/ui` & `packages/server` | Source CSS design tokens, ten-locale translation catalogues, and bundled OpenCode plugin sources |
+| `packages/server` | Bundled OpenCode plugin sources |
 | `docs/help` | Multilingual static user help (ten locales) |
 
 ### OpenCode V2 Boundaries
