@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {writeFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
-import {createAttestedFetch,createStreamRedactor,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
+import {createAttestedFetch,createStreamRedactor,fixtureTarget,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 
 const activeChildren=new Set()
 const signalAborts=new Set()
@@ -127,16 +127,21 @@ export async function signInFixture(origin,password,targetPid){
     const cookieValue=pair.slice(eq+1).trim()
     const cookieHeader=`${cookieName}=${cookieValue}`
     const state={cookies:[{name:cookieName,value:cookieValue,domain:'127.0.0.1',path:'/',expires:-1,httpOnly:true,secure:false,sameSite:'Lax'}],origins:[]}
-    const call=async(method,pathname,options={})=>{
-      const url=new URL(pathname,origin).href
-      const headers=new Headers(options.headers??{})
+    const fetch=(pathname,init={})=>{
+      const url=fixtureTarget(pathname,origin)
+      assert(url,'Expected a path on the owned CodeNomad origin')
+      const headers=new Headers(init.headers)
       headers.set('cookie',cookieHeader)
+      return attested(url,{...init,headers,redirect:'error',signal:init.signal??AbortSignal.timeout(15000)})
+    }
+    const call=async(method,pathname,options={})=>{
+      const headers=new Headers(options.headers)
       let body
       if(options.data!==undefined){
         headers.set('content-type','application/json')
         body=JSON.stringify(options.data)
       }
-      const res=await attested(url,{method,headers,body,signal:AbortSignal.timeout(options.timeout??15000)})
+      const res=await fetch(pathname,{method,headers,body,signal:AbortSignal.timeout(options.timeout??15000)})
       const rawBody=Buffer.from(await res.arrayBuffer())
       return {
         status:()=>res.status,
@@ -148,6 +153,7 @@ export async function signInFixture(origin,password,targetPid){
       }
     }
     return {
+      fetch,
       get:(pathname,options)=>call('GET',pathname,options),
       post:(pathname,options)=>call('POST',pathname,options),
       put:(pathname,options)=>call('PUT',pathname,options),

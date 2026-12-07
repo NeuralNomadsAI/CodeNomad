@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { lstat, mkdtemp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { lstat, mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
@@ -115,12 +115,22 @@ export async function writeFixtureServiceRegistration(env, { url, pid, version, 
 // (`npm_config_registry`), so package fixtures never reach the public registry.
 // `service` enables native persisted calendar wakes in this owned child only.
 // `flags` sets OPENCODE_FLAGS in the owned daemon for native flag qualification.
+// `cleanup` removes the private profile after the daemon and provider have stopped.
 // `run` also receives the daemon's `env`, the environment of every other fixture-owned child.
-export async function withProductRuntime(cli, prepare, run, { projectConfig = false, registry, service = false, flags, respond } = {}) {
+export async function withProductRuntime(cli, prepare, run, options = {}) {
+  const { projectConfig = false, registry, cleanup = false } = options
   assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
   assert(!registry || /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry), "A fixture registry must be loopback")
   await assertNoSystemOpenCodeConfig()
   const root = await mkdtemp(path.join(await fixtureParent({ projectConfig }), "product-native-"))
+  try {
+    return await runProductRuntime(root, cli, prepare, run, options)
+  } finally {
+    if (cleanup) await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
+async function runProductRuntime(root, cli, prepare, run, { projectConfig, registry, service = false, flags, respond, cleanup }) {
   const password = randomUUID()
   const env = await fixtureEnvironment(root, {
     ...(registry ? { npm_config_registry: registry, npm_config_audit: "false", npm_config_fund: "false" } : {}),
@@ -159,12 +169,6 @@ export async function withProductRuntime(cli, prepare, run, { projectConfig = fa
       res.end("data: [DONE]\n\n")
     } catch (error) { providerError = error; res.destroy(error) }
   })
-  await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve))
-  const configContent = JSON.stringify({ ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
-    package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
-  } } })
-  env.OPENCODE_CONFIG_CONTENT = configContent
-  daemonEnv.OPENCODE_CONFIG_CONTENT = configContent
   const outRedactor = createStreamRedactor([password])
   const errRedactor = createStreamRedactor([password])
   let output = "", stdout = "", spawnError
@@ -174,6 +178,15 @@ export async function withProductRuntime(cli, prepare, run, { projectConfig = fa
   const currentOutput = () => output + outRedactor.peek() + errRedactor.peek()
   let child, stopped, attestedFetch
   try {
+    await new Promise((resolve, reject) => {
+      provider.once("error", reject)
+      provider.listen(0, "127.0.0.1", resolve)
+    })
+    env.OPENCODE_CONFIG_CONTENT = daemonEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
+        package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
+      } },
+    })
     child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env: daemonEnv, windowsHide: true })
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())
@@ -214,19 +227,22 @@ export async function withProductRuntime(cli, prepare, run, { projectConfig = fa
     await verifyLoopbackListenerOwner(port, pid)
     attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
     const boundedFetch = (url, init) => attestedFetch(url, { ...init, signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(30_000)]) })
-    const client = OpenCode.make({ baseUrl: endpoint.url,
-      headers: Service.headers(endpoint), fetch: boundedFetch })
+    const headers = Service.headers(endpoint)
+    const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
-    await run({ client, root, requests, env, connection: { endpoint, client, fetch: boundedFetch, assertCurrent() {} } })
+    const result = await run({ client, root, requests, env, connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
+    return result
   } finally {
     try {
       try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
     } finally {
       provider.closeAllConnections()
       await new Promise(resolve => provider.close(resolve))
-      await writeFile(path.join(root, "daemon.log"), redactSecrets(output, [password]))
-      console.log(`Isolated fixture: ${root}`)
+      if (!cleanup) {
+        await writeFile(path.join(root, "daemon.log"), redactSecrets(output, [password]))
+        console.log(`Isolated fixture: ${root}`)
+      }
     }
   }
 }

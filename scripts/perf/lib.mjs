@@ -17,21 +17,22 @@ export async function json(send, route, { method = "GET", headers, body } = {}) 
   return text ? JSON.parse(text) : undefined
 }
 
-export async function sseReader(send, onFrame, openTimeoutMs = 15_000) {
+export async function sseReader(send, onFrame, { openTimeoutMs = 15_000, route = "/api/event", signal } = {}) {
   const controller = new AbortController()
   const openTimer = setTimeout(() => controller.abort(Error("SSE open timed out")), openTimeoutMs)
   let response
   try {
-    response = await send("/api/event", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(360_000)]) })
+    response = await send(route, { signal: AbortSignal.any([controller.signal, signal ?? AbortSignal.timeout(360_000)]) })
   } finally {
     clearTimeout(openTimer)
   }
   if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
     controller.abort()
     void response.body?.cancel?.().catch(() => {})
-    throw Error("Expected SSE from the attested daemon")
+    throw Error(`Expected SSE at ${route} (HTTP ${response.status})`)
   }
   let failure
+  const cancelled = () => controller.signal.aborted || signal?.aborted
   const reading = (async () => {
     const decoder = new TextDecoder()
     let buffer = ""
@@ -40,13 +41,18 @@ export async function sseReader(send, onFrame, openTimeoutMs = 15_000) {
       buffer += decoder.decode(chunk, { stream: true }).replaceAll("\r", "")
       let i
       while ((i = buffer.indexOf("\n\n")) >= 0) {
-        const data = buffer.slice(0, i).split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n")
+        const lines = buffer.slice(0, i).split("\n")
+        const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n")
         buffer = buffer.slice(i + 2)
-        if (data) onFrame(data, at)
+        if (data) {
+          const event = lines.find(line => line.startsWith("event:"))?.slice(6).trimStart()
+          const handled = onFrame(data, at, event)
+          if (handled?.then) await handled
+        }
       }
     }
-    if (!controller.signal.aborted) throw Error("Daemon event stream ended during measurement")
-  })().catch(error => { if (!controller.signal.aborted) failure = error })
+    if (!cancelled()) throw Error(`SSE ended at ${route}`)
+  })().catch(error => { if (!cancelled()) failure = error })
   return async () => {
     controller.abort()
     void response.body?.cancel?.().catch(() => {})
