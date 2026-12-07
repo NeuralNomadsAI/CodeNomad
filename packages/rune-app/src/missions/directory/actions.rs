@@ -250,8 +250,9 @@ impl Panel {
         };
         if accept {
             let current = delete_target(&self.summaries, &self.detail, &mission_id);
-            self.one_time.reconfirm_delete(current);
-            self.one_time.submit(&self.backend, &self.wake);
+            if self.one_time.reconfirm_delete(current) {
+                self.one_time.submit(&self.backend, &self.wake);
+            }
         } else if !self.one_time.busy {
             self.one_time.close();
         }

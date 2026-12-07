@@ -191,7 +191,13 @@ impl OneTimeController {
             draft.awaiting_revision = false;
             match revision(&draft.mission_id) {
                 Some(current) if current.0 > draft.expected_revision => {
-                    self.adopt_delete_revision(Some(current));
+                    // Renamed meanwhile: show the new name and wait for a confirmation.
+                    if self.adopt_delete_revision(Some(current)) {
+                        if let Some(Mode::Delete(draft)) = &mut self.mode {
+                            draft.confirmed = false;
+                        }
+                        return;
+                    }
                 }
                 // No newer revision known (or no row nor detail left): the server's refusal
                 // stands, and confirming again retries; a Mission that is gone then reads as
