@@ -179,13 +179,11 @@ async fn execute(
         return parsed.blocked_response();
     }
 
-    let entered = match prepare_checkout(
+    let entered = match enter_checkout(
         app,
-        endpoint,
         &target,
         action.mutating().then_some(parsed.session_id.as_str()),
         &mut displays,
-        deadline,
         is_current,
     )
     .await
@@ -194,6 +192,10 @@ async fn execute(
         Err(Some(error)) => return error.into_response(),
         Err(None) => return parsed.blocked_response(),
     };
+    let ready_deadline = deadline.min(Instant::now() + READY_CAP);
+    if prepare_pruning(app, endpoint, &target.directory, ready_deadline, || is_current(&displays)).await.is_err() {
+        return parsed.blocked_response();
+    }
 
     let Ok(latest) =
         revalidate(app, workspace, endpoint, &parsed.session_id, action, &target, &displays, remaining).await
@@ -320,13 +322,11 @@ fn is_json_content_type(headers: &reqwest::header::HeaderMap) -> bool {
     })
 }
 
-async fn prepare_checkout(
-    app: &Shared,
-    endpoint: &Arc<Endpoint>,
+async fn enter_checkout(
+    app: &App,
     target: &OwnedTarget,
     mutating_session: Option<&str>,
     displays: &mut Vec<Arc<AtomicBool>>,
-    deadline: Instant,
     is_current: impl Fn(&[Arc<AtomicBool>]) -> bool,
 ) -> Result<fence::Entered, Option<Error>> {
     let target_display = fence::capture_display(&target.directory);
@@ -350,10 +350,6 @@ async fn prepare_checkout(
     displays.push(target_display);
     displays.push(fence::capture_display(&identity));
 
-    let ready_deadline = deadline.min(Instant::now() + READY_CAP);
-    prepare_pruning(app, endpoint, &target.directory, ready_deadline, || is_current(displays))
-        .await
-        .map_err(|_| None)?;
     Ok(entered)
 }
 
@@ -602,6 +598,7 @@ pub(crate) async fn panel_images_lookup(
     endpoint: &Arc<Endpoint>,
     session_id: Option<&str>,
     deadline: Instant,
+    retry_granted: impl FnOnce() -> bool,
 ) -> Result<Value, ()> {
     const METHOD: &str = "imagesConversation";
     const LIMIT: usize = 64 * 1024;
@@ -630,18 +627,23 @@ pub(crate) async fn panel_images_lookup(
             Some(target) => target,
             None => prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?,
         };
-        let _entered = prepare_checkout(app, endpoint, &target, None, &mut displays, deadline, is_current)
-            .await
-            .map_err(|_| ())?;
-        if let Some(id) = session_id {
-            revalidate(app, workspace, endpoint, id, Action::Preview, &target, &displays, remaining).await?;
-        } else {
-            let fresh = prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?;
-            if !target.same_placement(&fresh) {
-                return Err(());
+        let _entered = enter_checkout(app, &target, None, &mut displays, is_current).await.map_err(|_| ())?;
+        let recheck_location = || async {
+            if let Some(id) = session_id {
+                revalidate(app, workspace, endpoint, id, Action::Preview, &target, &displays, remaining).await?;
+            } else {
+                let fresh = prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?;
+                if !target.same_placement(&fresh) {
+                    return Err(());
+                }
             }
-        }
-        if !is_current(&displays) || remaining().is_zero() {
+            Ok(())
+        };
+        recheck_location().await?;
+        let ready_deadline = deadline.min(Instant::now() + READY_CAP);
+        prepare_pruning(app, endpoint, &target.directory, ready_deadline, || is_current(&displays)).await?;
+        recheck_location().await?;
+        if !retry_granted() || !is_current(&displays) || remaining().is_zero() {
             return Err(());
         }
         let result =

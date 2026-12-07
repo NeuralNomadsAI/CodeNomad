@@ -689,10 +689,20 @@ async fn call(
                 json!({"paths": paths})
             }
             "conversation.status" => {
-                let found =
-                    crate::sessions::pruning::panel_images_lookup(&app, &workspace, &endpoint, session, deadline)
-                        .await
-                        .map_err(|()| UNAVAILABLE)?;
+                let retry_granted = || {
+                    granted(&app, &id, &p.digest)
+                        .is_ok_and(|record| record.manifest.permissions.iter().any(|held| held == needed))
+                };
+                let found = crate::sessions::pruning::panel_images_lookup(
+                    &app,
+                    &workspace,
+                    &endpoint,
+                    session,
+                    deadline,
+                    retry_granted,
+                )
+                .await
+                .map_err(|()| UNAVAILABLE)?;
                 json!({
                     "lookup": found["status"].as_str().filter(|status| matches!(*status, "found" | "absent")).unwrap_or("unknown"),
                     "imageCount": null,

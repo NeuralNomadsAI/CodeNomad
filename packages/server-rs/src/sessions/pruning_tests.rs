@@ -66,6 +66,7 @@ struct NativeMock {
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
+    on_plugin_poll: Option<Box<dyn FnOnce() + Send>>,
     last_plugin_directory: Option<String>,
     cold_images_acks: Option<Arc<AtomicUsize>>,
     rpc_status: Status,
@@ -96,6 +97,7 @@ impl NativeMock {
             session_gets: 0,
             plugin_status: "active".into(),
             plugin_polls: 0,
+            on_plugin_poll: None,
             last_plugin_directory: None,
             cold_images_acks: None,
             rpc_status: Status::OK,
@@ -159,6 +161,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let mut g = mock.lock().unwrap();
             g.plugin_polls += 1;
             g.last_plugin_directory = Some(dir_param.clone());
+            if let Some(action) = g.on_plugin_poll.take() {
+                action();
+            }
             g.plugin_status.clone()
         };
         return Json(json!({
@@ -595,6 +600,43 @@ async fn only_images_lookup_retries_after_cold_location_readiness() {
     let mock = h.mock.lock().unwrap();
     assert_eq!(mock.plugin_polls, 0);
     assert_eq!(mock.calls.len(), 1);
+}
+
+#[tokio::test]
+async fn images_lookup_retry_respects_placement_and_grant() {
+    for revoke_grant in [false, true] {
+        let h = Harness::new(true).await;
+        let digest = rev('a');
+        let store = h.app.data.join("panel-scripts.json");
+        let mut panel = images_panel(&digest);
+        fs::write(&store, panel.to_string()).unwrap();
+        {
+            let mut mock = h.mock.lock().unwrap();
+            mock.rpc_output = Some(json!({"status":"absent"}));
+            mock.cold_images_acks = Some(h.readiness_acks.clone());
+            if revoke_grant {
+                panel["records"][0]["enabled"] = json!(false);
+                mock.on_plugin_poll = Some(Box::new(move || fs::write(store, panel.to_string()).unwrap()));
+            } else {
+                mock.move_on_get = Some((2, h.dir.0.join("moved").to_string_lossy().into_owned()));
+            }
+        }
+        let response = h
+            .client
+            .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+            .json(&json!({
+                "instanceId": h.workspace_id, "digest": digest, "method": "conversation.status", "sessionID": "ses_image"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE, "revoked grant: {revoke_grant}");
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-unavailable"}));
+        let mock = h.mock.lock().unwrap();
+        assert_eq!(mock.plugin_polls, usize::from(revoke_grant));
+        assert_eq!(h.readiness_acks.load(Relaxed), usize::from(revoke_grant));
+        assert_eq!(mock.calls.len(), 1);
+    }
 }
 
 #[tokio::test]
