@@ -5,6 +5,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { isLocalAbsolutePath, pidAlive, probeProcessIdentity, processIdentityOf, resolveLocalExecutable } from "./native-fixture-http.mjs"
+import { prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch } from "./native-fixture-environment.mjs"
 
 const jobs = new WeakMap()
 const jobIdentities = new WeakMap()
@@ -33,14 +34,18 @@ export function spawnFixtureChild(command, args, options) {
   if (options?.shell || options?.windowsVerbatimArguments || options?.stdio?.includes("ipc")) {
     throw new Error("The fixture launcher accepts executable arguments and standard streams only")
   }
-  const env = { ...(options?.env ?? process.env), CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
+  const { fixtureRoot, ...childOptions } = options ?? {}
+  const supplied = args[0] === "serve" && args.some(arg => arg === "--hostname" || arg.startsWith("--hostname="))
+    ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot)
+    : options?.env ?? process.env
+  const env = { ...supplied, CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
   const inheritedGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)
   const requestedGrace = options?.graceMs != null ? Math.floor(options.graceMs / 2) : 0
   const graceCandidates = [inheritedGrace, requestedGrace].filter(v => Number.isFinite(v) && v >= 50 && v <= 2000)
   if (graceCandidates.length && !env.CODENOMAD_FIXTURE_GRACE_MS) {
     env.CODENOMAD_FIXTURE_GRACE_MS = String(Math.min(...graceCandidates))
   }
-  const { detached: _detached, graceMs: _graceMs, gate = false, stdio: rawStdio, ...restOptions } = options ?? {}
+  const { detached: _detached, graceMs: _graceMs, gate = false, stdio: rawStdio, ...restOptions } = childOptions
   const usePrivatePidFd = process.platform !== "win32"
   let stdio = rawStdio
   if (gate || usePrivatePidFd) {
@@ -114,6 +119,11 @@ export function spawnFixtureChild(command, args, options) {
     child.once("error", () => finish(undefined))
   }))
   return child
+}
+
+export function spawnRustFixtureChild(command, args, options) {
+  const launch = prepareRustFixtureLaunch(args, options.env)
+  return spawnFixtureChild(command, launch.args, { ...options, env: launch.env })
 }
 
 export async function fixtureChildPid(child, timeoutMs = 10_000) {

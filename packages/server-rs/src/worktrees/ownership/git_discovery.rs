@@ -45,6 +45,9 @@ pub fn resolve_directory(directory: &str) -> Option<PathBuf> {
         style.join(&std::env::current_dir().ok()?.to_string_lossy(), raw)
     };
     let mut current = PathBuf::from(absolute);
+    if crate::bench::isolated_opencode() {
+        return crate::bench::checked_fixture_path(&current).ok().map(|path| path.into_owned());
+    }
     let mut missing: Vec<std::ffi::OsString> = Vec::new();
     loop {
         match dunce::canonicalize(&current) {
@@ -76,6 +79,8 @@ pub async fn common_directory(dir: &Path) -> Option<PathBuf> {
 }
 
 pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+    let dir = crate::bench::checked_fixture_path(dir).map_err(|_| ())?;
+    let dir = dir.as_ref();
     if let Ok(discovered) = strict_common_directory(dir).await {
         return Ok(discovered);
     }
@@ -87,7 +92,14 @@ pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>,
     }
     let out = out.ok().map_err(|_| ())?;
     let trimmed = out.text().trim().to_owned();
-    tokio::task::spawn_blocking(move || dunce::canonicalize(trimmed).ok()).await.map_err(|_| ())?.map(Some).ok_or(())
+    tokio::task::spawn_blocking(move || {
+        let path = crate::bench::checked_fixture_path(Path::new(&trimmed)).ok()?;
+        dunce::canonicalize(path).ok()
+    })
+    .await
+    .map_err(|_| ())?
+    .map(Some)
+    .ok_or(())
 }
 pub(super) async fn shares_common_directory(left: &Path, right: &Path) -> Result<bool, ()> {
     let (a, b) = tokio::join!(read_common_directory(left), read_common_directory(right));
@@ -153,6 +165,7 @@ pub(in crate::worktrees) fn valid_git_admin(admin: &Path, common: &Path) -> bool
 /// ambiguous layout (incomplete `.git`, bare/separate markers, or Git env overrides).
 fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     use std::io::ErrorKind;
+    let dir = crate::bench::checked_fixture_path(dir).map_err(|_| ())?;
     const DISCOVERY_ENV: &[&str] = &[
         "GIT_DIR",
         "GIT_COMMON_DIR",
@@ -265,9 +278,13 @@ pub(super) async fn repository_root(root: &Path) -> PathBuf {
         Some(o) => {
             let trimmed = o.text().trim().to_owned();
             let fallback = root.to_path_buf();
-            tokio::task::spawn_blocking(move || dunce::canonicalize(trimmed).unwrap_or(fallback))
-                .await
-                .unwrap_or_else(|_| root.to_path_buf())
+            tokio::task::spawn_blocking(move || {
+                crate::bench::checked_fixture_path(Path::new(&trimmed))
+                    .and_then(dunce::canonicalize)
+                    .unwrap_or(fallback)
+            })
+            .await
+            .unwrap_or_else(|_| root.to_path_buf())
         }
         None => root.to_path_buf(),
     }

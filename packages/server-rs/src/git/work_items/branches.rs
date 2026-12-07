@@ -158,9 +158,11 @@ async fn fetch_pr_head(checkout: &Path, repo: &Repository, number: u64) -> Resul
         ],
     );
     command.env("GCM_INTERACTIVE", "never");
-    for key in ["GIT_SSH", "GIT_SSH_COMMAND"] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
+    if !crate::bench::isolated_opencode() {
+        for key in ["GIT_SSH", "GIT_SSH_COMMAND"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
         }
     }
     let fetched = tokio::time::timeout(Duration::from_secs(30), git::user_command::execute(command)).await;

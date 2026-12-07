@@ -19,6 +19,8 @@ import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
+import {prepareRustFixtureLaunch} from '../../../scripts/native-fixture-environment.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {
   attestPeerWithRetry,
   verifyLoopbackConnectionPeer,
@@ -148,17 +150,23 @@ export async function runAndroidNativeServe({
   assert(/^\d+$/.test(values.port)&&Number(values.port)>1024&&Number(values.port)<=65535,'Pass --port above 1024')
   const artifacts=sourceEnv.RUNE_FIXTURE_ARTIFACTS??path.join(path.resolve(import.meta.dirname,'..'),'fixture-profile')
   assert(path.isAbsolute(artifacts),'Fixture artifacts directory must be absolute')
-  const profile=path.join(artifacts,randomUUID()),project=path.join(profile,'projects','synthetic')
+  await mkdir(artifacts,{recursive:true})
+  const profile=createFixtureRoot(path.join(artifacts,randomUUID())),project=path.join(profile,'projects','synthetic')
   await mkdir(project,{recursive:true})
   // A password someone types on a phone may be given; the server still listens on loopback only.
   assert(values.password===undefined||values.password.length>=8,'Pass --password of at least 8 characters')
   const password=values.password??randomUUID(),nativePassword=randomUUID(),requests=path.join(profile,'native-requests.log')
   const upstream=await syntheticOpenCode({project,password:nativePassword,requests})
-  const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
-    CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
-  // The fourth argument names no executable: with the synthetic endpoint set, none is started.
-  const server=spawnChild(serverBinary,[path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],
-    {cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  let server
+  try{
+    const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
+      CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
+    const launch=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
+    server=spawnChild(serverBinary,launch.args,{cwd:profile,env:launch.env,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  }catch(error){
+    await upstream.close()
+    throw error
+  }
   let spawnError=null
   server.once('error',error=>{spawnError=error})
   server.stdin?.on('error',()=>{})

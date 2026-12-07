@@ -131,6 +131,23 @@ test('runAndroidNativeServe surfaces spawn errors cleanly without hanging',async
   )
 })
 
+test('runAndroidNativeServe closes the synthetic listener if launch throws synchronously',async t=>{
+  const dir=await tempDir(t)
+  const fakeExe=path.join(dir,'codenomad-rs.fake')
+  await writeFile(fakeExe,'placeholder')
+  let upstream
+  await assert.rejects(runAndroidNativeServe({
+    argv:['--port',String(await freeLoopbackPort()),'--minutes','1'],
+    env:{RUNE_SERVER_EXE:fakeExe,RUNE_FIXTURE_ARTIFACTS:dir},
+    spawnChild:(_binary,_args,{env})=>{
+      upstream=env.CNRS_FIXTURE_URL
+      throw new Error('synchronous launch failure')
+    },
+  }),/synchronous launch failure/)
+  assert(upstream)
+  await assert.rejects(fetch(upstream,{signal:AbortSignal.timeout(1000)}),error=>error.cause?.code==='ECONNREFUSED')
+})
+
 test('runAndroidNativeServe reads origin from stdout only and rejects mismatched port before login',async t=>{
   const dir=await tempDir(t)
   const fakeExe=path.join(dir,'codenomad-rs.fake')
@@ -302,6 +319,7 @@ test('runAndroidNativeServe kills child process on fatal uncaught error so no or
   await writeFile(childScript,`
 import {writeFileSync} from 'node:fs'
 writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+console.log('child ready')
 setInterval(()=>{}, 1000)
 `)
   await writeFile(runner,`
@@ -312,7 +330,7 @@ await runAndroidNativeServe({
   env:{RUNE_SERVER_EXE:process.execPath,RUNE_FIXTURE_ARTIFACTS:${JSON.stringify(dir)}},
   spawnChild:(_bin,_args,opts)=>{
     const child=spawn(process.execPath,[${JSON.stringify(childScript)}],opts)
-    setTimeout(()=>{throw new Error('simulated crash outside try')},150)
+    child.stdout.once('data',()=>{throw new Error('simulated crash outside try')})
     return child
   },
   startupTimeoutMs:5000,

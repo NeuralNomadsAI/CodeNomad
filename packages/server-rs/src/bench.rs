@@ -2,26 +2,61 @@
 //! endpoint, fixture-only features and traces. `serve` ignores the positional launch, fixture
 //! endpoints and Missions feature gates; other explicit `CNRS_FIXTURE_*` switches (startup,
 //! tracing, ingress, PATH and registry guards) still take effect when set in the environment.
-use std::{env, net::SocketAddr, path::PathBuf, sync::LazyLock, time::Duration};
+use std::{
+    env,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{LazyLock, OnceLock},
+    time::Duration,
+};
 
 use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use tokio_util::sync::CancellationToken;
 
 use crate::{auth, host};
 
+mod fixture_daemon;
+mod fixture_env;
+
 fn on(name: &str) -> bool {
     env::var(name).as_deref() == Ok("1")
 }
+
+static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static FIXTURE_ENDPOINT: OnceLock<(reqwest::Url, String)> = OnceLock::new();
+pub(crate) use fixture_env::{command, fixture_controls_session_variable, output, spawn, status};
 
 /// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
 /// `CNRS_TLS_KEY`/`CERT`/`CA` and `CNRS_TLS_SANS`, data beside the identity file.
 pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::Error>> {
-    let [root, identity, port, binary] = args else {
+    let [root, identity, port, binary, tail @ ..] = args else {
         return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
     };
     let identity = PathBuf::from(identity);
     let data = identity.with_extension("data");
+    let root = if fixture_requested() {
+        let private = match tail {
+            [] => root,
+            [private] => private,
+            _ => return Err("Fixture takes at most one explicit private root".into()),
+        };
+        let private = crate::files::paths::canonical(Path::new(""), private)
+            .filter(|root| root.is_dir() && root.parent().is_some())
+            .ok_or("The fixture requires an existing absolute local private root")?;
+        fixture_env::require_marker(&private)?;
+        let workspace = fixture_env::confined(&private, Path::new(root))
+            .filter(|path| path.is_dir())
+            .ok_or("Fixture workspace root must resolve inside its private root")?;
+        fixture_env::validate(&private, &identity)?;
+        FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
+        fixture_env::capture_child_environment();
+        workspace
+    } else if !tail.is_empty() {
+        return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
+    } else {
+        root.into()
+    };
     let https = match env::var("CNRS_HTTPS_BIND").ok() {
         Some(bind) => {
             let bind: SocketAddr = bind.parse()?;
@@ -54,12 +89,12 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
         host::log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
     let log_level = host::log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
     Ok(host::Launch {
-        root: root.into(),
+        root,
         identity: Some(identity),
         settings,
         log_destination,
         log_level,
-        unrestricted: host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
+        unrestricted: !isolated_opencode() && host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
         data,
         binary: binary.into(),
         host_locked: false,
@@ -76,11 +111,20 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
 }
 
 /// The fixture daemon (`CNRS_FIXTURE_URL`, `CNRS_FIXTURE_PASSWORD`), in place of the CLI lifecycle.
-pub fn native_endpoint() -> Result<(String, String), env::VarError> {
-    Ok((env::var("CNRS_FIXTURE_URL")?, env::var("CNRS_FIXTURE_PASSWORD")?))
+pub fn native_endpoint() -> Option<&'static (reqwest::Url, String)> {
+    FIXTURE_ENDPOINT.get()
 }
-pub fn native_endpoint_set() -> bool {
+/// CLI admission checks run before a positional launch can validate and set its private root.
+pub fn fixture_requested() -> bool {
     env::var_os("CNRS_FIXTURE_URL").is_some()
+}
+
+pub fn native_endpoint_set() -> bool {
+    FIXTURE_ROOT.get().is_some()
+}
+
+pub(crate) fn fixture_root() -> Option<&'static Path> {
+    FIXTURE_ROOT.get().map(PathBuf::as_path)
 }
 
 pub fn releases_fixture() -> Option<reqwest::Url> {
@@ -125,8 +169,11 @@ pub fn provider_fixture() -> Option<reqwest::Url> {
 /// Under the fixture daemon (tests and bench), the automation bridge registry must lie in the
 /// fixture's private home: never the user's real `automation-bridges/`, which their plugins probe.
 pub fn private_registry(dir: &std::path::Path) -> bool {
+    if isolated_opencode() {
+        return fixture_opencode_path(dir).is_some();
+    }
     let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    !native_endpoint_set() || home.is_some_and(|home| inside(dir, &home))
+    env::var_os("CNRS_FIXTURE_URL").is_none() || home.is_some_and(|home| inside(dir, &home))
 }
 fn inside(dir: &std::path::Path, home: &std::path::Path) -> bool {
     use std::path::Component::ParentDir;
@@ -149,7 +196,58 @@ pub fn panic_on_start() {
 }
 /// `CNRS_FIXTURE_NO_USER_PATH=1`: an OpenCode installation leaves the account's PATH alone.
 pub fn skip_user_path() -> bool {
-    on("CNRS_FIXTURE_NO_USER_PATH")
+    isolated_opencode() || on("CNRS_FIXTURE_NO_USER_PATH")
+}
+/// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
+pub fn isolated_opencode() -> bool {
+    native_endpoint_set()
+}
+
+pub async fn attest_fixture_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    if isolated_opencode() {
+        FIXTURE_ENDPOINT.set(fixture_daemon::attest().await?).map_err(|_| "The fixture daemon was already attested")?;
+    }
+    Ok(())
+}
+
+pub fn checked_fixture_path(path: &Path) -> std::io::Result<std::borrow::Cow<'_, Path>> {
+    if !isolated_opencode() {
+        return Ok(std::borrow::Cow::Borrowed(path));
+    }
+    fixture_opencode_path(path)
+        .map(std::borrow::Cow::Owned)
+        .ok_or_else(|| std::io::Error::other("Path escapes the private fixture root"))
+}
+
+pub fn fixture_opencode_path(path: &Path) -> Option<PathBuf> {
+    fixture_env::confined(FIXTURE_ROOT.get()?, path)
+}
+
+pub fn fixture_npm_prefix() -> Option<PathBuf> {
+    fixture_opencode_path(&FIXTURE_ROOT.get()?.join("npm-prefix"))
+}
+
+/// Check installation paths before touching them; missing tails still require a confined ancestor.
+pub fn check_opencode_path(path: &Path) -> Result<(), String> {
+    if isolated_opencode() && fixture_opencode_path(path).is_none() {
+        return Err("OpenCode installer path escapes the private fixture root".into());
+    }
+    Ok(())
+}
+
+pub fn fixture_npm_registry() -> Result<reqwest::Url, String> {
+    let url = env::var("npm_config_registry").ok().and_then(|raw| raw.parse::<reqwest::Url>().ok());
+    url.filter(|url| {
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+    .ok_or_else(|| "A loopback npm registry is required for OpenCode fixtures".into())
 }
 pub fn ingress() -> bool {
     on("CNRS_FIXTURE_INGRESS")
