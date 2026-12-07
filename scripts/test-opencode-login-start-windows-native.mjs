@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
-import { onFixtureSignal, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
-import { resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
+import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, verifyRunningWslFixture, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
 const args = process.argv.slice(2)
-const distro = args[0] === "--wsl" ? args[1] : undefined
+let distro = args[0] === "--wsl" ? args[1] : undefined
 assert.equal(args.length, distro ? 3 : 1, "<absolute OpenCode CLI> or --wsl CodeNomad-Native-Fixture <Linux CLI>")
 const system = path.join(account.env.SystemRoot, "System32")
 const ps = script => account.run(path.join(system, "WindowsPowerShell/v1.0/powershell.exe"), [
@@ -67,24 +67,21 @@ const fingerprint = async () => {
 const shared = await fingerprint()
 assert.equal(shared, null, "The disposable Windows profile must start without a service registration")
 
-let cli, selected, runCli, readRegistration, listenerProof, terminate, untrackDistro, cleanup
+let cli, selected, runCli, readRegistration, listenerProof, stopWslLaunch
 try {
   if (distro) {
-    assert.match(distro, /^CodeNomad-Native-Fixture(?:-[a-z\d]+)?$/)
     cli = args[2]
-    assert.match(cli, /^\/home\/cn-native-fixture(?:-[a-z\d]+)?\/[a-zA-Z0-9._/-]+$/)
-    const distros = (await runWsl(["--list", "--running", "--quiet"])).replaceAll("\0", "").split(/\r?\n/).map(s => s.trim())
-    assert.ok(!distros.includes(distro), "The test owns the full lifetime of its disposable distro")
-    const user = await linux(["/usr/bin/id", "-un"])
-    assert.match(user, /^cn-native-fixture(?:-[a-z\d]+)?$/)
-    const home = `/home/${user}`
-    assert.ok(cli.startsWith(`${home}/`) && !cli.split("/").includes(".."))
-    assert.equal(await linux(["/bin/cat", `${home}/.codenomad-login-fixture`]), user)
-    let terminated
-    terminate = () => terminated ??= runWsl(["--terminate", distro])
-    untrackDistro = onFixtureSignal(async () => {
-      try { await cleanup?.cleanup() } finally { await terminate() }
-    }, undefined, { untilSettled: true })
+    const fixture = await verifyRunningWslFixture(distro, cli, runWsl)
+    const { home, user } = fixture
+    distro = fixture.distro
+    assert.equal(await linux(["/usr/bin/id", "-un"]), user, "The marker belongs to the default WSL user")
+    stopWslLaunch = async () => {
+      // A detached launch may not have registered yet. Only signal the exact
+      // CLI and argv under the proven disposable user, never the distro.
+      const command = `${cli.replaceAll(".", "\\.")} serve --service`
+      try { await linux(["/usr/bin/pkill", "-TERM", "-u", user, "-x", "-f", command]) }
+      catch (error) { if (error.code !== 1) throw error }
+    }
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
     readRegistration = async state => {
@@ -120,7 +117,7 @@ try {
   await withLoginStartRoutes(account, selected, async route => {
     assert.equal(await route(), "off")
     let armedAt
-    cleanup = serviceFixtureCleanup(async () => {
+    const cleanup = serviceFixtureCleanup(async () => {
       try {
         // Quiesce the task first so it cannot launch after the final process check.
         await ps(`
@@ -135,6 +132,7 @@ try {
         try { assert.equal(await route(false), "off") } finally {
           try {
             await service("stop").catch(() => {})
+            if (armedAt && distro) await stopWslLaunch()
             if (armedAt && !distro) {
               const selectedImage = `'${cli.replaceAll("'", "''")}'`
               // Catch a detached startup before it has published a listener.
@@ -204,12 +202,19 @@ try {
       `) || "[]")
       const rows = Array.isArray(processes) ? processes : [processes]
       assert.ok(!rows.some(process => process.image === launcher), "Task Scheduler no longer owns a launcher process")
-      const running = distro
-        ? rows.filter(process => process.name === "wsl.exe" && process.line?.includes(distro) && process.line.endsWith("serve --service"))
-        : rows.filter(process => process.image === cli)
-      assert.equal(running.length, 1)
-      assert.match(running[0].line, /serve --service$/)
-      assert.equal(running[0].window, 0)
+      const running = distro ? rows.filter(process => {
+        if (process.name.toLowerCase() !== "wsl.exe" || !process.line) return false
+        const [, option, name, exec, executable, verb, flag, ...rest] = parseWindowsCommandLine(process.line)
+        return option === "--distribution" && name?.toLowerCase() === distro.toLowerCase() &&
+          exec === "--exec" && executable === cli && verb === "serve" && flag === "--service" && !rest.length
+      }) : rows.filter(process => process.image === cli)
+      // The System32 client can forward the same argv to the packaged WSL client.
+      if (distro) assert.ok(running.length >= 1 && running.length <= 2, "expected the WSL launcher or forwarding pair")
+      else assert.equal(running.length, 1)
+      for (const process of running) {
+        assert.match(process.line, /serve --service$/)
+        assert.equal(process.window, 0)
+      }
       const testedWindows = new Set(rows.filter(process => !["wsl.exe", "opencode-login-launcher.exe"].includes(process.name))
         .concat(running).map(process => String(process.id)))
       assert.deepEqual((await visibleWindows()).filter(window =>
@@ -224,7 +229,6 @@ try {
   })
   assert.equal(await service("status"), "stopped")
 } finally {
-  try { await terminate?.() } finally { untrackDistro?.() }
   assert.deepEqual(await fingerprint(), shared, "the fixture leaves the Windows profile without a service registration")
 }
 

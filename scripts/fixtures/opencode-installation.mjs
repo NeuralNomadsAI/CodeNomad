@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { launchFixture } from "../../packages/rune-app/fixtures/fixture-host.mjs"
+import { launchFixture, onFixtureSignal } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { fixtureFetch, resolveLocalExecutable } from "../native-fixture-http.mjs"
 import { fixtureEnvironment, fixtureParent } from "../native-product-fixture.mjs"
 import { temporaryFixtureRoot } from "../native-fixture-root.mjs"
@@ -75,9 +75,22 @@ export async function installCliEnvironment(root, registry) {
   return env
 }
 
+export async function withOwnedFixtureDirectory(root, run) {
+  let work, removal
+  const remove = () => removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 })
+  const untrack = onFixtureSignal(async () => {
+    // Let fixture-specific cleanup close its processes and finish profile writes first.
+    await work?.catch(() => {})
+    await remove()
+  }, undefined, { untilSettled: true })
+  try {
+    work = Promise.resolve().then(() => run(root))
+    return await work
+  } finally { try { await remove() } finally { untrack() } }
+}
+
 export async function withInstallRoot(run) {
-  const root = temporaryFixtureRoot(path.join(await fixtureParent(), "install-native-"))
-  try { return await run(root) } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  return withOwnedFixtureDirectory(temporaryFixtureRoot(path.join(await fixtureParent(), "install-native-")), run)
 }
 
 export async function command(file, args, cwd, env, code = 0) {

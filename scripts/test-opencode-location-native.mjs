@@ -147,12 +147,14 @@ await withCodenomadRs({
   assert.equal(renamed.worktrees.find(tree => tree.branch === "feature/renamed")?.slug, created.slug)
   await until(() => changeCount() > changes, "new branch name published", 10_000, signal)
   await list("?fresh=true")
+  const nested = await openWorkspace(path.join(repo, subfolder))
+  await until(() => events.some(event => event.type === "workspace.started" && event.workspace.id === nested.id),
+    "SSE delivers a workspace event published after the unchanged refresh", 10_000, signal)
   assert.equal(changeCount(), changes + 1, "an unchanged refresh publishes no second inventory event")
   assert.ok(refreshes - renameScan <= 4, "native worktree events don't start a refresh loop")
 
   await json(fetch(worktrees, post({ slug: "agent" })), 400)
   assert.equal((await list("?fresh=true")).worktrees.length, 3)
-  const nested = await openWorkspace(path.join(repo, subfolder))
   const nestedList = await json(fetch(`/api/workspaces/${nested.id}/worktrees`))
   assert.equal(nestedList.worktrees.find(tree => tree.slug === created.slug)?.directory, path.join(checkout, subfolder))
   const other = await openWorkspace(linked)

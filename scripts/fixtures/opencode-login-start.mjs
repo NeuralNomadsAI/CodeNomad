@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtempSync } from "node:fs"
+import { readFile, readdir, realpath, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -10,7 +11,7 @@ import { launchFixture, onFixtureSignal, rustOrigin, signInFixture, until } from
 import { createAttestedFetch, fixtureFetch, verifyLoopbackListenerOwner } from "../native-fixture-http.mjs"
 import { assertNoSystemOpenCodeConfig, setFixtureToolPath } from "../native-fixture-environment.mjs"
 import { fixtureSystemEnvironment } from "../native-fixture-root.mjs"
-import { rustServer, windows } from "./opencode-installation.mjs"
+import { rustServer, windows, withOwnedFixtureDirectory } from "./opencode-installation.mjs"
 
 const exec = promisify(execFile)
 export async function loginCommand(exe, args, cwd, env) {
@@ -44,6 +45,19 @@ export function restoreServicePort(service, port) {
   return port ? service("set", "port", port) : service("unset", "port")
 }
 
+export async function verifyRunningWslFixture(distro, cli, runWsl, read = readFile) {
+  assert.match(distro, /^CodeNomad-Native-Fixture(?:-[a-z\d]+)?$/i)
+  const user = /^\/home\/(cn-native-fixture(?:-[a-z\d]+)?)\/[a-zA-Z0-9._/-]+$/.exec(cli)?.[1]
+  assert.ok(user && !cli.split("/").includes(".."), "The CLI must be inside the disposable Linux home")
+  const listed = (await runWsl(["--list", "--running", "--quiet"])).replaceAll("\0", "")
+    .split(/\r?\n/).map(name => name.trim()).find(name => name.toLowerCase() === distro.toLowerCase())
+  assert.ok(listed, "Start the dedicated WSL distro before running the fixture")
+  const home = `/home/${user}`
+  const marker = `\\\\wsl$\\${listed}\\home\\${user}\\.codenomad-login-fixture`
+  assert.equal((await read(marker, "utf8")).trim(), user, "The running distro must carry the disposable account marker")
+  return { distro: listed, home, user }
+}
+
 export async function disposableAccount() {
   const { username, homedir } = os.userInfo()
   assert.match(username, /^cn-native-fixture(?:-[a-z\d]+)?$/i, "Use a fresh cn-native-fixture account on a disposable VM")
@@ -75,31 +89,30 @@ export async function disposableAccount() {
 }
 
 export async function withLoginStartRoutes(account, cli, run) {
-  const root = await mkdtemp(path.join(account.home, "codenomad-login-test-"))
-  const config = path.join(root, "config.yaml")
-  const password = randomUUID()
-  let host, http
-  try {
-    await writeFile(config, `server:\n  opencodeBinary: ${JSON.stringify(cli)}\n`)
-    host = launchFixture(rustServer(), [root, path.join(root, "identity.json"), "0", ""], {
-      cwd: root, env: { ...account.env, CLI_CONFIG: config, CNRS_SERVER_PASSWORD: password, CNRS_FIXTURE_STDIN_STOP: "1" },
-      shutdown: "shutdown\n", redact: [password],
-    })
-    http = await signInFixture(await host.ready(rustOrigin), password, await host.pid())
-    return await run(async enabled => {
-      const request = enabled === undefined ? undefined : {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
-      }
-      const response = await http.fetch("/api/opencode/login-start", { ...request, signal: AbortSignal.timeout(90_000) })
-      const body = await response.text()
-      assert.equal(response.status, 200, body)
-      return JSON.parse(body).state
-    })
-  } finally {
-    try { await http?.dispose() } finally {
-      try { await host?.stop() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  return withOwnedFixtureDirectory(mkdtempSync(path.join(account.home, "codenomad-login-test-")), async root => {
+    const config = path.join(root, "config.yaml")
+    const password = randomUUID()
+    let host, http
+    try {
+      await writeFile(config, `server:\n  opencodeBinary: ${JSON.stringify(cli)}\n`)
+      host = launchFixture(rustServer(), [root, path.join(root, "identity.json"), "0", ""], {
+        cwd: root, env: { ...account.env, CLI_CONFIG: config, CNRS_SERVER_PASSWORD: password, CNRS_FIXTURE_STDIN_STOP: "1" },
+        shutdown: "shutdown\n", redact: [password],
+      })
+      http = await signInFixture(await host.ready(rustOrigin), password, await host.pid())
+      return await run(async enabled => {
+        const request = enabled === undefined ? undefined : {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+        }
+        const response = await http.fetch("/api/opencode/login-start", { ...request, signal: AbortSignal.timeout(90_000) })
+        const body = await response.text()
+        assert.equal(response.status, 200, body)
+        return JSON.parse(body).state
+      })
+    } finally {
+      try { await http?.dispose() } finally { await host?.stop() }
     }
-  }
+  })
 }
 
 export async function reservePort(port = 0) {
