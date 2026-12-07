@@ -160,7 +160,7 @@ Verify glibc symbol bounds before packaging with `appimagetool` (implemented in 
 bash scripts/rune/check-glibc.sh 2.35 target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 ```
 
-The AppDir places `codenomad-rune`, `codenomad-rs`, `plugins/`, and `public/` under `usr/bin/`, alongside `codenomad-rune.desktop`, `codenomad-rune.png`, and `AppRun`, producing `CodeNomad-Rune-linux-<arch>-<version>.AppImage`.
+The AppDir places `codenomad-rune.desktop`, `codenomad-rune.png`, and `AppRun` at its root, with `codenomad-rune`, `codenomad-rs`, `plugins/`, and `public/` under `usr/bin/`. The package is `CodeNomad-Rune-linux-<arch>-<version>.AppImage`.
 
 ### Android APK (`arm64`)
 

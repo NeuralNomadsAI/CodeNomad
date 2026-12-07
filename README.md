@@ -48,7 +48,7 @@ For CodeNomad 2.0, choose a published `v2.0.0-dev-*` Preview from [Releases](htt
 
 Supported desktop installations built with the embedded signing public key update in place from signed `latest-rune.json` manifests (see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune)).
 
-On Linux, use the filename you downloaded in place of the sample:
+On Linux, install your distribution's GTK 3 and WebKitGTK 4.1 runtime libraries before launching. The AppImage links to them at startup, even for sessions without a web preview. Use the filename you downloaded in place of the sample:
 
 ```bash
 appimage=./CodeNomad-Rune-linux-x64-2.0.0.AppImage

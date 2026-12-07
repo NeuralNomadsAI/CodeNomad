@@ -10,7 +10,9 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 `src/host/cli.rs` parses launch flags and their environment equivalents. `--config` selects a directory or YAML file (default `~/.config/codenomad/config.yaml`). `src/settings/` owns `config.yaml`, `state.yaml` and the stable server identity claim; owner patches preserve unrelated keys and refuse unreadable documents. The backend keeps instance records, auth/TLS data, paired devices, memory and permission receipts under the selected storage directory.
 
-`serve` prints its local and remote addresses and, with `--generate-token`, a bootstrap token. With `CODENOMAD_NATIVE_PARENT=1`, `src/host/native_parent.rs` exchanges native requests with the desktop parent; `codenomad:shutdown` drains the server and returns `CODENOMAD_SHUTDOWN_STATUS:complete|incomplete`. `--log-level` and `--log-destination` control the Rust log file (`src/host/log_file.rs`). Use `codenomad-rs upgrade [stable|preview|alpha]` for signed standalone updates.
+`serve` prints its local and remote addresses and, with `--generate-token`, a bootstrap token. With `CODENOMAD_NATIVE_PARENT=1`, `src/host/native_parent.rs` exchanges native requests with the desktop parent; `codenomad:shutdown` drains the server and returns `CODENOMAD_SHUTDOWN_STATUS:complete|incomplete`. `--log-level` and `--log-destination` control the Rust log file (`src/host/log_file.rs`).
+
+Use `codenomad-rs upgrade [stable|preview|alpha]` for signed standalone updates. Upgrading and `upgrade --check` both require the updater public key embedded at build time (`src/host/upgrade/mod.rs`). For a source build with upgrade support, set `TAURI_UPDATER_PUBKEY` to the intended feed's base64-encoded minisign public key before compiling.
 
 Use an IP literal or `localhost` for `--host`. `--launch` is rejected; start the client separately.
 

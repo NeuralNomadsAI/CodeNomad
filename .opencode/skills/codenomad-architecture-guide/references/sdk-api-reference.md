@@ -7,7 +7,7 @@ Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses a
 | Area | Wire contract | Implementation |
 |---|---|---|
 | Discovery | Host CLI status/start/password; authenticated `/api/info`, then `/api/status`, then `/api/health`, advancing on 404 only | `packages/server-rs/src/opencode/daemon.rs` |
-| Location | `/api/location` supplies location and project metadata | `packages/server-rs/src/workspaces.rs`, `opencode/scope.rs` |
+| Location | `GET /api/location` validates the workspace directory and supplies native project metadata | `packages/server-rs/src/workspaces.rs`, `crates/codenomad-client/src/catalog/inventory.rs` |
 | Events | `/api/event` | `packages/server-rs/src/events/bridge/mod.rs` |
 | Session and input | `/api/session` and its `prompt`, `command`, `shell`, `interrupt`, `inbox` and related routes | `crates/codenomad-client/src/backend.rs`, `agent_api/`, `packages/server-rs/src/opencode/proxy/` |
 | Session environment | Native `/api/session/{id}/environment` with the admitted complete variable snapshot | `packages/server-rs/src/opencode/session_environment.rs`, `opencode/proxy/dispatch.rs` |

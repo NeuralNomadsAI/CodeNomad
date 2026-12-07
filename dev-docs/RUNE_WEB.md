@@ -38,7 +38,7 @@ Project tabs expose separate selection and close controls. Shared action menus e
 
 ## Reproducible verification
 
-`node packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing.
+`node packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
 
 The same launcher with `--web-keyboard-viewport` exercises `320`, `360`, and `390` CSS px (short edge) in portrait and landscape touch-emulated contexts with active permission and question requests—verifying top-of-stack return, inner top-edge conversation anchoring (`<= 2 px`) across shrink/restore, continuous composer focus and draft retention, partial interruption inputs, unclipped canvas rendering of interruption and send buttons, and real pointer activation (model picker toggle, composer focus, permission deny `POST 200`, and question cancel `DELETE 200`). On the Android emulator, `interactive-widget=resizes-content` resizes the layout viewport when Gboard opens. Detailed harness commands and limits live in [`scripts/rune/web-README.md`](../scripts/rune/web-README.md).
 
