@@ -19,7 +19,7 @@
 
 Shared dialogs and comboboxes supply localized close/search labels. Standalone select pickers support stepping while closed. Shared `tabs/scroll.rs` provides horizontal wheel/overlay scrolling and pointer drag reorder for project and right-panel tabs; dragged tabs follow the pointer and siblings make room. Preserve the project tab's close slot while close is blocked. Status-section reorder previews the insertion point.
 
-Shared menu and window primitives live under `crates/rune-theme-codenomad/src/` (`action_menu.rs`, `layout.rs`, `output_window.rs`). Menu state lives outside a virtual row. Pointer-opened menus focus the group and keyboard openings focus the first or last item according to direction; closing restores focus only if the closing menu still owns it. Rune's keyboard focus and the web accessibility mirror are distinct paths; qualify both.
+Shared menu and window primitives live under `crates/rune-theme-codenomad/src/` (`action_menu.rs`, `layout.rs`, `output_window.rs`). Menu state lives outside a virtual row. Pointer-opened menus focus the group and keyboard openings focus the first or last item according to direction; closing restores focus only if the closing menu still owns it. Keep `Cx::web_focus()` in the shared render path (`layout.rs`) so ordinary pressable controls can take focus without `.focusable(true)`. Rune's keyboard focus and the web accessibility mirror are distinct paths; qualify both.
 
 The main window registers a fallback for popup menus the native platform delegates (`packages/rune-app/src/platform/titlebar.rs`). `shell/render.rs` appends it to the shell overlays on Linux. On Android and iOS, `settings/appearance.rs` places it above Settings and sign-in, outside the safe-area wrapper so it uses window coordinates.
 

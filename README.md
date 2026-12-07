@@ -130,7 +130,7 @@ Open a session web preview from the conversation toolbar. Desktop agent automati
 Run with Docker:
 
 ```bash
-docker run -it --init -p 127.0.0.1:8000:3000 -v "${HOME}:${HOME}:cached" -e HOME=${HOME} gitpod/openvscode-server --server-base-path /sidecars/vscode
+docker run -it --init -p 127.0.0.1:8000:3000 -v "${HOME}:${HOME}:cached" -e "HOME=${HOME}" gitpod/openvscode-server --server-base-path /sidecars/vscode
 ```
 
 Add SideCar as:
