@@ -149,9 +149,11 @@ a missing boundary row leaves the full sequence visible.
   carry `through`, the highest assistant or synthetic `seq` of the first page.
   Media refs list from blob sizes only, as `assets` does.
 - `imageRead({ sessionID, target })` is `assetRead`'s byte read behind a membership
-  check in the same bounded read: anything but an image file of a `read` part gives
-  `blocked: not-gallery`; a row over 16 MiB gives `blocked: limit`. Decode bounds
-  belong to the caller's channel.
+  check in the same bounded read. A valid tool file outside the gallery
+  returns `blocked: not-gallery`; an absent row returns `blocked: missing`;
+  a mismatched digest or invalid slot returns `blocked: unavailable`. A row
+  over 16 MiB returns `blocked: limit`. Decode bounds belong to the caller's
+  channel.
 - `imageReference({ sessionID, target })` takes an image target or a generation
   target `{ messageID, part, call?, digest }` (`call` indexes `metadata.toolCalls`
   on an `execute` part; `digest` is `SHA-256(part id, [call,] NUL, jobID)`) and returns

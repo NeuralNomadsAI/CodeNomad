@@ -47,8 +47,11 @@ to leave the dock's controls reachable.
 `GET /api/workspaces/:id/pending-requests` uses
 `packages/server-rs/src/sessions/pending.rs` and the bundled plugin's
 `packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts`.
-The broker prepares the plugin at one owned bootstrap Location, then queries
-existing native Locations through `codenomad.pending-requests/snapshot`.
+The broker uses one owned bootstrap Location to query existing native
+Locations through `codenomad.pending-requests/snapshot`. A warm bootstrap on
+the same endpoint skips activation. A declared missing or unavailable RPC
+on that path triggers one reactivation and retry before capability absence
+can be reported.
 It verifies registered-only checkout ownership, connection and deletion
 scope before and after native I/O. Optional historical candidates can be
 excluded with fresh filesystem proof; an exclusion supplies no queue coverage.
@@ -113,9 +116,11 @@ includes `rootSessionID`. OpenCode evaluates and settles the session's ordered
 native `permissions` rules for every client. CodeNomad sends explicit
 decisions and manages only its own rule block.
 
-**Status → Permissions** uses one confirmed mode for the buttons and folded
-icon. It reads on visible demand, native `session.permissions` and reconnect,
-and coalesces invalidations. Writes retain the last confirmed value while
+**Status → Permissions** shows the resolved root's mode for the family,
+including on a child. A mode change writes only that root. The buttons and
+folded icon share the confirmed value. The panel reads on visible demand,
+native `session.permissions` and reconnect, and coalesces invalidations.
+Writes retain the last confirmed value while
 settling and use authoritative readback. A failed read or disconnect revokes
 edit authority until recovery (`packages/rune-app/src/shell/status_permissions.rs`).
 
@@ -132,7 +137,12 @@ unverified copied Supervised block, the change to Autonomous returns HTTP 409
 `PERMISSION_BLOCK_UNVERIFIED` and preserves the native rules. An explicit
 Supervised write may append a separately identifiable block. A verified root
 fork copy can be rewritten or removed.
-Verified copies in children or unowned forks permit additive deny refreshes.
+Child-copy verification checks the immediate parent or direct fork source.
+Verified copies in children or unowned forks permit additive deny refreshes
+while preserving the stored rules. A new child of an existing subagent can
+therefore inherit that subagent's rules after the root's mode has changed
+(`packages/server-rs/src/sessions/permission_mode/routes.rs`,
+`packages/server-rs/src/sessions/permission_mode/observed.rs`).
 Mode writes, refresh and proxy permission PATCH use a per-session lock and
 fresh reads. The backend confirms a replacement only when a fresh native read
 matches the entire intended array, including when the PATCH acknowledgement

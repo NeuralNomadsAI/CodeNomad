@@ -52,10 +52,14 @@ terminal safeguards still apply (`packages/server-rs/src/worktrees/linked/remove
 `packages/server-rs/src/worktrees/inventory/` combines native registrations
 with a physical Git checkout proof and branch/HEAD annotations. Slugs are
 directory-derived; branch labels can change independently. WSL keeps host
-and service paths distinct. A registered checkout missing the mirrored
-project subfolder stays in the inventory with `nestedFolderMissing` but is
-unavailable as a new placement. Missing roots and invalid Git identities
-are distinguished during ownership verification.
+and service paths distinct. A registered checkout missing the mirrored project
+subfolder stays in the inventory with `nestedFolderMissing`. Rune excludes it
+as a placement target (`packages/rune-app/src/launcher/placement.rs`). The Rust
+family-move route can forward that row's service directory by slug; the
+[native move service](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/move.ts)
+rejects an absent destination before relocating the session. History and
+media can still prove ownership of the missing projected folder under its
+verified checkout (`packages/server-rs/src/worktrees/inventory/tree.rs`).
 
 One NUL-delimited Git worktree listing supplies the branch and HEAD
 annotations; intersect it with native registrations and physical Git
@@ -97,10 +101,13 @@ family. A partial page keeps known worktree rows; an authoritative departure
 clears its display projection and preserves drafts. See `crates/codenomad-client/src/catalog/` and
 `packages/rune-app/src/workspace/state/catalogue/`.
 
-The relay verifies the move payload independently of the event envelope
-and routes to the source, prior recipients and verified destination owners.
-Per-session order includes moves and deletes, and ownership checks are
-fenced by stream generation (`packages/server-rs/src/events/bridge/`).
+The relay verifies the move payload independently of the event envelope.
+It sends to a workspace that owns the resolved event location, previously
+received the session's events, or owns the verified destination. Delivery
+back to a source-only workspace requires an envelope identifying that
+source or a remembered source recipient. Moves and deletes retain per-session
+order; stream generation fences ownership checks
+(`packages/server-rs/src/events/bridge/delivery.rs`).
 
 ### Family transactions
 
