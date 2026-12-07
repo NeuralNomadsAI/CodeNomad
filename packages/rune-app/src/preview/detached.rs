@@ -40,6 +40,12 @@ pub(crate) struct Detached {
     close_button: crate::components::window_close_button::WindowCloseState,
 }
 
+impl Detached {
+    pub(super) fn waiting_for_window(&self) -> bool {
+        self.visible && !self.window.is_ready() && self.platform.unavailable_key().is_none()
+    }
+}
+
 /// The floating window hosts a live native view that is currently shown on screen.
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(super) fn is_native_visible(s: &State) -> bool {

@@ -1184,11 +1184,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         && doc.site.is_some() == backend.client.relayed()
         && preview_connection_matches(s, &backend);
     if request.method == "browser.probe" {
-        let has_preview = s
-            .preview
-            .owners
-            .get(session)
-            .is_some_and(|owner| owner.instance_id == tab);
+        let has_preview = super::native_browser_views::retains_target(s, session)
+            && s.preview
+                .owners
+                .get(session)
+                .is_some_and(|owner| owner.instance_id == tab);
         let active =
             doc.visible && (view == View::Floating || s.notifications.main_window_focused());
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
@@ -1305,7 +1305,9 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         }
         return false;
     }
-    s.preview.native_browser_hold.note_activity(&backend, tx);
+    if !opening {
+        s.preview.native_browser_hold.note_activity(&backend, tx);
+    }
     match view {
         View::Main => {
             super::open_docked_preview(

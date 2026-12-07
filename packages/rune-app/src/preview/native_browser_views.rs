@@ -3,6 +3,27 @@ use super::{PlatformHost, SessionPreview, ViewKind};
 use crate::State;
 use rune::Tx;
 
+/// A claim can outlive a renderer error so the UI can still show it.
+pub(super) fn retains_target(s: &State, session: &str) -> bool {
+    if s.preview.proxy_flights.contains_key(session) {
+        return true;
+    }
+    if let Some(detached) = s
+        .preview
+        .detached
+        .as_ref()
+        .filter(|d| d.session_id == session)
+    {
+        return detached.platform.is_native_active()
+            || detached.waiting_for_window()
+                && s.preview
+                    .sessions
+                    .get(session)
+                    .is_some_and(SessionPreview::can_navigate_resolved);
+    }
+    platform(s, session).is_some_and(PlatformHost::is_native_active)
+}
+
 pub(super) fn platform<'a>(s: &'a State, session: &str) -> Option<&'a PlatformHost> {
     if s.preview.is_target(ViewKind::WebPreview, session) {
         Some(&s.preview.platform)

@@ -356,6 +356,7 @@ pub(crate) fn finish_discarded(
     tx: &mut Tx,
 ) {
     s.notifications.forget_tab(&stashed.tab_key);
+    crate::preview::on_tab_closed(s, &stashed.tab_key);
     let mut propagate_to_active = None;
     if let Some(ui) = &mut s.workspace {
         let entry = std::mem::replace(&mut stashed.entry, super::entry(String::new(), Tab::Blank));
@@ -1090,13 +1091,27 @@ mod tests {
         ui.entries = vec![entry("tab-0".into(), Tab::Blank), temp_entry];
         ui.active = 1;
         s.workspace = Some(ui);
+        let preview_session = "ses-background";
+        s.preview
+            .owners
+            .request(preview_session, "main", "tab-temp", None);
+        s.preview
+            .shown
+            .insert(("tab-temp".into(), preview_session.into()));
+        s.preview.sessions.insert(
+            preview_session.into(),
+            crate::preview::SessionPreview::new("http://localhost:3000/".into(), false),
+        );
 
         let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
         rt.update(|s, tx| {
             let stashed = stash_for_discard(s, "tab-temp", None, tx).expect("stash temp");
+            assert!(s.preview.owners.get(preview_session).is_some());
             finish_discarded(s, stashed, false, false, tx);
         });
 
+        assert!(rt.state.preview.owners.get(preview_session).is_none());
+        assert!(!rt.state.preview.sessions.contains_key(preview_session));
         let ui = rt.state.workspace.as_ref().unwrap();
         assert_eq!(ui.closed.len(), 2);
         assert_eq!(ui.closed_restored.len(), 2);

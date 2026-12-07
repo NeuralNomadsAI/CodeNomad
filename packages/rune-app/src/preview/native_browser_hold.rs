@@ -302,7 +302,20 @@ pub(crate) fn sync(s: &mut State) {
     }
     let mut previous = std::mem::take(&mut s.preview.native_browser_hold.0);
     let mut desired: Vec<(String, Backend, bool)> = Vec::new();
+    let floating = super::detached::hold_target(s);
     let mut admit = |tab: &str, backend: Backend, idle: bool| {
+        if let Some(detached) = s
+            .preview
+            .detached
+            .as_ref()
+            .filter(|d| d.session_id == backend.session)
+            && (detached.tab_key != tab
+                || floating
+                    .as_ref()
+                    .is_none_or(|bound| !same_target(bound, &backend)))
+        {
+            return;
+        }
         if !backend.session.is_empty()
             && !desired.iter().any(|(_, b, _)| same_target(b, &backend))
             && desired
@@ -315,10 +328,11 @@ pub(crate) fn sync(s: &mut State) {
             desired.push((tab.to_owned(), backend, idle));
         }
     };
-    if let Some(backend) = super::detached::hold_target(s)
+    if let Some(backend) = &floating
         && let Some(detached) = &s.preview.detached
+        && super::native_browser_views::retains_target(s, &backend.session)
     {
-        admit(&detached.tab_key, backend, false);
+        admit(&detached.tab_key, backend.clone(), false);
     }
     let projects: Vec<_> = crate::workspace::browser_projects(s).collect();
     for (tab, project) in &projects {
@@ -326,16 +340,14 @@ pub(crate) fn sync(s: &mut State) {
         sessions.sort_unstable();
         sessions.dedup();
         for session in sessions {
-            if !super::detached::is_detached(s, session) {
-                admit(tab, scoped_backend(project, session), false);
-            }
+            admit(tab, scoped_backend(project, session), false);
         }
     }
     for (tab, project) in &projects {
         let mut sessions: Vec<_> = s.preview.owners.sessions_in(tab).collect();
         sessions.sort_unstable();
         for session in sessions {
-            if !super::detached::is_detached(s, session) {
+            if super::native_browser_views::retains_target(s, session) {
                 admit(tab, scoped_backend(project, session), false);
             }
         }
@@ -345,7 +357,6 @@ pub(crate) fn sync(s: &mut State) {
         let Some(active) = &hold.0 else { continue };
         let b = &active.backend;
         if active.recent_until.is_some_and(|until| until > now)
-            && !super::detached::is_detached(s, &b.session)
             && projects.iter().any(|(key, project)| {
                 *key == tab && same_target(&scoped_backend(project, &b.session), b)
             })
@@ -353,7 +364,7 @@ pub(crate) fn sync(s: &mut State) {
             admit(tab, b.clone(), false);
         }
     }
-    if let Some(backend) = target(s).filter(|b| !super::detached::is_detached(s, &b.session)) {
+    if let Some(backend) = target(s) {
         admit(&super::active_tab_key(s), backend, true);
     }
     let mut next: Vec<(String, ViewHold)> = Vec::new();
@@ -366,13 +377,14 @@ pub(crate) fn sync(s: &mut State) {
                     .is_some_and(|active| same_target(&active.backend, &backend))
             })
             .map_or_else(ViewHold::default, |(_, hold)| std::mem::take(hold));
-        let has_preview = s.preview.owners.get(&backend.session).is_some_and(|owner| {
-            owner.instance_id == tab
-                || projects.iter().any(|(key, project)| {
-                    *key == owner.instance_id
-                        && same_target(&scoped_backend(project, &backend.session), &backend)
-                })
-        });
+        let has_preview = super::native_browser_views::retains_target(s, &backend.session)
+            && s.preview.owners.get(&backend.session).is_some_and(|owner| {
+                owner.instance_id == tab
+                    || projects.iter().any(|(key, project)| {
+                        *key == owner.instance_id
+                            && same_target(&scoped_backend(project, &backend.session), &backend)
+                    })
+            });
         hold.sync(Some(backend), delivery.clone(), (idle, has_preview));
         next.push((tab, hold));
     }
@@ -447,6 +459,38 @@ mod tests {
             request.trim_end().into(),
             serde_json::from_slice(&body).unwrap_or_default(),
         )
+    }
+
+    #[test]
+    fn a_failed_guest_keeps_its_error_without_protecting_the_hold() {
+        let mut s = shown("http://127.0.0.1:9/");
+        let session = "ses_first";
+        let tab = super::super::active_tab_key(&s);
+        s.preview
+            .owners
+            .request(session, super::super::MAIN_WINDOW_ID, &tab, None);
+        s.preview.sessions.insert(
+            session.into(),
+            super::super::SessionPreview::new("http://localhost:3000/".into(), false),
+        );
+        // Without a native parent the renderer fails synchronously.
+        super::super::native_browser_views::prepare(&mut s, session);
+        assert!(
+            super::super::native_browser_views::platform(&s, session)
+                .and_then(super::super::PlatformHost::unavailable_key)
+                .is_some()
+        );
+        sync(&mut s);
+        let (_, hold) = s.preview.native_browser_hold.0.first().unwrap();
+        assert_eq!(*hold.0.as_ref().unwrap().status.borrow(), (true, false));
+        assert!(s.preview.owners.get(session).is_some());
+
+        let mut next = target(&s).unwrap();
+        next.session = "ses_second".into();
+        crate::workspace::bound(&mut s, &next);
+        s.composer.picker.bind(next);
+        sync(&mut s);
+        assert!(docked_target(&s, session, |_| true).is_none());
     }
 
     #[test]
