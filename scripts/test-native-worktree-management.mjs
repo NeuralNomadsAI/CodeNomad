@@ -114,7 +114,11 @@ await withCodenomadRs({
   await remove(created.slug, 204)
   await assert.rejects(stat(directory), { code: "ENOENT" })
   assert.equal(git(env, repo, "rev-parse", "refs/heads/feature/renamed"), sourceHead)
-  for (let index = 0; index < 2; index++) assert.ok(!(await list()).worktrees.some(entry => entry.slug === created.slug))
+  for (let index = 0; index < 2; index++) {
+    const survivors = await list()
+    assert.ok(!survivors.worktrees.some(entry => entry.slug === created.slug))
+    assert.deepEqual(await members(survivors), expected, "warm inventory returns to the pre-create directories")
+  }
 
   for (const name of ["detached-one", "detached-two"]) {
     git(env, repo, "worktree", "add", "--detach", path.join(root, name), "HEAD")

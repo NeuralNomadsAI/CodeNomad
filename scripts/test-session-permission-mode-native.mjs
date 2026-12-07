@@ -134,6 +134,7 @@ await withCodenomadRs({
   const child = await childOf(original)
   const fork = await client.session.fork({ sessionID: original.id }, native)
   const copied = await proxyFork(original)
+  assert.ok(await recorded(copied), "the proxy records the fork's copied block before responding")
   assert.equal(fork.fork?.sessionID, original.id)
   for (const session of [child, fork, copied]) {
     assert.deepEqual(session.permissions, managed)
@@ -157,7 +158,11 @@ await withCodenomadRs({
   assert.deepEqual(await perms(original), [initial, appended])
   assert.ok((await client.permission.list({ sessionID: original.id }, native)).some(entry => entry.id === pending.id))
   await reply(original, pending.id, "reject")
-  assert.equal(await setMode(b, copied, "autonomous"), "autonomous", "Native fork copy is recorded before the proxy responds")
+  const forkOnly = rule("read", "fork-only.txt", "deny")
+  await client.session.update({ sessionID: copied.id, permissions: [...managed, forkOnly] }, native)
+  assert.equal(await setMode(b, copied, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(copied), [initial, forkOnly])
+  assert.deepEqual(await perms(original), [initial, appended], "changing the fork leaves its source untouched")
 
   // Use a fresh root with no earlier permission events that could trigger a second native read.
   const raceSession = await client.session.create({ location, permissions: [initial, appended] }, native)
@@ -191,11 +196,14 @@ await withCodenomadRs({
   let start = events.length
   const inherited = await childOf(created)
   await observed("session.created", inherited.id, start)
+  await wait(() => recorded(inherited), "the child permission block is recorded before the config edit")
   const deny = rule("shell", "echo refresh-fixture", "deny")
+  const refreshed = [...expected, deny]
   start = events.length
   await configEdit([...config, deny])
   for (const session of [created, inherited]) {
-    await observed("session.permissions", session.id, start, data => data.permissions.some(entry => entry.resource === deny.resource))
+    await observed("session.permissions", session.id, start, data => isDeepStrictEqual(data.permissions, refreshed))
+    assert.deepEqual(await perms(session), refreshed)
     await assertEffect(session, "shell", deny.resource, "deny")
   }
   start = events.length
