@@ -23,7 +23,7 @@ Every manifest includes `session.context` plus any unique subset of the optional
 | `session.context` | `context()` returns `sessionId`, `locale`, `appearance`, `layout` and `wide`. |
 | `session.images.read` | `images.status()`, `images.list(cursor?)`, themed `ui.image`. |
 | `session.images.prompts` | Adds prompt metadata to gallery reads only for a root session marked `codenomad.companion: design`. Requires `session.images.read`. |
-| `composer.prefill` | `composer.prefill({ text, refs? })` fills the draft. `{{1}}`, `{{2}}`, … refer to `refs` in order. Rune validates every supplied reference before substituting backtick-quoted paths relative to the displayed conversation's Location; any failed reference returns `invalid` for the whole prefill. Never send or run the draft from the panel. |
+| `composer.prefill` | `composer.prefill({ text, refs? })` fills the draft. With a nonempty `refs` array, `{{1}}`, `{{2}}`, … refer to its entries in order. Rune validates all entries before substituting backtick-quoted paths relative to the displayed conversation's Location; a failed entry returns `invalid`. An absent, empty or non-array `refs` fills the draft without substitution. Never send or run the draft from the panel. |
 | `images.conversation` | `conversation.status()`, `conversation.open()`, `conversation.startNew()`. |
 | `opencode.agents` | An enabled package can supply OpenCode agents and skills through the session-pruning lease. The user's own definitions take precedence. |
 | `panel.preferences` | `preferences.get()`, `preferences.set(object)`; one JSON object per package, at most 4 KiB. |
@@ -68,7 +68,7 @@ Themed controls from `@rune/ui`:
 
 New or changed packages start disabled; an identical digest leaves the existing grant in place. Replacement keeps preferences and notes. Installation, activation and removal write under `panel-scripts.lock`, which also covers any installed-digest comparison. The `panel-scripts.json` store holds at most 32 records and 16 MiB. Records this host cannot run stay out of the list and persist until a same-ID replacement.
 
-The public index is fixed to `https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json`; ZIP URLs come from the validated release tag and asset. Downloads use bounded, credential-free HTTPS with a 15-second request limit and at most three release redirects to `github.com`, `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. Keep user review and trust separate from integrity checks. Never add arbitrary URL installation, silent updates or a generic script RPC bridge.
+The public index is fixed to `https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json`; ZIP URLs come from the validated release tag and asset. Downloads use bounded, credential-free HTTPS with a 15-second request limit and at most three release redirects to `github.com`, `release-assets.githubusercontent.com` or `objects.githubusercontent.com` on the standard HTTPS port. Keep user review and trust separate from integrity checks. Never add arbitrary URL installation, silent updates or a generic script RPC bridge.
 
 ## HTML package endpoints
 
