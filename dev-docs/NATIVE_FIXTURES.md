@@ -78,6 +78,8 @@ discarding the profile and exiting.
   `rejectNativeRequest(method, pathname)` can return true to refuse a request before
   forwarding it. `routeTrace: true` enables named Rust fixture
   traces; `fixture.countRouteTrace(label)` counts exact lines on the owned server's stdout.
+  `nativeRequestTimeout(method, pathname)` can override the direct SDK transport's
+  30-second deadline for a specific request, in milliseconds.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,

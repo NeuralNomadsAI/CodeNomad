@@ -7,6 +7,8 @@ const gate = label => console.log(`PASS ${label}`)
 export async function presence() {
   let blockedSyntheticPath
   let refusedAdmissions = 0
+  let actorPromptPath
+  let actorAdmissions = 0
   await withMissionTools(async fixture => {
     const { client, location, play, requests, until, setConfig, probeEnvironment, activation, reload, observedPresence,
       blockNext, hideBridge, hidePresence, heldSessions, release } = fixture
@@ -21,7 +23,13 @@ export async function presence() {
       await play(started.mission)
       const existingActor = await client.session.create({ location, title: "Existing durable fixture actor", ...task.execution })
       const actorID = existingActor.id
-      await invoke("delegate", { ...task, targetSessionID: actorID })
+      actorPromptPath = `/api/session/${actorID}/prompt`
+      const assignment = { ...task, targetSessionID: actorID }
+      const assigned = await invoke("delegate", assignment)
+      assert.equal(assigned.disposition, "dispatched")
+      const assignmentID = assigned.mission.tasks.find(item => item.key === task.taskKey).admissionId
+      assert(assignmentID)
+      assert.equal(actorAdmissions, 1, "The relay observes the original assignment admission")
       await client.session.wait({ sessionID: actorID })
       const coordinatorTurns = () => requests.filter(request => request.session === coordinator.id)
       const readSnapshot = () => client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
@@ -88,6 +96,11 @@ export async function presence() {
         assert.equal(await correlatedMessage(input.taskKey), messageID)
       }
 
+      const originalReport = { taskKey: task.taskKey, outcome: "completed", summary: "Completed before reloading" }
+      const reportMark = coordinatorTurns().length
+      assert.equal((await invoke("report", originalReport, actorID)).disposition, "reported")
+      await awaitDelivery(originalReport, reportMark)
+
       for (const restart of [false, true]) {
         stage = `native report fallback and bridge return (plugin reload=${restart})`
         const fallback = await prepareReport(restart ? "outbox-fallback-reload" : "outbox-fallback-live")
@@ -141,16 +154,27 @@ export async function presence() {
       }
       stage = "presence restart and durable replay"
       const beforeRestart = await readSnapshot()
+      const original = beforeRestart.missions.find(mission => mission.id === started.mission.id).tasks.find(item => item.key === task.taskKey)
+      assert.deepEqual([original.status, original.admissionId, original.report?.outcome],
+        ["completed", assignmentID, "completed"])
       const reloaded = await reloadWithoutPresence(async () => {
         assert.deepEqual((await readSnapshot()).missions, beforeRestart.missions,
           "Presence loss alone retains active Mission executors without changing the journal")
       })
       assert.deepEqual(reloaded.missions, beforeRestart.missions)
-      assert.equal((await invoke("delegate", { ...task, targetSessionID: actorID })).disposition, "existing")
+      const admissionsBeforeReplay = actorAdmissions
+      const mark = requests.length
+      const replayed = await invoke("delegate", assignment)
+      assert.equal(replayed.disposition, "existing")
+      assert.deepEqual(replayed.mission.tasks.find(item => item.key === task.taskKey), original,
+        "Replay returns the completed task with its original report and admission")
+      await client.session.wait({ sessionID: actorID })
+      assert.equal(actorAdmissions, admissionsBeforeReplay, "Replay never dispatches another native prompt")
+      assert(!requests.slice(mark).some(request => request.session === actorID), "Replay never wakes the actor")
       const afterRestart = await readSnapshot()
       assert.deepEqual(afterRestart.missions, beforeRestart.missions)
       assert.equal((await client.server.info()).pid, info.pid)
-      gate("presence retention, explicit private reload/re-registration, durable journal and idempotent root admission on the same daemon")
+      gate("presence retention, fresh activation, and completed assignment replay without redispatch")
       stage = "managed root busy reuse retains its original creation ownership"
       const managedReuse = await invoke("delegate", { ...task, taskKey: "managed-reuse-source" })
       const managedReuseSession = managedReuse.mission.tasks.find(value => value.key === "managed-reuse-source").actorSessionId
@@ -185,6 +209,9 @@ export async function presence() {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
     }
   }, {
+    observeNativeRequest(method, pathname) {
+      if (method === "POST" && pathname === actorPromptPath) actorAdmissions++
+    },
     rejectNativeRequest(method, pathname) {
       if (method !== "POST" || pathname !== blockedSyntheticPath) return false
       refusedAdmissions++

@@ -199,7 +199,7 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   return { password, env, configuration }
 }
 
-async function runProductRuntime(root, cli, run, { service = false, respond, cleanup }, { password, env, configuration }) {
+async function runProductRuntime(root, cli, run, { service = false, respond, cleanup, nativeRequestTimeout }, { password, env, configuration }) {
   const requests = []
   let providerError
   const provider = createServer(async (req, res) => {
@@ -287,9 +287,12 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     const port = Number(new URL(endpoint.url).port)
     await verifyLoopbackListenerOwner(port, pid)
     attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
-    const boundedFetch = fixtureOpenCodeFetch(root, request => attestedFetch(request, {
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
-    }))
+    const boundedFetch = fixtureOpenCodeFetch(root, request => {
+      const timeout = nativeRequestTimeout?.(request.method, new URL(request.url).pathname) ?? 30_000
+      return attestedFetch(request, {
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]),
+      })
+    })
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)

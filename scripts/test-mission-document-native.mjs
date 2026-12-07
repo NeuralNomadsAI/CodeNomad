@@ -54,8 +54,8 @@ await withMissions({
   const { coordinatorSessionId: sessionID } = created
   const url = `${missionURL}/${created.id}/control`
   const command = { action: "start", requestId: "document-play-original", expectedRevision: created.revision }
-  const play = () => http({ method: "POST", url, payload: command })
-  await assertPlayDenied(created, command.requestId)
+  const play = authenticated => http({ method: "POST", url, payload: command, authenticated })
+  await assertPlayDenied(created, play)
   assert.equal(requests.length, 0, "Unauthenticated Play admits no turn")
   const accepted = await play()
   assert.equal(accepted.statusCode, 200, accepted.body)

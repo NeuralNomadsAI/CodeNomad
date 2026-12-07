@@ -22,6 +22,7 @@ export const invocation = {
       output: { type: "string", enum: ["present", "absent", "unconfirmed"] },
     },
     invoke: { input: { type: "object" }, output: { type: "string" } },
+    prepare: { input: { type: "object" }, output: { type: "string" } },
     panelShape: { input: { type: "object" }, output: CODENOMAD_MISSIONS_RPC.methods.panelPage.output },
   },
   events: {},
@@ -38,6 +39,9 @@ export function withMissionTools(run, options) {
   let holdNext = false
   return withMissions({
     ...options,
+    // Preparation can spend 30 s proving ownership before the 95 s bridge call.
+    nativeRequestTimeout: (method, pathname) =>
+      method === "POST" && pathname === `/api/rpc/${invocation.id}/prepare` ? 150_000 : undefined,
     async respond(request, response) {
       const session = response.req.headers["x-fixture-session"]
       if (response.req.headers["x-fixture-kind"] !== "primary") return
@@ -59,6 +63,16 @@ export function withMissionTools(run, options) {
         import { randomUUID } from "node:crypto"
         export default Plugin.define({ id: ${JSON.stringify(invocation.id)}, effect: Effect.fn(function*(ctx) {
           const activation = randomUUID()
+          const invoke = Effect.fn(function*(input) {
+            const signal = yield* Effect.abortSignal
+            const tool = (yield* ctx.tool.list()).find(tool => tool.id === "mission_" + input.tool)
+            if (!tool) throw new Error("Mission tool unavailable")
+            const result = yield* tool.execute(input.input, { sessionID: input.sessionID,
+              agent: "build", messageID: "msg_fixture", id: input.callID, progress: () => Effect.void,
+              signal }).pipe(Effect.catchCause(cause =>
+              Effect.succeed({ content: JSON.stringify({ fixtureToolError: Cause.pretty(cause) }) })))
+            return result.content
+          })
           yield* ctx.rpc.register(Rpc.define(${JSON.stringify(invocation)}), {
             activation: () => Effect.succeed(activation),
             indexClock: ({ now }) => Effect.sync(() => {
@@ -77,16 +91,8 @@ export function withMissionTools(run, options) {
               return followers.every(follower => presence.leases.every(lease => follower.acknowledged.has(lease)))
                 ? "present" : "unconfirmed"
             }),
-            invoke: Effect.fn(function*(input) {
-              const signal = yield* Effect.abortSignal
-              const tool = (yield* ctx.tool.list()).find(tool => tool.id === "mission_" + input.tool)
-              if (!tool) throw new Error("Mission tool unavailable")
-              const result = yield* tool.execute(input.input, { sessionID: input.sessionID,
-                agent: "build", messageID: "msg_fixture", id: input.callID, progress: () => Effect.void,
-                signal }).pipe(Effect.catchCause(cause =>
-                  Effect.succeed({ content: JSON.stringify({ fixtureToolError: Cause.pretty(cause) }) })))
-              return result.content
-            }),
+            invoke,
+            prepare: input => invoke({ ...input, tool: "prepare" }),
             panelShape: input => Effect.succeed(input),
           })
         }) })
@@ -96,12 +102,15 @@ export function withMissionTools(run, options) {
         providers: { fixture: { models: { selected: { variants: [{ id: "careful" }] } } } } }
     },
   }, async fixture => {
-    const { client, root, location, http, control, assertPlayDenied, signal, until } = fixture
+    const { client, root, location, http, missionURL, assertPlayDenied, signal, until } = fixture
     const rpc = client.rpc(CODENOMAD_MISSIONS_RPC)
     const invokeRpc = client.rpc(invocation)
     await until(async () => (await rpc.snapshot({}, { location, signal })).missions, "Missions journal is available")
     const invoke = async (tool, input, sessionID, callID = `fixture-${tool}`) => {
-      const result = JSON.parse(await invokeRpc.invoke({ tool, input, sessionID, callID }, { location, signal }))
+      const call = { input, sessionID, callID }
+      const raw = tool === "prepare" ? await invokeRpc.prepare(call, { location, signal })
+        : await invokeRpc.invoke({ ...call, tool }, { location, signal })
+      const result = JSON.parse(raw)
       if (typeof result.fixtureToolError === "string") throw new Error(result.fixtureToolError)
       if (result.mission) return result
       const missionID = result.missionID ?? result.target?.mission?.missionID
@@ -116,10 +125,14 @@ export function withMissionTools(run, options) {
       const sessionID = mission.coordinatorSessionId
       const turns = () => requests.filter(request => request.session === sessionID)
       const requestId = `play-${mission.id}`
+      const payload = { requestId, action: "start", expectedRevision: mission.revision }
+      const send = authenticated => http({ method: "POST", url: `${missionURL}/${mission.id}/control`, payload, authenticated })
       assert.equal(turns().length, 0, "Prepared creation admits no provider turn")
-      await assertPlayDenied(mission, requestId)
+      await assertPlayDenied(mission, send)
       assert.equal(turns().length, 0, "Unauthenticated Play admits no turn")
-      const running = await control(mission, "start", requestId)
+      const accepted = await send()
+      assert.equal(accepted.statusCode, 200, accepted.body)
+      const running = accepted.json().mission
       assert.equal(running.runState, "running")
       assert.equal(running.control.requestID, requestId)
       assert.deepEqual(running.control.pending, [])
@@ -133,8 +146,9 @@ export function withMissionTools(run, options) {
         "first Play reaches the coordinator")
       await client.session.wait({ sessionID }, { signal })
       assert.equal(turns().length, 1, "Play admits exactly one native provider turn")
-      const replay = await control(mission, "start", requestId)
-      assert.deepEqual(replay.control, running.control, "Play replay retains the exact admission")
+      const replay = await send()
+      assert.equal(replay.statusCode, 200, replay.body)
+      assert.deepEqual(replay.json().mission.control, running.control, "Play replay retains the exact admission")
       await client.session.wait({ sessionID }, { signal })
       assert.equal(turns().length, 1, "Exact Play replay adds no native turn")
       return running
