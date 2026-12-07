@@ -506,10 +506,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     // Notifications about the conversation on screen are read on arrival, from live state.
-    if let Some(session) = crate::workspace::viewed_session(s) {
-        s.notifications.in_app.read_session(&session);
-    }
-    let mut app_changed = s.notifications.in_app.take_change();
+    let read = crate::workspace::viewed_session(s)
+        .is_some_and(|session| s.notifications.in_app.read_session(&session));
+    let mut app_changed = s.notifications.in_app.take_change() || read;
     s.notifications.sync_badge();
     if s.notifications.routes.is_empty()
         && s.notifications.activation.is_none()
