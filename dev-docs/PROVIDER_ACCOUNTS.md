@@ -44,7 +44,7 @@ The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs
 
 ## Google usage
 
-`packages/server-rs/src/provider_usage/google.rs` uses the active native `google` credential with its `gemini-cli` or `antigravity` OAuth method. Gemini CLI prefers the saved project then the managed project, and can read existing Code Assist context when neither is recorded; Antigravity prefers the managed project and requires a recorded project. The installed-application client can refresh an expired token in a bounded in-memory cache. Credential identities fence reuse; projected quota labels exclude token material. Gemini CLI displays per-model limits, and Antigravity separates five-hour and weekly windows by recognised family. Both stay display-only.
+`packages/server-rs/src/provider_usage/google.rs` uses the active native `google` credential with its `gemini-cli` or `antigravity` OAuth method. Gemini CLI prefers the saved project then the managed project, and can read existing Code Assist context when neither is recorded; Antigravity prefers the managed project and requires a recorded project. The installed-application client sends the refresh token only to `https://oauth2.googleapis.com/token` through the strict redirect-free transport (`packages/server-rs/src/provider_usage/shared.rs`). The bounded in-memory refresh cache stores only the returned access token and expiry under the credential digest. Projected quota labels exclude token material. Gemini CLI displays per-model limits, and Antigravity separates five-hour and weekly windows by recognised family. Both stay display-only.
 
 ## OpenCode Console usage display
 

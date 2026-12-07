@@ -12,8 +12,8 @@ The bundled automation plugin (`packages/opencode-plugins/src/opencode/automatio
 
 Browser previews are an ordinary desktop feature and must work in user projects outside the CodeNomad source checkout.
 
-- While a desktop view with browser automation capability shows a session (`packages/rune-app/src/preview/native_browser_hold.rs`), it holds that session on the session's backend (`PUT/DELETE /api/native-browser/holds/:holdId`): the local backend, or a saved server through the local relay. A hold naming the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) is served by its caller's window and admits local UI requests and paired servers; a hold without it is served by the host's own window and admits local UI requests only (clients behind a loopback proxy are refused). Holds renew every 15 seconds and expire after 45 seconds (`packages/server-rs/src/native_browser/mod.rs`, `MAX_SESSIONS = 16`).
-- `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views, attaches through a verified owning workspace (`ownsLocation`), and rechecks ownership before every command in the preview queue. Inventory publications run one at a time and each reads the tab at its turn. Probes name verified owners so only a preview registered in one of their project tabs serves the session. Internal `rpc.experimental.browser.control` events are consumed on the server bus and omitted from UI SSE streams (`/api/events`). Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
+- While a desktop view with browser automation capability shows a session (`packages/rune-app/src/preview/native_browser_hold.rs`), it holds that session on the session's backend (`PUT/DELETE /api/native-browser/holds/:holdId`): the local backend, or a saved server through the local relay. A hold naming the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) is served by its caller's window and admits local UI requests and paired servers. A hold without that header is served by the host's own window and requires the local-caller flag. The local gate checks the immediate peer is loopback and rejects a device cookie, `X-CodeNomad-Server-Request` or `Via` (`packages/server-rs/src/auth/mod.rs`); the hold route relies on that classification (`packages/server-rs/src/native_browser/mod.rs`). Holds renew every 15 seconds and expire after 45 seconds, with a cap of 16 sessions.
+- `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views, verifies workspace ownership with `worktrees::ownership::resolve_checked`, and rechecks ownership before every command in the preview queue. Inventory publications run one at a time and each reads the tab at its turn. Probes name verified owners so only a preview registered in one of their project tabs serves the session. Internal `rpc.experimental.browser.control` events are consumed on the server bus and omitted from UI SSE streams (`/api/events`). Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
 - `packages/server-rs/src/native_browser/tab.rs` exposes the session's visible preview as a single tab whose generation advances with the document witness. Commands run one at a time (`PROBE = 5 s`, `COMMAND = 55 s`) through the hold-scoped local channel (`packages/rune-app/src/preview/native_browser_bridge.rs`) and keep the target they started on. Unsupported options and operations name a supported alternative where available.
 - `codenomad.automation` is provisioned through the connected daemon's native plugin discovery. Its definitions follow backend presence and expose `inspect`, `act`, and `screenshot` for CodeNomad's own desktop UI.
 - Provisioning uses the connected daemon's discovery root on the backend host and a sibling `.codenomad/<root-hash>/` lease. See [OpenCode compatibility](OPENCODE_COMPATIBILITY.md#agent-conventions) and [host CLI support](OPENCODE_RUNTIME_SETUP.md#shared-service-actions).
@@ -58,10 +58,12 @@ origin. The isolated listener keeps the upstream proxy's prefix.
 HTTP Origin carriers, CORS preflights and WebSocket upgrades bind to that exact
 origin; opaque/null and foreign Origin carriers are refused before upstream
 dispatch. `Cross-Origin-Resource-Policy: same-origin` protects no-CORS resources.
-The sandbox's `frame-ancestors` admits the content origin and its issuing local
-UI origin, captured during guarded creation. Request cookies and authorization, response
-cookies and remote connection credentials stay outside content traffic, matching
-the local path-preview policy.
+The isolated response uses `frame-ancestors 'self'`. If guarded local creation
+supplied an `Origin` header, the response also admits that UI origin. Originless
+creation with a valid authority proof gets only `'self'`
+(`packages/server-rs/src/previews/remote.rs`). Request cookies and authorization,
+response cookies and remote connection credentials stay outside content traffic,
+matching the local path-preview policy.
 
 The owning local UI creates a capability with
 `POST /api/backends/:id/preview-capabilities` and `{ sessionId, url }`, carrying its
@@ -94,13 +96,11 @@ A saved server's SideCars use the same transport. While a blank tab browses a sa
 
 Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/native.rs`). On desktop engines restricted mode keeps the ordinary preview browser policy for context menus, clipboard, link dragging, printing, page dialogs, status bar, link previews and developer tools (WKWebView's UI delegate implements neither page dialogs nor printing on any preview). A content address that reaches a context menu, the clipboard or a printout only loads from this machine while its capability lives. Restricted mode still refuses every permission request (WebView2 automatic download batches included) and lets scripts open new windows only from a user gesture; it locks the other features only for CodeNomad's offline documents (`ViewKind::OfflineHtml`). On desktop a link that opens a new window goes to the system browser unless it names a content address, and downloads follow the ordinary preview policy; Android keeps both suppressed. Agent snapshots, page operations and diagnostics stay available to the hold-scoped channel.
 
-Service-worker script requests are refused on the isolated listener before
-transport construction or upstream dispatch. `Service-Worker-Allowed` stays
-outside the response allowlist. An expired content origin's network response
-carries `Clear-Site-Data: "storage"` as best-effort cleanup; the control API
-retains the trusted UI's storage. A worker-synthesized response can bypass
-network headers, so registration prevention and fresh capability origins own
-the authority boundary.
+The preview source gate rejects requests carrying the `Service-Worker` header
+before upstream dispatch (`packages/server-rs/src/previews/mod.rs`).
+`Service-Worker-Allowed` stays outside the response allowlist. An expired
+content origin's network response carries `Clear-Site-Data: "storage"` as
+best-effort cleanup; each new isolated capability gets a fresh content origin.
 
 ### Remote-client path capabilities
 
@@ -130,7 +130,8 @@ filtering (`packages/server-rs/src/previews/proxy.rs`, `rewrite.rs`). Ordinary H
 content requests accept an absent Origin or the literal `Origin: null`;
 CORS preflights and WebSocket upgrades require `Origin: null`
 (`packages/server-rs/src/previews/remote.rs`). All require
-the issuing channel and canonical HTTPS origin, and the proxy refuses service-worker script requests. Responses
+the issuing channel and canonical HTTPS origin and reject the `Service-Worker`
+request header. Responses
 carry `sandbox` without `allow-same-origin` plus `frame-ancestors 'self'`,
 `Referrer-Policy: no-referrer` and `Access-Control-Allow-Origin: null`; same-origin
 CORP is omitted because the opaque document's own no-CORS loads would fail it.
@@ -148,8 +149,8 @@ In `packages/rune-app/src/preview/web.rs`, opaque path documents keep the iframe
 `allow-same-origin` and expect `null` message origins, while logical addresses and
 history mapping stay as for isolated sources. Previews sharing the public hostname
 have distinct opaque origins. The iframe sandbox isolates each guest's script and
-storage, content stays within its capability, and the proxy refuses worker
-scripts. Saved preview history stores logical site URLs. Refusal tracing on the
+storage, and content stays within its capability. Saved preview history stores
+logical site URLs. Refusal tracing on the
 tunnel and direct HTTPS logs the raw capability path when
 `CNRS_FIXTURE_ROUTE_TRACE=1`, including in standalone `serve` launches that
 inherit the setting (`packages/server-rs/src/main.rs`, `packages/server-rs/src/bench.rs`).
