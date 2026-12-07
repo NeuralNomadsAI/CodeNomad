@@ -23,7 +23,7 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS,
+  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
   deferBackend = false, distinctBackendConfig = false, catalog, onNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
@@ -62,7 +62,7 @@ export async function withCodenomadRs({
     path.resolve(repo, process.env.CARGO_TARGET_DIR ?? "packages/server-rs/target", "debug", executable), "codenomad-rs executable")
   if (catalog) assertFixtureRegistry(catalog)
   const provision = plugins === true ? "1" : plugins
-  if (provision) {
+  if (provision && !fixturePluginAssets) {
     await access(bundles).catch(cause => {
       throw Error("Build plugin assets with `npm run build --workspace @codenomad/opencode-plugins`", { cause })
     })
@@ -70,6 +70,8 @@ export async function withCodenomadRs({
   let callback, handlerFailure
   const handlers = new Set()
   const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog }) => {
+    const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
+    if (provision && fixturePluginAssets) await access(pluginAssets)
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
     const lifetime = new AbortController()
@@ -128,7 +130,7 @@ export async function withCodenomadRs({
             ...(onNativeRequest ? { CLI_LOG_LEVEL: "trace" } : {}),
             ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
             ...(catalog ? { CNRS_FIXTURE_RELEASES: catalog } : {}),
-            ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
+            ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: pluginAssets, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
           },
           shutdown: "shutdown\n",
           redact: [password],

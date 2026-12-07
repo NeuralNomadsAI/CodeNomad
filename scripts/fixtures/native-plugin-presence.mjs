@@ -12,6 +12,14 @@ export async function activePlugins(fixture, location, ids) {
   }, `native plugin readiness: ${ids.join(", ")}`, 60_000, fixture.signal)
 }
 
+export async function pluginLeaseDirectory(shim) {
+  const source = await readFile(shim, "utf8")
+  const match = source.match(/^export default desktopPlugin\((.+)\)$/m)
+  assert(match, "expected the provisioned shim's lease directories")
+  const paths = JSON.parse(match[1])
+  return Array.isArray(paths) ? paths[0] : paths
+}
+
 export async function publishedBridge(fixture, backend) {
   const { env, signal } = fixture
   const folder = process.platform === "win32" ? path.join(env.LOCALAPPDATA, "CodeNomad")

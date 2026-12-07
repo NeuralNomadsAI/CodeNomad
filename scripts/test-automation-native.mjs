@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { watch } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
-import { activePlugins, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
+import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
 import { jsonResponse } from "./fixtures/native-product-http.mjs"
 
 const tools = ["codenomad_act", "codenomad_inspect", "codenomad_screenshot"]
@@ -65,11 +65,22 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
     assert.equal((await jsonResponse(response, 404)).code, "no-window")
   } finally { await bridge.close() }
 
+  const presence = await pluginLeaseDirectory(path.join(config, "plugins", "codenomad-automation.ts"))
+  const liveLeases = async () => (await readdir(presence)).filter(name => name.endsWith(".lease")).sort()
+  const firstLeases = await liveLeases()
+  assert.equal(firstLeases.length, 1)
   const second = await start()
+  const both = await until(async () => {
+    const names = await liveLeases()
+    return names.length === 2 && names
+  }, "both Rust backends publish an automation lease", 15_000, signal)
+  assert(both.includes(firstLeases[0]), "the first lease remains while the second backend starts")
   await first.stop()
+  assert.deepEqual(await liveLeases(), both.filter(name => !firstLeases.includes(name)), "only the second lease remains")
   await delay(2_100, undefined, { signal })
   assert.deepEqual(await sample(), tools)
   await second.stop()
+  assert.deepEqual(await liveLeases(), [])
   await visible([])
   await start()
   await visible(tools)

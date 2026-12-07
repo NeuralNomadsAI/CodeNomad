@@ -97,11 +97,16 @@ export default { id: marker.plugin, async setup(ctx) {
     const { read, location } = workspaceApi(fixture, workspace)
     const rpc = integrationRpc(fixture, location, check)
     const { signal, root } = fixture
+    const catalogReads = async backend => {
+      const log = await readFile(path.join(backend.data, "logs", "server.log"), "utf8")
+      return [...log.matchAll(/ \[TRACE\] \[integration-catalog\] read$/gm)].length
+    }
     const earlyBackends = [await fixture.startBackend({ selectedWsl: true })]
     if (process.platform === "linux") earlyBackends.push(await fixture.startBackend({ wslEnvironment: true }))
     const earlyWorkspaces = await Promise.all(earlyBackends.map(backend => backend.openWorkspace()))
     await activePlugins(fixture, location, ids.map(id => `neuralnomads.${id}`))
     assert.equal((await read("integrations")).integrations.length, ids.length, "prime the reviewed catalogue")
+    assert.equal(await catalogReads(fixture), 1, "the trace records the priming read")
     assert.deepEqual(catalog.requests, ["/integration-catalog/releases", "/catalog"])
     // Let the catalogue refresh window expire. Any refreshed read during install will hit the recorder.
     await delay(31_000, undefined, { signal })
@@ -155,12 +160,17 @@ export default { id: marker.plugin, async setup(ctx) {
           assert.equal(before.wsl, true)
           const files = await snapshot(root)
           audit.calls.length = 0
-          for (const [index, backend] of earlyBackends.entries())
+          for (const [index, backend] of earlyBackends.entries()) {
             assert.equal((await request(id, 409, {}, {}, backend, earlyWorkspaces[index])).code, "unsupported")
+            assert.equal(await catalogReads(backend), 0, "early WSL refusal precedes every catalog read")
+          }
           assert.deepEqual(rpcAudit(), [], "backend WSL policies refuse before native RPC")
           assert.equal(catalog.requests.length, catalogCount)
           assert.deepEqual(await snapshot(root), files, "backend WSL policies refuse without writing")
+          const readsBefore = await catalogReads(fixture)
           const refused = await request(id, offered && !backendWsl ? 200 : 409)
+          assert.equal(await catalogReads(fixture) - readsBefore, backendWsl ? 0 : 1,
+            "backend WSL refuses before a catalog read; the kit case reads the cache once")
           assert.deepEqual(refused, offered && !backendWsl ? { outcome: "refused" }
             : { error: "Integration attachment unsupported", code: "unsupported" })
           assert.deepEqual(rpcAudit().map(call => call.route), backendWsl ? [] : [
@@ -181,6 +191,7 @@ export default { id: marker.plugin, async setup(ctx) {
       const before = await rpc(`${linux}.audit`, "read")
       assert.equal(before.wsl, false)
       const files = await snapshot(root)
+      const positiveReads = await catalogReads(fixture)
       audit.calls.length = 0
       if (backendWsl) {
         assert.equal((await request(linux, 409)).code, "unsupported")
@@ -194,14 +205,17 @@ export default { id: marker.plugin, async setup(ctx) {
         assert.deepEqual(await rpc(`${linux}.audit`, "read"), { callbackCount: 1, installCalls: 1, wsl: false })
         assert.equal(await readFile(path.join(root, `installer-linux.sentinel`), "utf8"), "private installer callback\n")
       }
+      assert.equal(await catalogReads(fixture) - positiveReads, backendWsl ? 0 : 1)
       const saved = await snapshot(root)
       delete saved["installer-linux.sentinel"]
       assert.deepEqual(saved, files)
 
       const beforeMalformed = await snapshot(root)
+      const malformedReads = await catalogReads(fixture)
       audit.calls.length = 0
       await request(linux, 400, { ...FAKE_INTEGRATION_SENTINELS, port: host.port })
       await request(linux, 400, {}, { offer_key: FAKE_INTEGRATION_SENTINELS.offerKey })
+      assert.equal(await catalogReads(fixture), malformedReads, "validation refuses malformed requests before a catalog read")
       assert.deepEqual(rpcAudit(), [])
       assert.equal(catalog.requests.length, catalogCount)
       assert.deepEqual(await snapshot(root), beforeMalformed)

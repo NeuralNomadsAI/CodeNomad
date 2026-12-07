@@ -6,17 +6,22 @@ import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { jsonRequest, jsonResponse } from "./fixtures/native-product-http.mjs"
-import { activePlugins, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
+import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
+import { buildTimedMemoryPlugin } from "./fixtures/native-memory-timing.mjs"
 
 const toolName = "codenomad_memory"
-let project, unowned, config, pending, sequence = 0, calls = 0, providerCalls = 0
+const fixturePluginAssets = "timed-plugins"
+let project, unowned, config, samplesFile, pending, sequence = 0, calls = 0, providerCalls = 0
 const toolCall = (name, args) => ({ role: "assistant", tool_calls: [{
   index: 0, id: `call_${++calls}`, type: "function", function: { name, arguments: JSON.stringify(args) },
 }] })
 
-await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: true, projectConfig: true,
+await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAssets, deferBackend: true, projectConfig: true,
   async prepare({ root, configDirectory }) {
     config = configDirectory
+    samplesFile = path.join(root, "memory-admission.jsonl")
+    await writeFile(samplesFile, "")
+    await buildTimedMemoryPlugin(path.join(root, fixturePluginAssets), samplesFile)
     project = path.join(root, "project")
     unowned = path.join(root, "unowned")
     await mkdir(project)
@@ -32,8 +37,9 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
     assert(++providerCalls <= 180, "memory fixture provider request budget")
     const last = body.messages?.at(-1)
     if (kind !== "primary" || !body.stream || last?.role !== "user") return { role: "assistant", content: "DONE" }
-    if (JSON.stringify(last).includes("LAUNCH_MEMORY_CHILD")) {
-      return toolCall("subagent", { agent: "general", description: "Memory context", prompt: "MEMORY_CHILD_FIRST_CALL" })
+    const sample = JSON.stringify(last).match(/LAUNCH_MEMORY_CHILD_(\d+)\b/)?.[1]
+    if (sample) {
+      return toolCall("subagent", { agent: "general", description: "Memory context", prompt: `MEMORY_CHILD_FIRST_CALL_${sample}.` })
     }
     if (pending && JSON.stringify(last).includes(pending.text)) {
       const { input } = pending
@@ -81,8 +87,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
   assert.equal(await visible(), false, "the active plugin starts disabled")
   await enable(first, true)
   const shim = path.join(config, "plugins", "codenomad-memory.ts")
-  const shimSource = await readFile(shim, "utf8")
-  const presence = JSON.parse(shimSource.trim().split("desktopPlugin(").at(-1).slice(0, -1))
+  const presence = await pluginLeaseDirectory(shim)
   const leasesReady = count => wait(async () => {
     const files = await readdir(presence)
     const leases = files.filter(name => name.endsWith(".lease") && files.includes(`${name}.ready`))
@@ -112,32 +117,37 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
   assert.equal(success(await call({ action: "list" })).entries.length, 1)
   console.log("PASS model-driven memory tools, native provenance and safe storage projections")
 
+  const admissions = []
+  async function firstChild(parent) {
+    const startRequests = requests.length
+    const sample = admissions.length + 1
+    const launch = await prompt(`LAUNCH_MEMORY_CHILD_${sample}.`, parent)
+    assert(launch.tools.includes("subagent"))
+    const descendant = await wait(async () =>
+      (await client.session.list({ location, parentID: parent.id, limit: 20 }, { signal })).data[0], "native child creation")
+    await client.session.wait({ sessionID: descendant.id }, { signal })
+    await client.session.wait({ sessionID: parent.id }, { signal })
+    const childRequest = requests.slice(startRequests).find(body =>
+      body.stream && requestKind(body) === "primary" && body.messages.at(-1)?.role === "user" &&
+      JSON.stringify(body.messages.at(-1)).includes(`MEMORY_CHILD_FIRST_CALL_${sample}.`))
+    assert(childRequest, "the native child reached the primary provider")
+    const childSystem = JSON.stringify(childRequest.messages.filter(message => message.role === "system"))
+    const timing = await until(async () => (await readFile(samplesFile, "utf8")).split("\n").slice(0, -1)
+      .map(line => JSON.parse(line)).find(sample => sample.sessionID === descendant.id),
+    "original native child admission timing", 10_000, signal)
+    const memory = (await entries(descendant.id)).filter(entry => entry.key === "codenomad.memory")
+    admissions.push({ ...timing, childSystem, memory })
+  }
+
   const parent = await client.session.create({ location }, { signal })
   await client.session.instructions.entry.put({ sessionID: parent.id, key: "other-owner", value: "OTHER_OWNER_CANARY" }, { signal })
-  const startRequests = requests.length
-  const launch = await prompt("LAUNCH_MEMORY_CHILD", parent)
-  assert(launch.tools.includes("subagent"))
-  const descendant = await wait(async () =>
-    (await client.session.list({ location, parentID: parent.id, limit: 20 }, { signal })).data[0], "native child creation")
-  await client.session.wait({ sessionID: descendant.id }, { signal })
-  await client.session.wait({ sessionID: parent.id }, { signal })
-  const childRequest = requests.slice(startRequests).find(body =>
-    body.stream && requestKind(body) === "primary" && body.messages.at(-1)?.role === "user" &&
-    JSON.stringify(body.messages.at(-1)).includes("MEMORY_CHILD_FIRST_CALL"))
-  assert(childRequest, "the native child reached the primary provider")
-  const childSystem = JSON.stringify(childRequest.messages.filter(message => message.role === "system"))
-  const memory = (await entries(descendant.id)).filter(entry => entry.key === "codenomad.memory")
-  let contextDiagnostic
-  if (!childSystem.includes("CodeNomad agent memory is enabled")) {
-    const bridge = await publishedBridge(fixture, first)
-    const started = performance.now()
-    try {
-      const response = await bridge.send({ mode: "memory-context", sessionID: descendant.id })
-      const { result } = await response.json()
-      contextDiagnostic = `the subsequent bridge read took ${Math.round(performance.now() - started)} ms ` +
-        `(HTTP ${response.status}, context ${result?.value ? "present" : "absent"}); the child stored ${memory.length} memory entries`
-    } finally { await bridge.close() }
-  }
+  await firstChild(parent)
+  for (let index = 1; index < 10; index++)
+    await firstChild(await client.session.create({ location }, { signal }))
+  const samples = admissions.map(({ ms, outcome, aborted, childSystem, memory }) => ({
+    ms: Math.round(ms), outcome, aborted, delivered: childSystem.includes("CodeNomad agent memory is enabled"), entries: memory.length,
+  }))
+  console.log(`Native child memory admission (2,000 ms budget): ${JSON.stringify(samples)}`)
 
   await enable(first, false)
   await prompt("MEMORY_DISABLED_REFRESH", parent)
@@ -253,12 +263,13 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
   console.log("PASS independent memory leases and reopening on the same daemon")
 
   // Assert the frozen first-call evidence after the independent bridge and lease cases.
-  assert(childSystem.includes("CodeNomad agent memory is enabled"),
-    `The native child's first primary request lacked memory instructions: ${contextDiagnostic}`)
-  assert.match(childSystem, /Editor/)
-  assert.match(childSystem, /Build/)
-  assert.doesNotMatch(childSystem, /Use Vim\.|Run npm test\.|Unsafe/)
-  assert.equal(memory.length, 1)
-  assert.doesNotMatch(JSON.stringify(memory[0].value), /Use Vim\.|Run npm test\.|Unsafe/)
-  console.log("PASS the first native child provider request carries only safe memory titles")
+  assert(samples.every(sample => sample.delivered), `${samples.filter(sample => !sample.delivered).length}/${samples.length} first-child requests lacked memory instructions`)
+  for (const { childSystem, memory } of admissions) {
+    assert.match(childSystem, /Editor/)
+    assert.match(childSystem, /Build/)
+    assert.doesNotMatch(childSystem, /Use Vim\.|Run npm test\.|Unsafe/)
+    assert.equal(memory.length, 1)
+    assert.doesNotMatch(JSON.stringify(memory[0].value), /Use Vim\.|Run npm test\.|Unsafe/)
+  }
+  console.log("PASS each first native child provider request carries only safe memory titles")
 })

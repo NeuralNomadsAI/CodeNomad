@@ -64,6 +64,7 @@ discarding the profile and exiting.
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+  `fixturePluginAssets` selects assets prepared under the private fixture root.
 - `catalog` selects a loopback integration release server for positional fixtures.
   Supply a deterministic server, such as `startCatalog` in `scripts/fixtures/fake-integration/product.mjs`.
   Without one, integration reads use the private catalog cache.
@@ -111,7 +112,7 @@ names found beside the system or developer tools.
 ### Plugins, integrations and settings
 
 Run the cases serially: `npm run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
-Build plugin assets for `plugin-packages`, `automation` and `memory-tool`. Set
+Build plugin assets for `plugin-packages` and `automation`. Set
 `CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
 for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
 
@@ -124,8 +125,9 @@ for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
 | `integrations-recognition` | Mixed inventory, catalog installation, raw RPC and Python discovery/host lifecycle |
 | `integrations-host-install` | Real integration-kit install and WSL policy, RPC/request/event audit and private writes |
 | `automation` | Provisioning against an existing daemon, model-visible tools, heartbeat and independent leases |
-| `memory-tool` | Model CRUD and safe context, advisory bridge faults, committed response loss and leases |
+| `memory-tool` | Model CRUD, ten timed first-child context calls, bridge faults, committed response loss and leases |
 
-`integrations-recognition` uses Python 3; `CODENOMAD_FIXTURE_PYTHON` selects an absolute
-executable. `integrations-host-install` takes a second absolute argument: the read-only checkout
+`integrations-recognition` uses Python 3. On Windows, set `CODENOMAD_FIXTURE_PYTHON`
+to its absolute executable path before running the fixture. On other platforms it defaults
+to `/usr/bin/python3`. `integrations-host-install` takes a second absolute argument: the read-only checkout
 containing the built `packages/integration-kit` package.

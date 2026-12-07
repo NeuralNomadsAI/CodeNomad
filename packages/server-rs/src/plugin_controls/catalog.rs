@@ -221,6 +221,9 @@ impl CatalogSource {
     }
 
     async fn view(&self, refresh: bool, reuse_known: bool) -> IntegrationCatalogView {
+        if crate::bench::isolated_opencode() {
+            crate::host::log_file::log(crate::host::log_file::Level::Trace, "integration-catalog", "read");
+        }
         self.ensure_loaded().await;
         if !refresh {
             return self.state.lock().await.view();

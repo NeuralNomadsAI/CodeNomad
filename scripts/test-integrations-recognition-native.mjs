@@ -10,8 +10,12 @@ import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
 import { jsonRequest, jsonResponse, workspaceApi } from "./fixtures/native-product-http.mjs"
 import { spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { fixtureFetch, resolveLocalExecutable } from "./native-fixture-http.mjs"
 
 const script = fileURLToPath(new URL("./fixtures/fake-integration/python-host.py", import.meta.url))
+const pythonPath = process.env.CODENOMAD_FIXTURE_PYTHON ?? (process.platform === "win32" ? "" : "/usr/bin/python3")
+assert(path.isAbsolute(pythonPath), "Set CODENOMAD_FIXTURE_PYTHON to the absolute path of a Python 3 executable")
+const python = resolveLocalExecutable(pythonPath, "fixture Python 3 executable")
 const ids = ["fixture", "drift", "off", "absent", "broken", "later"]
 const registry = await startFakeNpmRegistry()
 const host = await startFakeHost({ leaky: true })
@@ -22,8 +26,7 @@ let globalFile
 async function runPython(fixture, action, service) {
   const { root, env, signal } = fixture
   signal.throwIfAborted()
-  const child = spawnFixtureChild(process.env.CODENOMAD_FIXTURE_PYTHON ?? (process.platform === "win32" ? "python.exe" : "/usr/bin/python3"),
-    ["-I", "-B", script], { cwd: root, env, fixtureRoot: root, windowsHide: true })
+  const child = spawnFixtureChild(python, ["-I", "-B", script], { cwd: root, env, fixtureRoot: root, windowsHide: true })
   const closed = new Promise((resolve, reject) => {
     child.once("close", resolve)
     child.once("error", reject)
@@ -86,7 +89,7 @@ try {
     assert.equal(status.connection.state, "none")
     assert.equal((await rpc("drift", "status")).integration.id, "drift-other")
     assert(registry.requested.includes("/@neuralnomads/opencode-fixture"), "the fixture package loads from the loopback registry")
-    const unknown = await fetch(`${registry.url}/@neuralnomads/opencode-unknown`, { signal: fixture.signal, redirect: "error" })
+    const unknown = await fixtureFetch(`${registry.url}/@neuralnomads/opencode-unknown`, { signal: fixture.signal })
     assert.equal(unknown.status, 404)
     await unknown.arrayBuffer()
 
