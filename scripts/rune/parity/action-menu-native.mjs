@@ -45,9 +45,7 @@ async function capture(name,events,theme='light',mode='standard',checkpoints=[1,
   const trace=result.log.split(/\r?\n/).filter(line=>line.startsWith('action-menu-event:')).map(line=>JSON.parse(line.slice('action-menu-event:'.length)))
   return {theme,name,image,tree,script,log:`${base}.log`,simulatedSceneSeconds,trace,data}
 }
-const records=[],deferredHelp=[],interaction={provenance,safeFlags:[],keyboard:[],actions:[],dialogClose:[],
-  sourceContract:{mode:'alert-immediate-target',
-    expected:'AlertDialog keeps Cancel focused when focusAfterSelect resolves Accept, for keyboard and pointer in both appearances.'}}
+const records=[],deferredHelp=[],interaction={provenance,safeFlags:[],keyboard:[],actions:[],dialogClose:[]}
 for(const flags of [[],['--tree',path.join(out,'must-not-exist.json')]]){
   const result=await run(flags,'rejected-flags');assert.equal(result.code,2,result.log)
   interaction.safeFlags.push({flags,status:result.code,error:result.log})
