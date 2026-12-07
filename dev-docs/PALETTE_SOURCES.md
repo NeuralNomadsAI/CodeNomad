@@ -22,7 +22,7 @@ The six soft light palettes put the lightest surface in Base, followed by Second
 ## Contrast curve
 
 Effective high contrast transforms every palette input before the shared token
-and Classic surface derivation. `HIGH_CONTRAST_CURVE`, applied by `high_contrast_colors` in `crates/rune-theme-codenomad/src/palettes/derive.rs`,
+and Classic surface derivation. `high_contrast_colors` in `crates/rune-theme-codenomad/src/palettes/derive.rs`
 sets contrast `1.3` and pivot shift `0.3`. Each normalized sRGB channel uses
 `c' = clamp(pivot + (c - pivot) * contrast, 0, 1)`, rounded to an 8-bit channel.
 The pivot mirrors around `0.5`: `0.5 - pivotShift` (`0.2`) for dark palettes,

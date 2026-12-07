@@ -33,9 +33,8 @@ description: |
 ## Package Map
 
 External right-panel addons are Rune panel scripts (`packages/rune-app/src/panel_scripts/`,
-served by `packages/server-rs/src/extensions/scripts.rs` under `/api/panel-scripts`) and the
-TypeScript server's HTML extensions (`packages/server/src/panel-extensions/`), two package
-formats; see `dev-docs/PANEL_EXTENSIONS.md`. They are sandboxed packages with their own consent and loading path. Never run
+served by `packages/server-rs/src/extensions/scripts.rs` under `/api/panel-scripts`) and HTML panel extensions (`/api/panel-extensions`, served by `packages/server-rs` and the
+TypeScript server's `packages/server/src/panel-extensions/`), two package formats; see `dev-docs/PANEL_EXTENSIONS.md`. They are sandboxed packages with their own consent and loading path. Never run
 author code with application authority, expose generic RPC or grant native commands.
 
 - `packages/server/`: Fastify control API, shared OpenCode service, locations, auth, filesystem, Git, permissions, speech.

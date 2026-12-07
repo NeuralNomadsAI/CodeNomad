@@ -14,11 +14,7 @@ The technical minimum and the recommendation live in `opencode/runtime-support.t
 
 The instance proxy is method/path allowlisted, rejects unowned paths, `directory`, `location.directory`, and `location[directory]` values, and verifies session location before forwarding. Keep this check at the server trust boundary; new upstream routes require explicit review.
 
-## UI Client
-
-```ts
-const client = OpenCode.make({ baseUrl, fetch: createInstanceFetch(baseUrl) })
-```
+## Client
 
 Use the project's root proxy client (`crates/codenomad-client`) with native location/directory inputs; never create per-worktree clients.
 
