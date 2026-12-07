@@ -78,6 +78,6 @@ The proxy reserves `x-codenomad-before-dispatch: 1` for refusals before dispatch
 
 Instance storage accepts workspace IDs and directory keys. A verified linked checkout of an open project uses its supplied directory spelling as the document key. The shared GET and PUT carry the same document.
 
-The installer refuses a platform package that does not match its registry integrity, and an OpenCode 1.x npm installation.
+The installer refuses a platform package that does not match its registry integrity, and replaces a verified OpenCode 1.x npm installation only after the user confirms its detected path and version.
 
 The Source prompt client uses `application/json`. For a `text/plain` prompt, the server refuses the non-JSON content with HTTP 400.
