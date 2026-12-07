@@ -76,7 +76,9 @@ abandon the partial session. The non-exported
 current session ID. If the session reports the exact `INSTALL_FAILED_ABORTED: Permission denied`
 before confirmation, the installer rechecks the staged digest and publishes a
 single-attempt URI through the non-exported `ApkUpdateProvider`
-(`packages/rune-app/android/src/main/AndroidManifest.xml`). It resolves an
+(`packages/rune-app/android/src/main/AndroidManifest.xml`). The provider serves
+only the staged APK named by the URI's fresh random token and opens it read-only
+(`ApkUpdateProvider.kt`). The installer resolves an
 exported system installer activity and directs `ACTION_INSTALL_PACKAGE` and the
 read-only URI grant to that explicit component. Android verifies package
 signing and version compatibility. The system installer result callback accepts

@@ -29,7 +29,9 @@ The ingress attaches its remote channel at socket acceptance (`packages/server-r
 
 The HTTPS gate routes `/previews/` to [capability admission](#isolated-remote-preview-capabilities) before checking `Referer`. Outside preview content, only `GET /api/speech/conversation/live` and its saved-server relay `GET /api/backends/:id/api/speech/conversation/live` may proceed with an `Upgrade` header.
 
-On ordinary routes, browser mutations require the exact channel `Origin`. A supplied `Origin` must match, including on `GET`/`HEAD` entry navigations to `/` and `/remote-pair`. Outside those entry navigations, a supplied `Referer` must also parse to the channel's exact origin, even when `Origin` already matches. The device principal and its cancellation signal guard dispatch and the response stream. Keep host-only APIs, `/sidecars/` and the private automation bridge on the local channel. `/api/meta` exposes the host's UI capabilities; local password administration and global OpenCode log snapshots stay local.
+On ordinary routes, browser mutations require the exact channel `Origin`. A supplied `Origin` must match, including on `GET`/`HEAD` entry navigations to `/` and `/remote-pair`. Outside those entry navigations, a supplied `Referer` must also parse to the channel's exact origin, even when `Origin` already matches. The device principal and its cancellation signal guard dispatch and the response stream.
+
+The HTTPS gate keeps `/login`, `/auth/token`, `POST /api/auth/login` and `POST /api/auth/token` on the local listener, even for paired callers on either remote channel. Local password administration, `/sidecars/`, the private automation bridge and global OpenCode log snapshots also stay local. `/api/meta` exposes the host's UI capabilities.
 
 For ordinary remote responses, the gate echoes a supplied matching `Origin` in `Access-Control-Allow-Origin` and adds `Access-Control-Allow-Credentials: true`. For originless requests the gate adds neither header (`packages/server-rs/src/auth/remote.rs`).
 
