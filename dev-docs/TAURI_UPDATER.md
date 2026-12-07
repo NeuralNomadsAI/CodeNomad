@@ -15,12 +15,13 @@ plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup
 executable, macOS x64 and arm64 `.app.tar.gz`, and Linux x64 and arm64 AppImages.
 Linux x64 builds on `ubuntu-22.04` with a `GLIBC_2.35` ceiling; arm64 builds on
 `ubuntu-24.04-arm` with a `GLIBC_2.39` ceiling. `readelf --version-info` checks
-both bundled binaries before assembly. Android arm64 is optional; the APK enters
-the update feed when signed with the configured Android release keystore.
+both bundled binaries before assembly. Android arm64 is optional. Its APK enters
+the update feed when it is signed with the Android release keystore
+(`ANDROID_SIGNED`) and updater signing keys are configured (`HAS_UPDATER_KEYS`).
 
 Stable Rune builds require `TAURI_UPDATER_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY`.
-For signed releases, the publication job signs and merges five desktop and five
-standalone-server fragments, plus the APK fragment when release-signed. It
+With updater signing keys, the publication job signs and merges five desktop and five
+standalone-server fragments, plus the APK fragment when `ANDROID_SIGNED` is true. It
 downloads those assets from the draft and verifies minisign and SHA-256 over the
 bytes. It signs `latest-rune.json`, verifies the signature and checks both
 uploaded digests before publishing the draft.

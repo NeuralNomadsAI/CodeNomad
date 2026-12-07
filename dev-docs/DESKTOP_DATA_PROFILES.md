@@ -28,7 +28,7 @@ An [automation restart](BROWSER_AUTOMATION.md#desktop-instrumentation) keeps the
 
 ### `CODENOMAD_PROFILE` grammar
 
-Evaluated by `codenomad_desktop_webview::parse_profile_name` (`crates/codenomad-desktop-webview/src/storage.rs`): after trimming ASCII whitespace and lowercasing ASCII letters, 1–64 characters from `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit. Non-ASCII and other characters are rejected. `default` and `stable` both resolve to the default profile key `stable` (displayed as `default`). An invalid value stops startup; it never opens another profile.
+Evaluated by `codenomad_desktop_webview::parse_profile_name` (`crates/codenomad-desktop-webview/src/storage.rs`): after trimming ASCII whitespace and lowercasing ASCII letters, 1–64 characters from `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit. Non-ASCII and other characters are rejected. `default` and `stable` both resolve to the default profile key `stable` (displayed as `default`). An invalid value stops startup.
 
 ### Storage and read-only snapshot import
 
@@ -70,7 +70,7 @@ Preferences → General's startup card (**Restore previous state**, `packages/ru
 Every other non-active named scope (`scope:<scope>`) offers deletion when its status is `Available` (disabled when `InUse` or `Unknown`):
 
 - **In-use probing (`dir_in_use`, `rune_scope_status`)** fails closed on unreadable directories or symlinks/junctions and checks: Rune's `<scope>.profile.lock` and `<scope>.host.lock`; cross-host `client-state/election/` and `election/` owner/participant files (excluding Rune's own `rune-storage-*` witnesses, which are covered by `rune_scope_status`); lockfiles (`client-state.primary.lock`, `client-state.registration.lock`, `lockfile`, `SingletonLock`); running markers (`.codenomad.running.*`, `client-state.running.*`); nested WebView2 `EBWebView/lockfile` files (`developer-mode/local`, `local`, `browser/shared-v1`, `sidecars/shared-v1`); and per-scope `ai.neuralnomads.codenomad.client.scope.s<hash>` directories.
-- **Deletion (`delete_profile` / `delete_in_roots`)** accepts only a `scope:<scope>` ID validated against `parse_scope_dir_name` and distinct from the open scope; it never accepts paths. Immediately before removing each plain, non-symlink directory (`<appData>/CodeNomad/scopes/<scope>`, `<localData>/ai.neuralnomads.codenomad.client-v2/scopes/<scope>`, and recorded `<localData>/CodeNomad/rune/<scope>`), it re-verifies non-symlink ancestors and `Available` status.
+- **Deletion (`delete_profile` / `delete_in_roots`)** accepts only a `scope:<scope>` ID validated against `parse_scope_dir_name` and distinct from the open scope. Immediately before removing each plain, non-symlink directory (`<appData>/CodeNomad/scopes/<scope>`, `<localData>/ai.neuralnomads.codenomad.client-v2/scopes/<scope>`, and recorded `<localData>/CodeNomad/rune/<scope>`), it re-verifies non-symlink ancestors and `Available` status.
 - **Remembered choices** are updated via `selection.forget_scope` after deletion, removing matching entries from `profile-selection/choices.json` under `choices.lock` without touching `default` choices.
 - **macOS WebKit containers** are managed by macOS outside profile folders and remain untouched by folder deletion.
 
