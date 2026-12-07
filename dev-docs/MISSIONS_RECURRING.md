@@ -24,8 +24,9 @@ or an unsupported event (including Mission and conversation events). For empty
 criteria or a sole `now`, calendar Save returns `calendar-unsupported` with
 reason `one-time` when `coordinatorSessionID` is omitted. With a coordinator ID,
 configuration normalization returns `calendar-input-invalid` before the
-Automation mapper. The
-[Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
+Automation mapper. The same normalization error applies when the coordinator
+is named as a followed conversation or a `conversation-message` event source.
+The [Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
 uses its retained-policy view for saved criteria outside the editable card
 format. In the stored `{ timing, condition, ends }` format, a supported `every`
 rule maps to a native interval Automation; cron rules map to native cron
@@ -94,12 +95,13 @@ native parts (`executed === false`) qualify. The gate rechecks stored question
 and answer provenance and the decision binding at final report.
 
 The bounded scan of the coordinator's own conversation selects marks mentioning
-the task's tag in the question text or header. Unrelated Forms and tags quoted
-only in options or answers stay outside that budget. Unreadable records mentioning
-the tag count conservatively. For a qualified decision-worker conversation the
-scan covers its marks regardless of tag, so an untagged Form can consume the
-budget. Exceeded bounds, pending or unreadable selected marks, and candidates
-that fail verification make discovery incomplete.
+the task's tag in a field description or title. Tags quoted only in options or
+answers stay outside that budget. Unreadable records mentioning the tag count
+conservatively. The scan covers a qualified decision worker's marks regardless
+of tag. A decoded non-question Form is skipped before mark-state checks;
+its only effect on completeness is the scan budget it uses if selected.
+Exceeded bounds, pending or invalid marks that could belong to questions, and
+candidates that fail verification make discovery incomplete.
 `mission.inspect({ taskKey })` lists verified candidates. Omit the artifact
 only for complete discovery with exactly one candidate. If several qualify or
 discovery is incomplete, pass the chosen candidate's artifact from that

@@ -613,9 +613,10 @@ coordinator to read the last results and pick up unfinished conversations
 where they stopped. If the preceding lifecycle request was an immediate Pause,
 the journal takes descendant IDs from that Pause's exact interruption receipts.
 A fresh family read limits the resume prompt to matching descendants still in
-the native `interrupted` state. The prompt asks the coordinator to re-delegate
-or continue their unfinished work as needed. Any re-delegation is a separate
-coordinator action.
+the native `interrupted` state. When listing matches, the prompt names at most
+32, reports how many more matched, and flags incomplete interruption receipts
+or family inventory. It asks the coordinator to re-delegate or continue their
+unfinished work as needed. Any re-delegation is a separate coordinator action.
 Before giving the Pause instruction to a non-actor descendant through a paused
 ancestor, the context hook rereads the parent chain up to the actor. It checks
 every session's identity, project and Location against the chain and the actor's
@@ -836,10 +837,17 @@ original source. Use authoritative reads for mutations and native admission.
 ## Mission calendar tool
 
 A programmed Mission is a native OpenCode Automation or group of Automations
-sharing one calendar identity. The Rust [calendar routes](../packages/server-rs/src/missions/calendars.rs)
-and `mission.program` use the same Location-scoped save/list/pause/resume/delete
-operation. The server validates configuration and manages one carrier
-conversation per Location through
+sharing one calendar identity. The Rust [HTTP routes](../packages/server-rs/src/missions/mod.rs)
+and `mission.program` share the same Location-scoped operations:
+
+- `GET /api/workspaces/{id}/missions/calendars` lists calendars.
+- `PUT` and `DELETE` on `/api/workspaces/{id}/missions/calendars/{calendar}`
+  save and delete programming.
+- `POST /api/workspaces/{id}/missions/calendars/{calendar}/{action}` accepts
+  `pause` or `resume`.
+
+The server validates configuration and manages one carrier conversation per
+Location through
 [`calendars_native.rs`](../packages/server-rs/src/missions/calendars_native.rs).
 The carrier uses the reserved ID `ses_cn_schedule_calendar_<token>`. Ordinary
 session mutations, favorites and permission-mode changes reject this ID.
