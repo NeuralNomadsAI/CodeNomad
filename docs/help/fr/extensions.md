@@ -43,7 +43,7 @@ Les données des extensions sont enregistrées à côté de la configuration Cod
 3. Réactivez-le via la case normale seulement après avoir décidé de faire confiance au remplacement.
 4. Pour désinstaller, utilisez **Supprimer…** et **Confirmer la suppression** après vérification de la cible.
 
-Chaque remplacement révoque l’activation dans tous les projets, même si les permissions sont inchangées, et efface les réglages enregistrés propres au panneau. Aucune mise à jour d’extension silencieuse n’existe. La suppression retire le paquet, ses réglages d’activation et ses réglages de panneau enregistrés, pas les sessions OpenCode ni fichiers du projet. Pour récupérer après du code indésirable, désactivez-le d’abord ; ne réinstallez qu’un paquet vérifié et fiable.
+Chaque remplacement révoque l’activation dans tous les projets, même si les permissions sont inchangées, et efface les réglages enregistrés propres au panneau. Aucune mise à jour d’extension silencieuse n’existe, sauf une : un panneau fourni par une intégration OpenCode active suit les mises à jour de cette intégration quand la nouvelle version est plus récente, vient de la même intégration, du même auteur et du même dépôt, et ne demande aucune nouvelle permission ; contrairement à un remplacement manuel, il garde son activation (active ou non). La suppression retire le paquet, ses réglages d’activation et ses réglages de panneau enregistrés, pas les sessions OpenCode ni fichiers du projet. Pour récupérer après du code indésirable, désactivez-le d’abord ; ne réinstallez qu’un paquet vérifié et fiable.
 
 ## Contexte, consentement aux ressources et limites du bac à sable {#permissions-sandbox}
 

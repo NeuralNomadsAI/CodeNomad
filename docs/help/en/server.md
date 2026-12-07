@@ -15,6 +15,8 @@ Without Git, conversations remain available only in the explicitly opened physic
 
 ## Run or install {#run}
 
+For a headless server with paired devices, see [Remote Control](remote-control.md#headless-server).
+
 Start `codenomad-rs` in the foreground with a one-use local bootstrap token rather than putting a password into shell history:
 
 ```sh
@@ -45,9 +47,9 @@ Launching the desktop app (`codenomad-rune`)? See [Desktop launch arguments](des
 
 Flags override their environment counterparts. Value-taking flags accept `--flag <value>` or `--flag=<value>`; switches do not take a value. HTTPS/HTTP values recognize `1`, `true`, `yes`, `y` and `on` as enabled, case-insensitively; use explicit `true`/`false` for clarity.
 
-**Strict boolean environment variables** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` and `CODENOMAD_SKIP_AUTH`) enable their switches with `1`, `true`, `yes` or `on`, ignoring case and surrounding whitespace. `0`, `false`, `no`, `off`, empty/whitespace-only values or unset variables leave the switches off. Any other value prevents server startup, even with the corresponding CLI flag. A CLI flag enables its switch over a valid off value; otherwise, the `false` defaults below apply.
+**Strict boolean environment variables** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` and `CODENOMAD_SKIP_AUTH`) enable their switches with `1`, `true`, `yes` or `on`, ignoring case and surrounding whitespace. `0`, `false`, `no`, `off`, empty/whitespace-only values or unset variables leave the switches off. Any other value prevents server startup, even with the corresponding CLI flag. A CLI flag enables its switch over a valid off value; otherwise, the `false` defaults below apply.
 
-| Flag | Environment | Default and effect |
+| Flag or command | Environment | Default and effect |
 | --- | --- | --- |
 | `-h, --help` | — | Print help and exit. |
 | `-v, --version` | — | Print the server version and exit. |
@@ -69,6 +71,8 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Unset; runtime-only password, takes precedence over the managed auth file. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; characters outside letters, digits, `_` and `-` become `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; print a one-use, 60-second local bootstrap token. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; start Remote Control without requiring a password. Prints a one-use pairing link and QR code when stdout is a terminal. |
+| `pair [--config <path>]` | `CLI_CONFIG` | Print a fresh Remote Control pairing link and QR code in a terminal on the running server's host, as its user. Use the same configuration as `serve`. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; disables direct-listener authentication. Dangerous: see [Security](security.md). Remote Control still requires device pairing. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` beside the binary (or `Contents/Resources/public` in a macOS `.app` bundle); an explicit override serves that WebAssembly UI bundle. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |

@@ -15,6 +15,8 @@ Ohne Git bleiben Unterhaltungen nur im ausdrücklich geöffneten physischen Ordn
 
 ## Ausführen oder installieren {#run}
 
+Wie Sie einen Headless-Server mit gekoppelten Geräten betreiben, erfahren Sie unter [Fernsteuerung](remote-control.md#headless-server).
+
 Starten Sie `codenomad-rs` im Vordergrund mit einem einmaligen lokalen Ersteinrichtungstoken, statt ein Passwort im Shell-Verlauf zu hinterlassen:
 
 ```sh
@@ -45,9 +47,9 @@ Starten Sie die Desktop-App (`codenomad-rune`)? Siehe [Desktop-Startargumente](d
 
 Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--flag <value>` oder `--flag=<value>`; Schalter nehmen keinen Wert an. HTTPS-/HTTP-Werte erkennen `1`, `true`, `yes`, `y` und `on` unabhängig von Groß-/Kleinschreibung als aktiviert; verwenden Sie zur Klarheit explizites `true`/`false`.
 
-**Strikt boolesche Umgebungsvariablen** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` und `CODENOMAD_SKIP_AUTH`) aktivieren ihre Schalter mit `1`, `true`, `yes` oder `on`; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie nicht gesetzte Variablen lassen die Schalter aus. Jeder andere Wert verhindert den Serverstart, auch mit dem entsprechenden CLI-Flag. Ein CLI-Flag aktiviert seinen Schalter trotz eines gültigen Aus-Werts; andernfalls gelten die folgenden `false`-Standards.
+**Strikt boolesche Umgebungsvariablen** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` und `CODENOMAD_SKIP_AUTH`) aktivieren ihre Schalter mit `1`, `true`, `yes` oder `on`; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie nicht gesetzte Variablen lassen die Schalter aus. Jeder andere Wert verhindert den Serverstart, auch mit dem entsprechenden CLI-Flag. Ein CLI-Flag aktiviert seinen Schalter trotz eines gültigen Aus-Werts; andernfalls gelten die folgenden `false`-Standards.
 
-| Flag | Umgebung | Standard und Wirkung |
+| Flag oder Befehl | Umgebung | Standard und Wirkung |
 | --- | --- | --- |
 | `-h, --help` | — | Hilfe ausgeben und beenden. |
 | `-v, --version` | — | Serverversion ausgeben und beenden. |
@@ -69,6 +71,8 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Nicht gesetzt; reines Laufzeitpasswort mit Vorrang vor der verwalteten Auth-Datei. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; Zeichen außer Buchstaben, Ziffern, `_` und `-` werden `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; einmaliges lokales Ersteinrichtungstoken mit 60 Sekunden Gültigkeit ausgeben. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; startet die Fernsteuerung ohne Passwort. Gibt einen einmalig nutzbaren Kopplungslink und einen QR-Code aus, wenn die Standardausgabe mit einem Terminal verbunden ist. |
+| `pair [--config <path>]` | `CLI_CONFIG` | Gibt einen neuen Kopplungslink für die Fernsteuerung und einen QR-Code aus. Führen Sie den Befehl im Terminal auf dem Host des laufenden Servers unter demselben Benutzerkonto und mit derselben Konfiguration wie `serve` aus. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; deaktiviert Direkt-Listener-Authentifizierung. Gefährlich: siehe [Sicherheit](security.md). Fernsteuerung benötigt weiterhin Gerätekopplung. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` neben der Programmdatei (oder `Contents/Resources/public` in einem macOS-`.app`-Bundle); eine explizite Überschreibung liefert dieses WebAssembly-UI-Bundle aus. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Nicht gesetzt; UI über den lokalen HTTP-Listener weiterleiten. Für Entwicklung `--https=false --http=true` verwenden; der HTTPS-Listener leitet die Entwicklungs-UI nicht weiter. |

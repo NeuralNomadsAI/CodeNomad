@@ -176,6 +176,14 @@ impl Host {
         self.active_panel().is_some()
     }
 
+    /// Whether a panel runs in its own floating window.
+    pub(crate) fn has_floating(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return !self.detached.is_empty();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn is_detached(&self, id: &str) -> bool {
         self.detached.contains_key(id)
