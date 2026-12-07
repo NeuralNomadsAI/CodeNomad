@@ -499,12 +499,10 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 ui.entries[index]
                     .idle_markers
                     .mark_viewed(&session, keep_unseen, known_root);
+                changed = true;
             }
         }
         changed |= s.notifications.read_session(&session);
     }
-    let status = settings::icon_session_status(s)
-        .then(|| super::Tracker::icon_status(ui.entries.iter().map(|entry| &entry.idle_markers)));
-    s.notifications.set_session_status(status);
     changed
 }
