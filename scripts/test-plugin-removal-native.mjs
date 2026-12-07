@@ -16,7 +16,7 @@ const audit = auditNative()
 let file, target, original, project, foreign
 try {
   await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url,
-    onNativeRequest: audit.observe,
+    onNativeRequest: audit.observe, afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const pkg = await packFakeIntegration(root)
       registry.publish(pkg.name, pkg.version, pkg.tarball)
@@ -80,7 +80,6 @@ try {
       "source removal makes no integration RPC, session census or metadata request")
     assert.deepEqual((await fixture.client.session.get({ sessionID: session.id, location }, { signal: fixture.signal })).metadata, metadata)
     for (const protectedFile of protectedFiles) assert.equal(await readFile(protectedFile, "utf8"), "preserve")
-    await scanIntegrationLogs(fixture, host)
     console.log("PASS authenticated exact-source removal, options staleness and live attachment preservation")
   })
 } finally {

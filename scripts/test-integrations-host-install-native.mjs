@@ -50,6 +50,7 @@ async function snapshot(root) {
 
 try {
   await withCodenomadRs({ cli: process.argv[2], plugins: false, catalog: catalog.url, onNativeRequest: audit.observe,
+    afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const plugins = []
       for (const [name, probe] of Object.entries(probes)) {
@@ -167,6 +168,10 @@ export default { id: marker.plugin, async setup(ctx) {
           assert.equal(catalog.requests.length, catalogCount)
           assert.deepEqual(await snapshot(root), files, "backend WSL policies refuse without writing")
           const readsBefore = await catalogReads(fixture)
+          if (offered) {
+            const { outcome } = await rpc(id, "advertise", host.advertiseInput())
+            assert(outcome === "renewed" || outcome === "accepted", "a fresh offer precedes the measured install-host request")
+          }
           const refused = await request(id, offered && !backendWsl ? 200 : 409)
           assert.equal(await catalogReads(fixture) - readsBefore, backendWsl ? 0 : 1,
             "backend WSL refuses before a catalog read; the kit case reads the cache once")
@@ -223,10 +228,9 @@ export default { id: marker.plugin, async setup(ctx) {
       await until(() => events.some(event => event.type.startsWith("rpc.neuralnomads.install-")) &&
         frames.some(frame => frame.includes("rpc.neuralnomads.install-")), "real kit events on native SDK and raw SSE", 15_000, signal)
       assert.equal(fixture.requests.length, 0)
-      await scanIntegrationLogs(fixture, host)
       if (backendWsl) console.log("SKIP live-offer kit installHost refusal and positive install: the backend runs under a WSL kernel")
       else console.log("PASS live-offer kit installHost refusal and positive install")
-      console.log("PASS WSL backend guards, direct kit refusals, and local HTTP, native RPC/SSE and process log scans")
+      console.log("PASS WSL backend guards, direct kit refusals, and local HTTP and native RPC/SSE secret scans")
     } finally {
       eventsLife.abort()
       await Promise.all([watch, stopSse?.()])

@@ -108,13 +108,15 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   await enable(first, true)
   const shim = path.join(config, "plugins", "codenomad-memory.ts")
   const presence = await pluginLeaseDirectory(shim)
+  const leaseNames = files => files.filter(name => name.endsWith(".lease")).sort()
   const leasesReady = count => wait(async () => {
     const files = await readdir(presence)
-    const leases = files.filter(name => name.endsWith(".lease") && files.includes(`${name}.ready`))
+    const leases = leaseNames(files).filter(name => files.includes(`${name}.ready`))
     const contents = await Promise.all(leases.map(name => readFile(path.join(presence, name), "utf8")))
-    return contents.filter(content => content === '{"version":1,"memory":true}').length === count
+    const enabled = leases.filter((_, index) => contents[index] === '{"version":1,"memory":true}')
+    return enabled.length === count && enabled
   }, `${count} enabled Rust memory leases acknowledged by OpenCode`)
-  await leasesReady(1)
+  const [firstLease] = await leasesReady(1)
   try { await wait(visible, "enabled memory definition") } catch (error) {
     const observed = [...new Set(requests.flatMap(body => (body.tools ?? []).map(tool => tool.function?.name)))].sort()
     throw new Error(`${error.message}; leased request accepted; provider tools: ${observed.join(", ")}\n${fixture.daemonLog().slice(-4000)}`, { cause: error })
@@ -295,11 +297,14 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
 
   const second = await start()
   await enable(second, true)
-  await leasesReady(2)
+  const both = await leasesReady(2)
+  assert(both.includes(firstLease), "the first lease remains while the second backend starts")
   await first.stop()
+  assert.deepEqual(leaseNames(await readdir(presence)), both.filter(name => name !== firstLease), "only the second lease remains")
   await delay(2_100, undefined, { signal })
   assert.equal(await visible(), true, "second lease keeps the definition")
   await second.stop()
+  assert.deepEqual(leaseNames(await readdir(presence)), [])
   await wait(async () => !await visible(), "last backend withdraws the definition")
   const reopened = await start()
   await enable(reopened, true)

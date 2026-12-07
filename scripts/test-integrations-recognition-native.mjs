@@ -69,6 +69,7 @@ async function runPython(fixture, action, service) {
 
 try {
   await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url, onNativeRequest: audit.observe,
+    afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const packs = [await packFakeIntegration(root), await packFakeIntegration(root, { id: "drift", markerMismatch: true }),
         await packFakeIntegration(root, { id: "off" })]
@@ -153,8 +154,7 @@ try {
     assert.deepEqual(await rpc("fixture", "detachHost", { sessionID }), { outcome: "detached" })
     assert.deepEqual(await runPython(fixture, "withdraw", service), [{ service: "service.json", outcome: "withdrawn" }])
     assert.deepEqual(await rpc("fixture", "hosts"), { offers: [] })
-    await scanIntegrationLogs(fixture, host)
-    console.log("PASS Python discovery isolation, native integration host lifecycle, and RPC/log secret scans")
+    console.log("PASS Python discovery isolation, native integration host lifecycle, and RPC secret scans")
   })
 } finally {
   await Promise.all([catalog.close(), host.close(), registry.close()])

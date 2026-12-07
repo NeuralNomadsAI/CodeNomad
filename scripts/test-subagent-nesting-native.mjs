@@ -6,6 +6,7 @@ import { parse } from "jsonc-parser"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { workspaceApi } from "./fixtures/native-product-http.mjs"
+import { promptFixture } from "./fixtures/native-plugin-presence.mjs"
 
 const route = "subagent-depth"
 let globalFile, project, settingsProject, foreign, calls = 0
@@ -17,12 +18,17 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
     foreign = path.join(root, "foreign")
     for (const directory of [project, settingsProject, foreign]) await mkdir(directory)
     await writeFile(globalFile, '{"experimental":{"subagent_depth":2}}\n')
-    return { update: "disable", snapshots: false }
+    const providerKind = path.join(root, "fixture-nesting-provider")
+    await mkdir(providerKind)
+    await writeFile(path.join(providerKind, "index.js"), `export default { id: "fixture.nesting-provider", async setup(ctx) {
+  await ctx.session.hook("http.request", event => event.request.headers.set("x-codenomad-fixture-kind", event.kind))
+} }\n`)
+    return { plugins: [providerKind], update: "disable", snapshots: false }
   },
-  respond(body) {
+  respond(body, kind) {
     assert(++calls < 100, "provider request budget")
     const last = body.messages?.at(-1)
-    if (!body.stream || last?.role === "tool" || /<subagent|<background-result/.test(JSON.stringify(last?.content ?? ""))
+    if (kind !== "primary" || !body.stream || last?.role === "tool" || /<subagent|<background-result/.test(JSON.stringify(last?.content ?? ""))
         || !body.tools?.some(tool => tool.function?.name === "subagent")) {
       return { role: "assistant", content: "DONE" }
     }
@@ -72,13 +78,13 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
   const general = async () => (await client.agent.list({ location }, { signal })).data.find(agent => agent.id === "general")
   const generalAllows = async () => (await general())?.permissions.filter(rule => rule.action === "subagent").at(-1)?.effect === "allow"
   const save = async depth => send(route, "PUT", { depth, expectation: (await read(route)).project.expectation }, 204)
+  const prompt = promptFixture(fixture, location)
+  const messages = async sessionID =>
+    (await client.message.list({ sessionID, limit: { order: "asc", limit: 100 } }, { signal })).data
+  let family = 0
 
   async function nestedLevels() {
-    const session = await client.session.create({ location }, { signal })
-    const start = requests.length
-    await client.session.prompt({ sessionID: session.id, text: "Start nesting" }, { signal })
-    await wait(() => requests.length > start, "provider admits the nesting prompt")
-    await client.session.wait({ sessionID: session.id }, { signal })
+    const { session } = await prompt(`Start nesting family ${++family}.`)
     let quiet = 0
     await wait(async () => {
       quiet = Object.keys(await client.session.active({}, { signal })).length ? 0 : quiet + 1
@@ -88,14 +94,18 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
     await delay(1_500, undefined, { signal })
     assert.deepEqual(Object.keys(await client.session.active({}, { signal })), [], "no late wake")
     assert.equal(requests.length, seen, "no provider request after the family went quiet")
+    const rootMessages = await messages(session.id)
+    assert(rootMessages.some(message => message.type === "assistant" &&
+      message.content.some(part => part.type === "text" && part.text === "DONE")), "the primary prompt gets its completed answer")
+    assert.equal(rootMessages.filter(message => message.type === "idle").at(-1)?.outcome, "succeeded", "the primary prompt finishes successfully")
 
     async function depth(parentID) {
       const { data: children } = await client.session.list({ location, parentID, limit: 32 }, { signal })
       if (!children.length) return 0
       assert.equal(children.length, 1, "each parent launches exactly one General child")
-      const { data: messages } = await client.message.list({ sessionID: parentID, limit: { order: "asc", limit: 100 } }, { signal })
+      const history = parentID === session.id ? rootMessages : await messages(parentID)
       const [child] = children
-      assert(messages.some(message => message.type === "synthetic" && message.metadata?.source === "subagent"
+      assert(history.some(message => message.type === "synthetic" && message.metadata?.source === "subagent"
         && message.metadata.childID === child.id && message.metadata.state === "completed" && message.text.includes("DONE")
         && !message.text.includes('state="running"')), `${child.id} delivered its final result to its parent`)
       return 1 + await depth(child.id)

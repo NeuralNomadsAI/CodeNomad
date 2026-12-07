@@ -66,10 +66,10 @@ export function integrationRpc(fixture, location, check) {
   }
 }
 
-export async function scanIntegrationLogs(fixture, host) {
+export async function scanIntegrationLogs({ root, backendLogs, daemonLog }, host) {
   const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
-  check(fixture.backendLog(), "Rust backend log")
-  check(fixture.daemonLog(), "native daemon log")
+  for (const log of backendLogs) check(log, "Rust backend log")
+  check(daemonLog, "native daemon log")
   async function scan(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name)
@@ -77,7 +77,8 @@ export async function scanIntegrationLogs(fixture, host) {
       else if (entry.isFile() && entry.name.endsWith(".log")) check(await readFile(file, "utf8"), "fixture log")
     }
   }
-  await scan(fixture.root)
+  await scan(root)
+  console.log("PASS final Rust and daemon log scans after shutdown")
 }
 
 export function assertNativeCallSet(audit, routes) {

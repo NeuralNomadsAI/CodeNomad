@@ -122,12 +122,12 @@ async function settledWithin(work, timeout) {
 }
 
 export async function withProductRuntime(cli, prepare, run, options = {}) {
-  const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork } = options
+  const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork, afterShutdown } = options
   if (!resolveCli) assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
   if (registry) assertFixtureRegistry(registry)
   assertNoSystemOpenCodeConfig()
   const parent = await fixtureParent({ projectConfig })
-  let root, preparation, removal, unblock
+  let root, preparation, runtime, removal, unblock
   const startup = new AbortController()
   const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const discard = () => removal ??= (async () => {
@@ -154,7 +154,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     await rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
   })()
   const untrack = cleanup ? onFixtureSignal(async () => {
-    const finished = await settledWithin(Promise.allSettled([preparation, profileWork?.()]), 12_000)
+    const finished = await settledWithin(Promise.allSettled([preparation, afterShutdown && runtime, profileWork?.()]), 12_000)
     if (finished || !root) return remove()
     await discard()
     return unblock
@@ -167,7 +167,8 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     const prepared = await preparation
     startup.signal.throwIfAborted()
     if (resolveCli) cli = resolveCli(root)
-    return await runProductRuntime(root, cli, run, options, prepared)
+    runtime = runProductRuntime(root, cli, run, options, prepared)
+    return await runtime
   } finally {
     try {
       if (cleanup) {
@@ -207,7 +208,7 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   return { password, env, configuration }
 }
 
-async function runProductRuntime(root, cli, run, { service = false, respond, cleanup }, { password, env, configuration }) {
+async function runProductRuntime(root, cli, run, { service = false, respond, cleanup, afterShutdown }, { password, env, configuration }) {
   const requests = []
   const kinds = new WeakMap()
   let providerError
@@ -319,6 +320,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
   } finally {
     try {
       await dispose()
+      if (child) await afterShutdown?.({ root, daemonLog: currentOutput() })
     } finally {
       untrack?.()
       if (!cleanup) {

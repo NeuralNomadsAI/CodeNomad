@@ -31,7 +31,7 @@ async function settleCleanup(tasks) {
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
-  deferBackend = false, distinctBackendConfig = false, catalog, onNativeRequest, ...runtimeOptions
+  deferBackend = false, distinctBackendConfig = false, catalog, onNativeRequest, afterShutdown, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -76,6 +76,7 @@ export async function withCodenomadRs({
   }
   let callback, handlerFailure, backendCleanup
   const handlers = new Set()
+  const backendLogs = []
   const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog }) => {
     const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
     if (provision && fixturePluginAssets) await access(pluginAssets)
@@ -144,6 +145,7 @@ export async function withCodenomadRs({
           shutdown: "shutdown\n",
           redact: [password],
         })
+        if (afterShutdown) backendLogs.push(host.output)
         relay.allowClientPid(host.pid(), host.closed)
         const origin = await host.ready(rustOrigin)
         const pid = await host.pid()
@@ -247,6 +249,10 @@ export async function withCodenomadRs({
     }
   }, {
     ...runtimeOptions, cleanup: true, resolveCli,
+    afterShutdown: afterShutdown && (async logs => {
+      await backendCleanup
+      await afterShutdown({ ...logs, backendLogs: backendLogs.map(read => read()) })
+    }),
     profileWork: () => callback || handlers.size || backendCleanup
       ? Promise.allSettled([callback, ...handlers, backendCleanup])
       : undefined,
