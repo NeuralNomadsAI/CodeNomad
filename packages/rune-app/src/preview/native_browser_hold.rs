@@ -1,4 +1,6 @@
 //! Browser leases for connected project tabs, including their background conversations.
+use std::future::Future;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -153,19 +155,23 @@ async fn maintain(
         }
         let next = tokio::time::Instant::now() + hold_retry_delay(renew, consecutive_errors);
         // Finish a sent PUT before DELETE so a slow renewal cannot resurrect a retired view.
-        tokio::select! {
-            biased;
-            _ = stopped.recv() => {
-                let _ = release_native_browser(backend, id).await;
-                return;
+        // Polled in this order (stop, status, timer); rune-app's tokio has no `macros` feature.
+        let mut stop = std::pin::pin!(stopped.recv());
+        let mut changed = std::pin::pin!(status.changed());
+        let mut sleep = std::pin::pin!(tokio::time::sleep_until(next));
+        let release = std::future::poll_fn(|cx| {
+            if stop.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(true);
             }
-            changed = status.changed() => {
-                if changed.is_err() {
-                    let _ = release_native_browser(backend, id).await;
-                    return;
-                }
+            if let Poll::Ready(changed) = changed.as_mut().poll(cx) {
+                return Poll::Ready(changed.is_err());
             }
-            _ = tokio::time::sleep_until(next) => {}
+            sleep.as_mut().poll(cx).map(|()| false)
+        })
+        .await;
+        if release {
+            let _ = release_native_browser(backend, id).await;
+            return;
         }
     }
 }
