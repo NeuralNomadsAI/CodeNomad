@@ -38,7 +38,7 @@ Linux qualifies the process with boot ID and start ticks; Windows uses creation 
 
 The server recomputes injection flags from title and text, including external file edits. Flagged content stays visible in human review. The base `full` error includes all titles; the agent's capacity error includes only unflagged titles. Agent lists and reads also filter flagged entries. Treat all entries as untrusted; never discover or import another agent's memory automatically. The memory service treats reference values as literal text.
 
-Word comparison counts only unique tokens containing a Unicode letter. The flag heuristic checks normalized title and body for suspicious instruction, credential and role-spoofing patterns, with invisible format controls removed. An agent's explicit edit or delete of a flagged entry is refused; humans review the original text.
+Word comparison counts only unique tokens containing a Unicode letter. The flag heuristic checks normalized title and body for suspicious instruction, credential and role-spoofing patterns, with invisible format controls removed. An agent's explicit edit or delete of a flagged entry is refused; humans review the original text. An implicit save considers every stored entry for duplicate matching and can replace a flagged entry when it is the selected duplicate.
 
 ## Authorized HTTP operations
 

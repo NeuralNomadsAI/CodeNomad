@@ -38,7 +38,7 @@ Success returns `{ scope, spec, reloadPending: true }`. Usual refusals are `not-
 
 ## Application attachment
 
-Native host routes below share `/api/workspaces/{id}/integrations/{integrationId}` and the `directory` query. The server requires one recognised, active native integration:
+Native host routes below share `/api/workspaces/{id}/integrations/{integrationId}` and the `directory` query. The server dispatches their RPCs for one recognised, active native integration:
 
 | Route | Request | Response |
 |---|---|---|
@@ -49,7 +49,9 @@ Native host routes below share `/api/workspaces/{id}/integrations/{integrationId
 
 `binding`, `attach` and `detach` validate `sessionID` before native I/O: 1–128 ASCII letters, digits, underscores or hyphens, beginning with `ses`. Attach accepts an 8–64 character `offerID` with the same character set (`packages/server-rs/src/integrations/contract.rs`).
 
-`packages/server-rs/src/integrations/attachments.rs` uses one eight-second deadline per operation. Session-scoped calls recheck the exact native session and its canonical Location around RPC and metadata operations, including connection, principal and workspace ownership. Hosts and attach verify the status marker and refuse an `unsupported` host before reading offers. Attach re-reads offers and requires a compatible match. Detach goes straight to `detachHost` after authorization, so it can run after the application closes or becomes unsupported. Binding reads use exact native session lookup, validate complete authority for `attached`/`none`, and project only the state and safe label. Inconclusive reads return `unknown`; invalid, unauthenticated and forbidden requests return HTTP 400, 401 and 403 respectively. A Location ownership refusal is forbidden. `read_binding` in `crates/codenomad-client/src/settings/integrations.rs` maps every unsuccessful HTTP response, including 403, to `BindingState::Unknown`.
+`packages/server-rs/src/integrations/attachments.rs` uses one eight-second deadline per operation. Session-scoped calls recheck the exact native session and its canonical Location around RPC and metadata operations, including connection, principal and workspace ownership. Hosts and attach verify the status marker and refuse an `unsupported` host before reading offers. Attach re-reads offers and requires a compatible match. Detach goes straight to `detachHost` after authorization, so it can run after the application closes or becomes unsupported.
+
+Binding reads use exact native session lookup, validate complete authority for `attached`/`none`, and project only the state and safe label. Of binding service errors, invalid, unauthenticated and forbidden requests propagate as HTTP 400, 401 and 403 respectively, including 403 for a Location ownership refusal. Other failures, including inactive or missing integrations, unsupported binding RPCs and timeouts, return HTTP 200 with `{ state: "unknown" }`. `read_binding` in `crates/codenomad-client/src/settings/integrations.rs` maps every unsuccessful HTTP response, including 403, to `BindingState::Unknown`.
 
 The exact Location check refuses a session moved to another worktree, even on the same backend. Binding reads use native `session.get` by exact ID and the plugin's fixed `bindingRead` RPC; keep session enumeration and stored metadata out of binding authority. An authoritative `none` is a conforming reply with its complete authority object.
 
