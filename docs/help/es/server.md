@@ -1,6 +1,6 @@
 # Servidor independiente
 
-Ejecuta `codenomad-rs` donde estén tus proyectos y herramientas y conéctate desde un espacio de trabajo de navegador WebAssembly, la aplicación Android o un cliente de escritorio.
+Ejecuta `codenomad-rs` donde estén tus proyectos y herramientas y conéctate desde un espacio de trabajo de navegador WebAssembly, la aplicación de Android o iOS, o un cliente de escritorio.
 
 El acceso desde navegador y móvil no traslada la ejecución fuera del anfitrión.
 

@@ -1,6 +1,6 @@
 # Standalone server
 
-Run `codenomad-rs` where your projects and tools live, then connect from a WebAssembly browser workspace, the Android app, or a desktop client.
+Run `codenomad-rs` where your projects and tools live, then connect from a WebAssembly browser workspace, a native mobile app (Android or iOS), or a desktop client.
 
 Browser and mobile access do not move execution off the host.
 

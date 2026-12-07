@@ -1,6 +1,6 @@
 # Serveur autonome
 
-Exécutez `codenomad-rs` là où se trouvent vos projets et outils, puis connectez-vous depuis un espace de travail navigateur WebAssembly, l’application Android ou un client de bureau.
+Exécutez `codenomad-rs` là où se trouvent vos projets et outils, puis connectez-vous depuis un espace de travail navigateur WebAssembly, l’application Android ou iOS, ou un client de bureau.
 
 L’accès par navigateur ou mobile ne déplace pas l’exécution hors de l’hôte.
 

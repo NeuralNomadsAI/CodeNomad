@@ -1,6 +1,6 @@
 # Bağımsız sunucu
 
-Projelerinizin ve araçlarınızın bulunduğu yerde `codenomad-rs` çalıştırın, ardından bir WebAssembly tarayıcı çalışma alanından, Android uygulamasından veya masaüstü istemcisinden bağlanın.
+Projelerinizin ve araçlarınızın bulunduğu yerde `codenomad-rs` çalıştırın, ardından bir WebAssembly tarayıcı çalışma alanından, Android veya iOS uygulamasından ya da masaüstü istemcisinden bağlanın.
 
 Tarayıcı ve mobil erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
 

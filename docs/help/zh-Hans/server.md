@@ -1,6 +1,6 @@
 # 独立服务器
 
-在项目和工具所在位置运行 `codenomad-rs`，然后从 WebAssembly 浏览器工作区、Android 应用或桌面客户端连接。
+在项目和工具所在位置运行 `codenomad-rs`，然后通过 WebAssembly 浏览器工作区、移动应用（Android 或 iOS）或桌面客户端连接。
 
 浏览器和移动设备访问不会将执行移离主机。
 

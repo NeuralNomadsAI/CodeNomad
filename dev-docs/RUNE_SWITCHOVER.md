@@ -12,7 +12,7 @@ Before 2.0 promotion, `main` carries 1.3.0. Its release workflow specifies `@neu
 
 The 2.0 workflows and download catalogue on `dev` take effect on `main` with promotion. [`reusable-release.yml`](../.github/workflows/reusable-release.yml) creates the draft and calls [`reusable-rune-release.yml`](../.github/workflows/reusable-rune-release.yml) with `publish_release: false` to assemble, sign and upload artifacts. The wrapper's `publish-release` job verifies the uploaded assets, including both updater manifest files for stable releases, then publishes the draft. See [release deliverables](../BUILD.md#release-workflows-and-deliverables).
 
-The separate [**Rune Stable Release** workflow](../.github/workflows/rune-release.yml) uses the manually dispatched commit, including a dispatch on `dev`, and publishes `rune-vX.Y.Z`.
+The separate [**Rune Stable Release** workflow](../.github/workflows/rune-release.yml) uses the manually dispatched commit, including a dispatch on `dev`, and publishes `rune-vX.Y.Z`. Its `include_android` input can omit the APK from that manual release.
 
 ## Pre-Release Gates
 
@@ -20,8 +20,8 @@ Have an author listed in the repository variable `ALLOWED_NON_DEV_PR_ACTORS` ope
 
 Before promoting changes to `main`:
 
-1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.
-2. With Android enabled, verify the Preview APK against the intended release signing certificate using `apksigner verify --print-certs`. Confirm **Release Binaries** on `main` can access `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the Android APK, any enabled iOS asset and `latest-rune.json` with its signature.
+2. Verify the Preview APK against the intended release signing certificate using `apksigner verify --print-certs`. The `main` **Release Binaries** workflow requires a release-signed Android APK and access to all four secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 3. Verify workspace manifest and lockfile versions with `node scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
 4. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 

@@ -1,6 +1,6 @@
 # Eigenständiger Server
 
-Betreiben Sie `codenomad-rs` dort, wo Ihre Projekte und Werkzeuge liegen, und verbinden Sie sich dann über einen WebAssembly-Browser-Arbeitsbereich, die Android-App oder einen Desktop-Client.
+Betreiben Sie `codenomad-rs` dort, wo Ihre Projekte und Werkzeuge liegen, und verbinden Sie sich dann über einen WebAssembly-Browser-Arbeitsbereich, die Android- oder iOS-App oder einen Desktop-Client.
 
 Browser- und Mobilzugriff verlagern die Ausführung nicht vom Host.
 
