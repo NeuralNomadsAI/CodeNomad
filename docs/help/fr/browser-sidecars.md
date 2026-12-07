@@ -94,6 +94,8 @@ Un SideCar est une extension de confiance de CodeNomad, pas un aperçu en bac à
 
 Le contenu SideCar (`/sidecars/`) et les WebSockets SideCar exigent une connexion en boucle locale sur l’hôte. Pour les ouvrir aussi depuis d’autres appareils, activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte : les navigateurs connectés via les adresses HTTPS de ce serveur ou une origine HTTPS de `CODENOMAD_ALLOWED_ORIGINS`, comme un proxy inverse TLS, peuvent alors ouvrir les SideCars. HTTP simple, les adresses `localhost` et le Contrôle à distance restent réservés à l’hôte. L’enregistrement via `/api/sidecars` est accessible aux appareils appairés et aux clients LAN directs authentifiés. Le contenu des aperçus actifs (`/previews/`) est accessible directement depuis le LAN avec un jeton de capacité valide ; les aperçus web du [Contrôle à distance](remote-control.md#remote-surface) restent accessibles avec leur jeton de capacité lorsqu’ils sont activés. Voir [Origines autorisées](remote-access.md#upgrading) pour les conditions de l’accès direct.
 
+Quand vous parcourez un serveur enregistré dans un onglet vide, **Parcourir** liste aussi les SideCars en cours d'exécution de ce serveur. Chacun s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Son onglet n'est pas restauré après un redémarrage.
+
 ## Recette OpenVSCode Server {#openvscode}
 
 1. Sur l’hôte backend, lancez Docker avec le service lié à la boucle locale :

@@ -8,7 +8,8 @@ pub use tabs::{
 };
 pub(crate) use tabs::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
-    open_sidecar_in_tab, open_sidecar_tab, server_browse_slot, sidecar_tab_active,
+    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, server_browse_slot,
+    sidecar_tab_active,
 };
 
 mod background_restore;
@@ -123,6 +124,9 @@ use std::collections::HashSet;
 
 pub(super) struct Entry {
     selected_server: Option<crate::launcher::saved_server::Selection>,
+    /// A saved server's SideCar shown in this tab, with that server's connection. Kept for this
+    /// run only: the tab saves as a blank tab.
+    remote_sidecar: Option<(codenomad_client::sidecars::SideCar, Backend)>,
     server_restore_cancelled: bool,
     key: String,
     saved: Tab,
@@ -637,6 +641,7 @@ fn entry(key: String, mut saved: Tab) -> Entry {
     }
     Entry {
         selected_server: None,
+        remote_sidecar: None,
         server_restore_cancelled: false,
         key,
         saved,

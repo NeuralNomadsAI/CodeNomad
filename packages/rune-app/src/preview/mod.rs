@@ -116,6 +116,12 @@ pub(crate) struct Host {
     /// Tabs currently displaying the web preview surface for their session: `(tab_key, session_id)`.
     pub(crate) shown: HashSet<(String, String)>,
     pub(crate) active_sidecar: Option<SideCarPreview>,
+    /// The content capability requested for a saved server's SideCar, by its platform key.
+    sidecar_flight: Option<(
+        String,
+        Backend,
+        Receiver<Result<PreviewSession, PreviewError>>,
+    )>,
     pub(crate) viewport_bounds: Option<[f32; 4]>,
     session_stack_bounds: Option<[f32; 4]>,
     pub(crate) close_button: WindowCloseState,
@@ -390,7 +396,8 @@ pub(crate) fn open_session_preview(
         }
         return;
     }
-    if s.preview.active_sidecar.take().is_some() {
+    if let Some(closed) = s.preview.active_sidecar.take() {
+        release_sidecar(Some(closed));
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
     }
@@ -536,8 +543,11 @@ pub(crate) fn open_sidecar_with_backend(
     let preview = SideCarPreview::new(sidecar, backend);
     let url = preview.current_url.clone();
     let key = preview.platform_key();
+    if preview.remote.is_some() {
+        request_sidecar_content(s, &preview);
+    }
     s.preview.viewport_bounds = None;
-    s.preview.active_sidecar = Some(preview);
+    release_sidecar(s.preview.active_sidecar.replace(preview));
     if s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key))
         && let Err(key) = s.preview.platform.navigate(&url)
         && let Some(active) = &mut s.preview.active_sidecar
@@ -548,8 +558,79 @@ pub(crate) fn open_sidecar_with_backend(
     tx.instant();
 }
 
+/// Asks the local host for a content capability standing for a saved server's SideCar. The
+/// remote server proxies it like any of its previews: an isolated origin, no cookies and none of
+/// the application privileges a host SideCar has.
+fn request_sidecar_content(s: &mut State, preview: &SideCarPreview) {
+    let (out, rx) = bounded(1);
+    let backend = preview.backend.clone();
+    let session = format!("sidecar:{}", preview.sidecar.id);
+    let target = preview.remote_target();
+    if let Some((_, stale_backend, stale)) =
+        s.preview
+            .sidecar_flight
+            .replace((preview.platform_key(), backend.clone(), rx))
+    {
+        s.preview
+            .draining_proxy_flights
+            .push((stale_backend, stale));
+    }
+    let wake = s.wake.clone();
+    platform::spawn(async move {
+        let _ = out
+            .send(previews::create(&backend, &session, &target).await)
+            .await;
+        wake();
+    });
+}
+
+fn poll_sidecar_content(s: &mut State) -> bool {
+    let result = match s
+        .preview
+        .sidecar_flight
+        .as_ref()
+        .map(|(_, _, rx)| rx.try_recv())
+    {
+        Some(Ok(result)) => result,
+        Some(Err(codenomad_client::TryRecvError::Closed)) => {
+            s.preview.sidecar_flight = None;
+            return false;
+        }
+        _ => return false,
+    };
+    let Some((key, backend, _)) = s.preview.sidecar_flight.take() else {
+        return false;
+    };
+    let active = s
+        .preview
+        .active_sidecar
+        .as_mut()
+        .filter(|active| active.platform_key() == key && active.remote_release().is_none());
+    match (result, active) {
+        (Ok(content), Some(active)) => {
+            let url = content.resolved_proxy_url(&backend.base);
+            active.set_remote_content(&url, content.release_key().to_owned());
+        }
+        (Ok(content), None) => cleanup_proxy_token(backend, content.release_key().to_owned()),
+        (Err(error), Some(active)) => active.error = Some(strings::t(error.i18n_key()).to_owned()),
+        (Err(_), None) => {}
+    }
+    sync(s);
+    true
+}
+
+/// Releases a saved server's SideCar capability once it stops showing.
+fn release_sidecar(preview: Option<SideCarPreview>) {
+    if let Some(preview) = preview
+        && let Some(key) = preview.remote_release()
+    {
+        cleanup_proxy_token(preview.backend.clone(), key.to_owned());
+    }
+}
+
 pub(crate) fn close_sidecar_preview(s: &mut State, tx: &mut Tx) {
-    if s.preview.active_sidecar.take().is_some() {
+    if let Some(closed) = s.preview.active_sidecar.take() {
+        release_sidecar(Some(closed));
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
         sync(s);
@@ -802,7 +883,9 @@ pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_external(s: &mut State, tx: &mut Tx) {
+    // A saved server's SideCar content address stays confined to the embedded view.
     if let Some(sidecar) = &s.preview.active_sidecar
+        && sidecar.remote.is_none()
         && previews::is_allowed_url(&sidecar.current_url)
     {
         let _ = tx.open_url(&sidecar.current_url);
@@ -953,7 +1036,7 @@ pub(crate) fn on_sidecar_removed(s: &mut State, owner: Option<&str>, id: &str) {
         .as_ref()
         .is_some_and(|active| active.backend.client_id == owner && active.sidecar.id == id)
     {
-        s.preview.active_sidecar = None;
+        release_sidecar(s.preview.active_sidecar.take());
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
     }
@@ -965,7 +1048,7 @@ pub(crate) fn close_sidecar_for_owner(s: &mut State, owner: &str) {
         .as_ref()
         .is_some_and(|active| active.backend.client_id == owner)
     {
-        s.preview.active_sidecar = None;
+        release_sidecar(s.preview.active_sidecar.take());
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
     }
@@ -992,7 +1075,10 @@ pub(crate) fn close_all(s: &mut State) {
     {
         s.preview.comment = Default::default();
     }
-    s.preview.active_sidecar = None;
+    release_sidecar(s.preview.active_sidecar.take());
+    if let Some((_, backend, rx)) = s.preview.sidecar_flight.take() {
+        s.preview.draining_proxy_flights.push((backend, rx));
+    }
     for (_, flight) in s.preview.proxy_flights.drain() {
         s.preview
             .draining_proxy_flights
@@ -1071,13 +1157,18 @@ pub(crate) fn sync(s: &mut State) {
     let desired = if is_active_sidecar(s)
         && let Some(sidecar) = &s.preview.active_sidecar
     {
-        Some((
-            ViewKind::SideCar,
-            sidecar.platform_key(),
-            sidecar.current_url.clone(),
-            false,
-            Some((sidecar.backend.clone(), sidecar.sidecar.proxy_base_path())),
-        ))
+        // A saved server's SideCar is that server's preview content: restricted, without
+        // cookies, and only once its capability is issued.
+        let remote = sidecar.remote.is_some();
+        (!sidecar.current_url.is_empty()).then(|| {
+            (
+                ViewKind::SideCar,
+                sidecar.platform_key(),
+                sidecar.current_url.clone(),
+                remote,
+                (!remote).then(|| (sidecar.backend.clone(), sidecar.sidecar.proxy_base_path())),
+            )
+        })
     } else if !crate::shell::launcher_replaces_project(s)
         && is_showing_for_active_session(s)
         && conflict_for_active(s).is_none()
@@ -1222,6 +1313,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Err(_)) | Err(codenomad_client::TryRecvError::Closed) => false,
             Err(codenomad_client::TryRecvError::Empty) => true,
         });
+    changed |= poll_sidecar_content(s);
 
     // 1b. Drain active per-session backend proxy preview creations (remote & wasm32).
     let flight_keys: Vec<String> = s.preview.proxy_flights.keys().cloned().collect();

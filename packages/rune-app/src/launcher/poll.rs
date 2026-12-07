@@ -34,7 +34,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         false
     };
+    let wake = s.wake.clone();
+    let remote_sidecars_changed = s
+        .screen
+        .launcher_mut()
+        .is_some_and(|l| super::remote_sidecars::poll(l, &wake));
     let menu_changed = meta_changed
+        | remote_sidecars_changed
         | rune_theme_codenomad::launcher::menu::poll(s, menus::recent_menu_state, tx)
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)

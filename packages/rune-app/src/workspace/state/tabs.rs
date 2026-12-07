@@ -235,11 +235,14 @@ pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
 /// stream reported the removal, and for tabs restored from a previous run. A pending or failed
 /// read keeps them.
 pub(crate) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
-    let has_sidecar_tab = s.workspace.as_ref().is_some_and(|ui| {
-        ui.entries
-            .iter()
-            .any(|entry| matches!(entry.saved, Tab::SideCar(_)))
-    });
+    // A saved server's SideCar is not among the host's.
+    let host_sidecar = |entry: &super::Entry| {
+        matches!(entry.saved, Tab::SideCar(_)) && entry.remote_sidecar.is_none()
+    };
+    let has_sidecar_tab = s
+        .workspace
+        .as_ref()
+        .is_some_and(|ui| ui.entries.iter().any(host_sidecar));
     if !has_sidecar_tab || busy(s) {
         return false;
     }
@@ -254,7 +257,9 @@ pub(crate) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
             ui.entries
                 .iter()
                 .filter_map(|entry| match &entry.saved {
-                    Tab::SideCar(id) if !listed.contains(id) => Some(entry.key.clone()),
+                    Tab::SideCar(id) if host_sidecar(entry) && !listed.contains(id) => {
+                        Some(entry.key.clone())
+                    }
                     _ => None,
                 })
                 .collect()
@@ -276,33 +281,43 @@ pub(crate) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
-    let Some(id) = s.workspace.as_ref().and_then(|ui| {
+    let Some((id, remote)) = s.workspace.as_ref().and_then(|ui| {
         let (key, opened) = ui.sidecar_activation.as_ref()?;
         let entry = &ui.entries[ui.active];
         match &entry.saved {
-            Tab::SideCar(id) if !opened && key == &entry.key => Some(id),
+            Tab::SideCar(id) if !opened && key == &entry.key => {
+                Some((id.clone(), entry.remote_sidecar.clone()))
+            }
             _ => None,
         }
     }) else {
         return false;
     };
+    let mark_opened = |s: &mut State| {
+        if let Some((_, opened)) = s
+            .workspace
+            .as_mut()
+            .and_then(|ui| ui.sidecar_activation.as_mut())
+        {
+            *opened = true;
+        }
+    };
+    if let Some((sidecar, backend)) = remote {
+        mark_opened(s);
+        crate::preview::open_sidecar_with_backend(s, sidecar, backend, tx);
+        return true;
+    }
     if !crate::settings::can_pick_sidecar(s) {
         return false;
     }
     crate::settings::ensure_sidecars_loaded(s);
     let Some(sidecar) = crate::settings::sidecars_snapshot(s)
         .into_iter()
-        .find(|sidecar| sidecar.id == *id && sidecar.status.is_running())
+        .find(|sidecar| sidecar.id == id && sidecar.status.is_running())
     else {
         return false;
     };
-    if let Some((_, opened)) = s
-        .workspace
-        .as_mut()
-        .and_then(|ui| ui.sidecar_activation.as_mut())
-    {
-        *opened = true;
-    }
+    mark_opened(s);
     crate::preview::open_sidecar(s, sidecar, tx);
     true
 }
@@ -421,10 +436,37 @@ pub(crate) fn open_sidecar_tab(s: &mut State, id: &str, tx: &mut Tx) {
     poll_sidecar_activation(s, tx);
 }
 
+/// Opens a saved server's SideCar in a tab bound to that server's connection.
+pub(crate) fn open_remote_sidecar_in_tab(
+    s: &mut State,
+    sidecar: codenomad_client::sidecars::SideCar,
+    backend: crate::backend::Backend,
+    tx: &mut Tx,
+) -> bool {
+    let bound = (sidecar.clone(), backend.clone());
+    let set = |s: &mut State| {
+        if let Some(ui) = &mut s.workspace {
+            let active = ui.active;
+            ui.entries[active].remote_sidecar = Some(bound.clone());
+        }
+    };
+    open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx)
+}
+
 pub(crate) fn open_sidecar_in_tab(
     s: &mut State,
     sidecar: codenomad_client::sidecars::SideCar,
     backend: Option<crate::backend::Backend>,
+    tx: &mut Tx,
+) -> bool {
+    open_sidecar_tab_entry(s, sidecar, backend, None, tx)
+}
+
+fn open_sidecar_tab_entry(
+    s: &mut State,
+    sidecar: codenomad_client::sidecars::SideCar,
+    backend: Option<crate::backend::Backend>,
+    bind: Option<&dyn Fn(&mut State)>,
     tx: &mut Tx,
 ) -> bool {
     if s.workspace.is_none() {
@@ -469,6 +511,10 @@ pub(crate) fn open_sidecar_in_tab(
         append_tab(s, Tab::SideCar(sidecar.id.clone()), tx);
     } else {
         return false;
+    }
+    if let Some(bind) = bind {
+        bind(s);
+        capture(s);
     }
     if let Some((_, opened)) = s
         .workspace

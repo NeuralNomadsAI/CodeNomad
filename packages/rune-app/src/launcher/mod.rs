@@ -29,6 +29,7 @@ pub(crate) mod placement;
 mod poll;
 mod projects;
 pub(crate) mod recent;
+pub(crate) mod remote_sidecars;
 #[cfg(target_arch = "wasm32")]
 mod reopen;
 mod reply;
@@ -142,6 +143,7 @@ pub fn browse(s: &mut State, tx: &mut Tx) {
 pub struct Launcher {
     pub(crate) saved_server: Option<saved_server::Selection>,
     saved_server_connecting: bool,
+    remote_sidecars: remote_sidecars::RemoteSideCars,
     home_server: Option<saved_server::Connection>,
     pub address: TextEdit,
     pub password: TextEdit,
@@ -440,6 +442,7 @@ impl Launcher {
         Self {
             saved_server: None,
             saved_server_connecting: false,
+            remote_sidecars: Default::default(),
             home_server: None,
             address: TextEdit::new(crate::platform::default_backend()),
             password: TextEdit::new(crate::platform::setting("RUNE_PASSWORD").unwrap_or_default()),

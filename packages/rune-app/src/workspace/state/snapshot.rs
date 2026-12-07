@@ -40,7 +40,17 @@ impl Ui {
         } else {
             Some(active.min(refs.len() - 1))
         };
-        let mut tabs: Vec<Tab> = refs.iter().map(|e| e.saved.clone()).collect();
+        // A saved server's SideCar is not restored: its tab saves as a blank tab.
+        let mut tabs: Vec<Tab> = refs
+            .iter()
+            .map(|e| {
+                if e.remote_sidecar.is_some() {
+                    Tab::Blank
+                } else {
+                    e.saved.clone()
+                }
+            })
+            .collect();
         // Resync pending closed-draft projections across all matching tabs (open + stashed,
         // in refs order) for any session projected on the stashed temporary tab, updating both
         // snapshot drafts and snapshot-local provenance 1-to-1 so stale projections are dropped,
