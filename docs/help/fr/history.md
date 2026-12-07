@@ -7,7 +7,7 @@ L’historique enregistré, ce que la transcription affiche actuellement et le c
 1. Ouvrez **Rechercher dans l'historique du chat** dans l’en-tête de conversation, ou utilisez son raccourci configuré (**Ctrl/Cmd+F** par défaut).
 2. Sélectionnez **Session entière** ou **Workspace entier** et saisissez un terme.
 3. Activez **Inclure les outils et réflexions** si vous avez besoin du contenu technique en plus du texte lisible.
-4. Sélectionnez un extrait. Dans **Session entière**, utilisez **Résultats suivants** pour parcourir les pages chronologiques.
+4. Sélectionnez un extrait. Dans **Session entière**, les résultats les plus récents s’affichent en premier. Utilisez **Résultats suivants** pour voir les résultats plus anciens.
 
 **Session entière** recherche une expression littérale sans tenir compte de la casse dans l’historique enregistré. **Workspace entier** classe les résultats de l’arborescence et des worktrees autorisés du projet ouvert à partir de six termes au maximum et affiche les 40 meilleurs dans une liste. Le meilleur résultat de chaque conversation apparaît d’abord, avec son titre et son worktree actuel dans l’ordre du classement. Les termes sont surlignés dans les extraits et dans la conversation après **Ouvrir dans la session**. Le contenu recherché comprend le texte lisible et, en option, les outils et réflexions.
 

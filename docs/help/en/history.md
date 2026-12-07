@@ -7,7 +7,7 @@ Stored history, what the transcript currently displays and the model's compacted
 1. Open **Search chat history** in the conversation header, or use its configured shortcut (default **Ctrl/Cmd+F**).
 2. Select **Entire session** or **Entire workspace** and enter a search term.
 3. Enable **Include tools and thinking** if you need technical content as well as readable text.
-4. Select an excerpt. In **Entire session**, use **Next results** to continue through chronological pages.
+4. Select an excerpt. In **Entire session**, results appear newest first. Use **Next results** to see older matches.
 
 **Entire session** matches a literal phrase case-insensitively across stored history. **Entire workspace** ranks the opened project's authorized directory tree and worktrees using up to six query terms, showing at most 40 best results in one list. Each conversation's best hit comes first, with titles and current worktree labels kept in rank order. Query terms are highlighted in excerpts and in the destination transcript after **Open in session**. Searchable content is readable text plus the optional tools and thinking content.
 

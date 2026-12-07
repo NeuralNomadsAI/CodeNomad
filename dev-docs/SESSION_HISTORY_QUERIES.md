@@ -4,8 +4,9 @@
 
 Rune's non-modal transcript search opens from the header or the `session-search`
 shortcut. It debounces text edits by 250 ms and requires at least three UTF-16
-units. Conversation scope uses literal chronological pages. Workspace scope
-uses ranked windows and carries its term highlights into the destination.
+units. Conversation scope uses literal search with newest-first pages.
+Workspace scope uses ranked windows and carries its term highlights into the
+destination.
 The command palette plans technical cleanup against the same stored history.
 See [bounded navigation](SESSION_HISTORY_NAVIGATION.md).
 
@@ -66,9 +67,11 @@ Oversized or unsupported content is counted as skipped and reported to the UI.
 Never add an index, trigger, FTS table or persistent transcript copy.
 
 Cursors bind scope and query; the broker also binds the authorized directory
-inventory. Each location scan uses a numeric rowid ceiling from its first
-page. SQLite can reuse a deleted maximum rowid in `session_message`, so a new
-message can appear on a later page if its rowid falls within the cursor range.
+inventory. Conversation search cursors also bind the newest-first order and
+resume below the last scanned native sequence. Each literal scan keeps a
+numeric rowid ceiling from its first page. SQLite can reuse a deleted maximum
+rowid in `session_message`, so a new message can appear on a later page if it
+meets both the rowid ceiling and the continuation bounds.
 Rune publishes incremental literal results and scanned counts for the current
 page, resetting on pagination or a new query. The technical switch changes the
 query; the UI admits search reads only for a valid query.
@@ -79,7 +82,7 @@ edits/deletes/moves can affect later pages, and different locations start at
 different times.
 
 Conversation search is literal and case-insensitive, with one matching excerpt per message
-(up to 320 characters), in stored row order. It searches text, reasoning, tool
+(up to 320 characters), in descending native sequence order. It searches text, reasoning, tool
 names/arguments/text output/errors and readable native user/system/synthetic/
 skill/shell/compaction text, skipping attachments and opaque continuation state.
 With the technical-content switch off, SQLite reads/parses the stored JSON

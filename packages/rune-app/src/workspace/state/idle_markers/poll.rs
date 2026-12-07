@@ -24,16 +24,13 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         changed |= apply_hints(ui, s, generation, hints, now, keep_unseen);
     }
     let active_index = ui.active;
-    let window_focused = s.notifications.main_window_focused();
-    let has_pending_interruption = s.agent.as_ref().is_some_and(|a| {
-        a.has_own_permissions() || a.has_own_forms() || (!a.dock_collapsed && !a.ids().is_empty())
-    });
-    let viewing_chat = window_focused && !s.screen.is_launcher() && !has_pending_interruption;
+    let viewing_chat = super::api::viewing_chat(s);
     let shared_conn = s.screen.launcher().and_then(|l| l.connection.clone());
     let auth_required = s
         .screen
         .launcher()
         .is_some_and(|l| l.authentication_required);
+    let mut viewed = None;
 
     for index in 0..ui.entries.len() {
         let is_active = index == active_index;
@@ -479,6 +476,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 ui.entries[index]
                     .idle_markers
                     .mark_viewed(&viewed_id, keep_unseen, known_root);
+                viewed = Some(viewed_id);
             }
         }
 
@@ -492,6 +490,19 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             ui.entries[index].idle_markers.last_visible = visible;
             changed = true;
         }
+    }
+    if let Some(session) = viewed {
+        // Tabs on the same project track the same conversation: seen in one is seen in all.
+        for index in 0..ui.entries.len() {
+            if index != active_index && ui.entries[index].idle_markers.tracks(&session) {
+                let known_root = entry_knows_root(&ui.entries[index], false, s, &session);
+                changed |=
+                    ui.entries[index]
+                        .idle_markers
+                        .mark_viewed(&session, keep_unseen, known_root);
+            }
+        }
+        changed |= s.notifications.read_session(&session);
     }
     changed
 }

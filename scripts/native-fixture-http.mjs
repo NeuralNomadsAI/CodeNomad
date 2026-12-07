@@ -6,6 +6,7 @@ import {createRequire} from 'node:module'
 import net,{isIP} from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
+import {fixtureEndpoint} from './native-fixture-proof.mjs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {
   attestPeerWithRetry,
@@ -780,7 +781,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
   let relayPort=0,closePromise=null
   const relayCookieMap=new Map()
   const clientGate=createClientPidGate(()=>relayPort)
-  const server=createServer(async(req,res)=>{
+  const server=(requireClientAttestation ? fixtureEndpoint : createServer)(async(req,res)=>{
     const url=relayTarget(req,res,base.origin)
     if(!url)return
     if(requireClientAttestation){

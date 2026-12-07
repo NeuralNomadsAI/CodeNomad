@@ -2,7 +2,7 @@
 // scroll and a short one, new conversations, and a scripted reply to every prompt.
 import {randomUUID} from 'node:crypto'
 import {appendFile} from 'node:fs/promises'
-import {createServer} from 'node:http'
+import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {FixtureStore} from './fixture-store.mjs'
 import {responseFor,textStream} from './fixture-response.mjs'
 
@@ -35,7 +35,7 @@ export async function syntheticOpenCode({project,password,requests}) {
     if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new SyntaxError('Expected JSON object')
     return parsed
   }
-  const server=createServer(async(req,res)=>{
+  const server=fixtureEndpoint(async(req,res)=>{
     let pathname=req.url??'/'
     const note=status=>void appendFile(requests,`${status} ${req.method} ${pathname}\n`).catch(()=>{})
     const json=(value,status=200)=>{

@@ -1,6 +1,6 @@
 // Run both CI scenarios, or compare independent builds with --mode counters --levels 8,32.
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -12,6 +12,7 @@ import { seed, waitIdle, withSampleSessions } from "./seed.mjs"
 import { withTui } from "./tui.mjs"
 import { withRune } from "./rune.mjs"
 import { isLocalAbsolutePath } from "../native-fixture-http.mjs"
+import { temporaryFixtureRoot } from "../native-fixture-root.mjs"
 
 const { values, positionals: [binary] } = parseArgs({
   allowPositionals: true, options: {
@@ -36,7 +37,8 @@ assert(Number.isInteger(rounds) && rounds > 0 && rounds * (trees.length + 1 + Nu
 assert(Number.isInteger(chunks) && chunks >= 8 && chunks <= 9999 && Number.isInteger(turns) && turns > 0)
 assert(levels === undefined || (new Set(levels).size === levels.length && levels.every(n => Number.isInteger(n) && n >= 1 && n <= 32)))
 assert(isLocalAbsolutePath(binary ?? ""), "Usage: node scripts/perf/bench.mjs /absolute/local/path/to/opencode")
-const root = await mkdtemp(path.join(await mkdir(privatePath(runDirectory), { recursive: true }).then(() => privatePath(runDirectory)), "perf-"))
+await mkdir(privatePath(runDirectory), { recursive: true })
+const root = temporaryFixtureRoot(path.join(privatePath(runDirectory), "perf-"))
 const results = path.join(root, "results")
 await mkdir(results)
 console.log(`Benchmark results: ${results}`)

@@ -11,6 +11,7 @@ use std::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::bench::checked_fixture_path as confined;
 use crate::{extensions::artifact, files::node_path::Style};
 
 pub(super) const DISCOVERY_MAX_CHILDREN: usize = 256;
@@ -61,7 +62,8 @@ pub(super) fn discovery_entrypoint_shape(style: Style, child: &str, file: &str) 
 /// Three-valued selection: `Some(Some(path))` = exact selected entrypoint,
 /// `Some(None)` = provably skipped / empty, `None` = uncertain.
 pub(super) fn selected_entrypoint(directory: &Path) -> Option<Option<PathBuf>> {
-    let entries: Vec<fs::DirEntry> = fs::read_dir(directory).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let entries: Vec<fs::DirEntry> =
+        fs::read_dir(confined(directory).ok()?).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
     if entries.len() > DISCOVERY_MAX_CHILDREN {
         return None;
     }
@@ -88,6 +90,7 @@ pub(super) fn selected_entrypoint(directory: &Path) -> Option<Option<PathBuf>> {
             return None;
         }
         let file = directory.join(only);
+        confined(&file).ok()?;
         let meta = fs::metadata(&file).ok()?;
         if !meta.is_file() {
             return None;
@@ -105,6 +108,7 @@ pub(super) fn selected_entrypoint(directory: &Path) -> Option<Option<PathBuf>> {
 
 /// `discoveryEntrypointOf` (`plugin-discovery-loaders.ts:35`).
 pub(super) fn discovery_entrypoint_of(child: &Path) -> Option<Option<PathBuf>> {
+    confined(child).ok()?;
     let meta = match fs::metadata(child) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(None),
@@ -126,6 +130,7 @@ pub(super) fn discovery_entrypoint_of(child: &Path) -> Option<Option<PathBuf>> {
 
 /// `declaredEntrypointOf` (`plugin-discovery-loaders.ts:54`).
 pub(super) fn declared_entrypoint_of(target: &Path) -> Option<Option<PathBuf>> {
+    confined(target).ok()?;
     let meta = match fs::metadata(target) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(None),
@@ -141,10 +146,11 @@ pub(super) struct ResolvedInventoryItem {
     pub(super) real: PathBuf,
 }
 
-pub(super) fn resolve_inventory_item(id: String, service: String) -> ResolvedInventoryItem {
+pub(super) fn resolve_inventory_item(id: String, service: String) -> Option<ResolvedInventoryItem> {
     let path = PathBuf::from(&service);
+    confined(&path).ok()?;
     let real = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    ResolvedInventoryItem { id, service, path, real }
+    Some(ResolvedInventoryItem { id, service, path, real })
 }
 
 /// `reportingEntries` (`plugin-discovery-loaders.ts:144`).
@@ -152,6 +158,9 @@ pub(super) fn reporting_entries<'a>(
     entrypoint: &Path,
     inventory: &'a [ResolvedInventoryItem],
 ) -> Vec<&'a ResolvedInventoryItem> {
+    if confined(entrypoint).is_err() {
+        return Vec::new();
+    }
     let real = dunce::canonicalize(entrypoint).unwrap_or_else(|_| entrypoint.to_path_buf());
     inventory.iter().filter(|entry| entry.path == entrypoint || entry.real == real).collect()
 }
@@ -166,6 +175,7 @@ pub(super) fn discovery_loaders(
     let mut loaders = Vec::new();
     for folder in folders {
         let host_folder = Path::new(folder);
+        confined(host_folder).ok()?;
         let children = match fs::read_dir(host_folder) {
             Ok(rd) => rd.collect::<Result<Vec<_>, _>>().ok()?,
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => continue,
@@ -375,7 +385,7 @@ fn desktop_plugin_ids(bundle: &[u8]) -> Vec<String> {
 /// `readManagedDesktopPlugins` (`desktop-plugin-managed.ts:79`) on the host filesystem.
 pub(super) fn read_managed_desktop_plugins(global_dir: &str, style: Style) -> Vec<ManagedDesktopPlugin> {
     let directory = style.join(global_dir, "plugins");
-    let Ok(entries) = fs::read_dir(&directory) else { return Vec::new() };
+    let Ok(entries) = confined(Path::new(&directory)).and_then(fs::read_dir) else { return Vec::new() };
     let mut result = Vec::new();
     for entry in entries.flatten() {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };

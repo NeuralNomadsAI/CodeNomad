@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::bench::{check_opencode_path, isolated_opencode};
 use serde_json::Value;
 
 const LOCK: &str = ".codenomad-opencode-install.lock";
@@ -23,6 +24,38 @@ pub struct Prefix {
 }
 
 impl Prefix {
+    /// Validate every entry before an installer phase moves or deletes whole trees.
+    pub fn check_fixture_tree(&self) -> Result<(), String> {
+        if !isolated_opencode() {
+            return Ok(());
+        }
+        let mut pending = vec![self.root.clone()];
+        while let Some(path) = pending.pop() {
+            check_opencode_path(&path)?;
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && path == self.root => continue,
+                Err(error) => return Err(format!("Cannot inspect the OpenCode fixture installation: {error}")),
+            };
+            #[cfg(windows)]
+            let reparse = {
+                use std::os::windows::fs::MetadataExt;
+                metadata.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let reparse = metadata.file_type().is_symlink();
+            if metadata.is_dir() && !reparse {
+                let entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+                for entry in entries {
+                    pending.push(entry.map_err(|e| e.to_string())?.path());
+                }
+            } else if reparse && path.is_dir() {
+                return Err("OpenCode fixture installation requires real directories".into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn package(&self) -> PathBuf {
         let modules =
             if cfg!(windows) { self.root.join("node_modules") } else { self.root.join("lib").join("node_modules") };
@@ -40,10 +73,62 @@ impl Prefix {
     }
     /// A private installer folder beside the lock; the reference removes leftovers of its name.
     pub fn staging(&self) -> Result<PathBuf, String> {
+        self.check_fixture_tree()?;
         let dir = self.root.join(format!(".codenomad-npm-{}", uuid::Uuid::new_v4().simple()));
+        check_opencode_path(&dir)?;
         fs::create_dir(&dir).map_err(|_| "Cannot create the OpenCode installer folder".to_owned())?;
+        check_opencode_path(&dir)?;
         Ok(dir)
     }
+}
+
+pub fn create_install_dirs(path: &Path) -> std::io::Result<()> {
+    check_opencode_path(path).map_err(std::io::Error::other)?;
+    fs::create_dir_all(path)?;
+    if isolated_opencode() {
+        check_opencode_path(path).map_err(std::io::Error::other)?;
+        dunce::canonicalize(path)?;
+    }
+    Ok(())
+}
+
+pub fn create_install_file(path: &Path) -> std::io::Result<fs::File> {
+    open_install_output(path, false)
+}
+
+pub fn create_install_archive(path: &Path) -> std::io::Result<fs::File> {
+    open_install_output(path, true)
+}
+
+fn open_install_output(path: &Path, read: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(read).write(true);
+    if !isolated_opencode() {
+        return options.create(true).truncate(true).open(path);
+    }
+    check_opencode_path(path).map_err(std::io::Error::other)?;
+    let file = options.create_new(true).open(path)?;
+    check_opencode_path(path).map_err(std::io::Error::other)?;
+    Ok(file)
+}
+
+pub fn rename_install(from: &Path, to: &Path) -> std::io::Result<()> {
+    check_opencode_path(from).map_err(std::io::Error::other)?;
+    check_opencode_path(to).map_err(std::io::Error::other)?;
+    fs::rename(from, to)?;
+    check_opencode_path(to).map_err(std::io::Error::other)
+}
+
+pub fn unlink_install(path: &Path) -> std::io::Result<()> {
+    // Unlink only the directory entry. An npm shim can be dangling after its
+    // already-validated package was parked for removal.
+    check_opencode_path(path.parent().unwrap_or(path)).map_err(std::io::Error::other)?;
+    fs::remove_file(path)
+}
+
+pub fn remove_install_tree(path: &Path) -> std::io::Result<()> {
+    check_opencode_path(path).map_err(std::io::Error::other)?;
+    fs::remove_dir_all(path)
 }
 
 /// The installed version of a package folder (its package.json, `@opencode/cli` only).
@@ -57,12 +142,14 @@ pub fn version(package: &Path) -> Option<String> {
 pub struct Lock(PathBuf);
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = unlink_install(&self.0);
     }
 }
 pub fn lock(prefix: &Prefix) -> Result<Lock, super::Error> {
-    fs::create_dir_all(&prefix.root).map_err(|_| super::Error::failed("Cannot create the npm prefix"))?;
+    prefix.check_fixture_tree()?;
+    create_install_dirs(&prefix.root).map_err(|_| super::Error::failed("Cannot create the npm prefix"))?;
     let file = prefix.root.join(LOCK);
+    check_opencode_path(&file)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -82,7 +169,7 @@ pub fn lock(prefix: &Prefix) -> Result<Lock, super::Error> {
         if entry.file_type().is_ok_and(|t| t.is_dir())
             && (name.starts_with(".codenomad-npm-") || name.starts_with(".codenomad-upgrade-"))
         {
-            let _ = fs::remove_dir_all(entry.path());
+            let _ = remove_install_tree(&entry.path());
         }
     }
     Ok(held)
@@ -92,26 +179,32 @@ pub fn lock(prefix: &Prefix) -> Result<Lock, super::Error> {
 /// package (the older previous is parked in `staging` for removal). Renames only, all inside the
 /// prefix: a running daemon keeps its image, and a failed step restores what it moved.
 pub fn swap(prefix: &Prefix, staged: &Path, staging: &Path) -> Result<(), String> {
+    prefix.check_fixture_tree()?;
+    check_opencode_path(staged)?;
+    check_opencode_path(staging)?;
     let (current, previous, parked) = (prefix.package(), prefix.previous(), staging.join("replaced-previous"));
     let failed = |_| "Cannot replace the OpenCode installation".to_owned();
-    fs::create_dir_all(current.parent().unwrap()).map_err(failed)?;
+    create_install_dirs(current.parent().unwrap()).map_err(failed)?;
+    for path in [&current, &previous, &parked] {
+        check_opencode_path(path)?;
+    }
     let had_current = current.exists();
     let had_previous = had_current && previous.exists();
     if had_previous {
-        fs::rename(&previous, &parked).map_err(failed)?;
+        rename_install(&previous, &parked).map_err(failed)?;
     }
-    if had_current && let Err(e) = fs::rename(&current, &previous) {
+    if had_current && let Err(e) = rename_install(&current, &previous) {
         if had_previous {
-            let _ = fs::rename(&parked, &previous);
+            let _ = rename_install(&parked, &previous);
         }
         return Err(failed(e));
     }
-    if let Err(e) = fs::rename(staged, &current) {
+    if let Err(e) = rename_install(staged, &current) {
         if had_current {
-            let _ = fs::rename(&previous, &current);
+            let _ = rename_install(&previous, &current);
         }
         if had_previous {
-            let _ = fs::rename(&parked, &previous);
+            let _ = rename_install(&parked, &previous);
         }
         return Err(failed(e));
     }
@@ -120,20 +213,32 @@ pub fn swap(prefix: &Prefix, staged: &Path, staging: &Path) -> Result<(), String
 
 /// The previous package back in place; the replaced one becomes the previous (reversible).
 pub fn roll_back(prefix: &Prefix, staging: &Path) -> Result<(), String> {
+    prefix.check_fixture_tree()?;
     let (current, previous, parked) = (prefix.package(), prefix.previous(), staging.join("rolled-back"));
+    for path in [&current, &previous, &parked] {
+        check_opencode_path(path)?;
+    }
     let failed = |_| "Cannot restore the previous OpenCode installation".to_owned();
-    fs::rename(&current, &parked).map_err(failed)?;
-    if let Err(e) = fs::rename(&previous, &current) {
-        let _ = fs::rename(&parked, &current);
+    rename_install(&current, &parked).map_err(failed)?;
+    if let Err(e) = rename_install(&previous, &current) {
+        let _ = rename_install(&parked, &current);
         return Err(failed(e));
     }
-    fs::rename(&parked, &previous).map_err(failed)
+    rename_install(&parked, &previous).map_err(failed)
 }
 
 /// A hard link (as the package's postinstall makes), else a copy.
 pub fn link_or_copy(source: &Path, target: &Path) -> Result<(), String> {
+    check_opencode_path(source)?;
+    check_opencode_path(target)?;
     fs::hard_link(source, target)
-        .or_else(|_| fs::copy(source, target).map(|_| ()))
+        .or_else(|_| {
+            if isolated_opencode() {
+                std::io::copy(&mut fs::File::open(source)?, &mut create_install_file(target)?).map(|_| ())
+            } else {
+                fs::copy(source, target).map(|_| ())
+            }
+        })
         .map_err(|_| "Cannot place the OpenCode binary".to_owned())?;
     #[cfg(unix)]
     {
@@ -145,13 +250,17 @@ pub fn link_or_copy(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn replace(file: &Path, content: &[u8]) -> Result<(), String> {
+    check_opencode_path(file)?;
     if fs::read(file).is_ok_and(|c| c == content) {
         return Ok(());
     }
     let temp = file.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-    let written = fs::write(&temp, content).and_then(|_| fs::rename(&temp, file));
+    check_opencode_path(&temp)?;
+    let written = create_install_file(&temp)
+        .and_then(|mut output| output.write_all(content))
+        .and_then(|_| rename_install(&temp, file));
     if written.is_err() {
-        let _ = fs::remove_file(&temp);
+        let _ = unlink_install(&temp);
     }
     written.map_err(|_| "Cannot publish the OpenCode terminal command".into())
 }
@@ -159,8 +268,9 @@ fn replace(file: &Path, content: &[u8]) -> Result<(), String> {
 /// npm's `cmd-shim` (Windows: `.cmd`, `.ps1` and `sh` beside each other) or a relative symlink
 /// in `bin/`, for every command the manifest's `bin` names.
 pub fn publish_commands(prefix: &Prefix, names: &[String]) -> Result<(), String> {
+    prefix.check_fixture_tree()?;
     let commands = prefix.commands();
-    fs::create_dir_all(&commands).map_err(|_| "Cannot publish the OpenCode terminal command".to_owned())?;
+    create_install_dirs(&commands).map_err(|_| "Cannot publish the OpenCode terminal command".to_owned())?;
     for name in names {
         if name.is_empty() || name.contains(['/', '\\', ':', '.']) {
             return Err("Invalid OpenCode command name".into());
@@ -187,8 +297,10 @@ pub fn publish_commands(prefix: &Prefix, names: &[String]) -> Result<(), String>
                     continue;
                 }
                 let temp = commands.join(format!(".{name}.{}", uuid::Uuid::new_v4().simple()));
+                check_opencode_path(&link)?;
+                check_opencode_path(&temp)?;
                 std::os::unix::fs::symlink(target, &temp)
-                    .and_then(|_| fs::rename(&temp, &link))
+                    .and_then(|_| rename_install(&temp, &link))
                     .map_err(|_| "Cannot publish the OpenCode terminal command".to_owned())?;
             }
         }
@@ -258,7 +370,7 @@ pub async fn register_path(bin: &Path) -> Result<(), String> {
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         let mut command =
-            tokio::process::Command::new(Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
+            crate::bench::command(Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
         command.args([
             "-NoProfile",
             "-NonInteractive",
@@ -272,7 +384,7 @@ pub async fn register_path(bin: &Path) -> Result<(), String> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let status = tokio::time::timeout(std::time::Duration::from_secs(15), command.status()).await;
+        let status = tokio::time::timeout(std::time::Duration::from_secs(15), crate::bench::status(&mut command)).await;
         if !matches!(status, Ok(Ok(s)) if s.success()) {
             return Err("Could not register the user terminal PATH".into());
         }

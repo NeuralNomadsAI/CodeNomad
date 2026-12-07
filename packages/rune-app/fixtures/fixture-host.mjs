@@ -2,15 +2,17 @@ import assert from 'node:assert/strict'
 import {writeFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
-import {createAttestedFetch,createStreamRedactor,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
+import {createAttestedFetch,createStreamRedactor,fixtureTarget,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
+import {prepareRustFixtureLaunch} from '../../../scripts/native-fixture-environment.mjs'
 
 const activeChildren=new Set()
 const signalAborts=new Set()
 const signalPreCleanups=new Set()
 const signalCleanups=new Set()
+const signalFinalizers=new Set()
 let cleaningSignals=false,signalHooked=false
 function updateSignalHooks(){
-  const active=activeChildren.size+signalAborts.size+signalPreCleanups.size+signalCleanups.size>0
+  const active=activeChildren.size+signalAborts.size+signalPreCleanups.size+signalCleanups.size+signalFinalizers.size>0
   if(active&&!signalHooked){signalHooked=true;process.on('SIGINT',onSignal);process.on('SIGTERM',onSignal)}
   else if(!active&&signalHooked){signalHooked=false;process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal)}
 }
@@ -18,6 +20,7 @@ function onSignal(signal){
   if(cleaningSignals)return
   cleaningSignals=true
   for(const abort of [...signalAborts])try{abort()}catch{}
+  const finalizers=[...signalFinalizers]
   const teardown=(async()=>{
     await Promise.allSettled([...signalPreCleanups].map(cleanup=>cleanup()))
     while(activeChildren.size>0){
@@ -28,7 +31,15 @@ function onSignal(signal){
     await Promise.allSettled([...signalCleanups].map(cleanup=>cleanup()))
   })()
   Promise.race([teardown,delay(10000,undefined,{ref:false})])
-    .finally(()=>process.exit(signal==='SIGINT'?130:143))
+    .catch(()=>{})
+    .then(()=>Promise.allSettled(finalizers.map(cleanup=>Promise.resolve().then(cleanup))))
+    .then(results=>{
+      for(const result of results){
+        if(result.status==='rejected')console.error('Fixture cleanup failed:',result.reason)
+        else if(typeof result.value==='function')try{result.value()}catch(error){console.error('Fixture cleanup failed:',error)}
+      }
+      process.exit(signal==='SIGINT'?130:143)
+    })
 }
 export function fixtureShuttingDown(){return cleaningSignals}
 export function registerFixtureChild(stop){
@@ -40,30 +51,31 @@ export function registerFixtureChild(stop){
   updateSignalHooks()
   return ()=>{activeChildren.delete(stop);updateSignalHooks()}
 }
-export function onFixtureSignal(cleanup,abort,{beforeChildren=false}={}){
+export function onFixtureSignal(cleanup,abort,{beforeChildren=false,untilSettled=false}={}){
   if(abort)signalAborts.add(abort)
-  const target=beforeChildren?signalPreCleanups:signalCleanups
+  const target=untilSettled?signalFinalizers:beforeChildren?signalPreCleanups:signalCleanups
   target.add(cleanup)
   updateSignalHooks()
   return ()=>{if(abort)signalAborts.delete(abort);target.delete(cleanup);updateSignalHooks()}
 }
 
-export async function until(check,label,ms=20000){
+export async function until(check,label,ms=20000,signal){
   const end=Date.now()+ms
   do{
+    signal?.throwIfAborted()
     const value=await check()
     if(value)return value
-    await delay(50)
+    await delay(50,undefined,{signal})
   }while(Date.now()<end)
   throw Error(`Timed out: ${label}`)
 }
 
-export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=[],gate=false}){
+export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=[],gate=false,fixtureRoot}){
   assert(env,'An explicit fixture environment is required')
   assert(!cleaningSignals,'Fixture shutting down')
   assert(!(gate&&shutdown),'Fixture gate cannot be combined with stdin shutdown')
   const group=process.platform!=='win32'
-  const child=spawnFixtureChild(binary,args,{cwd,env:withoutFixtureProxy(env),detached:group,graceMs,gate,windowsHide:true,stdio:[shutdown||gate?'pipe':'ignore','pipe','pipe']})
+  const child=spawnFixtureChild(binary,args,{cwd,env:withoutFixtureProxy(env),fixtureRoot,detached:group,graceMs,gate,windowsHide:true,stdio:[shutdown||gate?'pipe':'ignore','pipe','pipe']})
   const startedBy=new Date()
   let output='',stdout='',error,stopping
   const sanitize=text=>redactSecrets(text,redact)
@@ -105,6 +117,11 @@ export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=
 
 export const rustOrigin=stdout=>stdout.match(/^(http:\/\/127\.0\.0\.1:\d+)\r?\n/m)?.[1]
 
+export function launchRustFixture(binary,args,options){
+  const launch=prepareRustFixtureLaunch(args,options.env)
+  return launchFixture(binary,launch.args,{...options,env:launch.env})
+}
+
 export async function signInFixture(origin,password,targetPid){
   assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
   assert(Number.isSafeInteger(targetPid)&&targetPid>0,'Attested target PID is required for signInFixture')
@@ -127,16 +144,21 @@ export async function signInFixture(origin,password,targetPid){
     const cookieValue=pair.slice(eq+1).trim()
     const cookieHeader=`${cookieName}=${cookieValue}`
     const state={cookies:[{name:cookieName,value:cookieValue,domain:'127.0.0.1',path:'/',expires:-1,httpOnly:true,secure:false,sameSite:'Lax'}],origins:[]}
-    const call=async(method,pathname,options={})=>{
-      const url=new URL(pathname,origin).href
-      const headers=new Headers(options.headers??{})
+    const fetch=(pathname,init={})=>{
+      const url=fixtureTarget(pathname,origin)
+      assert(url,'Expected a path on the owned CodeNomad origin')
+      const headers=new Headers(init.headers)
       headers.set('cookie',cookieHeader)
+      return attested(url,{...init,headers,redirect:'error',signal:init.signal??AbortSignal.timeout(15000)})
+    }
+    const call=async(method,pathname,options={})=>{
+      const headers=new Headers(options.headers)
       let body
       if(options.data!==undefined){
         headers.set('content-type','application/json')
         body=JSON.stringify(options.data)
       }
-      const res=await attested(url,{method,headers,body,signal:AbortSignal.timeout(options.timeout??15000)})
+      const res=await fetch(pathname,{method,headers,body,signal:AbortSignal.timeout(options.timeout??15000)})
       const rawBody=Buffer.from(await res.arrayBuffer())
       return {
         status:()=>res.status,
@@ -148,6 +170,7 @@ export async function signInFixture(origin,password,targetPid){
       }
     }
     return {
+      fetch,
       get:(pathname,options)=>call('GET',pathname,options),
       post:(pathname,options)=>call('POST',pathname,options),
       put:(pathname,options)=>call('PUT',pathname,options),

@@ -6,6 +6,9 @@ import {copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rename,
 import {createServer} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import {adoptLegacyFixtureRoot,createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
+import {assertNoSystemOpenCodeConfig} from '../../../scripts/native-fixture-environment.mjs'
+import {fixtureOpenCodeFetch} from '../../../scripts/native-fixture-location.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
@@ -13,7 +16,7 @@ import {privatePath, runDirectory} from '../../../scripts/perf/isolation.mjs'
 import {privateEnvironment} from './private-profile.mjs'
 import {launchFixture,onFixtureSignal} from './fixture-host.mjs'
 import {createAttestedFetch,createAttestedRelay,fixtureFetch,fixtureTarget,isLocalAbsolutePath,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable,verifyLoopbackListenerOwner} from '../../../scripts/native-fixture-http.mjs'
-export {fixtureTarget,isLocalAbsolutePath,verifyLoopbackListenerOwner}
+export {assertNoSystemOpenCodeConfig,fixtureTarget,isLocalAbsolutePath,verifyLoopbackListenerOwner}
 
 export const args=process.argv.slice(2).filter((arg,i,all)=>arg!=='--opencode'&&all[i-1]!=='--opencode')
 const marker='.rune-private-opencode'
@@ -31,32 +34,14 @@ export async function ensurePrivateGitRepo(project,profile,env){
   if(existsSync(path.join(project,'.git')))return
   await execFileAsync('git',['-c','core.hooksPath=','init','--quiet','--template=',project],{
     windowsHide:true,timeout:30000,
-    env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(profile,'empty.gitconfig'),GIT_TEMPLATE_DIR:'',GIT_CEILING_DIRECTORIES:profile},
+    env:{...env,GIT_CEILING_DIRECTORIES:profile},
   })
-}
-
-export async function assertNoSystemOpenCodeConfig(){
-  if(process.platform==='win32')return
-  const paths=process.platform==='darwin'
-    ? ['/Library/Application Support/opencode',
-       path.join('/Library/Managed Preferences',os.userInfo().username,'ai.opencode.managed.plist'),
-       '/Library/Managed Preferences/ai.opencode.managed.plist']
-    : ['/etc/opencode']
-  for(const candidate of paths){
-    let stat
-    try{stat=await lstat(candidate)}catch(error){if(error.code==='ENOENT')continue;throw error}
-    if(stat.isDirectory()){
-      const entries=await readdir(candidate)
-      assert.equal(entries.length,0,`Host system OpenCode config must be empty for private fixtures: ${candidate}`)
-    }else{
-      throw Error(`Host system OpenCode config must be absent for private fixtures: ${candidate}`)
-    }
-  }
 }
 
 export async function attestNative(origin,child,authorization,request=fixtureFetch,...rest){
   const pid=rest.length?rest[0]:child.pid
-  const verifyOwner=rest.length>1?rest[1]:(request===fixtureFetch?verifyLoopbackListenerOwner:async()=>{})
+  const verifyOwner=rest[1]??(request===fixtureFetch?verifyLoopbackListenerOwner:async()=>{})
+  const fixtureRoot=rest[2]
   const endpoint=new URL(origin)
   assert(endpoint.protocol==='http:'&&endpoint.hostname==='127.0.0.1'&&endpoint.pathname==='/'&&
     !endpoint.search&&!endpoint.hash&&!endpoint.username&&!endpoint.password&&endpoint.port&&endpoint.port!=='0',
@@ -71,6 +56,7 @@ export async function attestNative(origin,child,authorization,request=fixtureFet
   assert(Number.isSafeInteger(pid)&&pid>0,`Fixture child did not report its PID; ${forbidden}`)
   alive()
   const transport=liveTransport?createAttestedFetch(endpoint.origin,Number(endpoint.port),pid,verifyOwner):request
+  const scopedTransport=fixtureRoot?fixtureOpenCodeFetch(fixtureRoot,transport):transport
   const send=async(route,init={})=>{
     const url=fixtureTarget(route instanceof Request?route.url:route,endpoint)
     assert(url,`Fixture cannot address another OpenCode endpoint; ${forbidden}`)
@@ -79,7 +65,7 @@ export async function attestNative(origin,child,authorization,request=fixtureFet
     headers.set('authorization',authorization)
     const signal=init.signal??(route instanceof Request?route.signal:null)
     const timeout=AbortSignal.timeout(30000)
-    return transport(route instanceof Request?route:url,{...init,headers,redirect:'error',
+    return scopedTransport(route instanceof Request?route:url,{...init,headers,redirect:'error',
       signal:url.pathname==='/api/event'&&signal?signal:signal?AbortSignal.any([signal,timeout]):timeout})
   }
   const read=async(route,init={})=>{
@@ -384,13 +370,16 @@ async function purgeCrashResidues(profile){
 
 export async function withNative(run,{profile,pruning=true,denyAllTools=false}={}){
   const cli=resolveLocalExecutable(requirePrivateCli(),'OpenCode binary')
-  await assertNoSystemOpenCodeConfig()
+  assertNoSystemOpenCodeConfig()
   const fresh=!profile
   const supplied=profile
   profile=privatePath(profile??path.join(runDirectory,`trial-rune-live-${randomUUID()}`))
-  if(supplied)assert.equal(profile,supplied,'Expected an unlinked private fixture profile')
+  if(supplied){
+    assert.equal(profile,supplied,'Expected an unlinked private fixture profile')
+    assert(/^trial-rune-live-/.test(path.basename(profile)),'Expected a private Rune fixture profile')
+  }
   if(fresh){
-    await mkdir(path.dirname(profile),{recursive:true});await mkdir(profile)
+    await mkdir(path.dirname(profile),{recursive:true});createFixtureRoot(profile)
     await writeFile(path.join(profile,marker),'Rune private OpenCode v1\n',{flag:'wx'})
   }else{
     const profileStat=await lstat(profile)
@@ -462,12 +451,13 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
         await validatePrivateTree(profile)
       }
       assert.equal(await readFile(path.join(profile,marker),'utf8'),'Rune private OpenCode v1\n')
+      if(!fresh)adoptLegacyFixtureRoot(profile)
       checkActive()
       const project=owned('project')
       config=owned(`native-config-${randomUUID()}`)
       runtime=owned(`native-runtime-${randomUUID()}`)
       const database=owned('opencode.db')
-      await mkdir(project,{recursive:true});await mkdir(config);await mkdir(runtime)
+      await mkdir(project,{recursive:true});await mkdir(config);createFixtureRoot(runtime)
       checkActive()
       executable=path.join(profile,`opencode-${randomUUID()}${process.platform==='win32'?'.exe':''}`)
       await copyFile(cli,executable)
@@ -483,15 +473,14 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       }}}
       if(denyAllTools)configContent.permissions=[{action:'*',resource:'*',effect:'deny'}]
       const programData=path.join(runtime,'win-program-data')
-      const runtimeEnv=await privateEnvironment(runtime)
+      const runtimeEnv={...await privateEnvironment(runtime),ProgramData:programData}
       const env={...runtimeEnv,OPENCODE_TEST_HOME:path.join(runtime,'home'),
         OPENCODE_CONFIG_DIR:config,OPENCODE_DB:database,
         OPENCODE_CONFIG_PROJECT_DISABLE:'1',OPENCODE_DISABLE_PROJECT_CONFIG:'1',
         OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',
         OPENCODE_DISABLE_AUTOUPDATE:'true',OPENCODE_SERVER_PASSWORD:password,
-        GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(runtime,'empty.gitconfig'),GIT_TEMPLATE_DIR:'',
         GIT_CEILING_DIRECTORIES:profile,
-        ProgramData:programData,npm_config_userconfig:path.join(runtime,'empty.npmrc'),
+        npm_config_userconfig:path.join(runtime,'empty.npmrc'),
         npm_config_globalconfig:path.join(runtime,'empty-global.npmrc'),npm_config_cache:path.join(runtime,'npm-cache'),
         OPENCODE_CONFIG_CONTENT:JSON.stringify(configContent),
       }
@@ -520,7 +509,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
         }finally{pruningActive=false}
       }
       checkActive()
-      daemon=launchFixture(executable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,env,redact:[password],gate:true})
+      daemon=launchFixture(executable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,fixtureRoot:profile,env,redact:[password],gate:true})
       try{
         assert(Number.isSafeInteger(daemon.child.pid)&&daemon.child.pid>0,'Daemon supervisor PID unavailable')
         trackedSupervisorPid=daemon.child.pid
@@ -538,7 +527,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       ])
       trackedDaemonPid=pid
       await lock.setDaemonPid(pid)
-      attested=await attestNative(origin,daemon.child,authorization,fixtureFetch,pid)
+      attested=await attestNative(origin,daemon.child,authorization,fixtureFetch,pid,undefined,profile)
       nativeRelay=await createAttestedRelay(origin,pid,{requireClientAttestation:true,injectAuthorization:authorization})
       const {read,send}=attested
       checkActive()

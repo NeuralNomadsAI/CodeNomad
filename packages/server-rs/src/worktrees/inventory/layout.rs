@@ -69,6 +69,7 @@ fn file_identity_stamp(path: &Path) -> Option<String> {
 }
 
 fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
+    crate::bench::checked_fixture_path(path).ok()?;
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some(Some(ConfigStamp {
             entry: meta_stamp(&meta)?,
@@ -297,12 +298,14 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, MarkerError> {
 }
 
 pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
-    let mut cur = dunce::canonicalize(path).ok()?;
+    let mut cur = dunce::canonicalize(crate::bench::checked_fixture_path(path).ok()?).ok()?;
     if exact_root && cur != path {
         return None;
     }
     loop {
         let marker = cur.join(".git");
+        // Keep this filesystem walk in the same scope as Git's fixture ceiling.
+        crate::bench::checked_fixture_path(&marker).ok()?;
         match std::fs::symlink_metadata(&marker) {
             Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() && std::fs::metadata(&marker).ok()?.is_dir() => {
                 let common = dunce::canonicalize(&marker).ok()?;
@@ -324,7 +327,14 @@ pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 } else {
                     cur.join(gitdir)
                 };
-                let admin = dunce::canonicalize(&admin_path).ok()?;
+                let checked = |path: &Path| {
+                    if !crate::bench::isolated_opencode() {
+                        return dunce::canonicalize(path).ok();
+                    }
+                    let normalized = files::node_path::Style::host().normalize(path.to_str()?);
+                    physical(&normalized)
+                };
+                let admin = checked(&admin_path)?;
                 let common_marker = admin.join("commondir");
                 let common = if std::fs::symlink_metadata(&common_marker)
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -341,7 +351,7 @@ pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                     } else {
                         admin.join(ct)
                     };
-                    dunce::canonicalize(&common_path).ok()?
+                    checked(&common_path)?
                 } else {
                     admin.clone()
                 };
