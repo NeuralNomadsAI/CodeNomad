@@ -530,6 +530,7 @@ mod tests {
                 .unwrap();
             assert!((1..=2000).contains(&delay));
             assert!(!source.contains("Date.now"));
+            assert!(source.contains(r#"typeof item === "string" ? item.toWellFormed() : item"#));
             if let Some(handle) = handle {
                 assert_eq!(params["objectId"], handle);
                 assert_eq!(
@@ -552,6 +553,10 @@ mod tests {
             |value: &str| evaluate::normalize(&json!({"result":{"value":value}}).to_string());
         assert_eq!(normalize("vnull"), json!({"value":null}));
         assert_eq!(normalize("v[1, false]"), json!({"value":[1,false]}));
+        assert_eq!(
+            normalize("v[\"clipped \u{fffd}\", \"intact 😀\"]"),
+            json!({"value":["clipped \u{fffd}", "intact 😀"]})
+        );
         let exception = |size| {
             evaluate::normalize(
                 &json!({"exceptionDetails":{"exception":{"description":"é".repeat(size)}}})

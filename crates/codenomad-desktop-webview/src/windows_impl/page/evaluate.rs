@@ -34,7 +34,8 @@ const RESULT: &str = r#"
                 return;
             }
             try {
-                const encoded = stringify(value === undefined ? null : value);
+                const encoded = stringify(value === undefined ? null : value,
+                    (_key, item) => typeof item === "string" ? item.toWellFormed() : item);
                 finish(typeof encoded !== "string" ? "i" : encoded.length > {limit} ? "b" : "v" + encoded);
             } catch {
                 finish("i");
