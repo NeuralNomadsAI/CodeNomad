@@ -26,8 +26,6 @@ jobs:
       npm-target: ${{ steps.runtime.outputs.npm-target }}
       npm-update: ${{ steps.runtime.outputs.npm-update }}
       npm-engine: ${{ steps.runtime.outputs.npm-engine }}
-      electron: ${{ steps.runtime.outputs.electron }}
-      electron-node: ${{ steps.runtime.outputs.electron-node }}
       npm-audit: ${{ steps.runtime.outputs.npm-audit }}
       npm-pinned-audit: ${{ steps.runtime.outputs.npm-pinned-audit }}
     steps:
@@ -83,8 +81,6 @@ jobs:
           NPM_PIN: ${{ needs.check.outputs.npm-pin }}
           NPM_TARGET: ${{ needs.check.outputs.npm-target }}
           NPM_ENGINE: ${{ needs.check.outputs.npm-engine }}
-          ELECTRON: ${{ needs.check.outputs.electron }}
-          ELECTRON_NODE: ${{ needs.check.outputs.electron-node }}
           NPM_AUDIT: ${{ needs.check.outputs.npm-audit }}
           NPM_PINNED_AUDIT: ${{ needs.check.outputs.npm-pinned-audit }}
         with:
@@ -92,5 +88,5 @@ jobs:
             const { proposeNpmUpdate } = require('./.github/scripts/runtime-maintenance.cjs');
             const env = process.env;
             await proposeNpmUpdate({ github, context, core, pin: env.NPM_PIN, target: env.NPM_TARGET, engine: env.NPM_ENGINE,
-              nodePin: env.NODE_PIN, electron: env.ELECTRON, electronNode: env.ELECTRON_NODE,
+              nodePin: env.NODE_PIN,
               audit: env.NPM_AUDIT, pinnedAudit: env.NPM_PINNED_AUDIT });

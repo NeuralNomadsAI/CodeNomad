@@ -3,13 +3,12 @@
 import assert from "node:assert/strict"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
-import { createRequire } from "node:module"
 import { createHash } from "node:crypto"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { chromium, _electron } from "playwright"
+import { chromium } from "playwright"
 import { startDeviceUploadFixture } from "../packages/ui/tests/browser/fixtures/device-upload-server.mjs"
 
 assert.equal(process.platform, "win32")
@@ -40,23 +39,16 @@ async function dialog(pid, file) {
 }
 const results = []
 try {
-  for (const host of process.argv[2] ? [process.argv[2]] : ["tauri", "electron"]) {
+  for (const host of ["tauri"]) {
     const profile = path.join(root, host)
     await mkdir(profile)
     for (const folder of ["Desktop", "Documents", "Downloads"]) await mkdir(path.join(profile, folder))
     const sample = path.join(profile, "device-not-in-project.txt")
     await writeFile(sample, "native picker bytes")
-    let app, browser, child, stopped, page, output = ""
+    let browser, child, stopped, page, output = ""
     try {
       let pid
-      if (host === "electron") {
-        const env = { ...process.env, CODENOMAD_TEST_PROFILE: profile, CODENOMAD_TEST_URL: url }
-        delete env.ELECTRON_RUN_AS_NODE
-        delete env.ELECTRON_NO_ASAR
-        app = await _electron.launch({ executablePath: createRequire(import.meta.url)("electron"),
-          args: [path.join(workspace, "scripts/fixtures/attachment-picker-electron.cjs")], env })
-        page = await app.firstWindow(); pid = app.process().pid
-      } else {
+      {
         const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
           !/^(PATH|OPENCODE_.*|XDG_.*|CLI_.*|CODENOMAD_.*|NODE_.*|ELECTRON_.*|WEBVIEW2_.*|HOME|USERPROFILE|APPDATA|LOCALAPPDATA)$/i.test(key)))
         Object.assign(env, { HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, "AppData", "Roaming"), LOCALAPPDATA: path.join(profile, "AppData", "Local"),
@@ -121,7 +113,6 @@ try {
       }
       throw error
     } finally {
-      await app?.close()
       await browser?.close()
       if (child?.pid && child.exitCode === null) {
         await stopFixtureChild(child, stopped)

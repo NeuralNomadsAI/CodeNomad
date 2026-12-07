@@ -46,16 +46,6 @@ string/cancel, fullscreen, pointer lock, clipboard consent, beforeunload, print,
 file selection/drop and WebAuthn availability. Availability is recorded separately
 from authentication success. The page reports absent app IPC/Node globals.
 
-Electron uses `packages/electron-app/tests/browser-capabilities/fixture.ts` bundled
-with esbuild (`--platform=node --format=esm --external:electron`) and run by the
-installed Electron executable (`--loader:.css=text` when bundling). Its own profile directory is mandatory. Set
-`CODENOMAD_FIXTURE_NETWORK=1` to test a trusted HTTPS page (`example.com`) requesting
-the loopback fixture: the permission dialog must identify the HTTPS origin. The
-fixture requires `CODENOMAD_FIXTURE_PROMPT_PRELOAD` pointing to the preview-only
-`electron/preload/browser-prompt.cjs`. Set `CODENOMAD_FIXTURE_PROMPT_TEST=1` for
-assertions covering root/blank-popup prompt strings, empty strings, cancellation,
-page-global isolation, suppressed subframe prompts and selection of entry 25.
-
 For extended qualification, open **Print** and cancel the system print panel;
 select a known local fixture through the native file input and drop it on the HTML
 zone; open **PDF display** and verify its text, then **PDF download** and verify a
@@ -94,7 +84,6 @@ descendant registries and the expected retained/root state, writing the result
 inside the isolated profile. A hidden harness window keeps the event loop alive
 for assertions after owner destruction. The renderer case replaces the neutral
 primary document with the loopback page and uses the production cleanup contract.
-Electron's same flag runs the equivalent production-guest assertions directly.
 
 `CODENOMAD_FIXTURE_CONTROLS=1` opens the focused clipboard, file-picker,
 context-menu and viewport probe. The fixture enables Tauri's `devtools` feature,
@@ -126,12 +115,3 @@ fixture, then run `windows-beforeunload.ps1 -FixtureProcessId <pid>
 and native popup closure, capturing each stage. The driver admits external-browser
 dialog windows only through their live HWND owner chain, restores owned minimized
 windows and refuses covered controls before foreground pointer input.
-
-Electron's `CODENOMAD_FIXTURE_BEFOREUNLOAD_TEST=1` runs equivalent assertions against
-the production guest hooks. Set `CODENOMAD_FIXTURE_DIALOG_DRIVER` to the absolute
-`linux-answer-beforeunload.sh` path and `CODENOMAD_FIXTURE_EVIDENCE` to an isolated
-output directory. The native answer helper needs `xdotool`, ImageMagick and the
-fixture's display; it matches both the owning PID and origin-labelled dialog.
-Run the test process under an external `timeout` too, since a synchronous native
-dialog can block the main JavaScript event loop. These checks cover individual
-popup closure; owning-window/opener teardown is recorded independently.

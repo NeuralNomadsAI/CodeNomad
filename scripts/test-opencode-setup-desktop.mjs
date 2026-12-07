@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtemp, mkdir, readFile, writeFile, readdir, copyFile, open, cp } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, writeFile, readdir, copyFile } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
 import { fileURLToPath } from "node:url"
@@ -17,16 +17,14 @@ assert.equal(process.platform, "win32", "This fixture validates Windows desktop 
 const workspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const root = await mkdtemp(path.join(os.tmpdir(), "opencode", "codenomad-setup-desktop-"))
 console.log(`Evidence: ${root}`)
-const requested = process.argv[2] ?? "both"
 const bootstrapCli = process.argv[3]
-assert.ok(bootstrapCli && path.isAbsolute(bootstrapCli), "Pass host (both/electron/tauri) and absolute fixture CLI used only to configure an isolated service port")
+assert.ok(bootstrapCli && path.isAbsolute(bootstrapCli), "Pass tauri and the absolute fixture CLI used only to configure an isolated service port")
 const oldDaemon = process.argv.includes("--old-daemon")
 const compatibleDaemon = process.argv.includes("--compatible-daemon")
 assert.ok(!(oldDaemon && compatibleDaemon), "Choose one daemon scenario")
 const resumeFolder = process.argv.includes("--resume-folder")
 const privateCopy = process.argv.includes("--private-copy")
 const artifacts = {
-  electron: path.join(workspace, "packages/electron-app/release/win-unpacked/CodeNomad.exe"),
   tauri: process.env.CODENOMAD_FIXTURE_TAURI ?? path.join(workspace, "packages/tauri-app/target/release/codenomad-tauri.exe"),
 }
 const results = []
@@ -43,23 +41,9 @@ async function findPort(directory) {
   }
 }
 for (const [host, sourceExecutable] of Object.entries(artifacts)) {
-  if (requested !== "both" && requested !== host) continue
   const profile = path.join(root, host)
   await mkdir(profile)
-  let executable = sourceExecutable
-  if (host === "electron") {
-    // Packaged Electron filters NODE_OPTIONS on GUI launch. Keep the production
-    // artifact intact and inject the registry guard into a private server copy.
-    const application = path.join(profile, "application")
-    await cp(path.dirname(sourceExecutable), application, { recursive: true })
-    executable = path.join(application, path.basename(sourceExecutable))
-    const bin = path.join(application, "resources/server/dist/bin.js")
-    const source = await readFile(bin, "utf8")
-    const marker = '["--import", loaderArg, cliEntry'
-    assert.ok(source.includes(marker), "Fixture requires the packaged server launcher")
-    await writeFile(bin, source.replace(marker,
-      `["--require", ${JSON.stringify(path.join(workspace, "scripts/fixtures/setup-path-registration.cjs"))}, "--import", loaderArg, cliEntry`))
-  }
+  const executable = sourceExecutable
   const project = path.join(profile, "synthetic-project")
   await mkdir(project)
   const config = path.join(profile, "config.yaml")
@@ -74,9 +58,9 @@ for (const [host, sourceExecutable] of Object.entries(artifacts)) {
     XDG_STATE_HOME: path.join(profile, ".local/state"), XDG_CACHE_HOME: path.join(profile, "xdg-cache"),
     OPENCODE_TEST_HOME: profile, OPENCODE_CONFIG_DIR: path.join(profile, "opencode-config"),
     OPENCODE_CONFIG_PROJECT_DISABLE: "1", OPENCODE_CONFIG_CONTENT: "{}", OPENCODE_DISABLE_MODELS_FETCH: "1",
-    CLI_CONFIG: config, CLI_LOG_LEVEL: "debug", ELECTRON_ENABLE_LOGGING: "1", PATH: `${process.env.SystemRoot}\\System32`,
+    CLI_CONFIG: config, CLI_LOG_LEVEL: "debug", PATH: `${process.env.SystemRoot}\\System32`,
     npm_config_cache: path.join(profile, "npm-cache"), npm_config_userconfig: path.join(profile, "npmrc"),
-    ...(host === "tauri" ? { NODE_OPTIONS: `--require="${path.join(workspace, "scripts/fixtures/setup-path-registration.cjs").replaceAll("\\", "/")}"` } : {}),
+    NODE_OPTIONS: `--require="${path.join(workspace, "scripts/fixtures/setup-path-registration.cjs").replaceAll("\\", "/")}"`,
   })
   for (const key of ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_CONFIG_DIR"]) await mkdir(env[key], { recursive: true })
   if (privateCopy) {
@@ -95,7 +79,7 @@ for (const [host, sourceExecutable] of Object.entries(artifacts)) {
   const record = { host, executable, profile, servicePort, oldDaemon, compatibleDaemon, privateCopy, sha256: createHash("sha256").update(await readFile(executable)).digest("hex"), checks: [] }
   const resources = path.join(path.dirname(executable), "resources")
   record.packagedFiles = {}
-  for (const relative of ["server/dist/opencode-update/service.js", "server/dist/workspaces/opencode-cli-service.js", "server/dist/workspaces/native-service-registration.js", "server/public/index.html", ...(host === "electron" ? ["node/win32-x64/npm/package.json"] : ["node/win32-x64/node.exe", "node/win32-x64/node_modules/npm/package.json"])]) {
+  for (const relative of ["server/dist/opencode-update/service.js", "server/dist/workspaces/opencode-cli-service.js", "server/dist/workspaces/native-service-registration.js", "server/public/index.html", "node/win32-x64/node.exe", "node/win32-x64/node_modules/npm/package.json"]) {
     record.packagedFiles[relative] = createHash("sha256").update(await readFile(path.join(resources, relative))).digest("hex")
   }
   for (const retired of ["opencode-update/legacy-package.js", "opencode/compatibility/requests.js", "opencode/compatibility/events.js"]) {
@@ -236,19 +220,6 @@ for (const [host, sourceExecutable] of Object.entries(artifacts)) {
     }
     await boundedFixtureOperation(() => Promise.all(observerTasks), Date.now() + 12_000, "response observers")
     assert.deepEqual(observerErrors, [])
-    if (host === "electron") {
-      record.backend = await page.evaluate(() => window.electronAPI.getCliStatus())
-      assert.equal(record.backend.state, "ready")
-      await page.evaluate(() => { void window.electronAPI.closeWindow() })
-      // Disconnect while the native shutdown still owns a live CDP endpoint.
-      await boundedFixtureOperation(() => browser.close(), Date.now() + 5_000, "CDP disconnect before shutdown")
-      browser = undefined
-      await until(() => child.exitCode !== null, "Electron graceful shutdown did not complete", 30_000)
-      assert.equal(child.exitCode, 0)
-      assert.throws(() => process.kill(record.backend.pid, 0), { code: "ESRCH" })
-      await (await open(executable, "r+")).close()
-      record.checks.push("packaged Electron backend ready; window close exits cleanly and releases the backend executable")
-    }
     record.pass = true
   } catch (error) {
     record.error = error.stack

@@ -1,12 +1,11 @@
 // Real app + backend + native parent, with a private OpenCode daemon and a deterministic provider:
 // the model opens the conversation through codenomad.inspect/act, then calls OpenCode's own
 // `tools.browser.*` through Code Mode, served by CodeNomad's session preview.
-// Usage: node scripts/qualify-native-browser-app.mjs <app-executable | electron-dev> <opencode-executable> <output-directory>
+// Usage: node scripts/qualify-native-browser-app.mjs <app-executable> <opencode-executable> <output-directory>
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { fixtureChildPid, spawnFixtureChild as spawn } from "./native-fixture-guards.mjs"
 import { createServer } from "node:http"
-import { createRequire } from "node:module"
 import { mkdir, readFile, writeFile, chmod, readdir } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
 import os from "node:os"
@@ -18,15 +17,14 @@ import Fastify from "fastify"
 import staticFiles from "@fastify/static"
 
 const [appPath, cli, output] = process.argv.slice(2)
-const dev = appPath === "electron-dev"
-if (!(dev || path.isAbsolute(appPath ?? "")) || ![cli, output].every(value => value && path.isAbsolute(value))) {
-  throw Error("Usage: node scripts/qualify-native-browser-app.mjs <app-executable | electron-dev> <opencode-executable> <output-directory>")
+if (![appPath, cli, output].every(value => value && path.isAbsolute(value))) {
+  throw Error("Usage: node scripts/qualify-native-browser-app.mjs <app-executable> <opencode-executable> <output-directory>")
 }
 const repo = fileURLToPath(new URL("..", import.meta.url)), root = path.join(output, "private"), project = path.join(root, "project")
 await mkdir(project, { recursive: true })
 const run = randomUUID().slice(0, 8), password = `p7-${randomUUID()}`, title = `Native browser qualification ${run}`
 const { stopWindowsProcessTree } = await tsImport("../packages/server/src/process-tree.ts", import.meta.url)
-let desired, issued, providerError, app, appStarted, ui, vite, viteStarted, daemon, daemonOutput = "", appOutput = "", viteOutput = ""
+let desired, issued, providerError, app, appStarted, ui, daemon, daemonOutput = "", appOutput = ""
 const evidence = []
 
 const fixtureHtml = await readFile(new URL("../packages/tauri-app/tests/browser-parent/app.html", import.meta.url), "utf8")
@@ -120,31 +118,17 @@ try {
   const shared = new OpenCodeSharedService(), client = await shared.client({ kind: "lifecycle", identity: `p7-${run}`, lifecycle })
   const session = await client.session.create({ location: { directory: project }, title })
 
-  let uiUrl
-  if (dev) {
-    // The UI from source, served by Vite as in development.
-    const vitePort = 20000 + Math.floor(Math.random() * 20000)
-    viteStarted = new Date()
-    vite = spawn(process.execPath, [path.join(repo, "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"],
-      { cwd: path.join(repo, "packages/ui"), env: process.env, windowsHide: true })
-    vite.stdout.on("data", chunk => { viteOutput += chunk }); vite.stderr.on("data", chunk => { viteOutput += chunk })
-    await until(() => viteOutput.replace(/\x1b\[[0-9;]*m/g, "").includes(`127.0.0.1:${vitePort}`), 180000, "vite")
-    uiUrl = `http://127.0.0.1:${vitePort}/`
-  } else {
-    ui = Fastify()
-    await ui.register(staticFiles, { root: path.join(repo, "packages/tauri-app/src-tauri/resources/server/public") })
-    ui.setNotFoundHandler((_request, reply) => reply.sendFile("index.html"))
-    await ui.listen({ host: "127.0.0.1", port: 0 })
-    uiUrl = `http://127.0.0.1:${ui.server.address().port}`
-  }
+  ui = Fastify()
+  await ui.register(staticFiles, { root: path.join(repo, "packages/tauri-app/src-tauri/resources/server/public") })
+  ui.setNotFoundHandler((_request, reply) => reply.sendFile("index.html"))
+  await ui.listen({ host: "127.0.0.1", port: 0 })
+  const uiUrl = `http://127.0.0.1:${ui.server.address().port}`
   const config = path.join(root, "config.yaml")
   await writeFile(config, JSON.stringify({ server: { opencodeBinary: wrapper }, preferences: { lastUsedBinary: wrapper, locale: "en" }, opencodeBinaries: [{ path: wrapper, lastUsed: Date.now() }] }))
-  const appEnv = { ...process.env, CODENOMAD_PROFILE: `p7-${run}`, CLI_CONFIG: config, VITE_DEV_SERVER_URL: uiUrl, ...(dev ? { NODE_ENV: "development" } : {}) }
+  const appEnv = { ...process.env, CODENOMAD_PROFILE: `p7-${run}`, CLI_CONFIG: config, VITE_DEV_SERVER_URL: uiUrl }
   delete appEnv.ELECTRON_RUN_AS_NODE
-  const electronApp = path.join(repo, "packages/electron-app")
-  const [command, args, cwd] = dev ? [createRequire(import.meta.url)("electron"), [electronApp, project], electronApp] : [appPath, [project], path.dirname(appPath)]
   appStarted = new Date()
-  app = spawn(command, args, { cwd, env: appEnv, windowsHide: false })
+  app = spawn(appPath, [project], { cwd: path.dirname(appPath), env: appEnv, windowsHide: false })
   app.stdout.on("data", chunk => { appOutput += chunk }); app.stderr.on("data", chunk => { appOutput += chunk })
   await until(async () => {
     if (app.exitCode !== null) throw Error(`App exited ${app.exitCode}: ${appOutput.slice(-4000)}`)
@@ -240,7 +224,7 @@ return { waits, found, refused, copyRefused, pickerRefused, loaded, oauth }`)
   const support = await step("diagnostics support", `try { await tools.browser.console({ tabID: ${tabID} }); return { supported: true } }
 catch (error) { return { supported: false, message: String(error?.message ?? error) } }`)
   if (!support.supported) {
-    assert.ok(!dev && process.platform !== "win32" && /WebKit previews/.test(support.message), JSON.stringify(support))
+    assert.ok(process.platform !== "win32" && /WebKit previews/.test(support.message), JSON.stringify(support))
   } else {
     // Increment logged a warning and posted its count: OpenCode's console and network tools read them back.
     const diagnostics = await step("console and network", `const tabID = ${tabID};
@@ -288,17 +272,17 @@ return { clicked, arrived: (await tools.browser.wait({ tabID, text: "Link follow
   const shot = await step("screenshot", `const shot = await tools.browser.screenshot({ tabID: ${tabID} }); return { files: shot.files }`)
   assert.equal(shot.files?.[0]?.mime, "image/png")
   await writeFile(path.join(output, "result.json"), JSON.stringify({ passed: true, run, sessionID: session.id, project, app: appPath,
-    appSHA256: dev ? undefined : createHash("sha256").update(await readFile(appPath)).digest("hex"),
+    appSHA256: createHash("sha256").update(await readFile(appPath)).digest("hex"),
     steps: evidence.map(entry => entry.label), download, screenshot: shot.files[0].path, nativeDialog: !process.env.P7_SKIP_NATIVE_DIALOG }, null, 2))
   // The private daemon stops below; a pending shutdown read must not hold the run.
   await Promise.race([shared.shutdown(), delay(10000)])
 } finally {
   if (process.platform === "win32") {
-    for (const [child, started] of [[app, appStarted], [vite, viteStarted]]) {
+    for (const [child, started] of [[app, appStarted]]) {
       if (child?.pid && child.exitCode === null) await stopWindowsProcessTree(child.pid, started).catch(error => console.error("stop", error))
     }
   } else {
-    app?.kill(); vite?.kill()
+    app?.kill()
     for (const [, pid] of appOutput.matchAll(/spawned pid=(\d+)/g)) {
       try {
         const args = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8" })
@@ -308,7 +292,6 @@ return { clicked, arrived: (await tools.browser.wait({ tabID, text: "Link follow
   }
   daemon?.kill()
   await writeFile(path.join(output, "app.log"), appOutput)
-  await writeFile(path.join(output, "vite.log"), viteOutput)
   await writeFile(path.join(output, "opencode.log"), daemonOutput)
   await Promise.all([fixture, provider].map(server => new Promise(done => server.close(done))))
   await ui?.close()

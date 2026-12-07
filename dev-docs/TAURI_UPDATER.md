@@ -208,8 +208,8 @@ Downloads have connect (30 s) and read-stall (60 s) limits but no total limit,
 so slow connections can still fetch large installers. Fully unsigned builds
 produce no update manifest. The release matrix has no Linux arm64 target.
 
-The Linux build requests only `appimage`, with verbose linuxdeploy diagnostics;
-the Linux deb is the Electron build. The AppImage carries only Tauri's generated
+The Linux build requests only `appimage`, with verbose linuxdeploy diagnostics.
+The AppImage carries only Tauri's generated
 `CodeNomad.desktop`: Tauri runs linuxdeploy without a desktop-file argument, so
 linuxdeploy deploys whichever entry it finds first in `usr/share/applications`.
 Keep the hidden reverse-DNS alias entry (`NoDisplay=true`, deb/rpm only) out of

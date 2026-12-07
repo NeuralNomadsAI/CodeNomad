@@ -21,7 +21,7 @@ If the button is not available, contact the maintainer, [@pascalandr](https://gi
 
 Include:
 
-- The CodeNomad version and variant (Electron, Tauri, server CLI or web), your operating system and the OpenCode version.
+- The CodeNomad version and variant (Rune, Tauri, server CLI or web), your operating system and the OpenCode version.
 - Which component is affected (for example authentication, Remote Control, SideCars, the server API or the desktop app).
 - Steps to reproduce, or a minimal proof of concept.
 - The impact you observed or expect, and any configuration it depends on (for example a non-loopback listener or skipped authentication).

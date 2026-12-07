@@ -6,7 +6,7 @@ description: >-
 
 inputs:
   kind:
-    description: electron, cargo, tauri or appimage-runtime
+    description: cargo, tauri or appimage-runtime
     required: true
   exact:
     description: Restore only the exact key (seeding), without an older Cargo cache
@@ -46,7 +46,7 @@ runs:
         restore-keys: ${{ inputs.exact != 'true' && steps.spec.outputs.restore-keys || '' }}
 
     - name: Check restored ${{ inputs.kind }} files
-      if: ${{ steps.restore.outputs.cache-matched-key != '' && inputs.kind != 'electron' }}
+      if: ${{ steps.restore.outputs.cache-matched-key != '' }}
       shell: bash
       env:
         CACHE_KEY: ${{ steps.spec.outputs.key }}

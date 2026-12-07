@@ -27,7 +27,6 @@ function parseArgs(argv) {
     if (arg === "--resources") options.resources = argv[++index]
     else if (arg === "--loading") options.loading = argv[++index]
     else if (arg === "--target") options.target = argv[++index]
-    else if (arg === "--electron") options.electron = argv[++index] || require("electron")
     else throw new Error(`Unknown argument: ${arg}`)
   }
   if (!options.resources) throw new Error("Missing --resources <path>")
@@ -66,20 +65,19 @@ function run(command, args, options = {}) {
   return result
 }
 
-function smokeServer(resourcesRoot, target, electron) {
+function smokeServer(resourcesRoot, target) {
   const serverRoot = path.join(resourcesRoot, "server")
   const entrypoint = path.join(serverRoot, "dist", "bin.js")
   // Remote Control's self-contained OpenTunnel bundle, loaded on demand.
   const remoteTunnel = path.join(serverRoot, "dist", "remote-control", "tunnel-runtime.js")
   // The web app's icon, which also names Tauri's notifications on Windows.
   const appIcon = path.join(serverRoot, "public", "pwa-192x192.png")
-  // Tauri only: the Rust server, launched instead of the Node entry under CODENOMAD_SERVER_IMPL=rust,
+  // The Rust server, launched instead of the Node entry under CODENOMAD_SERVER_IMPL=rust,
   // and the debug info that gives its panic backtraces file and line.
-  const rustServer = electron ? [] : [path.join(serverRoot, rustServerFile(target))]
-  const rustSymbols = !electron && rustServerSymbols(target) ? [path.join(serverRoot, rustServerSymbols(target))] : []
-  const node = electron ? path.resolve(electron) : nodeBinary(resourcesRoot, target)
-  const npm = electron ? path.join(resourcesRoot, "node", target, "npm", "bin", "npm-cli.js")
-    : path.join(resourcesRoot, "node", target, target.startsWith("win32-") ? "node_modules" : "lib/node_modules", "npm", "bin", "npm-cli.js")
+  const rustServer = [path.join(serverRoot, rustServerFile(target))]
+  const rustSymbols = rustServerSymbols(target) ? [path.join(serverRoot, rustServerSymbols(target))] : []
+  const node = nodeBinary(resourcesRoot, target)
+  const npm = path.join(resourcesRoot, "node", target, target.startsWith("win32-") ? "node_modules" : "lib/node_modules", "npm", "bin", "npm-cli.js")
 
   for (const requiredPath of [npm, node, entrypoint, ...rustServer, ...rustSymbols, remoteTunnel, appIcon, path.join(serverRoot, "node_modules")]) {
     if (!fs.existsSync(requiredPath)) throw new Error(`Missing packaged runtime path: ${requiredPath}`)
@@ -95,20 +93,18 @@ function smokeServer(resourcesRoot, target, electron) {
   if (npmVersion !== NPM_VERSION) throw new Error(`Bundled npm ${npmVersion} does not match the ${NPM_VERSION} pin`)
 
   console.log(`packaged server static checks ok for ${target}`)
-  if (electron && fs.existsSync(nodeBinary(resourcesRoot, target))) throw new Error("Electron resources contain a redundant Node executable")
 
   if (!canExecuteTarget(target)) {
     console.log(`skipping executable smoke for ${target} on host ${platformDirName()}`)
     return
   }
 
-  // The Electron backend's runtime variables: the server must load without app.asar.
-  const env = electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" } : process.env
+  const env = process.env
   const version = run(node, ["--version"], { stdio: "pipe", encoding: "utf8", env }).stdout.trim()
-  if (!electron && version !== MANAGED_NODE_VERSION) {
+  if (version !== MANAGED_NODE_VERSION) {
     throw new Error(`Packaged Node version ${version} does not match ${MANAGED_NODE_VERSION}`)
   }
-  console.log(`${electron ? "Electron's integrated" : "packaged"} Node version ok: ${version}`)
+  console.log(`packaged Node version ok: ${version}`)
   // npm only warns about an unsupported engine; the server runtime's Node must satisfy it.
   const engine = checkNpmEngine(npmRoot, version.replace(/^v/, ""), "the server runtime")
   console.log(`bundled npm ${NPM_VERSION} engine ok: ${version} satisfies ${engine}`)
@@ -151,7 +147,7 @@ try {
   const options = parseArgs(process.argv.slice(2))
   const resourcesRoot = path.resolve(options.resources)
   const target = options.target ?? platformDirName()
-  smokeServer(resourcesRoot, target, options.electron)
+  smokeServer(resourcesRoot, target)
   smokeLoadingAssets(options.loading ? path.resolve(options.loading) : null)
 } catch (error) {
   console.error("[smoke-packaged-resources] failed:", error)

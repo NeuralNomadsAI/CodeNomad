@@ -115,9 +115,7 @@ const icnsFile = icns(images)
 
 write("images/CodeNomad-Icon.png", master)
 write("packages/ui/src/images/CodeNomad-Icon.png", master)
-for (const directory of ["packages/electron-app/electron/resources", "packages/tauri-app/src-tauri"]) {
-  write(`${directory}/icon.png`, master)
-  write(`${directory}/icon.ico`, icoFile)
-  write(`${directory}/icon.icns`, icnsFile)
-}
+write("packages/tauri-app/src-tauri/icon.png", master)
+write("packages/tauri-app/src-tauri/icon.ico", icoFile)
+write("packages/tauri-app/src-tauri/icon.icns", icnsFile)
 for (const size of LINUX_SIZES) write(`packages/tauri-app/src-tauri/icons/linux/${size}x${size}.png`, images.get(size).png)

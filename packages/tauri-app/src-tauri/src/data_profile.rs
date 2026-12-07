@@ -131,7 +131,7 @@ pub(crate) fn profile_scope(
 #[cfg(test)]
 pub(crate) fn shared_vectors() -> serde_json::Value {
     serde_json::from_str(include_str!(
-        "../../../electron-app/electron/main/data-profile-vectors.json"
+        "../../../rune-app/src/platform/data_profiles/data-profile-vectors.json"
     ))
     .expect("shared data-profile vectors")
 }

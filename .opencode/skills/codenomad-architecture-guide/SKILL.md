@@ -39,7 +39,6 @@ author code into the primary renderer, expose generic RPC or grant native comman
 
 - `packages/server/`: Fastify control API, shared OpenCode service, locations, auth, filesystem, Git, permissions, speech.
 - `packages/ui/`: SolidJS application, generated client adapters, stores, components, i18n.
-- `packages/electron-app/`: Electron host.
 - `packages/tauri-app/`: Tauri host.
 - `packages/cloudflare/`: edge deployment.
 
@@ -54,7 +53,7 @@ author code into the primary renderer, expose generic RPC or grant native comman
 - Native session calls: `packages/ui/src/stores/session-api.ts`, `session-actions.ts`
 - Git mutations: `packages/server/src/workspaces/git-mutations.ts`
 - Conversation permissions: `packages/server/src/permissions/`, `packages/server/src/server/routes/session-permission-mode.ts`
-- Desktop hosts: `packages/electron-app/electron/main/`, `packages/electron-app/electron/preload/index.cjs`, `packages/tauri-app/src-tauri/src/`
+- Desktop host: `packages/tauri-app/src-tauri/src/`
 - Desktop automation: `packages/server/src/opencode/automation-plugin.ts`, `packages/server/src/opencode/automation/desktop-plugin.ts`, `packages/server/src/server/routes/automation-plugin.ts`, `packages/server/src/developer-cdp.ts`, `packages/server/src/automation/page/`
 
 ## Rules
@@ -66,7 +65,6 @@ author code into the primary renderer, expose generic RPC or grant native comman
 - Treat the instance proxy allowlist as an integration boundary. Upstream routes are exposed only after review.
 - Keep Git mutations and permission mode ownership in CodeNomad; OpenCode owns permission evaluation and settlement.
 - Check `packages/server/src/api-types.ts` and UI consumers together when changing CodeNomad events or responses.
-- Desktop behavior must remain at strict Electron/Tauri parity in the same change; use the shared native abstraction and test both hosts.
 
 ## Anti-Patterns
 

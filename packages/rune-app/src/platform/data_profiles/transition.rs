@@ -266,10 +266,8 @@ mod tests {
 
     #[test]
     fn matches_the_shared_restorable_state_vectors() {
-        let vectors: Value = serde_json::from_str(include_str!(
-            "../../../../electron-app/electron/main/data-profile-vectors.json"
-        ))
-        .unwrap();
+        let vectors: Value =
+            serde_json::from_str(include_str!("data-profile-vectors.json")).unwrap();
         for fixture in vectors["stateFixtures"].as_array().unwrap() {
             let state = match fixture["raw"].as_str() {
                 Some(raw) => serde_json::from_str(raw).ok(),
