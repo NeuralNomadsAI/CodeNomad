@@ -17,10 +17,11 @@ registration paths from model input. Human lifecycle and marked Form replies
 have their own authenticated admission.
 
 [`native-invocation.ts`](../packages/opencode-plugins/src/opencode/missions/native-invocation.ts)
-gives each check a 10-second budget, joins its own pending reads and finalizers,
-and joins all invocation work before graph release. A non-interruptible
-finalizer must finish before release. Keep reads interruptible and cleanup
-finite.
+gives each check a 10-second budget and joins tracked Effect runtimes and their
+finalizers before graph release. A non-interruptible finalizer must finish
+before release. A raw Promise inside `use(run)` can outlive cancellation;
+the cancelled runner refuses subsequent graph access. Keep reads interruptible
+and cleanup finite.
 
 One-time creation qualifies the native document store through
 `documentCapabilities`. Optional native selectors enter persisted inputs only

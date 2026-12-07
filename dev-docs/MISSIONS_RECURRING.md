@@ -83,6 +83,12 @@ worker needs a fresh child-creating subagent call from the expected parent
 carrying the exact canonical assignment prompt. Only local
 native parts (`executed === false`) qualify. The gate rechecks stored question
 and answer provenance and the decision binding at final report.
+
+The coordinator's bounded discovery scan selects marks mentioning the task's
+tag in the question text or header. Unrelated Forms and tags quoted only in
+options or answers stay outside that budget. Unreadable records mentioning
+the tag count conservatively. Exceeded bounds, pending or unreadable selected
+marks, and candidates that fail verification make discovery incomplete.
 `mission.inspect({ taskKey })` lists verified candidates. Omit the artifact
 only for complete discovery with exactly one candidate. If several qualify or
 discovery is incomplete, pass the chosen candidate's artifact from that

@@ -188,7 +188,11 @@ and selectors into a configuration for a separate run.
 Any owned conversation, including a descendant, can select a project Mission
 with `mission.inspect`, `mission.control`, `mission.configure` and `mission.delete`.
 [`agent_control.rs`](../packages/server-rs/src/missions/agent_control.rs)
-verifies a signed, exact agent command and fresh caller scope before dispatch.
+signs the exact command, agent identity, project, Location and issue time before
+calling the plugin. The
+[plugin](../packages/opencode-plugins/src/missions/project-control.ts) requires
+a positive callback verification before reading receipts or applying the command.
+Rust verifies the signature and fresh caller scope on that callback.
 `control` offers Play/Resume, graceful Pause, immediate Interrupt, terminal Stop,
 coordinator or report recovery, and a briefing request. `configure` edits objective
 and notes. `delete` freezes the managed-session option into the request.
@@ -242,9 +246,9 @@ permission and evidence gates, and state what requires serial work.
   `steer`). A stored task without an execution mode uses
   root admission. Root actors report directly; notifications use native inbox
   admission. Never turn a denied or depth-limited helper call into a root assignment.
-  Managed root reuse keeps the original creation and cleanup provenance. The
-  original dispatch acknowledgement, rather than root existence, qualifies a
-  later assignment's reuse.
+  Managed root reuse preserves the original creation and cleanup provenance.
+  A later assignment requires the original dispatch acknowledgement to reuse
+  the root.
 - `mission.inspect({ catalog: true })` returns the caller's Location catalog.
   Role and execution profile are independent: native tasks accept visible
   `subagent`/`all` agents, root actors visible `primary`/`all` agents. Explicit
@@ -295,7 +299,7 @@ delegation and report results add the disposition and applicable task summary;
 native declaration also adds its contract and prompt. A briefing returns just
 the compact Mission. A revision returns the compact Mission plus affected
 tasks in map order, with no disposition. When that list exceeds the bound,
-`taskPage` reports `returned`, `total` and a note rather than a continuation.
+`taskPage` reports `returned`, `total` and a note explaining the available reads.
 Use `mission.inspect({ taskKey })` or the full map's task pages for the rest.
 An oversized frontier or prompt carries an exact omission read; fitting
 omits the larger field first. Task summaries retain key, title, role, status,
@@ -608,6 +612,10 @@ briefing with the exact request ID. The controller checks view and connection
 before submitting its one prompt. An uncertain send is held for observation;
 an explicit follow-up has its own confirmation. Use Open conversation and the
 ordinary composer for other steering.
+The [fixed prompt](../crates/codenomad-client/src/missions/briefing.rs) asks for
+an assessment of existing evidence across all requested workstreams. It directs
+the coordinator to avoid new tests, launching or replaying tasks, and changes
+to the plan or priorities.
 
 [`briefing.ts`](../packages/opencode-plugins/src/missions/briefing.ts) binds the
 coordinator's narrative to an assessed revision and exact live task sources.
@@ -643,8 +651,8 @@ caps selectors at 16 KiB, serialized responses at 64 KiB and each transfer at
 50 pieces. `next` pins digest, row and offset. Join contiguous fragments, verify
 the whole window digest and publish only complete rows. A changed cursor
 requires a fresh read. Directory windows use hints; header, field and task
-selections read their named range. Range damage stays local to the observation;
-a damaged missing map yields `damaged` rather than a clean absence. An initial
+selections read their named range. Range damage stays local to the observation.
+A read that finds a damaged range with a missing map returns `damaged`. An initial
 summary window can seed the persisted finish watermark from the durable counter,
 including numbers from purged Missions.
 `window.order` fences directory or field windows as a collection; the page digest
@@ -742,11 +750,13 @@ operation. The server validates configuration and manages one carrier
 conversation per Location through
 [`calendars_native.rs`](../packages/server-rs/src/missions/calendars_native.rs).
 Save binds the same calendar ID to its rules and a prepared/current Mission.
-Before first launch it may prepare a new map for changed instructions; edits
-after first launch preserve the running Mission's inputs. A paused calendar
-whose Mission disappeared can prepare another.
+When the current Mission is active and prepared, every save first deletes it
+with conversations retained, then prepares its successor, even for unchanged
+instructions. Saving against a launched Mission preserves its recorded inputs.
+A paused calendar whose Mission disappeared can prepare another.
 `mission.program` uses the caller's directory; `save` requires a concrete agent
-and model for the coordinator and every role. A new `paused: true` save creates
+and model for the coordinator and every role. Optional `configuration.coordinatorGoal`
+opts launches into coordinator `/goal` handling. A new `paused: true` save creates
 the native Automations and then pauses them through separate requests. For an
 existing calendar, the prior pause state determines whether to send those requests.
 If creation or pausing fails, the backend attempts cleanup of newly created
