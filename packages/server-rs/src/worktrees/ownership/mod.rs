@@ -524,28 +524,8 @@ pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Opt
         }
     }
 
-    let mut resolved = None;
     for w in workspaces {
-        let owned = resolve_checked_target(
-            app,
-            &w,
-            target.as_deref(),
-            || {
-                resolved
-                    .get_or_insert_with(|| {
-                        // Keep the ordinary fallback for missing paths and for spellings it trims.
-                        target
-                            .as_ref()
-                            .filter(|_| crate::shared::js_trim(directory) == directory)
-                            .cloned()
-                            .or_else(|| resolve_directory(directory))
-                    })
-                    .clone()
-            },
-            false,
-            ResolveMode::Validated,
-        )
-        .await;
+        let owned = resolve_checked_target(app, &w, directory, target.as_deref(), false, ResolveMode::Validated).await;
         if let Ok(Some(owned)) = owned
             && workspace_live(&w)
         {
@@ -618,14 +598,14 @@ async fn resolve_checked_in(
         }
         Err(_) => None,
     };
-    resolve_checked_target(app, w, target.as_deref(), || resolve_directory(directory), strict, mode).await
+    resolve_checked_target(app, w, directory, target.as_deref(), strict, mode).await
 }
 
 async fn resolve_checked_target(
     app: &App,
     w: &Workspace,
+    directory: &str,
     target: Option<&Path>,
-    resolve: impl FnOnce() -> Option<PathBuf>,
     strict: bool,
     mode: ResolveMode,
 ) -> Result<Option<Owned>, ()> {
@@ -650,8 +630,10 @@ async fn resolve_checked_target(
         if !shared {
             return Ok(None);
         }
+        #[cfg(all(test, any(unix, windows)))]
+        crate::worktrees::fence_test_trace::after_shared_directory().await;
     }
-    let resolved = resolve().ok_or(())?;
+    let resolved = resolve_directory(directory).ok_or(())?;
     if !crate::files::paths::under(&app.scope, &resolved) {
         return Ok(None);
     }

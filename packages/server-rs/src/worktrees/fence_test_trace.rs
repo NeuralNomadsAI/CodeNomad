@@ -6,6 +6,8 @@ tokio::task_local! { pub static REQUEST: (&'static str, Trace); }
 tokio::task_local! { pub static BEFORE_ADMISSION: Arc<Pause>; }
 tokio::task_local! { pub static AFTER_PROMPT_RESOLVE: Arc<Pause>; }
 tokio::task_local! { pub static AFTER_RECHECK_BEFORE_ADMIT: Arc<Pause>; }
+#[cfg(any(unix, windows))]
+tokio::task_local! { pub static AFTER_SHARED_DIRECTORY: Arc<Pause>; }
 
 pub struct Pause {
     pub reached: tokio::sync::Semaphore,
@@ -31,6 +33,11 @@ pub async fn after_prompt_resolve() {
 
 pub async fn after_recheck_before_admit() {
     wait_pause(&AFTER_RECHECK_BEFORE_ADMIT, "recheck hook").await;
+}
+
+#[cfg(any(unix, windows))]
+pub async fn after_shared_directory() {
+    wait_pause(&AFTER_SHARED_DIRECTORY, "shared directory hook").await;
 }
 
 pub fn record(resource: &str, state: &str) {

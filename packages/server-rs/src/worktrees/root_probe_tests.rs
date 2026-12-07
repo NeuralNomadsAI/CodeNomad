@@ -301,6 +301,54 @@ async fn memory_context_rejects_closed_workspace_before_capability_or_storage() 
 }
 
 #[tokio::test]
+#[cfg(any(unix, windows))]
+async fn memory_linked_directory_is_resolved_again_after_the_git_directory_check() {
+    use crate::worktrees::fence_test_trace::{AFTER_SHARED_DIRECTORY, Pause};
+    use tokio::sync::Semaphore;
+
+    fn link_directory(link: &Path, target: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // A directory junction needs no Windows symlink privilege.
+            let created = std::process::Command::new("cmd.exe")
+                .creation_flags(0x0800_0000)
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+        }
+    }
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("memory-retarget-directory", true, true).await;
+    let outside = TempDir(crate::shared::test_dir("memory-retarget-outside"));
+    assert!(!crate::files::paths::under(&h.app.scope, &outside.0));
+    let alias = h._dir.0.join("alias");
+    link_directory(&alias, h.linked.as_deref().unwrap());
+    let directory = alias.to_str().unwrap();
+    assert!(ownership::resolve_session_directory(&h.app, directory).await.is_some());
+
+    let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
+    let check = AFTER_SHARED_DIRECTORY.scope(pause.clone(), ownership::resolve_session_directory(&h.app, directory));
+    let retarget = async {
+        tokio::time::timeout(Duration::from_secs(10), pause.reached.acquire()).await.unwrap().unwrap().forget();
+        #[cfg(unix)]
+        std::fs::remove_file(&alias).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(&alias).unwrap();
+        link_directory(&alias, &outside.0);
+        pause.release.add_permits(1);
+    };
+    let (owned, ()) = tokio::join!(check, retarget);
+    assert!(owned.is_none(), "a retargeted alias must not authorize its old checkout");
+}
+
+#[tokio::test]
 async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     let _git = crate::git::test_git_serial().await;
     let git_h = Harness::new("root-only-git", true, false).await;
