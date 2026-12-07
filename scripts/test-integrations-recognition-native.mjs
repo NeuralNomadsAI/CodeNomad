@@ -9,7 +9,7 @@ import { assertIntegrationMarker, assertIntegrationRpcOutput } from "./fixtures/
 import { assertNativeCallSet, auditNative, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
 import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
-import { jsonRequest, jsonResponse, workspaceApi } from "./fixtures/native-product-http.mjs"
+import { jsonResponse, pluginSourcePost, workspaceApi } from "./fixtures/native-product-http.mjs"
 import { spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { fixtureFetch, resolveLocalExecutable } from "./native-fixture-http.mjs"
 
@@ -129,7 +129,7 @@ try {
     assert.equal((await send("plugin-sources", "POST", { scope: "project", spec: "@neuralnomads/opencode-absent@0.1.0" }, 422)).code, "global-only")
     assert.equal((await send("plugin-sources", "POST", { scope: "global", spec: "@neuralnomads/opencode-fixture@latest" }, 409)).code, "duplicate")
     const install = (id, scope, status) => fixture.fetch(
-      `/api/workspaces/${workspace.id}/integrations/${id}/install?${new URLSearchParams(location)}`, jsonRequest("POST", { scope }),
+      `/api/workspaces/${workspace.id}/integrations/${id}/install?${new URLSearchParams(location)}`, pluginSourcePost({ scope }),
     ).then(response => jsonResponse(response, status))
     assert.equal((await install("later", "project", 422)).code, "global-only")
     for (const id of ["fixture", "off", "broken"]) assert.equal((await install(id, "global", 409)).code, "duplicate")

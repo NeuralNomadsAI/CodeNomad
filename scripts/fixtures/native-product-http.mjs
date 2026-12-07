@@ -10,13 +10,24 @@ export const jsonRequest = (method, body) => ({
   method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
 })
 
+// Catalog install can spend 15 s acquiring the daemon and 12 s reading inventory
+// before the 20 s source-add deadline and its 5 s abort grace.
+export const pluginSourcePost = body => ({
+  ...jsonRequest("POST", body), signal: AbortSignal.timeout(60_000),
+})
+
 export function workspaceApi({ fetch }, workspace) {
   const base = `/api/workspaces/${workspace.id}`
   const location = { directory: workspace.location.directory }
   return {
     location,
     read: name => fetch(`${base}/${name}?${new URLSearchParams(location)}`).then(response => jsonResponse(response)),
-    send: (name, method, body, status = 200) =>
-      fetch(`${base}/${name}`, jsonRequest(method, { location, ...body })).then(response => jsonResponse(response, status)),
+    send: (name, method, body, status = 200) => {
+      const payload = { location, ...body }
+      const request = name === "plugin-sources" && method === "POST"
+        ? pluginSourcePost(payload)
+        : jsonRequest(method, payload)
+      return fetch(`${base}/${name}`, request).then(response => jsonResponse(response, status))
+    },
   }
 }

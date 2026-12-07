@@ -416,7 +416,7 @@ Commands:
   private sentinel. On WSL the fixture verifies the live-offer refusal by direct RPC and skips the
   positive install. A selected WSL executable
   and a fixture-injected WSL kernel each refuse before catalog reads or native RPCs. The
-  fixture also checks the backend's WSL environment guard on Linux.
+  fixture checks the backend's WSL environment guard against a generic Linux kernel string.
   The local HTTP response headers and bodies, raw native RPC outputs, SDK events, raw SSE,
   and captured backend and daemon logs are scanned for sentinel secrets. See
   [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).

@@ -126,17 +126,19 @@ pub(crate) struct HostPolicy {
 
 impl HostPolicy {
     pub(crate) fn current() -> Self {
-        if crate::bench::isolated_opencode() && std::env::var("CNRS_FIXTURE_WSL_KERNEL").as_deref() == Ok("1") {
-            return Self {
-                is_linux: true,
-                wsl_env_set: false,
-                kernel_version: Some(Ok("Linux version 6.6.87.2-microsoft-standard-WSL2".into())),
-            };
-        }
+        let kernel_version = if crate::bench::isolated_opencode() {
+            match std::env::var("CNRS_FIXTURE_WSL_KERNEL").as_deref() {
+                Ok("1") => Some(Ok("Linux version 6.6.87.2-microsoft-standard-WSL2".into())),
+                Ok("generic") => Some(Ok("Linux version 6.8.0-generic".into())),
+                _ => None,
+            }
+        } else {
+            None
+        };
         Self {
-            is_linux: cfg!(target_os = "linux"),
+            is_linux: cfg!(target_os = "linux") || kernel_version.is_some(),
             wsl_env_set: std::env::var_os("WSL_DISTRO_NAME").is_some(),
-            kernel_version: None,
+            kernel_version,
         }
     }
 

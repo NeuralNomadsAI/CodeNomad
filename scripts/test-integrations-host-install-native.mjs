@@ -102,8 +102,8 @@ export default { id: marker.plugin, async setup(ctx) {
     const { signal, root } = fixture
     const selectedWsl = await fixture.startBackend({ selectedWsl: true })
     const kernelWsl = await fixture.startBackend({ wslKernel: true })
-    const earlyBackends = [selectedWsl, kernelWsl]
-    if (process.platform === "linux") earlyBackends.push(await fixture.startBackend({ wslEnvironment: true }))
+    const environmentWsl = await fixture.startBackend({ wslEnvironment: true })
+    const earlyBackends = [selectedWsl, kernelWsl, environmentWsl]
     const earlyWorkspaces = await Promise.all(earlyBackends.map(backend => backend.openWorkspace()))
     const backendLogs = new Set([...fixture.outputFiles(), ...[fixture, ...earlyBackends].flatMap(({ data }) =>
       ["server.log", "server.previous.log"].map(name => path.join(data, "logs", name)))])
