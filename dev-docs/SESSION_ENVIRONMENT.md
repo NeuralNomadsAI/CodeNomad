@@ -1,8 +1,7 @@
 # Profile environment at send time
 
 The profile's `server.environmentVariables` apply on each conversation's next
-send through CodeNomad (prompt, command, shell; Electron, Tauri and web share the
-server path), including resumed conversations and later-prompted forks: the
+send through CodeNomad (prompt, command or shell), including resumed conversations and later-prompted forks: the
 server awaits `session.environment({ sessionID, variables })` before forwarding.
 
 ## Implementation

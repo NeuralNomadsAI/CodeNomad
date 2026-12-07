@@ -89,7 +89,7 @@ Timeline clicks, current-session search hits and missing restoration anchors sha
 `loadMessageAnchor`. Window publication checks the request epoch, connection
 generation, mutation revision and cancellation. Latest-window reloads also apply
 the stronger live-message revision check; a first latest-window load merges its
-page with the rows streamed during its fetch ([TRANSCRIPT.md](TRANSCRIPT.md)).
+page with the rows streamed during its fetch.
 Reading an old window never overwrites
 the composer's model/agent from historical messages.
 

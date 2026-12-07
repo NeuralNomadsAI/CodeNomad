@@ -3,11 +3,11 @@
 ## Runtime Shape
 
 ```text
-Browser        -> CodeNomad Fastify server -> one shared OpenCode service
-                       |                         |
-                       | /api/*                  | Location-scoped /api/*
-                       v                         v
-                  SolidJS UI <- /api/events <- event bridge
+Rune client -> CodeNomad server -> one shared OpenCode service
+                   |                   |
+                   | /api/*            | Location-scoped /api/*
+                   v                   v
+Rune client <- /api/events <- event bridge
 ```
 
 The server uses `packages/server/src/workspaces/opencode-service.ts` and the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. It owns no private port/database/registration/PID and never stops the daemon on backend shutdown. WSL requires Windows localhost forwarding and performs no cross-namespace PID operations. `WorkspaceManager` validates each selected directory with `client.location.get()` and stores its `LocationRef`. Closing a project tab deletes only that occurrence's logical record; sessions continue in OpenCode. Whole-window close, quit and reload preserve restoration behavior. CodeNomad never evicts Locations.
@@ -20,9 +20,8 @@ Preview and SideCar frame policy (opaque-origin preview iframes, trusted same-or
 
 | Owner | Responsibilities | Main paths |
 |---|---|---|
-| OpenCode V2 | Sessions, messages, permissions, Forms, files, session Shell/instructions, background Shells, interactive PTYs | pinned `@opencode/client` contract across server and UI; host-owned native plugin runtime |
+| OpenCode V2 | Sessions, messages, permissions, Forms, files, session Shell/instructions, background Shells, interactive PTYs | pinned `@opencode/client` contract in the TypeScript server; host-owned native plugin runtime |
 | CodeNomad server | Shared service lifecycle, locations, proxy authorization, Git mutations, permission mode ownership, auth, storage, speech, SSE multiplexing, desktop automation bridge | `packages/server/src/` |
-| CodeNomad UI | Generated Promise clients, state reconciliation, interaction and rendering | `packages/ui/src/` |
 | Native app | Rune desktop, web and Android client with native OS integration (`dev-docs/RUNE.md`) | `packages/rune-app/` |
 
 Session Shell remains separate from background Shell and PTY management. The Status panel lists location-scoped `shell.*` records, refreshes on Shell events/reconnect, displays native metadata, and supports ownership-checked removal. Output preserves native cursor pagination; interactive `pty.*` terminals remain separate. Never add server plugin or background-process extension points; the narrow bundled automation, Missions and session-pruning integrations use native V2 discovery and backend presence.
@@ -49,6 +48,5 @@ OpenCode owns the global daemon's standard state and database. Allowed configure
 - Server: `packages/server/src/index.ts`
 - HTTP/proxy: `packages/server/src/server/http-server.ts`
 - Workspace/location manager: `packages/server/src/workspaces/manager.ts`
-- UI: `packages/ui/src/main.tsx`
-- OpenCode UI client: `packages/ui/src/lib/sdk-manager.ts`
+- API client: `crates/codenomad-client/`
 - Rune: `packages/rune-app/src/main.rs`

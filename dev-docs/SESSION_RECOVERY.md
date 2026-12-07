@@ -81,16 +81,6 @@ pruning release both per-session maps; instance removal releases the whole scope
 Restoration revalidates recovery separately against native
 activity/outcome while preserving the acknowledged boundary.
 
-## Validation
-
-Store regressions use isolated in-memory clients and the real stores; mutation stubs
-fail on any prompt/interrupt/update. Run (the browser condition is required by Solid
-imports; `--test-force-exit` only ends test workers):
-
-```powershell
-node --conditions=browser --import tsx --test --test-force-exit packages/ui/src/stores/session-generation-recovery.test.ts packages/ui/src/stores/session-generation-recovery-integration.test.ts packages/ui/src/stores/session-generation-admission.test.ts packages/ui/src/stores/session-native-events.test.ts packages/ui/src/stores/app-session-workspace-hydration.test.ts packages/ui/src/stores/session-request-authority.test.ts
-```
-
 ## Limits
 
 - `failed` is a distinct native outcome; a missing outcome is unknown.

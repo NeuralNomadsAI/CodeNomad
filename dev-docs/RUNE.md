@@ -9,6 +9,7 @@ Native Rune client for CodeNomad (`codenomad-rune`). It runs on desktop (Windows
 - Plain functions and data. No trait towers, gratuitous generics or lifetimes, home-made macros or abstraction without a second caller.
 - Reuse before writing: `rune-kit`, then Rune, the standard library, an established crate, existing CodeNomad code.
 - No `unwrap`/`expect` on data from the network, disk or user: a bad value shows an error state, never a crash.
+- Comments and tests that cite Solid names or `packages/ui` paths refer to the 1.x interface kept on the `legacy` branch, the parity reference for those behaviours.
 - Before writing, ask in order and stop at the first yes: can the product make it unnecessary; is it already covered; does one line do; only then write the minimum. Fix bugs at their root, once, for every caller.
 
 ## UI rules
@@ -251,7 +252,7 @@ Reasoning-heavy pages retain a smaller contiguous window around the requested an
 
 The Rune transcript renders native prose with kit Markdown and uses kit syntax for read, edit, shell and search output. Shell output with ANSI sequences uses styled text from the bounded display window; per-line and window-wide work limits retain readable output on densely styled logs. Copy retains the native sequences. Display windows count UTF-16 units and preserve line cuts. Tool disclosures and reveal steps belong to each project tab's live transcript state.
 
-Solid opens loopback conversation links in its web preview where available. Rune opens them in the system browser or a new browser tab. On a remote Rune origin, pointer hover and the context menu explain that the original address opens on the reader’s device. The context menu opens and copies the original address. Web popup menus follow the active theme palette via `PopupMenuStyle`. The Rust relay’s `/previews/{token}` content admission on HTTPS requires fixture ingress; the production direct listener cannot serve that capability.
+Rune opens loopback conversation links in the system browser or a new browser tab. On a remote Rune origin, pointer hover and the context menu explain that the original address opens on the reader’s device. The context menu opens and copies the original address. Web popup menus follow the active theme palette via `PopupMenuStyle`. The Rust relay’s `/previews/{token}` content admission on HTTPS requires fixture ingress; the production direct listener cannot serve that capability.
 
 ANSI styling uses at most 4,096 ranges per block (including strikethrough and overline decorations). Beyond that limit plain text stays visible, concealed cells become spaces, and the tool's Copy action retains the native output.
 

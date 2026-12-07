@@ -43,7 +43,7 @@ CodeNomad qualifies background subagent delivery: every subagent call returns at
 (`metadata.status: "running"`) and the child reports to its parent through
 synthetic `<subagent sessionID state …>` or `<background-result kind="subagent" sessionID state …>`
 messages, one per idle period, tagged
-`running` while background work remains (the subagent card in `TRANSCRIPT.md`,
+`running` while background work remains (the subagent card in `packages/rune-app/src/chat/tools/render/`,
 `scripts/test-missions-native-trajectory.mjs`,
 `scripts/test-subagent-nesting-native.mjs`). The Images gallery, the Design
 agent and skills and the Images settings consume `generate_image` inside Code
@@ -165,7 +165,7 @@ connections and Missions authority checks keep their blocking contracts. See
   and stats. Stateless `experimental.generate.text` uses
   `/api/experimental/generate/text`; side questions use the separate session
   generation API. New client domains retain the proxy's explicit allowlist.
-- The Solid reducer derives projected message IDs with
+- Projected message IDs derive from
   `Session.Message.ID.fromEvent`: event fixtures must use native `evt_` IDs,
   producing `msg_` rows. Catalogue invalidations refresh only previously read
   resources; an active-session snapshot also fetches missing running-session
@@ -220,10 +220,7 @@ replay from `native.messages`. On read, the `SessionLegacy` codec
 (`@opencode/schema`) upgrades stored rows/events carrying `state`,
 `providerState`, `providerResultState` or `recent` without rewriting bytes, and
 drops a compaction's `providerContext.version`/`provenance` and a
-`providerState` stored beside a `providerContext`. The UI reduces events with
-the pinned `createData` (`stores/opencode-data.ts`); mismatched pins change
-reasoning identity and `stores/session-actions.ts` refuses pruning
-(`session-pruning-projection.test.ts`). Admission therefore requires
+`providerState` stored beside a `providerContext`. Admission requires
 `Session.Message.Assistant.Text.native` without `state` and
 `Session.Message.Compaction.Completed` with `metadata` but no `recent`
 (`compatibility/negotiate.ts`). `planner.ts` hashes the

@@ -2,7 +2,7 @@
 
 ## Package
 
-CodeNomad server and UI pin the same `@opencode/client`. The runtime CLI is managed independently; startup validates authenticated loopback `/api/info`, then (only to identify an outdated daemon) `/api/status`, then `/api/health`, advancing only on HTTP 404 with the same endpoint, credentials and deadline. Each response has its own validated schema and a 64 KiB bound. The shared transport forwards canonical `server.info()` unchanged. Review official V2 docs, installed declarations, generated routes and native regression tests together when upgrading.
+The TypeScript server pins `@opencode/client`. The runtime CLI is managed independently; startup validates authenticated loopback `/api/info`, then (only to identify an outdated daemon) `/api/status`, then `/api/health`, advancing only on HTTP 404 with the same endpoint, credentials and deadline. Each response has its own validated schema and a 64 KiB bound. The shared transport forwards canonical `server.info()` unchanged. Review official V2 docs, installed declarations, generated routes and native regression tests together when upgrading.
 
 The minimum and recommendation live in `packages/server/src/opencode/runtime-support.ts`. Native builds share the daemon's Effect/public SDK. The shared connection binds authenticated runtime identity, the canonical client and forwarding transport. Admission precedes functional requests/plugin provisioning; unlisted custom/prerelease/future labels require authenticated bounded API recognition. Never add operation-specific retry fallbacks. See `dev-docs/OPENCODE_COMPATIBILITY.md` for the consumed contracts and `dev-docs/OPENCODE_RUNTIME_SETUP.md` for admission.
 
@@ -22,11 +22,11 @@ Do not replace the shared network service with `@opencode-ai/sdk` unless CodeNom
 | Service | CLI `service status/start/get password`; authenticated `/api/info`, `/api/status`, `/api/health` in order, advancing only on 404; `Service.headers` for probes and API calls | `packages/server/src/workspaces/opencode-service.ts`, `packages/server/src/workspaces/opencode-cli-service.ts`, `packages/server/src/workspaces/host-opencode-service.ts`, `packages/server/src/workspaces/wsl-opencode-service.ts` |
 | Location | `client.location.get` | shared service wrapper; never evicts native Locations |
 | Events | `client.event.subscribe()` | `packages/server/src/workspaces/instance-events.ts` |
-| Sessions | `list/get/create/fork/remove/update/prompt/command/shell/interrupt` | UI session stores |
+| Sessions | `list/get/create/fork/remove/update/prompt/command/shell/interrupt` | Rune `chat/`, `agent/` |
 | Session environment | `client.session.environment({ sessionID, variables })` replaces a complete snapshot before prompt/command/shell admission | guarded server proxy; `workspaces/session-environment.ts` builds host/WSL values |
 | Instructions | `client.session.instructions.entry.put/remove` | conversation-mode prompt setup |
 | Permissions | `permission.request.list`, `permission.reply`, session `permissions` on create/get/update | UI, guarded permission mode and receipts routes |
-| Forms | `client.form.list`, `client.session.form.reply`, `client.session.form.cancel` | `packages/ui/src/stores/instances.ts`, `forms.ts` |
+| Forms | `client.form.list`, `client.session.form.reply`, `client.session.form.cancel` | Rune `chat/` |
 
 Native methods return decoded Promise values. Follow the installed declarations and existing callers; never wrap calls in response-unwrapping helpers.
 
@@ -40,7 +40,7 @@ Wait, instructions, import/export, stats and log use `/api/experimental/session/
 
 ## Routing
 
-The UI client base is `/workspaces/:id/instance/`. Generated methods append native `/api/*` endpoints. `packages/ui/src/lib/sdk-manager.ts` caches clients by instance/proxy path and supplies a fetch adapter with cookies.
+The client base is `/workspaces/:id/instance/`; native `/api/*` endpoints are appended to it (`crates/codenomad-client`).
 
 Location-sensitive list/create calls include `directory` or `location`. Session-specific calls rely on the session's native location, while the CodeNomad proxy verifies that location belongs to the selected workspace.
 
@@ -54,6 +54,6 @@ Do not look for these in the OpenCode client:
 - Authentication, storage, speech, sidecars and previews
 - Multiplexed browser SSE at `/api/events`
 
-These use `packages/ui/src/lib/api-client.ts` and server routes.
+These use `crates/codenomad-client` and server routes.
 
 The instance proxy is method/path allowlisted: a route new to the upstream client becomes reachable through CodeNomad only after it is reviewed and added there.

@@ -152,15 +152,6 @@ override them. An unknown value refuses startup.
   in Browse or Settings → Servers. The host relay pairs as a device, keeps TLS
   verification on and retains the device credential in its private store. The
   profile saves the origin; the one-use code is cleared before network dispatch.
-- With `multiBackend` off, paste the link into the separate-window server dialog
-  (`lib/remote-pairing-link.ts`). It saves the origin and opens the link once in
-  the remote window. TLS verification stays on; a Tauri TLS-proxy window uses an
-  incognito store. Re-pairing against the same origin reuses that window's
-  device-cookie storage. See `tests/browser/remote-server-pairing.test.ts`.
-- `--connect-server` opens a saved server or URL at launch through the separate
-  desktop-window flow regardless of `multiBackend` ([architecture.md](architecture.md#native-profiles-windows-and-client-state)).
-  It refuses URLs with user info or a fragment, so a pairing code or password
-  never travels on a command line; use the pairing field instead.
 
 ## Saved-profile relay
 
@@ -391,13 +382,6 @@ credentials follow their separate registry lifetime and revocation rules.
   the engine choice on its local host (falling back to its local choice when
   the host keeps no desktop engine setting) and asks consent per saved
   server.
-- The Tauri TLS-exception proxy accepts this one upgrade from its exact window
-  origin and checks a per-window HttpOnly credential from bootstrap. The proxy
-  connects only to that window's configured HTTPS target via the pinned DNS
-  destination guard, sending the target's origin and its rewritten login cookies.
-  It relays bounded WebSocket messages without forwarding handshake headers or
-  provider credentials. The target performs voice admission as usual. Disposing
-  the window proxy ends both streams.
 
 ## Validation
 
@@ -455,8 +439,7 @@ credentials follow their separate registry lifetime and revocation rules.
   through real auth routes alongside concurrent credential checks.
 - `manager.test.ts` covers resuming after a restart, Stop, never-started
   installations, failed resumes and backends sharing a configuration;
-  `owner-lease.test.ts` the lease; `tests/browser/remote-control-settings.test.ts`
-  the settings panel after a failed, skipped or slow resume and across a reconnect.
+  `owner-lease.test.ts` the lease.
 - `scripts/remote-control-live.test.ts` (opt-in,
   `CODENOMAD_REMOTE_CONTROL_LIVE=1`) repeats the flow through the hosted
   relay, using a throwaway profile and data directory, and deletes that tunnel

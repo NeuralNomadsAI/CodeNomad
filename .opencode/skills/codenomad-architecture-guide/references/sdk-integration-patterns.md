@@ -20,7 +20,7 @@ The instance proxy is method/path allowlisted, rejects unowned paths, `directory
 const client = OpenCode.make({ baseUrl, fetch: createInstanceFetch(baseUrl) })
 ```
 
-Use `getRootClient(instanceId)` from `packages/ui/src/stores/opencode-client.ts` with native location/directory inputs; never create per-worktree clients. Destroy cached clients when an instance is removed.
+Use the project's root proxy client (`crates/codenomad-client`) with native location/directory inputs; never create per-worktree clients.
 
 ## Session Shell, Background Shells, And PTYs
 
@@ -36,7 +36,7 @@ Use `getRootClient(instanceId)` from `packages/ui/src/stores/opencode-client.ts`
 1. The server subscribes once with `client.event.subscribe()`.
 2. `InstanceEventBridge` maps location-scoped OpenCode events to CodeNomad `instance.event` records.
 3. `EventBus` also carries CodeNomad events such as workspace and storage changes.
-4. `/api/events` multiplexes those records to the UI; `packages/ui/src/lib/sse-manager.ts` reconnects and dispatches them.
+4. `/api/events` multiplexes those records to the UI; `crates/codenomad-client` reconnects and dispatches them.
 
 The native stream is volatile. Reconnect must refetch authoritative sessions and pending requests; file/config consumers must also refresh after gaps. Invalidations are `filesystem.changed` and `config.updated`, alongside native `session.*` lifecycle/output events.
 
