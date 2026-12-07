@@ -460,7 +460,7 @@ mod tests {
         assert!(!shown(&rt), "keyboard focus alone does not show the hint");
         assert!(
             !rt.state.hints.dismiss(),
-            "a closed hint leaves Escape to the surface beneath"
+            "a focused closed hint holds no state for Escape to dismiss"
         );
         rt.key(key(Key::Enter));
         rt.frame(0.2);

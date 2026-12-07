@@ -278,7 +278,6 @@ impl Editor {
                         editor.reveal = false;
                     },
                 )
-                .help(help)
                 .description(help)])
                 .children(help_failed),
         )

@@ -20,6 +20,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use actions::pinned_info;
 pub use actions::{
     ActionIcon, icon_label_action, info_link, info_tip, primary_action, primary_action_icon,
     primary_action_tx, secondary_action, secondary_action_icon, secondary_action_tx,
