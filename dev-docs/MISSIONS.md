@@ -51,12 +51,13 @@ and managed-session cleanup need an owning backend. See the
   it can use an explicitly selected owned coordinator. Both accept objective,
   optional single-line title (1–60 characters), verbatim notes, playbook, profiles,
   task mode and the one-time `coordinatorGoal` choice. `missionID` selects an
-  existing Mission and is exclusive with `start`.
+  existing Mission and is exclusive with `start`. For repeating or event-driven
+  criteria, `mission.prepare` returns `use-mission-program` before creation;
+  save those with [`mission.program`](#mission-calendar-tool).
 - Rune's [creation form](../packages/rune-app/src/missions/one_time_view/) accepts
   saved configurations, requested profiles, delegation and launch criteria.
   One-time creation may freeze followed conversation IDs; first Play captures
   their bounded stable prefixes. A moved or unreadable source blocks admission.
-  Programmed criteria go to [the calendar](#mission-calendar-tool).
 - Preparation and Rune creation default to explicit Play. **Start automatically**
   requires the user's choice and continues only a fresh creation acknowledgement.
   The preparation tool additionally requires positive backend preparation and
@@ -171,8 +172,7 @@ and [`native-report-provenance.ts`](../packages/opencode-plugins/src/missions/na
 The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessions.rs)
 discovers canonical assignment children for display. A retired native task can
 be interrupted explicitly (`mission.interrupt`), after checking for live tasks
-in its families. Retirement preserves admitted work and late results; final
-completion requires terminal evidence for outstanding retired execution.
+in its families. Retirement preserves admitted work and late results.
 
 OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs/src/subagent_depth/)
 validates the runtime's integer schema, follows the highest-priority effective
@@ -209,7 +209,8 @@ to return open decisions to their parents. The coordinator resolves what it can,
 starts unrelated ready work, then batches irreducible consent, credentials and
 product choices into a native question. In native Wayfinder, the coordinator
 either records its own reversible decision with `decidedBy: "coordinator"`,
-defers the decision in the notes, or asks one tagged Form field per task.
+defers it by retiring the task with `mission.revise` and keeping the question
+in the notes, or asks one tagged Form field per task.
 A human claim must pass the [Wayfinder human decision mark](MISSIONS_RECURRING.md#wayfinder-human-decision-mark--both-execution-modes).
 In independent mode the worker reports its brief and the coordinator records the
 outcome and decision maker in the notes.
@@ -247,8 +248,11 @@ appends version-1 events under `codenomad-missions/v2`. Deterministic receipt an
 native input IDs make exact replays observable. Revision compares under project
 exclusion; planned changes can retire or add tasks, rewire dependencies and edit
 text in one event. Reports, previous contracts and lineage remain evidence.
-One-time completion requires the coordinator's final completed report and the
-playbook's evidence gates. Terminal Stop is a lifecycle operation.
+One-time completion requires the coordinator's final completed report, completed
+live tasks and the playbook's evidence gates. Every tracked native call requires
+an observed invocation end, including calls on tasks with completed business
+readouts. Outstanding withdrawn work needs its actor's terminal report or an
+observed native end. Terminal Stop is a lifecycle operation.
 
 An independent actor's saved report and its notification have separate
 acknowledgements. [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
@@ -371,8 +375,8 @@ for Copy, and a descriptor-pinned read for editing or saving instructions.
 Rune's [reader cache](../packages/rune-app/src/missions/reader/body_cache.rs)
 loads to displayed demand, retains last-good content during refresh, and keeps
 unused bodies within its 4 MiB/128-entry cache. A changed content response can
-restart from offset zero within a bounded retry count. Display data supplies
-neither mutation nor admission authority.
+restart from offset zero within a bounded retry count. Use authoritative reads
+for mutations and native admission.
 
 ## Mission calendar tool
 
@@ -396,22 +400,26 @@ checks the carrier marker and Automation run message ID and reaches its own
 OpenCode process through the current authenticated registration. The
 [runner](../packages/opencode-plugins/src/missions/calendar-run.ts) saves
 current Mission, coordinator, checkpoints and 20 past launch outcomes in the
-shared calendar slot. It waits while a launch is active and can finish a saved
-Start. Eligible first runs start the prepared Mission; later launches reuse an
-eligible coordinator when possible and retire the previous map with conversations
-retained. A source-read failure yields `unread`, preserving the checkpoint.
+shared calendar slot. While the current launch remains active, including when
+paused or awaiting its final report, the runner returns `waiting` before reading
+event news. It can finish a saved Start. Eligible first runs start the prepared
+Mission; later launches reuse an eligible coordinator when possible and retire
+the previous map with conversations retained. A source-read failure yields
+`unread`, preserving the checkpoint.
 Each Automation exposes its latest answer in `state.last`.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection
-when the launch changes. See [launch criteria](MISSIONS_RECURRING.md#launch-criteria)
+when the launch changes. The [lifecycle controller](../packages/rune-app/src/missions/lifecycle/programming.rs)
+pauses the calendar before pausing its current Mission and resumes the Mission
+before resuming the calendar. See [launch criteria](MISSIONS_RECURRING.md#launch-criteria)
 for event and calendar constraints.
 
 ## Safety limits
 
 - One native project per Mission. Coordinator and independent actors require
   owned roots; descendant reports use native ancestry and provenance separately.
-  An actor cannot join two active Missions.
+  Each actor belongs to at most one active Mission.
 - [`journal.ts`](../packages/opencode-plugins/src/missions/journal.ts) caps
   distinct actor IDs and terminal targets at 2,000. The generic scanner caps
   each Mission at 2,000 events and reserves space for Stop and deletion receipts.

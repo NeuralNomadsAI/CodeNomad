@@ -5,8 +5,9 @@ for the launch and replacement workflow.
 
 ## Launch criteria
 
-A launch policy is an ordered `{ when }` list. Empty criteria or a sole `now`
-use one-time Play. Programmed criteria use cron rules with IANA zones or events:
+The editor uses an ordered `{ when }` list of `now`, cron rules with IANA zones,
+and events. Empty criteria or a sole `now` use one-time Play. Calendars accept
+up to eight events:
 
 - Consecutive schedules are alternatives. Following events are OR conditions
   shared by that schedule group (`if`).
@@ -21,9 +22,11 @@ validate the criteria and the Location. `calendar-unsupported` identifies a
 fallback schedule after events, an end date or count, followed conversations,
 or an unsupported event (including Mission and conversation events). The
 [Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
-uses its retained-policy view for saved criteria the editable cards cannot
-represent. The [plugin launch model](../packages/opencode-plugins/src/missions/mission-launch-kind.ts)
-interprets both supported persisted policy shapes.
+uses its retained-policy view for saved criteria outside the editable card
+format. In the stored `{ timing, condition, ends }` format, a supported `every`
+rule maps to a native interval Automation; cron rules map to native cron
+Automations. The [plugin launch model](../packages/opencode-plugins/src/missions/mission-launch-kind.ts)
+interprets both persisted policy shapes.
 
 ## Wayfinder human decision mark — both execution modes
 
@@ -53,12 +56,14 @@ replay an uncertain answer.
 [`decision-gate.ts`](../packages/opencode-plugins/src/missions/decision-gate.ts)
 and [`decision-question-tag.ts`](../packages/opencode-plugins/src/missions/decision-question-tag.ts)
 bind the coordinator's root Form to one task per field. End the field's question
-with its `questionTag`, include only that tag in its question/header, and ask
-after declaration. Answers and choices cannot bind a field. A decision worker's
-own Form evidence needs its exact canonical native subagent call and expected
-parent. Only local native parts (`executed === false`) qualify; the gate
-rechecks stored question/answer provenance and its decision binding at final
-report. `mission.inspect({ taskKey })` lists verified candidates; omit the
+with its `questionTag` and ask after declaration. Binding uses the question text
+and header together, with exactly one distinct tag. For a worker's own Form,
+the gate verifies an existing binding or qualified native return by its exact
+call and generation. An unbound worker instead needs the expected parent's
+subagent call carrying the exact canonical assignment prompt. Only local
+native parts (`executed === false`) qualify. The gate rechecks stored question
+and answer provenance and the decision binding at final report.
+`mission.inspect({ taskKey })` lists verified candidates; omit the
 artifact only for complete discovery with exactly one candidate.
 
 ## Agent conventions

@@ -42,7 +42,8 @@ Paths in the table are relative to `packages/opencode-plugins/src/opencode/missi
 ## Event source readers
 
 [`calendar-run.ts`](../packages/opencode-plugins/src/missions/calendar-run.ts)
-selects one reader per calendar event and revalidates the collected proofs.
+selects one reader per calendar event and checks each proof's lifetime with
+`current()` after the reads finish.
 The first observation establishes a baseline. Each run compares exact source
 keys with their checkpoints; a changed source can launch a Mission.
 
@@ -51,8 +52,9 @@ keys with their checkpoints; a changed source can launch a Mission.
   and use a full local ref, commit OIDs and ancestry. File events use explicit relative
   paths and absence or SHA-256 of bytes, at most 128 paths, 1 MiB per file and
   16 MiB per check. Unsafe paths and unreadable or concurrently changed data
-  leave coverage unknown. Asynchronous Git/filesystem reads have one ten-second
-  budget including revalidation.
+  leave coverage unknown. The local reader compares two snapshots during
+  observation under one ten-second budget. Its separate `revalidate()` rereads
+  the source for callers that require a fresh publication check.
 - [`mission-repository-source.ts`](../packages/opencode-plugins/src/missions/mission-repository-source.ts)
   pins the detected forge repository and account for remote ref changes and
   pull-request/issue activity. It uses bounded pages and restartable checkpoints

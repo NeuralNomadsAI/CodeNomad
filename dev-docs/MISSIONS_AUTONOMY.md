@@ -18,9 +18,10 @@ identity and goal lifecycle remain separate records.
 [`coordinator-goal.ts`](../packages/opencode-plugins/src/missions/coordinator-goal.ts)
 arms a deterministic goal for Start, pauses/resumes the Mission-owned goal
 with lifecycle control, and clears it when the Mission ends. Restart recovery
-is limited to one resume per dead boot and three per Mission. The runtime
-respects foreign goals, manual clears and pauses unrelated to Mission controls
-or service restart.
+allows one resume per identified dead boot and up to three per retained goal
+record. Once terminal cleanup removes the record, a recovered Mission that arms
+again starts a fresh counter. The runtime respects foreign goals, manual clears
+and pauses unrelated to Mission controls or service restart.
 
 Unattended assignments and report delivery use the native session's existing
 environment and permissions. An owning backend supplies profile environment
