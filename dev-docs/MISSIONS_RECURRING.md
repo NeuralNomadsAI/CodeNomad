@@ -5,9 +5,9 @@ for the launch and replacement workflow.
 
 ## Launch criteria
 
-The editor uses an ordered `{ when }` list of `now`, cron rules with IANA zones,
-and events. Empty criteria or a sole `now` use one-time Play. Calendars accept
-up to eight events:
+The ordered `{ when }` wire format accepts `now`, cron rules with IANA zones,
+and events. Rune's scheduling cards expose cron and supported events. Empty
+criteria or a sole `now` use one-time Play. Calendars accept up to eight events:
 
 - Consecutive schedules are alternatives. Following events are OR conditions
   shared by that schedule group (`if`).
@@ -67,8 +67,10 @@ worker needs a fresh child-creating subagent call from the expected parent
 carrying the exact canonical assignment prompt. Only local
 native parts (`executed === false`) qualify. The gate rechecks stored question
 and answer provenance and the decision binding at final report.
-`mission.inspect({ taskKey })` lists verified candidates; omit the
-artifact only for complete discovery with exactly one candidate.
+`mission.inspect({ taskKey })` lists verified candidates. Omit the artifact
+only for complete discovery with exactly one candidate. If several qualify or
+discovery is incomplete, pass the chosen candidate's artifact from that
+inspection unchanged.
 
 ## Agent conventions
 

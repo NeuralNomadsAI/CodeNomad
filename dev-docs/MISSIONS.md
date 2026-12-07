@@ -272,11 +272,13 @@ newest-first project rows; an oversized task page preserves task and report
 identity while large fields move to content reads.
 
 An oversized interruption result keeps `complete`, aggregate totals and as many
-conversation outcomes and descendant counts as fit. Its receipt body is held under the
-interrupting coordinator's identity and can expire on replacement, budget
-eviction or plugin reload. A newer receipt replaces the resolved task's slot;
-eviction is least recently held or read. A receipt above the registration's entire 32 MiB
-budget still gets an omission marker, whose body read returns unavailable
+conversation outcomes and descendant counts as fit. The original coordinator can
+read the retained receipt after Mission deletion: the active registration
+checks the caller's ownership and reads its receipt store by owner and digest.
+A newer receipt replaces the resolved task's slot, and reload clears the store.
+The least recently held or read receipts are evicted first. A receipt above
+the entire 32 MiB registration budget still gets an omission marker, whose
+body read returns unavailable
 ([`interrupt-receipts.ts`](../packages/opencode-plugins/src/missions/interrupt-receipts.ts)).
 
 `inspect({ taskKey })` reads the task, its reports and any available observed
@@ -408,9 +410,11 @@ and purge ordering intact so reads never mix pre- and post-purge pages.
 create/update/delete/control/recover operations. Play/Resume uses native Start.
 Graceful Pause records paused state and directs actors and their descendants to
 finish the current step. Immediate Pause interrupts the family and parks queued
-inputs. Stop withdraws unfinished tasks and drains queued user and synthetic
-inputs in descendants. At the root it cancels this Mission's queued inputs and
-native subagent deliveries. When the target serves another active Mission,
+inputs. Stop projects `ready`, `blocked`, `queued` and `dispatching` tasks as
+withdrawn when it takes effect before a final report. A task with a blocked
+report retains `needs-input`. Stop drains queued user and synthetic inputs in
+descendants. At the root it cancels this Mission's queued inputs and native
+subagent deliveries. When the target serves another active Mission,
 Start and immediate Pause are refused; Stop settles as `target-reused` and
 preserves that root and its inbox.
 Rune's [Stop confirmation](../packages/rune-app/src/missions/lifecycle_view.rs)
@@ -478,7 +482,7 @@ references keep the evidence in place. The point-read deletion record survives
 purge, refuses recreation and answers exact deletion replay; events encountered
 after removal of their creation event are absorbed by the record.
 
-Rune's **Confirm Mission deletion** preference controls first confirmation.
+Rune's **Confirm before deleting a mission** preference controls first confirmation.
 A definite stale revision can be loaded and confirmed as a new deletion;
 cleanup of an already saved deletion uses its original identity.
 

@@ -35,6 +35,9 @@ recovery allows one resume per identified dead boot and up to three per retained
 record. Once terminal cleanup removes the record, a recovered Mission that arms
 again starts a fresh counter. The runtime respects foreign goals, manual clears
 and pauses unrelated to Mission controls or service restart.
+On a Mission change, the plugin passes the control's `coordinatorGoalMission`
+journal projection to the runtime. Reuse that projection for reconciliation;
+the control returns a map only for a Mission with the goal option enabled.
 
 Unattended assignments and report delivery use the native session's existing
 environment and permissions. An owning backend supplies profile environment
