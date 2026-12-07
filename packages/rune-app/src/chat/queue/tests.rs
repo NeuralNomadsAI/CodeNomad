@@ -658,6 +658,27 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
         click(&mut rt, "queued-edit-restore");
         assert_eq!(rt.state.draft.text, "Preserve me");
         assert_eq!(rt.state.transcript_display.queue.saved_edit(), None);
+
+        // Text typed while the DELETE is in flight stays; the prompt waits in the recovery slot.
+        settle(&mut rt);
+        click(&mut rt, "queued-edit-q2");
+        wait_queue(&mut rt, "second edit dispatch", |s| {
+            s.transcript_display.queue.pending()
+        })
+        .await;
+        let req = http.accept().await;
+        assert!(req.header.starts_with("DELETE "));
+        rt.update(|s, _| s.draft.replace_text("typed meanwhile"));
+        req.reply(204, json!(null)).await;
+        wait_queue(&mut rt, "edit settled after typing", |s| {
+            !s.transcript_display.queue.pending()
+        })
+        .await;
+        assert_eq!(rt.state.draft.text, "typed meanwhile");
+        assert_eq!(
+            rt.state.transcript_display.queue.saved_edit(),
+            Some("Second queued")
+        );
     });
 }
 

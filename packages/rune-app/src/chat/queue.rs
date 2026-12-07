@@ -46,6 +46,7 @@ struct Job {
     cancel: Sender<()>,
     returned: Receiver<codenomad_client::history::Result<Outcome>>,
     suspended: bool,
+    draft_at_start: super::message_actions::DraftSnapshot,
 }
 
 enum Intent {
@@ -353,6 +354,7 @@ fn start(s: &mut State, intent: Intent) {
     {
         return;
     }
+    let draft_at_start = super::message_actions::draft_snapshot(&s.draft, &s.composer);
     let owner = &mut s.transcript_display.queue;
     let Some(backend) = owner.backend.clone() else {
         return;
@@ -371,6 +373,7 @@ fn start(s: &mut State, intent: Intent) {
         cancel,
         returned,
         suspended: false,
+        draft_at_start,
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -555,6 +558,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Err(codenomad_client::TryRecvError::Empty) => return changed,
     };
     let job_suspended = job.suspended;
+    let draft_unchanged =
+        job.draft_at_start == super::message_actions::draft_snapshot(&s.draft, &s.composer);
     let same_session = s
         .transcript_display
         .queue
@@ -604,7 +609,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .reading_mut()
                         .note_queue_layout_change(replay_replacement);
                     s.revision += 1;
-                    if !job_suspended && !s.screen.is_launcher() && !s.composer.device.busy() {
+                    // Text typed while the prompt was being withdrawn stays; the prompt waits
+                    // in the recovery slot instead.
+                    if !job_suspended
+                        && draft_unchanged
+                        && !s.screen.is_launcher()
+                        && !s.composer.device.busy()
+                    {
                         s.transcript_display.queue.saved_edit = None;
                         restore_draft(s, &text, tx);
                     } else {
