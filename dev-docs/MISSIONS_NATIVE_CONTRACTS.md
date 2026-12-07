@@ -3,10 +3,12 @@
 ## Invocation graph availability
 
 The [bundled entry point](../packages/opencode-plugins/src/opencode/missions/managed-owner-plugin.ts)
-keeps the typed Mission RPC registered and binds its business handlers to active
-Missions. It captures the current Effect graph at RPC, tool and session-hook
-entry. Document and human-answer checks acquire their services inside that
-invocation. Background journal reads use the activation's qualified range
+keeps the typed Mission RPC registered and forwards business calls through the
+active plugin registration. [Backend presence](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts)
+can install those handlers before any Mission exists. The entry point captures
+the current Effect graph at RPC, tool and session-hook entry. Document and
+human-answer checks acquire their services inside that invocation. Background
+journal reads use the activation's qualified range
 reader when available. Resolve private services by the consumed shape in the
 graph; never manufacture a service or use an unrelated root graph.
 `documentCapabilities` qualifies the receiving RPC graph independently of the
@@ -97,20 +99,35 @@ rechecks pinned message and placement projections in the document transaction.
 
 The separate [event-reader fixture](../scripts/test-mission-event-readers-native.mjs)
 exercises the document reader adapters, including Mission completion/success
-and conversation event proofs, in an isolated daemon. These adapter checks use
+and conversation event proofs, in an isolated daemon:
+
+```text
+node --import tsx scripts/test-mission-event-readers-native.mjs <absolute-isolated-cli> <absolute-fresh-approved-scratch-child>
+```
+
+Pass a scratch path that does not exist, under `logic/` or `fix-logic/` within
+`%LOCALAPPDATA%/codenomad-agent-scratch/issue-926/impl`. The adapter checks use
 durable admission and later terminal input correlation, live family quiescence
-and source revalidation. The [calendar criteria](MISSIONS_RECURRING.md#launch-criteria)
-define the product's supported launch sources.
+and source revalidation. The document adapter retains a cursor when the same
+source is removed and re-added. Successful settlement consumes the frozen
+checkpoint; failed settlement retains the prior checkpoint. The
+[calendar criteria](MISSIONS_RECURRING.md#launch-criteria) define the product's
+supported launch sources.
 
 The fixture's [`native-mission-condition-reader.ts`](../packages/opencode-plugins/src/opencode/missions/native-mission-condition-reader.ts)
 checks a bounded graph of up to 64 dependency documents. Each unseen scheduled
 success requires its retained receipt and completed journal; one-time completion
 uses the original native admission. Active families can defer consumption;
-missing coverage blocks. Cross-Location family reads
+missing coverage blocks.
+
+For this reader, cross-Location family reads
 [borrow the selected source's Location](../packages/opencode-plugins/src/opencode/missions/native-source-observation.ts)
-for the receiving RPC's lifetime and keep `Session` and `Database` in the
-receiving service graph. Replacement or disappearance of the borrowed Location
-entry invalidates the proof.
+for the receiving RPC's lifetime using the private
+`@opencode/example/LocationServiceMap.contextEffect(ref)` contract. The reader
+matches directory, workspace ID, project ID and canonical project identity.
+It finds the entry by directory and workspace ID in an open `rcMap.state`
+and checks that the same entry stays loaded. `Session` and `Database` stay in
+the receiving graph.
 
 [`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
 qualifies `Session.active`, family ancestry and native requests alongside

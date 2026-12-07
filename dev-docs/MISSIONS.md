@@ -590,10 +590,14 @@ and purge ordering intact so reads never mix pre- and post-purge pages.
 
 [`run.rs`](../packages/server-rs/src/missions/run.rs) admits public
 create/update/delete/control/recover operations. Play/Resume uses native Start.
-Graceful Pause records paused state and directs actors and their descendants to
-finish the current step. Immediate Pause interrupts the family and parks queued
-inputs. Stop projects `ready`, `blocked`, `queued` and `dispatching` tasks as
-withdrawn when it takes effect before a final report. A task with a blocked
+Graceful Pause records paused state without native targets. The per-turn
+instruction bars new Mission work, subagents and replacement Missions. Actors
+and descendants finish only the current step and end their turn; descendants
+return what they have to their parent, stating that the Mission was paused and
+where they stopped.
+Immediate Pause interrupts the family and parks queued inputs. Stop projects
+`ready`, `blocked`, `queued` and `dispatching` tasks as withdrawn when it takes
+effect before a final report. A task with a blocked
 report retains `needs-input`. Stop drains queued user and synthetic inputs in
 descendants. At the root it cancels this Mission's queued inputs and native
 subagent deliveries. When the target serves another active Mission,
@@ -612,10 +616,12 @@ A fresh family read limits the resume prompt to matching descendants still in
 the native `interrupted` state. The prompt asks the coordinator to re-delegate
 or continue their unfinished work as needed. Any re-delegation is a separate
 coordinator action.
-Graceful Pause persists without native targets and constrains future model
-turns in the owned family. Rune offers **Interrupt now** when a paused Mission
-has a recorded graceful Pause and positive evidence that work is still in
-progress.
+Before giving the Pause instruction to a non-actor descendant through a paused
+ancestor, the context hook rereads the parent chain up to the actor. It checks
+every session's identity, project and Location against the chain and the actor's
+admitted placement, and verifies each parent link. Rune offers **Interrupt now**
+when a paused Mission has a recorded graceful Pause and positive evidence that
+work is still in progress.
 
 [`lifecycle.ts`](../packages/opencode-plugins/src/missions/lifecycle.ts) reserves
 the desired state and exact root targets before side effects. It controls up to
@@ -736,9 +742,10 @@ a saved baseline is unavailable.
 fences only the selected window. Keep failed middle selectors available for retry.
 
 Directory `summaries` and `cleanups` windows have up to 50 rows. Windowed summaries
-carry `actorCount`. Rune's search filters loaded summary titles only and offers
-**Load more** to search further while pages remain. An empty result covers only
-the loaded summaries. Windowed cleanup includes all pending records, including
+carry `actorCount`. Rune searches loaded summary titles and keeps the selected
+Mission visible even when its title fails the filter. **Load more** extends the
+search while pages remain; an empty result covers only the loaded summaries.
+Windowed cleanup includes all pending records, including
 document-only cleanup, plus the retained settled history. Each continuation
 reconstructs its selection and checks the digests. The original list read
 (`include` up to four IDs, optional `summaries` hash) projects compact open and
