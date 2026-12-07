@@ -691,6 +691,10 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
     if let Some(sidecar) = &mut s.preview.active_sidecar {
+        // A saved server's SideCar navigates once its content capability is issued.
+        if sidecar.remote.as_ref().is_some_and(|remote| remote.base.is_none()) {
+            return;
+        }
         let next_url = sidecar.resolve_relative_path(&sidecar.path_edit.text);
         sidecar.current_url = next_url.clone();
         sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&next_url));
