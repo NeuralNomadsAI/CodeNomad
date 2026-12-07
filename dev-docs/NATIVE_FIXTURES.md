@@ -14,6 +14,11 @@ admitted Location (its active state, or its own status RPC) before their first R
 
 ## Rust server fixtures
 
+Fixture isolation protects the host from accidental access by our tests and launchers, including
+inherited environment, host paths and normal operations such as cloning. The harness creates
+the fixture inputs and trusts them; crafted profiles, port takeovers and forged proofs are outside
+this guarantee.
+
 `withCodenomadRs({ cli, ...options }, async fixture => { ... })` in
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
 with a synthetic provider. The Rust positional fixture launch validates private home, application
@@ -34,7 +39,9 @@ discarding the profile and exiting.
   `subscribeEvents(onEvent)` opens the CodeNomad SSE stream, handles pings and
   returns an async unsubscribe function. `fixture.client` is the direct OpenCode
   Promise client, and `fixture.requests` records synthetic provider requests.
-  `fixture.signal` cancels waits and native requests when teardown starts.
+  `fixture.signal` cancels waits and native requests when teardown starts. On stream failure,
+  teardown gives the callback two seconds to settle before discarding the profile. An empty
+  guard file blocks late writes until the callback settles or the process exits.
 - `prepare({ root, configDirectory, signal })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`

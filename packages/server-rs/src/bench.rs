@@ -34,7 +34,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
     };
     let identity = PathBuf::from(identity);
     let data = identity.with_extension("data");
-    if env::var_os("CNRS_FIXTURE_URL").is_some() {
+    let root = if env::var_os("CNRS_FIXTURE_URL").is_some() {
         let private = match tail {
             [] => root,
             [private] => private,
@@ -43,11 +43,17 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
         let private = crate::files::paths::canonical(Path::new(""), private)
             .filter(|root| root.is_dir() && root.parent().is_some())
             .ok_or("The fixture requires an existing absolute local private root")?;
+        let workspace = fixture_env::confined(&private, Path::new(root))
+            .filter(|path| path.is_dir())
+            .ok_or("Fixture workspace root must resolve inside its private root")?;
         fixture_env::validate(&private, &identity)?;
         FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
+        workspace
     } else if !tail.is_empty() {
         return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
-    }
+    } else {
+        root.into()
+    };
     let https = match env::var("CNRS_HTTPS_BIND").ok() {
         Some(bind) => {
             let bind: SocketAddr = bind.parse()?;
@@ -80,12 +86,12 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
         host::log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
     let log_level = host::log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
     Ok(host::Launch {
-        root: root.into(),
+        root,
         identity: Some(identity),
         settings,
         log_destination,
         log_level,
-        unrestricted: host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
+        unrestricted: !isolated_opencode() && host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
         data,
         binary: binary.into(),
         host_locked: false,
@@ -182,6 +188,10 @@ pub fn skip_user_path() -> bool {
 /// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
 pub fn isolated_opencode() -> bool {
     native_endpoint_set()
+}
+
+pub fn fixture_root() -> Option<&'static Path> {
+    FIXTURE_ROOT.get().map(PathBuf::as_path)
 }
 
 pub async fn attest_fixture_daemon() -> Result<(), Box<dyn std::error::Error>> {

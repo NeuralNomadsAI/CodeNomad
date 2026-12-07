@@ -30,6 +30,35 @@ fn fixture_command(root: &Path) -> Command {
 }
 
 #[tokio::test]
+async fn injected_opencode_refuses_a_workspace_root_outside_the_private_root() {
+    let scratch = Scratch(scratch("escaped-workspace-root"));
+    let private = scratch.0.join("fixture");
+    let foreign = scratch.0.join("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command.env_clear();
+    private_fixture_environment(&mut command, &private);
+    command
+        .args([
+            foreign.as_os_str(),
+            private.join("identity.json").as_os_str(),
+            "0".as_ref(),
+            "fixture".as_ref(),
+            private.as_os_str(),
+        ])
+        .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
+        .env("CLI_UNRESTRICTED_ROOT", "1")
+        .kill_on_drop(true);
+    let result = timeout(Duration::from_secs(10), command.output()).await.unwrap().unwrap();
+    assert!(!result.status.success() && result.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Fixture workspace root must resolve inside its private root")
+    );
+}
+
+#[tokio::test]
 async fn injected_opencode_refuses_an_unproven_listener_without_sending_credentials() {
     let scratch = Scratch(scratch("unproven-daemon"));
     let root = &scratch.0;
@@ -208,6 +237,7 @@ async fn injected_opencode_cannot_use_host_setup() {
             .env("CNRS_FIXTURE_PASSWORD", "placeholder")
             .env("CNRS_SERVER_PASSWORD", "fixture-only")
             .env("CNRS_FIXTURE_STDIN_STOP", "1")
+            .env("CLI_UNRESTRICTED_ROOT", "1")
             .env("npm_config_registry", &registry_url)
             .env("npm_config_prefix", fixture.join("other-npm"))
             .env("npm_config_userconfig", &npmrc);
@@ -231,6 +261,9 @@ async fn injected_opencode_cannot_use_host_setup() {
     let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
     let get = |path| client.get(format!("{url}{path}")).header("cookie", cookie);
     let post = |path| client.post(format!("{url}{path}")).header("cookie", cookie);
+    let outside = post("/api/workspaces").json(&json!({"path":foreign})).send().await.unwrap();
+    assert_eq!(outside.status(), 400);
+    assert!(outside.text().await.unwrap().contains("Workspace directory is not authorized"));
 
     // The test home confines POSIX login files even if the guard regresses. The
     // Windows task is account-wide, so avoid requesting its removal in this test.

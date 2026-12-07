@@ -63,6 +63,7 @@ export async function withCodenomadRs({
       throw Error("Build plugin assets with `npm run build --workspace @codenomad/opencode-plugins`", { cause })
     })
   }
+  let callback
   return withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
@@ -125,9 +126,10 @@ export async function withCodenomadRs({
         subscriptions.add(close)
         return close
       }
-      return await Promise.race([eventsFailed, run({
+      callback = Promise.resolve().then(() => run({
         root, fetch, openWorkspace, subscribeEvents, client, requests, signal: lifetime.signal,
-      })])
+      }))
+      return await Promise.race([eventsFailed, callback])
     } finally {
       lifetime.abort()
       try {
@@ -142,5 +144,5 @@ export async function withCodenomadRs({
         }
       }
     }
-  }, { ...runtimeOptions, cleanup: true, isolatedPath: true, resolveCli })
+  }, { ...runtimeOptions, cleanup: true, isolatedPath: true, resolveCli, profileWork: () => callback })
 }

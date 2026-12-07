@@ -39,7 +39,7 @@ async function assertNoSystemOpenCodeConfig() {
 function assertNoAncestorProjectConfig(directory) {
   let current = directory
   for (;;) {
-    for (const marker of [".opencode", "opencode.json", "opencode.jsonc", "AGENTS.md", "CLAUDE.md"]) {
+    for (const marker of [".opencode", ".agents", ".claude", "opencode.json", "opencode.jsonc", "AGENTS.md", "CLAUDE.md"]) {
       assert(!existsSync(path.join(current, marker)),
         `Project-config fixture ancestor must not contain ${marker}: ${current}`)
     }
@@ -119,32 +119,44 @@ export async function writeFixtureServiceRegistration(env, { url, pid, version, 
 // `flags` sets OPENCODE_FLAGS in the owned daemon for native flag qualification.
 // `cleanup` removes the private profile after the daemon and provider have stopped.
 // `run` also receives the daemon's `env`, the environment of every other fixture-owned child.
+async function settledWithin(work, timeout) {
+  const timer = new AbortController()
+  try {
+    return await Promise.race([
+      Promise.resolve(work).then(() => true, () => true),
+      delay(timeout, false, { signal: timer.signal }),
+    ])
+  } finally { timer.abort() }
+}
+
 export async function withProductRuntime(cli, prepare, run, options = {}) {
-  const { projectConfig = false, registry, cleanup = false, resolveCli } = options
+  const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork } = options
   if (!resolveCli) assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
   assert(!registry || /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry), "A fixture registry must be loopback")
   await assertNoSystemOpenCodeConfig()
   const parent = await fixtureParent({ projectConfig })
-  let root, preparation, removal
+  let root, preparation, removal, unblock
   const startup = new AbortController()
   const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
-  const untrack = cleanup ? onFixtureSignal(async () => {
-    const timer = new AbortController()
-    const finished = await Promise.race([
-      Promise.resolve(preparation).then(() => true, () => true),
-      delay(12_000, false, { signal: timer.signal }),
-    ])
-    timer.abort()
-    if (finished || !root) return remove()
-    // Keep the abandoned path occupied until this process exits so a late mkdir
-    // in the cancelled callback cannot recreate the profile during cleanup.
-    const abandoned = `${root}.abandoned-${randomUUID()}`
-    renameSync(root, abandoned)
-    writeFileSync(root, "", { flag: "wx" })
-    removal = rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
-    try { await removal } finally {
-      return () => rmSync(root, { force: true })
+  const discard = () => {
+    if (!removal) {
+      // Occupy the old path until the writer settles or the process exits.
+      const abandoned = `${root}.abandoned-${randomUUID()}`
+      renameSync(root, abandoned)
+      writeFileSync(root, "", { flag: "wx" })
+      unblock = () => {
+        process.off("exit", unblock)
+        rmSync(root, { force: true })
+      }
+      process.once("exit", unblock)
+      removal = rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
     }
+    return removal
+  }
+  const untrack = cleanup ? onFixtureSignal(async () => {
+    const finished = await settledWithin(Promise.allSettled([preparation, profileWork?.()]), 12_000)
+    if (finished || !root) return remove()
+    try { await discard() } finally { return unblock }
   }, () => startup.abort(), { untilSettled: true }) : undefined
   try {
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
@@ -156,7 +168,17 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     if (resolveCli) cli = resolveCli(root)
     return await runProductRuntime(root, cli, run, options, prepared)
   } finally {
-    try { if (cleanup) await remove() } finally { untrack?.() }
+    try {
+      if (cleanup) {
+        const writer = profileWork?.()
+        if (writer && !await settledWithin(writer, 2_000)) {
+          await discard()
+          void Promise.resolve(writer).catch(() => {}).then(() => unblock?.()).catch(console.error)
+        } else {
+          await remove()
+        }
+      }
+    } finally { untrack?.() }
   }
 }
 
