@@ -20,7 +20,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 3. Comprueba **Direcciones accesibles** y configura la [confianza del certificado](#tls) para el cliente que usarás.
 4. En el host, pulsa **Crear enlace de emparejamiento HTTPS** en **Control remoto → Emparejamiento HTTPS directo** y abre el enlace en ese dispositivo. Consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
 
-El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host` al arrancar. Para volver al bucle local, desactiva el ajuste y reinicia, o usa `--host 127.0.0.1`.
+El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host` al arrancar. Para volver al bucle local, desactiva el ajuste y reinicia, o usa `--host 127.0.0.1`. Gestiona el túnel y los dispositivos emparejados en [Control remoto](remote-control.md).
 
 ### Matriz de direcciones de escucha {#binding-matrix}
 
@@ -41,7 +41,7 @@ Para un despliegue HTTPS independiente, establece una contraseña mediante el [p
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-Para usar HTTP solo en el bucle local:
+Para HTTP de bucle local, usa una contraseña configurada. En una instalación nueva, añade `--generate-token` y sigue el [procedimiento de inicialización](security.md#bootstrap).
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true

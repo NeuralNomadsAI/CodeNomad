@@ -23,9 +23,9 @@ Der stabile Kanal wählt das neueste finale Release mit `latest-rune.json` und l
 | macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
 | Linux x64 / arm64 AppImage | Erfordert eine beschreibbare `$APPIMAGE`-Datei und einen eingebetteten Updater-Schlüssel; lädt das signierte `.AppImage` herunter, prüft es, tauscht es atomar aus und startet neu. |
 | Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **Installieren und neu starten** an: Die App lädt die APK herunter, prüft Signatur und SHA-256 und installiert sie über sich selbst. |
-| Nicht installierte Programmdatei, schreibgeschützter Speicherort, unsignierter/schlüsselloser Build oder Browser | Zeigt **Update herunterladen** (öffnet die Release-Seite) statt einer In-App-Installation. |
+| Manueller Download | Verwenden Sie unter Android **APK herunterladen**, falls angeboten. Auf dem Desktop und im Browser öffnet **Update herunterladen** die Release-Seite. |
 
-Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen und Android **Installieren und neu starten**, wenn ein überprüftes Release verfügbar ist, und Browser oder nicht geeignete Builds zeigen **Update herunterladen**. **Hilfe → Nach Updates suchen…** führt die native Update-Prüfung aus und benachrichtigt Sie, sobald ein Update bereitsteht.
+Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen und Android **Installieren und neu starten** an, sobald ein geprüftes Release verfügbar ist. **Hilfe → Nach Updates suchen…** startet die Desktop-Prüfung und meldet verfügbare Updates.
 
 Die In-App-Installation prüft die Paketsignatur und, falls enthalten, SHA-256. Stabile Versionen und Android verlangen außerdem die Prüfung der separaten Signatur von `latest-rune.json` und eine SHA-256-Prüfsumme für das Paket. Ein Desktop-Build ohne Update-Schlüssel kann **Update herunterladen** anbieten und damit die Release-Seite ohne Manifestprüfung öffnen.
 

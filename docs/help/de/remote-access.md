@@ -20,7 +20,7 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 3. Prüfen Sie **Erreichbare Adressen** und richten Sie [Zertifikatsvertrauen](#tls) für den gewünschten Client ein.
 4. Wählen Sie auf dem Host unter **Fernsteuerung → Direkte HTTPS-Kopplung** die Aktion **HTTPS-Kopplungslink erstellen** und öffnen Sie den Link auf diesem Gerät. Siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
 
-Dieser Schalter gilt für den Desktop-Server. Setzen Sie beim eigenständigen Server `--host` beim Start. Für Loopback den Schalter ausschalten und neu starten oder `--host 127.0.0.1` setzen.
+Dieser Schalter gilt für den Desktop-Server. Setzen Sie beim eigenständigen Server `--host` beim Start. Für Loopback den Schalter ausschalten und neu starten oder `--host 127.0.0.1` setzen. Verwalten Sie Tunnel und gekoppelte Geräte unter [Fernsteuerung](remote-control.md).
 
 ### Listener-Bindungsmatrix {#binding-matrix}
 
@@ -41,7 +41,7 @@ Setzen Sie für eine eigenständige HTTPS-Bereitstellung ein Passwort über die 
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-Für HTTP ausschließlich auf Loopback:
+Verwenden Sie für Loopback-HTTP ein eingerichtetes Kennwort. Fügen Sie bei der Ersteinrichtung `--generate-token` hinzu und folgen Sie der [Ersteinrichtung](security.md#bootstrap).
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true

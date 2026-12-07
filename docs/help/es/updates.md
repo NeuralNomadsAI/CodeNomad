@@ -23,9 +23,9 @@ El canal estable selecciona la última versión final con `latest-rune.json` y r
 | macOS Apple Silicon / Intel (paquete `.app`) | Descarga y verifica el paquete `.app.tar.gz` firmado, sustituye atómicamente el paquete `.app` escribible y vuelve a iniciar. |
 | AppImage Linux x64 / arm64 | Requiere un archivo `$APPIMAGE` escribible y una clave de actualizador integrada; descarga y verifica el `.AppImage` firmado, lo sustituye atómicamente y vuelve a iniciar. |
 | APK `arm64` de Android | Verifica `latest-rune.json` y su firma Ed25519 minisign (`latest-rune.json.sig`) y ofrece **Instalar y reiniciar**: la aplicación descarga el APK, comprueba su firma y su SHA-256 y se instala sobre sí misma. |
-| Binario no instalado, ubicación de solo lectura, compilación sin firma/clave o navegador | Muestra **Descargar actualización** (abre la página de la versión) en lugar de instalar desde la aplicación. |
+| Descarga manual | En Android, usa **Descargar APK** si aparece. En el escritorio y el navegador, **Descargar actualización** abre la página de la versión. |
 
-En **Configuración → Info → Actualizaciones**, las instalaciones de escritorio elegibles y Android muestran **Instalar y reiniciar** cuando hay una versión verificada disponible, y el navegador o las compilaciones no elegibles muestran **Descargar actualización**. **Ayuda → Buscar actualizaciones…** ejecuta la comprobación nativa de actualizaciones y te avisa cuando hay una actualización lista.
+En **Configuración → Info → Actualizaciones**, las instalaciones de escritorio aptas y Android muestran **Instalar y reiniciar** si hay una versión verificada. **Ayuda → Buscar actualizaciones…** inicia la comprobación en el escritorio y avisa cuando hay una actualización.
 
 La instalación integrada verifica la firma del paquete y su SHA-256 si se incluye. Las versiones estables y Android también requieren verificar la firma separada de `latest-rune.json` y contar con un SHA-256 del paquete. Una compilación de escritorio sin clave de actualización puede ofrecer **Descargar actualización**, que abre la página de la versión sin verificar el manifiesto.
 

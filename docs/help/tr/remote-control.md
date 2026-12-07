@@ -8,7 +8,7 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 ./codenomad-rs serve --remote-control
 ```
 
-Yazdırılan bağlantıyı bir cihazda açın. Diğer her cihaz için `./codenomad-rs pair` komutunu çalıştırıp yeni bağlantıyı o cihazda açın.
+Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `./codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
 
 ## Başlatın ve eşleştirin {#start-and-pair}
 
@@ -63,7 +63,7 @@ Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarla
 | Uzak tarayıcıyı kapatın | Ana bilgisayar arka ucunu durdurmaz veya cihazı iptal etmez. |
 | Uzaktan Kontrolü durdur | Tünel erişimini keser ve başlangıçta otomatik sürdürme tercihini temizler; cihaz kayıtlarını korur. |
 | Arka uç kapatma / son masaüstü penceresi kapatılır ve uygulama sonlandırılır | Uzaktan Kontrol çevrimdışı oluyor. OpenCode'un paylaşılan hizmeti çalışmaya devam edebilir ancak bu kullanıcı arayüzüne durdurulmuş bir arka uç aracılığıyla hizmet veremez. |
-| Uzaktan Kontrol başlatıldıktan sonra başlat | Arka planda yeniden bağlanır; terminalde `serve --remote-control` çalıştırıldığında yeni bir eşleştirme bağlantısı da yazdırılır. Uzaktan Kontrol, daha önce hiç başlatılmadığı kurulumlarda kendiliğinden etkinleşmez. |
+| Uzaktan Denetim açık bırakıldıktan sonra başlatma | Arka planda yeniden bağlanır. Arayüzsüz sunucu için [terminal eşleştirme komutlarını](#headless-server) kullanın. |
 
 Başlangıçta otomatik sürdürme yapılandırma dizini başına tek arka uçla sınırlıdır. Ek tünel kapasitesi için aynı yapılandırmayla birbiriyle yarışan ana bilgisayar süreçleri başlatmayın. Masaüstünden çıktıktan sonra erişilebilir kalması gereken ana bilgisayar için ayrıca yönetilen [bağımsız sunucu](server.md) kurun; Uzaktan Kontrol bağımsız bir daemon değildir.
 

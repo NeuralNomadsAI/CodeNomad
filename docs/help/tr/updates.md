@@ -23,9 +23,9 @@ Kararlı akış `latest-rune.json` içeren son nihai sürümü seçer ve daha d�
 | macOS Apple Silicon / Intel (`.app` paketi) | İmzalı `.app.tar.gz` paketini indirip doğrular, yazılabilir `.app` paketini atomik olarak değiştirir ve yeniden başlatır. |
 | Linux x64 / arm64 AppImage | Yazılabilir bir `$APPIMAGE` dosyası ve gömülü güncelleyici anahtarı gerektirir; imzalı `.AppImage` dosyasını indirip doğrular, atomik olarak değiştirir ve yeniden başlatır. |
 | Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından **Yükle ve yeniden başlat** seçeneğini sunar: uygulama APK'yı indirir, imzasını ve SHA-256 değerini denetler ve kendi üzerine yükler. |
-| Kurulmamış ikili dosya, salt okunur konum, imzasız/anahtarsız derleme veya tarayıcı | Uygulama içi kurulum yerine **Güncellemeyi indir** (sürüm sayfasını açar) öğesini gösterir. |
+| Elle indirme | Android’de sunulursa **APK’yı indir** seçeneğini kullanın. Masaüstü ve tarayıcıda **Güncellemeyi indir** sürüm sayfasını açar. |
 
-**Ayarlar → Bilgi → Güncellemeler** bölümünde, doğrulanmış bir sürüm mevcut olduğunda uygun masaüstü kurulumları ve Android **Yükle ve yeniden başlat**, tarayıcı veya uygun olmayan derlemeler ise **Güncellemeyi indir** öğesini gösterir. **Yardım → Güncellemeleri denetle…** yerel güncelleme denetimini çalıştırır ve bir güncelleme hazır olduğunda sizi bilgilendirir.
+**Ayarlar → Bilgi → Güncellemeler** altında, doğrulanmış sürüm varsa uygun masaüstü kurulumları ve Android **Yükle ve yeniden başlat** seçeneğini gösterir. **Yardım → Güncellemeleri denetle…** masaüstünde denetimi başlatır ve güncelleme hazır olduğunda bildirir.
 
 Uygulama içi kurulum, paket imzasını ve varsa SHA-256 özetini doğrular. Kararlı sürümler ve Android ayrıca `latest-rune.json` dosyasının ayrı imzasının doğrulanmasını ve paketin SHA-256 özetini gerektirir. Güncelleme anahtarı olmayan masaüstü derlemesi, manifesti doğrulamadan sürüm sayfasını açan **Güncellemeyi indir** seçeneğini sunabilir.
 

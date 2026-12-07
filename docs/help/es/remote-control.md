@@ -8,7 +8,7 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 ./codenomad-rs serve --remote-control
 ```
 
-Abre el enlace que se muestra en un dispositivo. Para cada dispositivo adicional, ejecuta `./codenomad-rs pair` y abre el enlace nuevo en ese dispositivo.
+Al arrancar con la salida estándar en un terminal, se muestran un enlace de emparejamiento de un solo uso y un código QR. En otro caso, el servidor muestra el comando que debes ejecutar en un terminal. Para cada dispositivo, ejecuta `./codenomad-rs pair` en un terminal del host, con el usuario del servidor. Usa la configuración de `serve`, incluidos `--config <path>` o `CLI_CONFIG` si se usan.
 
 ## Iniciar y emparejar {#start-and-pair}
 
@@ -63,7 +63,7 @@ La recuperación conserva la página abierta y los borradores; no repite una acc
 | Cerrar el navegador remoto | No detiene el backend anfitrión ni revoca el dispositivo. |
 | Detener control remoto | Desconecta el acceso por el túnel y borra la reanudación automática al iniciar; conserva los registros de dispositivos. |
 | Apagado del backend / se cierra la última ventana de escritorio y la aplicación termina | Control remoto queda sin conexión. El servicio compartido de OpenCode puede seguir ejecutándose, pero no puede servir esta interfaz mediante un backend detenido. |
-| Iniciar después de dejar Control remoto activado | Reconecta en segundo plano; `serve --remote-control` en una terminal también muestra un nuevo enlace de emparejamiento. Las instalaciones donde nunca se inició no se activan solas. |
+| Inicio con el control remoto activado | Vuelve a conectar en segundo plano. En un servidor sin interfaz, usa los [comandos de emparejamiento en el terminal](#headless-server). |
 
 La reanudación automática al iniciar se limita a un backend por directorio de configuración. No inicies anfitriones que compitan con la misma configuración para obtener más capacidad de túnel. Para un equipo que deba seguir accesible tras salir del escritorio, despliega un [servidor independiente](server.md) gestionado por separado; Control remoto no es un daemon independiente.
 

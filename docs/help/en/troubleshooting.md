@@ -61,7 +61,7 @@ For a WSL executable, confirm the intended distribution and Windows localhost fo
 | --- | --- |
 | **Sign in to CodeNomad again** | On the loopback HTTP listener, enter the server username/password and choose **Sign in**. On a paired connection, [pair again](remote-control.md#re-pair). Leave the page open to keep drafts. |
 | Server unreachable | Verify the backend is running and use its printed address/actual port. |
-| Certificate name/trust error | Check the actual hostname/IP against certificate SANs and install the intended CA trust or a valid server certificate. Do not disable TLS verification. |
+| Certificate name/trust error | Check the advertised address against the certificate SANs. In a browser, trust the intended CA. Native apps ignore device CAs: use a publicly trusted certificate for that address or the Remote Control tunnel. See [Generated local CA](remote-access.md#generated-certificates). |
 | Direct connection refused | Check effective HTTP/HTTPS binding, firewall and routing. |
 
 Runtime passwords must be supplied on every backend start; a password saved through settings persists. See [security](security.md), [TLS/binding rules](remote-access.md) and [server reference](server.md).
@@ -90,7 +90,7 @@ For cancelled or partial cleanup, read its progress/receipts before starting ano
 
 ## Logs and safe diagnostics {#diagnostics}
 
-1. On the host, open **Settings → OpenCode → View OpenCode logs**. It shows at most the last 128 KiB of the selected execution host's global log. **Refresh** rereads it.
+1. On the host, open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
 2. Open **OpenCode Log Level** in **Preferences → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 

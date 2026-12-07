@@ -29,11 +29,11 @@ L’initialisation n’est acceptée que depuis l’écoute de boucle locale de 
 
 ## Sessions navigateur et révocation {#sessions}
 
-Si l’application de bureau a lancé le serveur local sans mot de passe, l’application renouvelle la session expirée sur place. Les brouillons restent ouverts et les actions en échec ne sont pas rejouées. La déconnexion ou la révocation empêche le renouvellement.
+Si l’application de bureau a lancé le serveur local sans mot de passe, elle renouvelle sur place une session locale expirée. Les brouillons restent ouverts. Vérifiez le résultat d’une action avant de la relancer.
 
 La connexion locale par mot de passe crée une session en mémoire et un cookie `codenomad_session` (ou le nom configuré). Un redémarrage du serveur invalide ces sessions. Reconnectez-vous sur place lorsqu’on vous le demande. Le cookie reste valable sept jours, même si vous fermez et rouvrez le navigateur.
 
-La déconnexion révoque la session directe courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions directes de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
+Changer le mot de passe sur l’hôte révoque toutes les sessions locales par mot de passe de l’utilisateur, y compris celle en cours ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours après leur création. Réglez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant le démarrage du serveur pour modifier ces limites. Pour un appareil appairé, utilisez [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
 
 Le HTTPS sur le LAN et le tunnel exigent un appareil appairé à son adresse. Utilisez le bouclage HTTP pour gérer les mots de passe, le contrôle à distance et ouvrir directement les SideCars. Voir les [adresses HTTPS acceptées](remote-access.md#upgrading). Voir [Surfaces disponibles et indisponibles](remote-control.md#remote-surface).
 

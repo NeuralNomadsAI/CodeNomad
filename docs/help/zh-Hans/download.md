@@ -4,43 +4,45 @@
 
 ## 桌面及移动应用 {#desktop}
 
+本指南适用于 CodeNomad 2.0。请打开 [2.0 预览版发布页](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)，选择预览列中的文件。下表文件名中的 `<version>` 为 `2.0.0-dev-20261207-3d6c77a8`。自动下载按钮和稳定版列提供最新的稳定版。
+
 {{release}}
 
 {{download-button}}
 
-| 平台 | 下载 | 说明 |
-| --- | --- | --- |
-| Windows 10 或更高版本 | [安装程序，x64](release:rune-windows-x64) | 单用户安装程序（`setup.exe`）；内置预览使用 WebView2。 |
-| macOS 14 或更高版本（按配置隔离预览） | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad Rune.app`；内置预览使用 WKWebView。 |
-| Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
-| Android 8.0（API 26）或更高版本 | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
-| iPhone 和 iPad | [未签名 IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | 参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
+| 平台 | 2.0 预览版文件 | 稳定版 | 说明 |
+| --- | --- | --- | --- |
+| Windows 10 或更高版本 | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [安装程序，x64](release:rune-windows-x64) | 单用户安装程序（`setup.exe`）；内置预览使用 WebView2。 |
+| macOS 14 或更高版本（按配置隔离预览） | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad Rune.app`；内置预览使用 WKWebView。 |
+| Linux（glibc 2.35+ x64 / 2.39+ arm64） | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
+| Android 8.0（API 26）或更高版本 | `CodeNomad-Rune-android-arm64-<version>.apk` | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
+| iPhone 和 iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [稳定版](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
 
 桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。Windows、macOS 和 Linux 均支持代理原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎原生限制。[各平台详情](install.md#desktop-downloads)。
 
 ## 独立 Rust 服务器 {#standalone-server}
 
-使用内置网页界面和插件的原生 `codenomad-rs` 归档包，无需 Node.js 即可运行 CodeNomad 独立服务器：
+若要无界面安装 CodeNomad 2.0，请选择[同一预览版](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)中对应的归档。每个归档都包含 `codenomad-rs`、网页界面和插件。
 
-| 平台 | 独立 Rust 服务器（`codenomad-rs`） |
-| --- | --- |
-| Windows 10 或更高版本 | [ZIP，x64](release:server-windows-x64) |
-| macOS 14+ | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
-| Linux | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
+| 平台 | 2.0 预览版文件 | 稳定版 |
+| --- | --- | --- |
+| Windows 10 或更高版本 | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP，x64](release:server-windows-x64) |
+| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
+| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用一条命令安装，之后可用 `codenomad-rs --upgrade` 更新。若 `latest-rune.json` 包含 SHA-256 摘要，安装脚本会据此校验归档：
+使用一条命令安装时，请明确选择预览渠道。它会跟踪最新符合条件的发布；若要安装上面这个确切的 2.0 预览版，请使用归档。安装脚本会校验 `latest-rune.json` 中提供的 SHA-256（若有）：
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
 
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
 ```
 
 ## 软件包管理器与独立服务器 {#package-managers}
 
-WinGet 以 `NeuralNomadsAI.CodeNomad` 提供 CodeNomad 1.x。要在 Windows 上安装 CodeNomad 2.0，请在 [GitHub Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) 选择已公开的 `v2.0.0-dev-*` 预览版，再运行其中的 `CodeNomad-Rune-windows-x64-<version>-setup.exe`。
+WinGet 以 `NeuralNomadsAI.CodeNomad` 提供 CodeNomad 1.x。在 Windows 上安装 CodeNomad 2.0 请使用上面的[预览版安装程序](#desktop)。
 
 若要将 CodeNomad 作为独立服务器运行并在浏览器中使用，请在主机上配合其 `public/` WebAssembly 界面包启动 `codenomad-rs`：
 

@@ -46,7 +46,7 @@ Le scénario guide les agents dans leurs permissions natives. Un commit, push, u
 
 ### Délégation et profondeur {#profiles}
 
-**Sessions des tâches** choisit des **Sous-agents natifs** sous le coordinateur, ou des **Sessions indépendantes**. Les deux restent soumis aux permissions et limites d’imbrication d’OpenCode.
+**Sessions des tâches** propose **Sous-agents natifs** sous le coordinateur ou **Sessions indépendantes**. Les deux modes suivent les permissions OpenCode et les limites d’imbrication.
 
 **Profondeur des sous-agents** est un réglage de projet pour toutes ses conversations OpenCode. Choisissez **Hériter** ou une profondeur de 1 à 10 ; ce choix est enregistré immédiatement. Le **ⓘ** indique la profondeur effective observée, les permissions d’imbrication et les fichiers de configuration.
 
@@ -107,7 +107,7 @@ Dans **Session du coordinateur**, le choix par défaut est **Nouvelle session**.
 
 Vous pouvez demander à un agent de préparer la programmation dans sa conversation racine actuelle. Les passages attendent que la conversation soit au repos.
 
-Une politique enregistrée que l’éditeur ne sait pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Vérifiez les éventuelles limites de fin ou de nombre de passages avant de modifier.
+Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Vérifiez la fin et la limite de lancements avant de modifier.
 
 Dans **Conversations suivies**, utilisez **Ajouter une conversation** puis choisissez une conversation, pour une Mission immédiate. Avant Play, changez une sélection ou utilisez son bouton × pour la retirer.
 

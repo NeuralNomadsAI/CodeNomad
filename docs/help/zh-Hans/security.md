@@ -29,11 +29,11 @@
 
 ## 浏览器会话与撤销 {#sessions}
 
-如果桌面应用启动的本地服务器未设置密码，应用会在当前窗口续期已到期的会话。草稿会保留，失败的操作不会重试。主动退出或撤销会话后，无法续期。
+如果桌面应用启动的本地服务器未设置密码，应用会就地续订过期的本地会话。草稿会保持打开。请在重试操作前检查其结果。
 
 本地密码登录创建内存会话以及 `codenomad_session` Cookie（或使用配置的名称）。服务器重启会使这些会话失效。收到提示后请在原页面重新登录。Cookie 有效期为七天，重启浏览器后仍会保留。
 
-退出登录会撤销当前直接会话。在主机成功更改密码会撤销该用户的所有直接会话，包括当前会话；请重新登录。会话在 24 小时没有经过认证的请求后，或创建七天后过期。要调整期限，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒。远程控制设备需单独撤销。
+在主机上成功修改密码会撤销该用户的所有本地密码会话，包括当前会话；请重新登录。会话在 24 小时没有经过身份验证的请求，或创建满七天后过期。若需调整，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒。对于已配对设备，请[在主机选择 **撤销**](remote-control.md#paired-devices)。
 
 局域网 HTTPS 和远程控制隧道都要求设备与对应地址配对。请使用环回 HTTP 修改密码、管理远程控制和直接访问 SideCar 内容。参阅[接受的 HTTPS 地址](remote-access.md#upgrading)。参阅[可用和不可用界面](remote-control.md#remote-surface)。
 

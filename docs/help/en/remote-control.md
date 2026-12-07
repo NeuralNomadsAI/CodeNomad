@@ -8,7 +8,7 @@ Remote Control lets a paired browser or desktop client use your running CodeNoma
 ./codenomad-rs serve --remote-control
 ```
 
-Open the printed link on one device. For each other device, run `./codenomad-rs pair` and open its new link.
+When stdout is a terminal, startup prints a one-use pairing link and QR code. Otherwise it prints the command to run in a terminal. To issue a fresh link for each device, run `./codenomad-rs pair` in a terminal on the server host as the server user. Use the same configuration as `serve`, including `--config <path>` or `CLI_CONFIG` if set.
 
 ## Start and pair {#start-and-pair}
 
@@ -63,7 +63,7 @@ Recovery preserves the open page and drafts; it does not replay a failed action.
 | Close the remote browser | Does not stop the host backend or revoke the device. |
 | Stop Remote Control | Disconnects tunnel access and clears automatic launch-resume; keeps device records. |
 | Backend shutdown / last desktop window closes and the app quits | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
-| Launch after leaving Remote Control started | Reconnects in the background; `serve --remote-control` in a terminal also prints a fresh link. Installations never started do not enable themselves. |
+| Launch after leaving Remote Control started | Reconnects in the background. For a headless server, use the [terminal pairing commands](#headless-server). |
 
 Automatic launch-resume is limited to one backend per configuration directory. Do not start competing hosts with the same configuration to obtain extra tunnel capacity. For a host that must stay reachable after a desktop exit, deploy a separately managed [standalone server](server.md); Remote Control is not an independent daemon.
 

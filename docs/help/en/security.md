@@ -29,11 +29,11 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 ## Browser sessions and revocation {#sessions}
 
-When the desktop app launched the local server without a password, the app renews an expired session in place. Drafts stay open and failed actions are not replayed. Signing out or revoking the session prevents renewal.
+When the desktop app launched the local server without a password, it renews an expired local session in place. Drafts stay open. Check the outcome of an action before retrying it.
 
 Local password sign-in creates an in-memory backend session and a `codenomad_session` cookie (or the configured cookie name). The cookie lasts seven days across browser restarts; backend restart invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 
-Logout revokes the current direct session. A successful password change on the host revokes all that user's direct sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Remote Control devices are revoked separately.
+A successful password change on the host revokes all that user's local password sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. For paired devices, use [**Revoke** on the host](remote-control.md#paired-devices).
 
 LAN HTTPS and the Remote Control tunnel require a paired device. The device is tied to its pairing address. Use the loopback HTTP listener for password changes, Remote Control management and direct SideCar content. See [Accepted HTTPS addresses](remote-access.md#upgrading) and [paired-device access](remote-control.md#remote-surface).
 

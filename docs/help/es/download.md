@@ -4,43 +4,45 @@ Gratis y de código abierto (MIT). La aplicación de escritorio incluye `codenom
 
 ## Aplicaciones de escritorio y móviles {#desktop}
 
+Esta guía cubre CodeNomad 2.0. Abre la [versión preliminar 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) y elige el archivo de la columna de vista previa. En los nombres de abajo, `<version>` es `2.0.0-dev-20261207-3d6c77a8`. El botón automático y la columna estable ofrecen la última versión estable.
+
 {{release}}
 
 {{download-button}}
 
-| Plataforma | Descarga | Notas |
-| --- | --- | --- |
-| Windows 10 o posterior | [Instalador, x64](release:rune-windows-x64) | Instalador por usuario (`setup.exe`); las vistas previas integradas usan WebView2. |
-| macOS 14 o posterior (vistas previas por perfil) | [Archivo, Apple Silicon](release:rune-macos-arm64) · [Archivo, Intel](release:rune-macos-x64) | Extrae `CodeNomad Rune.app`; las vistas previas integradas usan WKWebView. |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiere controladores Vulkan/OpenGL y WebKitGTK 4.1 para vistas previas integradas. |
-| Android 8.0 (API 26) o posterior | [APK firmado, arm64](release:rune-android-arm64) | Cliente remoto para un anfitrión CodeNomad en ejecución; consulta [Acceso móvil](mobile.md#android-app). |
-| iPhone y iPad | [IPA sin firmar](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Consulta [Instalar en iPhone y iPad](mobile.md#ios-app). |
+| Plataforma | Archivo de vista previa 2.0 | Estable | Notas |
+| --- | --- | --- | --- |
+| Windows 10 o posterior | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Instalador, x64](release:rune-windows-x64) | Instalador por usuario (`setup.exe`); las vistas previas integradas usan WebView2. |
+| macOS 14 o posterior (vistas previas por perfil) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Archivo, Apple Silicon](release:rune-macos-arm64) · [Archivo, Intel](release:rune-macos-x64) | Extrae `CodeNomad Rune.app`; las vistas previas integradas usan WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiere controladores Vulkan/OpenGL y WebKitGTK 4.1 para vistas previas integradas. |
+| Android 8.0 (API 26) o posterior | `CodeNomad-Rune-android-arm64-<version>.apk` | [APK firmado, arm64](release:rune-android-arm64) | Cliente remoto para un anfitrión CodeNomad en ejecución; consulta [Acceso móvil](mobile.md#android-app). |
+| iPhone y iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Estable](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Consulta [Instalar en iPhone y iPad](mobile.md#ios-app). |
 
 Las versiones de escritorio incluyen la aplicación nativa, el backend `codenomad-rs` y el paquete de navegador WebAssembly, con actualizaciones integradas y sin requerir Node.js ni npm. La automatización nativa del navegador por agentes es compatible en Windows, macOS y Linux; macOS y Linux usan vistas previas WebKit con límites de densidad y entrada propios del motor. [Detalles por plataforma](install.md#desktop-downloads).
 
 ## Servidor Rust independiente {#standalone-server}
 
-Ejecuta CodeNomad sin Node.js mediante el archivo nativo `codenomad-rs` (con la interfaz web y los complementos incluidos):
+Para instalar CodeNomad 2.0 sin interfaz gráfica, elige el archivo correspondiente de la [misma vista previa](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8). Contiene `codenomad-rs`, su interfaz web y los plugins.
 
-| Plataforma | Servidor Rust independiente (`codenomad-rs`) |
-| --- | --- |
-| Windows 10 o posterior | [ZIP, x64](release:server-windows-x64) |
-| macOS 14+ | [Archivo, Apple Silicon](release:server-macos-arm64) · [Archivo, Intel](release:server-macos-x64) |
-| Linux | [Archivo, x64](release:server-linux-x64) · [Archivo, arm64](release:server-linux-arm64) |
+| Plataforma | Archivo de vista previa 2.0 | Estable |
+| --- | --- | --- |
+| Windows 10 o posterior | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archivo, Apple Silicon](release:server-macos-arm64) · [Archivo, Intel](release:server-macos-x64) |
+| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archivo, x64](release:server-linux-x64) · [Archivo, arm64](release:server-linux-arm64) |
 
-Instala con un comando y actualiza luego con `codenomad-rs --upgrade`. El instalador comprueba el archivo si `latest-rune.json` incluye un hash SHA-256:
+Para instalar con un comando, selecciona el canal de vista previa. Sigue la última versión apta; para instalar esta vista previa 2.0 exacta, usa el archivo de arriba. Si `latest-rune.json` incluye un SHA-256, el instalador lo comprueba:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
 
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
 ```
 
 ## Gestores de paquetes y servidor independiente {#package-managers}
 
-WinGet ofrece CodeNomad 1.x como `NeuralNomadsAI.CodeNomad`. Para instalar CodeNomad 2.0 en Windows, elige una vista previa publicada `v2.0.0-dev-*` en [GitHub Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) y ejecuta su `CodeNomad-Rune-windows-x64-<version>-setup.exe`.
+WinGet ofrece CodeNomad 1.x como `NeuralNomadsAI.CodeNomad`. Para CodeNomad 2.0 en Windows, usa el [instalador de vista previa](#desktop) indicado arriba.
 
 Para ejecutar CodeNomad como servidor independiente y usarlo en un navegador, inicia `codenomad-rs` en el anfitrión con su paquete de interfaz WebAssembly `public/`:
 

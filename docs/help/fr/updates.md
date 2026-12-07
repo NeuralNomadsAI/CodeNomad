@@ -23,9 +23,9 @@ Le canal stable sélectionne la dernière version finale avec `latest-rune.json`
 | macOS Apple Silicon / Intel (paquet `.app`) | Télécharge et vérifie l’archive `.app.tar.gz` signée, remplace de manière atomique le paquet `.app` accessible en écriture et relance. |
 | AppImage Linux x64 / arm64 | Nécessite un fichier `$APPIMAGE` accessible en écriture et une clé de mise à jour intégrée ; télécharge et vérifie l’`.AppImage` signée, la remplace de manière atomique et relance. |
 | APK Android `arm64` | Vérifie `latest-rune.json` et sa signature Ed25519 minisign (`latest-rune.json.sig`), puis propose **Installer et redémarrer** : l’application télécharge l’APK, vérifie sa signature et son SHA-256, puis l’installe par-dessus elle-même. |
-| Binaire non installé, emplacement en lecture seule, build non signé/sans clé ou navigateur | Affiche **Télécharger la mise à jour** (ouvre la page de version) au lieu d’installer dans l’application. |
+| Téléchargement manuel | Sur Android, utilisez **Télécharger l’APK** lorsque ce bouton apparaît. Sur ordinateur et dans le navigateur, **Télécharger la mise à jour** ouvre la page de publication. |
 
-Dans **Paramètres → Info → Mises à jour**, les installations de bureau admissibles et Android affichent **Installer et redémarrer** lorsqu’une version vérifiée est disponible, et le navigateur ou les builds non admissibles affichent **Télécharger la mise à jour**. **Aide → Rechercher des mises à jour…** exécute la vérification native des mises à jour et vous avertit lorsqu’une mise à jour est prête.
+Dans **Paramètres → Info → Mises à jour**, les installations de bureau compatibles et Android affichent **Installer et redémarrer** si une version vérifiée est disponible. **Aide → Rechercher des mises à jour…** lance la vérification sur ordinateur et vous informe lorsqu’une mise à jour est prête.
 
 L’installation intégrée vérifie la signature du fichier et son SHA-256 si fourni. Les versions stables et Android exigent aussi la signature détachée de `latest-rune.json` et un SHA-256 du fichier. Sur ordinateur, une version sans clé de mise à jour peut proposer **Télécharger la mise à jour**, qui ouvre la page de publication sans vérifier le manifeste.
 

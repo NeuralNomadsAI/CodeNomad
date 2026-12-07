@@ -4,43 +4,45 @@
 
 ## יישומי שולחן עבודה ונייד {#desktop}
 
+המדריך מתייחס ל־CodeNomad 2.0. פתחו את [התצוגה המקדימה של 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) ובחרו את הקובץ שבעמודת התצוגה המקדימה. בשמות שלהלן, `<version>` הוא `2.0.0-dev-20261207-3d6c77a8`. לחצן ההורדה האוטומטית והעמודה היציבה מציעים את הגרסה היציבה האחרונה.
+
 {{release}}
 
 {{download-button}}
 
-| פלטפורמה | הורדה | הערות |
-| --- | --- | --- |
-| Windows 10 ואילך | [מתקין, x64](release:rune-windows-x64) | מתקין למשתמש יחיד (`setup.exe`); תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
-| macOS 14 ואילך (תצוגות מקדימות לפי פרופיל) | [ארכיון, Apple Silicon](release:rune-macos-arm64) · [ארכיון, Intel](release:rune-macos-x64) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView. |
-| Linux ‏(glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
-| Android 8.0 ‏(API 26) ואילך | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [גישה מנייד](mobile.md#android-app). |
-| iPhone ו־iPad | [IPA לא חתום](https://github.com/NeuralNomadsAI/CodeNomad/releases) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
+| פלטפורמה | קובץ תצוגה מקדימה של 2.0 | יציבה | הערות |
+| --- | --- | --- | --- |
+| Windows 10 ואילך | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [מתקין, x64](release:rune-windows-x64) | מתקין למשתמש יחיד (`setup.exe`); תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
+| macOS 14 ואילך (תצוגות מקדימות לפי פרופיל) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [ארכיון, Apple Silicon](release:rune-macos-arm64) · [ארכיון, Intel](release:rune-macos-x64) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView. |
+| Linux ‏(glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
+| Android 8.0 ‏(API 26) ואילך | `CodeNomad-Rune-android-arm64-<version>.apk` | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [גישה מנייד](mobile.md#android-app). |
+| iPhone ו־iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [יציבה](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
 
 גרסאות שולחן העבודה כוללות את היישום המקורי, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך היישום וללא צורך ב־Node.js או ב־npm. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Windows, ב־macOS וב־Linux; ‏macOS ו־Linux משתמשות בתצוגות WebKit עם מגבלות צפיפות וקלט התלויות במנוע. [פרטי פלטפורמות](install.md#desktop-downloads).
 
 ## שרת Rust עצמאי {#standalone-server}
 
-הריצו את CodeNomad ללא Node.js באמצעות הארכיון המקורי של `codenomad-rs` (כולל ממשק הדפדפן והתוספים):
+להתקנת CodeNomad 2.0 ללא ממשק גרפי, בחרו בארכיון המתאים מ[אותה תצוגה מקדימה](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8). הוא כולל את `codenomad-rs`, ממשק ווב ותוספים.
 
-| פלטפורמה | שרת Rust עצמאי (`codenomad-rs`) |
-| --- | --- |
-| Windows 10 ואילך | [ZIP, x64](release:server-windows-x64) |
-| macOS 14 ואילך | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
-| Linux | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
+| פלטפורמה | קובץ תצוגה מקדימה של 2.0 | יציבה |
+| --- | --- | --- |
+| Windows 10 ואילך | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
+| macOS 14 ואילך | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
+| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
 
-התקינו בפקודה אחת ועדכנו מאוחר יותר עם `codenomad-rs --upgrade`. המתקין מאמת את הארכיון אם `latest-rune.json` כולל טביעת SHA-256:
+להתקנה בפקודה אחת בחרו בערוץ התצוגה המקדימה. הוא בוחר בגרסה המתאימה האחרונה; להתקנת תצוגת 2.0 זו במדויק, השתמשו בארכיון שמעל. המתקין בודק SHA-256 אם הוא מופיע ב־`latest-rune.json`:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
 
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
 ```
 
 ## מנהלי חבילות ושרת עצמאי {#package-managers}
 
-WinGet מציע את CodeNomad 1.x בשם `NeuralNomadsAI.CodeNomad`. להתקנת CodeNomad 2.0 ב־Windows פתחו את [הגרסאות ב־GitHub](https://github.com/NeuralNomadsAI/CodeNomad/releases), בחרו גרסת תצוגה מקדימה שפורסמה מסוג `v2.0.0-dev-*` והפעילו את `CodeNomad-Rune-windows-x64-<version>-setup.exe` שלה.
+WinGet מציע את CodeNomad 1.x בשם `NeuralNomadsAI.CodeNomad`. ל־CodeNomad 2.0 ב־Windows השתמשו ב[מתקין התצוגה המקדימה](#desktop) שלמעלה.
 
 כדי להריץ את CodeNomad כשרת עצמאי ולהשתמש בו בדפדפן, הפעילו את `codenomad-rs` במארח יחד עם חבילת הממשק WebAssembly בתיקיית `public/`:
 

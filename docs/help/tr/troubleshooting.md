@@ -61,7 +61,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 | --- | --- |
 | **CodeNomad’a yeniden giriş yapın** | Döngüsel HTTP’de kimlik bilgilerinizi girip **Giriş yap** seçeneğini kullanın. Eşleştirilmiş bağlantıda [yeniden eşleştirin](remote-control.md#re-pair). Taslakları korumak için sayfayı açık tutun. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
-| Sertifika adı/güven hatası | Gerçek ana bilgisayar adını/IP'yi SANs sertifikasına göre kontrol edin ve amaçlanan CA güvenini veya geçerli bir sunucu sertifikasını yükleyin. TLS doğrulamasını devre dışı bırakmayın. |
+| Sertifika adı/güven hatası | Sertifikanın SAN alanının duyurulan adresi kapsadığını kontrol edin. Tarayıcıda ilgili CA’ya güvenin. Yerel uygulamalar cihaz CA’larını yok sayar: o adres için genel olarak güvenilen bir sertifika veya tünel kullanın. Bkz. [oluşturulan yerel CA](remote-access.md#generated-certificates). |
 | Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
 
 Çalışma zamanı parolaları her arka uç başlangıcında sağlanmalıdır; ayarlar aracılığıyla kaydedilen şifre kalır. Bkz. [güvenlik](security.md), [TLS/bağlama kuralları](remote-access.md) ve [sunucu referansı](server.md).
@@ -90,8 +90,8 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
-1. Ana makinede **OpenCode → OpenCode loglarını görüntüle** bölümünü açın. Son en fazla 128 KiB gösterilir.
-2. Daha fazla ayrıntı için **OpenCode Log Seviyesi** seçeneğini kullanın. Sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
+1. Ana makinede **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.
+2. Daha fazla ayrıntı için **Tercihler → OpenCode** altında **OpenCode Log Seviyesi** seçeneğini açın. CodeNomad sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
 3. **Ayarlar → Bilgi → Tanılama** öğesini açın ve **Hata bildir**, **Panoya kopyala** veya **.txt indir** öğesini kullanın.
 
 Günlüğe kaydetme ayrıntıları yolları, çıktıları ve uygulama verilerini ortaya çıkarabilir. Günlükleri/yakalamaları paylaşmadan önce kimlik bilgilerini, eşleştirme bağlantılarını, ağ adreslerini, özel yolları ve konuşma içeriğini çıkarın. Tam teşhis raporu yolları/adresleri içerir; önceden doldurulmuş hata formu bunları kasıtlı olarak hariç tutar. Bkz. [Hata bildirin](support.md#report-a-bug).

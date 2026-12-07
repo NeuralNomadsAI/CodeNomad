@@ -61,7 +61,7 @@ Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localh
 | --- | --- |
 | **Erneut bei CodeNomad anmelden** | Geben Sie unter Loopback-HTTP die Anmeldedaten ein und wählen Sie **Anmelden**. [Koppeln Sie erneut](remote-control.md#re-pair), wenn die Verbindung gekoppelt war. Die offene Seite behält Entwürfe. |
 | Server nicht erreichbar | Backend-Lauf prüfen und ausgegebene Adresse/tatsächlichen Port verwenden. |
-| Zertifikatsnamen-/Vertrauensfehler | Tatsächlichen Hostnamen/IP mit SANs vergleichen und vorgesehenes CA-Vertrauen oder gültiges Serverzertifikat installieren. TLS-Prüfung nicht deaktivieren. |
+| Zertifikatsnamen-/Vertrauensfehler | Prüfen Sie die SANs des Zertifikats für die angezeigte Adresse. Vertrauen Sie im Browser der vorgesehenen CA. Native Apps ignorieren Geräte-CAs: Verwenden Sie für die Adresse ein öffentlich vertrauenswürdiges Zertifikat oder den Tunnel. Siehe [erzeugte lokale CA](remote-access.md#generated-certificates). |
 | Direktverbindung verweigert | Effektive HTTP-/HTTPS-Bindung, Firewall und Routing prüfen. |
 
 Laufzeitpasswörter müssen bei jedem Backend-Start angegeben werden; über Einstellungen gespeicherte Passwörter bleiben erhalten. Siehe [Sicherheit](security.md), [TLS-/Bindungsregeln](remote-access.md) und [Server-Referenz](server.md).
@@ -90,8 +90,8 @@ Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiter
 
 ## Logs und sichere Diagnosen {#diagnostics}
 
-1. Öffnen Sie auf dem Host **OpenCode → OpenCode-Protokolle anzeigen**. Die Ansicht zeigt die letzten höchstens 128 KiB.
-2. Für mehr Details nutzen Sie **OpenCode Log-Level**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
+1. Öffnen Sie auf dem Host **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
+2. Für mehr Details öffnen Sie **OpenCode Log-Level** unter **Einstellungen → OpenCode**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
 3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
 
 Ausführliche Logs können Pfade, Ausgaben und Anwendungsdaten offenlegen. Schwärzen Sie Zugangsdaten, Kopplungslinks, Netzwerkadressen, private Pfade und Unterhaltungsinhalte vor Teilen von Logs/Aufnahmen. Der vollständige Diagnosebericht enthält Pfade/Adressen; das vorausgefüllte Fehlerformular schließt sie bewusst aus. Siehe [Fehler melden](support.md#report-a-bug).

@@ -41,7 +41,7 @@ For a standalone HTTPS deployment, first configure local administration through 
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-For loopback-only HTTP:
+For loopback-only HTTP, use a configured password. On a fresh setup, add `--generate-token` and follow the [bootstrap procedure](security.md#bootstrap).
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true

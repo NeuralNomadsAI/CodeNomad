@@ -8,7 +8,7 @@ Remote Control ले paired browser वा desktop client लाई inbound net
 ./codenomad-rs serve --remote-control
 ```
 
-छापिएको लिंक एउटा उपकरणमा खोल्नुहोस्। प्रत्येक थप उपकरणका लागि `./codenomad-rs pair` चलाउनुहोस् र त्यस उपकरणमा नयाँ लिंक खोल्नुहोस्।
+मानक आउटपुट टर्मिनल भए सुरुमै एकपटक प्रयोग हुने जोडी लिङ्क र QR कोड छापिन्छ। नभए टर्मिनलमा चलाउने आदेश देखाउँछ। हरेक उपकरणका लागि नयाँ लिङ्क दिन होस्टको टर्मिनलमा सर्भर प्रयोगकर्ता भएर `./codenomad-rs pair` चलाउनुहोस्। `serve` कै कन्फिगरेसन र तोकिएको भए `--config <path>` वा `CLI_CONFIG` प्रयोग गर्नुहोस्।
 
 ## सुरु र pair गर्नुहोस् {#start-and-pair}
 
@@ -63,7 +63,7 @@ recovery ले खुला पृष्ठ र मस्यौदा जोग
 | remote browser बन्द | host backend रोक्दैन वा device revoke गर्दैन। |
 | Remote Control रोक्ने | tunnel पहुँच disconnect र automatic launch-resume हटाउँछ; device record राख्छ। |
 | backend shutdown / अन्तिम desktop window बन्द भई app quit | Remote Control offline हुन्छ। shared OpenCode सेवा चलिरहन सक्छ, तर रोकिएको backend बाट यो UI दिन सक्दैन। |
-| Remote Control started छोडेपछि launch | पृष्ठभूमिमा फेरि जडान हुन्छ; टर्मिनलमा `serve --remote-control` चलाउँदा नयाँ pairing link पनि छापिन्छ। Remote Control कहिल्यै सुरु नगरिएका स्थापनामा यो आफैं सक्षम हुँदैन। |
+| रिमोट कन्ट्रोल सक्रिय छाडेर सुरु गर्दा | पृष्ठभूमिमा फेरि जोडिन्छ। हेडलेस सर्भरमा [टर्मिनलका जोडी आदेश](#headless-server) प्रयोग गर्नुहोस्। |
 
 automatic launch-resume प्रति configuration directory एउटा backend मा सीमित छ। थप tunnel क्षमताका लागि उही configuration मा प्रतिस्पर्धी host नचलाउनुहोस्। desktop exit पछि पनि पुग्नुपर्ने host का लागि छुट्टै व्यवस्थापित [standalone server](server.md) राख्नुहोस्; Remote Control स्वतन्त्र daemon होइन।
 

@@ -29,11 +29,11 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 ## Sesiones de navegador y revocación {#sessions}
 
-Si la aplicación de escritorio inició el servidor local sin contraseña, la aplicación renueva la sesión caducada sin cerrar la ventana. Los borradores se conservan y las acciones fallidas no se repiten. Cerrar o revocar la sesión impide renovarla.
+Si la aplicación de escritorio inició el servidor local sin contraseña, renueva la sesión local caducada en el sitio. Los borradores siguen abiertos. Comprueba el resultado de una acción antes de repetirla.
 
 El acceso local con contraseña crea una sesión en memoria y una cookie `codenomad_session` (o el nombre configurado). Reiniciar el servidor invalida esas sesiones. Vuelve a iniciar sesión cuando se solicite. La cookie dura siete días y se conserva al reiniciar el navegador.
 
-Cerrar sesión revoca la sesión directa actual. Cambiar correctamente la contraseña en el anfitrión revoca todas las sesiones directas de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Ajusta estos límites con `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el backend. Los dispositivos de Control remoto se revocan por separado.
+Cambiar la contraseña en el host revoca todas las sesiones locales con contraseña del usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Configura `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de arrancar para cambiar esos plazos. Para dispositivos emparejados, usa [**Revocar** en el host](remote-control.md#paired-devices).
 
 Tanto HTTPS en la LAN como el túnel requieren un dispositivo emparejado con su dirección. Usa el bucle HTTP para los cambios de contraseña, la gestión remota y el contenido directo de SideCar. Consulta las [direcciones HTTPS aceptadas](remote-access.md#upgrading). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
 

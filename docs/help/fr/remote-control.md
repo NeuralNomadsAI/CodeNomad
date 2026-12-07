@@ -8,7 +8,7 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 ./codenomad-rs serve --remote-control
 ```
 
-Ouvrez le lien affiché sur un appareil. Pour chaque autre appareil, exécutez `./codenomad-rs pair` et ouvrez le nouveau lien sur cet appareil.
+Au démarrage, le lien d’appairage à usage unique et son code QR s’affichent lorsque la sortie standard est un terminal. Sinon, le serveur indique la commande à exécuter dans un terminal. Pour créer un nouveau lien par appareil, exécutez `./codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur. Reprenez la configuration de `serve`, y compris `--config <path>` ou `CLI_CONFIG` s’ils sont utilisés.
 
 ## Démarrer et appairer {#start-and-pair}
 
@@ -63,7 +63,7 @@ La récupération préserve la page ouverte et les brouillons ; elle ne rejoue p
 | Fermer le navigateur distant | N’arrête pas le backend hôte et ne révoque pas l’appareil. |
 | Arrêter le contrôle à distance | Déconnecte l’accès par le tunnel et efface la reprise automatique au lancement ; conserve les appareils enregistrés. |
 | Arrêt du backend / fermeture de la dernière fenêtre de bureau et sortie de l’application | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
-| Lancement après avoir laissé le Contrôle à distance démarré | Reconnecte en arrière-plan ; `serve --remote-control` affiche aussi un nouveau lien d’appairage dans un terminal. Les installations où le Contrôle à distance n’a jamais été démarré ne l’activent pas d’elles-mêmes. |
+| Relance après activation du contrôle à distance | Reconnexion en arrière-plan. Pour un serveur sans interface, utilisez les [commandes d’appairage dans un terminal](#headless-server). |
 
 La reprise automatique au lancement se limite à un backend par répertoire de configuration. Ne démarrez pas d’hôtes concurrents avec la même configuration pour obtenir une capacité de tunnel supplémentaire. Pour un hôte devant rester accessible après la fermeture du bureau, déployez un [serveur autonome](server.md) géré séparément ; le Contrôle à distance n’est pas un démon indépendant.
 

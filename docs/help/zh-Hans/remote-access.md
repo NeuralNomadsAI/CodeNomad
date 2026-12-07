@@ -20,7 +20,7 @@
 3. 查看 **可访问地址**，并为要使用的客户端配置[证书信任](#tls)。
 4. 在主机的 **远程控制 → HTTPS 直接配对** 下选择 **创建 HTTPS 配对链接**，然后在该设备上打开链接。参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
 
-此开关用于桌面应用的后端。独立服务器应在启动时设置 `--host`。要恢复环回绑定，请关闭开关并重启应用，或使用 `--host 127.0.0.1` 启动独立服务器。
+此开关用于桌面应用的后端。独立服务器应在启动时设置 `--host`。要恢复环回绑定，请关闭开关并重启应用，或使用 `--host 127.0.0.1` 启动独立服务器。请在[远程控制](remote-control.md)中管理隧道和已配对设备。
 
 ### 监听器绑定矩阵 {#binding-matrix}
 
@@ -41,7 +41,7 @@
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-若仅使用环回 HTTP：
+仅使用环回 HTTP 时，请使用已配置的密码。首次设置时，请加上 `--generate-token` 并按[初始化流程](security.md#bootstrap)操作。
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true

@@ -23,9 +23,9 @@ Stable selects the latest final release carrying `latest-rune.json` and refuses 
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
 | Linux x64 / arm64 AppImage | Requires a writable `$APPIMAGE` file and embedded updater key; downloads and verifies the signed `.AppImage`, swaps it atomically, and relaunches. |
 | Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
-| Uninstalled binary, read-only location, unsigned/keyless build, or browser | Shows **Download update** (opening the release page) rather than installing in-app. |
+| Manual download | On Android, the fallback is **Download APK** when offered. Desktop and browser use **Download update** to open the release page. |
 
-In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available, and browser or ineligible builds show **Download update**. **Help → Get Updates...** runs the native update check and notifies you when an update is ready.
+In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available. **Help → Get Updates...** runs the desktop update check and notifies you when an update is ready.
 
 In-app installation verifies the payload signature and checks SHA-256 when present. Stable releases and Android also require verification of the detached signature on `latest-rune.json` and a payload SHA-256. A desktop build without an updater key can offer **Download update**, which opens the release page without verifying the manifest.
 

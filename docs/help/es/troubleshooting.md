@@ -61,7 +61,7 @@ Para un ejecutable WSL, confirma la distribución prevista y el reenvío de loca
 | --- | --- |
 | **Volver a iniciar sesión en CodeNomad** | En HTTP de bucle local, introduce tus credenciales y elige **Iniciar sesión**. En una conexión emparejada, [empareja de nuevo](remote-control.md#re-pair). Deja abierta la página para conservar borradores. |
 | Servidor inaccesible | Verifica que el backend esté en ejecución y usa su dirección indicada/puerto real. |
-| Error de nombre/confianza del certificado | Compara el nombre de host/IP real con los SAN del certificado e instala la confianza de CA prevista o un certificado de servidor válido. No desactives la verificación TLS. |
+| Error de nombre/confianza del certificado | Comprueba que los SAN del certificado cubran la dirección anunciada. En el navegador, confía en la CA prevista. Las aplicaciones nativas ignoran las CA del dispositivo: usa un certificado de confianza pública para esa dirección o el túnel. Consulta la [CA local generada](remote-access.md#generated-certificates). |
 | Conexión directa rechazada | Comprueba las direcciones efectivas de escucha HTTP/HTTPS, el cortafuegos y el enrutamiento. |
 
 Las contraseñas de ejecución deben proporcionarse en cada inicio del backend; una contraseña guardada en configuración persiste. Consulta [seguridad](security.md), [reglas TLS/de escucha](remote-access.md) y [referencia del servidor](server.md).
@@ -90,8 +90,8 @@ Para limpieza cancelada o parcial, lee su progreso/comprobantes antes de iniciar
 
 ## Registros y diagnósticos seguros {#diagnostics}
 
-1. En el host, abre **OpenCode → Ver registros de OpenCode**. Muestra como máximo los últimos 128 KiB.
-2. Para más detalle usa **Nivel de logs de OpenCode**. Para los registros del servidor, consulta la [referencia de la CLI](server.md#cli-reference).
+1. En el host, abre **Configuración → OpenCode → Ver registros de OpenCode**. La ventana muestra hasta 128 KiB del final del registro global del host de ejecución seleccionado. Pulsa **Actualizar** para volver a leerlo.
+2. Para más detalle abre **Nivel de logs de OpenCode** en **Preferencias → OpenCode**. Para los registros del servidor, consulta la [referencia de la CLI](server.md#cli-reference).
 3. Abre **Configuración → Info → Diagnósticos** y usa **Informar de un error**, **Copiar al portapapeles** o **Descargar .txt**.
 
 El detalle de los registros puede exponer rutas, salida y datos de la aplicación. Oculta credenciales, enlaces de emparejamiento, direcciones de red, rutas privadas y contenido de conversaciones antes de compartir registros/capturas. El informe diagnóstico completo incluye rutas/direcciones; el formulario de error rellenado las excluye deliberadamente. Consulta [Informar de un error](support.md#report-a-bug).

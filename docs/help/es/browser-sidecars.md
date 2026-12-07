@@ -24,7 +24,7 @@ En el escritorio, las vistas previas remotas se comportan como las locales: func
 
 Los controles aparecen cuando el anfitrión y el servidor del proyecto remoto confirman que las vistas previas están disponibles.
 
-En Control remoto, **Vistas previas web** está activado por defecto en **Configuración → Acceso remoto → Control remoto** en el equipo anfitrión. Al desactivarlo se cierran las vistas previas y sus WebSockets; al recargar se oculta **Abrir vista previa web**. Cerrar sesión o revocar un dispositivo emparejado cierra sus vistas previas y sus WebSockets.
+En el host, **Vistas previas web** está activado por defecto en **Configuración → Acceso remoto → Control remoto**. Desactivarlo cierra las vistas previas y sus WebSockets; al recargar se oculta **Abrir vista previa web**. Para cerrar las vistas previas de un dispositivo emparejado, usa [**Revocar** en el host](remote-control.md#paired-devices).
 
 ## Inicios de sesión compartidos y límites de automatización {#signins-automation}
 
@@ -51,7 +51,7 @@ En Windows, un agente puede adjuntar archivos a un formulario en la vista previa
 
 Activa **Modo de comentarios** en la barra de herramientas de la vista previa (disponible en vistas previas de escritorio y web), selecciona un elemento de la página, escribe tu nota y elige **Agregar comentario** para añadirlo al borrador de la conversación. Para sitios que bloqueen la inserción en iframe en una vista de navegador, ábrelos en un navegador externo.
 
-Los enlaces y scripts que abren una ventana nueva la abren en el navegador del sistema. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas se guardan en tu carpeta de descargas, sin sobrescribir archivos ni abrirse automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. En Windows y Linux, las vistas previas admiten los diálogos de página `alert`, `confirm` y `prompt` y la impresión.
+Las ventanas nuevas permitidas por la vista previa se abren en el navegador del sistema. En Windows, se requiere una acción del usuario. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas se guardan en tu carpeta de descargas, sin sobrescribir archivos ni abrirse automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. En Windows y Linux, las vistas previas admiten los diálogos de página `alert`, `confirm` y `prompt` y la impresión.
 
 Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
 
@@ -70,7 +70,7 @@ Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNom
 | Área visible móvil | 390 × 844 |
 | Móvil horizontal | 844 × 390 |
 
-En escritorio Windows, los preajustes móviles establecen identidad Android/Chromium, orientación, entrada táctil y densidad de píxeles (DPR 2,75) solo en la vista previa propia, recargando al entrar, cambiar o salir de la emulación móvil. En escritorio macOS y Linux, los preajustes móviles aplican una identidad móvil WebKit y ajustan el viewport CSS con independencia del zoom de la aplicación, recargando al entrar o salir de la emulación móvil; se aplican límites nativos de densidad y entrada. En la alternativa iframe del navegador web, los preajustes solo redimensionan. Los perfiles son referencias de disposición; teclados de teléfono, barras del sistema y ajustes de texto móvil quedan fuera de su alcance. Guarda el trabajo de la página antes de cambiar de preajuste porque una recarga puede descartar estado sin enviar.
+En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chromium, orientación, entrada táctil y DPR 2,75. En macOS y Linux aplican una identidad móvil WebKit y ajustan la ventana gráfica CSS independientemente del zoom, con los límites de densidad y entrada nativos. En las tres plataformas, la página se recarga al entrar, cambiar o salir de la emulación móvil. En el iframe del navegador solo cambian las dimensiones. Guarda el trabajo antes de cambiar el ajuste.
 
 ## Registrar un SideCar {#register-sidecar}
 
@@ -84,7 +84,7 @@ Un SideCar en ejecución permanece en las pestañas recientes tras cerrar su pes
 | Opción | Efecto exacto |
 | --- | --- |
 | HTTPS (predeterminado del formulario) | CodeNomad conecta al destino como `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad conecta al destino como `http://127.0.0.1:<port>`. Esto no cambia el ajuste TLS de la conexión pública de CodeNomad. |
+| HTTP | CodeNomad se conecta al servicio en `http://127.0.0.1:<port>`. La conexión pública de CodeNomad conserva su propia configuración TLS. |
 | Quitar prefijo (predeterminado) | `/sidecars/<id>/path` se reenvía al destino como `/path`. |
 | Conservar prefijo | `/sidecars/<id>/path` se reenvía al destino sin cambios. Configura la ruta base del servicio para que coincida. |
 

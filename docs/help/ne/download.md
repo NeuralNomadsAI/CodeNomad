@@ -4,43 +4,45 @@
 
 ## डेस्कटप र मोबाइल एप {#desktop}
 
+यो मार्गदर्शक CodeNomad 2.0 का लागि हो। [2.0 पूर्वावलोकन](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) खोलेर पूर्वावलोकन स्तम्भमा देखाइएको फाइल छान्नुहोस्। तलका नाममा `<version>` भनेको `2.0.0-dev-20261207-3d6c77a8` हो। स्वचालित डाउनलोड बटन र स्थिर स्तम्भमा पछिल्लो स्थिर रिलिज उपलब्ध हुन्छ।
+
 {{release}}
 
 {{download-button}}
 
-| प्लेटफर्म | डाउनलोड | टिप्पणी |
-| --- | --- | --- |
-| Windows 10 वा पछिको | [Installer, x64](release:rune-windows-x64) | प्रति-प्रयोगकर्ता installer (`setup.exe`); एम्बेडेड प्रिभ्यूले WebView2 प्रयोग गर्छ। |
-| macOS 14 वा पछिको (प्रति-प्रोफाइल प्रिभ्यू) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड प्रिभ्यूले WKWebView प्रयोग गर्छ। |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | एम्बेडेड प्रिभ्यूका लागि Vulkan/OpenGL ड्राइभर र WebKitGTK 4.1 आवश्यक पर्छ। |
-| Android 8.0 (API 26) वा पछिको | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्। |
-| iPhone र iPad | [हस्ताक्षर नगरिएको IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | [iPhone र iPad मा स्थापना](mobile.md#ios-app) हेर्नुहोस्। |
+| प्लेटफर्म | 2.0 पूर्वावलोकन फाइल | स्थिर | टिप्पणी |
+| --- | --- | --- | --- |
+| Windows 10 वा पछिको | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Installer, x64](release:rune-windows-x64) | प्रति-प्रयोगकर्ता installer (`setup.exe`); एम्बेडेड प्रिभ्यूले WebView2 प्रयोग गर्छ। |
+| macOS 14 वा पछिको (प्रति-प्रोफाइल प्रिभ्यू) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड प्रिभ्यूले WKWebView प्रयोग गर्छ। |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | एम्बेडेड प्रिभ्यूका लागि Vulkan/OpenGL ड्राइभर र WebKitGTK 4.1 आवश्यक पर्छ। |
+| Android 8.0 (API 26) वा पछिको | `CodeNomad-Rune-android-arm64-<version>.apk` | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्। |
+| iPhone र iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [स्थिर](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | [iPhone र iPad मा स्थापना](mobile.md#ios-app) हेर्नुहोस्। |
 
 डेस्कटप रिलिजले नेटिभ एप, `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल सँगै उपलब्ध गराउँछन्—एपभित्रै अपडेटसहित र Node.js वा npm बिना नै। Windows, macOS र Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit प्रिभ्यू प्रयोग गर्छन्। [प्लेटफर्म विवरण](install.md#desktop-downloads)।
 
 ## स्वतन्त्र Rust सर्भर {#standalone-server}
 
-वेब इन्टरफेस र प्लगइनहरूसहित आउने नेटिभ `codenomad-rs` archive प्रयोग गरी Node.js बिना नै CodeNomad चलाउनुहोस्:
+CodeNomad 2.0 हेडलेस चलाउन [उही पूर्वावलोकन रिलिज](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) बाट मिल्दो आर्काइभ छान्नुहोस्। यसमा `codenomad-rs`, वेब इन्टरफेस र प्लगइन छन्।
 
-| प्लेटफर्म | स्वतन्त्र Rust सर्भर (`codenomad-rs`) |
-| --- | --- |
-| Windows 10 वा पछिको | [ZIP, x64](release:server-windows-x64) |
-| macOS 14 वा पछिको | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
-| Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
+| प्लेटफर्म | 2.0 पूर्वावलोकन फाइल | स्थिर |
+| --- | --- | --- |
+| Windows 10 वा पछिको | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
+| macOS 14 वा पछिको | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
+| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-एउटै आदेशले स्थापना गरी पछि `codenomad-rs --upgrade` बाट अद्यावधिक गर्नुहोस्। `latest-rune.json` मा SHA-256 डाइजेस्ट भए स्थापनाकर्ताले आर्काइभ जाँच्छ:
+एउटै आदेशबाट स्थापना गर्न पूर्वावलोकन च्यानल छान्नुहोस्। यसले पछिल्लो मिल्दो रिलिज लिन्छ; यही 2.0 पूर्वावलोकन राख्न माथिको आर्काइभ प्रयोग गर्नुहोस्। `latest-rune.json` मा SHA-256 भए स्थापनाकर्ताले जाँच्छ:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
 
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
 ```
 
 ## प्याकेज म्यानेजर र स्वतन्त्र सर्भर {#package-managers}
 
-WinGet मा CodeNomad 1.x `NeuralNomadsAI.CodeNomad` नाममा उपलब्ध छ। Windows मा CodeNomad 2.0 राख्न [GitHub रिलिजहरू](https://github.com/NeuralNomadsAI/CodeNomad/releases) बाट प्रकाशित `v2.0.0-dev-*` पूर्वावलोकन छान्नुहोस् र त्यसको `CodeNomad-Rune-windows-x64-<version>-setup.exe` चलाउनुहोस्।
+WinGet मा CodeNomad 1.x `NeuralNomadsAI.CodeNomad` नाममा उपलब्ध छ। Windows का लागि CodeNomad 2.0 राख्न माथिको [पूर्वावलोकन स्थापनाकर्ता](#desktop) चलाउनुहोस्।
 
 CodeNomad लाई स्वतन्त्र सर्भरका रूपमा चलाएर ब्राउजरमा प्रयोग गर्न, होस्टमा `public/` WebAssembly UI बन्डलसहित `codenomad-rs` सुरु गर्नुहोस्:
 

@@ -24,7 +24,7 @@ Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwis
 
 Die Vorschau-Bedienelemente erscheinen, sobald der Host und der Server des entfernten Projekts die Verfügbarkeit der Vorschau bestätigen.
 
-Für die Fernsteuerung sind **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig eingeschaltet. Das Ausschalten beendet Vorschauen und ihre WebSockets; nach dem Neuladen wird **Web-Vorschau öffnen** ausgeblendet. Beim Abmelden oder Widerrufen eines gekoppelten Geräts enden dessen Vorschauen und WebSocket-Verbindungen.
+Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten beendet Vorschauen und ihre WebSockets; beim Neuladen verschwindet **Web-Vorschau öffnen**. Beenden Sie die Vorschauen eines gekoppelten Geräts mit [**Widerrufen** auf dem Host](remote-control.md#paired-devices).
 
 ## Geteilte Anmeldungen und Automatisierungsgrenzen {#signins-automation}
 
@@ -51,7 +51,7 @@ Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular 
 
 Aktivieren Sie den **Kommentarmodus** in der Vorschau-Symbolleiste (verfügbar in Desktop- und Web-Vorschauen), wählen Sie ein Element auf der Seite, geben Sie Ihre Notiz ein und wählen Sie **Kommentar hinzufügen**, um sie in den Gesprächsentwurf einzufügen. Bei Websites, die eine Iframe-Einbettung in einer Browseransicht blockieren, öffnen Sie sie in einem externen Browser.
 
-Links und Skripte, die ein neues Fenster öffnen, öffnen es im Systembrowser. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen in Ihrem Download-Ordner, ohne eine Datei zu überschreiben oder sich automatisch zu öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Unter Windows und Linux unterstützen Vorschauen `alert`-, `confirm`- und `prompt`-Dialoge der Seite sowie das Drucken.
+Von der Vorschau zugelassene neue Fenster öffnen sich im Systembrowser. Unter Windows ist dafür eine Benutzergeste erforderlich. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen in Ihrem Download-Ordner, ohne eine Datei zu überschreiben oder sich automatisch zu öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Unter Windows und Linux unterstützen Vorschauen `alert`-, `confirm`- und `prompt`-Dialoge der Seite sowie das Drucken.
 
 Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fenster schließen oder neu laden.
 
@@ -70,7 +70,7 @@ Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fens
 | Mobile Ansichtsgröße | 390 × 844 |
 | Mobiles Querformat | 844 × 390 |
 
-Unter Windows setzen Mobilvorlagen Android-/Chromium-Identität, Ausrichtung, Touch und Pixeldichte (DPR 2,75) nur auf der zugehörigen Vorschau und laden beim Aktivieren, Ändern oder Verlassen der mobilen Emulation neu. Unter macOS und Linux wenden Mobilvorlagen eine mobile WebKit-Identität an und passen CSS-Viewports unabhängig vom App-Zoom ein, mit Neuladen beim Aktivieren oder Verlassen der mobilen Emulation; native Dichte- und Eingabegrenzen gelten weiterhin. Im Iframe-Fallback eines Webbrowsers ändern Vorlagen nur die Abmessungen. Die Profile dienen als Layoutreferenz; Telefontastaturen, Systemleisten und mobile Texteinstellungen liegen außerhalb ihres Umfangs. Sichern Sie Seitenarbeit vor dem Vorlagenwechsel, da ein Neuladen ungesendeten Seitenzustand verwerfen kann.
+Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität, Ausrichtung, Touch und DPR 2,75. Unter macOS und Linux verwenden sie eine mobile WebKit-Identität und passen den CSS-Viewport unabhängig vom App-Zoom an; native Grenzen für Pixeldichte und Eingabe gelten. Auf allen drei Plattformen lädt die Seite beim Aktivieren, Wechseln und Verlassen der mobilen Emulation neu. Im Browser-Iframe ändern sich nur die Maße. Speichern Sie Ihre Arbeit auf der Seite, bevor Sie die Vorgabe wechseln.
 
 ## SideCar registrieren {#register-sidecar}
 
@@ -84,7 +84,7 @@ Ein laufender SideCar bleibt nach dem Schließen seines Tabs in der Liste der le
 | Auswahl | Exakte Wirkung |
 | --- | --- |
 | HTTPS (Formularstandard) | CodeNomad verbindet sich zum Upstream als `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad verbindet sich zum Upstream als `http://127.0.0.1:<port>`. Dies ändert die TLS-Einstellung der öffentlichen CodeNomad-Verbindung nicht. |
+| HTTP | CodeNomad verbindet sich mit dem Dienst unter `http://127.0.0.1:<port>`. Die öffentliche CodeNomad-Verbindung behält ihre eigene TLS-Einstellung. |
 | Präfix entfernen (Standard) | `/sidecars/<id>/path` wird als `/path` an den Upstream weitergegeben. |
 | Präfix beibehalten | `/sidecars/<id>/path` wird unverändert weitergegeben. Konfigurieren Sie den eigenen Basispfad des Dienstes entsprechend. |
 

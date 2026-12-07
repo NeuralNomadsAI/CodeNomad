@@ -40,11 +40,13 @@ Para sustituir una configuración guardada, usa su nombre y elige **Reemplazar**
 
 ### Opciones y guion {#playbooks}
 
-**Guion** elige el método del coordinador; [Guiones](playbooks.md) explica roles y pasos. Los permisos nativos siguen vigentes. Commits, pushes, pull requests y cambios en el seguimiento de incidencias requieren pedir expresamente esa acción en el objetivo o las Notas.
+**Guion** elige el método del coordinador; [Guiones](playbooks.md) explica roles y pasos. Opciones: Misión flexible, Depuración, Exploración, Entrega de producto, Comparar dos modelos.
+
+Los permisos nativos siguen vigentes. Commits, pushes, pull requests y cambios en el seguimiento de incidencias requieren pedir expresamente esa acción en el objetivo o las Notas.
 
 ### Delegación y profundidad {#profiles}
 
-**Sesiones de tareas** elige subagentes nativos del coordinador o sesiones independientes. Ambos respetan permisos y límites de anidamiento de OpenCode.
+En **Sesiones de tareas**, elige **Subagentes nativos** bajo el coordinador o **Sesiones independientes**. Ambas opciones respetan los permisos y límites de anidación de OpenCode.
 
 **Profundidad de subagentes** afecta a todas las conversaciones OpenCode del proyecto. **Heredar** o 1–10 se guarda inmediatamente. El **ⓘ** muestra profundidad efectiva observada, permisos y archivos de configuración.
 
@@ -80,7 +82,9 @@ El botón **i** abre la [ayuda de programación](missions.md#native-scheduling).
 
 El primer criterio es **Una vez, ahora**. **Añadir un criterio** agrega otro. Elige su tipo, elimina con × o reordena por el asa; Alt+Arriba/Abajo mueve el asa enfocada.
 
-Hay una vez ahora, cada N horas, diario, días de semana, día del mes y cron. Se usa la zona guardada; su campo aparece si difiere de la del sistema. Los meses sin el día elegido se omiten. Una vez ahora fija su instante al iniciar y ofrece una sola oportunidad, que una condición puede consumir sin lanzar. Se necesitan OpenCode y el equipo de ejecución disponibles.
+Hay una vez ahora, cada N horas, diario, días de semana, día del mes y cron. Se usa la zona guardada; su campo aparece si difiere de la del sistema. Los meses sin el día elegido se omiten.
+
+**Una vez, ahora** fija su instante al iniciar y ofrece una sola oportunidad, que una condición puede consumir sin lanzar. Se necesitan OpenCode y el equipo de ejecución disponibles.
 
 Al iniciar o reanudar, la programación se prepara automáticamente en la configuración OpenCode del proyecto.
 
@@ -103,7 +107,7 @@ En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Ca
 
 Puedes pedir a un agente que prepare la programación con su conversación raíz actual. Los pases esperan a que la conversación esté inactiva.
 
-Una política guardada no representable se conserva hasta sustituirla explícitamente; revisa finales y límites antes de editar.
+Una política guardada que el editor no puede representar se conserva en **Política de programación guardada** hasta que la reemplaces explícitamente. Revisa las condiciones de finalización y los límites antes de editar.
 
 En **Conversaciones seguidas**, usa **Añadir conversación** y elige una conversación, para una Misión inmediata. Antes de iniciar, cambia una selección o quítala con ×.
 
@@ -168,10 +172,14 @@ Pausa puntual deja acabar los pasos actuales sin empezar otros; interrumpir soli
 
 Conserva la solicitud original no confirmada: mientras la vista de una programación nativa o el editor estén abiertos, CodeNomad la vuelve a leer automáticamente hasta resolverla y reintenta por sí solo únicamente una preparación parcial exactamente registrada. Usa **Comprobar estado** para controles de Misiones puntuales, y **Actualizar mapa de misión** para una creación puntual ordinaria cuando se ofrezcan; no crees una acción sustitutiva.
 
+Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión interrumpida**. En tareas aptas, puedes recuperar un informe pendiente.
+
 ## Editar, eliminar y limpiar conversaciones {#cleanup}
 
 La limpieza de conversaciones de tareas es una opción de Misiones puntuales. Eliminar programaciones nativas conserva sus conversaciones.
 
 La edición en ⋯ abre el mismo formulario. Antes del primer inicio se editan campos desbloqueados; después, instrucciones y Notas cuando esté permitido. Los campos bloqueados explican el motivo.
 
-Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios. La preferencia de eliminar conversaciones de tareas afecta solo a las elegibles; coordinadores, conversaciones reutilizadas/compartidas o sin propiedad comprobable se conservan. La limpieza muestra pendientes y reintentos explícitos.
+Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
+
+Para eliminar también las conversaciones de tareas aptas, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en las preferencias de Misiones. Se conservan las conversaciones de coordinación, reutilizadas, compartidas o cuya propiedad no puede confirmarse. **Limpieza de conversaciones** muestra la limpieza pendiente y los reintentos. Eliminar una configuración conserva las Misiones.

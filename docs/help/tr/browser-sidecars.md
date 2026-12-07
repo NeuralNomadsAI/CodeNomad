@@ -24,7 +24,7 @@ Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri,
 
 Önizleme denetimleri, ana bilgisayar ve uzak proje sunucusu önizlemelerin kullanılabildiğini doğruladığında görünür.
 
-Uzaktan Kontrol için **Web önizlemeleri**, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altında varsayılan olarak açıktır. Kapatıldığında önizlemeler ve WebSocket bağlantıları sonlanır; yeniden yüklemeden sonra **Web önizlemesini aç** gizlenir. Oturumu kapatmak veya eşleştirilmiş bir cihazın erişimini iptal etmek, o cihazın önizlemelerini ve WebSocket bağlantılarını sonlandırır.
+Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altında **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak önizlemeleri ve WebSocket’lerini bitirir; yeniden yükleme **Web önizlemesini aç** seçeneğini gizler. Eşleştirilmiş bir cihazın önizlemelerini bitirmek için [ana makinede **İptal et**](remote-control.md#paired-devices) seçin.
 
 ## Paylaşılan oturum açma işlemleri ve otomasyon sınırları {#signins-automation}
 
@@ -51,7 +51,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 
 Önizleme araç çubuğunda **Yorum modu**nu açın (masaüstü ve web önizlemelerinde kullanılabilir), sayfada bir öğe seçin, notunuzu yazın ve konuşma taslağına eklemek için **Yorum ekle**yi seçin. Tarayıcı görünümünde iframe yerleştirmeyi engelleyen siteleri harici bir tarayıcıda açın.
 
-Yeni pencere açan bağlantılar ve betikler onu sistem tarayıcısında açar. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler indirme klasörünüze kaydedilir; hiçbir dosyanın üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
+Önizlemenin izin verdiği yeni pencereler sistem tarayıcısında açılır. Windows’ta açmak için kullanıcı hareketi gerekir. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler indirme klasörünüze kaydedilir; hiçbir dosyanın üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
 
 İlgili CodeNomad penceresini kapatmadan veya yeniden yüklemeden önce sayfadaki çalışmanızı kaydedin.
 
@@ -70,7 +70,7 @@ Yeni pencere açan bağlantılar ve betikler onu sistem tarayıcısında açar. 
 | Mobil dikey | 390 × 844 |
 | Mobil yatay | 844 × 390 |
 
-Windows masaüstünde mobil ön ayarlar yalnızca sahip olunan önizleme için Android/Chromium kimliğini, yönelimini, dokunmayı ve piksel yoğunluğunu (DPR 2,75) ayarlar; mobil öykünmeye girerken, değiştirirken veya çıkarken sayfayı yeniden yükler. macOS ve Linux masaüstünde mobil ön ayarlar WebKit mobil kimliği uygular ve CSS görünüm alanını uygulama yakınlaştırmasından bağımsız sığdırır, mobil öykünmeye girerken veya çıkarken yeniden yükler; yerel yoğunluk ve giriş sınırları geçerlidir. Web tarayıcısının iframe geri dönüşünde ön ayarlar yalnızca boyutları değiştirir. Profiller düzen referansıdır; telefon klavyeleri, sistem çubukları ve mobil metin ayarları kapsam dışındadır. Yeniden yükleme gönderilmemiş sayfa durumunu atabileceği için ön ayarları değiştirmeden önce sayfa çalışmasını kaydedin.
+Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, dokunma ve DPR 2,75 uygular. macOS ve Linux’ta mobil WebKit kimliğini uygular ve CSS görünüm alanını uygulamanın yakınlaştırmasından bağımsız ayarlar; yerel yoğunluk ve giriş sınırları geçerlidir. Üç platformda da mobil benzetim açıldığında, değiştiğinde veya kapandığında sayfa yenilenir. Tarayıcı iframe’inde yalnızca boyut değişir. Hazır ayarı değiştirmeden önce sayfadaki çalışmayı kaydedin.
 
 ## SideCar kaydedin {#register-sidecar}
 
@@ -84,7 +84,7 @@ Windows masaüstünde mobil ön ayarlar yalnızca sahip olunan önizleme için A
 | Seçim | Kesin etki |
 | --- | --- |
 | HTTPS (varsayılan biçim) | CodeNomad, `https://127.0.0.1:<port>` olarak yukarı akışa bağlanır. |
-| HTTP | CodeNomad, `http://127.0.0.1:<port>` olarak yukarı akışa bağlanır. Bu, genel CodeNomad bağlantısının TLS ayarını değiştirmez. |
+| HTTP | CodeNomad hizmete `http://127.0.0.1:<port>` üzerinden bağlanır. Genel CodeNomad bağlantısı kendi TLS ayarını korur. |
 | Ön eki çıkar (varsayılan) | `/sidecars/<id>/path`, `/path` olarak üst hizmete iletilir. |
 | Ön eki koru | `/sidecars/<id>/path` değişmeden yukarı yönde iletilir. Hizmetin kendi temel yolunu eşleşecek şekilde yapılandırın. |
 

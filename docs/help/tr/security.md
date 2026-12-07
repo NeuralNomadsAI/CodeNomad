@@ -29,11 +29,11 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 ## Tarayıcı oturumları ve iptali {#sessions}
 
-Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa uygulama, süresi dolan oturumu pencereyi kapatmadan yeniler. Taslaklar korunur ve başarısız işlemler tekrarlanmaz. Çıkış yapmak veya oturumu iptal etmek yenilemeyi engeller.
+Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa süresi dolan yerel oturumu yerinde yeniler. Taslaklar açık kalır. İşlemi yinelemeden önce sonucunu kontrol edin.
 
 Yerel parolayla giriş bellekte bir oturum ve `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Sunucuyu yeniden başlatmak bu oturumları geçersiz kılar. İstendiğinde yerinde yeniden oturum açın. Çerez yedi gün geçerlidir ve tarayıcı yeniden başlatıldığında korunur.
 
-Çıkış, mevcut doğrudan oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm doğrudan oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
+Ana makinede parola değişikliği, mevcut oturum dahil kullanıcının tüm yerel parola oturumlarını iptal eder; yeniden giriş yapın. Oturumlar kimliği doğrulanmış istek olmadan 24 saat sonra veya oluşturulduklarından yedi gün sonra sona erer. Sınırları değiştirmek için sunucuyu başlatmadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Eşleştirilmiş cihaz için [ana makinede **İptal et**](remote-control.md#paired-devices) kullanın.
 
 LAN HTTPS ve tünel, ilgili adrese eşleştirilmiş cihaz gerektirir. Parolaları ve Uzaktan Denetimi yönetmek, SideCar içeriğini doğrudan açmak için döngüsel HTTP kullanın. Bkz. [kabul edilen HTTPS adresleri](remote-access.md#upgrading). Bkz. [Mevcut ve mevcut olmayan yüzeyler](remote-control.md#remote-surface).
 

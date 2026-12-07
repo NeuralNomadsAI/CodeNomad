@@ -24,7 +24,7 @@ Preview controls appear once the host and the remote project server confirm that
 
 On desktop, remote previews behave like local ones: context menus, the clipboard, link dragging and downloads work, as do printing and page dialogs on Windows and Linux. An internal loading address copied from a link or printed with a page only opens on this computer while the preview is open. Camera, microphone, location and notifications stay denied. Save page work before closing.
 
-For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. Signing out or revoking a paired device ends that client's previews and their WebSockets.
+For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. To end previews for one paired device, choose [**Revoke** on the host](remote-control.md#paired-devices).
 
 ## Shared sign-ins and automation boundaries {#signins-automation}
 
@@ -51,7 +51,7 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 
 Turn on **Comment mode** in the preview toolbar (available on desktop and web previews), select an element on the page, enter your note, and choose **Add comment** to append it to the conversation draft. For sites blocking iframe embedding in a browser view, open them in an external browser.
 
-Links and scripts that open a new window open it in your system browser. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to your downloads folder, never overwrite a file and never open automatically. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
+New windows allowed by the preview open in your system browser. On Windows, opening a new window requires a user gesture. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to your downloads folder, never overwrite a file and never open automatically. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
 
 Save page work before closing or reloading the owning CodeNomad window.
 
@@ -70,7 +70,7 @@ Save page work before closing or reloading the owning CodeNomad window.
 | Mobile viewport | 390 × 844 |
 | Mobile landscape | 844 × 390 |
 
-On Windows desktop, mobile presets set Android/Chromium identity, orientation, touch and pixel density (DPR 2.75) on the owned preview only, reloading when entering, changing or leaving mobile emulation. On macOS and Linux desktop, mobile presets apply a WebKit mobile identity and fit CSS viewports independently of app zoom, reloading when entering or leaving mobile emulation; native density and input limits apply. In a web browser's iframe fallback, presets resize dimensions only. These profiles provide layout references; phone keyboards, system bars and mobile OS text settings stay outside their scope. Save page work before changing presets because a reload can discard unsent page state.
+On Windows desktop, mobile presets set Android/Chromium identity, orientation, touch and pixel density (DPR 2.75) on the owned preview only. On macOS and Linux desktop, they apply a WebKit mobile identity and fit CSS viewports independently of app zoom; native density and input limits apply. On all three platforms, the page reloads when entering, changing or leaving mobile emulation. In a web browser's iframe fallback, presets resize dimensions only. These profiles provide layout references; phone keyboards, system bars and mobile OS text settings stay outside their scope. Save page work before changing presets because a reload can discard unsent page state.
 
 ## Register a SideCar {#register-sidecar}
 
@@ -84,7 +84,7 @@ A running SideCar stays in Recent tabs after its tab closes.
 | Choice | Exact effect |
 | --- | --- |
 | HTTPS (form default) | CodeNomad connects to the upstream as `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad connects to the upstream as `http://127.0.0.1:<port>`. This does not change the public CodeNomad connection's TLS setting. |
+| HTTP | CodeNomad connects to the upstream as `http://127.0.0.1:<port>`. The public CodeNomad connection keeps its own TLS setting. |
 | Strip prefix (default) | `/sidecars/<id>/path` is forwarded upstream as `/path`. |
 | Preserve prefix | `/sidecars/<id>/path` is forwarded upstream unchanged. Configure the service's own base path to match. |
 

@@ -20,7 +20,7 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 3. **Erişilebilir adresler** listesini kontrol edin ve kullanacağınız istemci için [sertifika güvenini](#tls) ayarlayın.
 4. Ana makinede **Uzaktan Kontrol → Doğrudan HTTPS eşleştirme** altında **HTTPS eşleştirme bağlantısı oluştur** seçeneğini seçin ve bağlantıyı o cihazda açın. Bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
-Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--host` ayarlayın. Döngüye dönmek için anahtarı kapatıp yeniden başlatın veya `--host 127.0.0.1` kullanın.
+Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--host` ayarlayın. Döngüye dönmek için anahtarı kapatıp yeniden başlatın veya `--host 127.0.0.1` kullanın. Tüneli ve eşleştirilmiş cihazları [Uzaktan Denetim](remote-control.md) üzerinden yönetin.
 
 ### Dinleyici bağlama matrisi {#binding-matrix}
 
@@ -41,7 +41,7 @@ Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md#
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-Yalnızca döngüsel HTTP için:
+Geri döngü HTTP için yapılandırılmış parolayı kullanın. İlk kurulumda `--generate-token` ekleyip [başlangıç yordamını](security.md#bootstrap) izleyin.
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true

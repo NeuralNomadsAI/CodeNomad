@@ -20,7 +20,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 3. Vérifiez **Adresses accessibles** et configurez la [confiance du certificat](#tls) pour le client que vous allez utiliser.
 4. Sur l’hôte, choisissez **Créer un lien d’appairage HTTPS** sous **Contrôle à distance → Appairage HTTPS direct**, puis ouvrez le lien sur cet appareil. Voir [Appairer en HTTPS direct](remote-control.md#direct-https).
 
-Ce réglage concerne le serveur de l’application de bureau. Pour un serveur autonome, indiquez `--host` au lancement. Revenez au bouclage en désactivant le réglage puis en relançant l’application, ou en utilisant `--host 127.0.0.1`.
+Ce réglage concerne le serveur de l’application de bureau. Pour un serveur autonome, indiquez `--host` au lancement. Revenez au bouclage en désactivant le réglage puis en relançant l’application, ou en utilisant `--host 127.0.0.1`. Gérez le tunnel et les appareils appairés dans [Contrôle à distance](remote-control.md).
 
 ### Matrice des adresses d’écoute {#binding-matrix}
 
@@ -41,7 +41,7 @@ Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procéd
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-Pour servir HTTP uniquement sur le bouclage :
+Pour HTTP en bouclage, utilisez un mot de passe configuré. Lors de la première configuration, ajoutez `--generate-token` et suivez la [procédure d’initialisation](security.md#bootstrap).
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true

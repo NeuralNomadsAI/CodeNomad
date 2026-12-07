@@ -29,11 +29,11 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 ## Browsersitzungen und Widerruf {#sessions}
 
-Wenn die Desktop-App den lokalen Server ohne Passwort gestartet hat, erneuert die App eine abgelaufene Sitzung direkt. Entwürfe bleiben geöffnet und fehlgeschlagene Aktionen werden nicht wiederholt. Abmelden oder Widerrufen verhindert die Erneuerung.
+Wenn die Desktop-App den lokalen Server ohne Kennwort gestartet hat, erneuert sie eine abgelaufene lokale Sitzung an Ort und Stelle. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion abgeschlossen wurde.
 
 Die lokale Kennwortanmeldung erstellt eine Sitzung im Arbeitsspeicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen). Ein Serverneustart macht diese Sitzungen ungültig. Melden Sie sich bei Aufforderung an Ort und Stelle neu an. Das Cookie gilt sieben Tage lang und bleibt bei einem Browserneustart erhalten.
 
-Abmelden widerruft die aktuelle direkte Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle direkten Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
+Ein erfolgreicher Kennwortwechsel am Host widerruft alle lokalen Kennwortsitzungen dieses Benutzers, auch die aktuelle; melden Sie sich erneut an. Sitzungen verfallen nach 24 Stunden ohne authentifizierte Anfragen oder sieben Tagen ab Erstellung. `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` nehmen vor dem Serverstart positive ganze Sekunden an. Für gekoppelte Geräte wählen Sie [**Widerrufen** auf dem Host](remote-control.md#paired-devices).
 
 LAN-HTTPS und der Tunnel erfordern ein an die Adresse gekoppeltes Gerät. Nutzen Sie Loopback-HTTP für Kennwörter, Fernsteuerungsverwaltung und direkte SideCar-Inhalte. Siehe [akzeptierte HTTPS-Adressen](remote-access.md#upgrading). Siehe [Verfügbare und nicht verfügbare Oberflächen](remote-control.md#remote-surface).
 

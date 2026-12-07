@@ -24,7 +24,7 @@ Les commandes d’aperçu s’affichent lorsque l’hôte et le serveur du proje
 
 Sur ordinateur, les aperçus distants se comportent comme les aperçus locaux : menus contextuels, presse-papiers, glisser de liens et téléchargements fonctionnent, ainsi que l’impression et les dialogues de page sous Windows et Linux. Une adresse interne copiée depuis un lien ou imprimée avec une page ne s’ouvre que sur cet ordinateur, tant que l’aperçu est ouvert. Caméra, micro, position et notifications restent refusés. Enregistrez le travail de la page avant de fermer.
 
-Pour le Contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Désactiver l’interrupteur arrête les aperçus et leurs WebSockets ; le rechargement masque **Ouvrir l'aperçu web**. Se déconnecter ou révoquer un appareil appairé arrête ses aperçus et leurs WebSockets.
+Pour le contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Le désactiver met fin aux aperçus et à leurs WebSockets ; rechargez pour masquer **Ouvrir l'aperçu web**. Pour fermer les aperçus d’un appareil appairé, utilisez [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
 
 ## Connexions partagées et limites d’automatisation {#signins-automation}
 
@@ -51,7 +51,7 @@ Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aper�
 
 Activez le **Mode commentaire** dans la barre d’outils de l’aperçu (disponible dans les aperçus de bureau et web), sélectionnez un élément sur la page, saisissez votre note, puis choisissez **Ajouter le commentaire** pour l’insérer dans le brouillon de la conversation. Pour les sites bloquant l’iframe dans une vue navigateur, ouvrez-les dans un navigateur externe.
 
-Les liens et scripts qui ouvrent une nouvelle fenêtre l’ouvrent dans le navigateur du système. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans votre dossier de téléchargements, sans écraser de fichier ni s’ouvrir automatiquement. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Sous Windows et Linux, les aperçus gèrent les dialogues de page `alert`, `confirm` et `prompt` ainsi que l’impression.
+Les nouvelles fenêtres autorisées par l’aperçu s’ouvrent dans le navigateur système. Sous Windows, l’ouverture exige une action de l’utilisateur. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans votre dossier de téléchargements, sans écraser de fichier ni s’ouvrir automatiquement. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Sous Windows et Linux, les aperçus gèrent les dialogues de page `alert`, `confirm` et `prompt` ainsi que l’impression.
 
 Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeNomad qui l’héberge.
 
@@ -70,7 +70,7 @@ Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeN
 | Zone mobile | 390 × 844 |
 | Mobile paysage | 844 × 390 |
 
-Sur Windows, les préréglages mobiles définissent identité Android/Chromium, orientation, tactile et densité de pixels (DPR 2,75) sur l’aperçu détenu uniquement, avec rechargement à l’entrée, au changement ou à la sortie de l’émulation mobile. Sur macOS et Linux, les préréglages mobiles appliquent une identité mobile WebKit et ajustent les viewports CSS indépendamment du zoom de l’application, avec rechargement à l’entrée ou à la sortie de l’émulation mobile ; les limites natives de densité et de saisie s’appliquent. Dans l’iframe de repli d’un navigateur web, les préréglages redimensionnent uniquement les dimensions. Ces profils servent de références de disposition ; claviers téléphoniques, barres système et réglages de texte mobile restent hors périmètre. Enregistrez le travail de page avant de changer de préréglage, car un rechargement peut perdre l’état non envoyé.
+Sous Windows, les préréglages mobiles appliquent à l’aperçu son identité Android/Chromium, l’orientation, le tactile et une densité DPR de 2,75. Sous macOS et Linux, ils appliquent l’identité mobile WebKit et ajustent la zone CSS indépendamment du zoom de l’application, avec les limites natives de densité et de saisie. Sur les trois systèmes, la page se recharge à l’activation, au changement ou à la désactivation de l’émulation mobile. Dans l’iframe du navigateur, seules les dimensions changent. Ces préréglages donnent des repères de mise en page, indépendamment du clavier, des barres système et des réglages de texte du mobile. Enregistrez le travail dans la page avant de changer de préréglage.
 
 ## Enregistrer un SideCar {#register-sidecar}
 
@@ -84,7 +84,7 @@ Un SideCar en cours d’exécution reste dans **Onglets récents** après la fer
 | Choix | Effet exact |
 | --- | --- |
 | HTTPS (défaut du formulaire) | CodeNomad se connecte à l’amont via `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad se connecte à l’amont via `http://127.0.0.1:<port>`. Cela ne change pas le TLS de la connexion publique CodeNomad. |
+| HTTP | CodeNomad joint le service sur `http://127.0.0.1:<port>`. La connexion publique de CodeNomad conserve son propre réglage TLS. |
 | Retirer le préfixe (défaut) | `/sidecars/<id>/path` est transmis à l’amont comme `/path`. |
 | Conserver le préfixe | `/sidecars/<id>/path` est transmis à l’amont inchangé. Configurez le chemin de base du service pour correspondre. |
 
