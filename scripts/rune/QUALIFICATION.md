@@ -1,6 +1,6 @@
 # Qualification Rune sans fenêtre
 
-Le workflow `.github/workflows/rune-native.yml` utilise les dépendances Git Rune épinglées par Cargo, contrôle les sources générées et l'inventaire, puis exécute les tests Rust et le contrôle de styles sous Windows, macOS et Linux. `CARGO_TARGET_DIR` désigne explicitement le cache Cargo ; les captures et arbres restent sous `target/rune-evidence/<OS>`. Chaque artefact est nommé `rune-native-<OS>-<architecture>`. Les journaux d'exécution restent dans ces sorties ignorées ou les artefacts CI.
+Le workflow `.github/workflows/rune-native.yml` utilise les dépendances Git Rune épinglées par Cargo, contrôle les sources générées, puis exécute les tests Rust et le contrôle de styles sous Windows, macOS et Linux. `CARGO_TARGET_DIR` désigne explicitement le cache Cargo ; les captures et arbres restent sous `target/rune-evidence/<OS>`. Chaque artefact est nommé `rune-native-<OS>-<architecture>`. Les journaux d'exécution restent dans ces sorties ignorées ou les artefacts CI.
 
 Pour inspecter et agir sur le vrai runtime sans fenêtre, après compilation :
 
@@ -101,7 +101,7 @@ node scripts/rune/qualify-pixels.mjs --component <identité> --theme light --sol
 
 La matrice CI doit être exécutée sur ses trois runners pour qualifier les dépendances natives, le GPU offscreen et les différences de rendu propres aux plateformes. Les arbres et images produits servent de preuves à cette qualification.
 
-La galerie `workspace-tree-row` produit vingt scènes natives clair/sombre, LTR/RTL sur chaque OS. Windows monte aussi le vrai WorkspaceTree Solid et applique `workspace-tree-row-thresholds.json` : budgets régionaux revus pour échelle 1 et largeur 360, avec 208 mutations négatives exigées. `compare-workspace-tree-row.mjs` vérifie la géométrie, l'exhaustivité des cas, chaque pixel et les empreintes avant de comparer. Les actions fournies par la galerie et l'image figée d'activité gardent ce périmètre ; l'arbre complet, les autres dimensions, les animations et le miroir DOM demandent leurs qualifications.
+La galerie `workspace-tree-row` produit vingt scènes natives clair/sombre, LTR/RTL sur chaque OS. Les actions fournies par la galerie et l'image figée d'activité gardent ce périmètre ; l'arbre complet, les autres dimensions, les animations et le miroir DOM demandent leurs qualifications.
 
 ## Latence face à la TUI
 

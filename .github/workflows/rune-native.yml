@@ -89,7 +89,7 @@ jobs:
         uses: ./.github/actions/download-cache
         with:
           kind: cargo
-      - name: Check generated source and component inventory
+      - name: Check generated sources
         run: |
           node scripts/rune/generate-theme.mjs --check
           node scripts/rune/generate-palettes.mjs --check

@@ -46,8 +46,8 @@ async function capture(name,events,theme='light',mode='standard',checkpoints=[1,
   return {theme,name,image,tree,script,log:`${base}.log`,simulatedSceneSeconds,trace,data}
 }
 const records=[],deferredHelp=[],interaction={provenance,safeFlags:[],keyboard:[],actions:[],dialogClose:[],
-  sourceContract:{fixture:'action-menu.fixture.tsx',mode:'alert-immediate-target',
-    observed:'Actual Solid AlertDialog keeps Cancel focused when focusAfterSelect resolves Accept, for keyboard and pointer in both appearances.'}}
+  sourceContract:{mode:'alert-immediate-target',
+    expected:'AlertDialog keeps Cancel focused when focusAfterSelect resolves Accept, for keyboard and pointer in both appearances.'}}
 for(const flags of [[],['--tree',path.join(out,'must-not-exist.json')]]){
   const result=await run(flags,'rejected-flags');assert.equal(result.code,2,result.log)
   interaction.safeFlags.push({flags,status:result.code,error:result.log})
