@@ -1,0 +1,247 @@
+import assert from "node:assert/strict"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { request } from "./fixtures/workspaces-native.mjs"
+
+const rule = (action, resource, effect) => ({ action, resource, effect })
+const config = [rule("read", "*", "allow"), rule("shell", "*", "allow"), rule("shell", "rm *", "deny")]
+const expected = [rule("edit", "*", "ask"), rule("shell", "*", "ask"), rule("shell", "*", "ask"), config[2]]
+const initial = rule("external_directory", "*", "deny")
+const appended = rule("read", "other.txt", "deny")
+let configPath, gate
+
+await withCodenomadRs({
+  cli: process.argv[2],
+  async prepare({ configDirectory }) {
+    configPath = path.join(configDirectory, "opencode.json")
+    await writeFile(configPath, JSON.stringify({ permissions: config }))
+  },
+  async onNativeRequest(req, _res, url) {
+    if (gate && req.method === "PATCH" && url.pathname === `/api/session/${gate.sessionID}`) {
+      gate.dispatched++
+      if (gate.dispatched === 1) {
+        gate.arrived.resolve()
+        await gate.release.promise
+      }
+    }
+  },
+}, async ({ client, root, openWorkspace, fetch, subscribeEvents, signal }) => {
+  const native = { signal }
+  const a = await openWorkspace()
+  const b = await openWorkspace()
+  const location = a.location
+  const otherDirectory = path.join(root, "other")
+  await mkdir(otherDirectory)
+  const other = await client.location.get({ location: { directory: otherDirectory } }, native)
+  const events = []
+  await subscribeEvents(event => events.push(event))
+  const wait = (fn, label) => until(fn, label, 15_000, signal)
+  await wait(() => events.some(event => event.type === "instance.eventStatus" &&
+    event.instanceId === a.id && event.status === "connected"), "native event bridge")
+  const observed = (type, sessionID, after, data = () => true) => wait(() => events.slice(after).find(event =>
+    event.type === "instance.event" && event.instanceId === a.id && event.event.type === type &&
+    (!sessionID || event.event.data.sessionID === sessionID) && data(event.event.data)), `${type} for ${sessionID ?? "configuration"}`)
+
+  const modeRoute = (workspace, session) => `/api/workspaces/${workspace.id}/sessions/${session.id}/permission-mode`
+  const getMode = (workspace, session) => request(fetch, modeRoute(workspace, session))
+  const setMode = async (workspace, session, mode) =>
+    (await request(fetch, modeRoute(workspace, session), { method: "PUT", body: { mode } })).mode
+  const setDefault = value => request(fetch, "/api/storage/config/ui", {
+    method: "PATCH", body: { settings: { newConversationPermissions: value } },
+  })
+  const create = async (body = {}, query = "") =>
+    (await request(fetch, `${a.proxyPath}/api/session${query}`, { method: "POST", body })).data
+  const load = session => client.session.get({ sessionID: session.id }, native)
+  const perms = async session => (await load(session)).permissions
+  const permission = (session, action, resource, extra = {}) => client.permission.create({
+    sessionID: session.id, action, resources: [resource], agent: "build", ...extra,
+  }, native)
+  const reply = (session, requestID, decision) => client.permission.reply({ sessionID: session.id, requestID, decision }, native)
+  const assertEffect = async (session, action, resource, effect) =>
+    assert.equal((await permission(session, action, resource)).effect, effect, `${action}: ${resource}`)
+  const childOf = (parent, permissions) =>
+    client.session.create({ location, parentID: parent.id, ...(permissions ? { permissions } : {}) }, native)
+  const configEdit = async rules => {
+    const after = events.length
+    await writeFile(configPath, JSON.stringify({ permissions: rules }))
+    await observed("config.updated", undefined, after)
+  }
+  const proxyFork = async session => (await request(fetch, `${a.proxyPath}/api/session/${session.id}/fork`, {
+    method: "POST", body: {},
+  })).data
+  const refuseRemoval = async session => {
+    const body = await request(fetch, modeRoute(b, session), {
+      method: "PUT", body: { mode: "autonomous" }, status: 409,
+    })
+    assert.equal(body.code, "PERMISSION_BLOCK_UNVERIFIED")
+  }
+  const addHistory = async (session, id) => {
+    const exported = await client.session.export({ sessionID: session.id }, native)
+    await client.session.remove({ sessionID: session.id }, native)
+    await client.session.import({ ...exported, location, messages: [{
+      id, type: "user", text: "Fork fixture", time: { created: session.time.created },
+    }] }, native)
+  }
+  const send = async session => {
+    await request(fetch, `${a.proxyPath}/api/session/${session.id}/prompt`, {
+      method: "POST", body: { text: "Permission mode fixture", model: { providerID: "fixture", id: "fixture" } },
+    })
+    await client.session.wait({ sessionID: session.id }, native)
+  }
+  const state = path.join(root, "identity.data", "state.yaml")
+  const recorded = async session => (await readFile(state, "utf8")).includes(session.id)
+
+  const defaultRoot = await create()
+  assert.deepEqual(defaultRoot.permissions ?? [], [])
+  assert.equal((await getMode(a, defaultRoot)).mode, "autonomous")
+  const original = await client.session.create({ location, permissions: [initial] }, native)
+  await addHistory(original, "msg_permission_fixture")
+  await setDefault("supervised")
+  const created = await create()
+  assert.deepEqual(created.permissions, expected)
+  assert.equal((await getMode(b, created)).mode, "supervised")
+  assert.equal((await getMode(b, defaultRoot)).mode, "autonomous")
+  await assertEffect(created, "shell", "rm fixture", "deny")
+  await assertEffect(created, "read", "fixture.txt", "allow")
+
+  const localDeny = rule("shell", "echo blocked", "deny")
+  const seeded = await client.session.create({ location, permissions: [localDeny] }, native)
+  assert.equal(await setMode(a, seeded, "supervised"), "supervised")
+  await assertEffect(seeded, "shell", localDeny.resource, "deny")
+  assert.equal(await setMode(a, seeded, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(seeded), [localDeny])
+  await setMode(a, seeded, "supervised")
+  await assertEffect(seeded, "shell", localDeny.resource, "deny")
+
+  const after = events.length
+  assert.deepEqual(await Promise.all([a, b].map(workspace => setMode(workspace, original, "supervised"))), ["supervised", "supervised"])
+  const managed = [initial, ...expected]
+  assert.deepEqual((await observed("session.permissions", original.id, after)).event.data.permissions, managed)
+  assert.deepEqual(await perms(original), managed)
+  const child = await childOf(original)
+  const fork = await client.session.fork({ sessionID: original.id }, native)
+  const copied = await proxyFork(original)
+  assert.equal(fork.fork?.sessionID, original.id)
+  for (const session of [child, fork, copied]) {
+    assert.deepEqual(session.permissions, managed)
+    assert.equal((await getMode(b, session)).mode, "supervised")
+  }
+  const secondChild = await childOf(original)
+  assert.equal(await setMode(b, secondChild, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(secondChild), managed)
+  assert.deepEqual(await perms(original), [initial])
+  assert.deepEqual((await childOf(original)).permissions, [initial])
+
+  await setMode(a, original, "supervised")
+  const saved = await permission(original, "shell", "echo saved", { save: ["echo saved"] })
+  assert.equal(saved.effect, "ask")
+  await reply(original, saved.id, "always")
+  await assertEffect(original, "shell", "echo saved", "allow")
+  const pending = await permission(original, "edit", path.join(root, "fixture.txt"))
+  assert.equal(pending.effect, "ask")
+  await client.session.update({ sessionID: original.id, permissions: [...managed, appended] }, native)
+  assert.equal(await setMode(b, original, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(original), [initial, appended])
+  assert.ok((await client.permission.list({ sessionID: original.id }, native)).some(entry => entry.id === pending.id))
+  await reply(original, pending.id, "reject")
+  assert.equal(await setMode(b, copied, "autonomous"), "autonomous", "Native fork copy is recorded before the proxy responds")
+
+  gate = { sessionID: original.id, arrived: Promise.withResolvers(), release: Promise.withResolvers(), dispatched: 0 }
+  const changing = setMode(a, original, "supervised")
+  const proxyDeny = rule("shell", "echo proxy-race", "deny")
+  let patch
+  try {
+    await Promise.race([gate.arrived.promise, changing.then(() => assert.fail("Mode write did not reach native dispatch"))])
+    patch = request(fetch, `${b.proxyPath}/api/session/${original.id}`, {
+      method: "PATCH", body: { permissions: [initial, appended, proxyDeny] }, status: 204,
+    })
+    assert.equal(await Promise.race([patch.then(() => "answered"), delay(350, "waiting")]), "waiting")
+    assert.equal(gate.dispatched, 1)
+  } finally {
+    gate.release.resolve()
+    await Promise.allSettled([changing, patch])
+    gate = undefined
+  }
+  assert.equal(await changing, "supervised")
+  await patch
+  assert.deepEqual(await perms(original), [initial, appended, proxyDeny])
+  await assertEffect(original, "shell", proxyDeny.resource, "deny")
+
+  let start = events.length
+  const inherited = await childOf(created)
+  await observed("session.created", inherited.id, start)
+  const deny = rule("shell", "echo refresh-fixture", "deny")
+  start = events.length
+  await configEdit([...config, deny])
+  for (const session of [created, inherited]) {
+    await observed("session.permissions", session.id, start, data => data.permissions.some(entry => entry.resource === deny.resource))
+    await assertEffect(session, "shell", deny.resource, "deny")
+  }
+  start = events.length
+  const explicit = await childOf(created, await perms(created))
+  await wait(() => recorded(explicit), "native child copy recorded")
+  await client.session.update({ sessionID: created.id, title: "Renamed after child creation" }, native)
+  await observed("session.created", explicit.id, start)
+  assert.equal(await setMode(b, explicit, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(explicit), explicit.permissions)
+  await assertEffect(explicit, "shell", deny.resource, "deny")
+  const ask = await permission(explicit, "shell", "echo explicitly configured")
+  assert.equal(ask.effect, "ask")
+  await reply(explicit, ask.id, "reject")
+
+  await send(explicit)
+  await configEdit(config)
+  const directFork = await proxyFork(explicit)
+  assert.deepEqual(directFork.permissions, explicit.permissions)
+  assert.ok(await recorded(directFork), "proxy fork is recorded before its response")
+  await refuseRemoval(directFork)
+  await assertEffect(directFork, "shell", deny.resource, "deny")
+  start = events.length
+  const nativeFork = await client.session.fork({ sessionID: directFork.id }, native)
+  await observed("session.forked", nativeFork.id, start)
+  await wait(() => recorded(nativeFork), "native fork of an unowned copy recorded")
+  const additive = rule("shell", "echo additive fork refresh", "deny")
+  await configEdit([...config, additive])
+  await send(nativeFork)
+  for (const entry of [deny, additive]) await assertEffect(nativeFork, "shell", entry.resource, "deny")
+  const copiedRules = await perms(nativeFork)
+  await refuseRemoval(nativeFork)
+  assert.equal(await setMode(a, nativeFork, "supervised"), "supervised")
+  assert.equal(await setMode(a, nativeFork, "autonomous"), "supervised")
+  assert.deepEqual(await perms(nativeFork), copiedRules)
+  await refuseRemoval(nativeFork)
+
+  const copyDeny = rule("shell", "echo independent deny", "deny")
+  await setMode(a, created, "supervised")
+  const distinct = await childOf(created, [...await perms(created), copyDeny])
+  await client.session.update({ sessionID: created.id, title: "Renamed after explicit array" }, native)
+  assert.equal(await setMode(b, distinct, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(distinct), distinct.permissions)
+  await assertEffect(distinct, "shell", copyDeny.resource, "deny")
+
+  // Use native configuration plus an inserted session rule to verify that event refresh
+  // projects the rule before the appended managed ask, and removal preserves the base.
+  await configEdit(config)
+  await setMode(a, created, "supervised")
+  const inserted = [rule("shell", "echo inserted", "deny"), rule("edit", path.join(root, "private.txt"), "deny")]
+  start = events.length
+  await client.session.update({ sessionID: created.id, permissions: [...inserted, ...expected, appended] }, native)
+  await observed("session.permissions", created.id, start, data => data.permissions.length === expected.length + 5)
+  for (const entry of inserted) await assertEffect(created, entry.action, entry.resource, "deny")
+  assert.equal(await setMode(a, created, "autonomous"), "autonomous")
+  assert.deepEqual(await perms(created), [...inserted, appended])
+
+  start = events.length
+  await client.session.remove({ sessionID: explicit.id }, native)
+  await observed("session.deleted", explicit.id, start)
+  await wait(async () => !await recorded(explicit), "permission copy removed on deletion")
+
+  const elsewhere = await create({ location: { directory: other.directory } }, `?directory=${encodeURIComponent(location.directory)}`)
+  assert.equal(elsewhere.location.directory, other.directory, "Body Location selects the new session when the query names the root")
+  assert.equal((await getMode(a, elsewhere)).mode, "supervised")
+})
+
+console.log("PASS supervised defaults, native permissions and replies, serialized writes, inheritance and fork provenance")

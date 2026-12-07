@@ -58,12 +58,20 @@ discarding the profile and exiting.
   can fail the fixture during that wait even if the main callback succeeded. An empty guard
   file blocks late writes until that work settles or the process exits. Cleanup retries transient
   locks and reports any profile it cannot remove.
-- `prepare({ root, configDirectory, signal })` can create files and return OpenCode
+- `prepare({ root, configDirectory, signal, env })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+- `git: false` leaves the fixture root markerless; `noGit: true` gives both owned
+  processes an empty private PATH. Fixture setup may still use the isolated Git
+  environment supplied to `prepare`.
+- `quota(req, res)` answers loopback quota reads from the Rust backend. The Rust
+  transport maps upstream provider hosts and paths to the fixture's HTTP server.
+  `onNativeRequest(req, res, url)` observes or gates an already attested relay
+  request. `restartServer()` renews the Rust backend and its subscriptions in the
+  same profile while the private OpenCode process stays up.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -97,3 +105,15 @@ allowlisted system variables and use a PATH restricted to system and Git/Node to
 Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
 and accepts only a loopback npm registry. A private PATH entry takes precedence over OpenCode
 names found beside the system or developer tools.
+
+Run each workspace fixture separately with
+`npm run test:native:<name> -- <absolute-path-to-private-opencode-binary>`.
+
+| Area | Fixture names |
+|---|---|
+| Workspace and Git | `git-degraded`, `git-init`, `temporary-workspaces`, `worktree-management`, `worktree-families` |
+| Usage and accounts | `service-usage`, `provider-usage`, `usage-settings`, `provider-account-selection` |
+| Sessions | `session-goal`, `session-environment`, `session-permission-mode`, `permission-receipts`, `pruning-location-ready` |
+
+Build the bundled plugin assets before running `pruning-location-ready`. Pass
+`--part-rows` after the executable to check the split-part storage format.

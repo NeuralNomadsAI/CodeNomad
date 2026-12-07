@@ -34,9 +34,9 @@ export function spawnFixtureChild(command, args, options) {
   if (options?.shell || options?.windowsVerbatimArguments || options?.stdio?.includes("ipc")) {
     throw new Error("The fixture launcher accepts executable arguments and standard streams only")
   }
-  const { fixtureRoot, ...childOptions } = options ?? {}
+  const { fixtureRoot, noGit, ...childOptions } = options ?? {}
   const supplied = args[0] === "serve" && args.some(arg => arg === "--hostname" || arg.startsWith("--hostname="))
-    ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot)
+    ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot, { noGit })
     : options?.env ?? process.env
   const env = { ...supplied, CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
   const inheritedGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)

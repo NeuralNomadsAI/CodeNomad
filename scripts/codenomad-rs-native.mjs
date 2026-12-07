@@ -22,7 +22,7 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, ...runtimeOptions
+  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -66,21 +66,37 @@ export async function withCodenomadRs({
   }
   let callback, handlerFailure
   const handlers = new Set()
-  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
+  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, quotaOrigin }) => {
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
+    const lifetime = new AbortController()
+    const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
+    // A hook can fail during the server's initial connection, before run has started.
+    void eventsFailed.catch(() => {})
     const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
       requireClientAttestation: true,
       injectAuthorization: authorization,
+      onRequest: onNativeRequest && (async (req, res, url) => {
+        lifetime.signal.throwIfAborted()
+        const work = Promise.resolve().then(() => onNativeRequest(req, res, url))
+        handlers.add(work)
+        try {
+          return await work
+        } catch (error) {
+          handlerFailure ??= { error }
+          rejectEvents(error)
+          throw error
+        } finally { handlers.delete(work) }
+      }),
     })
     const password = randomUUID()
     let host, http
     const subscriptions = new Set()
-    const lifetime = new AbortController()
     const untrackSignal = onFixtureSignal(() => relay.close(), () => lifetime.abort())
-    try {
+    async function startServer() {
       host = launchRustFixture(server, [root, path.join(root, "identity.json"), "0", "fixture-opencode"], {
         cwd: root,
+        noGit: runtimeOptions.noGit,
         env: {
           ...stripFixtureServerSecrets(env),
           CODENOMAD_REMOTE_CONTROL: "disabled",
@@ -88,6 +104,7 @@ export async function withCodenomadRs({
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
           CNRS_FIXTURE_STDIN_STOP: "1",
           CNRS_SERVER_PASSWORD: password,
+          ...(quotaOrigin ? { CNRS_FIXTURE_PROVIDERS: quotaOrigin } : {}),
           ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
         },
         shutdown: "shutdown\n",
@@ -96,6 +113,17 @@ export async function withCodenomadRs({
       relay.allowClientPid(host.pid(), host.closed)
       const origin = await host.ready(rustOrigin)
       http = await signInFixture(origin, password, await host.pid())
+    }
+    async function stopServer() {
+      try {
+        await Promise.all([...subscriptions].map(close => close()))
+      } finally {
+        try { await http?.dispose() }
+        finally { await host?.stop() }
+      }
+    }
+    try {
+      await startServer()
       const fetch = (route, init = {}) => http.fetch(route, {
         ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
       })
@@ -105,7 +133,6 @@ export async function withCodenomadRs({
         assert.equal(reply.status, 201, `Workspace opening failed: ${body}`)
         return JSON.parse(body)
       }
-      const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
       const subscribeEvents = async onEvent => {
         const ids = { clientId: randomUUID(), connectionId: randomUUID() }
         const route = `/api/events?${new URLSearchParams(ids)}`
@@ -156,28 +183,24 @@ export async function withCodenomadRs({
         return close
       }
       callback = Promise.resolve().then(() => run({
-        root, fetch, openWorkspace, subscribeEvents, client, requests, signal: lifetime.signal,
+        root, fetch, openWorkspace, subscribeEvents, client, requests, env: stripFixtureServerSecrets(env), signal: lifetime.signal,
+        restartServer: async () => {
+          await stopServer()
+          lifetime.signal.throwIfAborted()
+          await startServer()
+        },
       }))
       return await Promise.race([eventsFailed, callback])
     } finally {
       lifetime.abort()
-      try {
-        await Promise.all([...subscriptions].map(close => close()))
-      } finally {
-        try {
-          await http?.dispose()
-        } finally {
-          try { await host?.stop() } finally {
-            try { await relay.close() } finally { untrackSignal() }
-          }
-        }
-      }
+      try { await stopServer() }
+      finally { try { await relay.close() } finally { untrackSignal() } }
     }
   }, {
     ...runtimeOptions, cleanup: true, resolveCli,
     profileWork: () => callback || handlers.size ? Promise.allSettled([callback, ...handlers]) : undefined,
   })
   if (handlerFailure) throw handlerFailure.error
-  assert.equal(handlers.size, 0, "Fixture SSE handler did not settle during teardown")
+  assert.equal(handlers.size, 0, "Fixture event or relay handler did not settle during teardown")
   return result
 }

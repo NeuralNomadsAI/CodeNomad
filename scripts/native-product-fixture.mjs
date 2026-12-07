@@ -9,7 +9,7 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
-import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
+import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, stripFixtureServerSecrets, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRoot } from "./native-fixture-root.mjs"
@@ -119,7 +119,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   if (registry) assertFixtureRegistry(registry)
   assertNoSystemOpenCodeConfig()
   const parent = await fixtureParent({ projectConfig })
-  let root, preparation, removal, unblock
+  let root, preparation, removal, unblock, failure
   const startup = new AbortController()
   const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const discard = () => removal ??= (async () => {
@@ -160,6 +160,9 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     startup.signal.throwIfAborted()
     if (resolveCli) cli = resolveCli(root)
     return await runProductRuntime(root, cli, run, options, prepared)
+  } catch (error) {
+    failure = error
+    throw error
   } finally {
     try {
       if (cleanup) {
@@ -171,11 +174,14 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
           await remove()
         }
       }
+    } catch (error) {
+      if (failure) throw new AggregateError([failure, error], "Fixture execution and cleanup failed")
+      throw error
     } finally { untrack?.() }
   }
 }
 
-async function prepareProductRuntime(root, prepare, { projectConfig, registry, flags, cleanup }, signal) {
+async function prepareProductRuntime(root, prepare, { projectConfig, registry, flags, cleanup, git = true }, signal) {
   const password = randomUUID()
   const env = await fixtureEnvironment(root, {
     ...(registry ? { npm_config_registry: registry, npm_config_audit: "false", npm_config_fund: "false" } : {}),
@@ -189,9 +195,9 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   setFixtureToolPath(env)
   await mkdir(env.OPENCODE_CONFIG_DIR)
   signal.throwIfAborted()
-  const configuration = await prepare({ root, configDirectory: env.OPENCODE_CONFIG_DIR, signal })
+  const configuration = await prepare({ root, configDirectory: env.OPENCODE_CONFIG_DIR, signal, env: stripFixtureServerSecrets(env) })
   signal.throwIfAborted()
-  if (!existsSync(path.join(root, ".git"))) {
+  if (git && !existsSync(path.join(root, ".git"))) {
     await execFileAsync("git", ["-c", "core.hooksPath=", "init", "--quiet", "--template=", root], {
       windowsHide: true, timeout: cleanup ? 5_000 : 30_000, env,
     })
@@ -199,11 +205,15 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   return { password, env, configuration }
 }
 
-async function runProductRuntime(root, cli, run, { service = false, respond, cleanup }, { password, env, configuration }) {
+async function runProductRuntime(root, cli, run, { service = false, respond, quota, cleanup, noGit }, { password, env, configuration }) {
   const requests = []
   let providerError
   const provider = createServer(async (req, res) => {
     try {
+      if (quota && req.method === "GET") {
+        await quota(req, res)
+        return
+      }
       let raw = ""
       for await (const chunk of req) raw += chunk
       const request = JSON.parse(raw)
@@ -246,7 +256,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
         package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
       } },
     })
-    child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
+    child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, noGit, windowsHide: true })
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())
       appendErr(errRedactor.flush())
@@ -291,7 +301,9 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
-    const result = await run({ client, root, requests, env, connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
+    const result = await run({ client, root, requests, env,
+      quotaOrigin: quota ? `http://127.0.0.1:${provider.address().port}/` : undefined,
+      connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
     return result
   } finally {

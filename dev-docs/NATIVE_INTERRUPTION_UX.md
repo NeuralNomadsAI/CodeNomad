@@ -182,7 +182,7 @@ provenance, cascades, ownership, deletion and mutation failure paths.
 unchanged echoes, exact root removal, additive child and fork refresh, late fork
 timestamps, refusal to remove unowned fork copies, concurrent mode and proxy
 writes, and deletion of private state.
-`node scripts/test-session-permission-mode-native.mjs <absolute-opencode-executable>`
+`npm run test:native:session-permission-mode -- <isolated-cli>`
 exercises the route and proxy, native child and fork copies, and native config
 and session permission events against a private OpenCode process.
 `tests/browser/conversation-permissions.test.ts` exercises the Status buttons
@@ -190,9 +190,9 @@ and folded summary, root-to-child updates across windows, reconnect, saved
 customization and General settings.
 `tests/browser/permission-receipts.test.ts` covers reload, hidden tools, empty-page
 pagination, SSE refresh, stale reads and long receipts in light/dark mobile layouts.
-`node scripts/test-permission-receipts-native.mjs` runs isolated native recovery
-against project/worktree roots and descendant Locations, with external replies
-and disk reload. It never uses a shared daemon or user database.
+`npm run test:native:permission-receipts -- <isolated-cli>` runs isolated native
+recovery against project/worktree roots and descendant Locations, with external
+replies and disk reload. See the [Rust fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures).
 
 `tests/browser/mobile-interruption.test.ts` exercises the real instance shell with
 Android touch emulation, session navigation, saved maximum composer height,

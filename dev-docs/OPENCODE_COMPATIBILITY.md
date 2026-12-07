@@ -80,7 +80,7 @@ never Codex CLI credentials, SQLite or another saved account; WSL uses the
 selected daemon's credentials. Snapshots are keyed by native connection,
 instance, session, directory, provider and credential identity and revalidate
 native selection before publication; the proxy keeps blocking browser credential
-export and generic RPC. Fixture: `node scripts/test-provider-usage-native.mjs <cli>`
+export and generic RPC. Fixture: `npm run test:native:provider-usage -- <isolated-cli>`
 (synthetic credentials and mocked quota HTTP only).
 
 ### Side questions (`/btw`)

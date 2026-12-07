@@ -26,8 +26,18 @@ const serverEnvironment = [
   "CODENOMAD_PROFILE", "CODENOMAD_REMOTE_CONTROL", "CODENOMAD_NATIVE_PARENT",
 ]
 
-export function setFixtureToolPath(env) {
+export function setFixtureToolPath(env, noGitRoot) {
   const windows = process.platform === "win32"
+  if (noGitRoot) {
+    const root = requireFixtureRoot(noGitRoot)
+    const empty = path.join(root, "no-git-bin")
+    mkdirSync(empty, { recursive: true })
+    assert.equal(realpathSync.native(empty), empty, "No-Git PATH must be a physical fixture folder")
+    assert.equal(readdirSync(empty).length, 0, "No-Git PATH must be empty")
+    for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
+    env.PATH = env.CNRS_FIXTURE_TOOL_DIRS = empty
+    return
+  }
   const system = windows
     ? [path.join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
     : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
@@ -72,7 +82,7 @@ export function setFixtureLocations(env, root) {
   }
 }
 
-export function prepareRustFixtureLaunch(args, suppliedEnv) {
+export function prepareRustFixtureLaunch(args, suppliedEnv, { noGit = false } = {}) {
   assert(args.length === 4 || args.length === 5, "Expected four positional fixture arguments and an optional private root")
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
   const root = requireFixtureRoot(supplied)
@@ -88,7 +98,7 @@ export function prepareRustFixtureLaunch(args, suppliedEnv) {
   for (const key of serverEnvironment) if (suppliedEnv?.[key] !== undefined) env[key] = rebase(suppliedEnv[key])
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
-  setFixtureToolPath(env)
+  setFixtureToolPath(env, noGit ? root : undefined)
   authorizeFixtureEndpoint(env, root)
   return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
 }
@@ -120,7 +130,7 @@ export function assertFixtureRegistry(registry) {
     "A fixture registry must be loopback")
 }
 
-export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory) {
+export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory, { noGit = false } = {}) {
   assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
   assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
   const root = requireFixtureRoot(directory)
@@ -149,7 +159,7 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   env.npm_config_globalconfig ??= path.join(root, ".fixture-global.npmrc")
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
-  setFixtureToolPath(env)
+  setFixtureToolPath(env, noGit ? root : undefined)
 
   // Co-located tools stay usable. If an approved tool directory also
   // provides OpenCode, put a private name ahead of that executable.

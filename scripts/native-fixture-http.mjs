@@ -800,7 +800,14 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       res.end('Attested relay token required')
       return
     }
-    if(onRequest&&onRequest(req,res,url)===false)return
+    try {
+      if(onRequest&&await onRequest(req,res,url)===false)return
+    } catch {
+      if(!res.headersSent)res.writeHead(500)
+      res.end('Fixture request handler failed')
+      return
+    }
+    if(res.destroyed||req.socket.destroyed)return
     const headers={...req.headers,host:url.host}
     if(injectAuthorization)headers.authorization=injectAuthorization
     if(isolateSessionCookie&&typeof headers.cookie==='string'){
