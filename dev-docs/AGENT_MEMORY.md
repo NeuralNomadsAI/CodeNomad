@@ -64,7 +64,7 @@ For a plugin running inside WSL, shared bridge discovery can include the Windows
 
 ## Session instruction synchronization
 
-`packages/server-rs/src/memory/routes.rs` prepares the single named instruction `codenomad.memory`. The authorized proxy (`packages/server-rs/src/opencode/proxy/mutation.rs`) refreshes it before prompt and command sends, and the Missions bridge (`packages/server-rs/src/missions/bridge.rs`) refreshes it before its owned input paths. The two-second memory budget is advisory; the caller's ownership and connection fences remain mandatory.
+`packages/server-rs/src/memory/routes.rs` prepares the single named instruction `codenomad.memory`. The authorized proxy (`packages/server-rs/src/opencode/proxy/mutation.rs`) refreshes it before prompt and command sends. Missions refresh it before assignment prompts and report and recovery synthetic inputs (`packages/server-rs/src/missions/inputs.rs`), before lifecycle start/resume synthetic dispatch (`packages/server-rs/src/missions/run.rs`), and before briefing prompts (`packages/server-rs/src/missions/agent_control.rs`). The two-second memory budget is advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
 
