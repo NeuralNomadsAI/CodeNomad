@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -38,6 +39,8 @@ pub fn clear_cookie() -> String {
 }
 const INVALID: &str = "This pairing link is invalid, already used or expired";
 const INVITATION_FULL: &str = "Device limit reached; revoke a paired device before using this invitation";
+const PAIRING_RATE_LIMITED: &str = "Pairing rate limited";
+const INVITATION_LOOKUP_LIMIT: usize = 2;
 const MAX_DEVICES: usize = 32;
 const MAX_REGISTRY_BYTES: usize = 65536;
 type Fail = Box<dyn std::error::Error>;
@@ -116,6 +119,7 @@ pub struct Devices {
     failures: u32,
     reset: Instant,
     persist_gate: Arc<tokio::sync::Mutex<()>>,
+    invitation_lookups: Arc<Semaphore>,
 }
 fn entropy<const N: usize>() -> Result<[u8; N], Fail> {
     let mut b = [0; N];
@@ -294,6 +298,7 @@ impl Devices {
             failures: 0,
             reset,
             persist_gate: Arc::new(tokio::sync::Mutex::new(())),
+            invitation_lookups: Arc::new(Semaphore::new(INVITATION_LOOKUP_LIMIT)),
         }
     }
     fn valid_doc(doc: &Document) -> bool {
@@ -809,16 +814,28 @@ async fn exchange_async(
     tunnel_active: bool,
     server: bool,
 ) -> Result<Result<Option<(Value, String)>, &'static str>, String> {
-    let prepared = {
+    let (prepared, permit) = {
         let mut d = devices.lock().unwrap();
-        d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
-    };
-    let Some(prepared) = prepared else {
-        return Ok(Ok(None));
+        let Some(prepared) =
+            d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
+        else {
+            return Ok(Ok(None));
+        };
+        let permit = if prepared.invitation_hash.is_some() {
+            match d.invitation_lookups.clone().try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => return Ok(Err(PAIRING_RATE_LIMITED)),
+            }
+        } else {
+            None
+        };
+        (prepared, permit)
     };
     let app = app.clone();
     let devices = devices.clone();
     tokio::spawn(async move {
+        // A dropped request leaves its registry work running; the work owns the slot.
+        let _permit = permit;
         let (public, token, evicted) = match mutate_persisted_async(&devices, move |doc| {
             let token = prepared.token.clone();
             let (public, evicted) = register_device(doc, prepared)?;
@@ -991,6 +1008,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let tunnel_active = app.remote_control.is_tunnel_active();
     let devices = app.devices.as_ref().unwrap();
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
+    let mut lookup_busy = false;
     if let Some(code) = code {
         let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
         match exchange_async(
@@ -1012,17 +1030,18 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
                 let cookie = format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000");
                 return ([no_store, (header::SET_COOKIE, cookie)], Json(json!({"device": device}))).into_response();
             }
+            Ok(Err(PAIRING_RATE_LIMITED)) => lookup_busy = true,
             Ok(Err(reason)) => return reply(Status::CONFLICT, reason),
             Err(_) => return reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
             _ => {}
         }
     }
-    let rate_limit = devices.lock().unwrap().failure();
+    let rate_limit = devices.lock().unwrap().failure().or(lookup_busy.then_some(1));
     let mut failure = if let Some(seconds) = rate_limit {
         (
             Status::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, seconds.to_string())],
-            Json(json!({"error":"Pairing rate limited"})),
+            Json(json!({"error":PAIRING_RATE_LIMITED})),
         )
             .into_response()
     } else if server && !valid_server {
@@ -1153,12 +1172,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
-    async fn revoking_and_evicting_devices_revokes_previews() {
-        let dir = std::env::temp_dir().join(format!("cn-devices-revoke-preview-{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        let origin = "https://192.168.1.50:9898".to_owned();
-        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+    fn test_app(dir: &Path, devices: Arc<Lock<Devices>>) -> Shared {
         let auth = crate::auth::Auth::new(crate::auth::Settings {
             username: "fixture".into(),
             password: None,
@@ -1176,11 +1190,11 @@ mod tests {
             dir.join("config.yaml").to_str().unwrap(),
         ));
         let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
-        let app = Arc::new(crate::App::new(
+        Arc::new(crate::App::new(
             auth,
             0,
-            dir.clone(),
-            dir.clone(),
+            dir.to_owned(),
+            dir.to_owned(),
             false,
             settings,
             Value::Null,
@@ -1188,7 +1202,68 @@ mod tests {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-        ));
+        ))
+    }
+
+    #[tokio::test]
+    async fn invitation_lookup_overflow_does_not_wait_on_the_registry() {
+        let dir = crate::shared::test_dir("invite-lookup-limit");
+        let origin = "https://example.test";
+        let devices = open_ingress_for_test(&dir, origin.into());
+        let app = test_app(&dir, devices.clone());
+        let link = invitations::create(&devices, origin, "Ada".into(), 7).await.unwrap();
+        let url = reqwest::Url::parse(link["url"].as_str().unwrap()).unwrap();
+        let (gate, lookups) = {
+            let d = devices.lock().unwrap();
+            (d.persist_gate.clone(), d.invitation_lookups.clone())
+        };
+        let held = gate.lock_owned().await;
+        let attempt = |code: &str| {
+            let channel = Channel {
+                origin: origin.into(),
+                origins: Arc::from(vec![origin.into()]),
+                ingress: true,
+                socket: CancellationToken::new(),
+                principal: Default::default(),
+            };
+            let req = Request::post("/api/remote-control/pair")
+                .body(axum::body::Body::from(json!({"code": code}).to_string()))
+                .unwrap();
+            exchange(State(app.clone()), Extension(channel), req)
+        };
+        let wrong = "A".repeat(32);
+        for _ in 0..INVITATION_LOOKUP_LIMIT {
+            let mut pending = Box::pin(attempt(&wrong));
+            assert!(futures_util::poll!(pending.as_mut()).is_pending());
+            // Cancel the requester while its detached lookup is waiting for the registry.
+        }
+        let response = tokio::time::timeout(Duration::from_secs(2), attempt(&wrong)).await.unwrap();
+        assert_eq!(response.status(), Status::TOO_MANY_REQUESTS);
+        assert!(response.headers().contains_key(header::RETRY_AFTER));
+
+        drop(held);
+        drop(
+            tokio::time::timeout(Duration::from_secs(2), lookups.acquire_many(INVITATION_LOOKUP_LIMIT as u32))
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        {
+            let mut d = devices.lock().unwrap();
+            for _ in 0..11 {
+                d.failure();
+            }
+        }
+        assert_eq!(attempt(url.fragment().unwrap()).await.status(), Status::OK);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn revoking_and_evicting_devices_revokes_previews() {
+        let dir = crate::shared::test_dir("devices-revoke-preview");
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let app = test_app(&dir, devices);
 
         // 1. Explicit revocation increments the device's preview logout epoch.
         let revoked_id = {

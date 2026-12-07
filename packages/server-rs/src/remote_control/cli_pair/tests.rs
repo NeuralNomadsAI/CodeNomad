@@ -22,6 +22,32 @@ fn backend(dir: &PathBuf, port: u16) -> Shared {
 }
 
 #[tokio::test]
+async fn invitation_writes_without_an_authenticated_reply_report_unknown_outcome() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let record = Record { port: listener.local_addr().unwrap().port(), secret: random().unwrap() };
+    let (observed, mut requests) = tokio::sync::mpsc::channel(3);
+    let routes = Router::new().route(
+        PATH,
+        post(move |body: axum::body::Bytes| async move {
+            observed.send(serde_json::from_slice::<Operation>(&body).unwrap()).await.unwrap();
+            StatusCode::OK
+        }),
+    );
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(crate::shared::serve_local(listener, routes, stop.clone(), || {}));
+    for (operation, expected) in [
+        (Operation::Invite { name: "Ada".into(), days: 7 }, WRITE_UNCONFIRMED),
+        (Operation::RevokeInvite { name: "Ada".into(), with_devices: false }, WRITE_UNCONFIRMED),
+        (Operation::Invites, NO_SERVER),
+    ] {
+        assert_eq!(request(&record, &operation).await.unwrap_err(), expected);
+        assert_eq!(requests.try_recv().unwrap().writes_invitation(), operation.writes_invitation());
+    }
+    stop.cancel();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn local_pair_requires_the_private_channel_and_current_secret() {
     let dir = crate::shared::test_dir("rc-cli-pair");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

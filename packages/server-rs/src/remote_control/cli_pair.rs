@@ -37,6 +37,8 @@ const RECORD: &str = "remote-control-cli.json";
 const MAX_REPLY: usize = 32 * 1024;
 const MAX_REQUEST: usize = 1024;
 const NO_SERVER: &str = "No running Remote Control tunnel for this configuration";
+const WRITE_UNCONFIRMED: &str =
+    "Invitation change outcome is unknown. Check with `codenomad-rs pair --invites` using the same configuration.";
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
@@ -45,6 +47,12 @@ pub enum Operation {
     Invite { name: String, days: u8 },
     Invites,
     RevokeInvite { name: String, with_devices: bool },
+}
+
+impl Operation {
+    fn writes_invitation(&self) -> bool {
+        matches!(self, Self::Invite { .. } | Self::RevokeInvite { .. })
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -183,7 +191,7 @@ async fn manage_invites(app: Shared, operation: Operation, record: Record) -> Re
             Manager::cli_tunnel_url(&state).map(str::to_owned)
         };
         let url = current_url()?;
-        let writes = !matches!(operation, Operation::Invites);
+        let writes = operation.writes_invitation();
         let result = match operation {
             Operation::Invite { name, days } => invitations::create(devices, &url, name, days).await,
             Operation::Invites => invitations::list(devices).await,
@@ -262,6 +270,7 @@ async fn request(record: &Record, operation: &Operation) -> Result<Value, String
         .build()
         .map_err(|_| "Could not initialize the local pair client")?;
     let host = record.host();
+    let unconfirmed = if operation.writes_invitation() { WRITE_UNCONFIRMED } else { NO_SERVER };
     let mut reply = client
         .post(format!("http://{host}{PATH}"))
         .header(header::HOST, host)
@@ -269,17 +278,17 @@ async fn request(record: &Record, operation: &Operation) -> Result<Value, String
         .body(body)
         .send()
         .await
-        .map_err(|_| NO_SERVER)?;
-    let proof = reply.headers().get(PROOF).and_then(|h| decode(h.to_str().ok()?)).ok_or(NO_SERVER)?;
+        .map_err(|err| if err.is_connect() { NO_SERVER } else { unconfirmed })?;
+    let proof = reply.headers().get(PROOF).and_then(|h| decode(h.to_str().ok()?)).ok_or(unconfirmed)?;
     let mut body = Vec::new();
-    while let Some(chunk) = reply.chunk().await.map_err(|_| NO_SERVER)? {
+    while let Some(chunk) = reply.chunk().await.map_err(|_| unconfirmed)? {
         if body.len() + chunk.len() > MAX_REPLY {
-            return Err(NO_SERVER.into());
+            return Err(unconfirmed.into());
         }
         body.extend_from_slice(&chunk);
     }
     if !bool::from(record.proof(b"reply", &nonce, &body).as_ref().ct_eq(&proof)) {
-        return Err(NO_SERVER.into());
+        return Err(unconfirmed.into());
     }
     serde_json::from_slice::<Result<Value, String>>(&body).map_err(|_| "Invalid local pair response")?
 }
