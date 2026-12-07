@@ -71,7 +71,7 @@ Rune's **Status → Plugins** (`packages/rune-app/src/shell/status_services/plug
 
 **Add an integration…** opens the reviewed catalog with family, scope and catalog availability. Its install and host actions live in `packages/rune-app/src/shell/status_services/plugins/integration_actions.rs`; shared catalog UI lives in `packages/rune-app/src/settings/integrations/`. Plugin, integration and catalog events dirty the view. `packages/rune-app/src/shell/status_services/plugins.rs` reads only when visible and expanded, holds back refresh while a write is unresolved and discards results superseded by navigation or invalidation.
 
-Install and application dialogs initially focus Cancel and guard the scoped gesture. A recognised integration keeps ordinary package and source actions where available; ambiguous sources remain unassociated. Fresh host status selects install, update or reinstall. Reopening or refreshing Plugins reconciles its current Location; keep catalog loads and status reads on demand.
+Install and application dialogs initially focus Cancel and guard the scoped gesture. A recognised integration keeps ordinary package and source actions where available; ambiguous sources remain unassociated. For an eligible host, the displayed `host.action` selects **Install** or **Update**; an absent action gives **Reinstall**. Each sends the same `install-host` request. The backend checks fresh status before calling `installHost({ target: "default" })`. Reopening or refreshing Plugins reconciles its current Location; keep catalog loads and status reads on demand.
 
 ## Test fixtures
 
