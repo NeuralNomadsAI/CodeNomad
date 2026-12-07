@@ -1,6 +1,6 @@
 # CodeNomad
 
-La cabina de mando de programación con IA para OpenCode: un espacio de trabajo nativo de escritorio, navegador WebAssembly y Android respaldado por `codenomad-rs` para desarrolladores que ejecutan muchos agentes en varios proyectos, conversaciones largas y worktrees de Git.
+Un espacio de trabajo OpenCode para escritorio, navegador y móvil, con `codenomad-rs`, pensado para gestionar muchos agentes, proyectos, conversaciones largas y worktrees de Git.
 
 [Descargar CodeNomad](download.md)
 
@@ -8,7 +8,7 @@ La cabina de mando de programación con IA para OpenCode: un espacio de trabajo 
 
 ## Delega el trabajo largo a las Misiones {#missions}
 
-Describe el trabajo una sola vez. El coordinador de la misión lo planifica como un árbol de tareas, delega tareas acotadas a conversaciones nativas de OpenCode e informa de los resultados con sus pruebas. Ejecuta una vez, en horarios o intervalos elegidos, o tras un cambio verificado del proyecto; crear guarda una Misión en pausa para que la inicies explícitamente. Los guiones cubren la depuración, la entrega de producto y la comparación de dos modelos con un juez a ciegas. Consulta [Misiones](missions.md).
+Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Por defecto nace en pausa; activa **Iniciar automáticamente** para iniciarla tras crearla. Consulta [Misiones](missions.md).
 
 ## Sigue trabajando desde tu teléfono {#phone-access}
 
@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Preferencias y ventanas de escritorio | Preferencias nativas y varias ventanas de escritorio | Configuración integrada en el navegador | Configuración integrada; los controles exclusivos del escritorio anfitrión no están disponibles |
 | Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
 | Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
-| Autenticación | Inicialización local o sesión con contraseña | Sesión con contraseña del servidor | Escáner QR integrado o enlace de emparejamiento (Control remoto), o inicio de sesión con contraseña sobre HTTPS de confianza |
+| Autenticación | Sesión local gestionada o contraseña | Contraseña o token en HTTP de bucle local; emparejamiento en HTTPS | Enlace de emparejamiento; Android también escanea el código QR |
 | Instalación y actualizaciones | Aplicación nativa con actualizaciones firmadas desde la aplicación | Servida por `codenomad-rs`; PWA de navegador opcional sobre HTTPS de confianza | APK `arm64` de Android firmado con actualizaciones desde la aplicación mediante **Instalar y reiniciar**, o navegador móvil/PWA |
 
 Para conocer los límites exactos, consulta [vistas previas de navegador y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [móvil/PWA](mobile.md). Conectarte desde otro dispositivo no convierte el sistema de archivos de ese dispositivo en el espacio de trabajo del servidor.

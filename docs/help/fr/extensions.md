@@ -19,11 +19,9 @@ L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute
 
 L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamais automatiquement l’activation.
 
-## Paquets Rune et migration HTML {#rune}
+## Paquets Rune {#rune}
 
-Les extensions de panneau s’exécutent nativement sous forme de paquets JavaScript/TypeScript (`manifest.json` et `init.js`/`init.ts`/`init.jsx`/`init.tsx`, plus des modules facultatifs) dans les applications de bureau et mobiles. Les ZIP locaux fonctionnent sans le catalogue en ligne : choisissez **Installer depuis un ZIP…**, examinez les permissions, confirmez votre confiance puis choisissez **Installer sans activer**. Vous pouvez installer une extension Rune depuis un navigateur et l’activer dans l’application de bureau ou mobile.
-
-Si ce profil serveur contient une extension HTML (`panel.html`) qui a un équivalent Rune dans le catalogue, choisissez **Installer la version Rune…** pour l’examiner. **Pas de version Rune** s’affiche en l’absence d’équivalent. Les extensions HTML existantes, leurs réglages et leurs notes restent intacts.
+Utilisez un paquet Rune du catalogue ou un ZIP de confiance contenant le manifeste et le script d’entrée. Activez-le dans **Personnaliser le panneau droit**.
 
 ## Activer et comprendre la portée {#activate-scope}
 
@@ -32,7 +30,7 @@ Si ce profil serveur contient une extension HTML (`panel.html`) qui a un équiva
 
 L’activation concerne tous les projets de la configuration, pas un dossier. Sur une connexion distante, elle affecte le stockage d’extensions du serveur, pas seulement votre appareil d’affichage.
 
-Les données des extensions sont enregistrées à côté de la configuration CodeNomad sélectionnée (`panel-scripts.json`, ainsi que `panel-extensions/` pour les données migrées). Des profils de données de bureau séparés n’isolent **pas** les extensions s’ils utilisent le même répertoire de configuration. Voir [Fenêtres de bureau et données](desktop.md) pour cette distinction.
+Les extensions sont conservées à côté de la configuration CodeNomad (`panel-scripts.json`). Les profils qui partagent cette configuration partagent l’activation. Voir [Profils](desktop.md#data-profiles).
 
 **Réinitialiser** dans la personnalisation restaure seulement la disposition intégrée et n’active, ne désactive ni ne désinstalle les extensions.
 

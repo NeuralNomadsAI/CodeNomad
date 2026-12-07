@@ -10,7 +10,7 @@ In **Customize right panel**, check **Missions** to show the tab or uncheck it a
 
 ## Create a Mission {#create}
 
-Remote connections use the same form and controls. Prefer HTTPS to protect network traffic.
+Paired clients use the same form and controls.
 
 Choose **Create mission**. The form replaces the tree until you create or cancel. A confirmed creation selects the Mission; a refused creation leaves the form editable.
 
@@ -103,7 +103,7 @@ Events at the beginning can launch a passage on each new occurrence; trigger eve
 
 ### Counts and history {#scheduling-limits}
 
-**Coordinator session** defaults to **New session** for every passage. With a schedule or event, **Existing session** lets you select a root conversation in this project and execution Location. Each passage continues there with the configured agent and model, preserving its transcript, title and permissions. Mission controls also affect work already in that conversation. Each passage keeps its own result and journal in **Past runs**. At each launch the conversation is put on the coordinator's agent, model and thinking.
+**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to use an eligible root conversation in this project and execution Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work in that conversation. See **Past runs** for each passage's result and journal.
 
 You can ask an agent to prepare the schedule using its current root conversation. Passages wait for the conversation to be idle.
 

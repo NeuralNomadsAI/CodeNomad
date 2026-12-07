@@ -1,6 +1,6 @@
 # CodeNomad
 
-面向 OpenCode 的 AI 编程驾驶舱：由 `codenomad-rs` 驱动的原生桌面、WebAssembly 浏览器和 Android 工作区，专为在多个项目、长对话和 Git 工作树中运行大量智能体的开发者打造。
+由 `codenomad-rs` 支持的 OpenCode 桌面、浏览器和移动工作区，适用于管理多个代理、项目、长对话和 Git 工作树。
 
 [下载 CodeNomad](download.md)
 
@@ -8,7 +8,7 @@
 
 ## 将长时间工作交给任务 {#missions}
 
-只需描述一次工作。任务的协调者将其规划为任务树，把有界任务委派给原生 OpenCode 对话，并报告结果及其证据。可以运行一次、按选定时间或间隔运行，或在核实项目变化后运行；创建会保存已暂停的任务，等待你显式启动。剧本涵盖调试、产品交付，以及由盲评裁判比较两个模型。参阅[任务](missions.md)。
+描述预期结果，协调员会规划任务、委派给 OpenCode 对话并报告结果。可选择一次性、定时或按事件启动。任务默认以暂停状态创建；启用 **自动启动** 可在创建后启动。参阅[任务](missions.md)。
 
 ## 用手机继续工作 {#phone-access}
 
@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | 偏好设置和桌面窗口 | 原生偏好设置和多个桌面窗口 | 浏览器中的内嵌设置 | 内嵌设置；主机专用桌面控件不可用 |
 | 会话浏览器预览 | Windows、macOS 和 Linux 上的原生 WebView（WebView2、WKWebView、WebKitGTK） | 支持时使用 iframe | Android 应用中使用 Android WebView；主机允许网页预览时在浏览器中使用 iframe |
 | 原生桌面/浏览器自动化 | 所拥有的本地窗口和预览 | 不能代替原生桌面自动化 | 主机专用自动化端点不可用 |
-| 认证 | 本地初始化或密码会话 | 服务器密码会话 | 内置二维码扫描器或配对链接（远程控制），或通过可信 HTTPS 密码登录 |
+| 身份验证 | 托管本地会话或密码 | 环回 HTTP 使用密码或初始化令牌；HTTPS 使用设备配对 | 配对链接；Android 也可扫描配对二维码 |
 | 安装与更新 | 带签名应用内更新的原生应用 | 由 `codenomad-rs` 提供；可在可信 HTTPS 下可选安装浏览器 PWA | 带应用内**安装并重启**更新的签名 Android `arm64` APK，或移动浏览器/PWA |
 
 具体限制请参阅[浏览器预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动设备/PWA](mobile.md)。从另一台设备连接不会将该设备的文件系统变成服务器工作区。

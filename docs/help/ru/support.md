@@ -34,6 +34,7 @@
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | Пакет / крейт | Ответственность |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Нативный настольный, WebAssembly- и Android-клиент: рабочее пространство, элементы управления и платформенные адаптеры. |
+| `packages/rune-app` (`codenomad-rune-app`) | Клиенты для компьютера, WebAssembly, Android и iOS, элементы управления и адаптеры. |
 | `packages/server-rs` (`codenomad-rs`) | Rust-сервер: управление рабочими пространствами/API/Git, подключение OpenCode, аутентификация, удалённое управление, события и речь. |
 | `crates/rune-theme-codenomad` | Токены темы, общие UI-компоненты, отображение Markdown/формул и каталоги локализации на десяти языках. |
 | `crates/codenomad-*` | Клиентский протокол (`codenomad-client`), среда скриптов PsychoScript (`codenomad-panel-script`), настольные веб-представления, хост-процесс, средство обновления, установщики и уведомления. |

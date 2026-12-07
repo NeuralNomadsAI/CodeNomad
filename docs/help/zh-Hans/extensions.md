@@ -19,11 +19,9 @@
 
 安装无需重启 OpenCode，且绝不自动授予激活权限。
 
-## Rune 扩展包与 HTML 迁移 {#rune}
+## Rune 软件包 {#rune}
 
-面板扩展在桌面和移动应用中原生以 JavaScript/TypeScript 扩展包（`manifest.json` 与 `init.js`/`init.ts`/`init.jsx`/`init.tsx`，以及可选模块）运行。本地 ZIP 无需在线目录即可安装：选择**从 ZIP 安装…**，检查权限、确认信任后选择**安装但不启用**。你也可以在浏览器中安装 Rune 扩展，再在桌面或移动应用中启用它。
-
-如果此服务器配置中保留有 HTML（`panel.html`）扩展且目录中列有对应的 Rune 版本，请选择**安装 Rune 版本…**进行检查。如果没有对应项，则显示**无 Rune 版本**。现有 HTML 扩展、已保存设置和笔记将保持不变。
+请使用目录中的 Rune 软件包，或使用包含清单与入口脚本的可信 ZIP。
 
 ## 激活并了解范围 {#activate-scope}
 
@@ -32,7 +30,7 @@
 
 激活作用于整个配置下的所有项目，而非按文件夹生效。 远程连接时，它影响服务器已安装扩展存储，而非仅影响查看设备。
 
-扩展数据保存在所选 CodeNomad 配置旁（`panel-scripts.json`，以及用于迁移数据的 `panel-extensions/`）。如果不同桌面数据配置文件使用同一配置目录，它们**不会**隔离扩展。区别请参阅[桌面窗口与数据](desktop.md)。
+扩展保存在 CodeNomad 配置旁的 `panel-scripts.json` 中。共用配置的桌面配置文件共享扩展启用状态。参阅[数据配置文件](desktop.md#data-profiles)。
 
 自定义中的**重置**只恢复内置布局，不会启用、禁用或卸载扩展。
 

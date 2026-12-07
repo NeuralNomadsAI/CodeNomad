@@ -19,7 +19,7 @@
 
 | インストール形態 | アプリ内更新の動作 |
 | --- | --- |
-| Windows x64（`codenomad-rune-setup.exe`） | リリースインストーラーをダウンロードし、SHA-256 と Ed25519 minisign 署名を検証したうえで、準備したセットアップをサイレント実行（`--silent --launch`）してアプリを置き換え・再起動します。 |
+| Windows x64（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | リリースインストーラーをダウンロードし、SHA-256 と Ed25519 minisign 署名を検証したうえで、準備したセットアップをサイレント実行（`--silent --launch`）してアプリを置き換え・再起動します。 |
 | macOS Apple Silicon / Intel（`.app` バンドル） | 署名済み `.app.tar.gz` ペイロードをダウンロード・検証し、書き込み可能な `.app` バンドルをアトミックに置き換えて再起動します。 |
 | Linux x64 / arm64 AppImage | 書き込み可能な `$APPIMAGE` ファイルと埋め込みの更新キーが必要です。署名済み `.AppImage` をダウンロード・検証し、アトミックに置き換えて再起動します。 |
 | Android `arm64` APK | `latest-rune.json` とその Ed25519 minisign 署名（`latest-rune.json.sig`）を検証し、**インストールして再起動** を提示します。アプリが APK をダウンロードし、署名と SHA-256 を確認して自身の上にインストールします。 |
@@ -38,7 +38,7 @@
 3. `codenomad-rs` バイナリと隣接する `public/` WebAssembly UI バンドルを置き換えます（またはソースから再ビルドします。[ソースからビルドする](support.md#build-from-source)を参照してください）。
 4. 同じ `--config` パス、認証および TLS フラグで `codenomad-rs` を再起動します。[スタンドアロンサーバー](server.md)を参照してください。
 
-設定画面で **アップデートチャネル** を選んでも変わるのは提示されるリリースだけであり、スタンドアロンサーバーのバイナリを置き換えたり、稼働中のプロセスを再起動したりはしません。
+対応するスタンドアロンインストールでは、`codenomad-rs --upgrade` で実行ファイル、Web UI、同梱プラグインを更新できます。[スタンドアロンサーバー](server.md)を参照してください。
 
 ## OpenCode の保守は分けて扱う {#opencode-separate}
 

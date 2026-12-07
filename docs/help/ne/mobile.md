@@ -1,6 +1,6 @@
 # मोबाइल र PWA
 
-मूल Android एप वा मोबाइल ब्राउजर / स्थापित PWA प्रयोग गरेर फोन वा ट्याब्लेटबाटै आफ्नो CodeNomad backend host मा काम जारी राख्नुहोस्। दुवै क्लाइन्ट तपाईंको होस्टमा जोडिन्छन्; परियोजना, प्रमाणपत्र र एजेन्ट कार्यान्वयन होस्टमै रहन्छन्।
+Android वा iPhone/iPad एप, मोबाइल ब्राउजर वा PWA बाट काम जारी राख्नुहोस्। परियोजना र एजेन्टको कार्यान्वयन जडान गरिएको होस्टमै रहन्छ।
 
 ## Android एप {#android-app}
 
@@ -24,15 +24,15 @@
 
 1. host मा **सेटिङहरू → रिमोट पहुँच → रिमोट कन्ट्रोल** खोली **रिमोट कन्ट्रोल सुरु गर्नुहोस्** रोज्नुहोस्।
 2. Android एपमा **सर्भरको ठेगाना वा लिङ्क** छेउको QR स्क्यानर बटन ट्याप गरी जोडी QR कोड स्क्यान गर्नुहोस्। मोबाइल ब्राउजरमा उपकरणबाट QR स्क्यान गरी प्रयोग गरिरहने ब्राउजरमा लिङ्क खोल्नुहोस्।
-3. वा [प्रत्यक्ष पहुँच](remote-access.md) कन्फिगर गरी host को पहुँचयोग्य trusted HTTPS URL प्रविष्ट गर्नुहोस् वा खोल्नुहोस् र server password बाट sign in गर्नुहोस्।
+3. आफ्नै नेटवर्कमा [प्रत्यक्ष पहुँच](remote-access.md) मिलाउनुहोस् र उपकरणमा [प्रत्यक्ष HTTPS जोडी लिङ्क](remote-control.md#direct-https) खोल्नुहोस्।
 
-Remote Control लाई device pairing चाहिन्छ; direct connection लाई routing, reachable listener र authentication चाहिन्छ। workstation पुग्न phone मा `localhost` प्रयोग नगर्नुहोस्। site data गुम्दा वा browser profile बदल्दा sign-in/pairing फेरि चाहिन सक्छ; [Remote Control](remote-control.md) हेर्नुहोस्। tunnel block भए, बरु विश्वसनीय HTTPS ठेगानामा pair गर्नुहोस्; [direct HTTPS मार्फत pair गर्नुहोस्](remote-control.md#direct-https) हेर्नुहोस्।
+साइट डाटा मेट्दा वा प्रोफाइल फेर्दा [फेरि जोडी बनाउन](remote-control.md#re-pair) पर्न सक्छ।
 
 ## PWA स्थापना {#install-pwa}
 
 1. installation समर्थन गर्ने browser मा trusted HTTPS बाट काम गर्ने CodeNomad URL खोल्नुहोस्।
 2. Chrome/Edge र समान browser मा address-bar install वा उपलब्ध हुँदा browser को **Install CodeNomad** प्रयोग गर्नुहोस्। iPhone/iPad Safari मा **Share → Add to Home Screen**; शब्द OS/browser अनुसार फरक हुन्छ।
-3. नयाँ launcher खोली यसको browser storage अलग भए त्यहाँ sign-in वा pairing पूरा गर्नुहोस्।
+3. PWA खोल्नुहोस् र यसको भण्डारण अलग छ भने त्यहीँ जोडी बनाउनुहोस्।
 
 स्थापना प्रति device/browser र origin हुन्छ। phone मा Node, Git वा OpenCode स्थापना, backend सुरुवात वा native desktop integration अनुमति दिँदैन। launcher हटाउँदा host कुराकानी मेटिँदैनन्; पहुँच हटाउँदा paired device छुट्टै revoke गर्नुहोस्।
 

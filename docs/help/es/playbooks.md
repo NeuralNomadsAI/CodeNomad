@@ -42,7 +42,7 @@ Responde en el panel de interrupciones, que se abre al seleccionar la misión o 
 
 El coordinador tiene instrucciones de publicar un informe de situación tras su plan inicial, tras cada tarea que cierra, cada vez que empieza a esperarte y antes de su informe final; consulta [Informes de situación y solicitudes de actualización](missions.md#briefings).
 
-El informe final indica lo entregado, lo que queda y lo que requiere tu decisión. Una misión única solo termina como completada: cuando nada puede avanzar sin ti, el coordinador te pregunta y espera en lugar de fallar, y solo tú detienes una misión. Una pasada programada también puede terminar como fallida.
+El informe final indica el resultado, lo pendiente y las decisiones que necesitas tomar. Para una misión única marca su finalización; si tu respuesta es necesaria, el coordinador pregunta y espera. Una ejecución programada también puede fallar. Consulta los [controles de misión](missions.md#controls-recovery).
 
 ### Lo que CodeNomad comprueba en cada misión {#common-checks}
 

@@ -1,6 +1,6 @@
 # 移动设备与 PWA
 
-在手机或平板上，可使用原生 Android 应用或移动浏览器 / 已安装的 PWA 继续在 CodeNomad 后端主机上工作。两种客户端都会连接到你的主机；项目、凭据和智能体执行均保留在主机上。
+可使用 Android 或 iPhone/iPad 应用、移动浏览器或已安装的 PWA 继续工作。项目和代理执行保留在连接的主机上。
 
 ## Android 应用 {#android-app}
 
@@ -24,15 +24,15 @@
 
 1. 在主机打开**设置 → 远程访问 → 远程控制**，然后选择**启动远程控制**。
 2. 在 Android 应用中，点按**服务器地址或链接**旁的二维码扫描按钮以扫描配对二维码。在移动浏览器中，用设备扫描二维码，并在打算持续使用的浏览器中打开链接。
-3. 或者配置[直接访问](remote-access.md)，输入或打开主机可达且受信任的 HTTPS URL，使用服务器密码登录。
+3. 若通过自己的网络连接，请配置[直接访问](remote-access.md)，然后在设备上打开[直接 HTTPS 配对链接](remote-control.md#direct-https)。
 
-远程控制需要设备配对；直接连接需要路由、可达监听器和认证。不要在手机上使用 `localhost` 访问工作站。丢失站点数据或切换浏览器配置文件可能需要重新登录或配对；参阅[远程控制](remote-control.md)。隧道被阻断时，请改在可信 HTTPS 地址上配对；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+清除站点数据或更换浏览器配置文件后，可能需要[重新配对](remote-control.md#re-pair)。
 
 ## 安装 PWA {#install-pwa}
 
 1. 在支持安装的浏览器中，通过受信任 HTTPS 打开可正常使用的 CodeNomad URL。
 2. 在 Chrome/Edge 等浏览器中，使用地址栏安装操作或出现时的 **Install CodeNomad** 浏览器操作。在 iPhone/iPad Safari 上使用 **Share → Add to Home Screen**；具体措辞取决于操作系统/浏览器。
-3. 打开新启动入口，如果其浏览器存储独立，请在其中完成登录或配对。
+3. 打开 PWA；若它使用独立存储，请在其中完成配对。
 
 安装按设备/浏览器和来源生效。不会在手机上安装 Node、Git 或 OpenCode，不会启动后端，也不会授予原生桌面集成。移除启动入口不会删除主机对话；移除访问权限时请单独撤销配对设备。
 

@@ -19,7 +19,7 @@ Estable selecciona la última versión final con `latest-rune.json`. Los canales
 
 | Instalación | Comportamiento de actualización desde la aplicación |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | Descarga el instalador de la versión, verifica SHA-256 y su firma Ed25519 minisign, y ejecuta el instalador preparado en modo silencioso (`--silent --launch`) para reemplazar y relanzar la aplicación. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Descarga el instalador de la versión, verifica SHA-256 y su firma Ed25519 minisign, y ejecuta el instalador preparado en modo silencioso (`--silent --launch`) para reemplazar y relanzar la aplicación. |
 | macOS Apple Silicon / Intel (paquete `.app`) | Descarga y verifica el paquete `.app.tar.gz` firmado, sustituye atómicamente el paquete `.app` escribible y vuelve a iniciar. |
 | AppImage Linux x64 / arm64 | Requiere un archivo `$APPIMAGE` escribible y una clave de actualizador integrada; descarga y verifica el `.AppImage` firmado, lo sustituye atómicamente y vuelve a iniciar. |
 | APK `arm64` de Android | Verifica `latest-rune.json` y su firma Ed25519 minisign (`latest-rune.json.sig`) y ofrece **Instalar y reiniciar**: la aplicación descarga el APK, comprueba su firma y su SHA-256 y se instala sobre sí misma. |
@@ -38,7 +38,7 @@ La instalación en escritorio guarda el estado de las ventanas, cierra todas las
 3. Reemplaza el binario `codenomad-rs` y su paquete hermano `public/` de interfaz WebAssembly (o compílalos de nuevo desde el código fuente; consulta [Compilar desde el código fuente](support.md#build-from-source)).
 4. Reinicia `codenomad-rs` con la misma ruta `--config` y las mismas opciones de autenticación y TLS; consulta [Servidor independiente](server.md).
 
-Seleccionar un **Canal de actualizaciones** en Configuración solo cambia las ofertas de versiones; no reemplaza un binario de servidor independiente ni reinicia un proceso en ejecución.
+En instalaciones autónomas compatibles, `codenomad-rs --upgrade` sustituye el binario, la interfaz web y los plugins incluidos. Consulta [Servidor autónomo](server.md).
 
 ## Mantener separado el mantenimiento de OpenCode {#opencode-separate}
 

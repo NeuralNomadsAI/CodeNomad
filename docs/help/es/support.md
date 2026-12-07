@@ -34,6 +34,7 @@ Usa Rust `1.99.1` (`rustup`), Git, una CLI OpenCode compatible y la versión de 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ La compilación de ayuda no necesita un servicio CodeNomad u OpenCode en ejecuci
 
 | Paquete / crate | Responsabilidad |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Cliente nativo de escritorio, WebAssembly y Android: espacio de trabajo, controles y adaptadores de plataforma. |
+| `packages/rune-app` (`codenomad-rune-app`) | Clientes de escritorio, WebAssembly, Android e iOS, controles y adaptadores. |
 | `packages/server-rs` (`codenomad-rs`) | Servidor Rust: controles de espacio de trabajo/API/Git, conexión OpenCode, autenticación, Control remoto, eventos y voz. |
 | `crates/rune-theme-codenomad` | Tokens de tema, componentes compartidos de interfaz, renderizado de Markdown/matemáticas y catálogos en diez idiomas. |
 | `crates/codenomad-*` | Protocolo cliente (`codenomad-client`), motor de scripts PsychoScript (`codenomad-panel-script`), vistas web de escritorio, proceso anfitrión, actualizador, instaladores y notificaciones. |

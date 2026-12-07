@@ -84,7 +84,7 @@ OpenCode Go 密钥过期时，在 [OpenCode Console](https://opencode.ai/console
 
 请通过下列变量提供有效的 Cursor 访问令牌。Enterprise 读取需要团队仪表板数据的读取权限；[管理 API](https://cursor.com/docs/account/teams/admin-api) 使用独立的管理密钥。请更新过期令牌，并以更新后的环境重启后端。
 
-启动前在 **CodeNomad 后端进程**环境中设置以下变量。更改会话**环境变量**编辑器不会更新运行中后端供这些读取器使用的 `process.env`。更改时请以目标环境重启后端；不要仅为用量读取器变量重启共享 OpenCode 服务。
+请在启动前将变量设置到 **CodeNomad 后端进程**的环境中。重启后端以应用更改。
 
 | 用量集成 | 环境变量 |
 | --- | --- |

@@ -84,7 +84,7 @@ For an expired OpenCode Go key, create a replacement in [OpenCode Console](https
 
 Supply a current Cursor access token through the variables below. Enterprise reads require permission to read that team's dashboard data; the [Admin API](https://cursor.com/docs/account/teams/admin-api) uses a separate administrative key. Update an expired token and restart the backend with the updated environment.
 
-Set these in the environment of the **CodeNomad backend process** before launching it. Changing the session **Environment Variables** editor does not update a running backend's `process.env` for these readers. Restart the backend under the intended environment when changing them; do not restart the shared OpenCode service just for a usage-reader variable.
+Set these in the environment of the **CodeNomad backend process** before launching it. Restart the CodeNomad backend to pick up changes.
 
 | Usage integration | Environment variable |
 | --- | --- |

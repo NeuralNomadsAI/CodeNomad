@@ -4,7 +4,7 @@
 
 ### Cuarentena de macOS {#macos-quarantine}
 
-Las versiones de CodeNomad para macOS no están notarizadas por Apple, así que macOS puede bloquear el primer inicio de una copia descargada, incluso una que hayas verificado desde el repositorio oficial: puede mostrar **"CodeNomad" Not Opened** (Apple no pudo verificar que esté libre de malware) o indicar que la aplicación está dañada.
+macOS puede bloquear el primer inicio de una compilación en cuarentena, por ejemplo si Apple no la ha notarizado. Verifica el archivo con la versión oficial antes de permitir que se ejecute.
 
 1. Comprueba el origen de la descarga y la ruta de la aplicación instalada.
 2. Si la aplicación está instalada en `/Applications/CodeNomad Rune.app`, retira su atributo de cuarentena:
@@ -59,7 +59,7 @@ Para un ejecutable WSL, confirma la distribución prevista y el reenvío de loca
 
 | Síntoma | Comprobación y recuperación seguras |
 | --- | --- |
-| **Volver a iniciar sesión en CodeNomad** | Mantén abierta la página, introduce usuario/contraseña del servidor y selecciona **Iniciar sesión**. La recuperación reconecta en el mismo lugar para conservar borradores; no repite la acción fallida. |
+| **Volver a iniciar sesión en CodeNomad** | En HTTP de bucle local, introduce tus credenciales y elige **Iniciar sesión**. En una conexión emparejada, [empareja de nuevo](remote-control.md#re-pair). Deja abierta la página para conservar borradores. |
 | Servidor inaccesible | Verifica que el backend esté en ejecución y usa su dirección indicada/puerto real. |
 | Error de nombre/confianza del certificado | Compara el nombre de host/IP real con los SAN del certificado e instala la confianza de CA prevista o un certificado de servidor válido. No desactives la verificación TLS. |
 | Conexión directa rechazada | Comprueba las direcciones efectivas de escucha HTTP/HTTPS, el cortafuegos y el enrutamiento. |
@@ -90,8 +90,8 @@ Para limpieza cancelada o parcial, lee su progreso/comprobantes antes de iniciar
 
 ## Registros y diagnósticos seguros {#diagnostics}
 
-1. Abre **Configuración → OpenCode → Ver registros de OpenCode**. Se lee el archivo global `opencode.log` del host de ejecución seleccionado, localizado mediante `opencode debug paths log`. Muestra como máximo los últimos 128 KiB; **Actualizar** vuelve a leer el archivo.
-2. En **Preferencias → OpenCode**, elige la **Verbosidad de logs** prevista solo cuando necesites más detalle. Para un backend independiente `codenomad-rs`, captura su salida de terminal o del gestor de servicios (`stdout`/`stderr`); consulta la [referencia CLI del servidor](server.md#cli-reference).
+1. En el host, abre **OpenCode → Ver registros de OpenCode**. Muestra como máximo los últimos 128 KiB.
+2. Para más detalle usa **Nivel de logs de OpenCode**. Para los registros del servidor, consulta la [referencia de la CLI](server.md#cli-reference).
 3. Abre **Configuración → Info → Diagnósticos** y usa **Informar de un error**, **Copiar al portapapeles** o **Descargar .txt**.
 
 El detalle de los registros puede exponer rutas, salida y datos de la aplicación. Oculta credenciales, enlaces de emparejamiento, direcciones de red, rutas privadas y contenido de conversaciones antes de compartir registros/capturas. El informe diagnóstico completo incluye rutas/direcciones; el formulario de error rellenado las excluye deliberadamente. Consulta [Informar de un error](support.md#report-a-bug).

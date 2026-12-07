@@ -10,7 +10,7 @@ En **Personalizar panel derecho**, marca **Misiones** para mostrar la pestaña o
 
 ## Crear una Misión {#create}
 
-Las conexiones remotas usan el mismo formulario y los mismos controles. Usa preferentemente HTTPS para proteger el tráfico de red.
+Los clientes emparejados usan el mismo formulario y los mismos controles.
 
 **Crear misión** sustituye el árbol por el formulario hasta crear o cancelar. Una creación confirmada selecciona la misión; una creación rechazada deja el formulario editable.
 
@@ -96,7 +96,7 @@ Los eventos iniciales se comprueban cada 15 minutos. El primer inicio fija la re
 
 ### Contadores e historial {#scheduling-limits}
 
-**Sesión del coordinador** usa por defecto una **Nueva sesión** por pase. Con un horario o evento, **Sesión existente** permite elegir una conversación raíz del proyecto y de la misma Location de ejecución. Cada pase continúa allí con el agente y modelo configurados, conservando historial, título y permisos. Los controles de la misión también afectan al trabajo existente allí. Cada pase mantiene su propio resultado y diario en el historial. En cada lanzamiento, la conversación pasa al agente, el modelo y el razonamiento del coordinador.
+En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para usar una conversación principal apta. Cada lanzamiento usa el perfil del coordinador y aparece en **Ejecuciones anteriores**.
 
 Puedes pedir a un agente que prepare la programación con su conversación raíz actual. Los pases esperan a que la conversación esté inactiva.
 

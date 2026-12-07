@@ -19,11 +19,9 @@ Inspection downloads/revalidates the selected package; author code is not execut
 
 Installation needs no OpenCode restart and never grants activation automatically.
 
-## Rune packages and HTML migration {#rune}
+## Rune packages {#rune}
 
-Panel extensions run natively as JavaScript/TypeScript packages (`manifest.json` and `init.js`/`init.ts`/`init.jsx`/`init.tsx`, plus optional companion modules) in the desktop and mobile apps. Local ZIPs work without the online catalogue: choose **Install from ZIP…**, review permissions, acknowledge trust and choose **Install disabled**. You can install a Rune extension from a browser and activate it in the desktop or mobile app.
-
-If this server profile holds an HTML (`panel.html`) extension and a Rune counterpart is listed in the catalogue, choose **Install Rune version…** and review it. **No Rune version** appears when the catalogue has no counterpart. Existing HTML extensions, saved settings and notes stay untouched.
+Use a Rune package from the online catalogue or a trusted ZIP containing the manifest and entry script. Activate it in **Customize right panel**.
 
 ## Activate and understand the scope {#activate-scope}
 
@@ -32,7 +30,7 @@ If this server profile holds an HTML (`panel.html`) extension and a Rune counter
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
 
-Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`, plus `panel-extensions/` for migrated data). Separate desktop data profiles do **not** isolate extensions when those profiles use the same configuration directory. See [Desktop windows and data](desktop.md) for the distinction.
+Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`). Desktop profiles sharing that configuration share extension activation. See [Desktop windows and data](desktop.md#data-profiles).
 
 **Reset** in customization only restores built-in layout and does not enable, disable or uninstall extensions.
 

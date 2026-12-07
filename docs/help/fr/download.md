@@ -1,8 +1,8 @@
 # Télécharger CodeNomad
 
-Application native libre et open source (MIT) pour Windows, macOS, Linux et Android. Les versions de bureau embarquent le backend `codenomad-rs` et se connectent à votre service OpenCode ; vérifiez d’abord les [prérequis](install.md#requirements).
+Gratuit et open source (MIT). L’application de bureau inclut `codenomad-rs` et se connecte à votre service OpenCode ; vérifiez les [prérequis](install.md#requirements).
 
-## Applications de bureau et Android {#desktop}
+## Applications de bureau et mobiles {#desktop}
 
 {{release}}
 
@@ -14,6 +14,7 @@ Application native libre et open source (MIT) pour Windows, macOS, Linux et Andr
 | macOS 14 ou ultérieur (aperçus par profil) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extrait `CodeNomad Rune.app` ; aperçus intégrés via WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiert les pilotes Vulkan/OpenGL et WebKitGTK 4.1 pour les aperçus intégrés. |
 | Android 8.0 (API 26) ou ultérieur | [APK signé, arm64](release:rune-android-arm64) | Client distant pour un hôte CodeNomad actif ; voir [Mobile et PWA](mobile.md#android-app). |
+| iPhone et iPad | [IPA non signé](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Voir [Installation sur iPhone et iPad](mobile.md#ios-app). |
 
 Les versions de bureau embarquent l’application native, le backend `codenomad-rs` et le paquet navigateur WebAssembly, avec mises à jour intégrées et sans Node.js ni npm requis. L’automatisation native du navigateur par les agents est prise en charge sous Windows, macOS et Linux ; macOS et Linux utilisent des aperçus WebKit avec des limites de densité et de saisie propres au moteur. [Détails par plateforme](install.md#desktop-downloads).
 
@@ -27,7 +28,7 @@ Exécutez CodeNomad en serveur autonome sans Node.js avec l’archive native `co
 | macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-Installez-le en une commande (vérification SHA-256 via `latest-rune.json`) puis mettez-le à jour sur place avec `codenomad-rs --upgrade` :
+Installez en une commande et mettez à jour avec `codenomad-rs --upgrade`. Le programme vérifie l’archive si `latest-rune.json` contient un condensat SHA-256 :
 
 ```sh
 # Linux / macOS
@@ -60,7 +61,7 @@ Téléchargez uniquement depuis cette page ou les [versions officielles](https:/
 - **Linux** : rendez l’AppImage exécutable (ou lancez-la avec `--appimage-extract-and-run` si FUSE est indisponible) ; voir [Installer sous Linux](install.md#linux-install).
 - **macOS** : extrayez `CodeNomad Rune.app` ; si macOS bloque le premier lancement, voir [Quarantaine macOS](troubleshooting.md#macos-quarantine).
 - **Android** : installez l’APK signé et appairez-le avec votre hôte ; voir [Application Android](mobile.md#android-app).
-- **Toutes les plateformes** : installez Git et une CLI OpenCode compatible comme indiqué dans les [prérequis](install.md#requirements), puis [sélectionnez OpenCode au premier lancement](install.md#first-launch). Les autres problèmes de lancement sont traités dans le [dépannage](troubleshooting.md#desktop-launch).
+- **Hôte du serveur** : installez Git et une version compatible de la CLI OpenCode (voir les [prérequis](install.md#requirements)). Sur ordinateur, [sélectionnez OpenCode au premier lancement](install.md#first-launch).
 
 ## Soutenir le développement {#support-development}
 

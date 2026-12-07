@@ -42,7 +42,7 @@ Kırmızı görevi veya işi seçerek açılan istek panelinde yanıtlayın: yal
 
 Koordinatöre ilk planından sonra, sonuçlandırdığı her işten sonra, sizi beklemeye başladığı her an ve son raporundan önce bir durum özeti yayımlaması talimatı verilir; [Durum özetleri ve güncelleme istekleri](missions.md#briefings) bölümüne bakın.
 
-Son rapor neyin teslim edildiğini, neyin kaldığını ve neyin sizin kararınızı gerektirdiğini belirtir. Tek seferlik bir görev yalnızca tamamlanmış olarak biter: siz olmadan hiçbir şey ilerleyemediğinde koordinatör başarısız olmak yerine size sorar ve bekler; bir görevi yalnızca siz durdurursunuz. Zamanlanmış bir geçiş başarısız olarak da bitebilir.
+Son rapor teslim edileni, kalan işi ve kararlarınızı belirtir. Tek seferlik görevde tamamlanmayı kaydeder; yanıtınız gerekiyorsa koordinatör sorup bekler. Zamanlanmış çalıştırma başarısız da olabilir. Bkz. [Görev denetimleri](missions.md#controls-recovery).
 
 ### CodeNomad'in her görevde denetledikleri {#common-checks}
 

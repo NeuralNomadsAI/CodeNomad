@@ -19,11 +19,9 @@ La inspección descarga/revalida el paquete seleccionado; no ejecuta el código 
 
 La instalación no necesita reiniciar OpenCode y nunca concede activación automáticamente.
 
-## Paquetes Rune y migración desde HTML {#rune}
+## Paquetes Rune {#rune}
 
-Las extensiones de panel se ejecutan de forma nativa como paquetes JavaScript/TypeScript (`manifest.json` e `init.js`/`init.ts`/`init.jsx`/`init.tsx`, además de módulos opcionales) en las aplicaciones de escritorio y móvil. Los ZIP locales funcionan sin el catálogo en línea: elige **Instalar desde ZIP…**, revisa los permisos, confirma que confías en el paquete y elige **Instalar desactivada**. Puedes instalar una extensión Rune desde un navegador y activarla en la aplicación de escritorio o móvil.
-
-Si este perfil de servidor conserva una extensión HTML (`panel.html`) con un equivalente Rune en el catálogo, elige **Instalar la versión Rune…** para revisarlo. Si no hay equivalente, se muestra **Sin versión Rune**. Las extensiones HTML existentes, sus ajustes y sus notas permanecen intactos.
+Usa un paquete Rune del catálogo o un ZIP de confianza con su manifiesto y script de entrada.
 
 ## Activar y comprender el ámbito {#activate-scope}
 
@@ -32,7 +30,7 @@ Si este perfil de servidor conserva una extensión HTML (`panel.html`) con un eq
 
 La activación abarca todos los proyectos de la configuración, no una carpeta. En una conexión remota afecta al almacén de extensiones instaladas del servidor, no solo al dispositivo desde el que miras.
 
-Los datos de extensiones se guardan junto a la configuración de CodeNomad seleccionada (`panel-scripts.json`, además de `panel-extensions/` para datos migrados). Los perfiles de datos de escritorio separados **no** aíslan las extensiones cuando usan el mismo directorio de configuración. Consulta [Ventanas y datos de escritorio](desktop.md) para la distinción.
+Las extensiones se guardan junto a la configuración de CodeNomad (`panel-scripts.json`). Los perfiles que comparten configuración comparten activación. Consulta [Perfiles](desktop.md#data-profiles).
 
 **Restablecer** en personalización solo restaura la disposición integrada y no activa, desactiva ni desinstala extensiones.
 

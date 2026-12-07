@@ -1,6 +1,6 @@
 # Instalar CodeNomad
 
-Instala la aplicación de escritorio nativa (`codenomad-rune` con su backend `codenomad-rs` integrado), la aplicación remota nativa de Android o ejecuta el [servidor independiente](server.md) (`codenomad-rs`). En todos los casos, OpenCode es propietario del servicio nativo compartido y del historial.
+Instala la aplicación de escritorio con `codenomad-rs`, usa un [cliente móvil](mobile.md) con un host activo o ejecuta el [servidor autónomo](server.md). OpenCode gestiona el servicio compartido y el historial.
 
 ## Descargas de escritorio {#desktop-downloads}
 
@@ -62,6 +62,6 @@ CodeNomad prefiere ejecutables compatibles presentes en `PATH` y admite seleccio
 
 ## Usar un navegador en su lugar {#browser-install}
 
-Instala Git y OpenCode en el equipo servidor, prepara el binario de servidor `codenomad-rs` y su paquete `public/` de interfaz WebAssembly y sigue los [procedimientos de inicio del servidor](server.md). Conéctate con la dirección indicada, la autenticación configurada y un certificado de confianza. Un navegador/PWA o la aplicación de Android necesita un backend activo; no es una copia sin conexión de tus proyectos.
+Instala Git y OpenCode en el host y sigue la [guía del servidor](server.md). En el host usa la URL HTTP de bucle local indicada; en otro dispositivo, un enlace de emparejamiento por túnel o HTTPS directo. Deja el servidor en marcha.
 
 Para puertos, direcciones de escucha y TLS, consulta [acceso directo](remote-access.md). Para emparejar un dispositivo sin abrir puertos entrantes, usa [Control remoto](remote-control.md). Para los comandos de desarrollo y empaquetado, consulta [compilaciones desde el código fuente](support.md#build-from-source).

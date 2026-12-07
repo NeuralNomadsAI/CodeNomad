@@ -10,7 +10,7 @@ Görevler kullanılamıyorsa **OpenCode ayarları**, eksik veya başarısız bir
 
 ## Görev oluşturma {#create}
 
-Uzak bağlantılar aynı formu ve kontrolleri kullanır. Ağ trafiğini korumak için HTTPS tercih edin.
+Eşleştirilmiş istemciler aynı form ve denetimleri kullanır.
 
 **Görev oluştur**, oluşturana veya iptal edene kadar ağacın yerine formu gösterir. Oluşturma doğrulanınca görev seçilir; reddedilince form düzenlenebilir kalır.
 
@@ -96,7 +96,7 @@ Baştaki tetikleyiciler 15 dakikada bir kontrol edilir. İlk Başlat referansı 
 
 ### Sayaçlar ve geçmiş {#scheduling-limits}
 
-**Koordinatör oturumu** her geçiş için varsayılan olarak **Yeni oturum** kullanır. Zamanlama veya olay varsa **Mevcut oturum** ile bu projenin aynı yürütme Location’ındaki kök konuşması seçilir. Her geçiş, konuşma geçmişini, başlığı ve izinleri koruyarak yapılandırılmış ajan ve modelle orada sürer. Görev kontrolleri mevcut işleri de etkiler. Her geçişin sonucu ve günlüğü geçmişte ayrı tutulur. Her başlatmada konuşma, koordinatörün aracısına, modeline ve düşünmesine geçirilir.
+**Koordinatör oturumu** varsayılanı **Yeni oturum** seçeneğidir. Programlanmış görev, her başlatmada aynı konuşmayı kullanır. Uygun bir kök konuşma için **Mevcut oturum** seçeneğini kullanın. Her başlatma koordinatör profilini kullanır ve **Önceki çalıştırmalar** içinde görünür.
 
 Bir ajandan zamanlamayı kendi geçerli kök konuşmasıyla hazırlamasını isteyebilirsiniz. Geçişler, konuşma boşta kalana kadar bekler.
 

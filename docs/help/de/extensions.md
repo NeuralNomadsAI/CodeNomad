@@ -19,11 +19,9 @@ Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode
 
 Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch Aktivierung.
 
-## Rune-Pakete und HTML-Migration {#rune}
+## Rune-Pakete {#rune}
 
-Panel-Erweiterungen laufen nativ als JavaScript/TypeScript-Pakete (`manifest.json` und `init.js`/`init.ts`/`init.jsx`/`init.tsx` sowie optionale Module) in den Desktop- und Mobil-Apps. Lokale ZIP-Dateien funktionieren auch ohne Online-Katalog: Wählen Sie **Aus ZIP installieren…**, prüfen Sie die Berechtigungen, bestätigen Sie Ihr Vertrauen und wählen Sie **Deaktiviert installieren**. Sie können eine Rune-Erweiterung im Browser installieren und in der Desktop- oder Mobil-App aktivieren.
-
-Enthält dieses Serverprofil eine HTML-Erweiterung (`panel.html`) mit einem Rune-Gegenstück im Katalog, wählen Sie **Rune-Version installieren…**, um es zu prüfen. Ohne Gegenstück erscheint **Keine Rune-Version**. Bestehende HTML-Erweiterungen, gespeicherte Einstellungen und Notizen bleiben unverändert.
+Verwenden Sie ein Rune-Paket aus dem Katalog oder eine vertrauenswürdige ZIP-Datei mit Manifest und Einstiegsskript.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
@@ -32,7 +30,7 @@ Enthält dieses Serverprofil eine HTML-Erweiterung (`panel.html`) mit einem Rune
 
 Aktivierung gilt konfigurationsweit über Projekte hinweg, nicht pro Ordner. Bei Remote-Verbindung betrifft sie den Erweiterungsspeicher des Servers, nicht nur Ihr Anzeigegerät.
 
-Erweiterungsdaten liegen neben der ausgewählten CodeNomad-Konfiguration (`panel-scripts.json` sowie `panel-extensions/` für migrierte Daten). Separate Desktop-Datenprofile isolieren Erweiterungen **nicht**, wenn diese Profile dasselbe Konfigurationsverzeichnis verwenden. Die Unterscheidung erläutert [Desktop-Fenster und Daten](desktop.md).
+Erweiterungen liegen neben der CodeNomad-Konfiguration (`panel-scripts.json`). Profile mit derselben Konfiguration teilen die Aktivierung. Siehe [Profile](desktop.md#data-profiles).
 
 **Zurücksetzen** in der Anpassung stellt nur integriertes Layout wieder her und aktiviert, deaktiviert oder deinstalliert keine Erweiterungen.
 

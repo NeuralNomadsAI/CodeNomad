@@ -9,9 +9,9 @@ CodeNomad erişimi, OpenCode aracılığıyla arka uç ana bilgisayarında iş y
 | `--password` veya `CODENOMAD_SERVER_PASSWORD` | Bu arka uç sürecine ait çalışma zamanı geçersiz kılmasıdır. Her başlatmada yeniden gerekir; kalıcı kaydedilmez. Yönetilen parola dosyasını geçersiz kılar. |
 | Ayarlardan belirlenen parola | Etkin YAML yapılandırmasının yanındaki `auth.json` dosyasına tuzlanmış scrypt özeti kaydeder. Çalışma zamanı geçersiz kılması olmadan sonraki başlatmalarda kullanılır. |
 | `--generate-token` | Yerel, tek kullanımlık ilk kurulumu etkinleştirir; yazdırılan belirteç 60 saniye geçerlidir. Yeniden kullanılabilir API belirteci veya Uzaktan Kontrol bağlantısı değildir. |
-| Uzaktan Kontrol eşleştirmesi | Ana bilgisayardan yönetilen ayrı cihaz çerezi kimlik doğrulaması; bkz. [Uzaktan Kontrol](remote-control.md). |
+| Cihaz eşleştirme | [Uzaktan Denetim ve doğrudan HTTPS](remote-control.md#direct-https) için ayrı cihaz kimlik bilgileri. |
 
-Varsayılan kullanıcı adı `codenomad`'dir. Saklanan bir kimlik doğrulama dosyası, kullanıcı adını korur; yalnızca `--username`'yi değiştirmek, saklanan kimliği yeniden adlandırmaz. Yapılandırılmış bir parola, önyükleme modu veya açıkça atlanan kimlik doğrulaması olmadan sunucu başlatmayı reddeder.
+Varsayılan kullanıcı adı `codenomad`’dır. Kimlik doğrulama dosyası kayıtlı adı korur. Bağımsız sunucu parola, ilk kurulum belirteci, `--remote-control` veya yerel kimlik doğrulamayı açıkça atlamayı gerektirir. Parolasız `serve --remote-control` ile tünele erişmek için cihazı eşleştirin. Döngü üzerinden yönetim için `--generate-token` da ekleyin.
 
 Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine korumalı bir ortam/hizmet sırrını tercih edin. İşlem ortamınızı veya yapılandırma dizininizi denetleyebilen herhangi biri yine de dağıtımın güvenliğini tehlikeye atabilir.
 
@@ -21,7 +21,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 2. Arka uç makinesinde yazdırılan **Local Connection URL** adresinde `/auth/token` yolunu açıp `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri gönderin. Bu çıktıyı paylaşmayın.
 3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi** öğesini açın.
 4. **Şifre belirle** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarına en az sekiz karakter girip **Şifreyi kaydet** eylemini seçin.
-5. Sonraki başlatmada `--generate-token` seçeneğini kullanmayın ve doğrudan bağlantılarda kayıtlı parolayı kullanın. Uzaktan erişimi açmadan önce [güvenilir HTTPS](remote-access.md) yapılandırın; loopback HTTP kurulum komutu uzaktan dağıtım komutu değildir.
+5. Sonraki başlatmada `--generate-token` olmadan döngüsel HTTP üzerinden parolayı kullanın. Uzak HTTPS için [TLS ve eşleştirmeyi](remote-access.md) ayarlayın.
 
 İlk kurulum yalnızca ana bilgisayarın kendi loopback dinleyicisinden kabul edilir; LAN istemcisinden veya Uzaktan Kontrol girişinden kabul edilmez. Kurulumda varsayılan loopback bağlamasını koruyun. Süresi dolmuş veya kullanılmış belirteç için yeni ilk kurulum başlatılmalıdır. Kalıcı parola zaten varsa ilk kurulum oturumu bunun yerine **Şifreyi değiştir** eylemini seçmenizi sağlar.
 
@@ -31,11 +31,11 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa uygulama, süresi dolan oturumu pencereyi kapatmadan yeniler. Taslaklar korunur ve başarısız işlemler tekrarlanmaz. Çıkış yapmak veya oturumu iptal etmek yenilemeyi engeller.
 
-Doğrudan giriş, arka uç belleğinde opak bir oturum ve `codenomad_session` çerezi (veya yapılandırılan adla çerez) oluşturur. Çerezler `HttpOnly`, `SameSite=Lax` özelliklerine sahiptir, `/` kapsamındadır ve HTTPS üzerinden verildiğinde `Secure` olarak işaretlenir. Çerez, tarayıcı yeniden başlatılsa da yedi gün saklanır; arka ucun yeniden başlatılması bellekteki oturumları geçersiz kılar. Başarısız değişiklik işlemlerini yeniden göndermek yerine istendiğinde aynı sayfada yeniden kimlik doğrulayın.
+Yerel parolayla giriş bellekte bir oturum ve `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Sunucuyu yeniden başlatmak bu oturumları geçersiz kılar. İstendiğinde yerinde yeniden oturum açın.
 
 Çıkış, mevcut doğrudan oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm doğrudan oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
 
-LAN istemcileri giriş, çıkış ve proje işlemlerini kullanabilir. Parola değişikliği, Uzaktan Kontrol yönetimi, ayrı pencere proxy araçları ve SideCars, ana bilgisayarın loopback bağlantısından yönetilir. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, SideCars'ı güvenilir bir HTTPS origin üzerinden oturum açmış tarayıcılara açar; yalnızca bu adreslerin tüm kullanıcıları SideCar hizmetlerinizi kullanabilecekse açın. Tarayıcı değişiklikleri izin verilen Origin veya yoksa Referer gerektirir. Sunucunun duyurulan kaynaklarına izin verilir; DNS takma adları, ters proxy veya ayrı barındırılan arayüz için `CODENOMAD_ALLOWED_ORIGINS` değişkenine `https://code.example.test,https://ui.example.test:8443` gibi tam HTTP(S) kaynaklarını virgülle ayırarak yazıp yeniden başlatın. Yol veya joker karakter kullanmayın. Bu, tarayıcı erişimi verir; ana bilgisayar yetkisi vermez. Yerel LAN istemcileri de değişikliklerde izin verilen Origin göndermelidir. Loopback üzerinden bağlanan güvenilir proxy, ana bilgisayar yetkisine sahiptir ve kendi erişim denetimlerine ihtiyaç duyar. Sunucu loopback veya tüm arayüzlerde dinlediğinde, ana bilgisayarda aynı şema ve bağlantı noktasıyla `localhost` olarak açılan arayüz de çalışır. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
+LAN HTTPS ve tünel, ilgili adrese eşleştirilmiş cihaz gerektirir. Parolaları ve Uzaktan Denetimi yönetmek, SideCar içeriğini doğrudan açmak için döngüsel HTTP kullanın. Bkz. [kabul edilen HTTPS adresleri](remote-access.md#upgrading).
 
 Yetkisiz erişimden şüpheleniyorsanız:
 
@@ -48,11 +48,9 @@ Yetkisiz erişimden şüpheleniyorsanız:
 
 ## Aktarımı ve dinleyicinin maruz kalmasını koruyun {#transport}
 
-Doğrudan uzaktan erişimde güvenilir HTTPS kullanın. Düz HTTP, ağın o bölümünü gözlemleyebilen herkese parolaları, oturum çerezlerini ve çalışma içeriğini açığa çıkarır. TLS ters proxy'de sonlanıyorsa arka uca giden bağlantıyı loopback veya başka korunan ağda tutun; proxy TLS, açıkta kalan üst HTTP bağlantısını şifrelemez.
+Uzak erişimde güvenilir HTTPS kullanın. HTTP `127.0.0.1` üzerinde dinler; yerel tutun veya kimliği doğrulanmış şifreli bir tünel kullanın.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH`, CodeNomad'in doğrudan dinleyici girişini devre dışı bırakır ve istekleri kimliği doğrulanmış sayar. Sunucuyu dışarı açmayı güvenli **hale getirmez**. Erişimi zorunlu denetleyen bir sınır olmadan ulaşılabilen dinleyici, ulaşan herkese erişim verir; VPN tek başına güvenilir ve güvenilmeyen VPN kullanıcılarını ayırmaz. Her erişim yolunu bağımsız tasarlayıp doğrulamadıysanız kimlik doğrulamayı açık tutun. Bu bayrak kullanılsa da Uzaktan Kontrol eşleştirilmiş cihaz gerektirir.
-
-[Bağlama matrisi ve TLS işlemlerini](remote-access.md), özellikle bağımsız yalnızca HTTP modunu kontrol edin: bu mod `--host` değerine uyar ve düz metni loopback dışına açabilir. Sertifika hatalarını doğrulamayı kapatarak çözmeyin.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` yerel istekleri doğrulanmış sayar. Bağlantı noktasına ulaşabilen herkes kimlik bilgisi olmadan kullanabilir. Her iki HTTPS yolu da eşleştirme gerektirir.
 
 **`CODENOMAD_SKIP_AUTH=false`, `--dangerously-skip-auth` verilmedikçe kimlik doğrulamayı açık tutar.** `1`, `true`, `yes` veya `on`, büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak kimlik doğrulama atlamasını etkinleştirir; `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişken bu atlamayı kapalı bırakır. Diğer tüm değerler, CLI bayrağı verilse bile sunucunun başlamasını engeller. Bayrak, geçerli bir kapalı değerine göre önceliklidir; bkz. [CLI başvurusu](server.md#cli-reference).
 

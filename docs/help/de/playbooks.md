@@ -42,7 +42,7 @@ Antworten Sie im Unterbrechungsdock, das sich durch Auswahl der roten Mission od
 
 Der Koordinator ist angewiesen, einen Lagebericht nach seinem ersten Plan, nach jeder abgeschlossenen Aufgabe, immer wenn er auf Sie zu warten beginnt, und vor seinem Abschlussbericht zu veröffentlichen; siehe [Lageberichte und Aktualisierungsanfragen](missions.md#briefings).
 
-Der Abschlussbericht nennt, was geliefert wurde, was bleibt und was Ihre Entscheidung braucht. Eine einmalige Mission endet nur als abgeschlossen: Wenn ohne Sie nichts weitergeht, fragt der Koordinator Sie und wartet, statt zu scheitern, und nur Sie stoppen eine Mission. Ein geplanter Durchlauf kann auch als fehlgeschlagen enden.
+Der Abschlussbericht nennt Ergebnis, Restarbeit und Ihre Entscheidungen. Für eine einmalige Mission markiert er den Abschluss; wenn Ihre Antwort nötig ist, fragt der Koordinator und wartet. Ein geplanter Lauf kann auch scheitern. Siehe [Missionssteuerung](missions.md#controls-recovery).
 
 ### Was CodeNomad in jeder Mission prüft {#common-checks}
 

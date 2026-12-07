@@ -84,7 +84,7 @@ Erstellen Sie für einen abgelaufenen OpenCode-Go-Schlüssel einen Ersatz in [Op
 
 Geben Sie über die folgenden Variablen ein aktuelles Cursor-Zugriffstoken an. Enterprise-Abfragen erfordern Leserechte für die Dashboard-Daten des Teams; die [Admin-API](https://cursor.com/docs/account/teams/admin-api) verwendet einen separaten Administrationsschlüssel. Aktualisieren Sie abgelaufene Tokens und starten Sie das Backend mit der aktualisierten Umgebung neu.
 
-Setzen Sie diese vor dem Start in der Umgebung des **CodeNomad-Backend-Prozesses**. Änderungen im Sitzungseditor **Umgebungsvariablen** aktualisieren nicht das `process.env` eines laufenden Backends für diese Leser. Starten Sie bei Änderungen das Backend mit der vorgesehenen Umgebung neu; starten Sie nicht nur wegen einer Nutzungslesevariable den gemeinsamen OpenCode-Dienst neu.
+Setzen Sie diese Variablen vor dem Start in der Umgebung des **CodeNomad-Servers**. Starten Sie den Server neu, um Änderungen zu übernehmen.
 
 | Nutzungsintegration | Umgebungsvariable |
 | --- | --- |

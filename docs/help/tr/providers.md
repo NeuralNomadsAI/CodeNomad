@@ -84,7 +84,7 @@ OpenCode Go anahtarının süresi dolduysa [OpenCode Console](https://opencode.a
 
 Aşağıdaki değişkenlerle güncel bir Cursor erişim belirteci sağlayın. Enterprise okumaları takımın pano verilerini okuma izni gerektirir; [Yönetici API'si](https://cursor.com/docs/account/teams/admin-api) ayrı bir yönetim anahtarı kullanır. Süresi dolmuş belirteci güncelleyin ve arka ucu güncel ortamla yeniden başlatın.
 
-Bunları başlatmadan önce **CodeNomad arka uç sürecinin** ortamında ayarlayın. Oturum **Ortam Değişkenleri** düzenleyicisini değiştirmek çalışan arka ucun bu okuyucular için kullandığı `process.env` değerini güncellemez. Değiştirirken arka ucu amaçlanan ortamda yeniden başlatın; yalnızca kullanım okuyucusu değişkeni için ortak OpenCode hizmetini yeniden başlatmayın.
+Başlatmadan önce bu değişkenleri **CodeNomad sunucusunun** ortamında ayarlayın. Değişiklikleri uygulamak için bu sunucuyu yeniden başlatın.
 
 | Kullanım entegrasyonu | Ortam değişkeni |
 | --- | --- |

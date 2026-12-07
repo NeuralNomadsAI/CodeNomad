@@ -34,6 +34,7 @@
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | 软件包 / crate | 职责 |
 | --- | --- |
-| `packages/rune-app`（`codenomad-rune-app`） | 原生桌面、WebAssembly 与 Android 客户端工作区、控件和平台适配器。 |
+| `packages/rune-app` (`codenomad-rune-app`) | 桌面、WebAssembly、Android 和 iOS 客户端、控件与适配器。 |
 | `packages/server-rs`（`codenomad-rs`） | Rust 服务器：工作区/API/Git 控件、OpenCode 连接、认证、远程控制、事件和语音。 |
 | `crates/rune-theme-codenomad` | 主题令牌、共享界面组件、Markdown/数学公式渲染和十语种文案目录。 |
 | `crates/codenomad-*` | 客户端协议（`codenomad-client`）、PsychoScript 面板脚本运行时（`codenomad-panel-script`）、桌面 WebView、宿主进程、更新器、安装程序与通知。 |

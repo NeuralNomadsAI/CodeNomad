@@ -1,15 +1,14 @@
 # Direct remote access
 
-Direct access connects to CodeNomad's HTTP/HTTPS listeners using its server password. It is separate from [Remote Control](remote-control.md): pairing needs no LAN binding or inbound port, and neither path silently falls back to the other.
+Direct access over your LAN or VPN uses CodeNomad's HTTPS listener and a pairing link for that listener. [Remote Control](remote-control.md) pairs devices through a tunnel without an inbound port.
 
 ## Choose an access path {#access-paths}
 
 | Path | What you administer |
 | --- | --- |
-| Same-machine browser | Keep loopback binding; use the printed local URL. |
-| LAN or VPN | Bind a reachable interface, restrict the firewall to intended clients, and use trusted HTTPS. A VPN does not configure the CodeNomad listener for you. |
-| SSH forwarding | Keep the backend loopback-bound; forward its actual printed port. The tunnel protects transport but does not replace CodeNomad authentication. |
-| Reverse proxy | Keep the backend on a private/loopback interface; terminate trusted TLS at the proxy, protect the upstream hop, and support long-lived SSE and any WebSockets needed by your direct-access tools. |
+| Same-machine browser | Use the printed loopback HTTP URL and the server's local authentication. |
+| LAN or VPN | Bind HTTPS to a reachable interface, restrict the firewall to intended clients, establish certificate trust, and pair each device. |
+| SSH forwarding | Keep the backend loopback-bound and forward its printed loopback HTTP port through SSH. Use the server's local authentication. |
 | Remote Control | Pair the device from the host; see [Remote Control](remote-control.md) for its narrower surface and lifetime. |
 
 Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not publish an unauthenticated HTTP listener to the Internet. A workspace root is not a security sandbox; read [Security](security.md) before exposing the server.
@@ -17,11 +16,11 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not pu
 ## Enable direct access {#enable-direct-access}
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
-2. Under **Server password**, choose **Set password** or **Change password**, enter **New password** and **Confirm password**, then **Save password**. Runtime-supplied passwords cannot be changed here; see [Security](security.md).
-3. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-4. After reopening, use **Refresh** and check **Reachable addresses**. Open the reachable HTTPS address on the other device (or choose **Show QR** on the host and scan it) and sign in, or use **Create HTTPS pairing link** in **Remote Control** to pair over direct HTTPS even with the tunnel stopped (`CODENOMAD_REMOTE_CONTROL=disabled` disables pairing).
+2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
+3. Check **Reachable addresses** and establish [certificate trust](#tls) on the other device.
+4. On the host, choose **Create HTTPS pairing link** under **Remote Control → Direct HTTPS pairing** and open the link on that device. See [Pair over direct HTTPS](remote-control.md#direct-https).
 
-This changes the host's direct listening mode, not one project and not Remote Control. The disclosure opens automatically while the server listens beyond localhost. If automatic restart is unavailable, restart CodeNomad manually; standalone deployments must set their launch-time `--host` consistently. To remove exposure, turn the switch off and restart, or relaunch the CLI with loopback binding. This does not revoke paired Remote Control devices.
+The switch applies to the desktop backend. For a standalone server, set `--host` at launch. To return to loopback binding, turn the switch off and restart the app, or relaunch the standalone server with `--host 127.0.0.1`. Manage tunnel access and paired devices separately in [Remote Control](remote-control.md).
 
 ### Listener binding matrix {#binding-matrix}
 
@@ -30,19 +29,19 @@ This changes the host's direct listening mode, not one project and not Remote Co
 | Launch/mode | HTTP binds to | HTTPS binds to |
 | --- | --- | --- |
 | Standalone, HTTPS only (default) | Private loopback listener only | `--host` |
-| Standalone, HTTP only | **`--host`**, including a LAN/wildcard address | Not enabled |
+| Standalone, HTTP only | `127.0.0.1` (required `--host`) | — |
 | Standalone, both listeners | `127.0.0.1` regardless of `--host` | `--host` |
 | Native desktop backend | Its HTTP listener stays on `127.0.0.1`, including its host-internal listener | `--host` when HTTPS is enabled |
 
-A concrete LAN address need not accept loopback connections. `0.0.0.0` means all IPv4 interfaces; `::` is the dual-stack wildcard listener. Use an actual reachable address in a browser, not a wildcard. IPv6 zone identifiers are not supported in `--host`.
+The HTTPS listener accepts loopback, private IPv4, unique-local IPv6 and wildcard bindings. `0.0.0.0` listens on all IPv4 interfaces; `::` listens on IPv6 and also IPv4 when the OS permits dual stack. Use a reachable advertised address in the browser. Pass an IP address (or `localhost`) to `--host`.
 
-For a standalone HTTPS deployment, set a password through the [bootstrap procedure](security.md), then run:
+For a standalone HTTPS deployment, first configure local administration through the [bootstrap procedure](security.md#bootstrap), then run:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-For loopback-only HTTP, for example behind a local trusted proxy:
+For loopback-only HTTP:
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -54,15 +53,11 @@ Do not assume port 9898 or 9899: omitted ports can fall back when busy. An expli
 
 An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide to the address the server must use, then restart CodeNomad. It wins over `--host`, `CLI_HOST` and **Allow connections from other IPs**, which shows the result but cannot change it. Use an intranet address so colleagues reach the server over the company network, or `127.0.0.1` to keep it on this computer. To keep all access inside the company network, also set `CODENOMAD_REMOTE_CONTROL=disabled` ([Remote Control](remote-control.md#administrator-policy)).
 
-## Allowed origins {#upgrading}
+## Accepted HTTPS addresses {#upgrading}
 
-For a hostname alias, reverse proxy or separately hosted UI, set `CODENOMAD_ALLOWED_ORIGINS` on the backend to the trusted UI origins (scheme, hostname and port). Native LAN clients must supply an allowed `Origin` header for mutations. Its HTTPS origins also let the host pair devices without the tunnel; see [Pair over direct HTTPS](remote-control.md#direct-https).
+Use the exact HTTPS address advertised by the server, including its port. The listener derives accepted hosts from its binding and advertised addresses; adding a certificate SAN supplies certificate coverage only. Browser writes must come from the matching origin.
 
-When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
-
-Use a loopback connection for host-only operations: SideCar content (`/sidecars/`) and WebSockets, Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote proxies (`/api/remote-proxy/`), password changes and token bootstrap. These require loopback even when signed in through direct LAN access. Only SideCars have an exception: the host's **Open SideCars over HTTPS** setting opens their content and WebSockets to browsers signed in through a trusted HTTPS origin ([SideCars](browser-sidecars.md#register-sidecar)). Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
-
-The `/api/sidecars` registration APIs remain available to authenticated direct LAN clients and paired devices. Remote Control web previews remain available with their capability token while enabled on the host. For authenticated server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
+Use the loopback HTTP listener for password administration, token bootstrap, Remote Control management and direct [SideCar](browser-sidecars.md#register-sidecar) content. See [paired-device access](remote-control.md#remote-surface) for what a paired client can use.
 
 ## Configure trusted TLS {#tls}
 
@@ -85,9 +80,9 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 | `tls/server-cert.pem` | Server certificate. |
 | `tls/server-key.pem` | Server private key; never distribute. |
 
-1. Add every client-facing DNS name/IP using `--tlsSANs "host.example.test,192.0.2.10"`. Wildcard binding does not discover all your LAN addresses for SANs.
+1. Include the advertised IP addresses clients use in the certificate. For example, `--tlsSANs "192.168.1.10,192.168.1.11"` adds SANs explicitly.
 2. Restart the backend to generate/recheck the certificate.
-3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store. Alternatively use a publicly trusted certificate or TLS reverse proxy.
+3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store.
 
 The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Clients must trust the replacement CA. There is no continuous in-process renewal: arrange a deliberate restart before expiry in long-running deployments.
 
@@ -95,23 +90,13 @@ If a client reports a certificate warning, stop and check the hostname, SANs, tr
 
 ## Save a remote server {#saved-servers}
 
-Authenticated remote clients can use and manage the same saved servers as local clients. Entering a new server password or pairing link requires HTTPS or Remote Control.
+Use **Servers** in local Settings or in a paired browser when the host permits saved-server access.
 
 In **Settings → Servers**, paste an address or pairing link into **Server address or link**, or type it and press Enter. This saves the server without opening a project. **Edit server** changes its **URL** or optional **Name**; renaming with the same URL and TLS policy works offline. After confirmation, **Remove** closes that server's tabs in this window and removes its recent shortcuts. For temporary projects, choose **Keep** or **Discard**; discarding deletes their files and conversations. Other projects and conversations remain on the server.
 
 The CodeNomad host needs OpenSSH, and CodeNomad must already be running at the destination. In **Settings → Servers**, choose **Add SSH server**. Enter the CodeNomad **URL** as seen from the SSH host, then the **SSH host (optional)** or alias, and choose **Save**. The profile saves offline. OpenSSH requires key authentication and a verified host key in `known_hosts`. Sign in to CodeNomad on that server; HTTPS certificate checks still apply.
 
 The server editor has a **Skip TLS verification** checkbox. The inline **Server address or link** field offers **Skip TLS verification** only after a certificate failure for that address; changing the address clears that choice. Pairing always verifies TLS.
-
-Only if `multiBackend` is set to `false`, use the separate desktop-window flow below:
-
-1. **Settings → Remote Access → Servers** → **Connect CodeNomad Server**.
-2. In **Connect to Server**, enter **Server name** and **Server URL** using a trusted HTTPS origin. Leave **Skip TLS verification for self-signed certificates.** unchecked; establish trust instead.
-3. Choose **Save** to bookmark, or **Connect** to save and open it. Sign in on that server.
-
-Closing the last local window while remote windows stay open keeps its tabs: **Window → New Window** in a remote window, or starting CodeNomad again, reopens it.
-
-For Remote Control, paste a fresh pairing link into **Server URL** instead. The bookmark retains only the tunnel origin, never the one-use pairing code; see [Remote Control](remote-control.md) for re-pairing after device-cookie loss.
 
 ## Open a remote project in a tab {#remote-project-tabs}
 
@@ -121,6 +106,6 @@ Local and remote projects share the same window. **Recent tabs** shows the selec
 
 In **Settings → Servers**, **Open** selects the server in **Browse**, reusing an empty tab if one is open.
 
-### `--connect-server` {#connect-server}
+### Connect to a saved server {#connect-server}
 
-`--connect-server <name-or-url>` opens a separate remote window regardless of `multiBackend`. Use a saved name, saved ID or HTTP(S) URL. A new URL is saved under its host name. Launch URLs cannot carry a username, password or pairing code. See the [desktop launch table](desktop.md#desktop-cli) for syntax and remote-only startup.
+If a paired connection has expired, use a fresh link for that same address. Paste it into the connection form on the server or project row.

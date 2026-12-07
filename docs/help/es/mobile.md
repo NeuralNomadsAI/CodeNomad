@@ -1,6 +1,6 @@
 # Móvil y PWA
 
-Continúa trabajando en tu equipo backend de CodeNomad desde un teléfono o tableta mediante la aplicación nativa de Android o un navegador móvil / PWA instalada. Ambos clientes se conectan a tu anfitrión; los proyectos, credenciales y la ejecución de agentes permanecen en el anfitrión.
+Continúa desde la aplicación de Android o iPhone/iPad, un navegador móvil o una PWA. Los proyectos y la ejecución de agentes se quedan en el host conectado.
 
 ## Aplicación de Android {#android-app}
 
@@ -24,15 +24,15 @@ Los servidores guardados están disponibles en **Explorar** en una pestaña vac�
 
 1. En el anfitrión, abre **Configuración → Acceso remoto → Control remoto** y elige **Iniciar control remoto**.
 2. En la aplicación de Android, toca el botón del escáner QR junto a **Dirección o enlace del servidor** para escanear el código QR de emparejamiento. En un navegador móvil, escanea el QR con tu dispositivo y abre el enlace en el navegador que quieras seguir usando.
-3. Como alternativa, configura el [acceso directo](remote-access.md), introduce o abre la URL HTTPS accesible y de confianza del anfitrión e inicia sesión con su contraseña de servidor.
+3. En tu red, configura el [acceso directo](remote-access.md) y abre en el dispositivo un [enlace de emparejamiento HTTPS directo](remote-control.md#direct-https).
 
-Control remoto requiere emparejar el dispositivo; las conexiones directas requieren enrutamiento, un listener accesible y autenticación. No uses `localhost` en el teléfono para llegar a tu equipo de trabajo. Perder los datos del sitio o cambiar de perfil de navegador puede exigir iniciar sesión o emparejarse de nuevo; consulta [Control remoto](remote-control.md). Si el túnel está bloqueado, empareja en una dirección HTTPS de confianza; consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
+Si borras los datos del sitio o cambias de perfil, quizás debas [emparejar de nuevo](remote-control.md#re-pair).
 
 ## Instalar la PWA {#install-pwa}
 
 1. Abre la URL operativa de CodeNomad por HTTPS de confianza en un navegador que admita instalación.
 2. En Chrome/Edge y navegadores similares, usa la acción de instalación de la barra de direcciones o **Install CodeNomad** del navegador cuando se ofrezca. En Safari de iPhone/iPad, usa **Share → Add to Home Screen**; la redacción exacta depende del sistema operativo/navegador.
-3. Abre el nuevo acceso directo y completa allí el inicio de sesión o el emparejamiento si usa un almacenamiento de navegador separado.
+3. Abre la PWA y empareja allí si usa un almacenamiento separado.
 
 La instalación es por dispositivo/navegador y origen. No instala Node, Git ni OpenCode en el teléfono, no inicia un backend ni concede integraciones nativas de escritorio. Quitar el acceso directo no elimina las conversaciones del anfitrión; revoca por separado un dispositivo emparejado cuando retires el acceso.
 

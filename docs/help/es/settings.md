@@ -46,9 +46,7 @@ En **Configuración → General**, **Permisos autónomos para conversaciones nue
 
 ## Memoria persistente del agente {#agent-memory}
 
-Los usuarios autenticados mediante Control remoto, HTTPS verificado, LAN o una PWA instalada pueden revisar y editar la memoria del proyecto local o remoto seleccionado y usar **Ordenar**.
-
-CodeNomad intenta retirar las instrucciones de memoria obsoletas de la sesión; si esa limpieza también falla, las anteriores pueden permanecer hasta una actualización correcta.
+Consulta y edita la memoria del proyecto en el cliente local o en un navegador emparejado si el host habilita el acceso remoto (`ui.settings.multiBackend: true`).
 
 Abre **Preferencias → General → Memoria** (o **Configuración → General** en el navegador). La memoria está desactivada por defecto. Actívala para que el agente conserve hechos y preferencias útiles entre conversaciones. El interruptor se aplica a la configuración CodeNomad conectada; desactivarlo conserva las entradas y su historial. Mientras está desactivada, los agentes no reciben ninguna herramienta de memoria; el cambio se aplica a las conversaciones en curso en pocos segundos, sin reiniciar.
 

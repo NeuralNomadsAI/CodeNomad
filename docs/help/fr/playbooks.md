@@ -42,7 +42,7 @@ Répondez dans le dock d’interruption, ouvert en sélectionnant la mission ou 
 
 Le coordinateur a pour instruction de publier un point de situation après son plan initial, après chaque tâche qu’il clôt, chaque fois qu’il commence à vous attendre et avant son rapport final ; voir [Points de situation et demandes de mise à jour](missions.md#briefings).
 
-Le rapport final indique ce qui a été livré, ce qui reste à faire et ce qui demande votre décision. Une mission ponctuelle se termine uniquement comme réussie : quand plus rien ne peut avancer sans vous, le coordinateur vous pose la question et attend au lieu d’échouer, et vous seul arrêtez une mission. Un passage programmé peut aussi se terminer en échec.
+Le rapport final indique le résultat, le travail restant et les décisions qui vous reviennent. Pour une mission unique, il marque l’achèvement ; si le travail attend votre réponse, le coordinateur pose la question et attend. Un passage programmé peut se terminer en échec. Voir les [commandes de mission](missions.md#controls-recovery).
 
 ### Ce que CodeNomad vérifie dans chaque mission {#common-checks}
 

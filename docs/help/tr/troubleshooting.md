@@ -4,7 +4,7 @@
 
 ### macOS karantinası {#macos-quarantine}
 
-CodeNomad'ın macOS sürümleri Apple tarafından noter onayından (notarization) geçirilmez; bu nedenle macOS, resmi depodan doğruladığınız bir kopya bile olsa indirilen kopyanın ilk açılışını engelleyebilir: **"CodeNomad" Not Opened** iletisini (Apple kötü amaçlı yazılım içermediğini doğrulayamadı) gösterebilir veya uygulamanın zarar gördüğünü bildirebilir.
+macOS, örneğin Apple noter onayı olmadığında, karantinadaki bir sürümün ilk çalıştırmasını engelleyebilir. Çalıştırmaya izin vermeden önce arşivi resmî sürümle doğrulayın.
 
 1. İndirmenin kaynağını ve yüklü uygulama yolunu kontrol edin.
 2. Uygulama `/Applications/CodeNomad Rune.app` konumuna yüklendiyse karantina özelliğini kaldırın:
@@ -59,7 +59,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 
 | Belirti | Güvenli kontrol ve kurtarma |
 | --- | --- |
-| **CodeNomad’a yeniden giriş yapın** | Sayfayı açık tutun, sunucu kullanıcı adını/şifresini girin ve **Giriş yap** öğesini seçin. Taslakları tutmak için kurtarma yeniden bağlanır; başarısız olan eylemi tekrarlamaz. |
+| **CodeNomad’a yeniden giriş yapın** | Döngüsel HTTP’de kimlik bilgilerinizi girip **Giriş yap** seçeneğini kullanın. Eşleştirilmiş bağlantıda [yeniden eşleştirin](remote-control.md#re-pair). Taslakları korumak için sayfayı açık tutun. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
 | Sertifika adı/güven hatası | Gerçek ana bilgisayar adını/IP'yi SANs sertifikasına göre kontrol edin ve amaçlanan CA güvenini veya geçerli bir sunucu sertifikasını yükleyin. TLS doğrulamasını devre dışı bırakmayın. |
 | Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
@@ -90,8 +90,8 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
-1. **Ayarlar → OpenCode → OpenCode loglarını görüntüle** yolunu açın. Seçilen yürütme sunucusunun genel `opencode.log` dosyası `opencode debug paths log` ile bulunur. En fazla son 128 KiB gösterilir; **Yenile** dosyayı tekrar okur.
-2. **Preferences → OpenCode** bölümünde amaçlanan **Varsayılan log seviyesi** öğesini yalnızca daha fazla ayrıntıya ihtiyaç duyulduğunda seçin. Bağımsız bir `codenomad-rs` arka ucu için terminal veya hizmet yöneticisi çıktısını (`stdout`/`stderr`) yakalayın; bkz. [sunucu CLI başvurusu](server.md#cli-reference).
+1. Ana makinede **OpenCode → OpenCode loglarını görüntüle** bölümünü açın. Son en fazla 128 KiB gösterilir.
+2. Daha fazla ayrıntı için **OpenCode Log Seviyesi** seçeneğini kullanın. Sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
 3. **Ayarlar → Bilgi → Tanılama** öğesini açın ve **Hata bildir**, **Panoya kopyala** veya **.txt indir** öğesini kullanın.
 
 Günlüğe kaydetme ayrıntıları yolları, çıktıları ve uygulama verilerini ortaya çıkarabilir. Günlükleri/yakalamaları paylaşmadan önce kimlik bilgilerini, eşleştirme bağlantılarını, ağ adreslerini, özel yolları ve konuşma içeriğini çıkarın. Tam teşhis raporu yolları/adresleri içerir; önceden doldurulmuş hata formu bunları kasıtlı olarak hariç tutar. Bkz. [Hata bildirin](support.md#report-a-bug).

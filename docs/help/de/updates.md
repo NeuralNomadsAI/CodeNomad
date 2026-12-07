@@ -19,7 +19,7 @@ Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- 
 
 | Installation | In-App-Update-Verhalten |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | Lädt das Release-Installationsprogramm herunter, prüft SHA-256 und seine Ed25519-Minisign-Signatur und führt das bereitgestellte Setup im stillen Modus (`--silent --launch`) aus, um die App zu ersetzen und neu zu starten. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Lädt das Release-Installationsprogramm herunter, prüft SHA-256 und seine Ed25519-Minisign-Signatur und führt das bereitgestellte Setup im stillen Modus (`--silent --launch`) aus, um die App zu ersetzen und neu zu starten. |
 | macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
 | Linux x64 / arm64 AppImage | Erfordert eine beschreibbare `$APPIMAGE`-Datei und einen eingebetteten Updater-Schlüssel; lädt das signierte `.AppImage` herunter, prüft es, tauscht es atomar aus und startet neu. |
 | Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **Installieren und neu starten** an: Die App lädt die APK herunter, prüft Signatur und SHA-256 und installiert sie über sich selbst. |
@@ -38,7 +38,7 @@ Die Desktop-Installation sichert den Fensterzustand, schließt alle Fenster des 
 3. Ersetzen Sie die `codenomad-rs`-Programmdatei und ihr zugehöriges `public/`-WebAssembly-UI-Bundle (oder bauen Sie beides aus dem Quellcode neu; siehe [Aus Quellcode bauen](support.md#build-from-source)).
 4. Starten Sie `codenomad-rs` mit demselben `--config`-Pfad sowie denselben Authentifizierungs- und TLS-Flags neu; siehe [Eigenständiger Server](server.md).
 
-Das Auswählen eines **Update-Kanals** in den Einstellungen ändert nur Release-Angebote; es ersetzt keine eigenständige Server-Programmdatei und startet keinen laufenden Prozess neu.
+Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei, Weboberfläche und mitgelieferte Plugins. Siehe [Eigenständiger Server](server.md).
 
 ## OpenCode-Wartung getrennt halten {#opencode-separate}
 

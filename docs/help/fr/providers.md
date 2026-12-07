@@ -84,7 +84,7 @@ Si une clé OpenCode Go a expiré, créez-en une dans [OpenCode Console](https:/
 
 Fournissez un jeton d’accès Cursor actuel avec les variables ci-dessous. Les lectures Enterprise nécessitent l’autorisation de lire les données du tableau de bord de l’équipe ; l’[API Admin](https://cursor.com/docs/account/teams/admin-api) utilise une clé d’administration distincte. Actualisez un jeton expiré et redémarrez le backend avec l’environnement mis à jour.
 
-Définissez-les dans l’environnement du **processus backend CodeNomad** avant son lancement. Modifier l’éditeur de session **Variables d'environnement** ne met pas à jour le `process.env` d’un backend actif pour ces lecteurs. Redémarrez le backend dans l’environnement voulu pour les changer ; ne redémarrez pas le service OpenCode partagé uniquement pour une variable de lecture d’utilisation.
+Définissez ces variables dans l’environnement du **serveur CodeNomad**, avant son lancement. Redémarrez ce serveur pour appliquer les changements.
 
 | Intégration d’utilisation | Variable d’environnement |
 | --- | --- |

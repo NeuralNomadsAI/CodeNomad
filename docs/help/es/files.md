@@ -28,9 +28,9 @@ Los archivos `.html` y `.htm` del Workspace se abren como vista previa renderiza
 1. Abre un archivo de texto de Espacio de trabajo con su acción del ojo.
 2. Para Markdown, elige **Mostrar fuente** para editar o **Vista previa Markdown** para leer su representación.
 3. Edita y elige **Guardar**, o pulsa **Ctrl/Cmd+S** mientras el editor tenga el foco. Cambia o borra **Guardar archivo** en [Atajos de teclado](shortcuts.md).
+4. Si el archivo cambió externamente, revisa la confirmación de sobrescritura; elige **Cancelar** para conservar tu borrador sin sobrescribir ese cambio.
 
 Si la aplicación de escritorio abre una ventana de recuperación de borradores, usa **Copiar** para conservar los cambios antes de cerrarla.
-4. Si el archivo cambió externamente, revisa la confirmación de sobrescritura; elige **Cancelar** para conservar tu borrador sin sobrescribir ese cambio.
 
 Guardar escribe el archivo real en la copia de trabajo explorada, incluido un worktree vinculado; no envía un mensaje ni prepara/confirma la edición. El diálogo de conflicto dice **El archivo fue modificado por el agente. ¿Sobrescribir los cambios del agente?**; trata con el mismo cuidado los cambios de cualquier otro escritor externo. Al guardar se comprueba la versión del archivo antes de reemplazarlo; si se detecta un cambio mientras se guarda, el guardado se rechaza y tu borrador se conserva para que puedas elegir **Actualizar** o **Guardar** de nuevo.
 

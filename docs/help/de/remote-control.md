@@ -25,17 +25,15 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Wenn der Tunnel blockiert ist, das Backend aber über vertrauenswürdiges HTTPS erreichbar ist, etwa über einen Reverse-Proxy mit echtem Zertifikat, können Geräte stattdessen über diese Adresse koppeln. Zulässig sind die eigenen HTTPS-Adressen dieses Backends und die HTTPS-Origins in `CODENOMAD_ALLOWED_ORIGINS` (siehe [Erlaubte Ursprünge](remote-access.md#upgrading)); Loopback-Namen und einfaches HTTP koppeln nie. Die Fernsteuerung muss nicht gestartet sein.
+Koppeln Sie das Gerät über eine angezeigte HTTPS-Adresse außerhalb von Loopback. Richten Sie zuerst das [Zertifikatsvertrauen](remote-access.md#tls) ein. Der Tunnel kann ausgeschaltet bleiben.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
 2. Wählen Sie unter **Direkte HTTPS-Kopplung** bei mehreren Einträgen die **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
 3. Öffnen Sie den Link auf dem Gerät wie einen Tunnel-Link. Sie können ihn auf einer anderen Seite anklicken.
 
-Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt. Ein Reverse-Proxy muss vertrauenswürdiges TLS terminieren, die ursprünglichen Header `Host` und `Origin` weitergeben und das Backend über Loopback oder ein geschütztes Netz erreichen.
+Der Link gilt fünf Minuten, funktioniert einmal und ersetzt einen ungenutzten Link. Wiederholte Fehlversuche werden begrenzt.
 
-Ein solches Gerät verbindet sich nur über seine HTTPS-Adresse, nie über den Tunnel, und **Gekoppelte Geräte** zeigt diese Adresse unter seinem Namen. Das Beenden der Fernsteuerung storniert den Link nicht und trennt diese Geräte nicht; **Widerrufen**, 30 Tage ohne Nutzung, das Limit von 32 Geräten oder das Entfernen der Adresse aus der Konfiguration beenden ihren Zugriff. Ein Browser mit widerrufenen oder abgelaufenen Gerätezugangsdaten für diese Adresse kann nicht auf das Serverpasswort ausweichen: Koppeln Sie erneut oder löschen Sie die Websitedaten, um sich mit dem Passwort anzumelden.
-
-Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HTTPS-Ausnahme für SideCar-Inhalte. Die Kopplung erteilt keine Loopback-Rechte, auch nicht über einen Proxy auf dem Host.
+Das Gerät nutzt unabhängig vom Tunnel die HTTPS-Adresse unter seinem Namen in **Gekoppelte Geräte**. Bei Ablauf, Widerruf oder einem Adresswechsel koppeln Sie es erneut.
 
 ## Gekoppelte Geräte verwalten {#paired-devices}
 
@@ -76,17 +74,16 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Oberfläche | Über Fernsteuerung |
 | --- | --- |
 | Normale authentifizierte Oberfläche, Arbeitsbereiche, Unterhaltungen und SSE | Für gekoppelte Geräte verfügbar. |
-| Passwortanmeldung/-abmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nicht verfügbar; Gerätezugangsdaten sind auch bei deaktivierter direkter Authentifizierung nötig. |
+| An- und Abmeldung | Koppeln Sie das Gerät zur Anmeldung. Die Browser-Abmeldung entfernt dessen Gerätekennung; auf dem Host entfernt **Widerrufen** das Gerät. |
 | Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
-| Gespeicherte Server und Backend-Relay | Authentifizierte Remote-Clients können alle Host-Server nutzen/verwalten, wenn Funktion und Host-Fähigkeiten dies erlauben. Neue Serverpasswörter/Kopplungslinks erfordern Fernsteuerung oder HTTPS statt unverschlüsseltem LAN-HTTP. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
-| Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
-| SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
-| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und authentifizierte direkt verbundene Clients verfügbar. |
+| Gespeicherte Server und Relay | Gekoppelte Browser können [gespeicherte Server](remote-access.md#saved-servers) nutzen und verwalten, wenn der Host dies erlaubt. |
+| SideCar-Inhalte und WebSockets | Verwenden Sie Loopback-HTTP. SideCars gespeicherter Server können, sofern unterstützt, als [Webvorschau](browser-sidecars.md#register-sidecar) geöffnet werden. |
+| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
 | Automatisierungsbrücke | Nicht verfügbar (`/api/opencode-plugin/`). Native Desktop-Fähigkeiten werden nicht zu Browserfähigkeiten. |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
 
-Verwenden Sie eine Loopback-Verbindung auf dem Host für hostgebundene Proxy-/WebSocket-Funktionen und die Fernsteuerungsverwaltung (`/api/remote-control/`). Auch direkter LAN-Zugriff erfordert dafür Loopback; siehe [Erlaubte Ursprünge](remote-access.md#upgrading).
+Für Kennwörter, SideCar-Inhalte und Fernsteuerungsverwaltung gelten beim HTTPS-Direktzugriff dieselben Host-Grenzen.
 
 ## Relay und Datenschutz {#relay-privacy}
 

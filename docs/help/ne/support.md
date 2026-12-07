@@ -34,6 +34,7 @@ Rust `1.99.1` (`rustup`), Git, compatible OpenCode CLI र `.node-version` म�
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ help build लाई running CodeNomad वा OpenCode service चाहिँ�
 
 | Package / crate | जिम्मेवारी |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | नेटिभ डेस्कटप, WebAssembly र Android क्लाइन्ट workspace, नियन्त्रण र प्लेटफर्म एडाप्टर। |
+| `packages/rune-app` (`codenomad-rune-app`) | डेस्कटप, WebAssembly, Android र iOS क्लाइन्ट, नियन्त्रण र एडाप्टर। |
 | `packages/server-rs` (`codenomad-rs`) | Rust सर्भर: workspace/API/Git नियन्त्रण, OpenCode जडान, auth, Remote Control, event र speech। |
 | `crates/rune-theme-codenomad` | थिम टोकन, साझा UI कम्पोनेन्ट, Markdown/गणित रेन्डरिङ र दस-भाषा सूची। |
 | `crates/codenomad-*` | क्लाइन्ट प्रोटोकल (`codenomad-client`), PsychoScript प्यानल-स्क्रिप्ट रनटाइम (`codenomad-panel-script`), डेस्कटप webview, host process, updater, installer र सूचना। |

@@ -1,6 +1,6 @@
 # CodeNomad installieren
 
-Installieren Sie die native Desktop-App (`codenomad-rune` mit gebündeltem `codenomad-rs`-Backend), die native Android-Remote-App oder betreiben Sie den [eigenständigen Server](server.md) (`codenomad-rs`). In jedem Fall verwaltet OpenCode den gemeinsamen nativen Dienst und den Verlauf.
+Installieren Sie die Desktop-App mit `codenomad-rs`, nutzen Sie einen [mobilen Client](mobile.md) mit laufendem Host oder starten Sie den [eigenständigen Server](server.md). OpenCode verwaltet Dienst und Verlauf.
 
 ## Desktop-Downloads {#desktop-downloads}
 
@@ -62,6 +62,6 @@ CodeNomad bevorzugt kompatible Programmdateien im `PATH` und unterstützt eine a
 
 ## Stattdessen einen Browser verwenden {#browser-install}
 
-Installieren Sie Git und OpenCode auf dem Server-Host, stellen Sie die Server-Programmdatei `codenomad-rs` und ihr `public/`-WebAssembly-UI-Bundle bereit und folgen Sie den [Server-Startanleitungen](server.md). Verbinden Sie sich über die ausgegebene Adresse mit konfigurierter Authentifizierung und einem vertrauenswürdigen Zertifikat. Ein Browser/eine PWA oder die Android-App benötigt ein laufendes Backend; dies ist keine Offline-Kopie Ihrer Projekte.
+Installieren Sie Git und OpenCode auf dem Host und folgen Sie der [Serveranleitung](server.md). Verwenden Sie am Host die angezeigte Loopback-HTTP-URL und auf anderen Geräten einen Tunnel- oder direkten HTTPS-Kopplungslink. Lassen Sie den Server laufen.
 
 Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum Koppeln eines Geräts ohne eingehende Ports verwenden Sie die [Fernsteuerung](remote-control.md). Entwicklungs- und Paketierungsbefehle finden Sie unter [Quellcode-Builds](support.md#build-from-source).

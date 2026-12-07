@@ -1,6 +1,6 @@
 # Mobile and PWA
 
-Continue work on your CodeNomad backend host from a phone or tablet using either the native Android app or a mobile browser / installed PWA. Both clients connect to your host; projects, credentials and agent execution stay on the host.
+Continue work from the Android or iPhone/iPad app, a mobile browser, or an installed PWA. Projects and agent execution stay on the connected host.
 
 ## Android app {#android-app}
 
@@ -24,15 +24,15 @@ Saved servers are available from **Browse** in an empty tab and **Settings → S
 
 1. On the host, open **Settings → Remote Access → Remote Control**, then choose **Start Remote Control**.
 2. In the Android app, tap the QR scanner button beside **Server address or link** to scan the pairing QR code. In a mobile browser, scan the QR code with your device and open the link in the browser you intend to keep using.
-3. Alternatively, configure [direct access](remote-access.md), enter or open the host's reachable trusted HTTPS URL, and sign in with its server password.
+3. If you connect over your own network instead, configure [direct access](remote-access.md) and use a [direct HTTPS pairing link](remote-control.md#direct-https).
 
-Remote Control requires device pairing; direct connections require routing, a reachable listener and authentication. Do not use `localhost` on the phone to reach your workstation. Losing site data or switching browser profiles can require sign-in or pairing again; see [Remote Control](remote-control.md). Where the tunnel is blocked, pair over a trusted HTTPS address instead; see [Pair over direct HTTPS](remote-control.md#direct-https).
+Direct HTTPS also needs a reachable address and a trusted certificate. Losing site data or switching browser profiles can require pairing again; see [Remote Control](remote-control.md#re-pair).
 
 ## Install the PWA {#install-pwa}
 
 1. Open the working CodeNomad URL over trusted HTTPS in a browser that supports installation.
 2. In Chrome/Edge and similar browsers, use the address-bar install action or the browser's **Install CodeNomad** action when offered. On iPhone/iPad Safari, use **Share → Add to Home Screen**; the exact wording depends on the OS/browser.
-3. Open the new launcher and complete sign-in or pairing there if its browser storage is separate.
+3. Open the new launcher and pair there if its browser storage is separate.
 
 Installation is per device/browser and origin. It does not install Node, Git or OpenCode on the phone, start a backend, or grant native desktop integrations. Removing the launcher does not delete host conversations; revoke a paired device separately when removing access.
 

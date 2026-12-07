@@ -1,6 +1,6 @@
 # CodeNomad
 
-Le cockpit de codage IA pour OpenCode : un espace de travail natif sur ordinateur, dans le navigateur WebAssembly et sur Android, propulsé par `codenomad-rs`, pour les développeurs qui exécutent de nombreux agents entre projets, longues conversations et worktrees Git.
+Un espace de travail OpenCode pour ordinateur, navigateur et mobile, avec `codenomad-rs`, pour les développeurs qui utilisent plusieurs agents, projets, longues conversations et worktrees Git.
 
 [Télécharger CodeNomad](download.md)
 
@@ -8,7 +8,7 @@ Le cockpit de codage IA pour OpenCode : un espace de travail natif sur ordinateu
 
 ## Confier le travail de longue haleine aux Missions {#missions}
 
-Décrivez le travail une seule fois. Le coordinateur de la mission le planifie sous forme d’arbre de tâches, délègue des tâches délimitées à des conversations natives OpenCode et rend compte des résultats avec leurs preuves. Exécutez une fois, aux horaires ou intervalles choisis, ou après un changement vérifié du projet ; la création enregistre une Mission en pause que vous démarrez explicitement. Des scénarios couvrent le débogage, la livraison de produit et la comparaison de deux modèles avec un juge à l’aveugle. Voir [Missions](missions.md).
+Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. La mission naît en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après création. Voir [Missions](missions.md).
 
 ## Continuer à travailler depuis votre téléphone {#phone-access}
 
@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Préférences et fenêtres de bureau | Préférences natives et plusieurs fenêtres de bureau | Paramètres intégrés dans le navigateur | Paramètres intégrés ; commandes réservées au bureau hôte indisponibles |
 | Aperçu navigateur de session | WebView native (WebView2, WKWebView, WebKitGTK) sous Windows, macOS et Linux | Iframe si disponible | WebView Android dans l’application Android ; iframe dans un navigateur tant que l’hôte autorise les aperçus web |
 | Automatisation native du bureau/navigateur | Fenêtres et aperçus locaux détenus | Ne remplace pas l’automatisation native du bureau | Points d’accès d’automatisation réservés à l’hôte indisponibles |
-| Authentification | Initialisation locale ou session par mot de passe | Session par mot de passe du serveur | Lecteur QR intégré ou lien d’appairage (Contrôle à distance), ou connexion par mot de passe en HTTPS de confiance |
+| Authentification | Session locale gérée ou mot de passe | Mot de passe ou jeton sur HTTP de bouclage ; appairage en HTTPS | Lien d’appairage ; Android peut aussi scanner le QR code |
 | Installation et mises à jour | Application native avec mises à jour signées dans l’application | Servi par `codenomad-rs` ; PWA navigateur en option en HTTPS de confiance | APK Android `arm64` signé avec mises à jour dans l’application via **Installer et redémarrer**, ou navigateur mobile/PWA |
 
 Pour les limites précises, consultez [aperçus navigateur et SideCars](browser-sidecars.md), [Contrôle à distance](remote-control.md) et [mobile/PWA](mobile.md). Vous connecter depuis un autre appareil ne transforme pas le système de fichiers de cet appareil en espace de travail du serveur.

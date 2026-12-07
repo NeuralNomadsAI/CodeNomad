@@ -1,8 +1,8 @@
 # CodeNomad डाउनलोड गर्नुहोस्
 
-Windows, macOS, Linux र Android का लागि निःशुल्क र खुला-स्रोत (MIT) नेटिभ एप। डेस्कटप build मा `codenomad-rs` ब्याकएन्ड समावेश हुन्छ र यो तपाईंको OpenCode सेवासँग जोडिन्छ; पहिले [आवश्यकता](install.md#requirements) जाँच्नुहोस्।
+निःशुल्क र खुला स्रोत (MIT)। डेस्कटप एपमा `codenomad-rs` सँगै आउँछ र तपाईंको OpenCode सेवासँग जोडिन्छ। पहिले [आवश्यकता](install.md#requirements) हेर्नुहोस्।
 
-## डेस्कटप र Android एप {#desktop}
+## डेस्कटप र मोबाइल एप {#desktop}
 
 {{release}}
 
@@ -14,6 +14,7 @@ Windows, macOS, Linux र Android का लागि निःशुल्क �
 | macOS 14 वा पछिको (प्रति-प्रोफाइल प्रिभ्यू) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड प्रिभ्यूले WKWebView प्रयोग गर्छ। |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | एम्बेडेड प्रिभ्यूका लागि Vulkan/OpenGL ड्राइभर र WebKitGTK 4.1 आवश्यक पर्छ। |
 | Android 8.0 (API 26) वा पछिको | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल र PWA](mobile.md#android-app) हेर्नुहोस्। |
+| iPhone र iPad | [हस्ताक्षर नगरिएको IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | [iPhone र iPad मा स्थापना](mobile.md#ios-app) हेर्नुहोस्। |
 
 डेस्कटप रिलिजले नेटिभ एप, `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल सँगै उपलब्ध गराउँछन्—एपभित्रै अपडेटसहित र Node.js वा npm बिना नै। Windows, macOS र Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit प्रिभ्यू प्रयोग गर्छन्। [प्लेटफर्म विवरण](install.md#desktop-downloads)।
 
@@ -27,7 +28,7 @@ Windows, macOS, Linux र Android का लागि निःशुल्क �
 | macOS 14 वा पछिको | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-एक कमान्डबाट स्थापना गर्नुहोस् (`latest-rune.json` सँग SHA-256 जाँच गर्छ) र पछि `codenomad-rs --upgrade` बाट यथास्थान अपडेट गर्नुहोस्:
+एउटै आदेशले स्थापना गरी पछि `codenomad-rs --upgrade` बाट अद्यावधिक गर्नुहोस्। `latest-rune.json` मा SHA-256 डाइजेस्ट भए स्थापनाकर्ताले आर्काइभ जाँच्छ:
 
 ```sh
 # Linux / macOS
@@ -60,7 +61,7 @@ codenomad-rs serve --generate-token
 - **Linux**: AppImage लाई executable बनाउनुहोस् (वा FUSE उपलब्ध नभए `--appimage-extract-and-run` सहित चलाउनुहोस्); [Linux मा स्थापना](install.md#linux-install) हेर्नुहोस्।
 - **macOS**: `CodeNomad Rune.app` निकाल्नुहोस्; macOS ले पहिलो सुरुवात रोकेमा [macOS quarantine](troubleshooting.md#macos-quarantine) हेर्नुहोस्।
 - **Android**: साइन गरिएको APK स्थापना गरी आफ्नो होस्टसँग जोडी बनाउनुहोस्; [Android एप](mobile.md#android-app) हेर्नुहोस्।
-- **हरेक प्लेटफर्म**: [आवश्यकता](install.md#requirements) मा सूचीबद्ध Git र अनुकूल OpenCode CLI स्थापना गर्नुहोस्, त्यसपछि [पहिलो सुरुवातमा OpenCode चयन गर्नुहोस्](install.md#first-launch)। सुरुवातका अन्य समस्या [समस्या समाधान](troubleshooting.md#desktop-launch) मा समेटिएका छन्।
+- **सर्भर होस्ट**: [आवश्यकता](install.md#requirements) अनुसार Git र मिल्दो OpenCode CLI स्थापना गर्नुहोस्। डेस्कटपमा [पहिलो पटक OpenCode छान्नुहोस्](install.md#first-launch)।
 
 ## विकासलाई आर्थिक सहयोग गर्नुहोस् {#support-development}
 

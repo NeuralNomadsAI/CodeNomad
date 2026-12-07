@@ -19,7 +19,7 @@ Stable selects the latest final release carrying `latest-rune.json`. Preview and
 
 | Installation | In-app update behavior |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | Downloads the release installer, verifies SHA-256 and its Ed25519 minisign signature, then runs the staged setup silently (`--silent --launch`) to replace and relaunch the app. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Downloads and verifies the signed release installer, then runs the staged setup to replace and relaunch the app. |
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
 | Linux x64 / arm64 AppImage | Requires a writable `$APPIMAGE` file and embedded updater key; downloads and verifies the signed `.AppImage`, swaps it atomically, and relaunches. |
 | Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
@@ -38,7 +38,7 @@ Desktop installation saves window state, closes all windows of the profile, and 
 3. Replace the `codenomad-rs` binary and its sibling `public/` WebAssembly UI bundle (or rebuild them from source; see [Build from source](support.md#build-from-source)).
 4. Restart `codenomad-rs` with the same `--config` path, authentication and TLS flags; see [Standalone server](server.md).
 
-Selecting an **Update feed** in Settings changes release offers only; it does not replace a standalone server binary or restart a running process.
+For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary, web bundle and bundled plugins in place. See [Standalone server](server.md) for upgrade options. **Update feed** in Settings only changes release offers.
 
 ## Keep OpenCode maintenance separate {#opencode-separate}
 

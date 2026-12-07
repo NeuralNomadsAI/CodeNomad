@@ -34,6 +34,7 @@ Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | パッケージ / クレート | 役割 |
 | --- | --- |
-| `packages/rune-app`（`codenomad-rune-app`） | ネイティブデスクトップ・WebAssembly・Android クライアントのワークスペース、操作 UI、プラットフォームアダプター。 |
+| `packages/rune-app` (`codenomad-rune-app`) | デスクトップ、WebAssembly、Android、iOS のクライアント、操作系、アダプター。 |
 | `packages/server-rs`（`codenomad-rs`） | Rust サーバー：ワークスペース／API／Git 制御、OpenCode 接続、認証、リモートコントロール、イベント、音声。 |
 | `crates/rune-theme-codenomad` | テーマトークン、共有 UI コンポーネント、Markdown／数式レンダリング、10 言語カタログ。 |
 | `crates/codenomad-*` | クライアントプロトコル（`codenomad-client`）、PsychoScript パネルスクリプト実行環境（`codenomad-panel-script`）、デスクトップ WebView、ホストプロセス、アップデーター、インストーラー、通知。 |

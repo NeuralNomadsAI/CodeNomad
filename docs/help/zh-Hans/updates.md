@@ -19,7 +19,7 @@
 
 | 安装方式 | 应用内更新行为 |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | 下载发行版安装程序，验证 SHA-256 和 Ed25519 minisign 签名，然后静默运行暂存的安装程序（`--silent --launch`）以替换并重新启动应用。 |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | 下载发行版安装程序，验证 SHA-256 和 Ed25519 minisign 签名，然后静默运行暂存的安装程序（`--silent --launch`）以替换并重新启动应用。 |
 | macOS Apple Silicon / Intel（`.app` 应用包） | 下载并验证签名的 `.app.tar.gz` 载荷，原子替换可写的 `.app` 应用包并重新启动。 |
 | Linux x64 / arm64 AppImage | 需要可写的 `$APPIMAGE` 文件和内嵌更新器密钥；下载并验证签名的 `.AppImage`，原子替换后重新启动。 |
 | Android `arm64` APK | 验证 `latest-rune.json` 及其 Ed25519 minisign 签名（`latest-rune.json.sig`），然后提供**安装并重启**：应用下载 APK，检查其签名和 SHA-256，并覆盖安装自身。 |
@@ -38,7 +38,7 @@
 3. 替换 `codenomad-rs` 二进制文件及其同级 `public/` WebAssembly 界面包（或从源码重新构建；参阅[从源码构建](support.md#build-from-source)）。
 4. 使用相同的 `--config` 路径、认证和 TLS 标志重新启动 `codenomad-rs`；参阅[独立服务器](server.md)。
 
-在设置中选择**更新通道**仅改变提供的版本；它不会替换独立服务器二进制文件，也不会重启正在运行的进程。
+受支持的独立安装可用 `codenomad-rs --upgrade` 原地更新二进制、Web 界面和内置插件。参阅[独立服务器](server.md)。
 
 ## 单独维护 OpenCode {#opencode-separate}
 

@@ -4,7 +4,7 @@
 
 ### macOS quarantine {#macos-quarantine}
 
-CodeNomad का macOS release हरू Apple द्वारा notarize गरिएका छैनन्, त्यसैले आधिकारिक repository बाट verify गरेको भए पनि download गरिएको प्रतिलिपिको पहिलो launch macOS ले रोक्न सक्छ: यसले **"CodeNomad" Not Opened** (Apple ले malware-मुक्त भएको पुष्टि गर्न सकेन) देखाउन सक्छ, वा app damaged छ भन्न सक्छ।
+Apple को नोटराइजेसन नभएको जस्ता अवस्थामा macOS ले क्वारेन्टिनमा रहेको बिल्ड पहिलो पटक खोल्न रोक्न सक्छ। चलाउन दिनुअघि आधिकारिक रिलिजसँग आर्काइभ रुजु गर्नुहोस्।
 
 1. download स्रोत र installed app path जाँच्नुहोस्।
 2. यदि एप `/Applications/CodeNomad Rune.app` मा स्थापित छ भने, यसको quarantine attribute हटाउनुहोस्:
@@ -59,7 +59,7 @@ WSL executable मा अभिप्रेत वितरण र Windows local
 
 | लक्षण | सुरक्षित जाँच र पुनःप्राप्ति |
 | --- | --- |
-| **CodeNomad मा फेरि साइन इन गर्नुहोस्** | पृष्ठ खुलै राखी server username/password भरेर **साइन इन गर्नुहोस्** चयन गर्नुहोस्। recovery ले मस्यौदा राख्न त्यहीं reconnect गर्छ; असफल कार्य replay गर्दैन। |
+| **CodeNomad मा फेरि साइन इन गर्नुहोस्** | लुपब्याक HTTP मा प्रमाण राख्नुहोस् र **साइन इन गर्नुहोस्** छान्नुहोस्। जोडीको जडानमा [फेरि जोडी बनाउनुहोस्](remote-control.md#re-pair)। ड्राफ्ट राख्न पृष्ठ खुलै राख्नुहोस्। |
 | server पुगिँदैन | backend चलिरहेको र छापिएको address/actual port प्रयोग भएको जाँच्नुहोस्। |
 | certificate name/trust त्रुटि | actual hostname/IP लाई certificate SAN सँग जाँचेर intended CA trust वा valid server certificate स्थापना गर्नुहोस्। TLS verification अक्षम नगर्नुहोस्। |
 | direct connection refused | प्रभावकारी HTTP/HTTPS binding, firewall र routing जाँच्नुहोस्। |
@@ -90,8 +90,8 @@ cancelled वा partial cleanup मा अर्को deletion अघि progr
 
 ## log र सुरक्षित निदान {#diagnostics}
 
-1. **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको विश्वव्यापी `opencode.log` फाइल `opencode debug paths log` बाट पत्ता लगाइन्छ। अन्तिम बढीमा 128 KiB देखाइन्छ; **रिफ्रेस** ले फेरि पढ्छ।
-2. **प्राथमिकताहरू → OpenCode** मा थप विवरण चाहिँदा मात्र अभिप्रेत **पूर्वनिर्धारित लग स्तर** रोज्नुहोस्। स्वतन्त्र `codenomad-rs` ब्याकएन्डका लागि, यसको टर्मिनल वा सेवा-प्रबन्धक आउटपुट (`stdout`/`stderr`) सङ्कलन गर्नुहोस्; [सर्भर CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
+1. होस्टमा **OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। अन्तिम बढीमा 128 KiB देखिन्छ।
+2. थप विवरणका लागि **OpenCode लग स्तर** प्रयोग गर्नुहोस्। सर्भर लगका लागि [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
 3. **सेटिङहरू → जानकारी → निदान (Diagnostics)** खोली **बग रिपोर्ट गर्नुहोस्**, **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** प्रयोग गर्नुहोस्।
 
 logging विवरणले path, output र application data देखाउन सक्छ। log/capture साझा अघि credential, pairing link, network address, private path र conversation content redact गर्नुहोस्। पूर्ण diagnostic report मा path/address हुन्छन्; prefilled bug form ले जानाजानी समावेश गर्दैन। [bug report गर्नुहोस्](support.md#report-a-bug) हेर्नुहोस्।

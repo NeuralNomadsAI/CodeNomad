@@ -1,12 +1,12 @@
 # Dictée, lecture et conversation vocale
 
-Les fonctions vocales (dictée, lecture et conversation vocale en direct) sont indisponibles dans l’application Android.
+Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs compatibles. Les applications Android et iPhone/iPad n’en disposent pas.
 
 ## Configurer la voix {#configure}
 
 Ouvrez **Préférences → Voix** (**Paramètres → Voix** dans un navigateur ou une fenêtre distante). Les cartes **Dictée**, **Lecture** et **Conversation** affichent chacune leur état.
 
-1. Dans **Dictée**, choisissez le [moteur de l’appareil](#desktop-dictation) dans les préférences locales. Le navigateur et le mobile utilisent uniquement l’API.
+1. Dans **Dictée**, choisissez le [moteur de cet appareil](#desktop-dictation) dans les préférences locales. Le navigateur utilise l’API.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
 3. **Lecture** indique le **Fournisseur**. Réglez **Voix par défaut**, **Mode de lecture** et **Format de sortie**, puis cliquez sur **Enregistrer**.
 

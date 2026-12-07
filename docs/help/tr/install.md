@@ -1,6 +1,6 @@
 # CodeNomad kurulumu
 
-Yerel masaüstü uygulamasını (yerleşik `codenomad-rs` arka ucuyla birlikte `codenomad-rune`), yerel Android uzak uygulamasını kurun veya [bağımsız sunucuyu](server.md) (`codenomad-rs`) çalıştırın. Her durumda paylaşılan yerel hizmete ve geçmişe OpenCode sahiptir.
+`codenomad-rs` içeren masaüstü uygulamasını kurun, çalışan bir ana makineyle [mobil istemciyi](mobile.md) kullanın veya [bağımsız sunucuyu](server.md) çalıştırın. Paylaşılan hizmet ve geçmişi OpenCode yönetir.
 
 ## Masaüstü indirmeleri {#desktop-downloads}
 
@@ -62,6 +62,6 @@ CodeNomad, `PATH` üzerinde uyumlu yürütülebilir dosyaları tercih eder ve a�
 
 ## Bunun yerine bir tarayıcı kullanın {#browser-install}
 
-Sunucu ana bilgisayarına Git ve OpenCode kurun, `codenomad-rs` sunucu ikili dosyasını ve `public/` WebAssembly arayüz paketini hazırlayın, ardından [sunucu başlatma prosedürlerini](server.md) izleyin. Yazdırılan adres, yapılandırılmış kimlik doğrulama ve güvenilir bir sertifika ile bağlanın. Bir tarayıcı/PWA veya Android uygulaması canlı bir arka uca ihtiyaç duyar; projelerinizin çevrimdışı bir kopyası değildir.
+Git ve OpenCode’u ana makineye kurup [sunucu kılavuzunu](server.md) izleyin. Ana makinede gösterilen döngüsel HTTP adresini, başka cihazda tünel veya doğrudan HTTPS eşleştirme bağlantısını kullanın. Sunucu çalışır durumda kalmalıdır.
 
 Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-access.md) sayfasını kullanın. Bir cihazı gelen bağlantı noktalarını açmadan eşleştirmek için [Uzaktan Kontrol](remote-control.md) sayfasını kullanın. Geliştirme ve paketleme komutları için bkz. [kaynak derlemeleri](support.md#build-from-source).

@@ -1,6 +1,6 @@
 # Mobil und PWA
 
-Setzen Sie Ihre Arbeit auf dem CodeNomad-Backend-Host von einem Telefon oder Tablet aus fort – entweder mit der nativen Android-App oder über einen mobilen Browser bzw. eine installierte PWA. Beide Clients verbinden sich mit Ihrem Host; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host.
+Arbeiten Sie über die Android- oder iPhone/iPad-App, einen mobilen Browser oder eine installierte PWA weiter. Projekte und Agenten laufen auf dem verbundenen Host.
 
 ## Android-App {#android-app}
 
@@ -24,15 +24,15 @@ Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung** und wählen Sie **Fernsteuerung starten**.
 2. Tippen Sie in der Android-App auf die QR-Scanner-Schaltfläche neben **Serveradresse oder -link**, um den Kopplungs-QR-Code zu scannen. Im mobilen Browser scannen Sie den QR-Code mit Ihrem Gerät und öffnen den Link im Browser, den Sie weiterverwenden möchten.
-3. Alternativ konfigurieren Sie [Direktzugriff](remote-access.md), geben die erreichbare vertrauenswürdige HTTPS-URL des Hosts ein oder öffnen sie und melden sich mit dessen Serverpasswort an.
+3. Richten Sie im eigenen Netz den [Direktzugriff](remote-access.md) ein und öffnen Sie auf dem Gerät einen [direkten HTTPS-Kopplungslink](remote-control.md#direct-https).
 
-Fernsteuerung erfordert Gerätekopplung; Direktverbindungen benötigen Routing, erreichbaren Listener und Authentifizierung. Verwenden Sie auf dem Telefon nicht `localhost`, um Ihren Arbeitsplatzrechner zu erreichen. Verlust von Websitedaten oder Profilwechsel kann erneute Anmeldung/Kopplung erfordern; siehe [Fernsteuerung](remote-control.md). Ist der Tunnel blockiert, koppeln Sie stattdessen über eine vertrauenswürdige HTTPS-Adresse; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
+Nach dem Löschen von Websitedaten oder einem Profilwechsel kann eine [erneute Kopplung](remote-control.md#re-pair) nötig sein.
 
 ## PWA installieren {#install-pwa}
 
 1. Öffnen Sie die funktionierende CodeNomad-URL über vertrauenswürdiges HTTPS in einem Browser mit Installationsunterstützung.
 2. Verwenden Sie in Chrome/Edge und ähnlichen Browsern die Installationsaktion in der Adressleiste oder die angebotene Browseraktion **Install CodeNomad**. Verwenden Sie auf iPhone/iPad in Safari **Share → Add to Home Screen**; der genaue Wortlaut hängt von OS/Browser ab.
-3. Öffnen Sie den neuen Starter und schließen Sie dort Anmeldung/Kopplung ab, falls dessen Browserspeicher separat ist.
+3. Öffnen Sie die PWA und koppeln Sie sie, wenn sie einen eigenen Speicher nutzt.
 
 Installation gilt pro Gerät/Browser und Origin. Sie installiert weder Node, Git noch OpenCode auf dem Telefon, startet kein Backend und gewährt keine nativen Desktop-Integrationen. Das Entfernen des Starters löscht keine Host-Unterhaltungen; widerrufen Sie beim Entzug des Zugriffs ein gekoppeltes Gerät separat.
 

@@ -1,6 +1,6 @@
 # CodeNomad
 
-OpenCode için yapay zekâ kodlama kokpiti: projeler, uzun konuşmalar ve Git çalışma ağaçları genelinde çok sayıda ajan çalıştıran geliştiriciler için `codenomad-rs` destekli yerel masaüstü, WebAssembly tarayıcı ve Android çalışma alanı.
+Birçok ajan, proje, uzun konuşma ve Git çalışma ağacını yöneten geliştiriciler için `codenomad-rs` destekli masaüstü, tarayıcı ve mobil OpenCode çalışma alanı.
 
 [CodeNomad'i indirin](download.md)
 
@@ -8,7 +8,7 @@ OpenCode için yapay zekâ kodlama kokpiti: projeler, uzun konuşmalar ve Git ç
 
 ## Uzun işleri Görevlere devredin {#missions}
 
-İşi bir kez tanımlayın. Görevin koordinatörü onu bir görev ağacı olarak planlar, sınırlı işleri yerel OpenCode konuşmalarına devreder ve sonuçları kanıtlarıyla birlikte raporlar. Bir kez, seçilen saatlerde veya aralıklarla ya da doğrulanmış bir proje değişikliğinden sonra çalıştırın; oluşturma, açıkça başlatmanız için duraklatılmış bir Görev kaydeder. İş akışı rehberleri hata ayıklamayı, ürün teslimini ve iki modelin kör bir hakemle karşılaştırılmasını kapsar. Bkz. [Görevler](missions.md).
+Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Görev varsayılan olarak duraklatılmış oluşturulur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bkz. [Görevler](missions.md).
 
 ## Telefonunuzdan çalışmaya devam edin {#phone-access}
 
@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Tercihler ve masaüstü pencereleri | Yerel Tercihler ve birden çok masaüstü penceresi | Tarayıcıda yerleşik ayarlar | Yerel olmayan yerleşik ayarlar; yalnızca ana bilgisayara özgü masaüstü denetimleri kullanılamaz |
 | Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
 | Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
-| Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Sunucu parola oturumu | Yerleşik QR tarayıcı veya eşleştirme bağlantısı (Uzaktan Kontrol) ya da güvenilir HTTPS parola girişi |
+| Kimlik doğrulama | Yönetilen yerel oturum veya parola | Döngüsel HTTP’de parola veya ilk kurulum belirteci; HTTPS’de eşleştirme | Eşleştirme bağlantısı; Android QR kodunu da tarar |
 | Kurulum ve güncellemeler | İmzalı uygulama içi güncellemelere sahip yerel uygulama | `codenomad-rs` tarafından sunulur; güvenilir HTTPS üzerinden isteğe bağlı tarayıcı PWA'sı | Uygulama içi **Yükle ve yeniden başlat** güncellemelerine sahip imzalı Android `arm64` APK'sı ya da mobil tarayıcı/PWA |
 
 Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [mobil/PWA](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.

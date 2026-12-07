@@ -1,12 +1,12 @@
 # Dictation, playback and voice conversation
 
-Voice features (dictation, playback and live voice conversation) are unavailable in the Android app.
+Use voice features in a desktop client or supported browser. The Android and iPhone/iPad apps omit them.
 
 ## Set up Voice {#configure}
 
 Open **Preferences → Voice** (**Settings → Voice** in a browser or remote window). The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
-1. In **Dictation**, choose the [device engine](#desktop-dictation) in local desktop Preferences. Browser and mobile clients use the API only.
+1. In **Dictation**, choose the [device engine](#desktop-dictation) in local desktop Preferences. Browser clients use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
 3. **Playback** shows the **Provider**. Set **Default voice**, **Playback mode** and **Output format**, then **Save**.
 

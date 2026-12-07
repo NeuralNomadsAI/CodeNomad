@@ -46,9 +46,7 @@ Dans **Paramètres → Général**, **Permissions autonomes des nouvelles conver
 
 ## Mémoire persistante de l’agent {#agent-memory}
 
-Les utilisateurs authentifiés via le Contrôle à distance, HTTPS vérifié, le réseau local ou une PWA installée peuvent consulter et modifier la mémoire du projet local ou distant sélectionné, et utiliser **Ranger**.
-
-CodeNomad tente de retirer les instructions mémoire périmées de la session ; si ce nettoyage échoue aussi, les instructions précédentes peuvent rester jusqu’à une actualisation réussie.
+Consultez et modifiez la mémoire du projet dans le client local, ou dans un navigateur appairé lorsque l’hôte active l’accès distant (`ui.settings.multiBackend: true`).
 
 Ouvrez **Préférences → Général → Mémoire** (ou **Paramètres → Général** dans un navigateur). La mémoire est désactivée par défaut. Activez-la pour que l’agent conserve les faits et préférences utiles entre les conversations. L’interrupteur s’applique à la configuration CodeNomad connectée ; sa désactivation conserve les entrées et leur historique. Tant qu'elle est désactivée, les agents ne reçoivent aucun outil de mémoire ; le changement s'applique aux conversations en cours en quelques secondes, sans redémarrage.
 

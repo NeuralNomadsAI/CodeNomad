@@ -46,9 +46,7 @@ Unter **Einstellungen → Allgemein** ist **Autonome Berechtigungen für neue Un
 
 ## Dauerhaftes Agentengedächtnis {#agent-memory}
 
-Authentifizierte Nutzer können über Fernsteuerung, verifiziertes HTTPS, LAN oder eine installierte PWA das Gedächtnis des ausgewählten lokalen oder entfernten Projekts prüfen, bearbeiten und **Aufräumen** verwenden.
-
-CodeNomad versucht, veraltete Speicheranweisungen der Sitzung zu entfernen; schlägt auch dies fehl, können die bisherigen Anweisungen bis zur nächsten erfolgreichen Aktualisierung erhalten bleiben.
+Prüfen und bearbeiten Sie den Projektspeicher im lokalen Client oder in einem gekoppelten Browser, wenn der Host Fernzugriff darauf erlaubt (`ui.settings.multiBackend: true`).
 
 Öffnen Sie **Einstellungen → Allgemein → Gedächtnis** (im Browser ebenfalls unter **Einstellungen → Allgemein**). Das Gedächtnis ist standardmäßig ausgeschaltet. Aktivieren Sie es, damit der Agent nützliche Fakten und Vorlieben über Unterhaltungen hinweg behält. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; Ausschalten erhält Einträge und Verlauf. Solange es ausgeschaltet ist, erhalten Agenten kein Gedächtniswerkzeug; das Umschalten gilt innerhalb weniger Sekunden auch für laufende Unterhaltungen, ohne Neustart.
 

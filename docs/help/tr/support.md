@@ -34,6 +34,7 @@ Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasınd
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketl
 
 | Paket / crate | Sorumluluk |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Yerel masaüstü, WebAssembly ve Android istemci çalışma alanı, kontroller ve platform bağdaştırıcıları. |
+| `packages/rune-app` (`codenomad-rune-app`) | Masaüstü, WebAssembly, Android ve iOS istemcileri, denetimler ve uyarlayıcılar. |
 | `packages/server-rs` (`codenomad-rs`) | Rust sunucusu: çalışma alanı/API/Git kontrolleri, OpenCode bağlantısı, kimlik doğrulama, Uzaktan Kontrol, olaylar ve ses. |
 | `crates/rune-theme-codenomad` | Tema belirteçleri, ortak arayüz bileşenleri, Markdown/matematik işleme ve on dilli kataloglar. |
 | `crates/codenomad-*` | İstemci protokolü (`codenomad-client`), PsychoScript panel betiği çalışma zamanı (`codenomad-panel-script`), masaüstü web görünümleri, ana bilgisayar süreci, güncelleyici, yükleyiciler ve bildirimler. |

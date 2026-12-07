@@ -19,11 +19,9 @@ Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalışt
 
 Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi hiçbir zaman otomatik olarak sağlamaz.
 
-## Rune paketleri ve HTML geçişi {#rune}
+## Rune paketleri {#rune}
 
-Panel uzantıları masaüstü ve mobil uygulamalarda yerel olarak JavaScript/TypeScript paketleri (`manifest.json` ve `init.js`/`init.ts`/`init.jsx`/`init.tsx`, ayrıca isteğe bağlı modüller) biçiminde çalışır. Yerel ZIP dosyaları çevrimiçi katalog olmadan çalışır: **ZIP dosyasından yükle…** öğesini seçin, izinleri inceleyip pakete güvendiğinizi onayladıktan sonra **Devre dışı yükle** seçeneğini kullanın. Bir Rune uzantısını tarayıcıdan yükleyip masaüstü veya mobil uygulamada etkinleştirebilirsiniz.
-
-Bu sunucu profilinde HTML (`panel.html`) tabanlı bir uzantı varsa ve katalogda Rune karşılığı listeleniyorsa **Rune sürümünü yükle…** seçeneğiyle inceleyin. Karşılığı yoksa **Rune sürümü yok** görünür. Mevcut HTML uzantıları, kayıtlı ayarlar ve notlar bozulmadan kalır.
+Katalogdaki bir Rune paketini veya bildirim dosyası ve giriş betiği içeren güvenilir bir ZIP kullanın.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
@@ -32,7 +30,7 @@ Bu sunucu profilinde HTML (`panel.html`) tabanlı bir uzantı varsa ve katalogda
 
 Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genelinde yapılır. Uzak bağlantıda bu durum yalnızca görüntüleme cihazınızı değil, sunucunun yüklü uzantı deposunu da etkiler.
 
-Uzantı verileri seçili CodeNomad yapılandırmasının yanında saklanır (`panel-scripts.json` ve taşınan veriler için `panel-extensions/`). Ayrı masaüstü veri profilleri aynı yapılandırma dizinini kullanıyorsa uzantıları **yalıtmaz**. Ayrım için [Masaüstü pencereleri ve verileri](desktop.md) sayfasına bakın.
+Uzantılar CodeNomad yapılandırmasının yanında (`panel-scripts.json`) saklanır. Yapılandırmayı paylaşan profiller etkinleştirmeyi de paylaşır. Bkz. [Profiller](desktop.md#data-profiles).
 
 Özelleştirmede **Sıfırla** yalnızca yerleşik düzeni geri yükler ve uzantıları etkinleştirmez, devre dışı bırakmaz veya kaldırmaz.
 

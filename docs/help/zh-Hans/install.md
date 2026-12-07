@@ -1,6 +1,6 @@
 # 安装 CodeNomad
 
-安装原生桌面应用（`codenomad-rune` 及其捆绑的 `codenomad-rs` 后端）、原生 Android 远程应用，或运行[独立服务器](server.md)（`codenomad-rs`）。无论哪种方式，共享原生服务和历史记录都由 OpenCode 管理。
+安装内置 `codenomad-rs` 的桌面应用，使用[移动客户端](mobile.md)连接运行中的主机，或运行[独立服务器](server.md)。共享服务及历史由 OpenCode 管理。
 
 ## 桌面下载 {#desktop-downloads}
 
@@ -62,6 +62,6 @@ CodeNomad 优先使用 `PATH` 中兼容的可执行文件，也支持显式选�
 
 ## 改用浏览器 {#browser-install}
 
-在服务器主机上安装 Git 和 OpenCode，准备好 `codenomad-rs` 服务器二进制文件及其 `public/` WebAssembly 界面包，然后按[服务器启动流程](server.md)操作。使用打印的地址、配置的认证和可信证书连接。浏览器/PWA 或 Android 应用需要运行中的后端；它不是项目的离线副本。
+在主机上安装 Git 和 OpenCode，并参阅[服务器指南](server.md)。在主机上使用打印的环回 HTTP 地址；在其他设备上使用隧道或直接 HTTPS 配对链接。使用时请保持服务器运行。
 
 端口、绑定和 TLS 请参阅[直接访问](remote-access.md)。无需开放入站端口即可配对设备，请使用[远程控制](remote-control.md)。开发和打包命令请参阅[源码构建](support.md#build-from-source)。

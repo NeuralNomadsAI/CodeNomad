@@ -25,17 +25,15 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Cuando el túnel está bloqueado pero el backend es accesible por HTTPS de confianza, por ejemplo tras un proxy inverso con un certificado real, los dispositivos pueden emparejarse en esa dirección. Se admiten las direcciones HTTPS propias de este backend y los orígenes HTTPS de `CODENOMAD_ALLOWED_ORIGINS` (consulta [Orígenes permitidos](remote-access.md#upgrading)); los nombres de bucle local y HTTP sin cifrar nunca emparejan. No hace falta iniciar el control remoto.
+Empareja el dispositivo en una dirección HTTPS anunciada fuera del bucle local. Establece antes la [confianza del certificado](remote-access.md#tls). El túnel puede permanecer detenido.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
 2. En **Emparejamiento HTTPS directo**, elige la **Dirección HTTPS** si hay varias y luego **Crear enlace de emparejamiento HTTPS**.
 3. Abre el enlace en el dispositivo, como un enlace del túnel. Puedes pulsarlo desde otra página.
 
-El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan. Un proxy inverso debe terminar TLS de confianza, pasar las cabeceras `Host` y `Origin` originales y llegar al backend por bucle local o una red protegida.
+El enlace dura cinco minutos, se usa una vez y sustituye al enlace sin usar. Se limitan los intentos fallidos repetidos.
 
-Ese dispositivo se conecta solo por su dirección HTTPS, nunca por el túnel, y **Dispositivos emparejados** muestra esa dirección bajo su nombre. Detener el control remoto no cancela el enlace ni desconecta estos dispositivos; **Revocar**, 30 días sin uso, el límite de 32 dispositivos o quitar la dirección de la configuración terminan su acceso. Un navegador que presenta una credencial de dispositivo revocada o caducada en esa dirección no puede recurrir a la contraseña del servidor: vuelve a emparejarlo o borra los datos del sitio para iniciar sesión con la contraseña.
-
-Consulta las [funciones disponibles](#remote-surface), incluida la excepción de HTTPS directo para el contenido de SideCar. El emparejamiento no concede privilegios de bucle local, ni siquiera a través de un proxy en el anfitrión.
+El dispositivo usa la dirección HTTPS que figura bajo su nombre en **Dispositivos emparejados**, de forma independiente del túnel. Vuelve a emparejarlo si se revoca o caduca el acceso, o si cambia la dirección.
 
 ## Gestionar dispositivos emparejados {#paired-devices}
 
@@ -76,17 +74,16 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Superficie | Mediante Control remoto |
 | --- | --- |
 | Interfaz autenticada normal, espacios de trabajo, conversaciones y SSE | Disponible para un dispositivo emparejado. |
-| Inicio/cierre de sesión con contraseña, cambios de contraseña, inicialización local por token | No disponible; se requieren credenciales de dispositivo incluso si la autenticación directa está desactivada. |
+| Inicio y cierre de sesión | Empareja el dispositivo para entrar. Salir en el navegador borra su credencial; usa **Revocar** en el host para retirar el dispositivo. |
 | Estado de Control remoto | Legible para un dispositivo emparejado; la gestión no está disponible. Iniciar/Detener, crear emparejamientos, la lista de dispositivos y la revocación permanecen en la vía de acceso del anfitrión. |
-| Servidores guardados y relé del backend | Los clientes remotos autenticados pueden usar/administrar todos los servidores guardados en el anfitrión si la función y sus capacidades lo permiten. Las nuevas contraseñas o enlaces de emparejamiento requieren Control remoto o HTTPS. Consulta [servidores guardados](remote-access.md#saved-servers). |
-| Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
-| Contenido y WebSockets de SideCar (`/sidecars/`) | No disponibles a través del túnel. Usa el bucle local o activa el [acceso HTTPS directo a SideCars](browser-sidecars.md#register-sidecar) en el anfitrión. |
-| Registro de SideCar (`/api/sidecars`) | Disponible para dispositivos emparejados y clientes directos autenticados. |
+| Servidores guardados y retransmisión | Los navegadores emparejados pueden usar y gestionar [servidores guardados](remote-access.md#saved-servers) si el host lo permite. |
+| Contenido y WebSockets de SideCars | Usa HTTP de bucle local. Si se admite, un SideCar guardado se abre como [vista previa web](browser-sidecars.md#register-sidecar). |
+| Registro de SideCars (`/api/sidecars`) | Disponible para dispositivos emparejados. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
 | Puente de automatización | No disponible (`/api/opencode-plugin/`). Las capacidades nativas de escritorio no se convierten en capacidades del navegador. |
 | Actualizaciones de conexión a WebSocket | Disponibles para vistas previas web y, en dispositivos emparejados, para [conversaciones de voz en directo](voice.md#conversation). |
 
-Usa una conexión loopback en el anfitrión para los proxies/WebSockets reservados al anfitrión y la gestión de Control remoto (`/api/remote-control/`). El acceso directo por LAN también requiere loopback para estas operaciones; consulta [Orígenes permitidos](remote-access.md#upgrading).
+HTTPS directo aplica los mismos límites del host para contraseñas, contenido SideCar y gestión del control remoto.
 
 ## Relé y privacidad {#relay-privacy}
 

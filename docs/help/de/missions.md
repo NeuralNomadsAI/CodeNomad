@@ -10,7 +10,7 @@ Aktivieren Sie unter **Rechtes Panel anpassen** das Kästchen **Missionen**, um 
 
 ## Eine Mission erstellen {#create}
 
-Remote-Verbindungen verwenden dasselbe Formular und dieselben Steuerelemente. Verwenden Sie vorzugsweise HTTPS, um den Netzwerkverkehr zu schützen.
+Gekoppelte Clients verwenden dasselbe Formular und dieselben Bedienelemente.
 
 **Mission erstellen** öffnet das Formular anstelle des Baums. Eine bestätigte Erstellung wählt die Mission aus; bei einer abgelehnten Erstellung bleibt das Formular bearbeitbar.
 
@@ -98,7 +98,7 @@ Führende Ereignisse werden alle 15 Minuten geprüft. Der erste Start setzt die 
 
 ### Zähler und Verlauf {#scheduling-limits}
 
-**Koordinator-Sitzung** verwendet standardmäßig für jeden Durchlauf eine **Neue Sitzung**. Mit einem Zeitplan oder Ereignis können Sie unter **Vorhandene Sitzung** eine Stamm-Unterhaltung dieses Projekts und derselben Ausführungs-Location wählen. Jeder Durchlauf setzt sie mit dem konfigurierten Agenten und Modell fort; Verlauf, Titel und Berechtigungen bleiben erhalten. Missionssteuerungen betreffen auch vorhandene Arbeit darin. Jeder Durchlauf behält sein eigenes Ergebnis und Journal im Verlauf. Bei jedem Start wird die Unterhaltung auf Agent, Modell und Denken des Koordinators umgestellt.
+Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmierte Mission nutzt bei jedem Start dasselbe Gespräch. Wählen Sie **Vorhandene Sitzung** für ein geeignetes Hauptgespräch. Jeder Start verwendet das Koordinatorprofil und erscheint in **Frühere Läufe**.
 
 Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterhaltung vorzubereiten. Die Durchläufe warten, bis die Unterhaltung inaktiv ist.
 

@@ -4,7 +4,7 @@
 
 ### macOS 隔离 {#macos-quarantine}
 
-CodeNomad 的 macOS 发行版未经 Apple 公证，因此即使是从官方仓库下载并已验证的副本，macOS 也可能阻止其首次启动：可能显示 **"CodeNomad" Not Opened**（Apple 无法验证其不含恶意软件），或提示应用已损坏。
+macOS 可能阻止处于隔离状态的应用首次启动，例如该构建未经过 Apple 公证。允许运行前请与官方发布核对归档。
 
 1. 检查下载来源和已安装应用路径。
 2. 如果应用安装在 `/Applications/CodeNomad Rune.app`，请移除其隔离属性：
@@ -59,7 +59,7 @@ WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
 
 | 症状 | 安全检查与恢复 |
 | --- | --- |
-| **重新登录 CodeNomad** | 保持页面打开，输入服务器用户名/密码并选择**登录**。恢复会就地重连以保留草稿；不会重放失败操作。 |
+| **重新登录 CodeNomad** | 通过环回 HTTP 访问时，输入凭据并选择 **登录**。若为配对连接，请[重新配对](remote-control.md#re-pair)。保持页面打开以保留草稿。 |
 | 服务器不可达 | 确认后端运行，使用打印地址/实际端口。 |
 | 证书名称/信任错误 | 检查实际主机名/IP 与证书 SAN 是否匹配，安装预期 CA 信任或有效服务器证书。不要禁用 TLS 验证。 |
 | 直接连接被拒绝 | 检查实际 HTTP/HTTPS 绑定、防火墙和路由。 |
@@ -90,8 +90,8 @@ WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
 
 ## 日志与安全诊断 {#diagnostics}
 
-1. 打开**设置 → OpenCode → 查看 OpenCode 日志**。通过 `opencode debug paths log` 定位并读取所选执行主机的全局 `opencode.log`。最多显示最后 128 KiB；**刷新**会重新读取文件。
-2. 在**偏好设置 → OpenCode**中，仅在需要更多细节时选择目标**日志详细程度**。对于独立的 `codenomad-rs` 后端，请收集其终端或服务管理器输出（`stdout`/`stderr`）；参阅[服务器 CLI 参考](server.md#cli-reference)。
+1. 在主机上打开 **OpenCode → 查看 OpenCode 日志**，查看日志末尾最多 128 KiB。
+2. 如需更多细节，请使用 **OpenCode 日志级别**。CodeNomad 后端日志参阅 [CLI 参考](server.md#cli-reference)。
 3. 打开**设置 → 信息 → 诊断**，使用**报告错误**、**复制到剪贴板**或**下载 .txt**。
 
 详细日志可能暴露路径、输出和应用数据。共享日志/截图前请脱敏凭据、配对链接、网络地址、私有路径和对话内容。完整诊断报告包含路径/地址；预填错误表单有意排除它们。参阅[报告错误](support.md#report-a-bug)。

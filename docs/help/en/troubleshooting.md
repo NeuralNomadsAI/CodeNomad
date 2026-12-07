@@ -4,7 +4,7 @@
 
 ### macOS quarantine {#macos-quarantine}
 
-CodeNomad's macOS releases are not notarized by Apple, so macOS can block the first launch of a downloaded copy, even one you verified from the official repository: it can report **"CodeNomad" Not Opened** (Apple could not verify that it is free of malware), or that the application is damaged.
+macOS can block the first launch of a downloaded build under quarantine, for example when it lacks Apple notarization. Verify the archive against the official release before allowing it to run.
 
 1. Check the download's origin and the installed app path.
 2. If the app is installed at `/Applications/CodeNomad Rune.app`, remove its quarantine attribute:
@@ -59,7 +59,7 @@ For a WSL executable, confirm the intended distribution and Windows localhost fo
 
 | Symptom | Safe check and recovery |
 | --- | --- |
-| **Sign in to CodeNomad again** | Keep the page open, enter the server username/password and select **Sign in**. Recovery reconnects in place to keep drafts; it does not replay the failed action. |
+| **Sign in to CodeNomad again** | On the loopback HTTP listener, enter the server username/password and choose **Sign in**. On a paired connection, [pair again](remote-control.md#re-pair). Leave the page open to keep drafts. |
 | Server unreachable | Verify the backend is running and use its printed address/actual port. |
 | Certificate name/trust error | Check the actual hostname/IP against certificate SANs and install the intended CA trust or a valid server certificate. Do not disable TLS verification. |
 | Direct connection refused | Check effective HTTP/HTTPS binding, firewall and routing. |
@@ -90,8 +90,8 @@ For cancelled or partial cleanup, read its progress/receipts before starting ano
 
 ## Logs and safe diagnostics {#diagnostics}
 
-1. Open **Settings → OpenCode → View OpenCode logs**. This reads the selected execution host’s global `opencode.log`, located with `opencode debug paths log`. It shows at most the last 128 KiB; **Refresh** rereads the file.
-2. In **Preferences → OpenCode**, choose the intended **Default log level** only when more detail is needed. For a standalone `codenomad-rs` backend, capture its terminal or service-manager output (`stdout`/`stderr`); see the [server CLI reference](server.md#cli-reference).
+1. On the host, open **Settings → OpenCode → View OpenCode logs**. It shows at most the last 128 KiB of the selected execution host's global log. **Refresh** rereads it.
+2. Open **OpenCode Log Level** in **Preferences → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 
 Logging detail can expose paths, output and application data. Redact credentials, pairing links, network addresses, private paths and conversation content before sharing logs/captures. The full diagnostic report includes paths/addresses; the prefilled bug form deliberately excludes them. See [Report a bug](support.md#report-a-bug).

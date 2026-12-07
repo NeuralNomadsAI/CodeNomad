@@ -42,7 +42,7 @@ Answer in the interruption dock, opened by selecting the red mission or task: on
 
 The coordinator is told to publish a briefing after its initial plan, after each task it settles, whenever it starts waiting for you and before its final report; see [Briefings and update requests](missions.md#briefings).
 
-The final report states what was delivered, what remains and what needs your decision. A one-time mission finishes only as completed: when nothing can proceed without you, the coordinator asks you and waits instead of failing, and only you stop a mission. A scheduled passage can also finish as failed.
+The final report states what was delivered, what remains and what needs your decision. A one-time mission's final report records completion. When progress requires your input, the coordinator asks and waits. A scheduled passage can also finish as failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
 
 ### What CodeNomad checks in every mission {#common-checks}
 

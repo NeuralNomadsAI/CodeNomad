@@ -4,7 +4,7 @@
 
 ### Quarantaine macOS {#macos-quarantine}
 
-Les versions macOS de CodeNomad ne sont pas notarisées par Apple : macOS peut donc bloquer le premier lancement d’une copie téléchargée, même vérifiée depuis le dépôt officiel, en affichant **"CodeNomad" Not Opened** (Apple n’a pas pu vérifier l’absence de logiciel malveillant) ou en indiquant que l’application est endommagée.
+macOS peut bloquer le premier lancement d’une version en quarantaine, par exemple si Apple ne l’a pas notariée. Vérifiez l’archive auprès de la publication officielle avant d’autoriser son exécution.
 
 1. Vérifiez l’origine du téléchargement et le chemin de l’application installée.
 2. Si l’application est installée dans `/Applications/CodeNomad Rune.app`, retirez son attribut de quarantaine :
@@ -59,7 +59,7 @@ Pour un exécutable WSL, confirmez la distribution voulue et le transfert localh
 
 | Symptôme | Vérification et récupération sûres |
 | --- | --- |
-| **Se reconnecter à CodeNomad** | Gardez la page ouverte, saisissez le nom d’utilisateur/mot de passe serveur et sélectionnez **Se connecter**. La récupération reconnecte sur place pour conserver les brouillons ; elle ne rejoue pas l’action échouée. |
+| **Se reconnecter à CodeNomad** | Sur HTTP de bouclage, entrez vos identifiants et choisissez **Se connecter**. Sur une connexion appairée, [appairez de nouveau](remote-control.md#re-pair). Gardez la page ouverte pour conserver les brouillons. |
 | Serveur inaccessible | Vérifiez que le backend tourne et utilisez l’adresse affichée/le port réel. |
 | Erreur de nom/confiance du certificat | Vérifiez le nom d’hôte/l’IP réel face aux SAN et installez la confiance d’AC voulue ou un certificat serveur valide. Ne désactivez pas la vérification TLS. |
 | Connexion directe refusée | Vérifiez les écoutes HTTP/HTTPS effectives, le pare-feu et le routage. |
@@ -90,8 +90,8 @@ Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une 
 
 ## Journaux et diagnostics sûrs {#diagnostics}
 
-1. Ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. Le fichier global `opencode.log` de l’hôte d’exécution sélectionné est localisé par `opencode debug paths log`. Elle affiche au maximum les derniers 128 Kio ; **Actualiser** relit le fichier.
-2. Dans **Préférences → OpenCode**, choisissez la **Verbosite des logs** voulue seulement si davantage de détail est nécessaire. Pour un backend autonome `codenomad-rs`, capturez sa sortie terminal ou celle de son gestionnaire de services (`stdout`/`stderr`) ; voir la [référence CLI du serveur](server.md#cli-reference).
+1. Sur l’hôte, ouvrez **OpenCode → Afficher les journaux OpenCode**. La vue affiche les 128 derniers Kio au maximum.
+2. Pour plus de détail, utilisez **Niveau de logs OpenCode**. Pour les journaux du serveur CodeNomad, voir [Options de ligne de commande](server.md#cli-reference).
 3. Ouvrez **Paramètres → Info → Diagnostics** et utilisez **Signaler un bug**, **Copier dans le presse-papiers** ou **Télécharger .txt**.
 
 Les détails de journalisation peuvent exposer chemins, sorties et données applicatives. Masquez identifiants, liens d’appairage, adresses réseau, chemins privés et contenu des conversations avant de partager journaux/captures. Le rapport complet inclut chemins/adresses ; le formulaire de bug prérempli les exclut volontairement. Voir [Signaler un bug](support.md#report-a-bug).

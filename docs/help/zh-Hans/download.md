@@ -1,8 +1,8 @@
 # 下载 CodeNomad
 
-免费开源（MIT）的原生应用，支持 Windows、macOS、Linux 和 Android。桌面构建内置 `codenomad-rs` 后端并连接到你的 OpenCode 服务；请先查看[要求](install.md#requirements)。
+免费开源（MIT）。桌面应用内含 `codenomad-rs` 并连接到 OpenCode 服务；请先查看[要求](install.md#requirements)。
 
-## 桌面和 Android 应用 {#desktop}
+## 桌面及移动应用 {#desktop}
 
 {{release}}
 
@@ -14,6 +14,7 @@
 | macOS 14 或更高版本（按配置隔离预览） | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad Rune.app`；内置预览使用 WKWebView。 |
 | Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
 | Android 8.0（API 26）或更高版本 | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动端与 PWA](mobile.md#android-app)。 |
+| iPhone 和 iPad | [未签名 IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | 参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
 
 桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。Windows、macOS 和 Linux 均支持代理原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎原生限制。[各平台详情](install.md#desktop-downloads)。
 
@@ -27,7 +28,7 @@
 | macOS 14+ | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
 | Linux | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用单行命令安装（按 `latest-rune.json` 校验 SHA-256），之后可通过 `codenomad-rs --upgrade` 原地更新：
+使用一条命令安装，之后可用 `codenomad-rs --upgrade` 更新。若 `latest-rune.json` 包含 SHA-256 摘要，安装脚本会据此校验归档：
 
 ```sh
 # Linux / macOS
@@ -60,7 +61,7 @@ codenomad-rs serve --generate-token
 - **Linux**：为 AppImage 添加可执行权限（如果 FUSE 不可用，请附带 `--appimage-extract-and-run` 运行）；参阅[在 Linux 上安装](install.md#linux-install)。
 - **macOS**：解压 `CodeNomad Rune.app`；如果 macOS 阻止首次启动，请参阅 [macOS 隔离](troubleshooting.md#macos-quarantine)。
 - **Android**：安装已签名 APK 并与主机配对；参阅[Android 应用](mobile.md#android-app)。
-- **所有平台**：按[要求](install.md#requirements)中所列安装 Git 和兼容的 OpenCode CLI，然后[在首次启动时选择 OpenCode](install.md#first-launch)。其他启动问题请参阅[故障排查](troubleshooting.md#desktop-launch)。
+- **后端主机**：按[要求](install.md#requirements)安装 Git 和兼容的 OpenCode CLI。桌面用户可在[首次启动时选择 OpenCode](install.md#first-launch)。
 
 ## 支持开发 {#support-development}
 

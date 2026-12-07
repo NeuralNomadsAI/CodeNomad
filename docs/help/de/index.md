@@ -1,6 +1,6 @@
 # CodeNomad
 
-Das KI-Coding-Cockpit für OpenCode: ein nativer Desktop-, WebAssembly-Browser- und Android-Arbeitsbereich auf Basis von `codenomad-rs` für Entwickler, die viele Agenten über Projekte, lange Unterhaltungen und Git-Worktrees hinweg betreiben.
+Ein OpenCode-Arbeitsbereich für Desktop, Browser und Mobilgeräte mit `codenomad-rs` für viele Agenten, Projekte, lange Gespräche und Git-Worktrees.
 
 [CodeNomad herunterladen](download.md)
 
@@ -8,7 +8,7 @@ Das KI-Coding-Cockpit für OpenCode: ein nativer Desktop-, WebAssembly-Browser- 
 
 ## Lange Arbeit an Missionen übergeben {#missions}
 
-Beschreiben Sie die Arbeit einmal. Der Koordinator der Mission plant sie als Aufgabenbaum, delegiert begrenzte Aufgaben an native OpenCode-Unterhaltungen und meldet Ergebnisse mit ihren Belegen. Führen Sie Arbeit einmalig, zu gewählten Zeiten oder Intervallen oder nach einer bestätigten Projektänderung aus; Erstellen speichert eine pausierte Mission für Ihren ausdrücklichen Start. Playbooks decken Fehlerbehebung, Produktauslieferung und den Vergleich zweier Modelle mit einem blinden Gutachter ab. Siehe [Missionen](missions.md).
+Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Vorgabe ist eine pausierte Mission; **Automatisch starten** startet sie nach dem Erstellen. Siehe [Missionen](missions.md).
 
 ## Vom Smartphone aus weiterarbeiten {#phone-access}
 
@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Einstellungen und Desktop-Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen im Browser | Eingebettete Einstellungen; nur auf dem Host verfügbare Desktop-Steuerung nicht verfügbar |
 | Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
 | Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
-| Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Server-Passwortsitzung | Integrierter QR-Scanner oder Kopplungslink (Fernsteuerung) oder vertrauenswürdige HTTPS-Passwortanmeldung |
+| Authentifizierung | Verwaltete lokale Sitzung oder Kennwort | Kennwort oder Starttoken über Loopback-HTTP; Kopplung über HTTPS | Kopplungslink; Android scannt auch den QR-Code |
 | Installation und Updates | Native App mit signierten In-App-Updates | Bereitgestellt durch `codenomad-rs`; Browser-PWA optional über vertrauenswürdiges HTTPS | Signierte Android-`arm64`-APK mit In-App-Updates über **Installieren und neu starten** oder mobiler Browser/PWA |
 
 Die genauen Grenzen erläutern [Browser-Vorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [Mobil/PWA](mobile.md). Das Verbinden von einem anderen Gerät macht dessen Dateisystem nicht zum Server-Arbeitsbereich.

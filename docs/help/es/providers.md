@@ -84,7 +84,7 @@ Si una clave OpenCode Go ha caducado, crea otra en [OpenCode Console](https://op
 
 Proporciona un token de acceso de Cursor vigente mediante las variables siguientes. Las lecturas Enterprise requieren permiso para leer los datos del panel del equipo; la [API de administración](https://cursor.com/docs/account/teams/admin-api) usa una clave administrativa independiente. Actualiza el token caducado y reinicia el backend con el entorno actualizado.
 
-Establécelas en el entorno del **proceso del backend de CodeNomad** antes de iniciarlo. Cambiar el editor **Variables de entorno** de la sesión no actualiza el `process.env` de un backend en ejecución para estos lectores. Reinicia el backend con el entorno previsto al cambiarlas; no reinicies el servicio compartido de OpenCode solo por una variable del lector de uso.
+Define las variables en el entorno del **servidor CodeNomad** antes de iniciarlo. Reinicia ese servidor para aplicar cambios.
 
 | Integración de uso | Variable de entorno |
 | --- | --- |

@@ -1,8 +1,8 @@
 # הורדת CodeNomad
 
-יישום מקורי חינמי בקוד פתוח (MIT) ל־Windows, ל־macOS, ל־Linux ול־Android. גרסאות שולחן העבודה כוללות את שרת ה־`codenomad-rs` ומתחברות לשירות OpenCode שלכם; בדקו תחילה את [הדרישות](install.md#requirements).
+חופשי וקוד פתוח (MIT). יישום שולחן העבודה כולל את `codenomad-rs` ומתחבר לשירות OpenCode שלכם. בדקו את [הדרישות](install.md#requirements).
 
-## יישומי שולחן העבודה ו־Android {#desktop}
+## יישומי שולחן עבודה ונייד {#desktop}
 
 {{release}}
 
@@ -14,6 +14,7 @@
 | macOS 14 ואילך (תצוגות מקדימות לפי פרופיל) | [ארכיון, Apple Silicon](release:rune-macos-arm64) · [ארכיון, Intel](release:rune-macos-x64) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView. |
 | Linux ‏(glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
 | Android 8.0 ‏(API 26) ואילך | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [מובייל ו־PWA](mobile.md#android-app). |
+| iPhone ו־iPad | [IPA לא חתום](https://github.com/NeuralNomadsAI/CodeNomad/releases) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
 
 גרסאות שולחן העבודה כוללות את היישום המקורי, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך היישום וללא צורך ב־Node.js או ב־npm. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Windows, ב־macOS וב־Linux; ‏macOS ו־Linux משתמשות בתצוגות WebKit עם מגבלות צפיפות וקלט התלויות במנוע. [פרטי פלטפורמות](install.md#desktop-downloads).
 
@@ -27,7 +28,7 @@
 | macOS 14 ואילך | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
 | Linux | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
 
-התקינו בפקודה אחת (מאמתת SHA-256 מול `latest-rune.json`) ועדכנו בהמשך במקום באמצעות `codenomad-rs --upgrade`:
+התקינו בפקודה אחת ועדכנו מאוחר יותר עם `codenomad-rs --upgrade`. המתקין מאמת את הארכיון אם `latest-rune.json` כולל טביעת SHA-256:
 
 ```sh
 # Linux / macOS
@@ -60,7 +61,7 @@ codenomad-rs serve --generate-token
 - **Linux**: הפכו את ה־AppImage לקובץ הרצה (או הריצו עם `--appimage-extract-and-run` אם FUSE אינו זמין); ראו [התקנה ב־Linux](install.md#linux-install).
 - **macOS**: חלצו את `CodeNomad Rune.app`; אם macOS חוסם את ההפעלה הראשונה, ראו [הסגר ב־macOS](troubleshooting.md#macos-quarantine).
 - **Android**: התקינו את ה־APK החתום וצמדו למארח שלכם; ראו [יישום Android](mobile.md#android-app).
-- **כל הפלטפורמות**: התקינו Git ו־OpenCode CLI תואם כמפורט ב־[דרישות](install.md#requirements), ואז [בחרו OpenCode בהפעלה הראשונה](install.md#first-launch). בעיות הפעלה אחרות מכוסות ב־[פתרון בעיות](troubleshooting.md#desktop-launch).
+- **מארח השרת**: התקינו Git ו־CLI תואם של OpenCode לפי [הדרישות](install.md#requirements). בשולחן העבודה, [בחרו OpenCode בהפעלה הראשונה](install.md#first-launch).
 
 ## תמיכה בפיתוח {#support-development}
 

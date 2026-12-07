@@ -1,6 +1,6 @@
 # Mobil ve PWA
 
-Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak bir telefon veya tabletten CodeNomad arka uç ana bilgisayarınızdaki çalışmayı sürdürün. Her iki istemci de ana bilgisayarınıza bağlanır; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır.
+Android veya iPhone/iPad uygulamasıyla, mobil tarayıcıyla veya PWA ile devam edin. Projeler ve ajan yürütmesi bağlı ana makinede kalır.
 
 ## Android uygulaması {#android-app}
 
@@ -24,15 +24,15 @@ Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzer
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın, ardından **Uzaktan Kontrolü başlat** öğesini seçin.
 2. Android uygulamasında eşleştirme QR kodunu taramak için **Sunucu adresi veya bağlantısı** yanındaki QR tarayıcı düğmesine dokunun. Mobil tarayıcıda QR kodunu cihazınızla tarayıp bağlantıyı kullanmaya devam etmek istediğiniz tarayıcıda açın.
-3. Alternatif olarak, [doğrudan erişim](remote-access.md) yapılandırın, ana bilgisayarın ulaşılabilir güvenilir HTTPS URL'sini girin veya açın ve sunucu parolasıyla oturum açın.
+3. Kendi ağınızda [doğrudan erişimi](remote-access.md) yapılandırıp cihazda [doğrudan HTTPS eşleştirme bağlantısını](remote-control.md#direct-https) açın.
 
-Uzaktan Kontrol, cihaz eşleştirmeyi gerektirir; doğrudan bağlantılar yönlendirme, ulaşılabilir bir dinleyici ve kimlik doğrulama gerektirir. İş istasyonunuza ulaşmak için telefonda `localhost`'yi kullanmayın. Site verilerini kaybetmek veya tarayıcı profillerini değiştirmek, yeniden oturum açmayı veya eşleştirmeyi gerektirebilir; bkz. [Uzaktan Kontrol](remote-control.md). Tünel engelliyse bunun yerine güvenilir bir HTTPS adresinde eşleştirin; bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
+Site verilerini sildikten veya profil değiştirdikten sonra [yeniden eşleştirme](remote-control.md#re-pair) gerekebilir.
 
 ## PWA kurun {#install-pwa}
 
 1. Kurulumu destekleyen bir tarayıcıda güvenilir HTTPS üzerinden çalışan CodeNomad URL'sini açın.
 2. Chrome/Edge ve benzeri tarayıcılarda, adres çubuğu yükleme işlemini veya sunulduğunda tarayıcının **Install CodeNomad** işlemini kullanın. iPhone/iPad Safari'de **Share → Add to Home Screen** öğesini kullanın; tam ifade işletim sistemine/tarayıcıya bağlıdır.
-3. Yeni başlatıcıyı açın ve tarayıcı depolama alanı ayrıysa orada oturum açmayı veya eşleştirmeyi tamamlayın.
+3. PWA’yı açın ve depolaması ayrıysa orada eşleştirin.
 
 Kurulum cihaz/tarayıcı ve origin bazındadır. Telefona Node, Git veya OpenCode kurmaz, arka uç başlatmaz veya native masaüstü entegrasyonu sağlamaz. Başlatıcıyı kaldırmak ana bilgisayardaki konuşmaları silmez; erişimi kaldırırken eşleştirilmiş cihazı ayrıca iptal edin.
 

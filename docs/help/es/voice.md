@@ -1,12 +1,12 @@
 # Dictado, reproducción y conversación por voz
 
-Las funciones de voz (dictado, reproducción y conversación de voz en directo) no están disponibles en la aplicación de Android.
+Usa las funciones de voz en escritorio y navegadores compatibles. Las aplicaciones de Android y iPhone/iPad no las incluyen.
 
 ## Configurar Voz {#configure}
 
 Abre **Preferencias → Voz** (**Configuración → Voz** en un navegador o una ventana remota). Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
 
-1. En **Dictado**, elige el [motor del dispositivo](#desktop-dictation) en las preferencias locales de escritorio. El navegador y el móvil solo usan la API.
+1. En **Dictado**, elige el [motor del dispositivo](#desktop-dictation) en las preferencias locales. El navegador usa la API.
 2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
 3. **Reproducción** muestra el **Proveedor**. Ajusta **Voz predeterminada**, **Modo de reproducción** y **Formato de salida** y pulsa **Guardar**.
 

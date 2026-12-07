@@ -25,17 +25,15 @@ To pair again, paste the new link into the connection form on the server or proj
 
 ## Pair over direct HTTPS {#direct-https}
 
-Where the tunnel is blocked but the backend is reachable over trusted HTTPS, for example through a reverse proxy with a real certificate, devices can pair on that address instead. Eligible addresses are this backend's own HTTPS addresses and the HTTPS origins in `CODENOMAD_ALLOWED_ORIGINS` (see [Allowed origins](remote-access.md#upgrading)); loopback names and plain HTTP never pair. Remote Control need not be started.
+Pair directly on one of the server's advertised non-loopback HTTPS addresses. Establish [certificate trust](remote-access.md#tls) on the other device first. You can create this link with the tunnel stopped.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
 2. Under **Direct HTTPS pairing**, pick the **HTTPS address** when several are listed, then choose **Create HTTPS pairing link**.
 3. Open the link on the device, as for a tunnel link. You can click it from another page.
 
-The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited. A reverse proxy must terminate trusted TLS, pass the original `Host` and `Origin` headers, and reach the backend over loopback or a protected network.
+The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.
 
-Such a device connects only through its HTTPS address, never through the tunnel, and **Paired devices** shows that address under its name. Stopping Remote Control neither cancels the link nor disconnects these devices; **Revoke**, 30 days without use, the 32-device limit or removing the address from the configuration ends their access. A browser presenting a revoked or expired device credential on that address cannot fall back to the server password: pair again, or clear the site's data to sign in with the password.
-
-See [available surfaces](#remote-surface), including the direct HTTPS exception for SideCar content. Pairing grants no loopback privileges, even through a proxy on the host.
+The device connects through the HTTPS address shown under its name in **Paired devices**, independently of the tunnel. If its credential expires, you revoke it or the pairing address changes, pair again. See [available surfaces](#remote-surface).
 
 ## Manage paired devices {#paired-devices}
 
@@ -76,17 +74,16 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Surface | Through Remote Control |
 | --- | --- |
 | Normal authenticated UI, workspaces, conversations and SSE | Available to a paired device. |
-| Password login/logout, password changes, local token bootstrap | Unavailable; device credentials are required even if direct authentication is disabled. |
+| Sign-in and sign-out | Pair to sign in. Browser sign-out clears this browser's device credential; use **Revoke** on the host to remove the device. Password administration and token bootstrap require the loopback HTTP listener. |
 | Remote Control status | Readable by a paired device; management is unavailable. Start/Stop, pairing creation, device list and revocation stay on the host access path. |
-| Saved servers and backend relay | Authenticated remote clients can use/manage all host-saved servers when the feature and host capabilities allow it. New server passwords/pairing links require Remote Control or HTTPS, not plain LAN HTTP. See [saved servers](remote-access.md#saved-servers). |
-| Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
-| SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |
-| SideCar registration (`/api/sidecars`) | Available to paired devices and authenticated direct clients. |
+| Saved servers and backend relay | Paired browsers can use or manage host-saved servers when enabled. See [saved servers](remote-access.md#saved-servers). |
+| SideCar content and WebSockets (`/sidecars/`) | Require the host's loopback HTTP listener. A saved server's SideCar can open as a [web preview](browser-sidecars.md#register-sidecar) when supported. |
+| SideCar registration (`/api/sidecars`) | Available to paired devices. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
 | Automation bridge | Unavailable (`/api/opencode-plugin/`). Native desktop capabilities do not become browser capabilities. |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
 
-Use a loopback connection on the host for host-only proxy/WebSocket surfaces and Remote Control management (`/api/remote-control/`). Direct LAN access also requires loopback for these operations; see [Allowed origins](remote-access.md#upgrading).
+The direct HTTPS listener enforces the same host-only boundaries for passwords, SideCar content and Remote Control management.
 
 ## Relay and privacy {#relay-privacy}
 

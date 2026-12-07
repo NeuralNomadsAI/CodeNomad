@@ -34,6 +34,7 @@
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | חבילה / crate | אחריות |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | לקוח מקורי לשולחן עבודה, WebAssembly ו־Android: סביבת עבודה, פקדים ומתאמי פלטפורמה. |
+| `packages/rune-app` (`codenomad-rune-app`) | לקוחות שולחן עבודה, WebAssembly, Android ו־iOS, פקדים ומתאמים. |
 | `packages/server-rs` (`codenomad-rs`) | שרת Rust: פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, שליטה מרחוק, אירועים וקול. |
 | `crates/rune-theme-codenomad` | אסימוני ערכת עיצוב, רכיבי ממשק משותפים, עיבוד Markdown/מתמטיקה וקטלוגי שפה בעשר שפות. |
 | `crates/codenomad-*` | פרוטוקול לקוח (`codenomad-client`), סביבת סקריפטים PsychoScript (`codenomad-panel-script`), תצוגות רשת בשולחן עבודה, תהליך מארח, מעדכן, מתקינים והתראות. |

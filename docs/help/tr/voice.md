@@ -1,12 +1,12 @@
 # Dikte, oynatma ve sesli sohbet
 
-Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) kullanılamıyor.
+Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Android ve iPhone/iPad uygulamalarında bu özellikler yoktur.
 
 ## Ses ayarlarını yapılandırın {#configure}
 
 **Tercihler → Ses** bölümünü açın (tarayıcıda veya uzak pencerede **Ayarlar → Ses**). **Dikte**, **Oynatma** ve **Sohbet** kartlarının her biri kendi durumunu gösterir.
 
-1. Yerel masaüstü uygulamasında **Dikte** kartından [cihazın motorunu](#desktop-dictation) seçin. Tarayıcı ve mobil istemciler yalnızca API kullanır.
+1. Yerel masaüstü ayarlarında **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı API’yi kullanır.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
 3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
 
