@@ -8,5 +8,4 @@ crates/rune-theme-codenomad/assets/catalogues/*.json text eol=lf
 crates/rune-theme-codenomad/src/generated_*.rs text eol=lf
 crates/rune-theme-codenomad/src/git_panel_icons.rs text eol=lf
 crates/rune-theme-codenomad/src/workspace_tree_icons.rs text eol=lf
-dev-docs/rune-components.generated.json text eol=lf
 .github/scripts/*.sh text eol=lf

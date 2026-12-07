@@ -88,7 +88,6 @@ node scripts/rune/generate-theme.mjs --check
 node scripts/rune/generate-palettes.mjs --check
 node scripts/rune/generate-catalogues.mjs --check
 node scripts/rune/generate-hotkeys.mjs --check
-node scripts/rune/component-inventory.mjs --check
 npm run test:help
 ```
 

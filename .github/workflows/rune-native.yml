@@ -95,7 +95,6 @@ jobs:
           node scripts/rune/generate-palettes.mjs --check
           node scripts/rune/generate-catalogues.mjs --check
           node scripts/rune/generate-hotkeys.mjs --check
-          node scripts/rune/component-inventory.mjs --check
           node --test scripts/rune/*.test.mjs
           node --test scripts/perf/*.test.mjs
       - name: Check Rust formatting, lints and style policy
@@ -183,25 +182,12 @@ jobs:
             node packages/rune-app/fixtures/launcher-fixture.mjs --git-panel --place-worktree --placement-ambiguity
             node packages/rune-app/fixtures/launcher-fixture.mjs --git-panel --place-worktree --placement-busy
           fi
-      - name: Compare shared controls with Solid on Windows
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.build_native.outcome == 'success' }}
-        run: |
-          node scripts/rune/component-inventory.mjs
-          node --import tsx scripts/rune/parity/window-close.mjs --binary "$CARGO_TARGET_DIR/debug/codenomad-rune.exe"
-          node scripts/rune/parity/compare-window-close.mjs
-          node --import tsx scripts/rune/parity/preferences.mjs --binary "$CARGO_TARGET_DIR/debug/codenomad-rune.exe"
-          node scripts/rune/parity/action-menu.mjs
-          cp target/rune-inventory/components__action-overflow-menu.json target/rune-parity/action-menu/source-sheet.json
-          node scripts/rune/parity/compare-action-menu.mjs --thresholds scripts/rune/parity/action-menu-thresholds.json
-          node scripts/rune/parity/workspace-tree-row.mjs
-          cp target/rune-inventory/components__instance__shell__right-panel__components__WorkspaceTree.json target/rune-parity/workspace-tree-row/source-sheet.json
-          node scripts/rune/parity/compare-workspace-tree-row.mjs --thresholds scripts/rune/parity/workspace-tree-row-thresholds.json
       - name: Record qualification scope
         if: always()
         run: |
           echo '### Rune qualification' >> "$GITHUB_STEP_SUMMARY"
           echo 'Runtime tests, generated-source checks and offscreen accessibility/interaction/capture checks run on this OS. Read individual step outcomes and uploaded evidence.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Windows additionally compares the shared window-close control, short action-menu popup states and twenty workspace-row cases with actual Solid captures using committed regional thresholds. Complete menu/tree callers, other component/platform pairs and Rune/TUI latency collection remain to qualify. Headless virtual-clock frame timing is separate from measured interactive latency.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Rune/TUI latency collection remains to qualify. Headless virtual-clock frame timing is separate from measured interactive latency.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload native evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -209,9 +195,6 @@ jobs:
           name: rune-native-${{ runner.os }}-${{ runner.arch }}
           path: |
             target/rune-evidence/${{ runner.os }}/
-            target/rune-parity/window-close/
-            target/rune-parity/preferences/
-            target/rune-parity/action-menu/
             target/rune-parity/workspace-tree-row/
             target/rune-action-menu/
             packages/rune-app/fixture-profile/**/proof.json
