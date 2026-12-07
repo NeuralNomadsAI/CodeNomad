@@ -11,6 +11,7 @@ import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
 import { nativePluginBuild } from "../packages/server/scripts/native-plugin-build.mjs"
 import { readMemoryInstructionsCapability } from "../packages/server/src/memory/instructions-capability.ts"
+import { installDesktopPluginPresence } from "../packages/server/src/opencode/desktop-plugin-installation.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 import { spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 
@@ -18,13 +19,9 @@ const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
 const root = await mkdtemp(path.join(await fixtureParent(), "memory-instructions-"))
 const config = path.join(root, "config"), state = path.join(root, "state.json"), plugin = path.join(root, "memory-proof")
-const automation = path.join(root, "automation-proof"), presence = path.join(automation, "presence")
 await mkdir(config)
 await mkdir(plugin)
-await mkdir(presence, { recursive: true })
-await writeFile(path.join(automation, "package.json"), JSON.stringify({ name: "codenomad-automation-proof", type: "module", exports: "./index.mjs" }))
-await writeFile(path.join(automation, "index.mjs"), `import { desktopPlugin } from "./plugin.mjs"; export default desktopPlugin(${JSON.stringify(presence)})`)
-await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("../packages/server/src/opencode/automation/desktop-plugin.ts", import.meta.url))], outfile: path.join(automation, "plugin.mjs") })
+const automation = await build({ ...nativePluginBuild, write: false, entryPoints: [fileURLToPath(new URL("../packages/server/src/opencode/automation/desktop-plugin.ts", import.meta.url))] })
 await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "codenomad-memory-proof", type: "module", exports: "./index.mjs" }))
 await writeFile(state, JSON.stringify({ enabled: false, revision: 0 }))
 await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/memory-instructions/plugin.mjs", import.meta.url))], outfile: path.join(plugin, "index.mjs") })
@@ -61,12 +58,13 @@ const env = await fixtureEnvironment(root, {
   OPENCODE_CONFIG_DIR: config, OPENCODE_DB: path.join(root, "fixture.db"), OPENCODE_CONFIG_PROJECT_DISABLE: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1", OPENCODE_SERVER_PASSWORD: password,
   OPENCODE_CONFIG_CONTENT: JSON.stringify({ update: "disable", snapshots: false, model: "fixture/fixture",
-    plugins: [{ package: plugin, options: { state } }, automation], providers: { fixture: {
+    plugins: [{ package: plugin, options: { state } }], providers: { fixture: {
       package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
     } } }),
 })
 let output = "", spawnError
-await writeFile(path.join(presence, `${randomUUID()}.lease`), "")
+const releaseAutomation = await installDesktopPluginPresence("automation", automation.outputFiles[0].contents,
+  { config, data: path.join(root, "plugin-data") })
 const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
@@ -145,6 +143,8 @@ try {
   assert.match(JSON.stringify(await ownEntry(hooked.descendant.id)), /"revision":2/)
   const refreshed = JSON.stringify(requests.slice(start).find(body => body.stream).messages)
   assert.ok(/revision[^\d]*2/.test(refreshed), "A resumed request receives the fresh entry through the native context-update notice")
+  assert.equal(refreshed.match(/(?:<|&lt;)context key=\\"codenomad\.browser\\"/g)?.length, 1,
+    "The resumed request includes one copy of the browser guide, including notices lowered into user messages")
   console.log("PASS resumed native child refreshes the entry at its next admission through the native context-update notice")
 
   await client.session.instructions.entry.put({ sessionID: hooked.descendant.id, key: "other-owner", value: "OTHER_OWNER_CANARY" })
@@ -162,6 +162,7 @@ try {
   console.log("PASS an independent mandatory native admission gate still rejects input before any provider call or inbox entry")
 } finally {
   try { await stopFixtureChild(child, stopped) } finally {
+    await releaseAutomation()
     provider.closeAllConnections()
     await new Promise(resolve => provider.close(resolve))
     await writeFile(path.join(root, "daemon.log"), output)

@@ -17,6 +17,7 @@ const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SCRIPT_UNITS: usize = 100_000;
 const MAX_EVALUATION_BYTES: usize = 100 * 1024;
 const PRESS_GUIDANCE: &str = "Use press for keys; use fill or fill_form to enter text.";
+const URL_GUIDANCE: &str = "Pass a credential-free HTTP(S) URL as url.";
 
 pub(super) struct Tab<'a> {
     session: &'a str,
@@ -383,6 +384,13 @@ impl<'a> Tab<'a> {
         if input["inspect"] == true {
             return unsupported("target inspection");
         }
+        if matches!(kind, "preview" | "navigate.path") {
+            // OpenCode replaces `unsupported` for navigate.path with advice to retry by path.
+            return failure(
+                "preview_unavailable",
+                &format!("Opening workspace files is not available in the CodeNomad browser. {URL_GUIDANCE}"),
+            );
+        }
         let Some(fields) = fields(kind) else {
             return unsupported(kind);
         };
@@ -395,7 +403,7 @@ impl<'a> Tab<'a> {
             })
         }) {
             let hint = match kind {
-                "tabs.open" | "navigate" => "Pass a credential-free HTTP(S) URL as url.",
+                "tabs.open" | "navigate" => URL_GUIDANCE,
                 "click" => "Use click({tabID, ref}) for one left click.",
                 "press" => PRESS_GUIDANCE,
                 "snapshot" => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
@@ -701,12 +709,7 @@ fn command(kind: &str, action: &Value, files: &Value) -> Result<Value, Value> {
     };
     Ok(match kind {
         "tabs.open" | "navigate" => {
-            let bad_url = || {
-                unavailable(
-                    &format!("browser.{kind} without an allowed URL"),
-                    "Pass a credential-free HTTP(S) URL as url.",
-                )
-            };
+            let bad_url = || unavailable(&format!("browser.{kind} without an allowed URL"), URL_GUIDANCE);
             let url = action["url"].as_str().ok_or_else(bad_url)?;
             let parsed = reqwest::Url::parse(url).map_err(|_| bad_url())?;
             if !matches!(parsed.scheme(), "http" | "https")
@@ -875,7 +878,7 @@ fn map_error(kind: &str, message: &str) -> Value {
     if kind == "click" && message.contains("native file picker") {
         return failure(
             "operation_failed",
-            &format!("{message}. On Windows Rune, use files.upload with the file input ref."),
+            "The native file picker is not available in the CodeNomad browser. On Windows Rune, use files.upload with the file input ref.",
         );
     }
     if message.contains("not implemented")
@@ -956,7 +959,7 @@ pub(super) fn key_refusal(chord: &str) -> Option<&'static str> {
         || (shift && matches!(main.as_str(), "delete" | "del" | "f10"))
         || main == "contextmenu";
     refused.then_some(
-        "Agent input cannot use clipboard or context-menu shortcuts. Use fill or fill_form to enter text and snapshot to read page text.",
+        "Using clipboard or context-menu shortcuts is not available in the CodeNomad browser. Use fill or fill_form to enter text and snapshot to read page text.",
     )
 }
 

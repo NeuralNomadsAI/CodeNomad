@@ -5,15 +5,19 @@ import { followPresence } from "../desktop-plugin-presence"
 const browserGuideKey = "codenomad.browser"
 const browserGuide = `OpenCode's browser skill documents tools.browser.* in Code Mode. The notes below describe CodeNomad's preview.
 A session exposes at most one visible preview. tabs.list/open/focus and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs.
-snapshot returns a bounded page accessibility outline with refs; find narrows it by text. screenshot captures the visible preview as PNG.
+snapshot returns a bounded page accessibility outline with refs; find narrows it by text.
 Refs expire when the document changes, including on navigation or a submission that changes the document.
-click, hover, drag, scroll, select, check and wait are supported. console and network diagnostics depend on the preview engine.
-fill sets text (including accents) in one call; fill_form batches text, select and check fields. press sends a single key or chord.
-In Windows Rune (WebView2), files.upload({tabID, ref, paths}) sets files on a file input. Agent clicks do not open native file pickers.
-In Windows Rune (WebView2), evaluate can inspect page state when snapshots are insufficient.
-Native clicks and text input produce trusted events. Scripted clicks and value changes lack trusted input events (isTrusted=false); anti-bot checks can detect them and framework-controlled inputs may ignore them.
-tabs.open({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported.
+Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, key and text input. macOS and Linux Rune (WebKit) lack those operations; only the scripted paths of click and fill can work there.
+click uses a script for boxless left-click targets and native select options. fill uses a scripted value setter for controls such as date and color inputs, or for appending where a field has no caret API.
+Native pointer and text input produce trusted events. Scripted clicks and value setters can emit untrusted events (isTrusted=false), which anti-bot checks can detect and framework-controlled inputs may ignore.
+fill sets text (including accents) in one call where supported; fill_form batches text, select and check fields. press sends one key or chord. console and network diagnostics depend on the preview engine.
+Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on file inputs and evaluate for page inspection. Agent clicks do not open native file pickers.
+tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported.
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`
+
+// OpenCode renders entries as keyed blocks in the prefix and as system messages
+// in chronological history. Those history messages can lack stored metadata.
+const guideUpdate = /^(?:The context under "codenomad\.browser" changed and supersedes the previous value:\n)?<context key="codenomad\.browser">\n[\s\S]*?^<\/context>$|^The context under "codenomad\.browser" no longer applies\. Disregard it\.$/m
 
 // Definitions follow backend presence. Per-session routing remains authoritative.
 export function desktopPlugin(presenceDirectory: string | readonly string[]): Plugin.Plugin {
@@ -29,8 +33,31 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
         })
         try {
           const guide = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
-            ? await ctx.session.hook("context", async ({ sessionID, system }) => {
-              if (system.some(part => part.text.includes(browserGuide))) return
+            ? await ctx.session.hook("context", async ({ sessionID, system, messages }) => {
+              let seen = false
+              const keepLatest = (text: string) => {
+                if (!guideUpdate.test(text)) return text
+                if (seen) return text.replace(guideUpdate, "").trim()
+                seen = true
+                return text
+              }
+              for (let index = messages.length - 1; index >= 0; index--) {
+                const message = messages[index]
+                if (message.role !== "system" || !message.content.some(part => part.type === "text" && guideUpdate.test(part.text))) continue
+                const content = message.content
+                  .map(part => part.type === "text" ? { ...part, text: keepLatest(part.text) } : part)
+                  .filter(part => part.type !== "text" || part.text !== "")
+                if (content.length || message.tools) messages[index] = { ...message, content }
+                else messages.splice(index, 1)
+              }
+              for (let index = system.length - 1; index >= 0; index--) {
+                const part = system[index]
+                const text = keepLatest(part.text)
+                if (text === part.text) continue
+                if (text) system[index] = { ...part, text }
+                else system.splice(index, 1)
+              }
+              if (seen) return
               // The native entry list was already read for this request.
               system.push({ type: "text", text: `<context key="${browserGuideKey}">\n${browserGuide}\n</context>` })
               try {

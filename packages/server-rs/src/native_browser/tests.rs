@@ -569,6 +569,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             // Clipboard shortcut refusal
             let refused = tab.run(&json!({"action":{"type":"press","key":"Control+C"}}), &owners).await;
             assert_eq!(refused["code"], "operation_failed");
+            assert!(refused["message"].as_str().unwrap().contains("not available in the CodeNomad browser"));
             assert!(refused["message"].as_str().unwrap().contains("fill or fill_form"));
 
             // Stale ref -> stale_ref
@@ -576,6 +577,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert_eq!(stale["code"], "stale_ref");
             let picker = tab.run(&json!({"action":{"type":"click","ref":"e_file"}}), &owners).await;
             assert_eq!(picker["code"], "operation_failed");
+            assert!(picker["message"].as_str().unwrap().contains("not available in the CodeNomad browser"));
             assert!(picker["message"].as_str().unwrap().contains("use files.upload with the file input ref"));
 
             // Unhonored option -> unsupported
@@ -585,9 +587,14 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let interactive = tab.run(&json!({"action":{"type":"snapshot","interactive":true}}), &owners).await;
             assert_eq!(interactive["code"], "unsupported");
             assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
-            let open_path = tab.run(&json!({"action":{"type":"tabs.open","path":"index.html"}}), &owners).await;
-            assert_eq!(open_path["code"], "unsupported");
-            assert!(open_path["message"].as_str().unwrap().contains("Pass a credential-free HTTP(S) URL"));
+            for action in [
+                json!({"type":"preview","path":"index.html"}),
+                json!({"type":"navigate.path","tabID":"tab_fixture","path":"index.html"}),
+            ] {
+                let path = tab.run(&json!({"action":action}), &owners).await;
+                assert_eq!(path["code"], "preview_unavailable");
+                assert!(path["message"].as_str().unwrap().contains("Pass a credential-free HTTP(S) URL"));
+            }
             let unsupported = tab.run(&json!({"action":{"type":"tabs.close"}}), &owners).await;
             let message = unsupported["message"].as_str().unwrap();
             assert!(message.contains("not available in the CodeNomad browser"));
