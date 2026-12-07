@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -12,6 +13,7 @@ const COMMAND: Duration = Duration::from_secs(55);
 const MAX_WAIT_MS: u64 = 30_000;
 const PAGE_WAIT_MS: u64 = 15_000;
 const LOAD_POLL: Duration = Duration::from_millis(100);
+const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 
 pub(super) struct Tab<'a> {
     session: &'a str,
@@ -114,6 +116,7 @@ impl<'a> Tab<'a> {
             self.details = Value::Null;
         }
         self.details["loading"] = json!(next["loading"] == true);
+        self.details["fileUpload"] = json!(next["fileUpload"] == true);
         for field in ["url", "title", "canGoBack", "canGoForward"] {
             if let Some(value) = next.get(field) {
                 self.details[field] = value.clone();
@@ -545,7 +548,11 @@ impl<'a> Tab<'a> {
             return success(value);
         }
 
-        let command = match command(kind, action) {
+        // Only the hold channel can carry a full upload; older previews cannot receive it.
+        if kind == "files.upload" && (self.window.is_none() || self.details["fileUpload"] != true) {
+            return unsupported(kind);
+        }
+        let command = match command(kind, action, &input["files"]) {
             Ok(command) => command,
             Err(err) => return err,
         };
@@ -567,7 +574,7 @@ impl<'a> Tab<'a> {
             if kind == "tabs.open" {
                 self.id = tab_id();
             }
-        } else if matches!(kind, "click" | "press") && done["pageChanged"] == true {
+        } else if matches!(kind, "click" | "press" | "files.upload") && done["pageChanged"] == true {
             // Input that moved the page on (followed link, submitted form) succeeded (#1762).
             self.refresh(owners).await;
             if self.target.is_none() || self.id != prev_tab_id {
@@ -605,7 +612,7 @@ impl<'a> Tab<'a> {
                 };
                 let bytes =
                     data.len() * 3 / 4 - data.bytes().rev().take_while(|&b| b == b'=').count().min(data.len() * 3 / 4);
-                if bytes > 5 * 1024 * 1024 || done["image"]["mime"] != "image/png" {
+                if bytes > MAX_FILE_BYTES || done["image"]["mime"] != "image/png" {
                     return failure(
                         "operation_failed",
                         "The screenshot is unavailable or exceeds the 5 MiB file limit.",
@@ -631,6 +638,7 @@ fn fields(kind: &str) -> Option<&'static [&'static str]> {
         "snapshot" => &["ref", "maxChars", "maxLines"],
         "find" => &["text", "maxChars", "maxLines"],
         "click" | "hover" => &["ref"],
+        "files.upload" => &["ref", "paths"],
         "drag" => &["from", "to"],
         "fill" => &["ref", "text"],
         "fill_form" => &["fields"],
@@ -658,7 +666,7 @@ fn default_option(key: &str, value: &Value) -> bool {
     }
 }
 
-fn command(kind: &str, action: &Value) -> Result<Value, Value> {
+fn command(kind: &str, action: &Value, files: &Value) -> Result<Value, Value> {
     let req_ref = |field: &str, msg: &str| {
         action[field].as_str().map(clean_ref).filter(|r| !r.is_empty()).ok_or_else(|| failure("operation_failed", msg))
     };
@@ -695,6 +703,12 @@ fn command(kind: &str, action: &Value) -> Result<Value, Value> {
         }
         "back" | "forward" | "reload" | "screenshot" => json!({"action": kind}),
         "click" => json!({ "action": "click", "ref": req_ref("ref", "click requires ref.")?, "noFilePicker": true }),
+        "files.upload" => {
+            let reference = req_ref("ref", "files.upload requires a file input ref.")?;
+            // OpenCode authorizes lexical and resolved paths, then reads regular files into
+            // Command.files. Never open action.paths here: OpenCode may use a different filesystem.
+            json!({"action": "upload", "ref": reference, "files": upload_files(&action["paths"], files)?})
+        }
         "hover" => json!({ "action": "hover", "ref": req_ref("ref", "hover requires ref.")? }),
         "drag" => json!({
             "action": "drag",
@@ -738,6 +752,30 @@ fn command(kind: &str, action: &Value) -> Result<Value, Value> {
         }),
         _ => return Err(unsupported(kind)),
     })
+}
+
+fn upload_files(paths: &Value, files: &Value) -> Result<Vec<Value>, Value> {
+    let invalid = || failure("operation_failed", "OpenCode did not provide the requested upload files.");
+    let paths = paths
+        .as_array()
+        .filter(|paths| (1..=8).contains(&paths.len()) && paths.iter().all(Value::is_string))
+        .ok_or_else(invalid)?;
+    let files = files.as_array().filter(|files| files.len() == paths.len()).ok_or_else(invalid)?;
+    let mut remaining = MAX_FILE_BYTES;
+    files
+        .iter()
+        .map(|file| {
+            let name = file["name"].as_str().filter(|s| !s.is_empty() && s.len() <= 2_048).ok_or_else(invalid)?;
+            let data = file["data"].as_str().ok_or_else(invalid)?;
+            let too_large = || failure("operation_failed", "The selected upload files exceed 5 MiB in total.");
+            if data.len() > remaining.div_ceil(3) * 4 {
+                return Err(too_large());
+            }
+            let bytes = STANDARD.decode(data).map_err(|_| invalid())?.len();
+            remaining = remaining.checked_sub(bytes).ok_or_else(too_large)?;
+            Ok(json!({"name": name, "data": data}))
+        })
+        .collect()
 }
 
 fn is_page_moved(message: &str) -> bool {
@@ -881,4 +919,30 @@ fn success(value: Value) -> Value {
 
 pub(super) fn failure(code: &str, message: &str) -> Value {
     json!({"type": "failure", "code": code, "message": message.chars().take(2_000).collect::<String>()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_forwards_only_authorized_bytes_and_bounds_the_batch() {
+        let action = json!({"ref":"@e4","paths":["../CV.pdf"]});
+        let files = json!([{"id":"file_1","name":"CV.pdf","mime":"application/pdf","data":"YWJj"}]);
+        assert_eq!(
+            command("files.upload", &action, &files).unwrap(),
+            json!({"action":"upload","ref":"e4","files":[{"name":"CV.pdf","data":"YWJj"}]})
+        );
+        assert!(command("files.upload", &action, &json!([])).is_err());
+        assert!(command("files.upload", &action, &json!([{"name":"CV.pdf","data":"bad!"}])).is_err());
+        let action = json!({"ref":"e4","paths":["one","two"]});
+        let mut files = json!([
+            {"name":"one","data":STANDARD.encode(vec![0; MAX_FILE_BYTES - 1])},
+            {"name":"two","data":"YQ=="}
+        ]);
+        assert!(command("files.upload", &action, &files).is_ok());
+        files[1]["data"] = json!("YWI=");
+        assert!(command("files.upload", &action, &files).unwrap_err()["message"].as_str().unwrap().contains("5 MiB"));
+        assert_eq!(map_error("files.upload", "File uploads are not supported on this platform")["code"], "unsupported");
+    }
 }

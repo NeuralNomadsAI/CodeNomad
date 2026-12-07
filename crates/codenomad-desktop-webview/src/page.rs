@@ -84,6 +84,13 @@ pub enum PageOp {
     SetFileChooserIntercept {
         enabled: bool,
     },
+    DescribeFileInput {
+        node: u64,
+    },
+    SetFileInputFiles {
+        node: u64,
+        files: Vec<String>,
+    },
     ResponseBody {
         request: String,
         session: Option<String>,
@@ -131,8 +138,22 @@ impl PageOp {
             | Self::History
             | Self::Screenshot
             | Self::SetFileChooserIntercept { .. } => Ok(()),
-            Self::Resolve { node } | Self::ScrollIntoView { node } | Self::Geometry { node } => {
+            Self::Resolve { node }
+            | Self::ScrollIntoView { node }
+            | Self::Geometry { node }
+            | Self::DescribeFileInput { node } => {
                 if *node == 0 || *node > MAX_SAFE_INT {
+                    return Err(WebViewError::InvalidBounds);
+                }
+                Ok(())
+            }
+            Self::SetFileInputFiles { node, files } => {
+                Self::DescribeFileInput { node: *node }.validate()?;
+                if !(1..=8).contains(&files.len())
+                    || files
+                        .iter()
+                        .any(|file| !std::path::Path::new(file).is_absolute())
+                {
                     return Err(WebViewError::InvalidBounds);
                 }
                 Ok(())
@@ -338,6 +359,8 @@ pub(crate) fn webkit_request_json(
         | PageOp::Screenshot
         | PageOp::History
         | PageOp::SetFileChooserIntercept { .. }
+        | PageOp::DescribeFileInput { .. }
+        | PageOp::SetFileInputFiles { .. }
         | PageOp::ResponseBody { .. } => return Err(WebViewError::UnsupportedPlatform),
     }
     if let Some(doc) = expected_document {
@@ -438,6 +461,10 @@ mod tests {
         assert!(!json.contains('\u{2028}'));
         assert_eq!(
             webkit_request_json(&PageOp::Screenshot, None),
+            Err(WebViewError::UnsupportedPlatform)
+        );
+        assert_eq!(
+            webkit_request_json(&PageOp::DescribeFileInput { node: 42 }, None),
             Err(WebViewError::UnsupportedPlatform)
         );
     }

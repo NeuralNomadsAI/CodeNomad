@@ -329,15 +329,33 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
     let channel_address = format!("{second}/channel");
     let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
     let view = async {
-        for expected in ["browser.probe", "browser.execute"] {
+        for (index, expected) in
+            ["browser.probe", "browser.execute", "browser.probe", "browser.probe", "browser.execute"]
+                .into_iter()
+                .enumerate()
+        {
             let request: Value = http.get(&channel_address).send().await.unwrap().json().await.unwrap();
             assert_eq!(request["method"], expected);
             assert_eq!(request["params"]["workspaceIDs"], json!(["second"]));
             let value = if expected == "browser.probe" {
-                ready.clone()
+                let mut probe = ready.clone();
+                if index == 3 {
+                    probe["fileUpload"] = json!(true);
+                }
+                probe
             } else {
                 assert_eq!(request["params"]["target"], "secondary:1");
-                json!({"snapshot":"- heading \"Secondary\"","url":"https://example.test/"})
+                match request["params"]["command"]["action"].as_str() {
+                    Some("snapshot") => json!({"snapshot":"- heading \"Secondary\"","url":"https://example.test/"}),
+                    Some("upload") => {
+                        assert_eq!(
+                            request["params"]["command"],
+                            json!({"action":"upload","ref":"e1","files":[{"name":"CV.pdf","data":"YWJj"}]})
+                        );
+                        json!({"url":"https://example.test/"})
+                    }
+                    other => panic!("unexpected command {other:?}"),
+                }
             };
             assert_eq!(
                 http.post(&channel_address)
@@ -352,10 +370,19 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
     };
     let run = async {
         let mut tab = tab::Tab::new("ses_test", &app.native_browser);
-        tab.run(&json!({"action":{"type":"snapshot"}}), &["second".into()]).await
+        let owners = ["second".into()];
+        let snapshot = tab.run(&json!({"action":{"type":"snapshot"}}), &owners).await;
+        assert_eq!(snapshot["result"]["value"]["content"], "- heading \"Secondary\"");
+        let tab_id = snapshot["result"]["value"]["tab"]["id"].clone();
+        let command = json!({
+            "action":{"type":"files.upload","tabID":tab_id,"ref":"@e1","paths":["../CV.pdf"]},
+            "files":[{"name":"CV.pdf","data":"YWJj"}]
+        });
+        assert_eq!(tab.run(&command, &owners).await["code"], "unsupported");
+        let upload = tab.run(&command, &owners).await;
+        assert_eq!(upload["result"]["value"]["id"], tab_id);
     };
-    let (_, outcome) = tokio::join!(view, run);
-    assert_eq!(outcome["result"]["value"]["content"], "- heading \"Secondary\"");
+    tokio::join!(view, run);
     assert_eq!(http.delete(second).send().await.unwrap().status(), Status::NO_CONTENT);
     assert_eq!(http.get(channel_address).send().await.unwrap().status(), Status::NOT_FOUND);
     stop.cancel();

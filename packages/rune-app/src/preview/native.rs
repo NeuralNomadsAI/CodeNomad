@@ -391,10 +391,10 @@ impl PlatformHost {
         self.comment_read = None;
         self.profile = None;
         self.last_geometry = None;
-        self.document = Document::default();
         if let Some(mut view) = self.view.take() {
             view.close();
         }
+        self.document = Document::default();
         self.active_key = None;
         self.active_restricted = false;
         self.failed_key = None;

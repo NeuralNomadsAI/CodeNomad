@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::{
     PlatformHost, ViewKind, WebViewEvent, native_browser_hold,
     native_browser_page::{self, PageBegin, PageRunner},
-    native_browser_snapshot,
+    native_browser_snapshot, native_browser_upload,
 };
 use crate::{State, backend::Backend};
 
@@ -47,6 +47,7 @@ enum PageStep {
     Op {
         lease: u64,
         op: PageOp,
+        upload: Option<tempfile::TempDir>,
         reply: Sender<Reply>,
     },
     Snapshot {
@@ -108,7 +109,7 @@ pub(super) async fn from_relay(command: &Value, stopped: Receiver<()>) -> Reply 
     .await
 }
 
-async fn submit(method: &str, params: Value, expires: Instant, cancelled: Cancelled) -> Reply {
+async fn submit(method: &str, mut params: Value, expires: Instant, cancelled: Cancelled) -> Reply {
     let (sender, wake) = CHANNEL
         .lock()
         .unwrap()
@@ -119,7 +120,7 @@ async fn submit(method: &str, params: Value, expires: Instant, cancelled: Cancel
             .as_str()
             .is_some_and(native_browser_page::is_page_action)
     {
-        let command = params["command"].clone();
+        let command = params["command"].take();
         let dropped = Arc::new(AtomicBool::new(false));
         let runner_dropped = dropped.clone();
         let cancelled: Cancelled =
@@ -242,7 +243,36 @@ impl PageRunner for BridgeRunner {
     async fn op(&mut self, op: PageOp) -> Result<Value, String> {
         let lease = self.lease.ok_or("Browser preview target changed")?;
         let (reply, rx) = bounded(1);
-        self.round_trip(PageStep::Op { lease, op, reply }, rx).await
+        self.round_trip(
+            PageStep::Op {
+                lease,
+                op,
+                upload: None,
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+
+    async fn set_files(&mut self, node: u64, files: Value) -> Result<Value, String> {
+        let lease = self.lease.ok_or("Browser preview target changed")?;
+        self.live()?;
+        let (directory, files) =
+            tokio::task::spawn_blocking(move || native_browser_upload::stage(&files))
+                .await
+                .map_err(|_| "Rune could not prepare temporary upload files.")??;
+        let (reply, rx) = bounded(1);
+        self.round_trip(
+            PageStep::Op {
+                lease,
+                op: PageOp::SetFileInputFiles { node, files },
+                upload: Some(directory),
+                reply,
+            },
+            rx,
+        )
+        .await
     }
 
     async fn snapshot(&mut self, command: Value) -> Result<Value, String> {
@@ -432,6 +462,9 @@ pub(super) struct Document {
     pub(super) success: bool,
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
+    // Chromium File objects can read their backing paths lazily, even after navigation.
+    // Keep admitted batches until the WebView closes; refuse new batches rather than evict live files.
+    uploads: Vec<tempfile::TempDir>,
     /// Set while the view shows a proxied preview: the agent reads the site's own addresses.
     pub(super) site: Option<super::bridge::Site>,
     /// A proxied view left its site: the agent of another machine does not read what this
@@ -848,6 +881,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
         PageStep::Op {
             lease: id,
             op,
+            upload,
             reply,
         } => {
             let is_cleanup = matches!(
@@ -873,6 +907,18 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
             let is_screenshot = matches!(op, PageOp::Screenshot);
             let expected_doc =
                 platform(s, lease.view).and_then(|p| p.document().read_token.clone());
+            if let Some(directory) = upload {
+                let Some(host) = platform_mut(s, lease.view) else {
+                    let _ = reply.try_send(Err("Browser preview target changed".into()));
+                    return;
+                };
+                let uploads = &mut host.document_mut().uploads;
+                if uploads.len() >= 16 {
+                    let _ = reply.try_send(Err("This preview has reached its temporary upload limit. Close and reopen the preview to upload more files.".into()));
+                    return;
+                }
+                uploads.push(directory);
+            }
             let (sender, content) = bounded(1);
             let wake = s.wake.clone();
             let started = platform(s, lease.view)
@@ -1027,7 +1073,8 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
                 .collect();
             let url: String = doc.url.chars().take(16_384).collect();
             json!({"owns":true,"available":true, "target":doc.witness(), "registration":doc.registration,
-                "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward})
+                "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward,
+                "fileUpload":cfg!(target_os = "windows")})
         } else {
             json!({"owns":true,"available":false})
         };

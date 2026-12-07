@@ -826,6 +826,7 @@ dependencies = [
  "rune-theme-codenomad",
  "serde_json",
  "sys-locale",
+ "tempfile",
  "tokio",
  "url",
  "wasm-bindgen",

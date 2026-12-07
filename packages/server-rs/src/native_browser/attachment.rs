@@ -245,8 +245,9 @@ impl Connection<'_> {
         }
         let response = request.json(&json!({"input":input})).send().await.map_err(|_| "Browser RPC unavailable")?;
         let status = response.status();
-        let body =
-            crate::opencode::read_json(response, 1024 * 1024).await.map_err(|_| "Invalid browser RPC response")?;
+        // A command can carry up to 5 MiB of upload bytes as base64.
+        let limit = if method == "command" { 8 * 1024 * 1024 } else { 1024 * 1024 };
+        let body = crate::opencode::read_json(response, limit).await.map_err(|_| "Invalid browser RPC response")?;
         if !status.is_success() {
             return Err(body["type"].as_str().unwrap_or("Browser RPC refused").chars().take(200).collect());
         }
