@@ -177,7 +177,13 @@ impl Panel {
                 self.refresh();
             }
         }
-        let settled = !self.busy(Kind::Summaries) && !self.lanes[Kind::Summaries as usize].owed;
+        // The detail of the Mission being deleted may hold a newer revision than its row.
+        let settled = !self.busy(Kind::Summaries)
+            && !self.lanes[Kind::Summaries as usize].owed
+            && !self
+                .one_time
+                .deleting()
+                .is_some_and(|id| self.detail.loading(id));
         let (summaries, detail) = (&self.summaries, &self.detail);
         self.one_time
             .advance_delete(&self.backend, &self.wake, settled, |id| {

@@ -483,6 +483,14 @@ impl OneTimeController {
         }
     }
 
+    /// The Mission of the open deletion.
+    pub(in crate::missions) fn deleting(&self) -> Option<&str> {
+        match &self.mode {
+            Some(Mode::Delete(draft)) => Some(&draft.mission_id),
+            _ => None,
+        }
+    }
+
     /// A confirmation by the user: deletes the newest revision the directory shows, with its
     /// own automatic stale-revision resend.
     pub(in crate::missions) fn reconfirm_delete(&mut self, current: Option<u64>) {
