@@ -9,7 +9,7 @@ use codenomad_client::{
     missions::{
         Cleanup, CreateMissionOutcome, CreatedMission, CreationReceipt, DeleteMissionOutcome,
         DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome,
-        is_auth_expired, request_id,
+        is_auth_expired, never_sent, request_id,
     },
     settings::missions::mission_defaults_for,
 };
@@ -140,11 +140,14 @@ impl OneTimeController {
                     let (outcome, sent) = match sessions {
                         Ok(sessions) => {
                             request.delete_managed_sessions = sessions;
-                            let outcome = backend
-                                .delete_mission(&mission_id, &request)
-                                .await
-                                .unwrap_or(DeleteMissionOutcome::Unconfirmed);
-                            (outcome, Some(sessions))
+                            match backend.delete_mission(&mission_id, &request).await {
+                                Ok(outcome) => (outcome, Some(sessions)),
+                                // Never received: a retry reads the preference again.
+                                Err(error) if never_sent(&error) => {
+                                    (DeleteMissionOutcome::Unconfirmed, None)
+                                }
+                                Err(_) => (DeleteMissionOutcome::Unconfirmed, Some(sessions)),
+                            }
                         }
                         Err(outcome) => (outcome, None),
                     };

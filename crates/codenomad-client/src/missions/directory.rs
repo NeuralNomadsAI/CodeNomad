@@ -40,6 +40,21 @@ pub fn is_auth_expired(error: &crate::history::Error) -> bool {
         == Some(reqwest::StatusCode::UNAUTHORIZED)
 }
 
+/// The request failed before any connection to the server, so the server never received it.
+pub fn never_sent(error: &crate::history::Error) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_connect)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = error;
+        false
+    }
+}
+
 impl std::fmt::Display for DirectoryChanged {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Mission directory changed")

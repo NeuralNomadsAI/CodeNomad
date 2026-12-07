@@ -213,29 +213,27 @@ impl Panel {
 
     pub(in crate::missions) fn open_delete_mission(&mut self, id: &str) {
         self.overflow_menu_open = false;
-        // A restored selection beyond the loaded rows deletes from its loaded detail.
-        let row_title = self
+        // The newer of the row and the loaded detail names and versions the deletion; a restored
+        // selection beyond the loaded rows deletes from its detail alone.
+        let row = self
             .summaries
             .iter()
             .find(|row| row.id == id)
-            .map(|row| title(row).to_owned());
-        let detail_title = self
+            .map(|row| (row.revision, title(row).to_owned()));
+        let detail = self
             .detail
             .snapshot
             .as_ref()
             .filter(|s| s.header.root.id == id)
             .map(|s| {
                 let root = &s.header.root;
-                root.title
-                    .as_deref()
-                    .filter(|text| !text.is_empty())
-                    .unwrap_or(&root.excerpt)
-                    .to_owned()
+                let name = root.title.as_deref().filter(|text| !text.is_empty());
+                (root.revision, name.unwrap_or(&root.excerpt).to_owned())
             });
-        let (Some(mission_title), Some(revision)) = (
-            row_title.or(detail_title),
-            known_revision(&self.summaries, &self.detail, id),
-        ) else {
+        let Some((revision, mission_title)) = (match (row, detail) {
+            (Some(row), Some(detail)) => Some(if detail.0 >= row.0 { detail } else { row }),
+            (row, detail) => row.or(detail),
+        }) else {
             return;
         };
         let revision = revision.max(1);

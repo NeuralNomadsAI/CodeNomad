@@ -428,11 +428,12 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
             Some("revision-conflict") => DeleteMissionOutcome::RevisionConflict,
             _ => DeleteMissionOutcome::Unconfirmed,
         },
-        StatusCode::SERVICE_UNAVAILABLE
-            if error_code(body).as_deref() == Some("control-pending") =>
-        {
-            DeleteMissionOutcome::ControlPending
-        }
+        StatusCode::SERVICE_UNAVAILABLE => match error_code(body).as_deref() {
+            Some("control-pending") => DeleteMissionOutcome::ControlPending,
+            // The deletion is recorded; the directory's cleanups lane retries what remains.
+            Some("cleanup-pending") => DeleteMissionOutcome::PendingCleanup,
+            _ => DeleteMissionOutcome::Unconfirmed,
+        },
         _ => DeleteMissionOutcome::Unconfirmed,
     }
 }
