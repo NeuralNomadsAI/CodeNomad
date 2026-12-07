@@ -458,6 +458,8 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
                 "checked" if cmd["ref"] == "e_box" => {
                     Ok(json!({ "checked": checked_flag.load(Ordering::Relaxed), "url": *url_cell.lock().unwrap() }))
                 }
+                "evaluate" if cmd["script"] == "large" => Ok(json!({ "value": "a".repeat(100 * 1024) })),
+                "evaluate" => Ok(json!({ "value": { "seen": cmd["ref"] }, "url": *url_cell.lock().unwrap() })),
                 "hover" | "drag" | "type" | "select" | "scroll" | "press" => {
                     Ok(json!({ "url": *url_cell.lock().unwrap() }))
                 }
@@ -531,6 +533,17 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             ]}}), &owners).await;
             assert_eq!(form["type"], "success");
 
+            let evaluate = |script: &str| json!({"action":{
+                "type":"evaluate","tabID":tab.state()["focusedTabID"],"script":script,"ref":"@e4"
+            }, "generation":tab.state()["tabs"][0]["generation"]});
+            let script = evaluate("el => el.id");
+            let large = evaluate("large");
+            let evaluated = tab.run(&script, &owners).await;
+            assert_eq!(evaluated["result"]["value"]["tab"], tab.state()["tabs"][0]);
+            assert_eq!(evaluated["result"]["value"]["value"], json!({ "seen": "e4" }));
+            assert_eq!(tab.run(&large, &owners).await["code"], "operation_failed");
+            let script_claim = tab.claim(&script, &evaluated).unwrap();
+
             // Interactive actions: hover, drag, fill, select, scroll, press, back, reload
             for action in [
                 json!({"type":"hover","ref":"@e1"}),
@@ -586,6 +599,8 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let followed = tab.run(&json!({"action":{"type":"click","ref":"e_link"}}), &owners).await;
             assert_eq!(followed["type"], "success");
             assert_eq!(followed["result"]["value"]["url"], "https://example.test/next");
+            assert!(!tab.retains(script_claim));
+            assert_eq!(tab.run(&script, &owners).await["code"], "document_changed");
 
             // Stale generation fails with document_changed
             let wrong_gen = tab.run(&json!({"action":{"type":"hover","ref":"e1"},"generation":1}), &owners).await;

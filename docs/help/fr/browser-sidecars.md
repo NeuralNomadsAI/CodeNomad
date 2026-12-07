@@ -36,7 +36,7 @@ Les aperçus natifs partagent cookies, connexions et stockage de site entre proj
 
 Chaque session a un seul aperçu natif. Si un onglet dupliqué affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer dans la même fenêtre. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire permet de rouvrir l’aperçu ailleurs.
 
-Tant qu’une fenêtre de bureau affiche une conversation, ses agents peuvent ouvrir, naviguer dans et capturer l’instantané de l’aperçu natif visible avec les outils de navigateur d’OpenCode (OpenCode 2.4 ou ultérieur) ; l’exécution arbitraire de scripts dans la page est refusée. L’agent ouvre l’aperçu dans son onglet propriétaire ou, à défaut, dans le dernier onglet utilisé pour la session. Les actions sur la page ciblent l’aperçu natif visible. Les pages se chargent par le réseau de cet ordinateur, comme dans l’aperçu affiché : `localhost` désigne donc cet ordinateur, même quand OpenCode tourne dans WSL.
+Tant qu’une fenêtre de bureau affiche une conversation, ses agents peuvent ouvrir l’aperçu natif visible, y naviguer et en prendre un instantané avec les outils de navigateur d’OpenCode (OpenCode 2.4 ou ultérieur). L’agent ouvre l’aperçu dans son onglet propriétaire ou, à défaut, dans le dernier onglet utilisé pour la session. Les actions sur la page ciblent l’aperçu natif visible. Les pages se chargent par le réseau de cet ordinateur, comme dans l’aperçu affiché : `localhost` désigne donc cet ordinateur, même quand OpenCode tourne dans WSL.
 
 L’agent prend un instantané avant d’agir sur l’aperçu ou de le capturer. Si l’aperçu change, la commande s’arrête au lieu de viser un autre aperçu.
 
@@ -44,7 +44,7 @@ Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aper�
 
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
-| Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité de pixels |
+| Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation et instantané de l’aperçu visible de la session. Si l’aperçu se charge sans relais, exécution de JavaScript (`browser.evaluate`) dans la page principale ou sur un élément référencé. | Émulation d’identité Android/Chromium, tactile et densité de pixels |
 | Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
 | Application Android | Aperçu intégré Android WebView | Aucune cible locale de bureau | S’adapte à la zone d’aperçu disponible |
 | Navigateur web / vue distante | Iframe de repli | Aucune cible locale de bureau | Dimensions seules |

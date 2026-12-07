@@ -1,14 +1,15 @@
 //! Closed semantic page operations for desktop native WebViews.
 //!
-//! Callers never supply protocol method names or JavaScript source: every operation belongs
-//! to a fixed allowlist mapped by the host to CDP (Windows WebView2) or the fixed isolated-world
-//! WebKit reader (macOS `WKWebView`, Linux `WebKitGTK`).
+//! The host maps each operation to fixed protocol calls or the isolated-world WebKit reader.
+//! Only the session preview's `Evaluate` operation takes agent JavaScript.
 use crate::WebViewError;
+use std::time::Instant;
 
 const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
 const MAX_COORD: f64 = 10_000_000.0;
 const MAX_HANDLE_LEN: usize = 512;
 const MAX_TEXT_ARG_LEN: usize = 200_000;
+pub const MAX_SCRIPT_UNITS: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageArg {
@@ -73,6 +74,11 @@ pub enum PageOp {
         function: &'static str,
         handle: Option<String>,
         args: Vec<PageArg>,
+    },
+    Evaluate {
+        script: String,
+        handle: Option<String>,
+        deadline: Instant,
     },
     Pointer(PointerEvent),
     Wheel(WheelEvent),
@@ -195,6 +201,16 @@ impl PageOp {
                     if !ok {
                         return Err(WebViewError::InvalidBounds);
                     }
+                }
+                Ok(())
+            }
+            Self::Evaluate { script, handle, .. } => {
+                if script.encode_utf16().count() > MAX_SCRIPT_UNITS
+                    || handle
+                        .as_deref()
+                        .is_some_and(|handle| !valid_handle(handle))
+                {
+                    return Err(WebViewError::InvalidBounds);
                 }
                 Ok(())
             }
@@ -361,7 +377,8 @@ pub(crate) fn webkit_request_json(
         | PageOp::SetFileChooserIntercept { .. }
         | PageOp::DescribeFileInput { .. }
         | PageOp::SetFileInputFiles { .. }
-        | PageOp::ResponseBody { .. } => return Err(WebViewError::UnsupportedPlatform),
+        | PageOp::ResponseBody { .. }
+        | PageOp::Evaluate { .. } => return Err(WebViewError::UnsupportedPlatform),
     }
     if let Some(doc) = expected_document {
         if doc.is_empty() || doc.len() > 128 {

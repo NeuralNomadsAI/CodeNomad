@@ -6,7 +6,7 @@ pub mod policy;
 pub mod storage;
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub use page::{KeyboardEvent, PageArg, PageOp, PointerEvent, WheelEvent};
+pub use page::{KeyboardEvent, MAX_SCRIPT_UNITS, PageArg, PageOp, PointerEvent, WheelEvent};
 
 #[cfg(target_os = "android")]
 mod android_impl;

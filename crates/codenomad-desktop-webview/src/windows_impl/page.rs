@@ -1,4 +1,6 @@
 //! Windows WebView2 CDP executor for closed `PageOp` operations.
+mod evaluate;
+
 use super::cdp;
 use crate::{
     WebViewError,
@@ -73,6 +75,11 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
             "DOM.setFileInputFiles",
             json!({ "backendNodeId": node, "files": files }),
         )),
+        PageOp::Evaluate {
+            script,
+            handle,
+            deadline,
+        } => evaluate::call(script, handle.as_deref(), *deadline),
         PageOp::Call {
             function,
             handle,
@@ -408,6 +415,17 @@ pub(super) fn execute(
 
     let (method, params) = cdp_call(&op)?;
     let guard = CallbackGuard::new(callback);
+    if matches!(op, PageOp::Evaluate { .. }) {
+        return cdp::send_raw(&view, method, params, move |result| {
+            guard.finish(
+                result
+                    .map(|raw| evaluate::normalize(&raw).to_string())
+                    .ok_or(WebViewError::RuntimeInitFailed),
+            );
+        })
+        .then_some(())
+        .ok_or(WebViewError::RuntimeInitFailed);
+    }
     if !cdp::send(&view, method, params, move |result| {
         let out = result
             .map(|raw| normalize_result(&op, raw).to_string())
@@ -469,6 +487,130 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("evil()")
+        );
+    }
+
+    #[test]
+    fn evaluate_uses_fixed_methods_without_a_user_gesture() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        for (handle, expected_method, source_field, script) in [
+            (
+                None,
+                "Runtime.evaluate",
+                "expression",
+                "document.title; // title",
+            ),
+            (
+                Some("element-1"),
+                "Runtime.callFunctionOn",
+                "functionDeclaration",
+                "element => element.title",
+            ),
+        ] {
+            let (method, params) = cdp_call(&PageOp::Evaluate {
+                script: script.into(),
+                handle: handle.map(str::to_owned),
+                deadline,
+            })
+            .unwrap();
+            assert_eq!(method, expected_method);
+            assert_eq!(params["awaitPromise"], true);
+            assert_eq!(params["returnByValue"], true);
+            assert_eq!(params["userGesture"], false);
+            assert_eq!(params["objectGroup"], OBJECT_GROUP);
+            let source = params[source_field].as_str().unwrap();
+            let delay = source
+                .split_once("setTimeout(() => resolve(\"t\"), ")
+                .unwrap()
+                .1
+                .split_once(')')
+                .unwrap()
+                .0
+                .parse::<u64>()
+                .unwrap();
+            assert!((1..=2000).contains(&delay));
+            assert!(!source.contains("Date.now"));
+            assert!(source.contains(r#"typeof item === "string" ? item.toWellFormed() : item"#));
+            if let Some(handle) = handle {
+                assert_eq!(params["objectId"], handle);
+                assert_eq!(
+                    params["arguments"],
+                    json!([{ "objectId": handle }, { "value": script }])
+                );
+                assert!(!source.contains(script));
+                assert!(params.get("timeout").is_none()); // CDP only accepts timeout for Runtime.evaluate.
+            } else {
+                assert!(source.contains(script));
+                assert_eq!(params["timeout"], delay);
+                assert!(params.get("contextId").is_none()); // The main frame's default context.
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_normalizes_json_exceptions_and_unserializable_or_large_results() {
+        let normalize =
+            |value: &str| evaluate::normalize(&json!({"result":{"value":value}}).to_string());
+        assert_eq!(normalize("vnull"), json!({"value":null}));
+        assert_eq!(normalize("v[1, false]"), json!({"value":[1,false]}));
+        assert_eq!(
+            normalize("v[\"clipped \u{fffd}\", \"intact 😀\"]"),
+            json!({"value":["clipped \u{fffd}", "intact 😀"]})
+        );
+        let exception = |size| {
+            evaluate::normalize(
+                &json!({"exceptionDetails":{"exception":{"description":"é".repeat(size)}}})
+                    .to_string(),
+            )
+        };
+        let error = exception(850);
+        assert!(error["error"].as_str().unwrap().ends_with(&"é".repeat(800)));
+        assert!(!error["error"].as_str().unwrap().contains(&"é".repeat(801)));
+        assert!(
+            normalize("eError: failed")["error"]
+                .as_str()
+                .unwrap()
+                .contains("Error: failed")
+        );
+        assert!(
+            normalize("eUnknown exception")["error"]
+                .as_str()
+                .unwrap()
+                .ends_with("Unknown exception")
+        );
+        assert!(
+            normalize("vinvalid")["error"]
+                .as_str()
+                .unwrap()
+                .contains("not JSON-serializable")
+        );
+        assert!(
+            normalize(&format!("v{}", json!("é".repeat(55_000))))["error"]
+                .as_str()
+                .unwrap()
+                .contains("100 KiB")
+        );
+        assert_eq!(
+            normalize("s")["error"],
+            "Unknown or stale ref in this preview"
+        );
+        assert!(
+            normalize("t")["error"]
+                .as_str()
+                .unwrap()
+                .contains("deadline")
+        );
+        assert!(
+            exception(evaluate::MAX_CDP_BYTES)["error"]
+                .as_str()
+                .unwrap()
+                .contains("100 KiB")
+        );
+        assert!(
+            evaluate::normalize(&"!".repeat(evaluate::MAX_CDP_BYTES + 1))["error"]
+                .as_str()
+                .unwrap()
+                .contains("100 KiB")
         );
     }
 
