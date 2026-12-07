@@ -51,7 +51,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 
 Önizleme araç çubuğunda **Yorum modu**nu açın (masaüstü ve web önizlemelerinde kullanılabilir), sayfada bir öğe seçin, notunuzu yazın ve konuşma taslağına eklemek için **Yorum ekle**yi seçin. Tarayıcı görünümünde iframe yerleştirmeyi engelleyen siteleri harici bir tarayıcıda açın.
 
-Yeni pencere açan bağlantılar ve betikler onu sistem tarayıcısında açar. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler temizlenmiş benzersiz adlarla İndirilenler'e kaydedilir; üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
+Yeni pencere açan bağlantılar ve betikler onu sistem tarayıcısında açar. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler indirme klasörünüze kaydedilir; hiçbir dosyanın üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
 
 İlgili CodeNomad penceresini kapatmadan veya yeniden yüklemeden önce sayfadaki çalışmanızı kaydedin.
 

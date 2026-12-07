@@ -143,23 +143,25 @@ pub fn download_destination(dir: &std::path::Path, suggested: &str) -> Option<st
     if name.is_empty() {
         name = "download".to_owned();
     }
-    while name.len() > 200 {
-        name.pop();
-    }
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name.as_str(), ""),
+    let (mut stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 && name.len() - i <= 16 => (name[..i].to_owned(), name[i..].to_owned()),
+        _ => (name.clone(), String::new()),
     };
+    // Shorten the stem, keeping the extension.
+    while stem.len() + ext.len() > 200 {
+        stem.pop();
+    }
+    // `symlink_metadata` sees a dangling link as taken, unlike `exists`.
     (0..1000)
         .map(|n| {
             if n == 0 {
-                name.clone()
+                format!("{stem}{ext}")
             } else {
                 format!("{stem} ({n}){ext}")
             }
         })
         .map(|candidate| dir.join(candidate))
-        .find(|path| !path.exists())
+        .find(|path| std::fs::symlink_metadata(path).is_err())
 }
 
 #[cfg(test)]
@@ -168,8 +170,13 @@ mod tests {
 
     #[test]
     fn download_destination_keeps_one_safe_name_and_never_overwrites() {
-        let dir = std::env::temp_dir().join(format!("cn-download-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("cn-download-{}-{nanos}", std::process::id()));
+        // A fresh directory this test owns: creation fails if it already exists.
+        std::fs::create_dir(&dir).unwrap();
         let name = |s: &str| {
             download_destination(&dir, s)
                 .unwrap()
@@ -186,6 +193,8 @@ mod tests {
         assert_eq!(name("report.csv"), "report (1).csv");
         std::fs::write(dir.join("report (1).csv"), b"x").unwrap();
         assert_eq!(name("report.csv"), "report (2).csv");
+        let long = format!("{}.pdf", "a".repeat(300));
+        assert!(name(&long).ends_with(".pdf") && name(&long).len() <= 200);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
