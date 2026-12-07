@@ -73,7 +73,7 @@ pub(crate) use state::{
 };
 pub(crate) use state::{
     SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
-    session_parent_id, session_parent_version,
+    session_parent_id, session_parent_version, viewed_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) use state::{TabHoldState, inactive_tab_hold_state};

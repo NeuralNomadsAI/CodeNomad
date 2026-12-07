@@ -86,8 +86,6 @@ pub(crate) struct Host {
     clicks: codenomad_client::Receiver<SystemClick>,
     send_click: codenomad_client::Sender<SystemClick>,
     badge: notification_badge::Count,
-    /// The conversation viewed in the focused window, whose notifications are read on arrival.
-    viewed: Option<String>,
     #[cfg(target_arch = "wasm32")]
     favicon: notification_badge::Favicon,
     #[cfg(not(target_arch = "wasm32"))]
@@ -167,7 +165,6 @@ impl Default for Host {
             clicks,
             send_click,
             badge: Default::default(),
-            viewed: None,
             #[cfg(target_arch = "wasm32")]
             favicon: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -223,24 +220,14 @@ impl Host {
     }
 
     fn sync_badge(&mut self) {
-        // Checked again here: focus can leave before the next view check runs.
-        if self.main_window_focused()
-            && let Some(session) = &self.viewed
-        {
-            self.in_app.read_session(session);
-        }
         if self.badge.update(self.in_app.unread()) {
             self.publish_badge();
         }
     }
 
-    /// Records the conversation viewed in the focused window and reads its notifications, also
-    /// those delivered later while it stays viewed, so the badge count drops without the bell.
-    pub(crate) fn set_viewed(&mut self, session: Option<&str>) -> bool {
-        if self.viewed.as_deref() != session {
-            self.viewed = session.map(str::to_owned);
-        }
-        let changed = session.is_some_and(|session| self.in_app.read_session(session));
+    /// Viewing a conversation reads its notifications, so the badge count drops without the bell.
+    pub(crate) fn read_session(&mut self, session: &str) -> bool {
+        let changed = self.in_app.read_session(session);
         if changed {
             self.sync_badge();
         }
@@ -517,6 +504,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         ) {
             deliver(s, notice);
         }
+    }
+    // Notifications about the conversation on screen are read on arrival, from live state.
+    if let Some(session) = crate::workspace::viewed_session(s) {
+        s.notifications.in_app.read_session(&session);
     }
     let mut app_changed = s.notifications.in_app.take_change();
     s.notifications.sync_badge();

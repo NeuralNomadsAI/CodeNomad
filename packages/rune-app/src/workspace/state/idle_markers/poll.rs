@@ -24,11 +24,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         changed |= apply_hints(ui, s, generation, hints, now, keep_unseen);
     }
     let active_index = ui.active;
-    let window_focused = s.notifications.main_window_focused();
-    let has_pending_interruption = s.agent.as_ref().is_some_and(|a| {
-        a.has_own_permissions() || a.has_own_forms() || (!a.dock_collapsed && !a.ids().is_empty())
-    });
-    let viewing_chat = window_focused && !s.screen.is_launcher() && !has_pending_interruption;
+    let viewing_chat = super::api::viewing_chat(s);
     let shared_conn = s.screen.launcher().and_then(|l| l.connection.clone());
     let auth_required = s
         .screen
@@ -495,6 +491,8 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             changed = true;
         }
     }
-    changed |= s.notifications.set_viewed(viewed.as_deref());
+    if let Some(session) = viewed {
+        changed |= s.notifications.read_session(&session);
+    }
     changed
 }
