@@ -62,7 +62,7 @@ Beim Neuladen bleiben bei aktivierter Wiederherstellung Reihenfolge, Auswahl und
 
 | Auswahl | Wirkung | Wiederherstellung |
 | --- | --- | --- |
-| Behalten | Schließt das Projekt in CodeNomad, behält Ordner und Unterhaltungen, entfernt den temporären Status und fügt ein zuletzt verwendetes Projekt hinzu | Über zuletzt verwendete Einträge erneut öffnen; der Ordner wird nicht verschoben |
+| Behalten | Schließt das Projekt in CodeNomad, behält Ordner und Unterhaltungen, entfernt den temporären Status und fügt es zu **Zuletzt verwendete Tabs** hinzu | Über **Zuletzt verwendete Tabs** erneut öffnen; der Ordner wird nicht verschoben |
 | Verwerfen | Löscht Unterhaltungen, Dateien und ungesendete Entwürfe des temporären Arbeitsbereichs | Nicht rückgängig zu machen; benötigte Inhalte vorher anderswo sichern |
 | Abbrechen | Lässt den temporären Arbeitsbereich geöffnet | Weiterarbeiten oder später entscheiden |
 

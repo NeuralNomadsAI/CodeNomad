@@ -325,8 +325,14 @@ impl Preferences {
 
     pub(in crate::settings) fn recent_folders_raw(&self) -> Option<Vec<Value>> {
         let state = self.saved(Owner::State)?;
-        let rows = state.get("recentFolders").and_then(Value::as_array)?;
-        Some(rows.clone())
+        // A loaded state without recents (a fresh profile) has an empty history.
+        Some(
+            state
+                .get("recentFolders")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
 
     pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {

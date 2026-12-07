@@ -1,4 +1,4 @@
-//! Presentation and aggregation helpers for recent projects on the New tab home view.
+//! Presentation and aggregation helpers for recent tabs on the New tab home view.
 //! Mirrors `packages/ui/src/lib/recent-folder-display.ts`.
 use crate::{State, strings};
 use codenomad_client::same_server_path;
@@ -207,7 +207,7 @@ pub(crate) fn format_version_pill(meta: &super::VersionMeta) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// Whether a recent project matches a search query, by name or path, ignoring case.
+/// Whether a recent tab matches a search query, by name or path, ignoring case.
 pub(crate) fn matches_query(query: &str, fields: &[&str]) -> bool {
     let needle = query.trim().to_lowercase();
     needle.is_empty()

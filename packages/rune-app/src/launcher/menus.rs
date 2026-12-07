@@ -224,13 +224,10 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
 /// Recent projects kept in the server's history; the launcher filter finds older ones.
 const MAX_RECENT_FOLDERS: usize = 200;
 
-/// Moves an opened folder to the front of the recent history, keeping its saved name.
+/// Moves a folder opened on this connection to the front of its recent history, keeping its
+/// saved name. Saved servers keep their own history (the host's remote project history).
 pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
-    if folder.trim().is_empty()
-        || s.screen
-            .launcher()
-            .is_some_and(saved_server::saving_recents)
-    {
+    if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
         return;
     }
     let Some(mut rows) = current_recent_rows(s) else {
@@ -248,7 +245,11 @@ pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
     row["path"] = folder.into();
     row["lastAccessed"] = now_ms.into();
     rows.insert(0, row);
-    rows.truncate(MAX_RECENT_FOLDERS);
+    if rows.len() > MAX_RECENT_FOLDERS {
+        // Stored order may differ from access order: drop the least recently opened.
+        rows.sort_by_key(|row| std::cmp::Reverse(row["lastAccessed"].as_u64().unwrap_or(0)));
+        rows.truncate(MAX_RECENT_FOLDERS);
+    }
     queue_recent_folders_patch(s, rows);
 }
 

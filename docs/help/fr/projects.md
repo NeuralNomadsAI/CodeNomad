@@ -62,7 +62,7 @@ Au rechargement, si la restauration est activée, les onglets distants retrouven
 
 | Choix | Effet | Récupération |
 | --- | --- | --- |
-| Garder | Ferme le projet dans CodeNomad, conserve le dossier et les conversations, retire son statut temporaire et ajoute un projet récent | Rouvrir depuis les dossiers récents ; le dossier n’est pas déplacé |
+| Garder | Ferme le projet dans CodeNomad, conserve le dossier et les conversations, retire son statut temporaire et l'ajoute aux **Onglets récents** | Rouvrir depuis les **Onglets récents** ; le dossier n’est pas déplacé |
 | Jeter | Supprime les conversations, fichiers et brouillons non envoyés de l’espace de travail temporaire | Aucune annulation ; enregistrez d’abord ailleurs ce dont vous avez besoin |
 | Annuler | Laisse l’espace de travail temporaire ouvert | Continuer à travailler ou décider plus tard |
 

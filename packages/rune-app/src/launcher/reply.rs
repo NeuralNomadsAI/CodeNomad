@@ -122,6 +122,13 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 tx.instant();
                 return true;
             }
+            // Only an open records recent history; restoring an already open project does not.
+            if !project.temporary
+                && !stale_connection
+                && !stopped_during_pending.contains_key(&project.id)
+            {
+                super::menus::remember_recent(s, &project.path, super::recent::now_epoch_ms());
+            }
             finish_opened(
                 s,
                 project,
@@ -632,9 +639,6 @@ fn finish_opened(
     l.search = TextEdit::new("");
     l.recent_query = TextEdit::new("");
     let auth_required = l.authentication_required;
-    if !project.temporary && !stopped_in_flight {
-        super::menus::remember_recent(s, &project.path, super::recent::now_epoch_ms());
-    }
     crate::workspace::opened(s, &project);
     match restored {
         Restored::Bound(backend, title, slug, proof) if !auth_required && !stopped_in_flight => {

@@ -62,7 +62,7 @@ When you reload with restoration enabled, remote tabs keep their order, selectio
 
 | Choice | Effect | Recovery |
 | --- | --- | --- |
-| Keep | Closes the project in CodeNomad, retains the folder and conversations, removes its temporary status and adds a recent project | Reopen from Recents; the folder is not moved |
+| Keep | Closes the project in CodeNomad, retains the folder and conversations, removes its temporary status and adds it to **Recent tabs** | Reopen from **Recent tabs**; the folder is not moved |
 | Discard | Deletes the temporary workspace's conversations, files and unsent drafts | No undo; save anything needed elsewhere first |
 | Cancel | Leaves the temporary workspace open | Continue working or decide later |
 

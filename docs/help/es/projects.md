@@ -62,7 +62,7 @@ Al recargar con la restauración activada, las pestañas remotas conservan su or
 
 | Opción | Efecto | Recuperación |
 | --- | --- | --- |
-| Conservar | Cierra el proyecto en CodeNomad, conserva la carpeta y las conversaciones, retira su condición temporal y añade un proyecto reciente | Vuelve a abrirlo desde Carpetas recientes; la carpeta no se mueve |
+| Conservar | Cierra el proyecto en CodeNomad, conserva la carpeta y las conversaciones, retira su condición temporal y la añade a **Pestañas recientes** | Vuelve a abrirla desde **Pestañas recientes**; la carpeta no se mueve |
 | Descartar | Elimina las conversaciones, los archivos y los borradores sin enviar del espacio de trabajo temporal | No se puede deshacer; guarda primero en otro lugar lo que necesites |
 | Cancelar | Deja abierto el espacio de trabajo temporal | Continúa trabajando o decide más tarde |
 
