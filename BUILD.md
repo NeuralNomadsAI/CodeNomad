@@ -168,6 +168,7 @@ The AppDir places `codenomad-rune.desktop`, `codenomad-rune.png`, and `AppRun` a
 ```bash
 export CARGO_TARGET_DIR="$PWD/target"
 version=2.0.0
+export CODENOMAD_RUNE_VERSION="$version"
 version_code=20000 # For release updates, increase this beyond the last published code.
 cargo +1.99.1 build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
 rustup run 1.99.1 node scripts/rune/bundle-android.mjs \

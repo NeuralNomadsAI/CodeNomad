@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın yanındaki `public/` dizininden (veya macOS `.app` paketi içinde `Contents/Resources/public` dizininden) sunar. Başka bir arayüz paketi dizinine yönlendirmek için `--ui-dir <path>` iletin.
 
-1. Yazdırılan **Remote Connection URL** (veya **Local Connection URL**) adresini ana bilgisayardaki bir tarayıcıda açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel ilk kurulumu](security.md) tamamlayın, ardından kalıcı bir sunucu parolası kaydedin.
+1. Yazdırılan **Local Connection URL** adresini ana bilgisayardaki bir tarayıcıda açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel ilk kurulumu](security.md) tamamlayın, ardından kalıcı bir sunucu parolası kaydedin.
 2. Sonraki başlatmalarda `--generate-token` bayrağını atlayın; alternatif olarak her başlatmada `CODENOMAD_SERVER_PASSWORD` sağlayın.
 3. Kurulu ikili dosyanın seçeneklerini incelemek için `codenomad-rs --help` kullanın.
 

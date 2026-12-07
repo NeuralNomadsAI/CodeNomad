@@ -23,7 +23,7 @@ Die Karte **OpenCode-Version** zeigt **Laufender Dienst** separat an, wenn seine
 
 ## Host, WSL und gemeinsamer Dienst {#execution-host}
 
-Unter Windows läuft eine ausgewählte WSL-Programmdatei in der gewählten Distribution. Installieren/aktualisieren Sie sie dort und verwenden Sie dort gültige Pfade. WSL-Verbindungen hängen von der Windows-Localhost-Weiterleitung ab. Windows-CLI und WSL-CLI sind keine austauschbaren Ausführungsumgebungen.
+Wählen Sie unter Windows für den gemeinsamen Dienst eine OpenCode-Programmdatei für Windows. Pfade zu WSL-Programmdateien werden nur von **Beim Systemstart starten** unterstützt; die Funktion führt die Programmdatei in ihrer Distribution aus.
 
 Das Schließen eines Projekt-Tabs schließt das Projekt in CodeNomad; Sitzungen laufen in OpenCode weiter und erscheinen wieder, wenn Sie das Projekt erneut öffnen. Das Schließen eines ganzen Fensters, Beenden oder Neuladen bewahrt Projektverbindungen für die Wiederherstellung; weder diese Aktionen noch das Herunterfahren des Backends beenden den gemeinsamen Daemon. Siehe [Projekte](projects.md).
 
@@ -66,7 +66,7 @@ Dies ist eine Konfigurationsprofileinstellung. Bloßes Öffnen/Lesen einer Unter
 
 Die Umgebung steuert spätere lokale Shell-Starts in dieser nativen Sitzung. Bereits laufende Prozesse behalten ihre Umgebung. Sie konfiguriert Anbieter, MCP-/LSP-Server, unabhängige Terminals oder reine Location-Hintergrund-Shells **nicht** neu. Prompts in Warteschlangen erfassen nicht jeweils eine eigene Umgebung; ein anderer OpenCode-Client kann dieselbe Sitzungsumgebung ersetzen. Nehmen Sie nicht an, dass vollständig innerhalb von OpenCode erstellte Kind-Sitzungen eine CodeNomad-Aktualisierung zum Sendezeitpunkt erhalten.
 
-Zulässige Variablen werden auch beim Start eines gestoppten Dienstes übergeben; die Verbindung zu einem vorhandenen Daemon ändert dessen Prozessumgebung nicht. Unter WSL werden Werte mit der Linux-Ausführungsumgebung kombiniert, nicht mit Windows-PATH/HOME.
+Zulässige Variablen werden auch beim Start eines gestoppten Dienstes übergeben; die Verbindung zu einem vorhandenen Daemon ändert dessen Prozessumgebung nicht. Wenn der CodeNomad-Server in WSL läuft, werden die Werte mit der Linux-Umgebung kombiniert.
 
 ## Native Konfigurationsdateien bearbeiten {#configuration-files}
 

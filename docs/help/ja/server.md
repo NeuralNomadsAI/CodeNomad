@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 既定では、`codenomad-rs` はバイナリに隣接する `public/`（macOS `.app` バンドル内では `Contents/Resources/public`）から WebAssembly UI バンドルを配信します。別の UI バンドルディレクトリを指定するには `--ui-dir <path>` を渡します。
 
-1. ホスト上のブラウザーで、表示された **Remote Connection URL**（または **Local Connection URL**）を開きます。表示された `CODENOMAD_BOOTSTRAP_TOKEN` で[ローカル初期設定](security.md)を完了し、永続的なサーバーパスワードを保存します。
+1. ホスト上のブラウザーで、表示された **Local Connection URL** を開きます。表示された `CODENOMAD_BOOTSTRAP_TOKEN` で[ローカル初期設定](security.md)を完了し、永続的なサーバーパスワードを保存します。
 2. 以後の起動では `--generate-token` を省くか、毎回 `CODENOMAD_SERVER_PASSWORD` を指定します。
 3. `codenomad-rs --help` で、インストール済みバイナリのオプションを確認します。
 

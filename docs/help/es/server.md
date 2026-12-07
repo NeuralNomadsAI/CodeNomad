@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 De forma predeterminada, `codenomad-rs` sirve el paquete de interfaz WebAssembly desde `public/` junto al binario (o desde `Contents/Resources/public` dentro de un paquete `.app` de macOS). Pasa `--ui-dir <path>` para señalar otro directorio de paquete de interfaz.
 
-1. Abre la **Remote Connection URL** (o la **Local Connection URL**) indicada en un navegador en el anfitrión. Completa la [inicialización local](security.md) con el `CODENOMAD_BOOTSTRAP_TOKEN` indicado y guarda una contraseña persistente del servidor.
+1. Abre la **Local Connection URL** indicada en un navegador del equipo anfitrión. Completa la [inicialización local](security.md) con el `CODENOMAD_BOOTSTRAP_TOKEN` indicado y guarda una contraseña persistente del servidor.
 2. En inicios posteriores, omite `--generate-token`; como alternativa, proporciona `CODENOMAD_SERVER_PASSWORD` en cada inicio.
 3. Usa `codenomad-rs --help` para inspeccionar las opciones del binario instalado.
 

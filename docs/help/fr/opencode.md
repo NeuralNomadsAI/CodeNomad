@@ -23,7 +23,7 @@ La carte **Version d’OpenCode** affiche **Service en cours** séparément quan
 
 ## Hôte, WSL et portée du service partagé {#execution-host}
 
-Sous Windows, un exécutable WSL sélectionné s’exécute dans la distribution choisie. Installez/mettez-le à jour là-bas et utilisez des chemins valides dans cette distribution. La connectivité WSL dépend du transfert localhost de Windows. Une CLI Windows et une CLI WSL ne sont pas des environnements d’exécution interchangeables.
+Sous Windows, choisissez un exécutable OpenCode pour Windows afin d’utiliser le service partagé. Seule l’option **Lancer au démarrage** accepte les chemins d’exécutables WSL et lance l’exécutable dans sa distribution.
 
 Fermer un onglet de projet ferme ce projet dans CodeNomad ; les sessions continuent dans OpenCode et réapparaissent quand vous rouvrez le projet. Fermer une fenêtre entière, quitter ou recharger conserve les connexions de projet pour la restauration ; ni ces actions ni l’arrêt du backend n’arrêtent le démon partagé. Voir [Projets](projects.md).
 
@@ -66,7 +66,7 @@ C’est un réglage de profil de configuration. Simplement ouvrir/lire une conve
 
 L’environnement contrôle les lancements shell locaux suivants de cette session native. Les processus déjà actifs gardent leur environnement. Il ne reconfigure **pas** les fournisseurs, serveurs MCP/LSP, terminaux indépendants ni shells en arrière-plan propres à une Location. Les prompts en file ne capturent pas chacun leur environnement, et un autre client OpenCode peut remplacer celui de la même session. Ne supposez pas que les sessions enfants créées entièrement dans OpenCode reçoivent une mise à jour CodeNomad au moment de l’envoi.
 
-Les variables autorisées sont aussi transmises au démarrage d’un service arrêté ; se connecter à un démon existant ne change pas son environnement de processus. Dans WSL, les valeurs sont combinées avec l’environnement d’exécution Linux, pas le PATH/HOME Windows.
+Les variables autorisées sont aussi transmises au démarrage d’un service arrêté ; se connecter à un démon existant ne change pas son environnement de processus. Si le serveur CodeNomad tourne dans WSL, les valeurs sont combinées avec l’environnement Linux.
 
 ## Modifier les fichiers de configuration natifs {#configuration-files}
 

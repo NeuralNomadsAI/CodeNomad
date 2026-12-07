@@ -23,7 +23,7 @@ The **OpenCode version** card shows **Running service** separately when it diffe
 
 ## Host, WSL and shared-service scope {#execution-host}
 
-On Windows, a selected WSL executable runs inside its chosen distribution. Install/update it there and use paths meaningful inside that distribution. WSL connectivity depends on Windows localhost forwarding. A Windows CLI and a WSL CLI are not interchangeable execution environments.
+On Windows, select a Windows OpenCode executable for the shared service. WSL executable paths are supported only by **Launch at startup**, which runs the executable in its distribution.
 
 Closing a project tab closes that project in CodeNomad; sessions continue in OpenCode and reappear when you reopen the project. Closing a whole window, quitting or reloading preserves project connections for restoration; neither those actions nor backend shutdown stops the shared daemon. See [Projects](projects.md).
 
@@ -66,7 +66,7 @@ This is a configuration-profile setting. Merely opening/reading a conversation o
 
 The environment controls subsequent local shell launches in that native session. Already running processes retain their environment. It does **not** reconfigure providers, MCP/LSP servers, independent terminals or Location-only background shells. Queued prompts do not each capture their own environment, and another OpenCode client can replace the same session environment. Do not assume child sessions created wholly within OpenCode receive a CodeNomad send-time update.
 
-Allowed variables are also passed when starting a stopped service; connecting to an existing daemon does not change its process environment. In WSL, values are combined with the Linux execution environment, not Windows PATH/HOME.
+Allowed variables are also passed when starting a stopped service; connecting to an existing daemon does not change its process environment. If the CodeNomad server runs inside WSL, values are combined with the Linux environment.
 
 ## Edit native configuration files {#configuration-files}
 

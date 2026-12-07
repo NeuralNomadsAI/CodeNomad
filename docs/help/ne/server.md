@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 पूर्वनिर्धारित रूपमा, `codenomad-rs` ले बाइनरी छेउको `public/` (वा macOS `.app` बन्डलभित्र `Contents/Resources/public`) बाट WebAssembly UI बन्डल serve गर्छ। अर्को UI बन्डल डाइरेक्टरी देखाउन `--ui-dir <path>` पास गर्नुहोस्।
 
-1. होस्टको ब्राउजरमा छापिएको **Remote Connection URL** (वा **Local Connection URL**) खोल्नुहोस्। छापिएको `CODENOMAD_BOOTSTRAP_TOKEN` प्रयोग गरी [local bootstrap](security.md) पूरा गर्नुहोस्, त्यसपछि स्थायी सर्भर पासवर्ड बचत गर्नुहोस्।
+1. होस्टको ब्राउजरमा छापिएको **Local Connection URL** खोल्नुहोस्। छापिएको `CODENOMAD_BOOTSTRAP_TOKEN` प्रयोग गरी [स्थानीय प्रारम्भिक सेटअप](security.md) पूरा गर्नुहोस्, त्यसपछि स्थायी सर्भर पासवर्ड बचत गर्नुहोस्।
 2. पछिका start मा `--generate-token` नदिनुहोस्; वा हरेक start मा `CODENOMAD_SERVER_PASSWORD` दिनुहोस्।
 3. स्थापित बाइनरीका विकल्प हेर्न `codenomad-rs --help` प्रयोग गर्नुहोस्।
 

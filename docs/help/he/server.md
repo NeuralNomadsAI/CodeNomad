@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 כברירת מחדל, `codenomad-rs` מגיש את חבילת הממשק ב־WebAssembly מתוך `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בתוך חבילת `.app` ב־macOS). העבירו `--ui-dir <path>` כדי להצביע על תיקיית חבילת ממשק אחרת.
 
-1. פתחו בדפדפן במארח את **Remote Connection URL** (או **Local Connection URL**) המודפס. השלימו [אתחול מקומי](security.md) באמצעות `CODENOMAD_BOOTSTRAP_TOKEN` המודפס, ואז שמרו סיסמת שרת קבועה.
+1. פתחו בדפדפן במארח את **Local Connection URL** המודפס. השלימו [אתחול מקומי](security.md) באמצעות `CODENOMAD_BOOTSTRAP_TOKEN` המודפס, ואז שמרו סיסמת שרת קבועה.
 2. בהפעלות הבאות השמיטו `--generate-token`; לחלופין, ספקו `CODENOMAD_SERVER_PASSWORD` בכל הפעלה.
 3. השתמשו ב־`codenomad-rs --help` לעיון באפשרויות של קובץ ההרצה המותקן.
 

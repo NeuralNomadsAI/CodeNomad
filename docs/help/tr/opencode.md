@@ -23,7 +23,7 @@ PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğ
 
 ## Ana bilgisayar, WSL ve paylaşılan hizmet kapsamı {#execution-host}
 
-Windows'ta seçilen bir WSL yürütülebilir dosyası, seçilen dağıtımın içinde çalışır. Oraya yükleyin/güncelleyin ve bu dağıtımda anlamlı olan yolları kullanın. WSL bağlantısı Windows localhost yönlendirmesine bağlıdır. Windows CLI ve WSL CLI, birbirinin yerine kullanılabilen yürütme ortamları değildir.
+Windows'ta paylaşılan hizmet için Windows'a uygun bir OpenCode yürütülebilir dosyası seçin. WSL yürütülebilir dosya yollarını yalnızca **Başlangıçta başlat** destekler ve dosyayı kendi dağıtımında çalıştırır.
 
 Proje sekmesini kapatmak projeyi CodeNomad'de kapatır; oturumlar OpenCode'da devam eder ve projeyi yeniden açtığınızda yeniden görünür. Bir pencerenin tamamını kapatmak, uygulamadan çıkmak veya yeniden yüklemek proje bağlantılarını geri yükleme için korur; ne bu eylemler ne de arka ucun kapanması paylaşılan arka plan programını durdurur. Bkz. [Projeler](projects.md).
 
@@ -66,7 +66,7 @@ Bu bir yapılandırma profili ayarıdır. Yalnızca bir görüşmeyi açmak/okum
 
 Ortam, ilgili OpenCode oturumunda sonraki yerel kabuk başlatmalarını yönetir. Çalışan süreçler mevcut ortamlarını korur. Sağlayıcıları, MCP/LSP sunucularını, bağımsız terminalleri veya yalnızca Location kapsamındaki arka plan kabuklarını **yeniden yapılandırmaz**. Her kuyruk istemi kendi ortamını saklamaz; başka OpenCode istemcisi aynı oturum ortamını değiştirebilir. Tamamen OpenCode içinde oluşturulmuş alt oturumların CodeNomad gönderim anı güncellemesi aldığını varsaymayın.
 
-Durdurulan bir hizmet başlatılırken izin verilen değişkenler de iletilir; Mevcut bir arka plan programına bağlanmak onun süreç ortamını değiştirmez. WSL'de değerler Windows PATH/HOME ile değil Linux yürütme ortamıyla birleştirilir.
+Durdurulan bir hizmet başlatılırken izin verilen değişkenler de iletilir; mevcut bir arka plan programına bağlanmak onun süreç ortamını değiştirmez. CodeNomad sunucusu WSL içinde çalışıyorsa değerler Linux ortamıyla birleştirilir.
 
 ## Yerel yapılandırma dosyalarını düzenleyin {#configuration-files}
 

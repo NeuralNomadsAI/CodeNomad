@@ -23,7 +23,7 @@
 
 ## 主机、WSL 和共享服务范围 {#execution-host}
 
-Windows 上，所选 WSL 可执行文件在其指定发行版中运行。请在那里安装/更新，并使用该发行版内有效的路径。WSL 连接依赖 Windows localhost 转发。Windows CLI 和 WSL CLI 不是可互换的执行环境。
+在 Windows 上，请为共享服务选择 Windows 版 OpenCode 可执行文件。只有**开机时启动**支持 WSL 可执行文件的路径，并会在该文件所属的发行版中运行它。
 
 关闭项目标签页会在 CodeNomad 中关闭该项目；会话继续在 OpenCode 中运行，重新打开项目时会再次出现。关闭整个窗口、退出或重新加载会保留项目连接以便恢复；这些操作以及关闭后端都不会停止共享守护进程。参阅[项目](projects.md)。
 
@@ -66,7 +66,7 @@ Windows 上，所选 WSL 可执行文件在其指定发行版中运行。请在�
 
 此环境控制该原生会话后续的本地 Shell 启动。已运行进程保留其环境。它**不会**重新配置提供商、MCP/LSP 服务器、独立终端或仅属于 Location 的后台 Shell。排队提示词不会各自捕获环境，其他 OpenCode 客户端也可能替换同一会话环境。不要假定完全在 OpenCode 内创建的子会话会收到 CodeNomad 发送时更新。
 
-启动已停止服务时也会传递允许的变量；连接现有守护进程不会更改其进程环境。在 WSL 中，值会与 Linux 执行环境合并，而非 Windows PATH/HOME。
+启动已停止服务时也会传递允许的变量；连接现有守护进程不会更改其进程环境。如果 CodeNomad 服务器在 WSL 内运行，这些值会与 Linux 环境合并。
 
 ## 编辑原生配置文件 {#configuration-files}
 

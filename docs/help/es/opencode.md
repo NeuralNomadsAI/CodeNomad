@@ -23,7 +23,7 @@ La tarjeta **Versión de OpenCode** muestra **Servicio en ejecución** por separ
 
 ## Equipo, WSL y ámbito del servicio compartido {#execution-host}
 
-En Windows, un ejecutable WSL seleccionado se ejecuta dentro de su distribución elegida. Instálalo/actualízalo allí y usa rutas que tengan sentido dentro de esa distribución. La conectividad WSL depende del reenvío de localhost de Windows. Una CLI de Windows y una CLI de WSL no son entornos de ejecución intercambiables.
+En Windows, elige un ejecutable de OpenCode para Windows para el servicio compartido. Solo **Iniciar al arrancar** admite rutas a ejecutables de WSL y los inicia en su distribución.
 
 Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad; las sesiones siguen ejecutándose en OpenCode y vuelven a aparecer al reabrir el proyecto. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; ni esas acciones ni el apagado del backend detienen el daemon compartido. Consulta [Proyectos](projects.md).
 
@@ -66,7 +66,7 @@ Es un ajuste del perfil de configuración. Abrir/leer una conversación o guarda
 
 El entorno controla los posteriores lanzamientos locales de shell en esa sesión nativa. Los procesos ya en ejecución conservan su entorno. **No** reconfigura proveedores, servidores MCP/LSP, terminales independientes ni shells en segundo plano exclusivos de una Location. Los mensajes en cola no capturan cada uno su propio entorno, y otro cliente OpenCode puede reemplazar el entorno de la misma sesión. No supongas que las sesiones hijas creadas enteramente dentro de OpenCode reciben una actualización de CodeNomad en el momento del envío.
 
-Las variables permitidas también se pasan al iniciar un servicio detenido; conectarse a un daemon existente no cambia el entorno de su proceso. En WSL, los valores se combinan con el entorno de ejecución Linux, no con PATH/HOME de Windows.
+Las variables permitidas también se pasan al iniciar un servicio detenido; conectarse a un daemon existente no cambia el entorno de su proceso. Si el servidor CodeNomad se ejecuta en WSL, los valores se combinan con el entorno de Linux.
 
 ## Editar archivos de configuración nativos {#configuration-files}
 
