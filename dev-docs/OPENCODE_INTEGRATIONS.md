@@ -409,19 +409,6 @@ Commands:
   and Hebrew labels; and the catalog window's install by ID and consent revocation.
   `packages/ui/src/lib/integration-row-state.test.ts` covers the link, connection, state line priorities and offer
   choice derivations.
-- `node --import tsx scripts/test-integrations-attachments-native.mjs <absolute-cli> [pilot-checkout] [blender-executable]`:
-  A supported OpenCode runtime (at or above the minimum) with actual Fastify attachment/read/SSE routes, native sessions and metadata, a loopback
-  `IntegrationCatalogSource`, and the real relay feeding `createIntegrationsStore` through SSE. Checks a 60-second
-  event-free demand and ten native plugin events inside 300 ms, strict inputs and cross-Location refusals. The
-  Blender pilot extracts the immutable pin recorded in `VENDORED.json` from the supplied checkout read-only,
-  verifies the RPC SHA-256 and builds the real plugin/kit inside the private fixture (esbuild, existing semver 7.8.5).
-  Its add-on installer and `serve.py` run with factory startup, private home/temp/XDG/user resources, private copies
-  of the executable's shipped `BLENDER_SYSTEM_*` resources, and an explicit fixture config directory/registration.
-  Binding reads exercise external native attach/detach, two sessions/Locations, native move with old-Location
-  refusal, and consent-off withdrawal against the pinned real kit. Sentinel scans cover
-   HTTP, native and relayed events, SSE, metadata and fixture logs, including the production debug/trace completion
-   logger and an adversarial opaque session ID.
-  Every child uses the fixture environment. Qualify manual AC-B4 separately.
 - `node --import tsx scripts/test-integrations-host-install-native.mjs <absolute-cli> [integration-checkout]`:
   actual Fastify installation route and a supported OpenCode runtime's RPCs using the real built integration kit. Environment and
   kernel WSL detections run with and without authenticated validated offers; selected/backend WSL refuses before

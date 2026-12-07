@@ -776,27 +776,18 @@ try {
   gate("prepared Play, root Pause/Resume, parked report notification and irreversible Stop")
 
   stage = "native outcome and queued idle boundary"
-  const { resolveHydratedGenerationRecovery, reconcileFetchedSessionRuntime } = await tsImport(
-    "../packages/ui/src/stores/session-generation-recovery.ts", import.meta.url)
   const outcomeSession = await client.session.create({ location, title: "Private outcome boundary" })
   await client.session.prompt({ sessionID: outcomeSession.id, text: "Finish normally before detachment" })
   await client.session.wait({ sessionID: outcomeSession.id }, { signal: AbortSignal.timeout(20_000) })
   const previousOutcome = await client.session.get({ sessionID: outcomeSession.id })
   assert.equal(previousOutcome.outcome, "succeeded")
-  assert.equal(resolveHydratedGenerationRecovery("working", "idle", true, previousOutcome.outcome), null,
-    "product recovery never invents Interrupted for real normal completion")
   const parkedOutcome = await client.session.synthetic({ sessionID: outcomeSession.id, text: "Already admitted work, not yet executed",
     delivery: "queue", resume: false })
-  const queuedOutcome = await client.session.get({ sessionID: outcomeSession.id })
-  const pendingOutcome = { ...previousOutcome, status: "idle", runtimeStatusKnown: true, generationRecovery: "pending", generationAdmissionEpoch: 1 }
   assert.ok((await client.session.inbox.list({ sessionID: outcomeSession.id })).some(item => item.id === parkedOutcome.id))
-  assert.equal(reconcileFetchedSessionRuntime(queuedOutcome, pendingOutcome, await client.session.active()).generationRecovery, "pending",
-    "a historical success cannot resolve admitted-but-unexecuted work")
   await client.session.synthetic({ sessionID: outcomeSession.id, text: "Explicitly resume the existing private inbox", resume: true })
   await client.session.wait({ sessionID: outcomeSession.id }, { signal: AbortSignal.timeout(20_000) })
   const completedOutcome = await client.session.get({ sessionID: outcomeSession.id })
   assert.ok(completedOutcome.time.idle > previousOutcome.time.idle, "real queued execution publishes a newer idle boundary")
-  assert.equal(reconcileFetchedSessionRuntime(completedOutcome, pendingOutcome, await client.session.active()).generationRecovery, null)
   gate("normal native outcome and distinct queued-but-unexecuted idle boundary")
 
   stage = "presence restart and durable replay"

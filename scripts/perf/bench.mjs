@@ -25,7 +25,9 @@ const { mode } = values
 assert(["counters", "latency", "both"].includes(mode))
 const rounds = Number(values.rounds), chunks = Number(values.chunks), turns = Number(values.turns)
 const levels = values.levels?.split(",").map(Number)
-const trees = values["rune-only"] ? [] : values.tree?.map(tree => path.resolve(tree)) ?? [fileURLToPath(new URL("../..", import.meta.url))]
+const trees = values["rune-only"] ? [] : values.tree?.map(tree => path.resolve(tree)) ?? []
+// Solid runs need a checkout that still holds the Solid UI (the legacy branch).
+assert(values["rune-only"] || trees.length, "Pass --tree <legacy checkout> for Solid runs, or --rune-only")
 assert(!values["rune-only"] || values.rune && mode === "latency", "--rune-only requires --rune and --mode latency")
 assert(Boolean(values.rune) === Boolean(values["rune-server"]), "Pass both --rune and --rune-server")
 assert(!values.rune || mode !== "counters", "Rune adapter requires a latency scenario")

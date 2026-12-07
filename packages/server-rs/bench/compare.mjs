@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { inspect } from "node:util"
 import { assertPrivateOpenCodeExecutable, assertPrivateProfile, outsideUserHome, sanitizeBenchEnvPath } from "./private-profile.mjs"
 
-const MODES = ["http", "files", "contract", "history-bytes", "history-search", "attachment-history", "workspace-claims", "agent-controls", "remote-session-controls", "static-assets", "depth", "worktree-gone", "links", "search", "memory", "automation", "missions", "missions-family", "missions-calendar", "missions-wayfinder", "mission-permissions", "host", "sidecars", "usage", "providers", "previews", "remote-previews", "solid"]
+const MODES = ["http", "files", "contract", "history-bytes", "history-search", "attachment-history", "workspace-claims", "agent-controls", "remote-session-controls", "static-assets", "depth", "worktree-gone", "links", "search", "memory", "automation", "missions", "missions-family", "missions-calendar", "missions-wayfinder", "mission-permissions", "host", "sidecars", "usage", "providers", "previews", "remote-previews"]
 const [mode, rawExe] = process.argv.slice(2)
 MODES.push("provider-logins", "receipt-worktree", "receipt-reconnect", "meta-update", "mutation-fence")
 if (["prompt-admission", "command-admission"].includes(mode)) {
@@ -32,7 +32,7 @@ if (mode === "attachment-history") {
     sessionID: "ses_fixture", messageID: "msg_fixture", fileIndex: 0, sha256: "a".repeat(64), confirm: true,
   }).success, "The TS build and bundled pruning plugin must support attachment references and confirmation")
 }
-const bench = mode === "solid" ? undefined : await import(`./${mode === "http" ? "worktrees" : mode}.mjs`)
+const bench = await import(`./${mode === "http" ? "worktrees" : mode}.mjs`)
 const missionServe = process.env.CNRS_BENCH_MISSIONS_SERVE === "1" || mode === "missions-wayfinder" && process.platform === "win32"
 assert(!missionServe || process.platform === "win32" && ["missions", "missions-calendar", "missions-wayfinder"].includes(mode))
 const runtime = missionServe ? { ...bench?.runtime, service: true } : bench?.runtime
@@ -334,183 +334,6 @@ async function compareSides(sides) {
   assert.deepEqual(comparable(result.rust), comparable(result.typescript))
 }
 
-/** Solid, served by the TS server, pairs with Rust over HTTPS, prompts twice, isolates two tabs, then worktrees and Files. */
-async function solid({ ts, rs, local, remote, tsRoot, rsRoot, password }) {
-  const localBaseline = local.requests.length, remoteBaseline = remote.requests.length
-  const localCookie = await signIn(ts, password)
-  const profile = { id: "rust2", name: "Serveur Rust", baseUrl: rs.secureOrigin, skipTlsVerify: false }
-  assert.match(profile.baseUrl, /^https:\/\/127\.0\.0\.1:/)
-  const seed = async (route, payload, method) => {
-    const init = jsonBody(payload)
-    const res = await ts.request(route, { ...withCookie(localCookie, { ...init, headers: { ...init.headers, origin: ts.origin } }), method })
-    assert(res.ok, `${method} ${route} ${res.status}: ${await res.text()}`)
-  }
-  // Only what a user could save: the Rust profile and the local workspace. Nothing in the UI is mocked.
-  await seed("/api/storage/state/ui", { remoteServers: [profile], recentFolders: [{ path: path.join(tsRoot, "Local Project"), projectName: "Local Project", lastAccessed: Date.now() }] }, "PATCH")
-  const issued = await rs.request("/api/remote-control/pairings", withCookie(await signIn(rs, password), { method: "POST" }))
-  assert.equal(issued.status, 200)
-  const { url: pairingLink } = await issued.json()
-  await seed("/api/workspaces", { path: "Local Project", name: "Local Project" }, "POST")
-  let browser, page
-  try {
-    browser = await chromium.launch({ headless: true, executablePath: process.env.CODENOMAD_BROWSER_PATH })
-    const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 1440, height: 960 } })
-    await context.addInitScript(() => {
-      const sources = new Set()
-      window.fixtureTrace = []
-      window.fixtureErrorToasts = []
-      new MutationObserver(() => {
-        for (const toast of document.querySelectorAll('[role="status"] [class~="border-rose-800"], [role="status"][class~="border-rose-800"]')) {
-          const text = toast.textContent?.trim()
-          if (text && !window.fixtureErrorToasts.includes(text)) window.fixtureErrorToasts.push(text)
-        }
-      }).observe(document, { childList: true, subtree: true })
-      window.EventSource = class ObservedEventSource extends EventSource {
-        constructor(url, options) {
-          super(url, options)
-          sources.add(this)
-          this.addEventListener("message", input => {
-            const frame = JSON.parse(input.data)
-            if (frame.type === "instance.event" && frame.event?.data?.sessionID) window.fixtureTrace.push({
-              path: new URL(this.url).pathname, sessionID: frame.event.data.sessionID, type: frame.event.type, id: frame.event.id })
-          })
-        }
-        close() { sources.delete(this); super.close() }
-      }
-      window.fixtureEventUrls = () => [...sources].map(source => source.url)
-    })
-    page = await context.newPage()
-    page.setDefaultTimeout(30000)
-    page.on("response", res => {
-      const url = new URL(res.url())
-      if (url.origin !== ts.origin || !/^\/(api|workspaces)\//.test(url.pathname)) return
-      const key = `${res.request().method()} ${url.pathname} → ${res.status()}`
-      result.statuses[key] = (result.statuses[key] ?? 0) + 1
-      if (res.status() >= 400 && url.pathname.startsWith("/api/backends/rust2/")) void res.text().then(body => {
-        (result.browser.refusals ??= []).push({ method: res.request().method(), path: url.pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, ":id"), query: url.search, status: res.status(), body: body.slice(0, 300) })
-      }).catch(() => {})
-      if (url.pathname.startsWith("/api/backends/rust2/") && url.pathname.endsWith("/instance/api/session") && url.searchParams.has("project"))
-        (result.browser.projectLists ??= []).push({ path: url.pathname, query: url.search, status: res.status() })
-    })
-    const inflight = new Map()
-    page.on("request", req => { const u = new URL(req.url()); if (u.origin === ts.origin && !/\/events$/.test(u.pathname)) inflight.set(req, `${req.method()} ${u.pathname}${u.search} @${Date.now()}`) })
-    for (const done of ["requestfinished", "requestfailed"]) page.on(done, req => inflight.delete(req))
-    page.on("pageerror", e => console.log("PAGE ERROR", String(e)))
-    page.on("crash", () => console.log("PAGE CRASH"))
-    page.on("console", message => {
-      if (["warning", "error"].includes(message.type()) && !message.text().startsWith("Failed to load resource:")) console.log("BROWSER", message.text().slice(0, 450))
-    })
-    await context.addCookies([{ name: "codenomad_session", value: localCookie.split("=")[1], url: ts.origin, httpOnly: true, sameSite: "Lax" }])
-    await page.goto(ts.origin, { waitUntil: "domcontentloaded", timeout: 15000 })
-    try { await journey(page) } catch (e) {
-      result.browser.inflightAtFailure = [...inflight.values()]
-      console.log("IN FLIGHT", JSON.stringify(result.browser.inflightAtFailure))
-      console.log(await page.locator("body").innerText().catch(() => ""))
-      await capture(page, "diagnostic").catch(() => {})
-      throw e
-    }
-  } finally { await browser?.close() }
-
-  async function journey(page) {
-    await page.getByRole("button", { name: "Open settings", exact: true }).filter({ visible: true }).first().click()
-    await page.getByRole("button", { name: "Servers", exact: true }).click()
-    const field = page.locator(".settings-screen-content [data-server-add-field]")
-    await field.fill(pairingLink)
-    const [connected] = await Promise.all([page.waitForResponse(res => new URL(res.url()).pathname === "/api/remote-servers/rust2/connect"), field.press("Enter")])
-    assert.equal(connected.status(), 200)
-    await capture(page, "00-appairage-solid")
-    await page.getByRole("button", { name: "Close settings", exact: true }).click()
-    const device = (await (await rs.request("/api/remote-control/devices", withCookie(await signIn(rs, password)))).json()).devices[0]
-    assert(device && !device.origin)
-    result.browser.pairedThroughSolid = true
-    await page.getByRole("tab", { name: "Browse", exact: true }).click()
-    await page.getByRole("button", { name: `Open a project on ${profile.name}`, exact: true }).click()
-    const remotes = page.locator(".remote-server-browser")
-    await capture(page, "01-serveur")
-    const folder = remotes.getByRole("button", { name: "Rust Project", exact: true })
-    await folder.waitFor()
-    await capture(page, "02-dossiers")
-    await folder.click()
-    await page.waitForFunction(() => document.querySelector(".remote-server-browser [data-can-go]")?.value?.trim().endsWith("Rust Project"))
-    const admitted = page.waitForResponse(res => new URL(res.url()).pathname === "/api/backends/rust2/api/meta" && res.status() === 200)
-    const released = page.waitForResponse(res => /^\/api\/backends\/rust2\/api\/workspaces\/[^/]+\/creation\/release$/.test(new URL(res.url()).pathname))
-    await remotes.locator("[data-remote-open]").click()
-    assert.match((await (await admitted).allHeaders())["x-codenomad-backend-authority"], /^[A-Za-z0-9_-]{43}$/)
-    assert.equal((await released).status(), 204)
-    result.browser.admitted = true
-    await page.getByRole("tab", { name: "Status", exact: true }).waitFor()
-    await capture(page, "03-projet")
-    const editor = page.getByPlaceholder(/type your message/i).first()
-    await editor.fill("Réponds avec le texte synthétique du banc de test.")
-    const send = page.getByRole("button", { name: "Send message", exact: true })
-    result.samples.idle = await memory([ts.pid, rs.pid])
-    const promptRoute = res => /\/api\/backends\/rust2\/workspaces\/.+\/api\/session\/.+\/prompt$/.test(new URL(res.url()).pathname)
-    const [firstResponse] = await Promise.all([page.waitForResponse(promptRoute), send.click(), (async () => {
-      await eventually(() => remote.requests.length > remoteBaseline, "synthetic provider call")
-      result.samples.duringRustPrompt = await memory([ts.pid, rs.pid])
-    })()])
-    assert.equal(firstResponse.status(), 200)
-    const promptSession = new URL(firstResponse.url()).pathname.split("/").at(-2)
-    await page.getByText("FIXTURE_ANSWER", { exact: true }).first().waitFor()
-    // Exactly one native terminal event per prompt, then no WORKING status left.
-    const settled = async count => {
-      const terminal = e => /^session\.execution\.(succeeded|failed|interrupted)$/.test(e.type)
-      const events = await eventually(async () => {
-        const trace = await page.evaluate(session => window.fixtureTrace.filter(e => e.sessionID === session), promptSession)
-        return trace.filter(terminal).length >= count ? trace : undefined
-      }, `terminal event ${count}`)
-      assert.deepEqual(events.filter(terminal).map(e => e.type), Array(count).fill("session.execution.succeeded"))
-      await page.getByText("WORKING", { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden" })
-    }
-    await settled(1)
-    assert.equal(local.requests.length, localBaseline)
-    await capture(page, "04-transcript")
-    const localEvents = (await page.evaluate(() => window.fixtureEventUrls())).map(value => new URL(value)).find(url => url.pathname === "/api/events")
-    assert(localEvents)
-    const secondPrompt = "Deuxième prompt via le relais HTTPS."
-    await editor.fill(secondPrompt)
-    const [secondSend] = await Promise.all([page.waitForResponse(promptRoute), send.click()])
-    assert.equal(secondSend.status(), 200)
-    await eventually(async () => await page.getByText("FIXTURE_ANSWER", { exact: true }).count() >= 2, "second transcript")
-    await settled(2)
-    assert((await page.evaluate(() => window.fixtureEventUrls())).includes(localEvents.href))
-    assert.equal(local.requests.length, localBaseline)
-    assert.deepEqual((await (await ts.request("/api/workspaces", withCookie(localCookie))).json()).map(w => w.name), ["Local Project"])
-    const trace = await page.evaluate(session => window.fixtureTrace.filter(e => e.sessionID === session), promptSession)
-    assert(trace.some(e => e.type === "session.text.delta"))
-    assert(trace.every(e => e.path === "/api/backends/rust2/api/events"))
-    assert.equal(new Set(trace.map(e => e.id)).size, trace.length)
-    result.browser.sessionEvents = trace.length
-    result.browser.providerCalls = { local: local.requests.length - localBaseline, remote: remote.requests.length - remoteBaseline }
-    await capture(page, "06-deuxieme-message")
-    await page.getByRole("button", { name: "New instance", exact: true }).click()
-    await page.locator(".folder-home-recent-primary-action").filter({ visible: true })
-      .and(page.getByRole("button", { name: /^Local Project · This computer · / })).click({ timeout: STARTUP_TIMEOUT })
-    await page.getByRole("tab", { name: /Local Project/, selected: true }).waitFor()
-    await page.getByRole("tab", { name: "Files", exact: true }).waitFor()
-    await page.getByRole("tab", { name: "Missions", exact: true }).waitFor()
-    await capture(page, "08-panneaux-locaux")
-    await page.getByText(secondPrompt, { exact: true }).first().waitFor({ state: "hidden" })
-    assert.equal(await page.getByText("FIXTURE_ANSWER", { exact: true }).filter({ visible: true }).count(), 0)
-    await page.getByRole("tab", { name: /Rust Project/ }).click()
-    await page.getByRole("tab", { name: /Rust Project/, selected: true }).waitFor()
-    await page.getByText("FIXTURE_ANSWER", { exact: true }).first().waitFor()
-    result.browser.twoTabsIsolated = true
-    await capture(page, "07-deux-backends")
-    result.browser.worktrees = await browserWorktrees(page, capture, STARTUP_TIMEOUT)
-    result.browser.files = await browserFiles(page, capture, path.join(rsRoot, "Rust Project"))
-    result.samples.afterFullPath = await measurePair(ts, rs)
-    for (const key of ["privateBytes", "workingSet"]) assert(result.samples.afterFullPath.rust[key] < 48 * 1048576,
-      `Memory budget after full path: Rust ${key} median ${result.samples.afterFullPath.rust[key]} exceeds 48 MiB`)
-    for (const text of ["Unable to load sessions", "Full timeline unavailable", "Could not load permission decisions.",
-      "questions and permissions not fully recovered", "Some waiting questions may be missing"])
-      assert.equal(await page.getByText(text, { exact: false }).filter({ visible: true }).count(), 0, text)
-    result.browser.errorToasts = await page.evaluate(() => window.fixtureErrorToasts)
-    assert.deepEqual(result.browser.errorToasts, [])
-    assert.equal(await page.getByText(/not implemented/i).filter({ visible: true }).count(), 0)
-  }
-}
-
 let rustPruning, missionsPresence
 const prepare = async fixture => {
   if (mode === "depth") await (await import("./depth.mjs")).prepare(fixture)
@@ -549,7 +372,6 @@ try {
       // Modes that open and authenticate their own workspaces (or run dedicated
       // mutation-fence scenarios) skip the generic pending-question qualification.
       if (!["attachment-history", "history-search", "receipt-reconnect", "meta-update", "mutation-fence"].includes(mode)) await qualify(ts, rs, password, rsRoot)
-      if (mode === "solid") return await solid({ ts, rs, local, remote, tsRoot, rsRoot, password })
       const hosts = []
       for (const host of [ts, rs]) {
         const cookie = await signIn(host, password)

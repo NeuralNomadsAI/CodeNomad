@@ -67,7 +67,6 @@ test("every OpenCode bench script refuses home, linked-home and non-local execut
       ["security.mjs", exe => [exe]],
       ["hardening.mjs", exe => [exe]],
       ["roundtrip.mjs", exe => [exe]],
-      ["host-survey.mjs", exe => [exe]],
       ["missions-human.mjs", exe => [exe, fakeBin, fakePlugins]],
     ]
 

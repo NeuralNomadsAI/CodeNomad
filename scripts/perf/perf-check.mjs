@@ -12,7 +12,7 @@ import { assetsDirectory } from "./stacks.mjs"
 
 const { values, positionals: [directory] } = parseArgs({
   allowPositionals: true, options: {
-    tree: { type: "string", default: fileURLToPath(new URL("../..", import.meta.url)) },
+    tree: { type: "string" },
     client: { type: "string", default: "cn0" }, summary: { type: "string" },
     base: { type: "string" },
     calibrate: { type: "boolean" }, measure: { type: "boolean" },
@@ -21,6 +21,8 @@ const { values, positionals: [directory] } = parseArgs({
 })
 assert(directory, "Pass the benchmark results directory")
 const latencyOnly = values["latency-only"]
+// Solid counters need a checkout that still holds the Solid UI (the legacy branch).
+assert(latencyOnly || values.tree, "Pass --tree <legacy checkout> for Solid counters, or --latency-only")
 assert(!(latencyOnly && (values.calibrate || values.measure)), "Latency-only validation uses committed budgets without recalibration")
 const load = file => JSON.parse(readFileSync(file, "utf8"))
 const median = values => {
@@ -28,7 +30,8 @@ const median = values => {
   return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
 }
 const records = readdirSync(directory).filter(file => /-r\d+-L\d+\.json$/.test(file)).map(file => ({ ...load(path.join(directory, file)), file }))
-const counters = records.filter(r => r.scenario === "counters" && r.label === values.client)
+// Without a Solid checkout (--latency-only), counter samples are left aside.
+const counters = values.tree ? records.filter(r => r.scenario === "counters" && r.label === values.client) : []
 assert(latencyOnly || counters.length, `Missing counter samples for ${values.client}`)
 for (const record of records) {
   assert(Number.isInteger(record.daemonFrames) && record.daemonFrames > 0
@@ -42,8 +45,8 @@ for (const record of records) {
       && clock.samples > 0 && clock.uncertaintyMs >= 0 && clock.minimumRoundTripMs >= 0), "Rune samples require observed start/end clock correlation")
   }
 }
-const assets = assetsDirectory(values.tree)
-const solidDir = path.join(values.tree, "node_modules/solid-js")
+const assets = values.tree && assetsDirectory(values.tree)
+const solidDir = values.tree && path.join(values.tree, "node_modules/solid-js")
 const byLevel = {}
 for (const level of new Set(counters.map(r => r.level))) {
   const samples = counters.filter(r => r.level === level)

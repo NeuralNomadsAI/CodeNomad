@@ -205,18 +205,3 @@ test('rimraf cancellation stops its glob walk before deleting any matches', asyn
   assert.equal(reads, atReject)
   assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
 })
-
-test('workbox getManifest uses real globSync/hash/ignore behavior', async () => {
-  const { getManifest } = load('workbox-build')
-  const manifest = await getManifest({ globDirectory: cwd, globPatterns: ['**/*.txt'], globIgnores: ['skip/**'] })
-  assert.deepEqual(manifest.manifestEntries.map(e => e.url).sort(), ['dir/nested.txt', 'visible.txt'])
-  assert.ok(manifest.manifestEntries.every(e => /^[a-f0-9]{32}$/.test(e.revision)))
-  assert.equal(manifest.warnings.length, 0)
-})
-
-test('Tailwind loads TypeScript config through the updated sucrase consumer', async () => {
-  const file = write('tailwind.config.ts', 'const value: string = "block"; export default { content: [{ raw: value }], corePlugins: { preflight: false } }')
-  const tailwind = load('tailwindcss')
-  const css = await load('postcss')([tailwind(file)]).process('@tailwind utilities;', { from: undefined })
-  assert.match(css.css, /\.block\s*\{\s*display: block/)
-})

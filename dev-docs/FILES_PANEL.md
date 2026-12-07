@@ -322,8 +322,7 @@ opaque device/inode identity distinct from mtime.
   rows kept, bulk targets, live toggling and stale-option responses;
   `file-viewer/diff-whitespace.test.ts` (CRLF/CR/BOM, empty sides, linear time on
   long blank runs) and `settings/behavior-registry.test.ts` cover the classifier
-  and the preference. `node scripts/preview-git-history.mjs` renders the design
-  fixture with synthetic data only.
+  and the preference.
 
 ## Agent conventions
 

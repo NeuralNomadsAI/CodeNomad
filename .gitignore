@@ -14,4 +14,3 @@ out/
 /temp/
 /target/
 /crates/*/target/
-packages/cloudflare/.wrangler/

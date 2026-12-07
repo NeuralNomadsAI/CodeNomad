@@ -27,7 +27,6 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
 
-  # Keep root workspaces and the separately deployed worker in independent jobs.
   # Fastify security fixes share a family PR; unmatched dependencies stay individual.
   # Routine majors require a maintainer decision.
   # The all-dependency rule preserves security coverage, including major fixes.
@@ -47,13 +46,6 @@ updates:
         patterns:
           - fastify
           - "@fastify/*"
-      tauri-js:
-        applies-to: version-updates
-        patterns:
-          - "@tauri-apps/*"
-        update-types:
-          - minor
-          - patch
       opencode-sdk:
         applies-to: version-updates
         patterns:
@@ -63,22 +55,3 @@ updates:
         update-types:
           - minor
           - patch
-
-  - package-ecosystem: npm
-    directory: /packages/cloudflare
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 0
-    allow:
-      - dependency-type: all
-        update-types:
-          - version-update:semver-minor
-          - version-update:semver-patch
-    groups:
-      cloudflare-security:
-        applies-to: security-updates
-        patterns:
-          - wrangler
-          - miniflare
-          - workerd
-          - "@cloudflare/*"
