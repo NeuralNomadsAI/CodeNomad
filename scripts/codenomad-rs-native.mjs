@@ -31,7 +31,7 @@ async function settleCleanup(tasks) {
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
-  deferBackend = false, distinctBackendConfig = false, catalog, onNativeRequest, afterShutdown, ...runtimeOptions
+  deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, onNativeRequest, afterShutdown, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -136,8 +136,8 @@ export async function withCodenomadRs({
             CNRS_FIXTURE_STDIN_STOP: "1",
             CNRS_SERVER_PASSWORD: password,
             ...(onNativeRequest ? { CLI_LOG_LEVEL: "trace" } : {}),
-            ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture", CNRS_FIXTURE_WSL_KERNEL: "generic" }
-              : wslKernel ? { CNRS_FIXTURE_WSL_KERNEL: "1" } : {}),
+            ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
+            ...(wslKernel || genericKernel ? { CNRS_FIXTURE_WSL_KERNEL: wslKernel ? "1" : "generic" } : {}),
             ...(catalog ? { CNRS_FIXTURE_RELEASES: catalog } : {}),
             ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: pluginAssets, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
           },

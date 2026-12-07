@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
@@ -51,7 +51,7 @@ try {
   host = await startFakeHost({ leaky: true })
   catalog = await startCatalog(ids)
   const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
-  await withCodenomadRs({ cli: process.argv[2], plugins: false, catalog: catalog.url, onNativeRequest: audit.observe,
+  await withCodenomadRs({ cli: process.argv[2], plugins: false, genericKernel: true, catalog: catalog.url, onNativeRequest: audit.observe,
     afterShutdown: logs => scanIntegrationLogs(logs, host),
     async prepare({ root, configDirectory }) {
       const plugins = []
@@ -110,6 +110,7 @@ export default { id: marker.plugin, async setup(ctx) {
     const snapshotFiles = () => snapshot(root, backendLogs)
     await activePlugins(fixture, location, ids.map(id => `neuralnomads.${id}`))
     assert.equal((await read("integrations")).integrations.length, ids.length, "prime the reviewed catalogue")
+    assert((await stat(path.join(fixture.data, "integrations-catalog.json"))).isFile(), "priming persists the catalog")
     assert.equal(await catalogReads(fixture), 1, "the trace records the priming read")
     assert.deepEqual(catalog.requests, ["/integration-catalog/releases", "/catalog"])
     const catalogCount = catalog.requests.length
@@ -147,7 +148,6 @@ export default { id: marker.plugin, async setup(ctx) {
       // Expire the catalog refresh window with both event streams already open.
       // The ensuing install events must reach subscribers past the ordinary HTTP deadline.
       await delay(31_000, undefined, { signal })
-      const backendWsl = process.platform === "linux" && /microsoft/i.test(await readFile("/proc/version", "utf8"))
       const rpcAudit = () => audit.calls.filter(call => call.route.startsWith("/api/rpc/"))
       for (const name of ["environment", "kernel"]) {
         const id = `install-${name}`
@@ -176,17 +176,15 @@ export default { id: marker.plugin, async setup(ctx) {
           if (offered) {
             const { outcome } = await rpc(id, "advertise", host.advertiseInput())
             assert(outcome === "renewed" || outcome === "accepted", "a fresh offer precedes the measured install-host request")
-            if (backendWsl) assert.equal((await rpc(id, "installHost", { target: "default" })).outcome, "refused")
           }
-          const refused = await request(id, offered && !backendWsl ? 200 : 409)
-          assert.equal(await catalogReads(fixture) - readsBefore, backendWsl ? 0 : 1,
-            "backend WSL refuses before a catalog read; the kit case reads the cache once")
-          assert.deepEqual(refused, offered && !backendWsl ? { outcome: "refused" }
+          const refused = await request(id, offered ? 200 : 409)
+          assert.equal(await catalogReads(fixture) - readsBefore, 1, "the kit case reads the cached catalog once")
+          assert.deepEqual(refused, offered ? { outcome: "refused" }
             : { error: "Integration attachment unsupported", code: "unsupported" })
-          assert.deepEqual(rpcAudit().map(call => call.route), backendWsl ? [] : [
+          assert.deepEqual(rpcAudit().map(call => call.route), [
             `/api/rpc/neuralnomads.${id}/status`, ...(offered ? [`/api/rpc/neuralnomads.${id}/installHost`] : []),
           ])
-          if (offered && !backendWsl) assert.deepEqual(JSON.parse(rpcAudit().at(-1).body), { input: { target: "default" } })
+          if (offered) assert.deepEqual(JSON.parse(rpcAudit().at(-1).body), { input: { target: "default" } })
           if (!offered) assert.equal((await rpc(id, "installHost", { target: "default" })).outcome, "refused")
           if (offered) assert.equal((await rpc(id, "withdraw", { offer_key: FAKE_INTEGRATION_SENTINELS.offerKey, token: host.token })).outcome, "withdrawn")
           assert.deepEqual(await rpc(`${id}.audit`, "read"), {
@@ -203,19 +201,14 @@ export default { id: marker.plugin, async setup(ctx) {
       const files = await snapshotFiles()
       const positiveReads = await catalogReads(fixture)
       audit.calls.length = 0
-      if (backendWsl) {
-        assert.equal((await request(linux, 409)).code, "unsupported")
-        assert.deepEqual(rpcAudit(), [])
-      } else {
-        assert.deepEqual(await request(linux, 200), { outcome: "installed" })
-        assert.deepEqual(rpcAudit().map(call => call.route), [
-          "/api/rpc/neuralnomads.install-linux/status", "/api/rpc/neuralnomads.install-linux/installHost",
-        ])
-        assert.deepEqual(JSON.parse(rpcAudit().at(-1).body), { input: { target: "default" } })
-        assert.deepEqual(await rpc(`${linux}.audit`, "read"), { callbackCount: 1, installCalls: 1, wsl: false })
-        assert.equal(await readFile(path.join(root, `installer-linux.sentinel`), "utf8"), "private installer callback\n")
-      }
-      assert.equal(await catalogReads(fixture) - positiveReads, backendWsl ? 0 : 1)
+      assert.deepEqual(await request(linux, 200), { outcome: "installed" })
+      assert.deepEqual(rpcAudit().map(call => call.route), [
+        "/api/rpc/neuralnomads.install-linux/status", "/api/rpc/neuralnomads.install-linux/installHost",
+      ])
+      assert.deepEqual(JSON.parse(rpcAudit().at(-1).body), { input: { target: "default" } })
+      assert.deepEqual(await rpc(`${linux}.audit`, "read"), { callbackCount: 1, installCalls: 1, wsl: false })
+      assert.equal(await readFile(path.join(root, `installer-linux.sentinel`), "utf8"), "private installer callback\n")
+      assert.equal(await catalogReads(fixture) - positiveReads, 1)
       const saved = await snapshotFiles()
       delete saved["installer-linux.sentinel"]
       assert.deepEqual(saved, files)
@@ -230,12 +223,11 @@ export default { id: marker.plugin, async setup(ctx) {
       assert.equal(catalog.requests.length, catalogCount)
       assert.deepEqual(await snapshotFiles(), beforeMalformed)
       const sentinels = (await readdir(root)).filter(name => /^installer-.*\.sentinel$/.test(name))
-      assert.deepEqual(sentinels, backendWsl ? [] : ["installer-linux.sentinel"], "only the positive control creates an installer sentinel")
+      assert.deepEqual(sentinels, ["installer-linux.sentinel"], "only the positive control creates an installer sentinel")
       await until(() => events.some(event => event.type.startsWith("rpc.neuralnomads.install-")) &&
         frames.some(frame => frame.includes("rpc.neuralnomads.install-")), "real kit events on native SDK and raw SSE", 15_000, signal)
       assert.equal(fixture.requests.length, 0)
-      if (backendWsl) console.log("PASS direct live-offer kit refusal; SKIP backend forwarding and positive install under WSL")
-      else console.log("PASS live-offer kit installHost refusal and positive install")
+      console.log("PASS live-offer kit installHost refusal and positive install")
       console.log("PASS WSL backend guards, direct kit refusals, and local HTTP and native RPC/SSE secret scans")
     } finally {
       eventsLife.abort()
