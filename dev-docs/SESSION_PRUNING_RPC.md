@@ -26,6 +26,9 @@ generic RPC access closed.
   inline available blobs or use the native unavailable placeholder, with byte
   budgets measured on that form. Ref-backed rows with unknown blob storage
   fail closed as `unsupported_storage`.
+- `history-store.ts`: whole-session prune planning projects stored media before
+  hashing each candidate, so the confirmation carries the native-form revision
+  checked by `transaction.ts`. A failed projection counts as skipped.
 - `database-path.ts`: daemon-side OpenCode data-directory/environment conventions, with an optional path override.
 - `transaction.ts`: synchronous content-only CAS and atomic idempotency receipt.
 - `message-storage.ts`: bounded native message relation for inline content and ordinal `session_part` rows followed by any inline tail; schema inspection selects the stored representation. Headers account for both stores before JSON materialization. Invalid part ownership, type or call identity is refused. Metadata-only rowid/sequence seeks retain their native tables.

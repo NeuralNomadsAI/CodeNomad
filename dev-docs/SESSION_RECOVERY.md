@@ -4,9 +4,10 @@
 
 Rune reconciles catalogue metadata, current native activity and pending
 requests separately. `crates/codenomad-client/src/catalog/inventory.rs`
-projects an interrupted outcome with its native `time.idle` boundary when
-active, retrying and pending-request facts permit. Interruption requires
-native outcome or event evidence.
+projects an explicit interrupted outcome when active, retrying and
+pending-request facts permit. The idle boundary comes from native
+`time.idle` and defaults to zero when absent. Interruption requires native
+outcome or event evidence.
 
 `packages/rune-app/src/workspace/state/idle_markers/` combines live events
 and bounded activity/ancestry reads. An active snapshot can clear a working
@@ -17,7 +18,7 @@ attention. Reconnect revalidates native state through read-only recovery.
 ## Display acknowledgement
 
 Rune's session badge acknowledgement retains the per-tab, per-session
-native idle boundary as `seenInterruptions`. A newer native boundary can
+idle boundary as `seenInterruptions`. A newer native boundary can
 show Interrupted again. Viewing the conversation in the focused window
 with no pending interruption clears its ordinary Idle marker across
 tracking tabs and marks its notifications read. These markers drive display

@@ -123,6 +123,10 @@ normalization during staging
   the quoted SHA-256 version as `version` and `ETag`. `PUT
   /api/workspaces/:id/files/content` accepts one version selector
   (`expectedVersion` or `If-Match`), or neither for an unconditional save.
+  The backend rejects contents over 5 MiB before writing. Rune checks both
+  the draft text and encoded file bytes against that limit, keeping the
+  draft intact if either is too large
+  (`packages/rune-app/src/files/document/editor/save.rs`).
   Both selectors, repeated `If-Match` headers, an empty body selector or a
   blank header return 400. A save fences both the browsing checkout and the
   resolved target against deletion through the blocking write, including

@@ -104,8 +104,11 @@ restored server, project, session, placement and undo identity before
 seeding, then revalidates checkpoints. Saving and restoring admit up to 16
 indexes and 200,000 total entries, with a 16 MiB retained-index budget and
 encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
-live scan. The active scan waits for the first drawn
-conversation and uses its own request lane. Hiding cancels in-flight scans;
+live scan, which waits for the first drawn conversation and uses its own
+request lane. An outline that exceeds the cache limits can still be scanned
+within the active index budget. Rune drops an uncacheable index when leaving
+the view (`crates/codenomad-client/src/timeline/mod.rs`,
+`packages/rune-app/src/timeline/mod.rs`). Hiding cancels in-flight scans;
 history mutation or a move revokes the outline and excerpt scope.
 Fork and revert require settled history; a provisional reader keeps both
 actions unavailable (`packages/rune-app/src/chat/message_actions.rs`).

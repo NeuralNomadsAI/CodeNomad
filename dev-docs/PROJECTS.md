@@ -110,8 +110,13 @@ removes only an empty registered direct child with matching identity
 `packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
 Rune silently tries `onlyIfEmpty` for an untouched temporary tab and offers
-Keep/Discard/Cancel for a touched tab. During discard the closing tab yields
-to a neighbor. On an ordinary quiet refusal, Rune restores the tab and offers
+Keep/Discard/Cancel for a touched tab. The backend refuses `onlyIfEmpty` if
+native inventory finds conversations in the folder or the verified folder
+contains entries. It checks identity and removes the empty directory through
+the registry root handle before releasing the workspace record
+(`packages/server-rs/src/temporary_workspaces/handlers.rs`).
+During discard the closing tab yields to a neighbor. On an ordinary quiet
+refusal, Rune restores the tab and offers
 Keep/Discard/Cancel if the neighbor is idle and the dialog can open. It
 reports the failure if the neighbor is busy or another modal owns the window.
 Authentication failures restore the tab and request sign-in; a missing
