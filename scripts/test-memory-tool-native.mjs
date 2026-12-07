@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { writeFile, mkdir, readdir, readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 import { launchFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { jsonRequest, jsonResponse } from "./fixtures/native-product-http.mjs"
@@ -11,6 +13,7 @@ import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } f
 import { fixtureToolEnvironment } from "./native-product-fixture.mjs"
 
 const toolName = "codenomad_memory"
+const exec = promisify(execFile)
 const fixturePluginAssets = "timed-plugins"
 const timingCompiler = fileURLToPath(new URL("./fixtures/native-memory-timing.mjs", import.meta.url))
 let project, unowned, config, samplesFile, pending, sequence = 0, calls = 0, providerCalls = 0
@@ -21,10 +24,11 @@ const toolCall = (name, args) => ({ role: "assistant", tool_calls: [{
 await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAssets, deferBackend: true, projectConfig: true,
   async prepare({ root, configDirectory, signal }) {
     config = configDirectory
+    const env = await fixtureToolEnvironment(root)
     samplesFile = path.join(root, "memory-admission.jsonl")
     await writeFile(samplesFile, "")
     const builder = launchFixture(process.execPath, [timingCompiler, path.join(root, fixturePluginAssets), samplesFile],
-      { cwd: root, env: await fixtureToolEnvironment(root), fixtureRoot: root })
+      { cwd: root, env, fixtureRoot: root })
     const deadline = new AbortController()
     try {
       const code = await Promise.race([builder.closed, delay(30_000, "timeout", {
@@ -36,6 +40,8 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
     unowned = path.join(root, "unowned")
     await mkdir(project)
     await mkdir(unowned)
+    // Give the unowned location a different Git common directory from the opened project.
+    await exec("git", ["init", "--quiet", "--template="], { cwd: unowned, env, windowsHide: true, timeout: 10_000 })
     const plugin = path.join(root, "fixture-memory-provider")
     await mkdir(plugin)
     await writeFile(path.join(plugin, "index.js"), `export default { id: "fixture.memory-provider", async setup(ctx) {
@@ -73,8 +79,12 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
     return backend
   }
   const entries = sessionID => client.session.instructions.entry.list({ sessionID }, { signal })
+  const putEntry = (sessionID, key, value) => client.session.instructions.entry.put({ sessionID, key, value }, { signal })
   const hasMemory = values => values.some(entry => entry.key === "codenomad.memory")
   const otherOwner = values => values.some(entry => entry.key === "other-owner")
+  const timingFor = sessionID => until(async () => (await readFile(samplesFile, "utf8")).split("\n").slice(0, -1)
+    .map(line => JSON.parse(line)).find(sample => sample.sessionID === sessionID),
+  "original native admission timing", 10_000, signal)
 
   async function call(input, scope = "global") {
     const text = `Run memory operation ${++sequence}.`
@@ -142,15 +152,13 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
       JSON.stringify(body.messages.at(-1)).includes(`MEMORY_CHILD_FIRST_CALL_${sample}.`))
     assert(childRequest, "the native child reached the primary provider")
     const childSystem = JSON.stringify(childRequest.messages.filter(message => message.role === "system"))
-    const timing = await until(async () => (await readFile(samplesFile, "utf8")).split("\n").slice(0, -1)
-      .map(line => JSON.parse(line)).find(sample => sample.sessionID === descendant.id),
-    "original native child admission timing", 10_000, signal)
+    const timing = await timingFor(descendant.id)
     const memory = (await entries(descendant.id)).filter(entry => entry.key === "codenomad.memory")
     admissions.push({ ...timing, childSystem, memory })
   }
 
   const parent = await client.session.create({ location }, { signal })
-  await client.session.instructions.entry.put({ sessionID: parent.id, key: "other-owner", value: "OTHER_OWNER_CANARY" }, { signal })
+  await putEntry(parent.id, "other-owner", "OTHER_OWNER_CANARY")
   await firstChild(parent)
   for (let index = 1; index < 10; index++)
     await firstChild(await client.session.create({ location }, { signal }))
@@ -172,9 +180,10 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   }, "subsequent native prompt restores its memory instruction")
 
   const bridge = await publishedBridge(fixture, first)
-  let outage, release, contextStarted, drop = false
+  let outage, release, contextStarted, heldSessionID, drop = false
   const operations = []
   const served503 = []
+  const ownershipRefusals = new Set()
   const proxy = createServer(async (request, response) => {
     try {
       assert.equal(request.url, "/api/opencode-plugin/automation")
@@ -187,13 +196,15 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
         response.writeHead(503, { "content-type": "application/json" }).end('{"code":"unreadable"}')
         return
       }
-      if (body.mode === "memory-context" && outage === "wait") {
+      if (body.mode === "memory-context" && outage === "wait" && body.sessionID === heldSessionID) {
         contextStarted.resolve()
         await release.promise
       }
       if (body.mode === "memory-input") operations.push(body.command.action)
       const upstream = await bridge.send(body)
       const output = await upstream.text()
+      if (body.mode === "memory-probe" && upstream.status === 400 && JSON.parse(output).code === "invalid")
+        response.once("finish", () => ownershipRefusals.add(body.sessionID))
       if (body.mode === "memory-input" && drop) {
         assert.equal(upstream.status, 200, "the real bridge confirms the commit before the response is lost")
         drop = false
@@ -217,17 +228,31 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
     instructions = await entries(parent.id)
     assert(!hasMemory(instructions) && otherOwner(instructions))
 
+    const hungSession = await client.session.create({ location }, { signal })
+    await putEntry(hungSession.id, "other-owner", "OTHER_OWNER_CANARY")
     release = Promise.withResolvers()
     contextStarted = Promise.withResolvers()
+    heldSessionID = hungSession.id
     outage = "wait"
-    const admitted = prompt("MEMORY_HANG_STAYS_USABLE", parent)
+    const postSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+    const admitted = prompt("MEMORY_HANG_STAYS_USABLE", hungSession, { postSignal })
     try {
       await Promise.race([contextStarted.promise, admitted.then(() => assert.fail("prompt completed before the context call was observed"))])
       await admitted
-      assert(otherOwner(await entries(parent.id)))
+      const { aborted, ms } = await timingFor(hungSession.id)
+      assert(aborted && ms < 3_000, `the held call follows the 2,000 ms hook budget with scheduler allowance (${ms.toFixed(0)} ms)`)
+      assert(otherOwner(await entries(hungSession.id)))
     } finally { outage = undefined; release.resolve() }
-    const { session: unownedSession } = await promptFixture(fixture, { directory: unowned })("MEMORY_UNOWNED_STAYS_USABLE")
-    assert(!hasMemory(await entries(unownedSession.id)))
+    const unownedLocation = { directory: unowned }
+    const unownedSession = await client.session.create({ location: unownedLocation }, { signal })
+    await putEntry(unownedSession.id, "codenomad.memory", "STALE_MEMORY_CANARY")
+    await putEntry(unownedSession.id, "other-owner", "UNOWNED_OTHER_OWNER_CANARY")
+    assert(hasMemory(await entries(unownedSession.id)), "the unowned prompt starts with stale memory")
+    await promptFixture(fixture, unownedLocation)("MEMORY_UNOWNED_STAYS_USABLE", unownedSession)
+    assert(ownershipRefusals.has(unownedSession.id), "the bridge refused the unowned location")
+    const unownedEntries = await entries(unownedSession.id)
+    assert(!hasMemory(unownedEntries))
+    assert.equal(unownedEntries.find(entry => entry.key === "other-owner")?.value, "UNOWNED_OTHER_OWNER_CANARY")
     console.log("PASS cancellation-bounded bridge failures and unowned locations preserve unrelated instructions")
 
     assert.deepEqual(success(await call({ action: "delete", id: ack.id, revision: read.revision })), { deleted: true })

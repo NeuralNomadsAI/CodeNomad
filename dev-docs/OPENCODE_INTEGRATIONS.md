@@ -415,8 +415,9 @@ Commands:
   invokes one installer callback and writes one private sentinel. A selected WSL executable
   and a fixture-injected WSL kernel each refuse before catalog reads or native RPCs. The
   fixture also checks the backend's WSL environment guard on Linux.
-  HTTP, native events, raw SSE and logs are scanned
-  for sentinel secrets. See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
+  The local HTTP response headers and bodies, raw native RPC outputs, SDK events, raw SSE,
+  and captured backend and daemon logs are scanned for sentinel secrets. See
+  [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
 
 ## Agent conventions
 

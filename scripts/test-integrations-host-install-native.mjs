@@ -147,6 +147,10 @@ export default { id: marker.plugin, async setup(ctx) {
       for (const name of ["environment", "kernel"]) {
         const id = `install-${name}`
         for (const offered of [false, true]) {
+          const before = await rpc(`${id}.audit`, "read")
+          assert.equal(before.wsl, true)
+          assert.equal(before.callbackCount, 0, "the WSL installer has never run")
+          const files = await snapshot(root)
           if (offered) {
             const count = host.requests.length
             assert.equal((await rpc(id, "advertise", host.advertiseInput())).outcome, "accepted")
@@ -155,9 +159,6 @@ export default { id: marker.plugin, async setup(ctx) {
           const status = await rpc(id, "status")
           assert.equal(status.host.state, offered ? "ok" : "unsupported")
           assert.equal(status.connection.offers, Number(offered))
-          const before = await rpc(`${id}.audit`, "read")
-          assert.equal(before.wsl, true)
-          const files = await snapshot(root)
           audit.calls.length = 0
           for (const [index, backend] of earlyBackends.entries()) {
             assert.equal((await request(id, 409, {}, {}, backend, earlyWorkspaces[index])).code, "unsupported")
@@ -177,18 +178,18 @@ export default { id: marker.plugin, async setup(ctx) {
           ])
           if (offered && !backendWsl) assert.deepEqual(JSON.parse(rpcAudit().at(-1).body), { input: { target: "default" } })
           if (!offered) assert.equal((await rpc(id, "installHost", { target: "default" })).outcome, "refused")
+          if (offered) assert.equal((await rpc(id, "withdraw", { offer_key: FAKE_INTEGRATION_SENTINELS.offerKey, token: host.token })).outcome, "withdrawn")
           assert.deepEqual(await rpc(`${id}.audit`, "read"), {
             ...before, installCalls: before.installCalls + Number(!offered || !backendWsl),
           })
           assert.equal(catalog.requests.length, catalogCount)
-          assert.deepEqual(await snapshot(root), files, "WSL refusal writes no protected file")
-          if (offered) assert.equal((await rpc(id, "withdraw", { offer_key: FAKE_INTEGRATION_SENTINELS.offerKey, token: host.token })).outcome, "withdrawn")
+          assert.deepEqual(await snapshot(root), files, "WSL offers, status and refusals write no protected file")
         }
       }
 
       const linux = "install-linux"
       const before = await rpc(`${linux}.audit`, "read")
-      assert.equal(before.wsl, false)
+      assert.deepEqual(before, { callbackCount: 0, installCalls: 0, wsl: false })
       const files = await snapshot(root)
       const positiveReads = await catalogReads(fixture)
       audit.calls.length = 0
@@ -218,11 +219,13 @@ export default { id: marker.plugin, async setup(ctx) {
       assert.deepEqual(rpcAudit(), [])
       assert.equal(catalog.requests.length, catalogCount)
       assert.deepEqual(await snapshot(root), beforeMalformed)
+      const sentinels = (await readdir(root)).filter(name => /^installer-.*\.sentinel$/.test(name))
+      assert.deepEqual(sentinels, backendWsl ? [] : ["installer-linux.sentinel"], "only the positive control creates an installer sentinel")
       await until(() => events.some(event => event.type.startsWith("rpc.neuralnomads.install-")) &&
         frames.some(frame => frame.includes("rpc.neuralnomads.install-")), "real kit events on native SDK and raw SSE", 15_000, signal)
       assert.equal(fixture.requests.length, 0)
       await scanIntegrationLogs(fixture, host)
-      console.log("PASS real-kit WSL refusals, bounded installer behavior, malformed no-ops, native event and log scans")
+      console.log("PASS real-kit WSL refusals, installer side effects, and local HTTP, native RPC/SSE and process log scans")
     } finally {
       eventsLife.abort()
       await Promise.all([watch, stopSse?.()])

@@ -55,10 +55,10 @@ export async function publishedBridge(fixture, backend) {
 
 export function promptFixture(fixture, location) {
   const { client, requests, requestKind, signal } = fixture
-  return async (text, session) => {
+  return async (text, session, { postSignal = signal } = {}) => {
     session ??= await client.session.create({ location }, { signal })
     const offset = requests.length
-    await client.session.prompt({ sessionID: session.id, text }, { signal })
+    await client.session.prompt({ sessionID: session.id, text }, { signal: postSignal })
     const request = await until(() => requests.slice(offset).find(body => body.stream && requestKind(body) === "primary" &&
       body.messages.at(-1)?.role === "user" && JSON.stringify(body.messages.at(-1).content).includes(text)),
     `provider request for ${text}`, 10_000, signal)
