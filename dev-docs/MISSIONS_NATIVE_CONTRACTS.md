@@ -106,7 +106,13 @@ The fixture's [`native-mission-condition-reader.ts`](../packages/opencode-plugin
 checks a bounded graph of up to 64 dependency documents. Each unseen scheduled
 success requires its retained receipt and completed journal; one-time completion
 uses the original native admission. Active families can defer consumption;
-missing coverage blocks. [`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
+missing coverage blocks. Cross-Location family reads
+[borrow the selected source's Location](../packages/opencode-plugins/src/opencode/missions/native-source-observation.ts)
+for the receiving RPC's lifetime and keep `Session` and `Database` in the
+receiving service graph. Replacement or disappearance of the borrowed Location
+entry invalidates the proof.
+
+[`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
 qualifies `Session.active`, family ancestry and native requests alongside
 `session_v2`, `session_inbox`, `session_message`, `event_sequence`, and durable
 `job.background/` records in `kv`. For an input-correlated terminal proof the

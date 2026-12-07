@@ -594,10 +594,12 @@ Play uses the stored actor selection and sends a lifecycle resume input. It
 asks the coordinator to resume existing queued assignments without duplicating
 them. The graceful-Pause context uses only the recorded Pause and asks the
 coordinator to read the last results and pick up unfinished conversations
-where they stopped. After immediate Pause, the prompt can use interruption
-receipts and a fresh family read to name descendants that are still interrupted
-and ask the coordinator to re-delegate or continue their unfinished work as
-needed. Any re-delegation is a separate coordinator action.
+where they stopped. If the preceding lifecycle request was an immediate Pause,
+the journal takes descendant IDs from that Pause's exact interruption receipts.
+A fresh family read limits the resume prompt to matching descendants still in
+the native `interrupted` state. The prompt asks the coordinator to re-delegate
+or continue their unfinished work as needed. Any re-delegation is a separate
+coordinator action.
 Graceful Pause persists without native targets and constrains future model
 turns in the owned family. Rune offers **Interrupt now** when a paused Mission
 has a recorded graceful Pause and positive evidence that work is still in
@@ -817,6 +819,8 @@ and `mission.program` use the same Location-scoped save/list/pause/resume/delete
 operation. The server validates configuration and manages one carrier
 conversation per Location through
 [`calendars_native.rs`](../packages/server-rs/src/missions/calendars_native.rs).
+The carrier uses the reserved ID `ses_cn_schedule_calendar_<token>`. Ordinary
+session mutations, favorites and permission-mode changes reject this ID.
 Save binds the same calendar ID to its rules and a prepared/current Mission.
 When the current Mission is active and prepared, every save first deletes it
 with conversations retained, then prepares its successor, even for unchanged

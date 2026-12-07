@@ -63,18 +63,19 @@ coordinator membership in the project's Mission journal. A backend callback
 revalidates the principal and placement. Before Rust dispatches the
 marked-reply RPC, missing prerequisites, failed or timed-out binding, and failed
 Rust revalidation fall back to ordinary reply admission. After dispatch, Rust
-requires the plugin's positive answer acknowledgement; failures, including the
-plugin's callback revalidation before native Form reply, return HTTP 409 with
-an unconfirmed outcome. Rune uses ordinary Form replies through
+accepts the plugin's `answered` acknowledgement. Without it, including when
+the plugin's callback revalidation fails before native Form reply, Rust returns
+HTTP 409 with an unconfirmed outcome. Rune uses ordinary Form replies through
 [`agent_api/actions.rs`](../crates/codenomad-client/src/agent_api/actions.rs);
 those replies leave the Wayfinder human-evidence gate unmet.
 
 The [native mark writer](../packages/opencode-plugins/src/opencode/missions/native-human-answer.ts)
 saves `pending` with a fresh attempt ID before the native reply, and promotes
 that exact attempt only after positive native acknowledgement. A failed
-attempt with a Form still pending can clear its mark. Lost acknowledgement or
-failed promotion can leave it pending. Only confirmed marks qualify; never
-replay an uncertain answer.
+attempt with a Form still pending can clear its mark; an uncertain reply can
+leave it pending. If the native reply succeeds but promotion fails, the plugin
+still returns `answered`; the pending mark leaves the Wayfinder gate unmet.
+Only confirmed marks qualify; never replay an uncertain answer.
 
 [`decision-gate.ts`](../packages/opencode-plugins/src/missions/decision-gate.ts)
 and [`decision-question-tag.ts`](../packages/opencode-plugins/src/missions/decision-question-tag.ts)
@@ -128,14 +129,18 @@ metadata includes configuration and time generations and the first-Play
 input digest. Journal-only one-time maps continue through their journal controls
 with the same stored representation.
 
-The [calendar operation](../packages/server-rs/src/missions/calendars.rs) keeps
-the rules of an existing calendar with the same ID. Otherwise the backend
-creates native Automations from an eligible stored configuration and pauses them
-with separate requests. A native `SessionNotFoundError` with HTTP 404 drops
-the coordinator selection from the configuration used for preparation.
-Unsupported criteria produce a new prepared one-time Mission. The backend
-attempts to delete the stored schedule's Automations and tombstones the
-schedule, then resumes an existing or newly created calendar only if the
-stored schedule was running and unblocked. Busy schedules wait for a later
-operation. The runner reads checkpoints, run history and launch counts from
-its own calendar slot; a new slot starts with empty history and zero launches.
+Ordinary calendar Save returns `calendar-unsupported` before preparing a Mission
+if the criteria are unsupported. When replacing rules, it creates the new
+Automations before deleting the previous ones.
+
+During [stored-schedule takeover](../packages/server-rs/src/missions/calendars.rs),
+the backend keeps the rules of an existing calendar with the same ID.
+Otherwise it creates native Automations from an eligible stored configuration
+and pauses them with separate requests. A native `SessionNotFoundError` with
+HTTP 404 drops the coordinator selection from the configuration used for
+preparation. Unsupported criteria fall back to a newly prepared one-time
+Mission. The backend attempts to delete the stored schedule's Automations and
+tombstones the schedule, then resumes an existing or newly created calendar
+only if the stored schedule was running and unblocked. Busy schedules wait for
+a later operation. The runner reads checkpoints, run history and launch counts
+from its own calendar slot; a new slot starts with empty history and zero launches.
