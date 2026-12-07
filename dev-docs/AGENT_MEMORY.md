@@ -74,7 +74,7 @@ Recording rules cover user corrections and preferences, successful unusual appro
 
 ### Optional native instructions capability
 
-The Rust backend checks the authenticated `/openapi.json` for GET on `/api/experimental/session/{sessionID}/instructions/entries` and PUT/DELETE on the `/{key}` item. A valid document can confirm support or absence; authentication and unavailable results remain retryable. Authoritative outcomes are retained by connection generation. An unsupported capability keeps the saved preference and skips instruction synchronization.
+The Rust backend checks `server.memoryEnabled` before looking up instruction support. Disabled memory prepares removal of the named entry regardless of the cached capability; dispatch still checks ownership. With memory enabled, the backend checks the authenticated `/openapi.json` for GET on `/api/experimental/session/{sessionID}/instructions/entries` and PUT/DELETE on the `/{key}` item. A valid document can confirm support or absence; authentication and unavailable results remain retryable. Authoritative outcomes are retained by connection generation. An unsupported result on the enabled path keeps the saved preference and skips instruction synchronization.
 
 ### Native child-session admission
 
