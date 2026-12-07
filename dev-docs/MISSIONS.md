@@ -101,8 +101,10 @@ required ownership or preparation capabilities return an update-required refusal
   `mission.prepare`, automatic first Play requires the user's choice and a fresh
   creation acknowledgement. `mission.prepare` requires positive backend
   preparation and native document capabilities and reports `prepared`,
-  `activated`, `refused` or `uncertain`. A recovered creation observes the
-  original outcome. For a new Rune calendar, **Start automatically** saves the
+  `activated`, `refused` or `uncertain`. A `refused` or `uncertain` result with
+  `phase: "start"` can include an already-created Mission in `target.mission`.
+  Reuse the original preparation request to observe that Mission and its
+  first-Play outcome. For a new Rune calendar, **Start automatically** saves the
   programming enabled when checked or paused when unchecked; the enabled calendar
   launches according to its criteria.
 - A definite rejection keeps Rune's creation draft usable. After dispatch, the
@@ -665,8 +667,11 @@ pending; retrying the original lifecycle request acts only on targets still
 missing a receipt.
 
 Targeted recovery (`POST .../{mission}/recover`) nudges the coordinator or asks
-one admitted actor for its missing report. Admission requires a running Mission
-at the exact revision with no pending lifecycle control. Failed-coordinator
+one admitted actor for its missing report. For an active Mission, Rune offers
+coordinator recovery only with `IdleWithoutReport` and no observed work.
+For a failed Mission, Rune can also offer it with unknown or absent activity.
+Ordinary recovery requires a running Mission at the exact revision with no
+pending lifecycle control. Failed-coordinator
 recovery checks the original revision, eligible run state and exclusive
 membership before reopening the Mission and sending the nudge at its new
 revision. The backend checks project scope and reads current activity, family
@@ -699,6 +704,8 @@ records stopped desired state and the exact deletion request, revision and
 option, then reserves a tombstone before removing the map. Unresolved document
 effects or lack of reservation capacity keep the stopped map. `documentPending`
 marks missing compaction evidence independently of the native target count.
+The delete endpoint can return HTTP 503 `cleanup-pending` after tombstoning
+the Mission, while conversation or document cleanup is still unconfirmed.
 Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
 keeps pending cleanup and the newest 20 settled entries, and records the
@@ -974,8 +981,9 @@ criteria and profiles as the draft source.
   Mission/task suffix. Stored deterministic IDs retain their meaning for
   ownership and cleanup. See
   [`session-identity.ts`](../packages/opencode-plugins/src/missions/session-identity.ts).
-- Dependents stay blocked until their required reports settle. Only a
-  coordinator dispatches ready assignments; retirement requires explicit
+- Dependents stay blocked until every prerequisite has status `completed`.
+  A failed or blocked report leaves the dependent blocked. Only a coordinator
+  dispatches ready assignments; retirement requires explicit
   dependency rewrites where needed and retains prior contracts and reports.
 
 ## Agent conventions
