@@ -17,7 +17,7 @@ async function json(response, status = 200) {
   return JSON.parse(text)
 }
 
-let holdRefresh, beforeRemove
+let holdRefresh, beforeNativeCreate, beforeRemove
 let refreshes = 0
 await withCodenomadRs({
   cli: process.argv[2],
@@ -26,6 +26,7 @@ await withCodenomadRs({
       refreshes++
       await holdRefresh?.()
     }
+    if (method === "POST" && url.pathname === "/api/worktree") await beforeNativeCreate?.()
     if (method === "DELETE" && url.pathname === "/api/worktree") await beforeRemove?.()
   },
 }, async ({ root, client, git, fetch, openWorkspace, subscribeEvents, signal }) => {
@@ -157,6 +158,30 @@ await withCodenomadRs({
 
   await json(fetch(worktrees, post({ slug: "agent" })), 400)
   assert.equal((await list("?fresh=true")).worktrees.length, 3)
+  const gitInventory = () => git(repo, "worktree", "list", "--porcelain")
+  const beforeConflict = await gitInventory()
+  const collision = "attach-conflict"
+  let inserted = false, rollbackReached = false
+  beforeNativeCreate = async () => {
+    // Rust already decided this was a new branch. Create the ref before the
+    // detached checkout returns, so git switch -c must fail on attachment.
+    await git(repo, "branch", collision, "HEAD")
+    inserted = true
+  }
+  beforeRemove = async () => {
+    assert.match(await gitInventory(), /worktree .*[/\\]attach-conflict\r?\nHEAD [a-f0-9]+\r?\ndetached\b/)
+    rollbackReached = true
+  }
+  try {
+    const error = await json(fetch(worktrees, post({ slug: collision })), 409)
+    assert.equal(error.error, "Unable to attach the branch")
+    assert.ok(rollbackReached, "Rust requests deletion after the attachment failure")
+    assert.equal(await gitInventory(), beforeConflict, "the failed attachment leaves no checkout")
+    assert.equal(await git(repo, "rev-parse", `refs/heads/${collision}`), await git(repo, "rev-parse", "HEAD"))
+  } finally {
+    beforeNativeCreate = beforeRemove = undefined
+    if (inserted) await git(repo, "branch", "-d", collision)
+  }
   const nestedList = await json(fetch(`/api/workspaces/${nested.id}/worktrees`))
   assert.equal(nestedList.worktrees.find(tree => tree.slug === created.slug)?.directory, path.join(checkout, subfolder))
   const other = await openWorkspace(linked)

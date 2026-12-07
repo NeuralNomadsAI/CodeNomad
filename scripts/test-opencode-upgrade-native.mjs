@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdir, open, readFile } from "node:fs/promises"
+import { mkdir, open, readdir, readFile, readlink } from "node:fs/promises"
 import path from "node:path"
 import { launchFixture, rustOrigin, signInFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { loginCommand, reservePort, serviceFixtureCleanup } from "./fixtures/opencode-login-start.mjs"
@@ -15,6 +15,59 @@ import {
 const previous = await minimumVersion()
 assert.notEqual(previous, recommended, "Select a published release newer than the minimum.")
 assertNoSystemOpenCodeConfig()
+
+async function stopDetachedService(root, binary, env) {
+  // The host's Windows job terminates all its members, including detached children.
+  if (windows) return
+  const isLinux = process.platform === "linux"
+  const belongsToProfile = async pid => {
+    try {
+      if (!(await readlink(`/proc/${pid}/exe`)).startsWith(`${root}/`)) return false
+      return (await readFile(`/proc/${pid}/environ`, "utf8")).split("\0").includes(`OPENCODE_TEST_HOME=${root}`)
+    } catch (error) {
+      if (!["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code)) throw error
+      return false
+    }
+  }
+  const owned = async () => {
+    if (isLinux) {
+      // The service retains its private home even when it leaves the launcher's process group.
+      const pids = []
+      for (const entry of await readdir("/proc")) {
+        if (/^[1-9]\d*$/.test(entry) && Number(entry) !== process.pid && await belongsToProfile(entry)) {
+          pids.push(Number(entry))
+        }
+      }
+      return pids
+    }
+    // macOS has no /proc. The unique fixture executable also identifies a daemon
+    // that has not opened a socket or written a registration.
+    const rows = await loginCommand("/usr/sbin/lsof", ["-t", "-a", "-d", "txt", binary], root, env)
+      .catch(error => {
+        if (error.code === 1 && !error.stderr?.trim()) return ""
+        throw error
+      })
+    return rows.split(/\s+/).filter(pid => /^[1-9]\d*$/.test(pid)).map(Number)
+  }
+  const stop = async signal => {
+    for (const pid of await owned()) {
+      const identity = await processIdentityOf(pid, { refresh: true })
+      if (!identity) continue
+      if (isLinux) {
+        if (!await belongsToProfile(pid)) continue
+      } else await verifyExecutableMatches(pid, binary)
+      if ((await processIdentityOf(pid, { refresh: true }))?.startId !== identity.startId) continue
+      try { process.kill(pid, signal) } catch (error) { if (error.code !== "ESRCH") throw error }
+    }
+  }
+  const wait = () => until(async () => (await owned()).length === 0, "private detached service processes stop", 5_000)
+  await stop("SIGTERM")
+  try { await wait() } catch {
+    await stop("SIGKILL")
+    await wait()
+  }
+}
+
 await withPublishedRegistry(async registry => {
   await publishOpenCode(registry, previous)
   await publishOpenCode(registry, recommended)
@@ -95,24 +148,16 @@ await withPublishedRegistry(async registry => {
             const pid = await until(listeningReplacement, "the replacement registers and listens", 35_000)
             await loginCommand(binary, ["service", "stop"], root, env)
             await until(() => !pidAlive(pid), "the replacement daemon stops", 15_000)
-          } catch (error) {
-            // Stop the owned backend before checking for a daemon left by an incomplete start.
+          } finally {
+            // Quiesce the backend even if readiness or native stop fails.
             await host.stop()
-            const pid = await registeredReplacement() ?? await resolveLoopbackListenerPid(port).catch(() => undefined)
-            if (pid && pid !== initialPid) {
-              const identity = await processIdentityOf(pid, { refresh: true })
-              await verifyExecutableMatches(pid, binary)
-              assert.ok(identity && (await processIdentityOf(pid, { refresh: true }))?.startId === identity.startId,
-                "the private replacement must retain its process identity before stopping it")
-              process.kill(pid, "SIGTERM")
-              await until(() => !pidAlive(pid), "the incomplete replacement stops", 15_000)
-            }
-            throw error
           }
         }
       } finally {
         await Promise.allSettled([original?.close(), replacement?.close(), http?.dispose()])
-        try { await host?.stop() } finally { await old.stop() }
+        try { await host?.stop() } finally {
+          try { await old.stop() } finally { if (restartSent) await stopDetachedService(root, binary, env) }
+        }
       }
     })
     try {

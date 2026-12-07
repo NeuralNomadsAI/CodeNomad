@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync } from "node:fs"
-import { readFile, readdir, realpath, writeFile } from "node:fs/promises"
+import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -58,9 +58,77 @@ export async function verifyRunningWslFixture(distro, cli, runWsl, read = readFi
   return { distro: listed, home, user }
 }
 
+const profileDirectories = {
+  home: [],
+  config: [".config", "opencode"],
+  state: [".local", "state", "opencode"],
+  data: [".local", "share", "opencode"],
+  cache: [".cache", "opencode"],
+  bin: [".cache", "opencode", "bin"],
+  log: [".local", "share", "opencode", "log"],
+}
+
+export function verifyLoginEnvironment(entries, label, { home, runtime, windows: taskWindows = false } = {}) {
+  let observedHome
+  for (const entry of entries) {
+    const equals = entry.indexOf("=")
+    if (equals <= 0) continue
+    const name = entry.slice(0, equals).toUpperCase()
+    const value = entry.slice(equals + 1)
+    if (name === (taskWindows ? "USERPROFILE" : "HOME")) observedHome = value
+    if (taskWindows && name === "HOME" && value) {
+      assert.equal(path.win32.normalize(value).toLowerCase(), path.win32.normalize(home).toLowerCase(),
+        `${label} HOME differs from the disposable home`)
+    }
+    if (name === "XDG_RUNTIME_DIR" && runtime && value === runtime) continue
+    assert.ok(!/^(?:XDG_|OPENCODE_)/.test(name), `${label} sets ${name}; use the default disposable profile`)
+    if (name === "WSLENV") {
+      for (const item of value.split(":")) {
+        assert.ok(!/^(?:XDG_|OPENCODE_|(?:HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA)(?:\/|$))/i.test(item),
+          `${label} forwards an OpenCode profile setting through WSLENV`)
+      }
+    }
+  }
+  if (taskWindows) {
+    assert.ok(observedHome && path.win32.normalize(observedHome).toLowerCase() === path.win32.normalize(home).toLowerCase(),
+      `${label} does not use the disposable Windows profile`)
+  } else assert.equal(observedHome, home, `${label} does not use the disposable home`)
+}
+
+export async function verifyLocalProfilePath(target, file = false) {
+  assert.ok(path.isAbsolute(target) && path.normalize(target) === target, "The fixture profile path must be absolute and normalized")
+  let current = path.parse(target).root
+  for (const component of target.slice(current.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, component)
+    const info = await lstat(current).catch(error => {
+      if (error.code !== "ENOENT") throw error
+    })
+    if (!info) break
+    assert.ok(!info.isSymbolicLink() && await realpath(current) === current,
+      "The disposable profile cannot contain linked paths")
+    assert.ok(file && current === target ? info.isFile() && info.nlink === 1 : info.isDirectory(),
+      "Unexpected object in the disposable profile")
+  }
+}
+
+// Probe fixed default paths before the CLI can create directories. Check the
+// service files too, since the fixture changes the config file in place.
+export async function verifyLocalServiceProfile(home, runCli) {
+  const paths = Object.fromEntries(Object.entries(profileDirectories).map(([kind, parts]) => [kind, path.join(home, ...parts)]))
+  for (const target of Object.values(paths)) await verifyLocalProfilePath(target)
+  for (const kind of ["config", "state"]) await verifyLocalProfilePath(path.join(paths[kind], "service.json"), true)
+  for (const [kind, expected] of Object.entries(paths)) {
+    const reported = await runCli(["debug", "paths", kind])
+    assert.equal(path.normalize(reported), expected, `Unexpected default OpenCode ${kind} path`)
+  }
+  return paths
+}
+
 export async function verifyWslServiceProfile(home, linux, runCli) {
-  const canonical = (...args) => linux(["/usr/bin/realpath", ...args])
-  assert.equal(await canonical("-e", "--", home), home, "The disposable Linux home must be canonical")
+  assert.match(home, /^\/home\/cn-native-fixture(?:-[a-z\d]+)?$/)
+  verifyLoginEnvironment((await linux(["/usr/bin/env", "-0"])).split("\0"), "WSL launcher", {
+    home, runtime: `/run/user/${await linux(["/usr/bin/id", "-u"])}`,
+  })
   await linux(["/bin/sh", "-ec", `
     if [ -e /etc/opencode ] || [ -L /etc/opencode ]; then
       test ! -L /etc/opencode && test -d /etc/opencode || exit 1
@@ -68,14 +136,32 @@ export async function verifyWslServiceProfile(home, linux, runCli) {
       test -z "$entry"
     fi
   `])
-  const paths = {}
-  for (const kind of ["config", "state"]) {
-    const reported = await runCli(["debug", "paths", kind])
-    assert.ok(reported.startsWith(`${home}/`) && !reported.split("/").includes(".."),
-      `The Linux service ${kind} path must be under the disposable home`)
-    const resolved = await canonical("-m", "--", reported)
-    assert.ok(resolved.startsWith(`${home}/`), `The Linux service ${kind} path resolves outside the disposable home`)
-    paths[kind] = resolved
+  const paths = Object.fromEntries(Object.entries(profileDirectories).map(([kind, parts]) => [kind, path.posix.join(home, ...parts)]))
+  await linux(["/bin/sh", "-ec", `
+    check_path() (
+      wanted=$1
+      kind=$2
+      IFS=/
+      set -f
+      set -- \${wanted#/}
+      prefix=
+      for part do
+        prefix=$prefix/$part
+        test ! -L "$prefix" || exit 1
+        test -e "$prefix" || exit 0
+        if [ "$prefix" = "$wanted" ] && [ "$kind" = file ]; then
+          test -f "$prefix" && test "$(stat -c %h -- "$prefix")" = 1 || exit 1
+        else
+          test -d "$prefix" && test -x "$prefix" || exit 1
+        fi
+      done
+    )
+    for directory do check_path "$directory" directory; done
+    check_path "$1/.config/opencode/service.json" file
+    check_path "$1/.local/state/opencode/service.json" file
+  `, "check-opencode-profile", ...Object.values(paths)])
+  for (const [kind, expected] of Object.entries(paths)) {
+    assert.equal(await runCli(["debug", "paths", kind]), expected, `Unexpected default WSL OpenCode ${kind} path`)
   }
   return paths
 }

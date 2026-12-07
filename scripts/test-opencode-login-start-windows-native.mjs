@@ -4,7 +4,7 @@ import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, verifyLocalServiceProfile, verifyLoginEnvironment, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -16,6 +16,51 @@ const ps = script => account.run(path.join(system, "WindowsPowerShell/v1.0/power
   "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(
     `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; ${script}`, "utf16le").toString("base64"),
 ])
+const verifyTaskEnvironment = async ({ fresh = false } = {}) => {
+  // An InteractiveToken task uses the user's profile block, not the scrubbed
+  // environment of the CLI running the fixture. Refuse an engine that may cache an older block.
+  const entries = JSON.parse(await ps(`
+    $sessionId=(Get-Process -Id $PID).SessionId
+    if ($sessionId -eq 0) { throw 'Use the disposable interactive login session' }
+    if (${fresh ? "$true" : "$false"} -and @(Get-Process taskeng -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $sessionId }).Count -ne 0) {
+      throw 'An existing task engine may have cached another environment'
+    }
+    Add-Type -TypeDefinition 'using System;using System.Collections.Generic;using System.ComponentModel;using System.Runtime.InteropServices;
+    public static class TaskProfile {
+      [DllImport("userenv.dll", SetLastError=true)] static extern bool CreateEnvironmentBlock(out IntPtr block, IntPtr token, bool inherit);
+      [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr block);
+      public static string[] Read(IntPtr token) {
+        IntPtr block;
+        if (!CreateEnvironmentBlock(out block, token, false)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        var result=new List<string>();
+        try {
+          for (int offset=0;;) {
+            string entry=Marshal.PtrToStringUni(IntPtr.Add(block,offset));
+            if (entry.Length==0) break;
+            result.Add(entry);
+            offset+=(entry.Length+1)*2;
+          }
+          return result.ToArray();
+        } finally { DestroyEnvironmentBlock(block); }
+      }
+    }'
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+      $entries=@([TaskProfile]::Read($identity.Token) | Where-Object {
+        $_ -match '^(?:(?:XDG_|OPENCODE_)[^=]*|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|WSLENV)='
+      })
+      ConvertTo-Json -Compress -InputObject $entries
+    } finally { $identity.Dispose() }
+  `))
+  verifyLoginEnvironment(entries, "Task Scheduler user environment", { home: account.home, windows: true })
+  for (const [name, expected] of [["APPDATA", account.env.APPDATA], ["LOCALAPPDATA", account.env.LOCALAPPDATA],
+    ["PROGRAMDATA", account.env.ProgramData]]) {
+    const value = entries.find(entry => entry.toUpperCase().startsWith(`${name}=`))?.slice(name.length + 1)
+    assert.ok(value && path.win32.normalize(value).toLowerCase() === path.win32.normalize(expected).toLowerCase(),
+      `The scheduled task must use the fixture ${name} path`)
+  }
+}
 const task = "-TaskPath '\\' -TaskName 'CodeNomad-OpenCode-Login'"
 const readTask = async () => JSON.parse(await ps(`
   try { $t=Get-ScheduledTask ${task} } catch {
@@ -52,6 +97,7 @@ const visibleWindows = async () => JSON.parse(await ps(`
 `))
 // The registered task name is machine-wide. Even a fresh account needs a fresh VM.
 assert.equal(await readTask(), null, "Refusing to touch an existing login task")
+await verifyTaskEnvironment({ fresh: true })
 const wsl = path.join(system, "wsl.exe")
 const runWsl = passed => loginCommand(wsl, passed, account.home, { ...account.env, WSL_UTF8: "1" })
 const linux = passed => runWsl(["--distribution", distro, "--exec", ...passed])
@@ -101,10 +147,10 @@ try {
     cli = resolveLocalExecutable(args[0], "disposable Windows OpenCode executable")
     selected = cli
     runCli = passed => account.run(cli, passed)
+    const profile = await verifyLocalServiceProfile(account.home, runCli)
     readRegistration = state => {
-      const relative = path.relative(account.home, state)
-      assert.ok(relative && !path.isAbsolute(relative) && !relative.split(path.sep).includes(".."))
-      return readFile(path.join(state, "service.json"), "utf8")
+      assert.equal(path.normalize(state), profile.state)
+      return readFile(path.join(profile.state, "service.json"), "utf8")
     }
   }
   const service = (...passed) => runCli(["service", ...passed])
@@ -118,8 +164,10 @@ try {
 
   await withLoginStartRoutes(account, selected, async route => {
     assert.equal(await route(), "off")
-    let armedAt
+    let armedAt, portEdited = false
     const cleanup = serviceFixtureCleanup(async () => {
+      if (!portEdited) return
+      await verifyTaskEnvironment()
       try {
         // Quiesce the task first so it cannot launch after the final process check.
         await ps(`
@@ -163,7 +211,11 @@ try {
       }
     })
     try {
-      await cleanup.mutate(() => service("set", "port", String(port)))
+      await cleanup.mutate(async () => {
+        await verifyTaskEnvironment({ fresh: true })
+        portEdited = true
+        await service("set", "port", String(port))
+      })
       armedAt = new Date()
       assert.equal(await cleanup.mutate(() => route(true)), "on")
       assert.equal(await cleanup.mutate(() => route(true)), "on")
@@ -183,7 +235,10 @@ try {
       assert.equal(await service("status"), "stopped", "enable waits for a logon trigger")
 
       const visibleBefore = new Set(await visibleWindows())
-      await cleanup.mutate(() => ps(`Start-ScheduledTask ${task}`))
+      await cleanup.mutate(async () => {
+        await verifyTaskEnvironment()
+        await ps(`Start-ScheduledTask ${task}`)
+      })
       const info = await proof()
       assert.equal(info.version, (await runCli(["--version"])).split(/\s+/).at(-1).replace(/^v/, ""))
       await until(async () => {
