@@ -1,7 +1,8 @@
 # Native fixtures
 
-Native product fixtures (`scripts/test-*-native.mjs`) run an isolated OpenCode daemon through
-`withProductRuntime` in `scripts/native-product-fixture.mjs`: a private home, profile, temp, XDG and npm tree,
+Most native product fixtures (`scripts/test-*-native.mjs`) run an isolated OpenCode daemon through
+`withProductRuntime` in `scripts/native-product-fixture.mjs`; others, such as `test-session-pruning-native.mjs`,
+start their own service with `fixtureEnvironment`. `withProductRuntime` provides a private home, profile, temp, XDG and npm tree,
 an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and a loopback
 synthetic provider.
 
