@@ -129,7 +129,11 @@ fn parse_with_env(
             (Flag, Some(_)) => return Err(format!("option '--{name}' does not take an argument")),
             (Flag, None) => None,
             (_, Some(value)) => Some(value),
-            (Value, None) => Some(rest.next().cloned().ok_or(format!("option '--{name} <value>' argument missing"))?),
+            (Value, None) => Some(
+                rest.next_if(|next| !pair || !next.starts_with("--"))
+                    .cloned()
+                    .ok_or_else(|| format!("option '--{name} <value>' argument missing"))?,
+            ),
             (Optional, None) => rest.next_if(|next| !(next.len() > 1 && next.starts_with('-'))).cloned(),
         };
         given.insert(name, value);
@@ -393,6 +397,23 @@ fn help() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_requires_inline_syntax_for_values_starting_with_a_double_dash() {
+        let parse_pair = |args: &[&str]| parse(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+        for (args, option) in [
+            (&["pair", "--invite", "--name", "--days=1"][..], "name"),
+            (&["pair", "--invite", "--name", "Ada", "--days", "--config=test"], "days"),
+            (&["pair", "--config", "--invites"], "config"),
+            (&["pair", "--revoke-invite", "--with-devices"], "revoke-invite"),
+        ] {
+            assert_eq!(parse_pair(args).err().unwrap(), format!("option '--{option} <value>' argument missing"));
+        }
+        assert!(matches!(
+            parse_pair(&["pair", "--invite", "--name=--x", "--days=1"]),
+            Ok(Command::Pair(_, Operation::Invite { name, days: 1 })) if name == "--x"
+        ));
+    }
 
     fn launch(args: &[&str]) -> Result<Launch, String> {
         match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
