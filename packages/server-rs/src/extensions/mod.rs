@@ -64,13 +64,13 @@ struct Record {
     digest: String,
     global: bool,
 }
-pub(crate) type Failure = (Status, &'static str);
+type Failure = (Status, &'static str);
 const INVALID: Failure = (Status::BAD_REQUEST, "invalid");
 const LIMIT: Failure = (Status::PAYLOAD_TOO_LARGE, "limit");
 const MISSING: Failure = (Status::NOT_FOUND, "missing");
 const DISABLED: Failure = (Status::FORBIDDEN, "disabled");
 const CONFLICT: Failure = (Status::CONFLICT, "conflict");
-pub(crate) const UNAVAILABLE: Failure = (Status::SERVICE_UNAVAILABLE, "unavailable");
+const UNAVAILABLE: Failure = (Status::SERVICE_UNAVAILABLE, "unavailable");
 fn digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|x| x.is_ascii_digit() || matches!(x, b'a'..=b'f'))
 }

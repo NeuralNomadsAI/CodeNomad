@@ -689,19 +689,10 @@ async fn call(
                 json!({"paths": paths})
             }
             "conversation.status" => {
-                let grant = || granted(&app, &id, &p.digest).map(drop);
-                let found = tokio::time::timeout_at(
-                    deadline,
-                    crate::sessions::pruning::panel_images_lookup(
-                        &app, &workspace, &endpoint, session, deadline, grant,
-                    ),
-                )
-                .await
-                .unwrap_or(Err(UNAVAILABLE))
-                .or_else(|failure| {
-                    grant()?;
-                    Err(failure)
-                })?;
+                let found =
+                    crate::sessions::pruning::panel_images_lookup(&app, &workspace, &endpoint, session, deadline)
+                        .await
+                        .map_err(|()| UNAVAILABLE)?;
                 json!({
                     "lookup": found["status"].as_str().filter(|status| matches!(*status, "found" | "absent")).unwrap_or("unknown"),
                     "imageCount": null,

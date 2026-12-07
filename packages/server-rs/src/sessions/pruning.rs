@@ -28,7 +28,6 @@ use crate::{
     App, Error, Shared, Workspace,
     auth::Principal,
     error,
-    extensions::{Failure, UNAVAILABLE},
     opencode::{self, Endpoint},
     worktrees::{fence, ownership},
 };
@@ -121,6 +120,15 @@ struct OwnedTarget {
     checkout: ownership::DirectoryProof,
 }
 
+impl OwnedTarget {
+    fn same_placement(&self, fresh: &Self) -> bool {
+        self.path == fresh.path
+            && self.anchor == fresh.anchor
+            && self.anchor_id == fresh.anchor_id
+            && self.checkout.same_checkout(&fresh.checkout)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute(
     app: &Shared,
@@ -139,7 +147,6 @@ async fn execute(
     };
     let remaining = || deadline.saturating_duration_since(Instant::now());
     let forbidden = || error(Status::FORBIDDEN, "Session does not belong to workspace").into_response();
-    let conflict = || error(Status::CONFLICT, "Worktree deletion is in progress").into_response();
 
     if !is_current(&displays) {
         return parsed.blocked_response();
@@ -172,33 +179,21 @@ async fn execute(
         return parsed.blocked_response();
     }
 
-    let target_display = fence::capture_display(&target.directory);
-    let scope_clone = app.scope.clone();
-    let path_clone = target.path.clone();
-    let Ok(checkout_path) = tokio::task::spawn_blocking(move || fence::checkout_root(&scope_clone, &path_clone)).await
-    else {
-        return parsed.blocked_response();
+    let entered = match prepare_checkout(
+        app,
+        endpoint,
+        &target,
+        action.mutating().then_some(parsed.session_id.as_str()),
+        &mut displays,
+        deadline,
+        is_current,
+    )
+    .await
+    {
+        Ok(entered) => entered,
+        Err(Some(error)) => return error.into_response(),
+        Err(None) => return parsed.blocked_response(),
     };
-    if !is_current(&displays) {
-        return parsed.blocked_response();
-    }
-    let identity = fence::identity(&checkout_path);
-    let mut enter_keys = vec![identity.clone(), target.directory.clone()];
-    if action.mutating() {
-        enter_keys.push(fence::session(&parsed.session_id));
-    }
-    let Some(entered) = fence::enter(&enter_keys) else {
-        return conflict();
-    };
-    if !target_display.load(Relaxed) {
-        return parsed.blocked_response();
-    }
-    displays.push(target_display);
-    displays.push(fence::capture_display(&identity));
-
-    if prepare_pruning(app, endpoint, &target.directory, deadline, || is_current(&displays)).await.is_err() {
-        return parsed.blocked_response();
-    }
 
     let Ok(latest) =
         revalidate(app, workspace, endpoint, &parsed.session_id, action, &target, &displays, remaining).await
@@ -325,6 +320,43 @@ fn is_json_content_type(headers: &reqwest::header::HeaderMap) -> bool {
     })
 }
 
+async fn prepare_checkout(
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    target: &OwnedTarget,
+    mutating_session: Option<&str>,
+    displays: &mut Vec<Arc<AtomicBool>>,
+    deadline: Instant,
+    is_current: impl Fn(&[Arc<AtomicBool>]) -> bool,
+) -> Result<fence::Entered, Option<Error>> {
+    let target_display = fence::capture_display(&target.directory);
+    let scope = app.scope.clone();
+    let path = target.path.clone();
+    let checkout_path =
+        tokio::task::spawn_blocking(move || fence::checkout_root(&scope, &path)).await.map_err(|_| None)?;
+    if !is_current(displays) {
+        return Err(None);
+    }
+    let identity = fence::identity(&checkout_path);
+    let mut enter_keys = vec![identity.clone(), target.directory.clone()];
+    if let Some(session_id) = mutating_session {
+        enter_keys.push(fence::session(session_id));
+    }
+    let entered =
+        fence::enter(&enter_keys).ok_or_else(|| Some(error(Status::CONFLICT, "Worktree deletion is in progress")))?;
+    if !target_display.load(Relaxed) {
+        return Err(None);
+    }
+    displays.push(target_display);
+    displays.push(fence::capture_display(&identity));
+
+    let ready_deadline = deadline.min(Instant::now() + READY_CAP);
+    prepare_pruning(app, endpoint, &target.directory, ready_deadline, || is_current(displays))
+        .await
+        .map_err(|_| None)?;
+    Ok(entered)
+}
+
 async fn prepare_pruning(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
@@ -332,7 +364,6 @@ async fn prepare_pruning(
     deadline: Instant,
     still_valid: impl Fn() -> bool,
 ) -> Result<(), ()> {
-    let deadline = deadline.min(Instant::now() + READY_CAP);
     if !still_valid()
         || !crate::extensions::readiness::readiness_directory(directory)
         || !crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint)
@@ -469,12 +500,7 @@ async fn revalidate(
         return Err(());
     }
     let fresh = prove_ownership(app, workspace, endpoint, &latest_dir).await?.ok_or(())?;
-    if fresh.path != target.path
-        || fresh.anchor != target.anchor
-        || fresh.anchor_id != target.anchor_id
-        || !target.checkout.same_checkout(&fresh.checkout)
-        || !check_fast()
-    {
+    if !target.same_placement(&fresh) || !check_fast() {
         return Err(());
     }
     Ok(latest)
@@ -566,49 +592,64 @@ pub(crate) async fn panel_method(
             obj.insert("permissions".into(), block);
         }
     }
-    panel_rpc(app, endpoint, &directory, method, &payload, limit, timeout).await
+    panel_output(send_panel_rpc(app, endpoint, &directory, method, &payload, timeout).await?, limit).await
 }
 
-/// A status lookup can be the first scoped RPC in the Location. Prepare that one read.
+/// A cold Location can lack the RPC registration on the first, ordinary dispatch.
 pub(crate) async fn panel_images_lookup(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
     session_id: Option<&str>,
     deadline: Instant,
-    grant: impl Fn() -> Result<(), Failure>,
-) -> Result<Value, Failure> {
+) -> Result<Value, ()> {
+    const METHOD: &str = "imagesConversation";
+    const LIMIT: usize = 64 * 1024;
     let remaining = || deadline.saturating_duration_since(Instant::now());
-    let (directory, target) =
-        panel_target(app, workspace, endpoint, session_id, remaining()).await.map_err(|_| UNAVAILABLE)?;
-    let displays = [fence::capture_display(&directory)];
-    let is_current = || {
-        app.native.current(endpoint)
-            && super::permission_mode::workspace_current(app, workspace)
-            && displays[0].load(Relaxed)
-    };
-    // A standalone plugin can serve the lookup without a backend presence lease.
-    if crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint) {
-        grant()?;
-        prepare_pruning(app, endpoint, &directory, deadline, is_current).await.map_err(|_| UNAVAILABLE)?;
-        if let (Some(session_id), Some(target)) = (session_id, &target) {
-            revalidate(app, workspace, endpoint, session_id, Action::Preview, target, &displays, remaining)
-                .await
-                .map_err(|_| UNAVAILABLE)?;
+    let timeout = remaining();
+    let (directory, target) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
+    let input = json!({"mode":"lookup"});
+    let first = send_panel_rpc(app, endpoint, &directory, METHOD, &input, timeout).await?;
+    if first.status() != Status::BAD_REQUEST {
+        return panel_output(first, LIMIT).await;
+    }
+
+    tokio::time::timeout_at(deadline, async {
+        let body = opencode::read_json(first, 8 * 1024).await?;
+        if !opencode::native_rpc_absent(&body, Status::BAD_REQUEST) || body["type"] != "rpc.unavailable" {
+            return Err(());
         }
-    }
-    grant()?;
-    if !is_current() || remaining().is_zero() {
-        return Err(UNAVAILABLE);
-    }
-    let result =
-        panel_rpc(app, endpoint, &directory, "imagesConversation", &json!({"mode":"lookup"}), 64 * 1024, remaining())
+
+        let mut displays = vec![fence::capture_display(&fence::identity(&workspace.path))];
+        let is_current = |displays: &[Arc<AtomicBool>]| {
+            app.native.current(endpoint)
+                && super::permission_mode::workspace_current(app, workspace)
+                && displays.iter().all(|d| d.load(Relaxed))
+        };
+        let target = match target {
+            Some(target) => target,
+            None => prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?,
+        };
+        let _entered = prepare_checkout(app, endpoint, &target, None, &mut displays, deadline, is_current)
             .await
-            .map_err(|_| UNAVAILABLE)?;
-    if !is_current() {
-        return Err(UNAVAILABLE);
-    }
-    Ok(result)
+            .map_err(|_| ())?;
+        if let Some(id) = session_id {
+            revalidate(app, workspace, endpoint, id, Action::Preview, &target, &displays, remaining).await?;
+        } else {
+            let fresh = prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?;
+            if !target.same_placement(&fresh) {
+                return Err(());
+            }
+        }
+        if !is_current(&displays) || remaining().is_zero() {
+            return Err(());
+        }
+        let result =
+            panel_output(send_panel_rpc(app, endpoint, &directory, METHOD, &input, remaining()).await?, LIMIT).await?;
+        is_current(&displays).then_some(result).ok_or(())
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 async fn panel_target(
@@ -630,18 +671,16 @@ async fn panel_target(
     Ok((directory, None))
 }
 
-async fn panel_rpc(
+async fn send_panel_rpc(
     app: &App,
     endpoint: &Endpoint,
     directory: &str,
     method: &str,
     payload: &Value,
-    limit: usize,
     timeout: Duration,
-) -> Result<Value, ()> {
+) -> Result<reqwest::Response, ()> {
     let url = endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?;
-    let response = app
-        .native
+    app.native
         .client
         .post(url)
         .basic_auth("opencode", Some(&endpoint.password))
@@ -650,7 +689,10 @@ async fn panel_rpc(
         .timeout(timeout)
         .send()
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| ())
+}
+
+async fn panel_output(response: reqwest::Response, limit: usize) -> Result<Value, ()> {
     if response.status() != Status::OK {
         return Err(());
     }
