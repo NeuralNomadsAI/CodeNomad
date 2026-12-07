@@ -22,6 +22,7 @@ use super::{
 use crate::{Shared, auth::Principal};
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
+const LIVE_VOICE: &str = "/api/speech/conversation/live";
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
     if path.contains('\\') || !crate::auth::remote::in_catalog(method, path) {
@@ -45,7 +46,12 @@ fn event_proof(req: &Request) -> Option<String> {
             .uri()
             .path()
             .strip_prefix("/api/backends/")
-            .is_some_and(|tail| tail.split_once('/').is_some_and(|(id, path)| id_ok(id) && path == "api/events"))
+            // A browser's EventSource and WebSocket cannot carry the proof header.
+            .is_some_and(|tail| {
+                tail.split_once('/').is_some_and(|(id, path)| {
+                    id_ok(id) && matches!(path, "api/events" | "api/speech/conversation/live")
+                })
+            })
     {
         return None;
     }
@@ -62,7 +68,12 @@ pub(super) async fn business(
     let tail = req.uri().path().strip_prefix("/api/backends/").and_then(|part| part.split_once('/'));
     let Some((raw_id, path)) = tail.filter(|(raw_id, _)| *raw_id == id) else { return refused() };
     let path = format!("/{path}");
-    if !id_ok(raw_id) || !allowed(req.method(), &path) || req.headers().contains_key(header::UPGRADE) {
+    // The live voice WebSocket is the one upgrade a saved server's session relays.
+    let voice = req.headers().contains_key(header::UPGRADE);
+    if !id_ok(raw_id)
+        || !allowed(req.method(), &path)
+        || (voice && (path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
+    {
         return refused();
     }
     let Some(principal) = req.extensions().get::<Principal>().map(|p| p.0.clone()) else { return deny() };
@@ -91,6 +102,63 @@ pub(super) async fn business(
     target.set_query(query.as_deref().filter(|q| !q.is_empty()));
     if target.query_pairs().any(|(key, _)| key == AUTHORITY_QUERY) {
         return refused();
+    }
+    if voice {
+        // The handshake and the paired credential go upstream; bytes then flow both ways until
+        // either side, the caller's authority or the server's generation ends.
+        let mut req = req;
+        let on_upgrade = hyper::upgrade::on(&mut req);
+        let mut outbound = HeaderMap::new();
+        for name in ["sec-websocket-key", "sec-websocket-version"] {
+            if let Some(value) = req.headers().get(name) {
+                outbound.insert(name, value.clone());
+            }
+        }
+        let send = async {
+            let client = g.credential_client(&app, false).await.ok()?;
+            if !g.current(&app) || principal.is_cancelled() {
+                return None;
+            }
+            let mut request = client
+                .request(Method::GET, target)
+                .header(EXPECTED_SERVER, &g.server)
+                .headers(outbound)
+                .header(header::UPGRADE, "websocket")
+                .header(header::CONNECTION, "Upgrade")
+                // Live voice serves only its own exact origin.
+                .header(header::ORIGIN, g.origin.origin().ascii_serialization());
+            if let Some(cookie) = g.cookie.lock().unwrap().clone() {
+                request = request.header(header::COOKIE, cookie);
+            }
+            if matches!(credential.secret, Secret::Device { .. }) {
+                request = request.header("x-codenomad-server-request", "1");
+            }
+            request.send().await.ok()
+        };
+        let response = tokio::select! {
+            biased;
+            _ = principal.cancelled() => return deny(),
+            _ = g.signal.cancelled() => return refused(),
+            result = tokio::time::timeout(Duration::from_secs(15), send) => match result {
+                Ok(Some(res)) if g.current(&app) => res,
+                _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
+            },
+        };
+        if response.status() != Status::SWITCHING_PROTOCOLS {
+            return super::super::proxy::make(response.status(), HeaderMap::new(), Body::empty());
+        }
+        let mut headers = HeaderMap::new();
+        for name in ["upgrade", "connection", "sec-websocket-accept"] {
+            for value in response.headers().get_all(name) {
+                headers.append(name, value.clone());
+            }
+        }
+        let until = g.signal.child_token();
+        let ended = until.clone();
+        tokio::spawn(async move {
+            tokio::select! { _ = principal.cancelled() => ended.cancel(), _ = ended.cancelled() => {} }
+        });
+        return super::super::proxy::tunnel(response, headers, on_upgrade, until, None).await;
     }
     let (parts, body) = req.into_parts();
     let method = parts.method;

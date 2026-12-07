@@ -416,6 +416,22 @@ fn backend_origin(s: &State) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+/// A saved server's session: its socket and providers are that server's, while the conversation
+/// engine is this app's own choice and consent is remembered here for that server.
+fn relayed(s: &State) -> bool {
+    s.composer
+        .picker
+        .backend()
+        .is_some_and(|backend| backend.client.relayed())
+}
+
+/// The origin this app's conversation engine choice is kept under.
+fn engine_origin(s: &State) -> Option<String> {
+    let backend = s.composer.picker.backend()?;
+    let trimmed = backend.host_base().trim().trim_end_matches('/');
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 fn has_live_consent(s: &State, engine: LiveVoiceEngine) -> bool {
     let conv_engine = engine.as_conversation();
     let origin = backend_origin(s).unwrap_or_default();
@@ -429,6 +445,7 @@ fn has_live_consent(s: &State, engine: LiveVoiceEngine) -> bool {
     if let Some(caps) = super::speech::loaded_capabilities(s)
         && !cfg!(target_arch = "wasm32")
         && caps.desktop_voice_conversation_engine
+        && !relayed(s)
     {
         return caps.has_desktop_live_voice_consent(conv_engine);
     }
@@ -637,8 +654,10 @@ fn start_live_inner(
             .live_voice
             .consent_acknowledged_origins
             .insert((origin.clone(), engine.as_conversation()));
-        let use_desktop = super::speech::loaded_capabilities(s)
-            .is_some_and(|c| !cfg!(target_arch = "wasm32") && c.desktop_voice_conversation_engine);
+        let use_desktop = !backend.client.relayed()
+            && super::speech::loaded_capabilities(s).is_some_and(|c| {
+                !cfg!(target_arch = "wasm32") && c.desktop_voice_conversation_engine
+            });
         if use_desktop {
             let b = backend.clone();
             let conv_engine = match engine {
@@ -997,10 +1016,12 @@ fn poll_engine_selection(s: &mut State, caps: Option<&SpeechCapabilities>) -> bo
     let Some(caps) = caps else {
         return changed;
     };
-    let desktop = !cfg!(target_arch = "wasm32") && caps.desktop_voice_conversation_engine;
+    // A saved server's session follows this app's own engine choice, kept by the local host.
+    let desktop =
+        !cfg!(target_arch = "wasm32") && (caps.desktop_voice_conversation_engine || relayed(s));
     if !desktop {
         if !s.composer.live_voice.engine_loaded {
-            if let Some(origin) = backend_origin(s) {
+            if let Some(origin) = engine_origin(s) {
                 s.composer.live_voice.engine =
                     crate::settings::read_local_conversation_engine(&origin);
             } else {

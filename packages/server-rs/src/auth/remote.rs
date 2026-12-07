@@ -66,6 +66,8 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("POST",r"^/api/workspaces/[^/]+/integrations/[^/]+/(?:install|attach|detach|install-host)$"),
     ("GET POST",r"^/api/sidecars$"),
     ("GET",r"^/api/speech/capabilities$"),
+    // The live voice WebSocket of a saved server's session, relayed by its paired host.
+    ("GET",r"^/api/speech/conversation/live$"),
     ("POST",r"^/api/speech/(?:transcribe|synthesize/stream)$"),
     ("POST",r"^/api/previews$"),
     ("DELETE",r"^/api/previews/[^/]+$"),
@@ -156,6 +158,20 @@ fn browser_metadata(h: &HeaderMap) -> bool {
     h.keys().any(|k| {
         let k = k.as_str();
         k == "origin" || k == "referer" || k.starts_with("sec-") || k.starts_with("access-control-request-")
+    })
+}
+/// A paired server's live voice upgrade carries the WebSocket handshake and the voice origin. A
+/// browser page's WebSocket can never add `x-codenomad-server-request`, so only those headers are
+/// set aside; any other browser metadata still marks a browser.
+fn server_metadata(h: &HeaderMap, live_voice_upgrade: bool) -> bool {
+    if !live_voice_upgrade {
+        return browser_metadata(h);
+    }
+    h.keys().any(|k| {
+        let k = k.as_str();
+        k == "referer"
+            || (k.starts_with("sec-") && !k.starts_with("sec-websocket-"))
+            || k.starts_with("access-control-request-")
     })
 }
 /// `Vary`, the credentialed CORS grant and the reference's JSON charset (native bodies kept as relayed).
@@ -317,7 +333,7 @@ async fn admit_inner(
     {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
-    if !channel.ingress && server && (!direct || browser_metadata(h)) {
+    if !channel.ingress && server && (!direct || server_metadata(h, live_voice_upgrade)) {
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), None);
     }
     let method = req.method().clone();
@@ -372,7 +388,7 @@ async fn admit_inner(
         }
         _ => None,
     };
-    let server_authenticated = server && !browser_metadata(h) && owner.is_some();
+    let server_authenticated = server && !server_metadata(h, live_voice_upgrade) && owner.is_some();
     // Direct HTTPS server-device requests authenticate before origin/catalog checks
     // (TS `gate.ts:133-138`); ingress unauthenticated mutations fail origin check with 403
     // even when `x-codenomad-server-request: 1` is sent (`gate.ts:177-183`).
@@ -448,10 +464,11 @@ async fn admit_inner(
         return cors(r, supplied);
     };
     let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
-    if paired_server && ((!server_memory && !catalog_ok) || remote_logout || live_voice_upgrade) {
+    // A paired server reaches live voice only as itself, relaying its own window's session.
+    if paired_server && ((!server_memory && !catalog_ok) || remote_logout || (live_voice_upgrade && !server)) {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
-    if live_voice_upgrade && (server || !origin_ok) {
+    if live_voice_upgrade && (!origin_ok || (server && !paired_server)) {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
     {

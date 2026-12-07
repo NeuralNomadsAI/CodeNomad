@@ -369,6 +369,18 @@ credentials follow their separate registry lifetime and revocation rules.
   voice; the preview switch affects previews alone. A failed revocation write
   denies the device in memory and keeps its row marked as pending so the host
   can retry Revoke. Any successful registry write also commits the removal.
+- A saved server's session reaches this upgrade through its paired host's
+  relay (`previews/backend/relay.rs`), the one upgrade that relay forwards:
+  the local caller proves the relay authority (header, or the
+  `__codenomad_authority` query from a browser WebSocket) and the host sends
+  the paired credential, `x-codenomad-server-request: 1` and the saved
+  server's exact origin, then tunnels bytes until either side, the caller's
+  authority or the server generation ends. The remote gate admits it only for
+  an authenticated paired server device (`server_metadata` sets aside the
+  handshake and origin headers a browser WebSocket could never pair with the
+  server header), keying the conversation slot by that device. The session
+  uses the remote server's providers and keys, while Rune keeps the engine
+  choice on its local host and remembers consent locally per saved server.
 - The Tauri TLS-exception proxy accepts this one upgrade from its exact window
   origin and checks a per-window HttpOnly credential from bootstrap. The proxy
   connects only to that window's configured HTTPS target via the pinned DNS

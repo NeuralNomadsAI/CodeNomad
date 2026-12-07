@@ -952,12 +952,16 @@ pub fn url_display_host(raw: &str) -> Option<String> {
 }
 
 /// Read the persisted desktop voice conversation engine (`GET /api/speech/conversation/engine`).
+/// A saved server's session follows this app's own choice, read from the local host.
 pub async fn read_desktop_voice_conversation_engine(
     backend: &Backend,
 ) -> Option<VoiceConversationEngine> {
     let request = backend
         .client
-        .get(format!("{}api/speech/conversation/engine", backend.base))
+        .get(format!(
+            "{}api/speech/conversation/engine",
+            backend.host_base()
+        ))
         .header(reqwest::header::CACHE_CONTROL, "no-store");
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_cache_no_store();
