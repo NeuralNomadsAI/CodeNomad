@@ -51,7 +51,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics |
 | `src/host/` | Desktop host channel (`CODENOMAD_NATIVE_PARENT=1`): native requests over stdout/stdin |
 | `src/shared/` | Cross-domain helpers |
-| `contracts/`, `tests/fixtures/` | Frozen schemas and parity cases generated from the TypeScript server on `legacy` |
+| `contracts/`, `tests/fixtures/` | Frozen schemas and parity cases generated from the TypeScript server, whose sources and generators remain in Git history |
 | `install/` | User-service install, signed updates and rollback for Windows and Linux ([README](install/README.md)) |
 
 ## Develop
@@ -62,7 +62,7 @@ cargo fmt --check
 cargo build --release --locked
 ```
 
-Comments and frozen cases that cite `packages/server` refer to the TypeScript server kept on the `legacy` branch, the reference for those behaviours.
+Comments and frozen cases that cite `packages/server` refer to the TypeScript server in this repository's Git history, the reference for those behaviours.
 
 Workspace agent controls relay native model changes, session permission replies, Form replies/cancellation and interruption. Exact pending-request reads fence settlement; native confirmation supplies durable CodeNomad permission receipts and reasons. Both backends reject malformed decisions, oversized reasons, invalid interruption options and stale requests, and revalidate the session before forwarding. The bounded root proof checks the opened checkout and common Git identity without listing sibling worktrees.
 
