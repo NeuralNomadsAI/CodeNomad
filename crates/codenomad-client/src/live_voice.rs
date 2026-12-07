@@ -748,10 +748,14 @@ mod native {
         let ws_key = STANDARD.encode(nonce);
         let expected_accept = accept_key(&ws_key);
 
-        let response = match backend
-            .client
-            .get(url_str)
-            .header(reqwest::header::ORIGIN, origin)
+        let request = backend.client.get(url_str);
+        // A saved server's relay request already names the local origin with its proof.
+        let request = if backend.client.relayed() {
+            request
+        } else {
+            request.header(reqwest::header::ORIGIN, origin)
+        };
+        let response = match request
             .header(reqwest::header::CONNECTION, "Upgrade")
             .header(reqwest::header::UPGRADE, "websocket")
             .header("Sec-WebSocket-Version", "13")
@@ -920,6 +924,15 @@ mod web {
             let _ = event_tx.try_send(LiveVoiceEvent::Closed(LiveVoiceCloseReason::Connection));
             wake();
             return LiveVoiceSocket::new(event_rx, cmd_tx, None);
+        };
+        // A browser WebSocket cannot send the saved server relay's proof header; the relay
+        // accepts it in the query, as for EventSource.
+        let proof = reqwest::Url::parse(&format!("{}{LIVE_VOICE_PATH}", backend.base))
+            .ok()
+            .and_then(|http| backend.client.relay_authority(&http).map(str::to_owned));
+        let url = match proof {
+            Some(proof) => format!("{url}&__codenomad_authority={proof}"),
+            None => url,
         };
 
         let Ok(socket) = WebSocket::new(&url) else {

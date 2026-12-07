@@ -67,7 +67,7 @@ Playback uses CodeNomad's text projection, not a narrated screenshot: binary/ima
 
 ## Voice conversation {#conversation}
 
-Gemini Live and OpenAI Realtime are available only for sessions on the server that opened this window.
+In a saved server's session, Gemini Live and OpenAI Realtime run on that server with its provider settings and keys, using the engine selected on this device; the consent dialog appears once for each saved server.
 
 In **Conversation**, choose a **Conversation engine**:
 

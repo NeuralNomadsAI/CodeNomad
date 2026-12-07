@@ -67,7 +67,7 @@ Ubuntu 24.04 满足 glibc 要求，Ubuntu 22.04 则不满足。Hex 会在 [Parak
 
 ## 语音对话 {#conversation}
 
-Gemini Live 和 OpenAI Realtime 仅适用于打开此窗口的服务器上的会话。
+在已保存服务器的会话中，Gemini Live 和 OpenAI Realtime 会在该服务器上运行，使用该服务器的提供商设置和密钥，并采用在此设备上选择的引擎；每个已保存服务器只会显示一次同意对话框。
 
 在**对话**卡片中选择**对话引擎**：
 

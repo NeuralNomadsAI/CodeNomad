@@ -67,7 +67,7 @@ Wiedergabe verwendet CodeNomads Textprojektion, keinen vorgelesenen Screenshot: 
 
 ## Sprachgespräch {#conversation}
 
-Gemini Live und OpenAI Realtime sind nur für Sitzungen auf dem Server verfügbar, der dieses Fenster geöffnet hat.
+In einer Sitzung eines gespeicherten Servers laufen Gemini Live und OpenAI Realtime auf diesem Server mit dessen Anbietereinstellungen und Schlüsseln, mit der auf diesem Gerät gewählten Engine; der Einwilligungsdialog erscheint einmal pro gespeichertem Server.
 
 Wählen Sie in **Gespräch** eine **Gesprächs-Engine**:
 

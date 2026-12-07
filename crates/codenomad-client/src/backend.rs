@@ -178,6 +178,16 @@ pub struct AuthStatus {
 }
 
 impl Backend {
+    /// The local host's base: a saved server's relay base without its `api/backends/<id>/`.
+    pub fn host_base(&self) -> &str {
+        if !self.client.relayed() {
+            return &self.base;
+        }
+        self.base
+            .rfind("api/backends/")
+            .map_or(self.base.as_str(), |at| &self.base[..at])
+    }
+
     pub fn same_session_scope(&self, other: &Self) -> bool {
         self.base == other.base
             && self.workspace == other.workspace
