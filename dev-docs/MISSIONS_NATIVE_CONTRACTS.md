@@ -43,7 +43,7 @@ Paths in the table are relative to `packages/opencode-plugins/src/opencode/missi
 | --- | --- |
 | `@opencode/storage/Database`, SQLite `kv` | `native-mission-document-storage.ts` accesses the current graph's SQL client and immediate transactions; CAS checks exact project key, bytes and revision and reads back the result. Preserve the transaction Context for synchronous source guards. Native keys encode the plugin ID as padded UTF-16 hex. |
 | SQLite journal ranges and stamps | `native-journal-range.ts`, `native-journal-head.ts`: ordered bounded row batches, a derived head and triggers qualified against the actual schema, and exact-byte fallback. Display records are derived; journal events remain the durable authority. |
-| `@opencode/Session`, `@opencode/Location` | `native-service-adapter.ts` validates structural Location, lazy Effects and public native result codecs. Pin session placement, ancestry and selectors for effects; compare again at admission. Followed source reads use bounded `messages` and point `message` calls, checking anchor and exact bytes. |
+| `@opencode/Session`, `@opencode/Location` | `native-service-adapter.ts` validates structural Location, lazy Effects and public native result codecs. Pin session placement, ancestry and selectors for effects; compare again at admission. Native inbox reads fail above 1,024 entries. Followed source reads use bounded `messages` and point `message` calls, checking anchor and exact bytes. |
 | Form and question proof | `native-human-answer.ts` validates local tool parts, exact Form and field identity, and confirmed marks using the invocation's Form and Database. `native-message-data.ts` uses the native assistant projection shared with pruning: ordinal `session_part` rows and the inline tail, or inline data when there are no part rows. |
 | Followed conversation fence | `native-mission-document-access.ts` retains source leases to publication and readback. `native-source-fence.ts` pins native SQL placement and message projections and checks them synchronously in the target transaction. |
 | `@opencode/Automation` and native Goal RPC | `native-coordinator-goal.ts` qualifies the automation it owns, uses native Goal state for lifecycle reconciliation and uses the project watchdog for restart recovery. Calendar creation/control uses the Rust server's native HTTP Automation client; the in-service calendar runner uses its own authenticated registration for Mission RPC calls. |
@@ -74,8 +74,8 @@ keys with their checkpoints; a changed source can launch a Mission.
 - [`mission-github-source.ts`](../packages/opencode-plugins/src/missions/mission-github-source.ts)
   uses a fixed `github.com` CLI transport, up to four 50-item pages and a shared
   15-second deadline. Server time and timestamp-tie IDs establish a baseline. Account,
-  repository and optional author selectors remain pinned; checkpoints contain
-  observation data rather than credentials. Notifications use `all=true` and
+  repository and optional author selectors remain pinned. Checkpoints store
+  credential-free observation data. Notifications use `all=true` and
   preserve read status. Dependabot pagination uses a bounded opaque `after`
   token with the original endpoint and filters reconstructed by the reader.
 
@@ -108,6 +108,8 @@ qualifies `Session.active`, family ancestry and native requests alongside
 `session_v2`, `session_inbox`, `session_message`, `event_sequence`, and durable
 `job.background/` records in `kv`. It correlates the original input with a later
 terminal `idle` in sequence order and checks family quiescence separately.
+The live read fails when `Session.active` exceeds 4,096 entries or any Form,
+permission or Shell inventory exceeds 1,024 entries.
 Sessionless Forms and permission requests, and running Shells without a
 correlated owner, block a quiescence finding.
 An unresolved restart claim or a completed child's undelivered background

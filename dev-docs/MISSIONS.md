@@ -53,9 +53,12 @@ managed-root creation. Multiple claims can also use those existing-session
 fallbacks; managed-root creation refuses that ambiguity. The native lifecycle
 fallback accepts only pending Start operations. Immediate Pause and Stop need
 an owning backend, as do preparation, project settings, recovery, task-session
-observation and interruption, and managed-session cleanup. Native effects use
-the session's environment and permissions. Strict preference and preparation
-discovery requires definitive owner or non-owner evidence. See the
+observation and interruption, and managed-session cleanup. Direct fallback
+assignments, report notifications and Start use the session's existing native
+environment and permissions. The worktree-deletion permit and fresh profile
+environment and memory preparation apply to Rust-bridged sends. Strict
+preference and preparation discovery requires definitive owner or non-owner
+evidence. See the
 [activation and routing implementation](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts).
 
 Strict discovery treats a connection refusal or a typed non-owner reply as
@@ -339,12 +342,14 @@ owned checkout; use ordinary project file tools for relative file criteria.
 
 ## Human questions and decisions
 
-The [playbooks](../packages/opencode-plugins/src/missions/recipes.ts) direct helpers
-to return open decisions to their parents with options, evidence, consequences,
-reversibility and a recommendation. The coordinator resolves what it can,
-starts unrelated ready work, then batches irreducible consent, credentials and
-product choices into a native question and waits when those block the remaining
-work. In native Wayfinder, the coordinator
+The [playbooks](../packages/opencode-plugins/src/missions/recipes.ts) reserve
+questions to the human for the coordinator. Task actors and helpers must never
+ask the human or answer for them. They return open questions to their parents
+with options, evidence, consequences, reversibility and a recommendation,
+and continue work that can proceed while an answer is pending. The coordinator
+resolves what it can, starts unrelated ready work, then batches irreducible
+consent, credentials and product choices into a native question and waits
+when those block the remaining work. In native Wayfinder, the coordinator
 either records its own reversible decision with `decidedBy: "coordinator"`,
 defers it by retiring the task with `mission.revise` and keeping the question
 in the notes, or asks one tagged Form field per task.
@@ -679,7 +684,7 @@ also has a logical UTF-16 budget. Summaries and task marks use 256 Ki units,
 headers 1 Mi, field/cleanup/task windows 8 Mi and activity 24 Mi. Over-budget
 or malformed content stays an explicit read failure. Persisted fields also
 support surrogate-safe raw JSON windows of 32 Ki units through `text: true`.
-A missing panel method reports unavailability instead of widening the read.
+A missing panel method returns `plugin-unavailable`.
 
 ### Paged live activity
 
@@ -792,8 +797,10 @@ the same Start. An older occurrence can return `waiting` for a newer active
 launch.
 
 The runner can finish a saved Start. Eligible first runs start the prepared
-Mission. For replacements, the runner tries the configured coordinator, then
-the previous launch's coordinator, then a new root. It retires the previous map
+Mission. If that Mission was manually started or ended before the first
+scheduled launch, the runner counts it as a previous launch and waits if it
+is still active. For replacements, the runner tries the configured coordinator,
+then the previous launch's coordinator, then a new root. It retires the previous map
 with conversations retained and keeps failed deletions for retry on a later
 launch. Each Automation exposes its latest answer in `state.last`.
 
