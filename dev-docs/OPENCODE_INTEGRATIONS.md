@@ -32,8 +32,8 @@ The three families are `native` (an authenticated loopback host inside the appli
 
 ### Vendored specification
 
-`scripts/fixtures/fake-integration/vendor/` holds the RPC schema and reference Python discovery
-client used by the native fixture. `VENDORED.json` records the repository, revision and Git
+`scripts/fixtures/fake-integration/vendor/` holds the marker and RPC schemas and the reference
+Python discovery client used by the native fixture. `VENDORED.json` records the repository, revision and Git
 blob IDs. To move the pin, copy the files unchanged, update the revision and blob IDs
 (`git rev-parse <revision>:<source>`), and align the Rust contract and its test cases.
 
@@ -382,7 +382,8 @@ Commands:
   rules, strict inputs, ownership and connection before and after the write, and captured logs free of paths and specs).
 - `npm run test:native:integrations-recognition -- <absolute-cli>`: mixed loaded, mismatched,
   disabled, ID-less failed and absent inventory, catalog RPC allowlist, and installation
-  admission through Rust. The Python client discovers the private registration, advertises
+  admission through Rust. The fixture validates package markers and raw RPC outputs against the
+  full vendored schemas. The Python client discovers the private registration, advertises
   and withdraws a host; the test checks native attach/detach, filesystem and connection
   destinations, and secret redaction in outputs and logs.
 - `node --import tsx --test packages/server/src/server/routes/integration-attachments.test.ts

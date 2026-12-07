@@ -164,6 +164,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   const bridge = await publishedBridge(fixture, first)
   let outage, release, contextStarted, drop = false
   const operations = []
+  const served503 = []
   const proxy = createServer(async (request, response) => {
     try {
       assert.equal(request.url, "/api/opencode-plugin/automation")
@@ -172,6 +173,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
       for await (const chunk of request) raw += chunk
       const body = JSON.parse(raw)
       if (body.mode === "memory-context" && outage === "unavailable") {
+        response.once("finish", () => served503.push(body.sessionID))
         response.writeHead(503, { "content-type": "application/json" }).end('{"code":"unreadable"}')
         return
       }
@@ -198,8 +200,10 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   try {
     await writeFile(bridge.file, JSON.stringify({ ...bridge.record,
       url: `http://127.0.0.1:${proxy.address().port}/api/opencode-plugin/automation` }))
+    assert(hasMemory(await entries(parent.id)), "the outage prompt starts with a memory entry")
     outage = "unavailable"
     await prompt("MEMORY_OUTAGE_STAYS_USABLE", parent)
+    assert.deepEqual(served503, [parent.id], "the proxy served one context 503 for the outage prompt")
     instructions = await entries(parent.id)
     assert(!hasMemory(instructions) && otherOwner(instructions))
 

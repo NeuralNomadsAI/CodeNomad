@@ -38,6 +38,11 @@ export async function startCatalog(ids, { unavailable = false } = {}) {
   } }
 }
 
+export async function catalogReads(backend) {
+  const log = await readFile(path.join(backend.data, "logs", "server.log"), "utf8")
+  return [...log.matchAll(/ \[TRACE\] \[integration-catalog\] read$/gm)].length
+}
+
 export function auditNative() {
   const calls = []
   return {

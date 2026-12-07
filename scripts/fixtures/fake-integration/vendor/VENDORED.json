@@ -2,6 +2,10 @@
   "repository": "https://github.com/NeuralNomadsAI/opencode-integrations",
   "revision": "3d5fc4c7e9305189c61741524cac3df56bf3355d",
   "files": {
+    "marker.schema.json": {
+      "source": "spec/schemas/marker.schema.json",
+      "blob": "619c017c40e4d7a29a6ce095f26cd6e2c1a14620"
+    },
     "rpc.schema.json": {
       "source": "spec/schemas/rpc.schema.json",
       "blob": "e17f86b05bccb0407354aac2ea90e520f16ca4ce"

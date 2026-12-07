@@ -73,7 +73,8 @@ discarding the profile and exiting.
   `stop()` closes that backend's relay and process. `distinctBackendConfig: true` tests
   discovery against an already-running daemon with different configuration paths.
 - `onNativeRequest` observes Rust-to-daemon traffic after relay attestation. `fetchNative` uses the
-  same owned, location-bounded transport as the SDK. `registerService()` publishes the attested
+  same owned, location-bounded transport as the SDK. Native event streams follow the subscriber's
+  abort signal; ordinary requests use a total deadline. `registerService()` publishes the attested
   daemon in the fixture's private service-registration directory for host discovery.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.

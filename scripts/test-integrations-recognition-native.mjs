@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { assertNoSentinels, FAKE_INTEGRATION_SENTINELS, packFakeIntegration, startFakeHost } from "./fixtures/fake-integration/index.mjs"
+import { assertIntegrationMarker, assertIntegrationRpcOutput } from "./fixtures/fake-integration/contract.mjs"
 import { assertNativeCallSet, auditNative, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
 import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
@@ -71,7 +72,11 @@ try {
     async prepare({ root, configDirectory }) {
       const packs = [await packFakeIntegration(root), await packFakeIntegration(root, { id: "drift", markerMismatch: true }),
         await packFakeIntegration(root, { id: "off" })]
-      for (const pack of packs) registry.publish(pack.name, pack.version, pack.tarball)
+      for (const pack of packs) {
+        const manifest = JSON.parse(await readFile(path.join(pack.directory, "package.json"), "utf8"))
+        assertIntegrationMarker(manifest.opencodeIntegration, pack.name)
+        registry.publish(pack.name, pack.version, pack.tarball)
+      }
       globalFile = path.join(configDirectory, "opencode.jsonc")
       await writeFile(globalFile, JSON.stringify({
         plugins: [...packs.map(pack => `${pack.name}@${pack.version}`), "-neuralnomads.off", "@neuralnomads/opencode-broken@0.1.0"],
@@ -81,7 +86,12 @@ try {
     const workspace = await fixture.openWorkspace()
     const { read, send, location } = workspaceApi(fixture, workspace)
     const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
-    const rpc = integrationRpc(fixture, location, check)
+    const nativeRpc = integrationRpc(fixture, location, check)
+    const rpc = async (id, method, input) => {
+      const output = await nativeRpc(id, method, input)
+      assertIntegrationRpcOutput(method, output)
+      return output
+    }
     await activePlugins(fixture, location, ["neuralnomads.fixture", "neuralnomads.drift"])
     const status = await rpc("fixture", "status")
     assert.deepEqual(status.integration, { id: "fixture", version: "0.1.0", family: "native", spec: 0 })

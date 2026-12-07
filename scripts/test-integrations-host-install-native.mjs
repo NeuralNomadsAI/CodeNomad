@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { assertNoSentinels, FAKE_INTEGRATION_SENTINELS, fakeIntegrationMarker, startFakeHost } from "./fixtures/fake-integration/index.mjs"
-import { auditNative, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
+import { auditNative, catalogReads, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
 import { jsonRequest, workspaceApi } from "./fixtures/native-product-http.mjs"
 import { sseReader } from "./perf/lib.mjs"
@@ -97,10 +97,6 @@ export default { id: marker.plugin, async setup(ctx) {
     const { read, location } = workspaceApi(fixture, workspace)
     const rpc = integrationRpc(fixture, location, check)
     const { signal, root } = fixture
-    const catalogReads = async backend => {
-      const log = await readFile(path.join(backend.data, "logs", "server.log"), "utf8")
-      return [...log.matchAll(/ \[TRACE\] \[integration-catalog\] read$/gm)].length
-    }
     const earlyBackends = [await fixture.startBackend({ selectedWsl: true })]
     if (process.platform === "linux") earlyBackends.push(await fixture.startBackend({ wslEnvironment: true }))
     const earlyWorkspaces = await Promise.all(earlyBackends.map(backend => backend.openWorkspace()))
@@ -108,8 +104,6 @@ export default { id: marker.plugin, async setup(ctx) {
     assert.equal((await read("integrations")).integrations.length, ids.length, "prime the reviewed catalogue")
     assert.equal(await catalogReads(fixture), 1, "the trace records the priming read")
     assert.deepEqual(catalog.requests, ["/integration-catalog/releases", "/catalog"])
-    // Let the catalogue refresh window expire. Any refreshed read during install will hit the recorder.
-    await delay(31_000, undefined, { signal })
     const catalogCount = catalog.requests.length
     const request = async (id, status, body = {}, extra = {}, backend = fixture, ws = workspace) => {
       const query = new URLSearchParams({ ...location, ...extra })
@@ -143,6 +137,9 @@ export default { id: marker.plugin, async setup(ctx) {
         frames.push(data)
       }, 15_000, { route: "/api/event", signal: streamSignal })
       await until(() => events.length && frames.length, "native SDK and SSE connected", 15_000, signal)
+      // Expire the catalog refresh window with both event streams already open.
+      // The ensuing install events must reach subscribers past the ordinary HTTP deadline.
+      await delay(31_000, undefined, { signal })
       const backendWsl = process.platform === "linux" && /microsoft/i.test(await readFile("/proc/version", "utf8"))
       const rpcAudit = () => audit.calls.filter(call => call.route.startsWith("/api/rpc/"))
       for (const name of ["environment", "kernel"]) {

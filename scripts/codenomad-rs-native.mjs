@@ -20,6 +20,13 @@ const postJson = body => ({
   body: JSON.stringify(body),
 })
 
+async function settleCleanup(tasks) {
+  const results = await Promise.allSettled(tasks)
+  const errors = results.filter(result => result.status === "rejected").map(result => result.reason)
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, "Rust fixture cleanup failed")
+}
+
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
@@ -67,7 +74,7 @@ export async function withCodenomadRs({
       throw Error("Build plugin assets with `npm run build --workspace @codenomad/opencode-plugins`", { cause })
     })
   }
-  let callback, handlerFailure
+  let callback, handlerFailure, backendCleanup
   const handlers = new Set()
   const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog }) => {
     const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
@@ -78,9 +85,8 @@ export async function withCodenomadRs({
     const backends = new Set()
     let backendCount = 0
     const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
-    const untrackSignal = onFixtureSignal(async () => {
-      await Promise.all([...backends].map(backend => backend.stop()))
-    }, () => lifetime.abort())
+    const stopBackends = () => backendCleanup ??= settleCleanup([...backends].map(backend => backend.stop()))
+    const untrackSignal = onFixtureSignal(stopBackends, () => lifetime.abort())
     const startBackend = async ({ selectedWsl = false, wslEnvironment = false } = {}) => {
       lifetime.signal.throwIfAborted()
       assert(!wslEnvironment || process.platform === "linux", "The backend's WSL environment probe requires Linux")
@@ -96,10 +102,12 @@ export async function withCodenomadRs({
       let host, http, raw, stopped
       const stop = () => stopped ??= (async () => {
         try {
-          await Promise.all([...subscriptions].map(close => close()))
+          await settleCleanup([...subscriptions].map(close => close()))
         } finally {
-          try { await Promise.all([http?.dispose(), raw?.close()]) } finally {
-            try { await host?.stop() } finally { await relay.close(); backends.delete(backend) }
+          try { await settleCleanup([http?.dispose(), raw?.close()]) } finally {
+            try { await host?.stop() } finally {
+              try { await relay.close() } finally { backends.delete(backend) }
+            }
           }
         }
       })()
@@ -234,11 +242,13 @@ export async function withCodenomadRs({
       return await Promise.race([eventsFailed, callback])
     } finally {
       lifetime.abort()
-      try { await Promise.all([...backends].map(backend => backend.stop())) } finally { untrackSignal() }
+      try { await stopBackends() } finally { untrackSignal() }
     }
   }, {
     ...runtimeOptions, cleanup: true, resolveCli,
-    profileWork: () => callback || handlers.size ? Promise.allSettled([callback, ...handlers]) : undefined,
+    profileWork: () => callback || handlers.size || backendCleanup
+      ? Promise.allSettled([callback, ...handlers, backendCleanup])
+      : undefined,
   })
   if (handlerFailure) throw handlerFailure.error
   assert.equal(handlers.size, 0, "Fixture SSE handler did not settle during teardown")

@@ -4,7 +4,7 @@ import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { assertNoSentinels, packFakeIntegration, startFakeHost } from "./fixtures/fake-integration/index.mjs"
-import { auditNative, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
+import { auditNative, catalogReads, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
 import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
 import { jsonRequest, workspaceApi } from "./fixtures/native-product-http.mjs"
@@ -70,9 +70,11 @@ try {
 
     const confirmed = await until(async () => (await read("plugin-controls")).targets
       .find(target => target.scope === "global")?.expectedRevision, "restore a confirmed source document", 30_000, fixture.signal)
+    const readsBefore = await catalogReads(fixture)
     audit.calls.length = 0
     await remove({ ...body, expectedRevision: confirmed }, 200)
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { plugins: ["-kept.plugin"], keep: true })
+    assert.equal(await catalogReads(fixture), readsBefore, "source removal makes no catalog read, including cached reads")
     assert.deepEqual(catalog.requests, [], "a live binding does not require the unavailable catalogue")
     assert.deepEqual(audit.calls.filter(call => /^\/api\/(?:rpc|session)(?:\/|$)/.test(call.route)), [],
       "source removal makes no integration RPC, session census or metadata request")
