@@ -117,10 +117,11 @@ checkpoint; failed settlement retains the prior checkpoint. The
 supported launch sources.
 
 The fixture's [`native-mission-condition-reader.ts`](../packages/opencode-plugins/src/opencode/missions/native-mission-condition-reader.ts)
-checks a bounded graph of up to 64 dependency documents. Each unseen scheduled
-success requires its retained receipt and completed journal; one-time completion
-uses the original native admission. Active families can defer consumption;
-missing coverage blocks.
+checks a bounded graph of up to 64 Mission dependencies before evaluating the
+source. It rejects cycles, tombstones and documents pending deletion. Each
+unseen scheduled success requires its retained receipt and completed journal;
+one-time completion uses the original native admission. Active families can
+defer consumption; missing coverage blocks.
 
 For this reader, cross-Location family reads
 [borrow the selected source's Location](../packages/opencode-plugins/src/opencode/missions/native-source-observation.ts)

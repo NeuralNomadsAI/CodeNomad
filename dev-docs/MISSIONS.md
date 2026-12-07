@@ -91,6 +91,8 @@ required ownership or preparation capabilities return an update-required refusal
   existing Mission and is exclusive with `start`. For repeating or event-driven
   criteria, `mission.prepare` returns `use-mission-program` before creation;
   save those with [`mission.program`](#mission-calendar-tool).
+  `mission.prepare` accepts optional `watchedConversationIDs`: up to 64 unique
+  conversation IDs passed into prepared creation as followed sources.
 - Rune's [creation form](../packages/rune-app/src/missions/one_time_view/) accepts
   saved configurations, requested profiles, delegation and launch criteria.
   One-time creation may freeze followed conversation IDs; first Play captures
@@ -109,7 +111,7 @@ required ownership or preparation capabilities return an update-required refusal
   `GET /api/workspaces/{id}/missions/creation/{request}` on its original backend,
   project and Location, and reconciles the native receipt under the original hold.
   For `mission.prepare` reuse the original tool `requestID` and inputs, including
-  followed conversations and automatic-start choice. The plugin binds it to the
+  `watchedConversationIDs` and automatic-start choice. The plugin binds it to the
   author and any originating Mission. It retains up to 128 uncertain preference
   reservations per project for 24 hours; an existing creation or tombstone still
   governs replay after expiry. `inspect.start` uses its native invocation identity
@@ -356,7 +358,9 @@ The catalog is Location-scoped and its slice reads repeat the ownership and live
 catalog checks without reading the journal. `inspect({ list: true })` returns
 newest-first project rows. Paged inspection maps omit `mission.reports`; read
 each task's `report` and `lateReports`. Large fields move to content reads
-while the page preserves task and report identity.
+while preserving task and report identity. If individual field omissions are
+insufficient, the whole `lateReports` array can be replaced by an exact
+content read.
 
 An oversized interruption result keeps `complete`, aggregate totals and as many
 conversation outcomes and descendant counts as fit, omitting descendant session
@@ -637,10 +641,12 @@ requests return the current map without applying their effects to newer state.
 The toolbar's Check reconciles the original request before an explicit retry.
 
 [`family.rs`](../packages/server-rs/src/missions/family.rs) walks up to 4,096
-family sessions and interrupts deepest first, with bounded rechecks around root
-interruption to catch deliveries or new descendants. It makes up to three
-descendant passes within 50 seconds; bounded post-root reads and a short settle
-loop drain late deliveries. A full interruption needs a complete, quiet
+family sessions and interrupts deepest first, with up to three descendant
+interruption passes. The 50-second deadline gates new descendant-list reads
+and interruption workers; in-flight work can run past it. Native HTTP
+requests have their own 60-second timeout. Bounded rechecks around root
+interruption and a short settle loop catch new descendants and drain late
+deliveries. A full interruption needs a complete, quiet
 verification and successful applicable cancellations; `descendants.complete`
 carries that evidence with counts and up to 64 interrupted descendant IDs.
 The 32-descendant display reader is a different bound. Partial controls keep
@@ -870,8 +876,10 @@ paused calendars whose Mission is missing. If preparation with the stored
 coordinator fails, restoration retries with a fresh root. A deleted map can
 therefore reappear as a new prepared Mission while its programming remains.
 `mission.program` uses the caller's directory; `save` requires a concrete agent
-and model for the coordinator and every role. Optional `configuration.coordinatorGoal`
-opts launches into coordinator `/goal` handling. A new `paused: true` save creates
+and model for the coordinator and every role. Optional
+`configuration.coordinatorSessionID` names an existing coordinator to use when
+preparing a Mission for the calendar. `configuration.coordinatorGoal` opts
+launches into coordinator `/goal` handling. A new `paused: true` save creates
 the native Automations and then pauses them through separate requests. For an
 existing calendar, the prior pause state determines whether to send those requests.
 If creation or pausing fails, the backend attempts cleanup of newly created
@@ -960,9 +968,10 @@ criteria and profiles as the draft source.
 - Keep tool schemas portable and validate scopes and action variants inside
   their codecs. Keep the public HTTP principal, signed agent command and
   authenticated human-answer evidence at their own boundaries.
-- Keep window selection, reader and task acknowledgements scoped to the
-  project occurrence. In Rune, panel hiding suspends directory demand; an open
-  reader can still demand its selected detail. Reconnect retires in-flight
+- Keep window selection and reader state scoped to the project occurrence.
+  Task acknowledgements are shared across occurrences of the same backend,
+  server and normalized folder. In Rune, panel hiding suspends directory demand;
+  an open reader can still demand its selected detail. Reconnect retires in-flight
   publication authority while keeping the display
   ([`directory/mod.rs`](../packages/rune-app/src/missions/directory/mod.rs)).
   Event invalidation coalesces one trailing read. Display rows, receipt fields
