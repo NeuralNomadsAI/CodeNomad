@@ -202,6 +202,9 @@ pub fn npm_prefix() -> Option<PathBuf> {
 
 /// `findPathOpenCode`: the first `opencode2` or `opencode` command in PATH (PATHEXT order on Windows).
 pub fn path_command() -> Option<String> {
+    if crate::bench::private_npm_prefix_only() {
+        return None;
+    }
     let extensions = if cfg!(windows) { extensions() } else { vec![String::new()] };
     for directory in path_entries().filter(|d| d.is_absolute()) {
         for name in ["opencode2", "opencode"] {

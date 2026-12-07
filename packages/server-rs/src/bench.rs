@@ -150,6 +150,10 @@ pub fn panic_on_start() {
 pub fn skip_user_path() -> bool {
     on("CNRS_FIXTURE_NO_USER_PATH")
 }
+/// An injected daemon fixture resolves installations only in its private npm prefix.
+pub fn private_npm_prefix_only() -> bool {
+    !crate::config::serve() && native_endpoint_set() && on("CNRS_FIXTURE_NPM_PREFIX_ONLY")
+}
 pub fn ingress() -> bool {
     on("CNRS_FIXTURE_INGRESS")
 }

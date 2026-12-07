@@ -17,9 +17,9 @@ export async function json(send, route, { method = "GET", headers, body } = {}) 
   return text ? JSON.parse(text) : undefined
 }
 
-export async function sseReader(send, onFrame, { openTimeoutMs = 15_000, route = "/api/event", signal } = {}) {
+export async function sseReader(send, onFrame, openTimeout = 15_000, { route = "/api/event", signal, onFailure } = {}) {
   const controller = new AbortController()
-  const openTimer = setTimeout(() => controller.abort(Error("SSE open timed out")), openTimeoutMs)
+  const openTimer = setTimeout(() => controller.abort(Error("SSE open timed out")), openTimeout)
   let response
   try {
     response = await send(route, { signal: AbortSignal.any([controller.signal, signal ?? AbortSignal.timeout(360_000)]) })
@@ -52,7 +52,11 @@ export async function sseReader(send, onFrame, { openTimeoutMs = 15_000, route =
       }
     }
     if (!cancelled()) throw Error(`SSE ended at ${route}`)
-  })().catch(error => { if (!cancelled()) failure = error })
+  })().catch(error => {
+    if (cancelled()) return
+    failure = error
+    onFailure?.(error)
+  })
   return async () => {
     controller.abort()
     void response.body?.cancel?.().catch(() => {})

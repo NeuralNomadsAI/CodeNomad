@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { access, realpath } from "node:fs/promises"
 import path from "node:path"
-import { launchFixture, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { launchFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedRelay, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { withProductRuntime } from "./native-product-fixture.mjs"
 import { sseReader } from "./perf/lib.mjs"
@@ -32,7 +32,7 @@ export async function withCodenomadRs({
       "Install the OpenCode CLI in a private fixture directory outside the user's npm prefix")
   }
   const server = resolveLocalExecutable(process.env.RUNE_SERVER_EXE ??
-    path.resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", executable), "codenomad-rs executable")
+    path.resolve(repo, process.env.CARGO_TARGET_DIR ?? "packages/server-rs/target", "debug", executable), "codenomad-rs executable")
   const provision = plugins === true ? "1" : plugins
   if (provision) {
     await access(bundles).catch(cause => {
@@ -50,6 +50,7 @@ export async function withCodenomadRs({
     let host, http
     const subscriptions = new Set()
     const lifetime = new AbortController()
+    const untrackSignal = onFixtureSignal(() => relay.close(), () => lifetime.abort())
     try {
       host = launchFixture(server, [root, path.join(root, "identity.json"), "0", cli], {
         cwd: root,
@@ -59,8 +60,10 @@ export async function withCodenomadRs({
           GIT_CONFIG_GLOBAL: path.join(root, "empty.gitconfig"),
           GIT_TEMPLATE_DIR: "",
           GIT_CEILING_DIRECTORIES: path.dirname(root),
+          npm_config_prefix: path.join(root, "npm-prefix"),
           CODENOMAD_REMOTE_CONTROL: "disabled",
           CNRS_FIXTURE_NO_USER_PATH: "1",
+          CNRS_FIXTURE_NPM_PREFIX_ONLY: "1",
           CNRS_FIXTURE_URL: relay.origin,
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
           CNRS_FIXTURE_STDIN_STOP: "1",
@@ -80,6 +83,7 @@ export async function withCodenomadRs({
         assert.equal(reply.status, 201, `Workspace opening failed: ${body}`)
         return JSON.parse(body)
       }
+      const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
       const subscribeEvents = async onEvent => {
         const ids = { clientId: randomUUID(), connectionId: randomUUID() }
         const route = `/api/events?${new URLSearchParams(ids)}`
@@ -88,9 +92,9 @@ export async function withCodenomadRs({
             const pong = await fetch("/api/client-connections/pong", postJson(ids))
             assert.equal(pong.status, 204, "CodeNomad rejected the SSE pong")
           } else {
-            onEvent(JSON.parse(data))
+            await onEvent(JSON.parse(data))
           }
-        }, { openTimeoutMs: 20_000, route, signal: lifetime.signal })
+        }, 20_000, { route, signal: lifetime.signal, onFailure: rejectEvents })
         const close = async () => {
           subscriptions.delete(close)
           await stop()
@@ -98,7 +102,7 @@ export async function withCodenomadRs({
         subscriptions.add(close)
         return close
       }
-      return await run({ root, fetch, openWorkspace, subscribeEvents, client, requests })
+      return await Promise.race([eventsFailed, run({ root, fetch, openWorkspace, subscribeEvents, client, requests })])
     } finally {
       lifetime.abort()
       try {
@@ -107,7 +111,9 @@ export async function withCodenomadRs({
         try {
           await http?.dispose()
         } finally {
-          try { await host?.stop() } finally { await relay.close() }
+          try { await host?.stop() } finally {
+            try { await relay.close() } finally { untrackSignal() }
+          }
         }
       }
     }

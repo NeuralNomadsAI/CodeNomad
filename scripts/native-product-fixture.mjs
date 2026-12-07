@@ -8,6 +8,7 @@ import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
+import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
@@ -123,10 +124,13 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   assert(!registry || /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry), "A fixture registry must be loopback")
   await assertNoSystemOpenCodeConfig()
   const root = await mkdtemp(path.join(await fixtureParent({ projectConfig }), "product-native-"))
+  let removal
+  const remove = () => removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 })
+  const untrack = cleanup ? onFixtureSignal(remove) : undefined
   try {
     return await runProductRuntime(root, cli, prepare, run, options)
   } finally {
-    if (cleanup) await rm(root, { recursive: true, force: true, maxRetries: 5 })
+    try { if (cleanup) await remove() } finally { untrack?.() }
   }
 }
 
@@ -176,12 +180,22 @@ async function runProductRuntime(root, cli, prepare, run, { projectConfig, regis
   const appendErr = chunk => { if (chunk) output = (output + chunk).slice(-65536) }
   const currentStdout = () => stdout + outRedactor.peek()
   const currentOutput = () => output + outRedactor.peek() + errRedactor.peek()
-  let child, stopped, attestedFetch
+  let child, stopped, attestedFetch, disposal
+  const dispose = () => disposal ??= (async () => {
+    try {
+      try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
+    } finally {
+      provider.closeAllConnections()
+      await new Promise(resolve => provider.close(resolve))
+    }
+  })()
+  const untrack = cleanup ? registerFixtureChild(dispose) : undefined
   try {
     await new Promise((resolve, reject) => {
       provider.once("error", reject)
       provider.listen(0, "127.0.0.1", resolve)
     })
+    assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     env.OPENCODE_CONFIG_CONTENT = daemonEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify({
       ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
         package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
@@ -235,10 +249,9 @@ async function runProductRuntime(root, cli, prepare, run, { projectConfig, regis
     return result
   } finally {
     try {
-      try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
+      await dispose()
     } finally {
-      provider.closeAllConnections()
-      await new Promise(resolve => provider.close(resolve))
+      untrack?.()
       if (!cleanup) {
         await writeFile(path.join(root, "daemon.log"), redactSecrets(output, [password]))
         console.log(`Isolated fixture: ${root}`)

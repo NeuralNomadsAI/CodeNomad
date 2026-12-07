@@ -61,7 +61,7 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
     return value?.status === "paused" && value
   }, "the reviewer settles the goal", 60_000)
   assert.equal(paused.objective, objective)
-  assert.ok(typeof paused.reason === "string" && paused.reason.trim(), "expected the reviewer's pause reason")
+  assert.equal(paused.reason, "The goal reviewer gave no usable verdict")
   const pausedChange = await until(() => changes().find(({ event }) => event.data.goal?.status === "paused"),
     "the reviewer pause is relayed")
   assert.equal(pausedChange.event.data.goal.reason, paused.reason, "the route and SSE carry the same reason")

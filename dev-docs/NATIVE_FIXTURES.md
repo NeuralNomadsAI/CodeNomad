@@ -11,17 +11,14 @@ admitted Location (its active state, or its own status RPC) before their first R
 
 - Package installs go to a loopback fake npm registry, `scripts/fixtures/fake-npm-registry.mjs`, passed as the
   `registry` option (`npm_config_registry`); it serves what a test publishes and answers 404 for every other name.
-- The fake OpenCode integration, `scripts/fixtures/fake-integration/`, is an installable plugin package with the
-  integration marker, the native RPC contract on an injectable clock, a marker-mismatch mode and a fake host with
-  sentinel secrets; its Python driver runs the reference discovery client against the fixture's own service
-  registration (`writeFixtureServiceRegistration`). [OpenCode integrations](OPENCODE_INTEGRATIONS.md#test-fixtures)
-  describes their options and commands.
 
 ## Rust server fixtures
 
 `withCodenomadRs({ cli, ...options }, async fixture => { ... })` in
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
-with a synthetic provider. It stops them and removes the private profile when the callback settles.
+with a synthetic provider. OpenCode installation routes select only the fixture's npm prefix.
+The fixture stops both processes and removes the private profile when the callback settles or
+it receives SIGINT or SIGTERM.
 
 - `fixture.root` holds the test's project folders; `openWorkspace(directory = root)`
   opens one through HTTP and returns the workspace record.
@@ -45,9 +42,10 @@ cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-j
 node scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-binary>
 ```
 
-`RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute executable paths;
-the defaults are the debug binaries under `CARGO_TARGET_DIR` or the checkout's
-`target/` directory. Install OpenCode 2.4.5 in a private prefix with
+`RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
+With `CARGO_TARGET_DIR` set, both debug binaries are read from that directory.
+Otherwise the server uses `packages/server-rs/target/debug` and the launcher uses
+`target/debug` at the checkout root. Install OpenCode 2.4.5 in a private prefix with
 `npm install --prefix <private-prefix> @opencode/cli@2.4.5` and pass the native
 executable from that installation, such as `node_modules/@opencode/cli/bin/opencode.exe`
 on Windows.
