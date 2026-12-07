@@ -67,7 +67,7 @@ Oynatma, anlatımlı bir ekran görüntüsünü değil, CodeNomad'in metin proje
 
 ## Sesli sohbet {#conversation}
 
-Kayıtlı bir sunucunun oturumunda Gemini Live ve OpenAI Realtime, o sunucuda onun sağlayıcı ayarları ve anahtarlarıyla, bu cihazda seçilen motoru kullanarak çalışır; onay penceresi her kayıtlı sunucu için bir kez görünür.
+Kayıtlı bir sunucunun oturumunda Gemini Live ve OpenAI Realtime, o sunucuda onun sağlayıcı ayarları ve anahtarlarıyla, bu cihazda seçilen motoru kullanarak çalışır; her kayıtlı sunucu kendi onayını ister.
 
 **Sohbet** kartında bir **Sohbet motoru** seçin:
 

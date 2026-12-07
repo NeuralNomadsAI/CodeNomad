@@ -243,7 +243,10 @@ pub(super) async fn upgrade(
         let Some(device_id) = *ch.principal.lock().unwrap() else {
             return refuse(Status::UNAUTHORIZED);
         };
-        (format!("remote-device:{device_id}"), Some(ch.socket))
+        // A paired server's relayed voice outlives the HTTP connection it upgraded: device
+        // revocation (the principal) and the relay's own tunnel end it.
+        let paired_server = request.headers().get("x-codenomad-server-request").is_some_and(|v| v == "1");
+        (format!("remote-device:{device_id}"), (!paired_server).then_some(ch.socket))
     } else {
         let cookie_key = crate::auth::cookies(request.headers(), app.auth.cookie_name()).ok().and_then(|(k, _)| k);
         let user = cookie_key

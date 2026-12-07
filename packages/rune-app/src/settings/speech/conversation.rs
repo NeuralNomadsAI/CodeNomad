@@ -267,7 +267,7 @@ impl VoiceConversation {
             let wake = wake.clone();
             platform::spawn(async move {
                 let engine = read_desktop_voice_conversation_engine(&backend).await;
-                let _ = tx.send(EngineReply::Loaded(engine)).await;
+                let _ = tx.send(EngineReply::Loaded(engine.ok().flatten())).await;
                 wake();
             });
             changed = true;

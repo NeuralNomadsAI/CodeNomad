@@ -67,7 +67,7 @@ La lecture utilise la projection textuelle CodeNomad, pas une capture d’écran
 
 ## Conversation vocale {#conversation}
 
-Dans une session d'un serveur enregistré, Gemini Live et OpenAI Realtime s'exécutent sur ce serveur avec ses réglages et clés de fournisseur, selon le moteur choisi sur cet appareil ; la demande de consentement apparaît une fois par serveur enregistré.
+Dans une session d'un serveur enregistré, Gemini Live et OpenAI Realtime s'exécutent sur ce serveur avec ses réglages et clés de fournisseur, selon le moteur choisi sur cet appareil ; chaque serveur enregistré demande son propre consentement.
 
 Dans **Conversation**, choisissez un **Moteur de conversation** :
 

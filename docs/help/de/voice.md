@@ -67,7 +67,7 @@ Wiedergabe verwendet CodeNomads Textprojektion, keinen vorgelesenen Screenshot: 
 
 ## Sprachgespräch {#conversation}
 
-In einer Sitzung eines gespeicherten Servers laufen Gemini Live und OpenAI Realtime auf diesem Server mit dessen Anbietereinstellungen und Schlüsseln, mit der auf diesem Gerät gewählten Engine; der Einwilligungsdialog erscheint einmal pro gespeichertem Server.
+In einer Sitzung eines gespeicherten Servers laufen Gemini Live und OpenAI Realtime auf diesem Server mit dessen Anbietereinstellungen und Schlüsseln, mit der auf diesem Gerät gewählten Engine; jeder gespeicherte Server fragt nach einer eigenen Einwilligung.
 
 Wählen Sie in **Gespräch** eine **Gesprächs-Engine**:
 

@@ -72,7 +72,7 @@ pub(super) async fn business(
     let voice = req.headers().contains_key(header::UPGRADE);
     if !id_ok(raw_id)
         || !allowed(req.method(), &path)
-        || (voice && (path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
+        || (voice && (req.method() != Method::GET || path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
     {
         return refused();
     }
@@ -158,7 +158,9 @@ pub(super) async fn business(
         tokio::spawn(async move {
             tokio::select! { _ = principal.cancelled() => ended.cancel(), _ = ended.cancelled() => {} }
         });
-        return super::super::proxy::tunnel(response, headers, on_upgrade, until, None).await;
+        // The tunnel's end also releases the watcher above.
+        let done = std::sync::Arc::new(super::super::CancelOnDrop(until.clone()));
+        return super::super::proxy::tunnel(response, headers, on_upgrade, until, Some(done)).await;
     }
     let (parts, body) = req.into_parts();
     let method = parts.method;

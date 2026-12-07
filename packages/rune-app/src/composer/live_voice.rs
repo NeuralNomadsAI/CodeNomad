@@ -217,7 +217,7 @@ pub(crate) struct LiveVoice {
     engine_read_failed: bool,
     engine_backend_key: Option<(String, String)>,
     engine_epoch: u64,
-    engine_flight: Option<Receiver<Option<VoiceConversationEngine>>>,
+    engine_flight: Option<Receiver<Result<Option<VoiceConversationEngine>, ()>>>,
     phase: LivePhase,
     pending_consent: Option<PendingConsent>,
     runtime: Option<ActiveRuntime>,
@@ -976,14 +976,25 @@ fn poll_engine_selection(s: &mut State, caps: Option<&SpeechCapabilities>) -> bo
     let mut changed = false;
     if let Some(rx) = &s.composer.live_voice.engine_flight {
         match rx.try_recv() {
-            Ok(Some(engine)) => {
+            Ok(Ok(Some(engine))) => {
                 s.composer.live_voice.engine_flight = None;
                 s.composer.live_voice.engine = engine;
                 s.composer.live_voice.engine_loaded = true;
                 s.composer.live_voice.engine_read_failed = false;
                 changed = true;
             }
-            Ok(None) => {
+            // A local host without a desktop engine setting keeps this app's choice locally.
+            Ok(Ok(None)) if relayed(s) => {
+                s.composer.live_voice.engine_flight = None;
+                s.composer.live_voice.engine = engine_origin(s)
+                    .map_or(VoiceConversationEngine::Classic, |origin| {
+                        crate::settings::read_local_conversation_engine(&origin)
+                    });
+                s.composer.live_voice.engine_loaded = true;
+                s.composer.live_voice.engine_read_failed = false;
+                changed = true;
+            }
+            Ok(_) => {
                 s.composer.live_voice.engine_flight = None;
                 s.composer.live_voice.engine_read_failed = true;
                 changed = true;
