@@ -61,6 +61,10 @@ impl Tracker {
         (last_deadline.is_some(), last_deadline)
     }
 
+    pub(in crate::workspace::state) fn tracks(&self, session_id: &str) -> bool {
+        self.sessions.contains_key(session_id)
+    }
+
     /// The app icon's session status over every tab: conversations waiting for an answer,
     /// top-level ones finished and not yet viewed, and whether any works. Tabs on the same
     /// project share sessions, so each counts once, and finished only while no tab has seen it.

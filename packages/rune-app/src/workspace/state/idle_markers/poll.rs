@@ -492,6 +492,15 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         }
     }
     if let Some(session) = viewed {
+        // Tabs on the same project track the same conversation: seen in one is seen in all.
+        for index in 0..ui.entries.len() {
+            if index != active_index && ui.entries[index].idle_markers.tracks(&session) {
+                let known_root = entry_knows_root(&ui.entries[index], false, s, &session);
+                ui.entries[index]
+                    .idle_markers
+                    .mark_viewed(&session, keep_unseen, known_root);
+            }
+        }
         changed |= s.notifications.read_session(&session);
     }
     let status = settings::icon_session_status(s)

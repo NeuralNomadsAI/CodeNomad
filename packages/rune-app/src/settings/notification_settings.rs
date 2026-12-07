@@ -276,7 +276,11 @@ fn a_system_check_requests_permission_in_its_click_but_a_history_check_does_not(
         );
         runtime.frame(0.0);
         let tree = runtime.accessibility_json().to_string();
-        assert_eq!(tree.matches("\"role\":\"check-box\"").count(), 29);
+        // Mobile hides the app icon option.
+        assert_eq!(
+            tree.matches("\"role\":\"check-box\"").count(),
+            if cfg!(mobile) { 28 } else { 29 }
+        );
         assert_eq!(tree.matches("\"role\":\"column-header\"").count(), 4);
         assert_eq!(tree.matches("\"role\":\"row-header\"").count(), 9);
         assert_eq!(tree.matches("\"role\":\"cell\"").count(), 27);
