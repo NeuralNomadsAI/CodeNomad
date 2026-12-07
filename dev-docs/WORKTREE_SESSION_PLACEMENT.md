@@ -80,11 +80,13 @@ During creation, each inventory read after native creation and after branch
 attachment retries once on `CONFIG_CHANGED_ERROR`. Only the read repeats
 (`packages/server-rs/src/worktrees/linked/create.rs`).
 
-The display inventory retains the last good snapshot and revalidates on
-demand or after invalidation. When ordinary prompts or transcript reads
-need checkout inventory to prove ownership, they try a scoped registered
-snapshot first and fall back to validated discovery if the registrations
-alone cannot prove the target. On an ownership miss against a cached
+After lazy invalidation, the display inventory can serve the last good
+snapshot while revalidating. Create, remove, place and Git initialization
+require validation: even a cached display read waits for a new scan.
+When ordinary prompts or transcript reads need checkout inventory to prove
+ownership, they try a scoped registered snapshot first and fall back to
+validated discovery if the registrations alone cannot prove the target.
+On an ownership miss against a cached
 validated inventory with a live root, eligible requests use
 `RefreshOnMiss(generation)`, sharing at most one refresh per observed
 generation. Event routing stays registered-only on its own flight.

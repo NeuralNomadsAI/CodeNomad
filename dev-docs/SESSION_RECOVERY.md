@@ -18,11 +18,13 @@ attention. Reconnect revalidates native state through read-only recovery.
 
 Rune's session badge acknowledgement retains the per-tab, per-session
 native idle boundary as `seenInterruptions`. A newer native boundary can
-show Interrupted again. Viewing the conversation settles its ordinary
-Idle attention separately. These markers drive display only; native
-activity, pending requests and send admission keep their own authority
+show Interrupted again. Viewing the conversation in the focused window
+with no pending interruption clears its ordinary Idle marker across
+tracking tabs and marks its notifications read. These markers drive display
+only; native activity, pending requests and send admission keep their own
+authority
 (`packages/rune-app/src/workspace/state/idle_markers/api.rs`,
-`packages/rune-app/src/workspace/mod.rs`).
+`packages/rune-app/src/workspace/state/idle_markers/poll.rs`).
 
 Remote tab Retry preserves its saved descriptor and validates its backend
 again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).

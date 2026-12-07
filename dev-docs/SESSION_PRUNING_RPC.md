@@ -295,9 +295,9 @@ npm run build:pruning --workspace @codenomad/opencode-plugins
 node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 ```
 
-The separate native test creates its own DB/config/home,
-starts `serve --port 0` directly (never service discovery), supplies a local provider,
-and terminates only its own child. It retains its synthetic fixture/logs for inspection.
+The separate native test creates its own DB/config/home and supplies a local
+provider. The [fixture launcher](NATIVE_FIXTURES.md) starts `serve --port 0`
+and owns its shutdown. The test retains its synthetic fixture/logs for inspection.
 The optional second script argument, immediately after the CLI path, selects
 an independently installed plugin package by absolute directory.
 The pruning driver awaits the exact `codenomad-session-pruning` active catalogue

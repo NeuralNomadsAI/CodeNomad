@@ -49,10 +49,12 @@ The reader above the composer shows editable source, rendered Markdown or
 Mermaid, offline HTML where supported, images, binary fallback, or a read-only
 Git diff. The eye opens a preview; row selection can stay in the panel. Workspace
 and Git previews replace each other. A session switch, move or confirmed
-checkout removal closes its reader; hiding the panel leaves it open. Local
-content refreshes with owned filesystem events, while a commit diff is bound
-to its commit and path (`packages/rune-app/src/files/reader.rs`,
-`packages/rune-app/src/files/view.rs`, `packages/rune-app/src/git/preview.rs`).
+checkout removal closes its reader. Switching the Files panel's browsing
+checkout also closes an ordinary file reader, even if the conversation stays
+in place; session previews stay open. Hiding the panel leaves the reader open.
+Local content refreshes with owned filesystem events, while a commit diff
+is bound to its commit and path (`packages/rune-app/src/files/reader.rs`,
+`packages/rune-app/src/files/ui.rs`, `packages/rune-app/src/git/preview.rs`).
 
 Desktop and web HTML previews use a sandboxed inner document and an offline
 CSP inside a `frame-src 'none'` harness. Fragment links scroll within the
