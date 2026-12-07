@@ -30,7 +30,8 @@ const median = values => {
   return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
 }
 const records = readdirSync(directory).filter(file => /-r\d+-L\d+\.json$/.test(file)).map(file => ({ ...load(path.join(directory, file)), file }))
-const counters = records.filter(r => r.scenario === "counters" && r.label === values.client)
+// Without a Solid checkout (--latency-only), counter samples are left aside.
+const counters = values.tree ? records.filter(r => r.scenario === "counters" && r.label === values.client) : []
 assert(latencyOnly || counters.length, `Missing counter samples for ${values.client}`)
 for (const record of records) {
   assert(Number.isInteger(record.daemonFrames) && record.daemonFrames > 0
