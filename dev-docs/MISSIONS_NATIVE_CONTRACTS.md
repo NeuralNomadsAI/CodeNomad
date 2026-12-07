@@ -81,8 +81,9 @@ a changed source can launch a Mission.
   pull-request/issue activity. It uses bounded pages and restartable checkpoints
   keyed by source. Reopening must prove the same repository and account.
 - [`mission-github-source.ts`](../packages/opencode-plugins/src/missions/mission-github-source.ts)
-  uses a fixed `github.com` CLI transport, up to four 50-item pages and a shared
-  15-second deadline. Server time and timestamp-tie IDs establish a baseline. Account,
+  uses a fixed `github.com` CLI transport with a 4 MiB output cap per invocation,
+  up to four 50-item pages and a shared 15-second deadline. Server time and
+  timestamp-tie IDs establish a baseline. Account,
   repository and optional author selectors remain pinned. Checkpoints store
   credential-free observation data. Notifications use `all=true` and
   preserve read status. Dependabot pagination uses a bounded opaque `after`

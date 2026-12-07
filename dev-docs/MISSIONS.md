@@ -30,9 +30,11 @@ checkout under the worktree-deletion fence. The bridge validates the full native
 project snapshot within a 64 MiB response limit; its inbound body limit is 512 KiB.
 Update, control, recovery and delete share a path that holds the checkout
 permit through one native RPC and rechecks the workspace and connection before
-dispatch. Recognized `mission.rejected` codes carry the failure through HTTP;
-opaque RPC failures use the unavailable response. After creation dispatch, an
-opaque failure returns HTTP 409 `creation-uncertain` and retains the attempt
+dispatch. Recognized `mission.rejected` codes map to HTTP 400 for invalid
+input, 403 for ownership failures or child sessions, 404 for missing or deleted
+targets, 409 for conflicts, and 503 for pending control or cleanup or unknown
+recovery activity. Opaque RPC failures use the unavailable response. After
+creation dispatch, an opaque failure returns HTTP 409 `creation-uncertain` and retains the attempt
 for receipt reconciliation. Display reads distinguish `host-unavailable`,
 `plugin-unavailable`, `plugin-failed` and `workspace-unavailable`
 ([`reads.rs`](../packages/server-rs/src/missions/reads.rs)).
@@ -560,9 +562,12 @@ Each completed Debugging role report is parsed against its schema in
 | Validator | `kind: "validation"`, `verdict: "green"`, up to 50 `checks` covering `typecheck`, `lint`, `test` and `build`, with `command`, `summary` and `status` (`passed` or `not-configured` for a green result). `focusedRegression` requires nonempty `command` and `summary` and `status: "passed"`. |
 
 Compare requires two declared provider/model pairs with different identities;
-changing a variant alone leaves the pair identical. The strict comparison
-artifact is `kind: "comparison"`, `version: 1`, under 50,000 serialized
-characters. `results` contains 1–32 unique criterion IDs, each with scores
+changing a variant alone leaves the pair identical. The generic report parser
+accepts artifacts up to 50,000 serialized UTF-16 code units. The
+[Compare validator](../packages/opencode-plugins/src/missions/compare-artifact.ts)
+requires `kind: "comparison"`, `version: 1`, and a serialized length
+strictly below 50,000 UTF-16 code units after schema parsing.
+`results` contains 1–32 unique criterion IDs, each with scores
 `a` and `b`, an observation and 1–32 evidence references. A reference is an
 exact native session/message/part tuple or a file path and SHA-256 digest.
 Blinding is a recipe and prompt policy: the comparator receives a neutral
