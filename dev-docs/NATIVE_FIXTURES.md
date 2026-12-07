@@ -77,7 +77,8 @@ discarding the profile and exiting.
   loaded from the daemon's config files.
   `onNativeRequest(req, res, url)` observes or gates an already attested relay
   request. `restartServer()` renews the Rust backend and its subscriptions in the
-  same profile while the private OpenCode process stays up.
+  same profile while the private OpenCode process stays up. `routeTrace: true`
+  enables diagnostic timing and synchronization lines through `serverStdout()`.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -131,3 +132,8 @@ Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml g
 alongside `test:native:git-degraded`. The Rust tests check warm display fallback
 and strict ownership under Git's dubious-ownership refusal and a custom discovery
 ceiling, plus filesystem-only linked-checkout identity with Git missing.
+
+The native `test:native:session-environment` fixture reserves its private temp
+paths. Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml session_shell_dispatches_profile_temp_overrides`
+to check that the production proxy forwards profile temp overrides on each
+session's next shell send and restores inherited values when cleared.

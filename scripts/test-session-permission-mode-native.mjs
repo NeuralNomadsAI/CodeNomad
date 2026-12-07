@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
@@ -16,21 +15,17 @@ let configPath, gate, staleObservation
 
 await withCodenomadRs({
   cli: process.argv[2],
+  routeTrace: true,
   async prepare({ configDirectory }) {
     configPath = path.join(configDirectory, "opencode.json")
     await writeFile(configPath, JSON.stringify({ permissions: config }))
   },
-  async onNativeRequest(req, res, url) {
+  async onNativeRequest(req, _res, url) {
     if (staleObservation && req.method === "GET" && url.pathname === `/api/session/${staleObservation.childID}`) {
       const observation = staleObservation
       if (++observation.reads === 1) await observation.release.promise
     }
     if (!gate || url.pathname !== `/api/session/${gate.sessionID}`) return
-    if (req.method === "GET" && gate.waitingForAdmission) {
-      gate.waitingForAdmission = false
-      const { admitted } = gate
-      res.once("finish", () => admitted.resolve(res.statusCode))
-    }
     if (req.method === "PATCH") {
       gate.dispatched++
       if (gate.dispatched === 1) {
@@ -39,7 +34,7 @@ await withCodenomadRs({
       }
     }
   },
-}, async ({ client, root, openWorkspace, fetch, subscribeEvents, signal }) => {
+}, async ({ client, root, openWorkspace, fetch, subscribeEvents, serverStdout, signal }) => {
   const native = { signal }
   const a = await openWorkspace()
   const b = await openWorkspace()
@@ -108,6 +103,11 @@ await withCodenomadRs({
   const defaultRoot = await create()
   assert.deepEqual(defaultRoot.permissions ?? [], [])
   assert.equal((await getMode(a, defaultRoot)).mode, "autonomous")
+  const localDeny = rule("shell", "echo blocked", "deny")
+  const refuseCallerRules = () => request(fetch, `${a.proxyPath}/api/session`, {
+    method: "POST", body: { location, permissions: [localDeny] }, status: 501,
+  })
+  await refuseCallerRules()
   const original = await client.session.create({ location, permissions: [initial] }, native)
   await addHistory(original, "msg_permission_fixture")
   await setDefault("supervised")
@@ -118,10 +118,7 @@ await withCodenomadRs({
   await assertEffect(created, "shell", "rm fixture", "deny")
   await assertEffect(created, "read", "fixture.txt", "allow")
 
-  const localDeny = rule("shell", "echo blocked", "deny")
-  await request(fetch, `${a.proxyPath}/api/session`, {
-    method: "POST", body: { location, permissions: [localDeny] }, status: 501,
-  })
+  await refuseCallerRules()
   const seeded = await client.session.create({ location, permissions: [localDeny] }, native)
   assert.equal(await setMode(a, seeded, "supervised"), "supervised")
   await assertEffect(seeded, "shell", localDeny.resource, "deny")
@@ -168,24 +165,24 @@ await withCodenomadRs({
   assert.deepEqual(await perms(copied), [initial, forkOnly])
   assert.deepEqual(await perms(original), [initial, appended], "changing the fork leaves its source untouched")
 
-  // Use a fresh root with no earlier permission events that could trigger a second native read.
   const raceSession = await client.session.create({ location, permissions: [initial, appended] }, native)
-  gate = { sessionID: raceSession.id, arrived: Promise.withResolvers(), admitted: Promise.withResolvers(),
-    release: Promise.withResolvers(), dispatched: 0, waitingForAdmission: false }
+  gate = { sessionID: raceSession.id, arrived: Promise.withResolvers(), release: Promise.withResolvers(), dispatched: 0 }
   const changing = setMode(a, raceSession, "supervised")
   const proxyDeny = rule("shell", "echo proxy-race", "deny")
   let patch
   try {
     await Promise.race([gate.arrived.promise, changing.then(() => assert.fail("Mode write did not reach native dispatch"))])
-    // Let Rust receive the complete admission response before checking that its PATCH waits.
-    gate.waitingForAdmission = true
+    // The held native write owns the lock. Rust observes the second PATCH
+    // polling that lock before we release it, regardless of placement latency.
+    const traceStart = serverStdout().length
     patch = request(fetch, `${b.proxyPath}/api/session/${raceSession.id}`, {
       method: "PATCH", body: { permissions: [initial, appended, proxyDeny] }, status: 204,
     })
-    assert.equal(await Promise.race([
-      gate.admitted.promise, patch.then(() => assert.fail("PATCH finished before the admission response was sent")),
-    ]), 200)
-    assert.equal(await Promise.race([patch.then(() => "answered"), delay(350, "waiting")]), "waiting")
+    await Promise.race([
+      wait(() => serverStdout().slice(traceStart).includes("route-trace permission PATCH lock pending"),
+        "the second PATCH waits for the permission lock"),
+      patch.then(() => assert.fail("the second PATCH finished while the mode write held the lock")),
+    ])
     assert.equal(gate.dispatched, 1)
   } finally {
     gate.release.resolve()

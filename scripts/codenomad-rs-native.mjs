@@ -22,7 +22,7 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest, ...runtimeOptions
+  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest, routeTrace, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -104,6 +104,7 @@ export async function withCodenomadRs({
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
           CNRS_FIXTURE_STDIN_STOP: "1",
           CNRS_SERVER_PASSWORD: password,
+          ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
           ...(quotaOrigin ? { CNRS_FIXTURE_PROVIDERS: quotaOrigin } : {}),
           ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
         },
@@ -184,6 +185,7 @@ export async function withCodenomadRs({
       }
       callback = Promise.resolve().then(() => run({
         root, fetch, openWorkspace, subscribeEvents, client, requests, env: stripFixtureServerSecrets(env), signal: lifetime.signal,
+        ...(routeTrace ? { serverStdout: () => host.stdout() } : {}),
         restartServer: async () => {
           await stopServer()
           lifetime.signal.throwIfAborted()

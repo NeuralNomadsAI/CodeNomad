@@ -22,6 +22,65 @@ use crate::{
 };
 
 #[tokio::test]
+async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_values() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("shell-profile-temp").await;
+    let send = |id: &'static str| {
+        let h = &h;
+        async move {
+            h.clear_calls();
+            let response = proxy::relay(
+                State(h.app.clone()),
+                h.post_req(
+                    &format!("/api/session/{id}/shell"),
+                    None,
+                    Some("application/json"),
+                    Some(br#"{"command":"pwd"}"#.to_vec()),
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), Status::NO_CONTENT);
+            let calls = h.calls();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].method, "PUT");
+            assert_eq!(calls[0].path, format!("/api/session/{id}/environment"));
+            assert_eq!(calls[1].method, "POST");
+            assert_eq!(calls[1].path, format!("/api/session/{id}/shell"));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            let variables = body["variables"].as_object().unwrap();
+            ["TEMP", "TMP", "TMPDIR"].map(|key| {
+                variables
+                    .iter()
+                    .find(|(name, _)| if cfg!(windows) { name.eq_ignore_ascii_case(key) } else { *name == key })
+                    .and_then(|(_, value)| value.as_str().map(str::to_owned))
+            })
+        }
+    };
+    let config = &h.app.settings.location.config;
+    let ids = ["ses_shell_owned", "ses_shell_linked"];
+    let inherited = send(ids[0]).await;
+    for folder in ["first-temp", "next-temp"] {
+        let temp = h.root.join(folder);
+        std::fs::create_dir(&temp).unwrap();
+        let temp = temp.to_str().unwrap();
+        std::fs::write(
+            config,
+            json!({"server": {"environmentVariables": {"TEMP": temp, "TMP": temp, "TMPDIR": temp}}}).to_string(),
+        )
+        .unwrap();
+        for id in ids {
+            assert_eq!(send(id).await, std::array::from_fn(|_| Some(temp.to_owned())));
+        }
+    }
+    std::fs::write(config, r#"{"server":{"environmentVariables":{}}}"#).unwrap();
+    for id in ids {
+        assert_eq!(send(id).await, inherited);
+    }
+}
+
+#[tokio::test]
 async fn session_shell_relays_with_environment_fences_and_skips_account_rotation() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("session-shell-relay").await;

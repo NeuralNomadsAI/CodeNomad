@@ -5,7 +5,7 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-let repo, external, clone, sourceHead, hold
+let repo, external, clone, sourceHead, hold, refreshes = 0
 const app = path.join("packages", "app")
 await withCodenomadRs({
   cli: process.argv[2], git: false,
@@ -23,49 +23,79 @@ await withCodenomadRs({
     git(env, root, "clone", "--no-hardlinks", repo, clone)
   },
   async onNativeRequest(req, _res, url) {
-    if (hold && req.method === "POST" && url.pathname === "/api/worktree/refresh") {
-      hold.arrived.resolve()
-      await hold.release.promise
+    if (req.method === "POST" && url.pathname === "/api/worktree/refresh") {
+      refreshes++
+      if (hold) {
+        hold.arrived.resolve()
+        await hold.release.promise
+      }
     }
   },
 }, async ({ root, env, client, openWorkspace, subscribeEvents, fetch, signal }) => {
   const native = { signal }
-  const [repoLocation, , cloneLocation] = await Promise.all([repo, external, clone]
-    .map(directory => client.location.get({ location: { directory } }, native)))
+  const repoLocation = await client.location.get({ location: { directory: repo } }, native)
+  await client.location.get({ location: { directory: external } }, native)
+  const cloneLocation = await client.location.get({ location: { directory: clone } }, native)
   assert.equal(cloneLocation.project.id, repoLocation.project.id)
+  const registered = await client.worktree.list({ projectID: repoLocation.project.id }, native)
+  const registeredPaths = await Promise.all(registered.map(entry => realpath(entry.directory)))
+  assert.ok(registeredPaths.includes(await realpath(external)), "opening the Location registers the linked checkout")
   const workspace = await openWorkspace(repo)
   const base = `/api/workspaces/${workspace.id}/worktrees`
   const list = (suffix = "") => request(fetch, `${base}${suffix}`)
   const create = (slug, fromSlug, status = 201) => request(fetch, base, {
     method: "POST", body: { slug, fromSlug }, status,
   })
-  const remove = (slug, status) => request(fetch, `${base}/${slug}?force=false`, { method: "DELETE", status })
+  const remove = async (slug, status) => {
+    const response = await fetch(`${base}/${slug}?force=false`, { method: "DELETE", signal: AbortSignal.timeout(60_000) })
+    assert.equal(response.status, status, await response.text())
+  }
   const members = async catalogue => (await Promise.all(catalogue.worktrees.map(tree => realpath(tree.registeredDirectory)))).sort()
   const expected = (await Promise.all([repo, external].map(directory => realpath(directory)))).sort()
+  const events = []
+  await subscribeEvents(event => events.push(event))
+  const wait = (fn, label) => until(fn, label, 15_000, signal)
+  await wait(() => events.some(event => event.type === "instance.eventStatus" &&
+    event.instanceId === workspace.id && event.status === "connected"), "Rust relay connection")
+  const renames = () => events.filter(event => event.type === "instance.event" &&
+    event.instanceId === workspace.id && event.event.type === "session.renamed")
+    .map(event => event.event.data.title)
+  const bringCloneToRoot = async session => {
+    // The arrival fences preceding renames on this session's relay queue.
+    const after = events.length
+    await client.session.move({ sessionID: session.id, directory: workspace.location.directory }, native)
+    await wait(() => events.slice(after).some(event => event.type === "instance.event" && event.instanceId === workspace.id &&
+      event.event.type === "session.moved" && event.event.data.sessionID === session.id), "clone session arrives")
+  }
+
+  // Neither CodeNomad inventory read has run. The relay uses the native registrations
+  // from opening the Locations and checks that they share this local Git root.
+  const linkedSession = await client.session.create({ location: { directory: external } }, native)
+  const earlyClone = await client.session.create({ location: { directory: clone } }, native)
+  await client.session.update({ sessionID: earlyClone.id, title: "foreign-before-discovery" }, native)
+  await client.session.update({ sessionID: linkedSession.id, title: "linked-before-discovery" }, native)
+  await wait(() => renames().includes("linked-before-discovery"), "linked checkout is registered without discovery")
+  await bringCloneToRoot(earlyClone)
+  assert.deepEqual(renames(), ["linked-before-discovery"])
+  assert.equal(refreshes, 0, "registered event ownership does not invoke worktree discovery")
+  await client.session.remove({ sessionID: earlyClone.id }, native)
+
   assert.deepEqual(await members(await list()), expected)
   const initial = await list("?fresh=true")
   assert.deepEqual(await members(initial), expected)
   const source = initial.worktrees.find(entry => entry.branch === "agent")
   assert.ok(source)
 
-  const events = []
-  await subscribeEvents(event => events.push(event))
-  const wait = (fn, label) => until(fn, label, 15_000, signal)
-  await wait(() => events.some(event => event.type === "instance.eventStatus" &&
-    event.instanceId === workspace.id && event.status === "connected"), "Rust relay connection")
   hold = { arrived: Promise.withResolvers(), release: Promise.withResolvers() }
   const pending = list("?fresh=true")
   let cloneSession
-  const renames = () => events.filter(event => event.type === "instance.event" &&
-    event.instanceId === workspace.id && event.event.type === "session.renamed")
   try {
     await Promise.race([hold.arrived.promise, pending.then(() => assert.fail("Discovery was not held"))])
-    const linkedSession = await client.session.create({ location: { directory: external } }, native)
     cloneSession = await client.session.create({ location: { directory: clone } }, native)
     await client.session.update({ sessionID: cloneSession.id, title: "foreign-clone" }, native)
     await client.session.update({ sessionID: linkedSession.id, title: "ordered-first" }, native)
     await client.session.update({ sessionID: linkedSession.id, title: "ordered-second" }, native)
-    await wait(() => renames().some(event => event.event.data.title === "ordered-second"), "linked events while discovery is held")
+    await wait(() => renames().includes("ordered-second"), "linked events while discovery is held")
     assert.ok(!events.some(event => event.type === "instance.eventStatus" &&
       event.instanceId === workspace.id && event.status === "error"))
   } finally {
@@ -73,11 +103,8 @@ await withCodenomadRs({
     hold = undefined
     await pending
   }
-  // The clone's arrival fences its preceding rename on the per-session relay queue.
-  await client.session.move({ sessionID: cloneSession.id, directory: workspace.location.directory }, native)
-  await wait(() => events.some(event => event.type === "instance.event" && event.instanceId === workspace.id &&
-    event.event.type === "session.moved" && event.event.data.sessionID === cloneSession.id), "clone session arrives")
-  assert.deepEqual(renames().map(event => event.event.data.title), ["ordered-first", "ordered-second"])
+  await bringCloneToRoot(cloneSession)
+  assert.deepEqual(renames(), ["linked-before-discovery", "ordered-first", "ordered-second"])
 
   const created = await create("feature/ui", source.slug)
   const directory = created.registeredDirectory
