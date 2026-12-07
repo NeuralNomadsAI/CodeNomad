@@ -4,7 +4,7 @@ import { constants, accessSync, realpathSync } from "node:fs"
 import { access, mkdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createAttestedRelay, fixtureTarget, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { assertFixtureRegistry } from "./native-fixture-environment.mjs"
 import { withProductRuntime, writeFixtureServiceRegistration } from "./native-product-fixture.mjs"
@@ -76,8 +76,8 @@ export async function withCodenomadRs({
   }
   let callback, handlerFailure, backendCleanup
   const handlers = new Set()
-  const backendLogs = []
-  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog }) => {
+  const backendOutputs = []
+  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog, daemonOutputFiles }) => {
     const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
     if (provision && fixturePluginAssets) await access(pluginAssets)
     const authorization = new Headers(connection.headers).get("authorization")
@@ -145,7 +145,7 @@ export async function withCodenomadRs({
           shutdown: "shutdown\n",
           redact: [password],
         })
-        if (afterShutdown) backendLogs.push(host.output)
+        if (afterShutdown) backendOutputs.push(captureFixtureOutput(host.child, root, `fixture-rust-${path.basename(identity, ".json")}`))
         relay.allowClientPid(host.pid(), host.closed)
         const origin = await host.ready(rustOrigin)
         const pid = await host.pid()
@@ -157,7 +157,10 @@ export async function withCodenomadRs({
           ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
         })
         const openWorkspace = async (directory = root) => {
-          const reply = await fetch("/api/workspaces", postJson({ path: fixturePath(root, directory) }))
+          // Admission can await daemon acquisition, provisioning, and a separate native location request.
+          const reply = await fetch("/api/workspaces", {
+            ...postJson({ path: fixturePath(root, directory) }), signal: AbortSignal.timeout(90_000),
+          })
           const body = await reply.text()
           assert.equal(reply.status, 201, `Workspace opening failed: ${body}`)
           return JSON.parse(body)
@@ -241,6 +244,7 @@ export async function withCodenomadRs({
           await writeFixtureServiceRegistration(env, { url, pid, version, password })
           return { url, password }
         }, env, daemonLog, client, requests, requestKind, startBackend, signal: lifetime.signal,
+        outputFiles: () => [...daemonOutputFiles, ...backendOutputs.flatMap(output => output.files)],
       }))
       return await Promise.race([eventsFailed, callback])
     } finally {
@@ -251,7 +255,8 @@ export async function withCodenomadRs({
     ...runtimeOptions, cleanup: true, resolveCli,
     afterShutdown: afterShutdown && (async logs => {
       await backendCleanup
-      await afterShutdown({ ...logs, backendLogs: backendLogs.map(read => read()) })
+      await settleCleanup(backendOutputs.map(output => output.done))
+      await afterShutdown(logs)
     }),
     profileWork: () => callback || handlers.size || backendCleanup
       ? Promise.allSettled([callback, ...handlers, backendCleanup])

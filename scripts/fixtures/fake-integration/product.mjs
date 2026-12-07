@@ -66,10 +66,8 @@ export function integrationRpc(fixture, location, check) {
   }
 }
 
-export async function scanIntegrationLogs({ root, backendLogs, daemonLog }, host) {
+export async function scanIntegrationLogs({ root }, host) {
   const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
-  for (const log of backendLogs) check(log, "Rust backend log")
-  check(daemonLog, "native daemon log")
   async function scan(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name)

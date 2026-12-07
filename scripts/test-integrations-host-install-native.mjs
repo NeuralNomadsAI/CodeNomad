@@ -105,8 +105,8 @@ export default { id: marker.plugin, async setup(ctx) {
     const earlyBackends = [selectedWsl, kernelWsl]
     if (process.platform === "linux") earlyBackends.push(await fixture.startBackend({ wslEnvironment: true }))
     const earlyWorkspaces = await Promise.all(earlyBackends.map(backend => backend.openWorkspace()))
-    const backendLogs = new Set([fixture, ...earlyBackends].flatMap(({ data }) =>
-      ["server.log", "server.previous.log"].map(name => path.join(data, "logs", name))))
+    const backendLogs = new Set([...fixture.outputFiles(), ...[fixture, ...earlyBackends].flatMap(({ data }) =>
+      ["server.log", "server.previous.log"].map(name => path.join(data, "logs", name)))])
     const snapshotFiles = () => snapshot(root, backendLogs)
     await activePlugins(fixture, location, ids.map(id => `neuralnomads.${id}`))
     assert.equal((await read("integrations")).integrations.length, ids.length, "prime the reviewed catalogue")

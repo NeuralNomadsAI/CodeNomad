@@ -8,7 +8,7 @@ import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
-import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { captureFixtureOutput, fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
@@ -243,7 +243,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
   const appendErr = chunk => { if (chunk) output = (output + chunk).slice(-65536) }
   const currentStdout = () => stdout + outRedactor.peek()
   const currentOutput = () => output + outRedactor.peek() + errRedactor.peek()
-  let child, stopped, attestedFetch, disposal
+  let child, stopped, attestedFetch, disposal, daemonOutput
   const dispose = () => disposal ??= (async () => {
     try {
       try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
@@ -265,6 +265,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       } },
     })
     child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
+    if (afterShutdown) daemonOutput = captureFixtureOutput(child, root, "fixture-daemon")
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())
       appendErr(errRedactor.flush())
@@ -312,6 +313,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
     const result = await run({ client, root, requests, requestKind: request => kinds.get(request), env, daemonLog: currentOutput,
+      daemonOutputFiles: daemonOutput?.files ?? [],
       connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
     return result
@@ -320,7 +322,10 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
   } finally {
     try {
       await dispose()
-      if (child) await afterShutdown?.({ root, daemonLog: currentOutput() })
+      if (daemonOutput) {
+        await daemonOutput.done
+        await afterShutdown({ root })
+      }
     } finally {
       untrack?.()
       if (!cleanup) {

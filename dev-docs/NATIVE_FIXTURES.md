@@ -79,8 +79,9 @@ discarding the profile and exiting.
   same owned, location-bounded transport as the SDK. Native event streams follow the subscriber's
   abort signal; ordinary requests use a total deadline. `registerService()` publishes the attested
   daemon in the fixture's private service-registration directory for host discovery.
-- `afterShutdown({ root, backendLogs, daemonLog })` inspects final logs after the owned processes
-  stop and before the private profile is removed.
+- `afterShutdown({ root })` inspects final logs after the owned processes stop and their complete
+  stdout and stderr captures are flushed to private `.log` files. `outputFiles()` lists the
+  harness-owned capture files during the run, before the private profile is removed.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
