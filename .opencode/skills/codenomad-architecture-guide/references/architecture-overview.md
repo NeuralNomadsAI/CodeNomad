@@ -15,7 +15,7 @@ Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust serve
 | Rune | App state, rendering and user interaction; platform adapters for windows, files, notifications and previews |
 | Bundled OpenCode plugins | Session pruning and history contracts, Missions, memory and automation |
 
-Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Preview iframes use opaque sandboxed origins; native browser guests share a profile separate from application state. SideCars are trusted local tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
+Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Application-host preview paths use an opaque sandbox. A saved-server SideCar on a per-token `*.preview.localhost` host retains its isolated origin with `allow-same-origin`. Native browser guests share a profile separate from application state. Local SideCars are trusted tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
 
 ## Persistence
 

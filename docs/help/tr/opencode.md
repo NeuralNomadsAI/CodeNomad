@@ -2,12 +2,12 @@
 
 ## CLI seçin veya kurun {#select-cli}
 
-1. **Ayarlar → OpenCode** bölümünü açın ve sunucu seçici görünüyorsa **Bu bilgisayar** öğesini seçin. Yürütülebilir dosyayı **OpenCode sürümü** altındaki **OpenCode İkili Dosyası** kartından seçin.
+1. Masaüstü uygulamasını kullanın veya yazdırılan **Local Connection URL** adresini sunucunun ana bilgisayarındaki tarayıcıda açın. **Ayarlar → OpenCode** bölümünü açın ve sunucu seçici görünüyorsa **Bu bilgisayar** öğesini seçin. Yürütülebilir dosyayı **OpenCode sürümü** altındaki **OpenCode İkili Dosyası** kartından seçin.
 2. Otomatik girişi seçili bırakın veya **Başka bir binary seç…** bölümünü açıp yürütülebilir dosyanın yolunu girin ve **Ekle** öğesini seçin.
 3. **Durumu ve güncellemeleri denetle** öğesini kullanın. OpenCode eksikse **OpenCode'u kur ve başlat** öğesini seçin; önce ana bilgisayarı ve kurulum kapsamını inceleyin.
 4. Kurulum **Bağlan ve devam et** sunuyorsa, bildirilen sorunu çözdükten sonra bunu kullanın.
 
-**Kullanıcı için kur ve PATH'i yapılandır** bu kullanıcının terminal kurulumunu değiştirir; daha sonra yeni bir terminal açın. Tarayıcıda **Bu bilgisayar**, CodeNomad sunucusunu çalıştıran ana bilgisayarı ifade eder. Yürütülebilir dosyanın o bilgisayardaki yolunu girin.
+**Kullanıcı için kur ve PATH'i yapılandır** bu kullanıcının terminal kurulumunu değiştirir; daha sonra yeni bir terminal açın. Doğrudan HTTPS veya Uzaktan Kontrol üzerinden eşleştirilmiş tarayıcılarda OpenCode ayarları açılamaz. Tarayıcıda yerel bağlantıyı kullanırken yürütülebilir dosyanın sunucunun ana bilgisayarındaki yolunu girin.
 
 PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğuna bağlıdır. npm ile kurulmuş OpenCode 1.x için **OpenCode {version} sürümünü OpenCode 2 ile değiştir** onay ister, o npm paketini kaldırır ve OpenCode 2'yi aynı npm klasörüne kurar; OpenCode veri klasörü korunur ve OpenCode 2, 1.x konuşmalarını kendisi içe aktarır. Başka bir yolla (winget, Homebrew, elle) kurulmuş eski veya kullanılamayan bir OpenCode asla değiştirilmez: **CodeNomad için OpenCode 2 kur**, OpenCode 2'yi onun yanına, kullanıcı npm klasörüne kurar ve CodeNomad bundan sonra bu kopyayı kullanır. Bu eski komutun kendisi kullanıcı npm klasöründeyse (örneğin `~/.local/bin` içindeki bir bağlantı) ya da bu klasör yazılabilir değilse, kurulum eylemi sunmak yerine nedenini açıklar: komutu taşıyın veya yeniden adlandırın ya da klasör izinlerini düzeltin, ardından **Durumu ve güncellemeleri denetle** seçeneğini seçin. Bir terminaldeki `opencode` komutu yine eski sürümü başlatabilir. Açıkça seçilmiş özel bir yürütülebilir dosya asla değiştirilmez.
 

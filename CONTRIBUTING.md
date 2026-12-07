@@ -156,7 +156,7 @@ Then open a pull request on GitHub targeting `dev`.
 - Native events are volatile. Reconnect handlers must refetch authoritative state instead of assuming missed events replay.
 - Git mutations and ownership records for conversation permission modes are `codenomad-rs` responsibilities.
 - Desktop profile identity resolves through `packages/rune-app/src/platform/data_profiles/selection.rs` (`choices.json`) and second-launch coordination through `platform/launch.rs` + `codenomad-host-process::LaunchCoordinator`. Profile-scoped `windows-v1.json` tracks window IDs, the active window ID, and restore metadata, while workspace snapshots and window frame/zoom are stored per window. OpenCode sessions and messages remain shared across profiles while tabs, drafts, and layout stay per window.
-- Browser preview iframes are sandboxed without same-origin access. Native desktop previews use `crates/codenomad-desktop-webview`, and SideCars run as trusted local extensions (see [dev-docs/architecture.md](dev-docs/architecture.md)).
+- Browser previews on the application-host path use an opaque sandbox. Saved-server SideCar previews on per-token `*.preview.localhost` hosts keep their isolated origins with `allow-same-origin`. Native desktop previews use `crates/codenomad-desktop-webview`; local SideCars are trusted tools (see [dev-docs/architecture.md](dev-docs/architecture.md)).
 
 ### Key Code Locations
 

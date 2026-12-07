@@ -116,7 +116,7 @@ Une reconnexion n’autorise pas à répéter un envoi, une suppression, une ré
 
 ## Maintenance et mises à jour {#maintenance}
 
-Utilisez un chemin `--config` délibérément distinct si vous souhaitez isoler les paramètres CodeNomad ; exécuter un autre binaire n’isole pas le stockage OpenCode partagé. **Paramètres → Info → Mises à jour → Flux de mises à jour** contrôle les versions proposées, pas l’identité des données du backend ni le binaire installé.
+Utilisez un répertoire distinct pour `--config` afin d’isoler les données CodeNomad. Des fichiers YAML de noms différents dans le même répertoire partagent `state.yaml`, `instances/`, `auth.json` et `remote-control-devices.json`. Le stockage d’OpenCode reste partagé. **Paramètres → Info → Mises à jour → Flux de mises à jour** contrôle les versions proposées, pas l’identité des données du backend ni le binaire installé.
 
 Pour mettre à jour manuellement un serveur autonome, arrêtez le processus en cours. Remplacez ensemble le binaire `codenomad-rs` et ses dossiers `public/` et `plugins/` par ceux de la même version, ou reconstruisez les trois à partir de la même révision des sources. Redémarrez avec la configuration et les options prévues. Cette mise à jour ne redémarre pas le service OpenCode partagé et ne le met pas à jour.
 

@@ -116,7 +116,7 @@ Reconectar no autoriza a repetir un envío, eliminación, respuesta u otra modif
 
 ## Mantenimiento y actualizaciones {#maintenance}
 
-Usa una ruta `--config` deliberadamente separada si necesitas ajustes aislados de CodeNomad; ejecutar otro binario no aísla el almacenamiento compartido de OpenCode. **Configuración → Info → Actualizaciones → Canal de actualizaciones** controla las versiones ofrecidas, no la identidad de datos del backend ni el binario instalado.
+Usa un directorio distinto para `--config` si quieres aislar los datos de CodeNomad. Los archivos YAML con nombres distintos en el mismo directorio comparten `state.yaml`, `instances/`, `auth.json` y `remote-control-devices.json`. El almacenamiento de OpenCode sigue siendo compartido. **Configuración → Info → Actualizaciones → Canal de actualizaciones** controla las versiones ofrecidas, no la identidad de datos del backend ni el binario instalado.
 
 Para actualizar manualmente un servidor independiente, detén el proceso en ejecución. Reemplaza juntos el binario `codenomad-rs` y sus directorios `public/` y `plugins/` con los de la misma versión, o vuelve a generar los tres a partir de la misma revisión del código fuente. Reinicia con la configuración y las opciones previstas. La actualización no reinicia ni actualiza el servicio compartido de OpenCode.
 

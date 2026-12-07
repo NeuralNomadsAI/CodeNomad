@@ -116,7 +116,7 @@ A reconnect is not permission to repeat a send, delete, answer or other mutation
 
 ## Maintenance and updates {#maintenance}
 
-Use a deliberately separate `--config` path if you need isolated CodeNomad settings; running another binary does not isolate shared OpenCode storage. **Settings → Info → Updates → Update feed** controls offered releases, not the backend's data identity or installed binary.
+Use a separate directory for `--config` to isolate CodeNomad data. Different YAML filenames in the same directory share `state.yaml`, `instances/`, `auth.json` and `remote-control-devices.json`. OpenCode storage remains shared. **Settings → Info → Updates → Update feed** controls offered releases, not the backend's data identity or installed binary.
 
 To update a standalone deployment manually, stop the running process. Replace the `codenomad-rs` binary and its `public/` and `plugins/` directories together from the same release, or rebuild all three from the same source revision. Restart with your intended configuration and flags. Updating `codenomad-rs` does not restart or update the shared OpenCode service.
 

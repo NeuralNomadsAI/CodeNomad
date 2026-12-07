@@ -25,6 +25,7 @@ For server changes, read the server conventions and feature traces below. For na
 ## Native OpenCode V2 Baseline
 
 - The Rust server uses the host CLI to discover or start one externally owned daemon, authenticates the loopback connection and qualifies its API (`packages/server-rs/src/opencode/{daemon,admission,update}.rs`). The CLI is managed independently of JavaScript plugin dependencies. Use demonstrated consumed API evidence for any new version restriction.
+- Desktop-managed `service start` goes through the native parent (`opencode.service.start`). The host runs it outside the backend’s Job Object or process group so the shared daemon survives backend shutdown (`packages/rune-app/src/platform/host/service_start.rs`).
 - Provision the bundled pruning, automation, Missions and memory integrations through `packages/server-rs/src/extensions/`. The build in `packages/opencode-plugins/scripts/native-plugin-build.mjs` leaves `effect` and `@opencode/plugin` external so native plugins share the daemon's runtime.
 - OpenCode owns native sessions, messages, Forms, Shell, instructions and PTYs. CodeNomad owns workspace occurrences, directory authorization, Git mutations, permission mode ownership and the multiplexed `/api/events`.
 - Send native calls through the reviewed `/workspaces/:id/instance/api/*` proxy. Public location selectors carry a directory only. Reconcile authoritative state after a stream gap, and retain the same checked owner and connection through write dispatch.

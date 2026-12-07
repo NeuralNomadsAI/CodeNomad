@@ -116,7 +116,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 
 ## 维护与更新 {#maintenance}
 
-需要隔离 CodeNomad 设置时，请有意使用单独的 `--config` 路径；运行另一个二进制文件不会隔离共享 OpenCode 存储。**设置 → 信息 → 更新 → 更新通道**控制提供的版本，而非后端数据身份或已安装的二进制文件。
+要隔离 CodeNomad 数据，请为 `--config` 指定单独的目录。同一目录中不同名称的 YAML 文件共用 `state.yaml`、`instances/`、`auth.json` 和 `remote-control-devices.json`。OpenCode 存储仍然共享。**设置 → 信息 → 更新 → 更新通道**控制提供的版本，而非后端数据身份或已安装的二进制文件。
 
 要手动更新独立服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 和 `plugins/` 目录一起替换，或从同一源码版本重新构建这三项。然后使用所需配置和标志重新启动。此更新不会重启或更新共享 OpenCode 服务。
 

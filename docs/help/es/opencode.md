@@ -2,12 +2,12 @@
 
 ## Seleccionar o instalar la CLI {#select-cli}
 
-1. Abre **Configuración → OpenCode** y selecciona **Este equipo** si aparece el selector de servidor. Selecciona el ejecutable en la tarjeta **Binario de OpenCode**, debajo de **Versión de OpenCode**.
+1. Usa la aplicación de escritorio o abre la **Local Connection URL** indicada en un navegador del equipo servidor. Abre **Configuración → OpenCode** y selecciona **Este equipo** si aparece el selector de servidor. Selecciona el ejecutable en la tarjeta **Binario de OpenCode**, debajo de **Versión de OpenCode**.
 2. Deja seleccionada la entrada automática o despliega **Elegir otro binario…**, introduce la ruta del ejecutable y elige **Agregar**.
 3. Usa **Comprobar estado y actualizaciones**. Si falta OpenCode, elige **Instalar e iniciar OpenCode**; revisa primero el equipo y el ámbito de instalación.
 4. Si la configuración inicial ofrece **Conectar y continuar**, úsalo tras resolver el problema indicado.
 
-**Instalar para el usuario y configurar PATH** cambia la configuración de terminal de ese usuario; abre una terminal nueva después. En el navegador, **Este equipo** es el anfitrión de CodeNomad. Introduce una ruta al ejecutable en ese equipo.
+**Instalar para el usuario y configurar PATH** cambia la configuración de terminal de ese usuario; abre una terminal nueva después. Los navegadores emparejados por HTTPS directo o Control remoto no pueden abrir la configuración de OpenCode. Si usas la conexión local en el navegador, introduce la ruta al ejecutable en el equipo servidor.
 
 Cuando un OpenCode anterior aparece primero en el PATH, la acción ofrecida depende de cómo se instaló. Para OpenCode 1.x instalado con npm, **Reemplazar OpenCode {version} por OpenCode 2** pide confirmación, elimina ese paquete npm e instala OpenCode 2 en la misma carpeta npm; la carpeta de datos de OpenCode se conserva, y OpenCode 2 importa por sí mismo las conversaciones de 1.x. Un OpenCode anterior o inutilizable instalado de otra forma (winget, Homebrew, manual) nunca se modifica: **Instalar OpenCode 2 para CodeNomad** instala OpenCode 2 en la carpeta npm del usuario junto a él, y CodeNomad usa después esa copia. Si ese comando anterior está en la propia carpeta npm del usuario (por ejemplo, un enlace en `~/.local/bin`), o no se puede escribir en esa carpeta, la configuración explica el motivo en lugar de ofrecer la acción: mueve el comando o cámbiale el nombre, o corrige los permisos de la carpeta, y luego elige **Comprobar estado y actualizaciones**. El comando `opencode` de una terminal puede seguir iniciando la versión anterior. Un ejecutable personalizado seleccionado explícitamente nunca se reemplaza.
 

@@ -116,7 +116,7 @@ Yeniden bağlanma, yanıtı kaybolan bir gönderme, silme, yanıtlama veya başk
 
 ## Bakım ve güncellemeler {#maintenance}
 
-Yalıtılmış CodeNomad ayarlarına ihtiyacınız varsa bilinçli olarak ayrı bir `--config` yolu kullanın; başka bir ikili dosya çalıştırmak paylaşılan OpenCode depolama alanını izole etmez. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, arka ucun veri kimliğini veya yüklü ikili dosyayı değil, sunulan sürümleri kontrol eder.
+CodeNomad verilerini yalıtmak için `--config` ile ayrı bir dizin kullanın. Aynı dizindeki farklı adlı YAML dosyaları `state.yaml`, `instances/`, `auth.json` ve `remote-control-devices.json` öğelerini paylaşır. OpenCode depolama alanı ortak kalır. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, arka ucun veri kimliğini veya yüklü ikili dosyayı değil, sunulan sürümleri kontrol eder.
 
 Bağımsız sunucuyu elle güncellemek için çalışan işlemi durdurun. `codenomad-rs` ikili dosyasını ve `public/` ile `plugins/` dizinlerini aynı sürümdekilerle birlikte değiştirin veya üçünü de aynı kaynak revizyonundan yeniden oluşturun. İstediğiniz yapılandırma ve bayraklarla yeniden başlatın. Bu güncelleme paylaşılan OpenCode hizmetini yeniden başlatmaz veya güncellemez.
 

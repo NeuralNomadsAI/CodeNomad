@@ -116,7 +116,7 @@ Wiederverbindung erlaubt kein erneutes Senden, Löschen, Antworten oder andere �
 
 ## Wartung und Updates {#maintenance}
 
-Verwenden Sie bewusst einen separaten `--config`-Pfad, wenn Sie isolierte CodeNomad-Einstellungen benötigen; eine andere Programmdatei auszuführen isoliert keinen gemeinsamen OpenCode-Speicher. **Einstellungen → Info → Updates → Update-Kanal** steuert angebotene Releases, nicht die Backend-Datenidentität oder die installierte Programmdatei.
+Verwenden Sie für `--config` ein eigenes Verzeichnis, um CodeNomad-Daten zu trennen. Verschiedene YAML-Dateinamen im selben Verzeichnis verwenden gemeinsam `state.yaml`, `instances/`, `auth.json` und `remote-control-devices.json`. Der OpenCode-Speicher bleibt gemeinsam. **Einstellungen → Info → Updates → Update-Kanal** steuert angebotene Releases, nicht die Backend-Datenidentität oder die installierte Programmdatei.
 
 Stoppen Sie für ein manuelles Update den laufenden Prozess. Ersetzen Sie die Programmdatei `codenomad-rs` und ihre Verzeichnisse `public/` und `plugins/` gemeinsam durch die Dateien derselben Version, oder bauen Sie alle drei Komponenten aus demselben Quellcode-Stand. Starten Sie den Server mit der vorgesehenen Konfiguration und den gewünschten Optionen neu. Das Update startet oder aktualisiert den gemeinsamen OpenCode-Dienst nicht.
 
