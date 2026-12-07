@@ -23,10 +23,12 @@ to leave the dock's controls reachable.
   automatically (`packages/rune-app/src/agent/forms_sync.rs`,
   `packages/rune-app/src/agent/permissions_sync.rs`,
   `crates/codenomad-client/src/agent_api/forms.rs`).
-- `packages/server-rs/src/opencode/controls.rs` validates exact pending
-  requests before forwarding native mutations. Permission decisions accept
-  `once`, `always` or `reject` and an optional reason of up to 4,096 UTF-16
-  units. Interruption validates the optional boolean `resume`. The proxy
+- The proxy checks the exact pending request before forwarding permission
+  replies and session-scoped Form replies or cancellations. For global Form
+  mutations, it verifies the owned Location and leaves pending-request
+  validation to OpenCode. Permission decisions accept `once`, `always` or
+  `reject` and an optional reason of up to 4,096 UTF-16 units. Interruption
+  validates the optional boolean `resume`. The proxy
   rechecks session ownership before forwarding the reply. Receipt preparation
   uses the admitted pending snapshot and pins its original storage namespace.
   After a successful native reply, durable confirmation can fill an empty
@@ -35,13 +37,18 @@ to leave the dock's controls reachable.
   receipts stay as written, including `codenomad` and `yolo` receipts
   and conflicting native decisions.
   Only event emission requires the workspace record to remain current
-  (`packages/server-rs/src/opencode/proxy/mutation.rs`,
-  `packages/server-rs/src/sessions/receipts.rs`). Use native pending queues to
-  authorize replies.
+  (`packages/server-rs/src/opencode/proxy/request.rs`,
+  `packages/server-rs/src/opencode/proxy/mutation.rs`,
+  `packages/server-rs/src/sessions/receipts.rs`).
 - For a paged permission diff, reaching the last page or successfully copying
   the full diff satisfies review. A change to the diff fingerprint resets review;
   asynchronous copy completion stays with its original review identity
-  (`packages/rune-app/src/agent/permission_diff.rs`).
+  (`packages/rune-app/src/agent/permission_diff.rs`). Rune sends the reviewed
+  diff fingerprint bound to the session and request IDs. The proxy requires
+  it for `v1` review approvals and returns HTTP 409 `permission_diff_changed`
+  if it differs from the current pending diff
+  (`crates/codenomad-client/src/agent_api/actions.rs`,
+  `packages/server-rs/src/opencode/controls.rs`).
 
 ## Pending recovery
 

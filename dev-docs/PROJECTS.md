@@ -46,7 +46,10 @@ Keep history and live tab bindings scoped to the selected backend
 The host's `ui.remoteProjectHistory` keys saved-server entries by connection
 policy and normalized folder path. It keeps the greatest access timestamp
 for each key, retaining the newest 20 entries for active policies plus the
-latest entry for each active policy absent from those 20
+latest entry for each active policy absent from those 20. Removal drops the
+keyed entry. A name-only edit applies to an existing entry; insertion
+requires a complete record with a policy and path matching the key and a
+valid access timestamp
 (`packages/server-rs/src/settings/remote_project_history.rs`).
 The clone dialog suggests the repository name under the chosen parent, else
 the saved `lastCloneParent` or the parent of the most recent project folder.
@@ -112,8 +115,12 @@ to a neighbor. On an ordinary quiet refusal, Rune restores the tab and offers
 Keep/Discard/Cancel if the neighbor is idle and the dialog can open. It
 reports the failure if the neighbor is busy or another modal owns the window.
 Authentication failures restore the tab and request sign-in; a missing
-occurrence is detached, preserving in-memory work if present. Confirmed discard
-purges the temporary project's drafts. Whole-window release retains the
-folder; open temporary tabs restore with their temporary mark. Registry events
-clear kept marks across windows (`packages/rune-app/src/shell/temporary/`,
+occurrence is detached, preserving in-memory work if present. Confirmed
+discard purges the temporary project's drafts, as does a stop marked deleted
+without folder retention. A stop that retains the folder
+preserves drafts and leaves the tab open if it holds in-memory-only work,
+such as attachments, unsaved file edits or pending Form drafts. Whole-window
+release retains the folder; open temporary tabs restore with their temporary
+mark. Registry events clear kept marks across windows
+(`packages/rune-app/src/shell/temporary/`,
 `packages/rune-app/src/workspace/state/temporary.rs`).

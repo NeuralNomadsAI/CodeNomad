@@ -40,13 +40,16 @@ the same ordered-content SQL expression with its own read budgets and source fen
 
 ## Scope and resource limits
 
-Session queries validate the session's current full native location and project.
+For session-scoped queries, the plugin binds the SQL read to the session's
+actual project (`history-database.ts`, `history-content.ts`). The broker
+rechecks the session's `location.directory` and `location.workspaceID` around
+the native call (`packages/server-rs/src/sessions/history_search.rs`).
 Workspace queries enumerate the validated local worktree inventory, preserving
 execution-host paths, and scan directory descendants without duplicate nested
 worktree scans. A directory boundary and native workspace identity are always
 required. Workspace scans include the current native project and migrated
 `global` history in that directory tree, excluding other projects/independent
-clones. Session-specific queries retain the session's actual project identity.
+clones.
 Each native page carries broker-only per-session location/count provenance. Before
 publishing counts or excerpts the broker validates every contributing location
 against the local repository/worktree ownership rules, including independent
