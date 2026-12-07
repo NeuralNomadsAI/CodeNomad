@@ -9,8 +9,10 @@ synthetic provider.
 Plugin-dependent native checks establish the named plugin's readiness in each newly
 admitted Location (its active state, or its own status RPC) before their first RPC.
 
-- Package installs go to a loopback fake npm registry, `scripts/fixtures/fake-npm-registry.mjs`, passed as the
-  `registry` option (`npm_config_registry`); it serves what a test publishes and answers 404 for every other name.
+- Daemon package installs default to offline mode with a loopback registry on port 0. Package fixtures pass a
+  loopback URL as the `registry` option (`npm_config_registry`). `scripts/fixtures/fake-npm-registry.mjs` serves
+  packages published by a fixture and answers 404 for other names. `scripts/test-plugin-packages-native.mjs`
+  serves its own versioned packages.
 
 ## Rust server fixtures
 
@@ -30,8 +32,9 @@ inherited credentials and HTTP proxy variables. The fixture environment allowlis
 after validation is applied immediately before subprocess launch.
 Fixture subprocesses use the system shell and a private Git config with an empty credential
 helper and system config disabled. Git discovery stops at the private root's parent. Git SSH
-transports, forge CLIs and saved-server SSH previews are unavailable in fixtures. Profile
-environment overrides preserve fixture-controlled variables on session sends. OpenCode executable probes,
+transports, forge CLIs and saved-server SSH previews are unavailable in fixtures. Daemons and
+session shells only use Git's `file` transport. Fixture session sends pass the validated PATH
+and private npm settings and admit only allowlisted test variables from profile overrides. OpenCode executable probes,
 installation, and filesystem access to reported configuration and plugin paths stay inside the
 fixture root. Fixture OpenCode selection skips PATH lookup. Login-start and CLI pairing are
 unavailable under an injected daemon. Positional launches ignore `CLI_REMOTE_CONTROL`.
@@ -95,5 +98,8 @@ other per-user directories. A relative `cli` can select an executable
 prepared inside the fixture itself. Native fixture daemons and the Rust backend inherit only
 allowlisted system variables and use a PATH restricted to system and Git/Node tool directories.
 Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
-and accepts only a loopback npm registry. A private PATH entry takes precedence over OpenCode
-names found beside the system or developer tools.
+and accepts only a loopback npm registry. Private PATH stubs for `gh`, `glab` and `tea` refuse
+execution and keep co-located tools available. A private PATH entry takes precedence over
+OpenCode names found beside the system or developer tools. These executables live under the
+fixture's temporary directory, which must allow execution and which the Rune live launcher
+discards after each run. PATH entries must be free of the platform's PATH delimiter.

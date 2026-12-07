@@ -9,6 +9,9 @@
 // RUNE_SERVER_EXE names the built `codenomad-rs`. Prints one JSON line {origin, port, password, profile, stop} once the server answers, then
 // serves until the `stop` file appears or the minutes run out. The server admits only its own
 // loopback origin, so the device must reach it on the same port: `adb reverse tcp:3000 tcp:3000`.
+// On Windows, build the executable used for private forge command stubs:
+// cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job
+// Set CODENOMAD_FIXTURE_JOB_EXE to its absolute path for a custom build location.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
@@ -161,7 +164,9 @@ export async function runAndroidNativeServe({
   try{
     const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
       CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
-    const launch=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
+    const launch=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env,{
+      mockSpawn:spawnChild!==spawn,
+    })
     server=spawnChild(serverBinary,launch.args,{cwd:profile,env:launch.env,windowsHide:true,stdio:['pipe','pipe','pipe']})
   }catch(error){
     await upstream.close()
