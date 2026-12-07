@@ -107,7 +107,7 @@ Varsayılan olarak **Bir oturum yanıtınızı bekliyor** ve **Bir oturum tamaml
 
 Tarayıcı/İşletim Sistemi izni cihaza ve uygulama kaynağına aittir; kaydedilmiş bir tercih bir reddi geçersiz kılamaz. Engellenirse tarayıcı veya işletim sistemi ayarlarında bildirimleri etkinleştirin ve ardından buraya geri dönün. Android uygulaması dahil desteklenmeyen ortamlarda **Sistem** sütunu ve **Uygulama odaktayken bildir** devre dışı kalır (uygulama içi bildirimler ve geçmiş çalışmaya devam eder).
 
-Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş sayısı, tarayıcı favicon noktasını ve yerel uygulama rozetini yönlendirir. Bir konuşmayı görüntülemek bildirimlerini okundu olarak işaretler.
+Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş sayısı, tarayıcı favicon noktasını ve yerel uygulama rozetini yönlendirir. Bir konuşmayı görüntülemek bildirimlerini okundu olarak işaretler. **Uygulama simgesi** altında **Konuşma durumunu göster**, simgenin bunun yerine yanıt bekleyen veya bitip henüz görüntülenmemiş konuşmaları saymasını sağlar; Windows'ta görev çubuğu düğmesi ayrıca bir konuşma beklerken kehribar, çalışırken hareketli bir çubuk gösterir.
 
 Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşma hâlâ açıksa gösterilir. Pencerenin öne gelip gelmemesi masaüstü ortamına bağlıdır.
 

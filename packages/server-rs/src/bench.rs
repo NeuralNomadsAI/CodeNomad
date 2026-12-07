@@ -24,7 +24,9 @@ fn on(name: &str) -> bool {
 
 static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static FIXTURE_ENDPOINT: OnceLock<(reqwest::Url, String)> = OnceLock::new();
-pub(crate) use fixture_env::{command, fixture_controls_session_variable, output, spawn, status};
+pub(crate) use fixture_env::{
+    allows_fixture_session_override, command, fixture_npm_registry, output, session_environment, spawn, status,
+};
 
 /// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
@@ -235,20 +237,6 @@ pub fn check_opencode_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn fixture_npm_registry() -> Result<reqwest::Url, String> {
-    let url = env::var("npm_config_registry").ok().and_then(|raw| raw.parse::<reqwest::Url>().ok());
-    url.filter(|url| {
-        url.scheme() == "http"
-            && url.host_str() == Some("127.0.0.1")
-            && url.port().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none()
-    })
-    .ok_or_else(|| "A loopback npm registry is required for OpenCode fixtures".into())
-}
 pub fn ingress() -> bool {
     on("CNRS_FIXTURE_INGRESS")
 }

@@ -554,6 +554,19 @@ fn probe_pid(_pid: u32) -> io::Result<i32> {
 }
 
 fn run() -> io::Result<i32> {
+    #[cfg(windows)]
+    if std::env::current_exe()?
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            ["gh", "glab", "tea"]
+                .iter()
+                .any(|blocked| name.eq_ignore_ascii_case(blocked))
+        })
+    {
+        eprintln!("Forge CLI access is unavailable in private fixtures");
+        return Ok(1);
+    }
     {
         let mut quick = std::env::args_os().skip(1);
         if let Some(first) = quick.next() {
