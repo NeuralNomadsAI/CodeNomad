@@ -165,9 +165,7 @@ connections and Missions authority checks keep their blocking contracts. See
   and stats. Stateless `experimental.generate.text` uses
   `/api/experimental/generate/text`; side questions use the separate session
   generation API. New client domains retain the proxy's explicit allowlist.
-- Projected message IDs derive from
-  `Session.Message.ID.fromEvent`: event fixtures must use native `evt_` IDs,
-  producing `msg_` rows. Catalogue invalidations refresh only previously read
+- Catalogue invalidations refresh only previously read
   resources; an active-session snapshot also fetches missing running-session
   metadata. Tool-file omission is opt-in; transcript and pruning reads preserve
   their full native projection.

@@ -69,11 +69,9 @@ poses as a cookie session. When the mark cannot be prepared before forwarding
 (no authenticated principal, plugin/binding unavailable, revocation or a
 session move), the answer falls back to the ordinary reply without a mark; the
 user is never blocked from answering. The human-answer header alone (automation,
-SDK) never mints a mark. A client sends `x-codenomad-human-answer` only for a
-real pointer click or submit keydown on that exact question, never for
-synthetic events, developer automation, automatic or SDK calls, through a one-use
-token bound to the exact request, schema and answer and consumed at the send.
-Only a dispatched mark reply with a lost outcome is reported as uncertain.
+SDK) never mints a mark. Rune's form replies carry no human-answer header, so
+answering in Rune records no mark. Only a dispatched mark reply with a lost
+outcome is reported as uncertain.
 
 Missing evidence leaves the gate unmet and never replays an answer; the ordinary
 answer path keeps its ownership and uncertainty checks.

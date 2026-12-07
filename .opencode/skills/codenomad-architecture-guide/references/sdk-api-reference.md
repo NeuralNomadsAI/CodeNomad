@@ -26,7 +26,7 @@ Do not replace the shared network service with `@opencode-ai/sdk` unless CodeNom
 | Session environment | `client.session.environment({ sessionID, variables })` replaces a complete snapshot before prompt/command/shell admission | guarded server proxy; `workspaces/session-environment.ts` builds host/WSL values |
 | Instructions | `client.session.instructions.entry.put/remove` | conversation-mode prompt setup |
 | Permissions | `permission.request.list`, `permission.reply`, session `permissions` on create/get/update | UI, guarded permission mode and receipts routes |
-| Forms | `client.form.list`, `client.session.form.reply`, `client.session.form.cancel` | Rune `chat/` |
+| Forms | `client.form.list`, `client.session.form.reply`, `client.session.form.cancel` | Rune `agent/`, `crates/codenomad-client/src/agent_api/` |
 
 Native methods return decoded Promise values. Follow the installed declarations and existing callers; never wrap calls in response-unwrapping helpers.
 

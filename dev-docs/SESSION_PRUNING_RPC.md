@@ -285,12 +285,9 @@ node scripts/test-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 node --import tsx scripts/test-pruning-location-ready-native.mjs C:/isolated-install/opencode2.exe
 node scripts/test-design-companion-native.mjs C:/isolated-install/opencode2.exe  # gallery end to end, scripted chat and image models
 npm run typecheck --workspace @neuralnomads/codenomad
-npm run typecheck --workspace @codenomad/ui
-npm run build --workspace @codenomad/ui
 ```
 
-UI store tests retain application timers; `--test-force-exit` terminates those after
-the assertions finish. The separate native test creates its own DB/config/home,
+The separate native test creates its own DB/config/home,
 starts `serve --port 0` directly (never service discovery), supplies a local provider,
 and terminates only its own child. It retains its synthetic fixture/logs for inspection.
 An optional third argument tests an independently installed plugin package directory.

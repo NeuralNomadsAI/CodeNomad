@@ -389,9 +389,7 @@ fully and never discard unknown fields or relax history checks.
 
 Checks include server typechecks, server regressions, isolated bundled-Node installation, native
 migration, native locations/worktrees, automation heartbeat/provisioning and
-pruning acceptance. On Windows, Linux and macOS ARM64, CI runs first
-installation at the fixed minimum, old-seed migration at the fixed minimum and
-resolved latest stable, plus the cross-platform native pruning gate.
+pruning acceptance.
 
 ### Reproduce desktop and WSL acceptance
 
