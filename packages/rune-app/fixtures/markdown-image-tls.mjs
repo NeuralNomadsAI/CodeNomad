@@ -12,7 +12,8 @@ async function fixtureTls(dir) {
   const certificate = (subject, keys, issuer, extensions) => {
     const cert = forge.pki.createCertificate()
     cert.publicKey = keys.publicKey
-    cert.serialNumber = '0' + forge.util.bytesToHex(forge.random.getBytesSync(15))
+    // A leading 01 keeps the DER INTEGER positive and minimal.
+    cert.serialNumber = '01' + forge.util.bytesToHex(forge.random.getBytesSync(15))
     cert.validity.notBefore = new Date(Date.now() - 60_000)
     cert.validity.notAfter = new Date(Date.now() + 86_400_000)
     cert.setSubject([{ name: 'commonName', value: subject }])
