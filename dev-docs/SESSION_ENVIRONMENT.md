@@ -12,7 +12,7 @@ The ordinary session mutation guard (`packages/server-rs/src/opencode/proxy/guar
 
 The per-send filter omits names beginning with `CNRS_` and exactly these other names, using ASCII case-insensitive checks for both inherited variables and overrides: `OPENCODE_PASSWORD`, `OPENCODE_SERVER_PASSWORD`, `CODENOMAD_SERVER_PASSWORD`, `CODENOMAD_AUTOMATION_BRIDGE_TOKEN`, `CODENOMAD_BOOTSTRAP_TOKEN`, `OPENCODE_DB`, `XDG_STATE_HOME` and `OPENCODE_CONFIG_CONTENT`. Other valid names, including `OPENCODE_CONFIG_DIR`, pass through.
 
-A single blocking reader works within a two-second admission budget and a 1 MiB file limit, with a separate YAML expansion budget. Invalid UTF-8, duplicate keys, invalid shapes or environment entries, unreadable files and nonregular files fail closed. Values must be strings. Never fall back to cached settings, a different file or another profile.
+The two-second admission deadline covers waiting for the single reader permit and its result. A blocking read that has started can outlive the deadline and hold the permit until it finishes; the timed-out send is refused and its late result is discarded. The reader enforces a 1 MiB file limit and a separate YAML expansion budget. Invalid UTF-8, duplicate keys, invalid shapes or environment entries, unreadable files and nonregular files fail closed. Values must be strings. Never fall back to cached settings, a different file or another profile.
 
 ## Scope
 

@@ -79,7 +79,9 @@ single-attempt URI through the non-exported `ApkUpdateProvider`
 (`packages/rune-app/android/src/main/AndroidManifest.xml`). It resolves an
 exported system installer activity and directs `ACTION_INSTALL_PACKAGE` and the
 read-only URI grant to that explicit component. Android verifies package
-signing and version compatibility. A successful install ends the current app
+signing and version compatibility. The system installer result callback accepts
+only the current handoff; `RESULT_OK` is success and any other result fails
+the attempt (`ApkInstaller.kt`). A successful install ends the current app
 process; the user reopens CodeNomad (`packages/rune-app/src/platform/updater.rs`).
 A failed or cancelled attempt cleans the staged APK; the next process start
 clears staging left by an interrupted attempt. After an install failure, the
