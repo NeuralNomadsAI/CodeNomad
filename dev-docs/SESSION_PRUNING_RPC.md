@@ -69,9 +69,12 @@ continuation. Session and directory ownership are revalidated after preparation 
 after native IO. The navigation outline retains its `outlineLayout` to `outline`
 adaptation exclusively for `rpc.method_not_found`.
 
-Pruning and history navigation use a 15-second request budget; batch pruning
-uses 30 seconds. A dispatched write retains its deletion permit through native
-settlement, with a bounded 60-second drain after observer detachment.
+History navigation has separate 15-second budgets for reading the request
+body and preparing the response. The materialized response stream has its
+own 120-second limit. Single-message pruning has a 15-second processing
+budget and batch pruning has 30 seconds. A dispatched write retains its
+deletion permit through native settlement, with a bounded 60-second drain
+after observer detachment.
 
 The [panel script broker](PANEL_EXTENSIONS.md) checks its enabled package digest
 and method grant and rechecks the grant before publication

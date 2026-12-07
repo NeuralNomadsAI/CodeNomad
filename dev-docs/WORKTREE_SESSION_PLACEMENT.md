@@ -79,6 +79,14 @@ late results. Strict session-media reads keep their private directory proof
 (`packages/server-rs/src/worktrees/ownership/`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).
 
+Addressed session mutations require `exact_root_supported` before admission.
+For Git workspaces the proof checks the native Location and project against
+the opened physical checkout. It verifies the common Git directory and
+live identities of the opened and main checkouts independently of sibling
+inventory size
+(`packages/server-rs/src/opencode/proxy/prepare.rs`,
+`packages/server-rs/src/worktrees/inventory.rs`).
+
 The Rust proxy returns exact registered placement on an opted-in session GET.
 A proven foreign placement uses `session_located_elsewhere`; a failed
 ownership probe stays an error. For catalogue projection, Rune uses the
@@ -106,10 +114,11 @@ resulting locations and guards rollback against concurrent changes
 Removal blocks and drains the checkout being deleted, the evacuation
 destination, and the checkouts implicated by the affected families. The
 server rereads the family inventory under those fences and refuses evacuation
-if it now requires a checkout outside the fenced set. It evacuates affected
-sessions to the project root before deleting the checkout. An ambiguous
-deletion leaves evacuated sessions at that safe destination. A confirmed
-failure allows rollback only after revalidating
+if it now requires a checkout outside the fenced set. Before deletion it
+moves affected sessions to the opened workspace's exact native Location
+(the `root` inventory row's service directory), which may be a nested
+folder or a linked checkout. An ambiguous deletion leaves evacuated sessions
+at that Location. A confirmed failure allows rollback only after revalidating
 the checkout and checking each session's project, placement and inactivity
 before moving it back. The server verifies each restored placement
 (`packages/server-rs/src/worktrees/linked/remove.rs`).

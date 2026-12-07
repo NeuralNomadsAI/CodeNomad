@@ -44,8 +44,15 @@ execution. The final message and favorite checks precede removal
 `packages/server-rs/src/sessions/cleanup.rs`).
 
 The backend reserves a session across workspace occurrences and checks
-addressed proxy mutations against that reservation. Favorites in every stored
-scope protect the favorited sessions and their recorded ancestors. Adding a
+addressed proxy mutations against that reservation. A proxy write acquires
+the session's cleanup guard before dispatch, so cleanup skips a session
+with an admitted write. The guard stays held while the native response
+drains, up to 60 seconds after the observer detaches
+(`packages/server-rs/src/opencode/proxy/prepare.rs`,
+`packages/server-rs/src/opencode/proxy_write.rs`).
+
+Favorites in every stored scope protect the favorited sessions and their
+recorded ancestors. Adding a
 favorite holds cleanup mutation guards for the target and each ancestor
 through the saved write. An unreadable or changing protection store fails
 closed; the backend verifies the state-file identity, length and timestamps

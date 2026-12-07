@@ -124,9 +124,12 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   retains Unix ownership and ordinary permission bits, copies supported ACLs
   and extended attributes on Linux/macOS, and uses `ReplaceFileW` on Windows
   to preserve the DACL and named streams. Hard links or supported replacement
-  limitations use a verified in-place write. That path requires a synced
-  private backup and restores the original on error. A failed restoration
-  retains the backup and its `original-path.json`; the HTTP 500 response
+  limitations use a verified in-place write. The original must fit the
+  5 MiB bound. The server syncs its backup and `original-path.json` in the
+  private data directory. Before writing, it rereads the file and rejects
+  changed bytes even for an unconditional save. Write failure triggers
+  restoration of the original. A failed restoration retains the backup
+  and its `original-path.json`; the HTTP 500 response
   and server log give the backup path
   (`packages/server-rs/src/files/save.rs`).
 - Git history pages carry up to 50 commits and pin subsequent pages to the

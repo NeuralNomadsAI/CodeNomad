@@ -337,9 +337,10 @@ The parent fixture also checks active-generation refusal and
 pre-compaction discovery. Never point it at a user's DB or shared daemon; report
 native Windows, browser rendering and other platforms as separate validation claims.
 
-`node scripts/benchmark-session-history.mjs [baseline-ref]` compares local scan
-cost (synthetic in-memory database, excluding broker/RPC) with a Git revision,
-HEAD by default.
+`node scripts/benchmark-session-history.mjs [baseline-ref]` compares direct
+SQLite scan cost on a synthetic in-memory database. Both benchmarks load only the
+baseline entry module from the Git revision (`HEAD` by default) and resolve
+its imports from the working tree. Shared dependency changes affect both runs.
 
 `node scripts/benchmark-ranked-history.mjs [baseline-ref]` measures three searches
 per implementation on 40,000 synthetic multiline assistant/tool messages with
