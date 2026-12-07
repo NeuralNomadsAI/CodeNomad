@@ -10,6 +10,7 @@ pub mod automation;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub mod automation_scene;
 pub mod catalogue;
+mod catalogue_locales;
 pub mod clipboard;
 pub mod composer;
 pub(crate) mod disclosure;
@@ -18,7 +19,6 @@ pub mod empty_state;
 pub mod file_row_actions;
 pub mod floating_window;
 pub mod form_controls;
-mod generated_catalogues;
 mod generated_layout;
 pub mod git_diff;
 pub mod git_panel;

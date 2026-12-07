@@ -1,4 +1,5 @@
-// Generated from the shared UI catalogues by scripts/rune/generate-catalogues.mjs.
+// Supported locales, their names and packed catalogues (`assets/catalogues/<locale>.json`,
+// compressed by `build.rs`). A new locale also needs its entry in `assets/catalogues.json`.
 #[rustfmt::skip]
 pub const SUPPORTED_LOCALES: &[&str] = &[
     "en", "es", "fr", "ru", "ja", "zh-Hans", "he", "de", "ne", "tr",

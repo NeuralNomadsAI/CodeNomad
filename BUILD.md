@@ -85,16 +85,15 @@ Install locked Node.js dependencies first (required by the generators, `bundle-w
 npm ci --ignore-scripts --no-audit --no-fund
 ```
 
-Theme tokens, palettes, ten-locale catalogues, and hotkey definitions are generated from `packages/ui/src/` into `crates/rune-theme-codenomad`:
+Theme tokens, palettes and hotkey definitions are generated from `packages/ui/src/` into `crates/rune-theme-codenomad`; the ten locale catalogues are edited directly in `crates/rune-theme-codenomad/assets/catalogues/`:
 
 ```bash
 node scripts/rune/generate-theme.mjs --check
 node scripts/rune/generate-palettes.mjs --check
-node scripts/rune/generate-catalogues.mjs --check
 node scripts/rune/generate-hotkeys.mjs --check
 ```
 
-Omit `--check` to regenerate after changing tokens, palettes, translations, or shortcuts.
+Omit `--check` to regenerate after changing tokens, palettes, or shortcuts.
 
 Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/server/dist/plugins`:
 

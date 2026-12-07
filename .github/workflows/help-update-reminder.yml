@@ -32,7 +32,25 @@ jobs:
           set -euo pipefail
           marker='<!-- help-update-reminder -->'
           files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
-          labels=$(grep -c '^packages/ui/src/lib/i18n/messages/en/' <<<"$files" || true)
+          labels=$(grep -c '^crates/rune-theme-codenomad/assets/catalogues/en\.json
+          help=$(grep -c '^docs/help/' <<<"$files" || true)
+          # Only this workflow's own comments: never touch a person's comment that quotes the marker.
+          existing=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+
+          if [[ "$labels" -gt 0 && "$help" -eq 0 ]]; then
+            echo "::warning::English UI labels changed without a help update (docs/help)."
+            if [[ -z "$existing" ]]; then
+              gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$marker
+          **Help update reminder:** this PR changes English UI labels (\`crates/rune-theme-codenomad/assets/catalogues/en.json\`) but no help page (\`docs/help/\`).
+
+          If user-visible behavior changed (labels, controls, steps, defaults, limitations), update the affected help pages in this PR: English first, then the nine translations with each locale's UI labels (see \`dev-docs/USER_HELP.md\`). Otherwise, ignore this reminder; it never blocks merging."
+            fi
+          else
+            for id in $existing; do
+              gh api -X DELETE "repos/$REPO/issues/comments/$id"
+            done
+          fi
+ <<<"$files" || true)
           help=$(grep -c '^docs/help/' <<<"$files" || true)
           # Only this workflow's own comments: never touch a person's comment that quotes the marker.
           existing=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
