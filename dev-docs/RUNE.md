@@ -28,6 +28,7 @@ The main window registers a fallback for popup menus the native platform delegat
 - Use `#[test]` and the standard Rust harness through the same entry points as callers; reuse fixtures. For data loss, admission, parsing or transactional bugs, start with a test that fails without the fix. Assert behavior such as keyboard focus or error recovery rather than implementation shape; rework brittle tests around the behavior.
 - Inspect real rendered captures with the same data at applicable desktop and phone widths. Use structure assertions for semantic behavior such as role or focus, and captures for appearance.
 - `packages/rune-app/fixtures/` contains integration harnesses; [`scripts/rune/QUALIFICATION.md`](../scripts/rune/QUALIFICATION.md) lists commands. Use isolated `trial-*` profiles and owned processes without modifying installed profiles, user sessions or the shared OpenCode daemon. Gate synthetic fixtures and probes behind `test-support`; keep execution evidence with CI or ignored output.
+- For offscreen file reader qualification, build `codenomad-rune` with `--features test-support` and run it with `--gallery-reader --tree <tree.json> --snap <image.png>`. Set `RUNE_READER_CASE` to `source` (default), `tree`, `error` or a filename from `packages/rune-app/tests/fixtures/reader-content.json`; `RUNE_READER_LOCALE` selects a supported locale (default `en`).
 
 ## Platform
 

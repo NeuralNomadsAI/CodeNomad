@@ -221,7 +221,7 @@ Release asset naming convention and signing conditions:
 - `CodeNomad-Rune-macos-x64-<version>.app.tar.gz`
 - `CodeNomad-Rune-linux-x64-<version>.AppImage`
 - `CodeNomad-Rune-linux-arm64-<version>.AppImage`
-- `CodeNomad-Rune-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-Rune-android-arm64-<version>-debug.apk` (debug-signed alpha build when Android keystore secrets are unset; Android is optional via `include_android`)
+- `CodeNomad-Rune-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-Rune-android-arm64-<version>-debug.apk` (debug-signed when all Android signing secrets are unset on Alpha or `vX.Y.Z-dev-*` Preview builds; both use the alpha packaging channel).
 - `CodeNomad-Rune-ios-<version>-unsigned.ipa` (unsigned iPhone build for sideloading)
 - `CodeNomad-Server-windows-x64-<version>.zip` and `CodeNomad-Server-{macos,linux}-{arm64,x64}-<version>.tar.gz` (standalone `codenomad-rs` server archives with bundled plugins and WebAssembly UI)
 - `latest-rune.json` and `latest-rune.json.sig` (published when updater signing keys are configured — mandatory for stable, optional for alpha — listing desktop keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, standalone server keys `*-server`, and `android-arm64` only for release-signed APKs; see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune))

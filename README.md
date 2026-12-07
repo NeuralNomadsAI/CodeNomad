@@ -43,7 +43,7 @@ For CodeNomad 2.0, choose a published `v2.0.0-dev-*` Preview from [Releases](htt
 | Windows | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | x64 | Per-user installer, Windows 10 or later, WebView2 previews |
 | macOS | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` | Apple Silicon (`arm64`), Intel (`x64`) | Extracts `CodeNomad Rune.app`, WKWebView previews |
 | Linux | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` | x64, arm64 | x64 built on Ubuntu 22.04 (glibc 2.35+), arm64 on Ubuntu 24.04 (glibc 2.39+), WebKitGTK 4.1 previews on X11/XWayland |
-| Android | `CodeNomad-Rune-android-arm64-<version>.apk` | arm64 | Android 8.0 (API 26) or later; remote client connecting to a running `codenomad-rs` backend (alpha builds without release keystore secrets publish `-debug.apk`) |
+| Android | `CodeNomad-Rune-android-arm64-<version>.apk` | arm64 | Android 8.0 (API 26) or later; remote client connecting to a running `codenomad-rs` backend (Preview and Alpha builds publish `-debug.apk` when all Android signing secrets are unset) |
 | iOS | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | arm64 | iOS 16 or later; unsigned package for sideloading, when included in the release |
 
 Supported desktop installations built with the embedded signing public key update in place from signed `latest-rune.json` manifests (see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune)).
@@ -80,9 +80,9 @@ In a terminal, startup prints a one-use pairing link and QR code once the tunnel
 codenomad-rs serve --generate-token
 ```
 
-On the host, use the printed **Local Connection URL** and one-use `CODENOMAD_BOOTSTRAP_TOKEN` to open `<Local Connection URL>/auth/token#<token>`, then save a persistent password in **Preferences → Remote Access**. Omit `--generate-token` on subsequent starts with that password. Alternatively, supply `CODENOMAD_SERVER_PASSWORD` at startup. For local sign-in alongside passwordless Remote Control, request the token explicitly with `--generate-token`.
+On the host, use the printed **Local Connection URL** and one-use `CODENOMAD_BOOTSTRAP_TOKEN` to open `<Local Connection URL>/auth/token#<token>`, then save a persistent password in **Settings → Remote Access**. Omit `--generate-token` on subsequent starts with that password. Alternatively, supply `CODENOMAD_SERVER_PASSWORD` at startup. For local sign-in alongside passwordless Remote Control, request the token explicitly with `--generate-token`.
 
-The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from **Preferences → Remote Access** or `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
+The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0` and pair using an advertised LAN IP and port; HTTP stays on loopback. Generate a one-time pairing link from **Settings → Remote Access** or `/api/remote-control/pairings` for direct HTTPS or OpenTunnel.
 
 > **TLS certificates:** With the generated certificate, include the advertised LAN IP in `--tlsSANs` and trust the [generated local CA](https://codenomad.neuralnomadsai.org/en/remote-access.html#generated-certificates) on the client. With `--tls-cert` and `--tls-key`, supply a trusted certificate covering that IP. Certificate SANs control TLS verification; the listener admits direct pairing origins from its advertised IP addresses. For loopback-only HTTP, pass `--https=false --http=true`.
 

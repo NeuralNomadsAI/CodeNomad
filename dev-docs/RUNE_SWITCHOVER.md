@@ -19,8 +19,9 @@ The separate [**Rune Stable Release** workflow](../.github/workflows/rune-releas
 Before promoting changes to `main`:
 
 1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.
-2. Verify workspace manifest and lockfile versions with `node scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
-3. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
+2. With Android enabled, verify the Preview APK against the intended release signing certificate using `apksigner verify --print-certs`. Confirm **Release Binaries** on `main` can access `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+3. Verify workspace manifest and lockfile versions with `node scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
+4. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 
 ## Promote 2.0 to Stable
 
@@ -34,4 +35,4 @@ Before promoting changes to `main`:
 2. Restore the last known-good `main` tree through a revert PR while **Release Binaries** is disabled. A revert push can start a release run and reuse a tag derived from the restored `package.json`. If it already started, cancel that run and check its selected release. Keep released tags and artifacts immutable.
 3. If the affected release is public, decide which feeds to withdraw it from. Marking it as a prerelease withdraws it from Stable while leaving it eligible on Preview and Alpha. For all-feed withdrawal, remove it from the public release listing.
 4. After withdrawal, run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and offers on the affected feeds.
-5. Re-enable **Release Binaries** before merging a verified corrective release at a new version. Already-updated installations can take that release or use their installation-specific rollback.
+5. Prepare the corrective PR on a branch from the reverted `main`. Git still considers the original commits merged, so revert the rollback commit there before merging subsequent fixes from `dev`, or recreate the intended changes and fixes as new commits. Verify the resulting tree at a new version, then re-enable **Release Binaries** before merging the corrective PR. Already-updated installations can take that release or use their installation-specific rollback.
