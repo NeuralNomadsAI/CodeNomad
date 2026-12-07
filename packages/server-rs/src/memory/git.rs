@@ -65,7 +65,10 @@ pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result
 /// `requireHostGit`: `git --version` in the backend's working directory, 5 s.
 pub async fn require_host_git() -> Result<()> {
     let mut cmd = crate::bench::command("git");
-    cmd.arg("-C").arg(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))).arg("--version");
+    let cwd = crate::bench::fixture_root()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    cmd.arg("-C").arg(cwd).arg("--version");
     match execute(cmd, Duration::from_secs(5)).await {
         Ok(v) if regex::Regex::new(r"^git version \S+").unwrap().is_match(v.strip_suffix('\n').unwrap_or(&v)) => Ok(()),
         Err(GitError::Missing) => Err(missing()),

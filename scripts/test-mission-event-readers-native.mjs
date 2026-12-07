@@ -50,7 +50,7 @@ let child, closed, client, rpc, generation = 0
 const location = { directory: project }, receipt = { cases: [], serviceStarts: 0, stopped: [], backend: "absent", outcome: "running" }
 async function start() {
   let output = ""
-  child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: project, env, windowsHide: true })
+  child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: project, fixtureRoot: root, env, windowsHide: true })
   closed = new Promise(resolve => child.once("close", resolve))
   child.stdout.on("data", data => { output += data }); child.stderr.on("data", data => { output += data })
   for (const end = Date.now() + 30_000; !/http:\/\/127\.0\.0\.1:\d+/.test(output);) {

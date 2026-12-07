@@ -103,7 +103,7 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
           settings:{baseURL:`http://127.0.0.1:${model.port}/v1`,apiKey:marker},models:{journey:{}}}},
       }),
     }
-    native=launchFixture(await realpath(cli),['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,gate:true,redact:[privatePassword,password,marker],env:assertPrivateChild({
+    native=launchFixture(await realpath(cli),['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,fixtureRoot:profile,gate:true,redact:[privatePassword,password,marker],env:assertPrivateChild({
       ...env,ProgramData:programData,
       npm_config_userconfig:path.join(profile,'empty.npmrc'),npm_config_globalconfig:path.join(profile,'empty-global.npmrc'),
       npm_config_cache:path.join(profile,'npm-cache'),
@@ -129,7 +129,7 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
       }
       try{await rm(profile,{recursive:true,force:true,maxRetries:4,retryDelay:100});report.profileRemoved=true}catch{}
     })
-    attested=await attestNative(daemon,native.child,authorization,fixtureFetch,pid)
+    attested=await attestNative(daemon,native.child,authorization,fixtureFetch,pid,undefined,profile)
     report.openCodePID=pid
     await pruning.activate({project,url:daemon,authorization,send:attested.send},()=>assert.equal(native.child.exitCode,null))
     nativeRelay=await createAttestedRelay(daemon,pid,{requireClientAttestation:true,injectAuthorization:authorization})

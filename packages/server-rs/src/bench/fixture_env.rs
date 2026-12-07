@@ -100,6 +100,19 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
 // Apply the policy at process creation, after command-specific cleanup and overrides.
 fn prepare_child(command: &mut tokio::process::Command) -> std::io::Result<()> {
     let Some(environment) = CHILD_ENVIRONMENT.get() else { return Ok(()) };
+    let spec = command.as_std();
+    if let Some(directory) = spec.get_current_dir() {
+        crate::bench::checked_fixture_path(directory)?;
+    }
+    if spec.get_program() == "git" {
+        let mut args = spec.get_args();
+        // Server Git constructors put the global directory switch first.
+        // A subcommand's `-C` is unrelated (for example `git diff -C`).
+        while args.next().is_some_and(|arg| arg == "-C") {
+            let directory = args.next().ok_or_else(|| std::io::Error::other("Missing fixture Git directory"))?;
+            crate::bench::checked_fixture_path(Path::new(directory))?;
+        }
+    }
     let mut overrides = Vec::new();
     for (key, value) in command.as_std().get_envs() {
         let Some(value) = value else { continue };

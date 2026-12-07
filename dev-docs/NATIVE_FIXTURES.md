@@ -50,9 +50,11 @@ discarding the profile and exiting.
   `subscribeEvents(onEvent)` opens the CodeNomad SSE stream, handles pings and
   returns an async unsubscribe function. Event callbacks run in order, independently of
   heartbeat replies. `fixture.client` is the direct OpenCode
-  Promise client, and `fixture.requests` records synthetic provider requests.
+  Promise client; its transport admits directory selectors only inside the fixture root.
+  `fixture.requests` records synthetic provider requests.
   `fixture.signal` cancels waits and native requests when teardown starts. The callback and any
-  in-flight event handlers get a bounded wait before the profile is discarded. An empty guard
+  in-flight event handlers get a bounded wait before the profile is discarded. Handler errors
+  can fail the fixture during that wait even if the main callback succeeded. An empty guard
   file blocks late writes until that work settles or the process exits. Cleanup retries transient
   locks and reports any profile it cannot remove.
 - `prepare({ root, configDirectory, signal })` can create files and return OpenCode
@@ -89,5 +91,7 @@ Select the matching platform package on macOS and Linux, where the binary is
 with npm 12's install-script policy. Pass the prefix through `cliInstallRoot`
 or `CODENOMAD_NATIVE_CLI_ROOT`; the private npm prefix is separate from the user's home and
 other per-user directories. A relative `cli` can select an executable
-prepared inside the fixture itself. The daemon and backend receive a PATH
-containing only system directories and the Git and Node tool directories.
+prepared inside the fixture itself. Native fixture daemons and the Rust backend inherit only
+allowlisted system variables and use a PATH restricted to system and Git/Node tool directories.
+Daemon launch takes an absolute executable, and a private PATH entry takes precedence over
+OpenCode names found beside the system or developer tools.

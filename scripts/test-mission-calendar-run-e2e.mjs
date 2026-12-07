@@ -19,6 +19,7 @@
 // Usage: node --import tsx scripts/test-mission-calendar-run-e2e.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
+import { prepareFixtureDaemonEnvironment } from "./native-fixture-environment.mjs"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
@@ -134,7 +135,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
 const location = { directory: root }, callOpts = { location, headers: { "x-opencode-directory": root } }
 async function startDaemon(label) {
   let output = "", spawnError
-  const child = spawn(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+  const child = spawn(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env: prepareFixtureDaemonEnvironment(cli, root, env), windowsHide: true })
   const stopped = new Promise(resolve => child.once("close", resolve))
   child.on("error", error => { spawnError = error })
   child.stdout.on("data", data => { output += data })

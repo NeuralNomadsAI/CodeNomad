@@ -105,10 +105,10 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
   let daemon, attested, nativeRelay
   try {
     const daemonEnv = { ...env, OPENCODE_SERVER_PASSWORD: password }
-    daemon = launchFixture(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {cwd: project, env: daemonEnv, redact: [password]})
+    daemon = launchFixture(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {cwd: project, fixtureRoot: root, env: daemonEnv, redact: [password]})
     const url = await daemon.ready(stdout => stdout.match(/^server listening on (http:\/\/127\.0\.0\.1:\d+)\/?\r?\n/m)?.[1], 60_000)
     const pid = await daemon.pid()
-    attested = await attestNative(url, daemon.child, authorization, fixtureFetch, pid)
+    attested = await attestNative(url, daemon.child, authorization, fixtureFetch, pid, undefined, root)
     nativeRelay = await createAttestedRelay(url, pid, { requireClientAttestation: true, injectAuthorization: authorization })
     const {send} = attested
     const call = (method, route, body) => json(send, route, {method, body})

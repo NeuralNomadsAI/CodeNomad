@@ -123,6 +123,10 @@ pub fn native_endpoint_set() -> bool {
     FIXTURE_ROOT.get().is_some()
 }
 
+pub(crate) fn fixture_root() -> Option<&'static Path> {
+    FIXTURE_ROOT.get().map(PathBuf::as_path)
+}
+
 pub fn releases_fixture() -> Option<reqwest::Url> {
     if crate::config::serve() || !native_endpoint_set() {
         return None;

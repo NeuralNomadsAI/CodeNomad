@@ -133,6 +133,13 @@ impl<R: Read> Read for HashingReader<R> {
 }
 
 pub fn extract(archive: VerifiedArchive, wanted: &[(&str, &Path)]) -> Result<(), String> {
+    if !crate::bench::isolated_opencode() {
+        return extract_entries(archive.file, wanted);
+    }
+    extract_rechecked(archive, wanted)
+}
+
+fn extract_rechecked(archive: VerifiedArchive, wanted: &[(&str, &Path)]) -> Result<(), String> {
     // Hash the compressed bytes actually consumed by the decoder, including buffered bytes.
     // Extracted files remain in staging until this second integrity check succeeds.
     let mut reader = HashingReader { inner: archive.file.take(MAX_TARBALL + 1), digest: Sha512::new(), bytes: 0 };
@@ -439,7 +446,7 @@ mod tests {
             VerifiedArchive { file: fs::File::open(&archive).unwrap(), digest: Sha512::digest(&original).to_vec() };
         fs::write(&archive, tgz(&[("package/package.json", b'0', b"replacement")])).unwrap();
         assert!(
-            extract(admitted, &[("package.json", &dir.join("package.json"))])
+            extract_rechecked(admitted, &[("package.json", &dir.join("package.json"))])
                 .unwrap_err()
                 .starts_with("integrity_mismatch:")
         );

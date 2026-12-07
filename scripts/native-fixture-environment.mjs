@@ -1,13 +1,21 @@
 import assert from "node:assert/strict"
-import { accessSync, constants, mkdirSync, realpathSync } from "node:fs"
+import { accessSync, constants, copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
 import { fixtureSystemEnvironment, requireFixtureRoot, setFixtureSubprocessEnvironment } from "./native-fixture-root.mjs"
+import { fixturePath } from "./native-fixture-location.mjs"
 
-const serverEnvironment = [
+const privateLocations = [
   "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR",
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+]
+const daemonPaths = [
+  "OPENCODE_TEST_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB",
+  "npm_config_prefix", "npm_config_cache", "npm_config_userconfig", "npm_config_globalconfig",
+]
+const serverEnvironment = [
+  ...privateLocations, ...daemonPaths, "npm_config_registry",
   "CLI_CONFIG", "CLI_LOG_DESTINATION", "CLI_LOG_LEVEL", "RUST_BACKTRACE",
   "CNRS_FIXTURE_URL", "CNRS_FIXTURE_PASSWORD", "CNRS_SERVER_PASSWORD", "CNRS_FIXTURE_STDIN_STOP",
   "CNRS_FIXTURE_UI_DIR", "CNRS_FIXTURE_INGRESS", "CNRS_FIXTURE_PROVIDERS", "CNRS_FIXTURE_RELEASES",
@@ -15,8 +23,6 @@ const serverEnvironment = [
   "CNRS_PROVISION_PLUGINS", "CNRS_PLUGIN_ASSETS", "CNRS_PLUGIN_PROFILE_ROOT",
   "CNRS_HTTPS_BIND", "CNRS_HTTPS_NAME", "CNRS_TLS_CA", "CNRS_TLS_CERT", "CNRS_TLS_KEY", "CNRS_TLS_SANS",
   "CODENOMAD_PROFILE", "CODENOMAD_REMOTE_CONTROL", "CODENOMAD_NATIVE_PARENT",
-  "OPENCODE_TEST_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB",
-  "npm_config_prefix", "npm_config_cache", "npm_config_registry", "npm_config_userconfig", "npm_config_globalconfig",
 ]
 
 export function setFixtureToolPath(env) {
@@ -54,10 +60,7 @@ export function setFixtureLocations(env, root) {
   // Only create missing defaults; the Rust launch validates all supplied paths.
   for (const [key, directory] of Object.entries(defaults)) {
     if (env[key] !== undefined) continue
-    const relative = path.relative(root, directory)
-    assert(!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..",
-      `Fixture ${key} default is outside its private root`)
-    mkdirSync(directory, { recursive: true })
+    mkdirSync(fixturePath(root, directory), { recursive: true })
     env[key] = directory
   }
   if (process.platform === "win32") {
@@ -87,4 +90,60 @@ export function prepareRustFixtureLaunch(args, suppliedEnv) {
   setFixtureToolPath(env)
   authorizeFixtureEndpoint(env, root)
   return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
+}
+
+const daemonVariables = [
+  "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
+  "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_AUTOUPDATE",
+  "OPENCODE_FLAGS", "OPENCODE_SERVER_PASSWORD",
+  "npm_config_registry", "npm_config_audit", "npm_config_fund",
+]
+
+export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory = cwd) {
+  assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
+  assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
+  const root = realpathSync.native(directory)
+  const rebase = value => {
+    if (!isLocalAbsolutePath(value) || value.split(/[\\/]/).includes("..")) return value
+    const relative = path.relative(directory, value)
+    if (path.isAbsolute(relative) || relative.split(path.sep)[0] === "..") return value
+    return path.join(root, relative)
+  }
+  fixturePath(root, rebase(cwd))
+  const env = fixtureSystemEnvironment()
+  // Use only supplied profile locations under the fixture. A legacy launcher
+  // may have started from process.env before filling in its private home.
+  for (const key of privateLocations) {
+    const value = rebase(supplied?.[key])
+    if (!isLocalAbsolutePath(value)) continue
+    const relative = path.relative(root, value)
+    if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..") env[key] = fixturePath(root, value)
+  }
+  for (const key of daemonPaths) if (supplied?.[key] !== undefined) env[key] = fixturePath(root, rebase(supplied[key]))
+  for (const key of daemonVariables) if (supplied?.[key] !== undefined) env[key] = supplied[key]
+  env.OPENCODE_TEST_HOME ??= root
+  env.npm_config_userconfig ??= path.join(root, ".fixture-user.npmrc")
+  env.npm_config_globalconfig ??= path.join(root, ".fixture-global.npmrc")
+  setFixtureLocations(env, root)
+  setFixtureSubprocessEnvironment(env, root)
+  setFixtureToolPath(env)
+
+  // Co-located tools stay usable. If an approved tool directory also
+  // provides OpenCode, put a private name ahead of that executable.
+  const names = /^opencode2?(?:\.(?:exe|com|bat|cmd|ps1))?$/i
+  if (env.PATH.split(path.delimiter).some(dir => readdirSync(dir).some(name => names.test(name)))) {
+    const bin = mkdtempSync(path.join(root, "fixture-bin-"))
+    if (process.platform === "win32") {
+      assert.equal(path.extname(executable).toLowerCase(), ".exe", "Use a native private OpenCode executable")
+      const local = path.join(bin, "opencode.exe")
+      try { linkSync(executable, local) } catch { copyFileSync(executable, local, constants.COPYFILE_EXCL) }
+      linkSync(local, path.join(bin, "opencode2.exe"))
+    } else {
+      for (const name of ["opencode", "opencode2"]) {
+        writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 127\n", { flag: "wx", mode: 0o700 })
+      }
+    }
+    env.PATH = bin + path.delimiter + env.PATH
+  }
+  return env
 }

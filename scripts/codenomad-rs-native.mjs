@@ -7,6 +7,7 @@ import path from "node:path"
 import { launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedRelay, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { withProductRuntime } from "./native-product-fixture.mjs"
+import { fixturePath } from "./native-fixture-location.mjs"
 import { sseReader } from "./perf/lib.mjs"
 
 const repo = path.resolve(import.meta.dirname, "..")
@@ -63,9 +64,9 @@ export async function withCodenomadRs({
       throw Error("Build plugin assets with `npm run build --workspace @codenomad/opencode-plugins`", { cause })
     })
   }
-  let callback
+  let callback, handlerFailure
   const handlers = new Set()
-  return withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
+  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
     const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
@@ -99,7 +100,7 @@ export async function withCodenomadRs({
         ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
       })
       const openWorkspace = async (directory = root) => {
-        const reply = await fetch("/api/workspaces", postJson({ path: directory }))
+        const reply = await fetch("/api/workspaces", postJson({ path: fixturePath(root, directory) }))
         const body = await reply.text()
         assert.equal(reply.status, 201, `Workspace opening failed: ${body}`)
         return JSON.parse(body)
@@ -132,6 +133,7 @@ export async function withCodenomadRs({
                 await onEvent(JSON.parse(next))
               }
             } catch (error) {
+              handlerFailure ??= { error }
               if (!signal.aborted) {
                 subscription.abort()
                 rejectEvents(error)
@@ -172,7 +174,10 @@ export async function withCodenomadRs({
       }
     }
   }, {
-    ...runtimeOptions, cleanup: true, isolatedPath: true, resolveCli,
+    ...runtimeOptions, cleanup: true, resolveCli,
     profileWork: () => callback || handlers.size ? Promise.allSettled([callback, ...handlers]) : undefined,
   })
+  if (handlerFailure) throw handlerFailure.error
+  assert.equal(handlers.size, 0, "Fixture SSE handler did not settle during teardown")
+  return result
 }

@@ -70,12 +70,12 @@ export async function until(check,label,ms=20000,signal){
   throw Error(`Timed out: ${label}`)
 }
 
-export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=[],gate=false}){
+export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=[],gate=false,fixtureRoot}){
   assert(env,'An explicit fixture environment is required')
   assert(!cleaningSignals,'Fixture shutting down')
   assert(!(gate&&shutdown),'Fixture gate cannot be combined with stdin shutdown')
   const group=process.platform!=='win32'
-  const child=spawnFixtureChild(binary,args,{cwd,env:withoutFixtureProxy(env),detached:group,graceMs,gate,windowsHide:true,stdio:[shutdown||gate?'pipe':'ignore','pipe','pipe']})
+  const child=spawnFixtureChild(binary,args,{cwd,env:withoutFixtureProxy(env),fixtureRoot,detached:group,graceMs,gate,windowsHide:true,stdio:[shutdown||gate?'pipe':'ignore','pipe','pipe']})
   const startedBy=new Date()
   let output='',stdout='',error,stopping
   const sanitize=text=>redactSecrets(text,redact)

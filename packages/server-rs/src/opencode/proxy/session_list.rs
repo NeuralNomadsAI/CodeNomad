@@ -319,7 +319,9 @@ pub(super) async fn host_git_available(
     };
     let probe = async move {
         let (spawn_res, _permit) = tokio::task::spawn_blocking(move || {
-            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let cwd = crate::bench::fixture_root()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let mut cmd = crate::bench::command("git");
             cmd.arg("-C")
                 .arg(cwd)

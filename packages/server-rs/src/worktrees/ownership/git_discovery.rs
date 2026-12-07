@@ -79,6 +79,8 @@ pub async fn common_directory(dir: &Path) -> Option<PathBuf> {
 }
 
 pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+    let dir = crate::bench::checked_fixture_path(dir).map_err(|_| ())?;
+    let dir = dir.as_ref();
     if let Ok(discovered) = strict_common_directory(dir).await {
         return Ok(discovered);
     }
@@ -163,6 +165,7 @@ pub(in crate::worktrees) fn valid_git_admin(admin: &Path, common: &Path) -> bool
 /// ambiguous layout (incomplete `.git`, bare/separate markers, or Git env overrides).
 fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     use std::io::ErrorKind;
+    let dir = crate::bench::checked_fixture_path(dir).map_err(|_| ())?;
     const DISCOVERY_ENV: &[&str] = &[
         "GIT_DIR",
         "GIT_COMMON_DIR",

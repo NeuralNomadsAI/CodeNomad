@@ -48,7 +48,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const group=process.platform!=='win32'
 function launch(name,binary,args,childEnv,cwd=root,redact=[]){
   const spawn=name==='rust'?spawnRustFixtureChild:spawnFixtureChild
-  const child=spawn(binary,args,{cwd,env:withoutFixtureProxy(childEnv),detached:group,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  const child=spawn(binary,args,{cwd,fixtureRoot:root,env:withoutFixtureProxy(childEnv),detached:group,windowsHide:true,stdio:['pipe','pipe','pipe']})
   const outRedactor=createStreamRedactor(redact)
   const errRedactor=createStreamRedactor(redact)
   const appendOut=chunk=>{if(chunk){stdouts[name]=(stdouts[name]+chunk).slice(-1048576);logs[name]=(logs[name]+chunk).slice(-1048576)}}
@@ -113,7 +113,7 @@ try{
   const daemon=launch('opencode',opencodeExecutable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],opencodeEnv,project,[opencodePassword])
   const endpoint=await origin(daemon)
   const opencodePid=await fixtureChildPid(daemon.child)
-  attested=await attestNative(endpoint,daemon.child,opencodeAuthorization,fixtureFetch,opencodePid)
+  attested=await attestNative(endpoint,daemon.child,opencodeAuthorization,fixtureFetch,opencodePid,undefined,root)
   const {send}=attested
   native=OpenCode.make({baseUrl:endpoint,fetch:(url,init)=>send(new Request(url,init))})
   const info=await native.server.info()

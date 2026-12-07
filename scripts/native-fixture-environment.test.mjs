@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { prepareRustFixtureLaunch } from "./native-fixture-environment.mjs"
+import { prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch } from "./native-fixture-environment.mjs"
+import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { fixtureEndpoint } from "./native-fixture-proof.mjs"
 import { createFixtureRoot } from "./native-fixture-root.mjs"
+import { OpenCode } from "@opencode/client"
 
 test("positional launch leaves an existing unmarked directory untouched", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cn-unmarked-"))
@@ -78,6 +80,67 @@ test("positional launch accepts a tool directory that also contains OpenCode", a
     if (original === undefined) delete process.env.PATH
     else process.env.PATH = original
     await new Promise(resolve => endpoint.close(resolve))
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test("the fixture SDK rejects foreign create, move, query, and terminal directories before sending", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-fixture-sdk-"))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const foreign = await realpath(parent)
+    const requests = []
+    const endpoint = "http://127.0.0.1:9"
+    const fetch = fixtureOpenCodeFetch(root, async request => {
+      requests.push(request)
+      return Response.json({ id: "ses_fixture" })
+    })
+    const client = OpenCode.make({ baseUrl: endpoint, fetch })
+    const denied = /outside the private fixture root/
+    await assert.rejects(client.session.create({ location: { directory: foreign } }), denied)
+    await assert.rejects(client.session.move({ sessionID: "ses_fixture", directory: foreign }), denied)
+    await assert.rejects(client.location.get({ location: { directory: foreign } }), denied)
+    await assert.rejects(client.pty.create({ cwd: foreign }), denied)
+    await assert.rejects(fetch(`${endpoint}/api/location`, {
+      headers: { "x-opencode-directory": encodeURIComponent(foreign) },
+    }), denied)
+    const alias = path.join(root, "alias")
+    await symlink(foreign, alias, "junction")
+    await assert.rejects(client.session.create({ location: { directory: alias } }), denied)
+    assert.equal(requests.length, 0)
+    await client.session.create({ location: { directory: root } })
+    assert.equal(requests.length, 1)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
+})
+
+test("daemon launch drops ambient credentials and shadows OpenCode even beside an approved tool", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-fixture-daemon-env-"))
+  const original = process.env.PATH
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const tools = path.join(root, "tools")
+    const host = path.join(parent, "host-bin")
+    await mkdir(tools)
+    await mkdir(host)
+    const suffix = process.platform === "win32" ? ".exe" : ""
+    for (const name of ["git", "opencode"]) await writeFile(path.join(tools, name + suffix), "ambient", { mode: 0o700 })
+    const cli = path.join(root, `native${suffix}`)
+    await writeFile(cli, "private executable", { mode: 0o700 })
+    process.env.PATH = [tools, host].join(path.delimiter)
+    assert.throws(() => prepareFixtureDaemonEnvironment("opencode", root, {}), /absolute local OpenCode/)
+    const env = prepareFixtureDaemonEnvironment(cli, root, {
+      ...process.env, HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
+      CURSOR_ACCESS_TOKEN: "dummy", GIT_SSL_KEY: "dummy", HTTPS_PROXY: "dummy",
+    })
+    for (const key of ["CURSOR_ACCESS_TOKEN", "GIT_SSL_KEY", "HTTPS_PROXY"]) assert.equal(env[key], undefined)
+    const [bin, ...search] = env.PATH.split(path.delimiter)
+    assert(search.includes(tools))
+    assert(!search.includes(host))
+    const alias = path.join(bin, `opencode${suffix}`)
+    assert.equal(await readFile(alias, "utf8"), suffix ? "private executable" : "#!/bin/sh\nexit 127\n")
+  } finally {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }
 })

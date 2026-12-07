@@ -143,6 +143,8 @@ async fn fixture_project_memory_keeps_its_git_environment_beneath_another_reposi
         &git,
         concat!(
             "#!/bin/sh\ncase \" $* \" in\n",
+            "*' -C '*) if [ \"$2\" = \"$(dirname \"$(dirname \"$HOME\")\")\" ]; then touch \"$HOME/foreign-git\"; fi ;;\nesac\n",
+            "case \" $* \" in\n",
             "*' --git-common-dir '*) printf '%s\\n' \"${GIT_CEILING_DIRECTORIES-unset}\" ",
             "\"${GIT_CONFIG_GLOBAL-unset}\" \"${GIT_CONFIG_NOSYSTEM-unset}\" > \"$HOME/memory-git-env\" ;;\n",
             "*' remote '*) touch \"$HOME/read-ancestor-remote\" ;;\nesac\nexec /usr/bin/git \"$@\"\n",
@@ -203,6 +205,16 @@ async fn fixture_project_memory_keeps_its_git_environment_beneath_another_reposi
         format!("{}\n{}\n1\n", parent.display(), root.join(".fixture-gitconfig").display())
     );
     assert!(!home.join("read-ancestor-remote").exists());
+    let response = client
+        .get(format!("{url}/api/workspaces/{}/pending-requests", workspace["id"].as_str().unwrap()))
+        .header("cookie", fixture_login(&client, &url).await)
+        .query(&[("directories", parent), ("optionalDirectories", parent)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+    assert!(response.text().await.unwrap().contains("outside the private fixture root"));
+    assert!(!home.join("foreign-git").exists());
     server.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     assert!(timeout(Duration::from_secs(30), server.wait()).await.unwrap().unwrap().success());
 }

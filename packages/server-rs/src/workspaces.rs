@@ -99,6 +99,7 @@ fn authorize_workspace_dir(
         true => std::path::PathBuf::from(crate::files::browse::normalize(&candidate.to_string_lossy())),
         false => candidate,
     };
+    let candidate = crate::bench::checked_fixture_path(&candidate).ok()?;
     paths::resolve_under(scope, &candidate).filter(|path| path.is_dir())
 }
 

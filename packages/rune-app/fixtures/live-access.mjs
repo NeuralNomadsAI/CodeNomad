@@ -7,6 +7,7 @@ import {createServer} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {adoptLegacyFixtureRoot,createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
+import {fixtureOpenCodeFetch} from '../../../scripts/native-fixture-location.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
@@ -57,7 +58,8 @@ export async function assertNoSystemOpenCodeConfig(){
 
 export async function attestNative(origin,child,authorization,request=fixtureFetch,...rest){
   const pid=rest.length?rest[0]:child.pid
-  const verifyOwner=rest.length>1?rest[1]:(request===fixtureFetch?verifyLoopbackListenerOwner:async()=>{})
+  const verifyOwner=rest[1]??(request===fixtureFetch?verifyLoopbackListenerOwner:async()=>{})
+  const fixtureRoot=rest[2]
   const endpoint=new URL(origin)
   assert(endpoint.protocol==='http:'&&endpoint.hostname==='127.0.0.1'&&endpoint.pathname==='/'&&
     !endpoint.search&&!endpoint.hash&&!endpoint.username&&!endpoint.password&&endpoint.port&&endpoint.port!=='0',
@@ -72,6 +74,7 @@ export async function attestNative(origin,child,authorization,request=fixtureFet
   assert(Number.isSafeInteger(pid)&&pid>0,`Fixture child did not report its PID; ${forbidden}`)
   alive()
   const transport=liveTransport?createAttestedFetch(endpoint.origin,Number(endpoint.port),pid,verifyOwner):request
+  const scopedTransport=fixtureRoot?fixtureOpenCodeFetch(fixtureRoot,transport):transport
   const send=async(route,init={})=>{
     const url=fixtureTarget(route instanceof Request?route.url:route,endpoint)
     assert(url,`Fixture cannot address another OpenCode endpoint; ${forbidden}`)
@@ -80,7 +83,7 @@ export async function attestNative(origin,child,authorization,request=fixtureFet
     headers.set('authorization',authorization)
     const signal=init.signal??(route instanceof Request?route.signal:null)
     const timeout=AbortSignal.timeout(30000)
-    return transport(route instanceof Request?route:url,{...init,headers,redirect:'error',
+    return scopedTransport(route instanceof Request?route:url,{...init,headers,redirect:'error',
       signal:url.pathname==='/api/event'&&signal?signal:signal?AbortSignal.any([signal,timeout]):timeout})
   }
   const read=async(route,init={})=>{
@@ -524,7 +527,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
         }finally{pruningActive=false}
       }
       checkActive()
-      daemon=launchFixture(executable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,env,redact:[password],gate:true})
+      daemon=launchFixture(executable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,fixtureRoot:profile,env,redact:[password],gate:true})
       try{
         assert(Number.isSafeInteger(daemon.child.pid)&&daemon.child.pid>0,'Daemon supervisor PID unavailable')
         trackedSupervisorPid=daemon.child.pid
@@ -542,7 +545,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       ])
       trackedDaemonPid=pid
       await lock.setDaemonPid(pid)
-      attested=await attestNative(origin,daemon.child,authorization,fixtureFetch,pid)
+      attested=await attestNative(origin,daemon.child,authorization,fixtureFetch,pid,undefined,profile)
       nativeRelay=await createAttestedRelay(origin,pid,{requireClientAttestation:true,injectAuthorization:authorization})
       const {read,send}=attested
       checkActive()
