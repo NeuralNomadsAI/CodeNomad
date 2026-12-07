@@ -124,15 +124,20 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
   const childRequest = requests.slice(startRequests).find(body =>
     body.stream && requestKind(body) === "primary" && body.messages.at(-1)?.role === "user" &&
     JSON.stringify(body.messages.at(-1)).includes("MEMORY_CHILD_FIRST_CALL"))
-  assert(childRequest)
+  assert(childRequest, "the native child reached the primary provider")
   const childSystem = JSON.stringify(childRequest.messages.filter(message => message.role === "system"))
-  assert.match(childSystem, /CodeNomad agent memory is enabled/)
-  assert.match(childSystem, /Editor/)
-  assert.match(childSystem, /Build/)
-  assert.doesNotMatch(childSystem, /Use Vim\.|Run npm test\.|Unsafe/)
   const memory = (await entries(descendant.id)).filter(entry => entry.key === "codenomad.memory")
-  assert.equal(memory.length, 1)
-  assert.doesNotMatch(JSON.stringify(memory[0].value), /Use Vim\.|Run npm test\.|Unsafe/)
+  let contextDiagnostic
+  if (!childSystem.includes("CodeNomad agent memory is enabled")) {
+    const bridge = await publishedBridge(fixture, first)
+    const started = performance.now()
+    try {
+      const response = await bridge.send({ mode: "memory-context", sessionID: descendant.id })
+      const { result } = await response.json()
+      contextDiagnostic = `the subsequent bridge read took ${Math.round(performance.now() - started)} ms ` +
+        `(HTTP ${response.status}, context ${result?.value ? "present" : "absent"}); the child stored ${memory.length} memory entries`
+    } finally { await bridge.close() }
+  }
 
   await enable(first, false)
   await prompt("MEMORY_DISABLED_REFRESH", parent)
@@ -199,7 +204,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
     } finally { outage = undefined; release.resolve() }
     const { session: unownedSession } = await promptFixture(fixture, { directory: unowned })("MEMORY_UNOWNED_STAYS_USABLE")
     assert(!hasMemory(await entries(unownedSession.id)))
-    console.log("PASS native child context and cancellation-bounded bridge failures preserve unrelated instructions")
+    console.log("PASS cancellation-bounded bridge failures and unowned locations preserve unrelated instructions")
 
     assert.deepEqual(success(await call({ action: "delete", id: ack.id, revision: read.revision })), { deleted: true })
     const count = operations.length
@@ -246,4 +251,14 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", deferBackend: t
   await wait(visible, "reopening the backend restores the definition")
   assert.match(await readFile(shim, "utf8"), /[a-f0-9]{64}\.mjs/)
   console.log("PASS independent memory leases and reopening on the same daemon")
+
+  // Assert the frozen first-call evidence after the independent bridge and lease cases.
+  assert(childSystem.includes("CodeNomad agent memory is enabled"),
+    `The native child's first primary request lacked memory instructions: ${contextDiagnostic}`)
+  assert.match(childSystem, /Editor/)
+  assert.match(childSystem, /Build/)
+  assert.doesNotMatch(childSystem, /Use Vim\.|Run npm test\.|Unsafe/)
+  assert.equal(memory.length, 1)
+  assert.doesNotMatch(JSON.stringify(memory[0].value), /Use Vim\.|Run npm test\.|Unsafe/)
+  console.log("PASS the first native child provider request carries only safe memory titles")
 })
