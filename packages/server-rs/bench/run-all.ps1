@@ -127,7 +127,7 @@ $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 Push-Location $PSScriptRoot
 try {
   New-Item -ItemType Directory -Force out | Out-Null
-  $runs = 'http', 'mutation-fence', 'files', 'contract', 'history-bytes', 'history-search', 'workspace-claims', 'remote-session-controls', 'command-admission', 'depth', 'worktree-gone', 'links', 'search', 'memory', 'design', 'automation', 'missions', 'missions-family', 'missions-calendar', 'missions-wayfinder', 'mission-permissions', 'host', 'sidecars', 'usage', 'providers', 'previews', 'remote-previews', 'solid', 'security', 'hardening', 'launch', 'service', 'roundtrip', 'opencode-install'
+  $runs = 'http', 'mutation-fence', 'files', 'contract', 'history-bytes', 'history-search', 'workspace-claims', 'remote-session-controls', 'command-admission', 'depth', 'worktree-gone', 'links', 'search', 'memory', 'design', 'automation', 'missions', 'missions-family', 'missions-calendar', 'missions-wayfinder', 'mission-permissions', 'host', 'sidecars', 'usage', 'providers', 'previews', 'remote-previews', 'security', 'hardening', 'launch', 'service', 'roundtrip', 'opencode-install'
   if ('static-assets' -in $Only) { $runs += 'static-assets' }
   if ('attachment-history' -in $Only) { $runs += 'attachment-history' }
   if ('receipt-worktree' -in $Only) { $runs += 'receipt-worktree' }

@@ -25,7 +25,7 @@
     "build:memory": "node ./scripts/build-memory-plugin.mjs",
     "build:host-helpers": "node ./scripts/build-host-helpers.mjs",
     "build:remote-tunnel": "node ./scripts/build-remote-tunnel.mjs",
-    "dev": "npm run build:pruning && npm run build:automation && npm run build:missions && npm run build:memory && npm run build:host-helpers && cross-env CODENOMAD_DEV=1 CODENOMAD_SERVER_PASSWORD=codenomad-dev CLI_UI_DEV_SERVER=http://localhost:3000 CLI_HTTPS=false CLI_HTTP=true tsx src/index.ts",
+    "dev": "npm run build:pruning && npm run build:automation && npm run build:missions && npm run build:memory && npm run build:host-helpers && cross-env CODENOMAD_DEV=1 CODENOMAD_SERVER_PASSWORD=codenomad-dev CLI_HTTPS=false CLI_HTTP=true tsx src/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
