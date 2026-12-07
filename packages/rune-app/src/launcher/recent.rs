@@ -207,6 +207,15 @@ pub(crate) fn format_version_pill(meta: &super::VersionMeta) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+/// Whether a recent project matches a search query, by name or path, ignoring case.
+pub(crate) fn matches_query(query: &str, fields: &[&str]) -> bool {
+    let needle = query.trim().to_lowercase();
+    needle.is_empty()
+        || fields
+            .iter()
+            .any(|field| field.to_lowercase().contains(&needle))
+}
+
 pub(crate) fn now_epoch_ms() -> u64 {
     #[cfg(target_arch = "wasm32")]
     {

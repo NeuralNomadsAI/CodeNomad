@@ -630,7 +630,11 @@ fn finish_opened(
     connection::watch_catalogue(l);
     l.apply_listing(rows, false, None);
     l.search = TextEdit::new("");
+    l.recent_query = TextEdit::new("");
     let auth_required = l.authentication_required;
+    if !project.temporary && !stopped_in_flight {
+        super::menus::remember_recent(s, &project.path, super::recent::now_epoch_ms());
+    }
     crate::workspace::opened(s, &project);
     match restored {
         Restored::Bound(backend, title, slug, proof) if !auth_required && !stopped_in_flight => {

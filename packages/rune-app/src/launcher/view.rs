@@ -608,7 +608,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
 
     // Right card: Recent tabs.
-    let recents = recent::collect_recent_entries(s);
+    let all_recents = recent::collect_recent_entries(s);
+    let has_recents = !all_recents.is_empty();
+    let recents: Vec<_> = all_recents
+        .into_iter()
+        .filter(|entry| {
+            recent::matches_query(
+                &l.recent_query.text,
+                &[&entry.display_name, &entry.path, &entry.display_path],
+            )
+        })
+        .collect();
     let recent_count = recent::format_item_count(recents.len());
     let now_ms = recent::now_epoch_ms();
     let source_prefix = format!("{source_label} ·");
@@ -624,8 +634,35 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     });
     let recent_header_right = Some(theme::recent_header_right(retry, source_icon, source_label));
 
-    let recent_body = if recents.is_empty() {
+    let recent_filter = has_recents.then(|| {
+        let field =
+            layout::hinted_field(&l.recent_query, t("newInstanceLauncher.searchPlaceholder"))
+                .label(t("newInstanceLauncher.searchLabel"))
+                .input_mode(rune::InputMode::Search)
+                .autofill(rune::Autofill::Off)
+                .on_edit({
+                    let scope = scope.clone();
+                    move |s: &mut State| {
+                        if s.current_scope(&scope)
+                            && let Some(l) = s.screen.launcher_mut()
+                        {
+                            &mut l.recent_query
+                        } else {
+                            &mut s.rejected_edit
+                        }
+                    }
+                })
+                .build(&field_kit(layout::dark()))
+                .key("recent-filter");
+        theme::section_padding(field)
+    });
+    let recent_body = if !has_recents {
         theme::empty_state(t("newInstanceLauncher.empty"))
+    } else if recents.is_empty() {
+        col()
+            .full_width()
+            .children(recent_filter)
+            .child(theme::empty_state(t("newInstanceLauncher.noMatch")))
     } else {
         let mut list = col().full_width().role("list");
         for entry in &recents {
@@ -677,7 +714,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
             ));
         }
-        list
+        col().full_width().children(recent_filter).child(list)
     };
 
     let recent_card = theme::card(

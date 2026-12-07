@@ -335,22 +335,11 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
 pub(super) fn filtered_entries(s: &State) -> (Vec<RecentEntry>, bool) {
     let all = all_entries(s);
     let has_any = !all.is_empty();
-    let needle = s
-        .shell
-        .new_instance_launcher
-        .query
-        .text
-        .trim()
-        .to_lowercase();
-    if needle.is_empty() {
-        return (all, has_any);
-    }
+    let query = &s.shell.new_instance_launcher.query.text;
     let filtered = all
         .into_iter()
         .filter(|entry| {
-            entry.label.to_lowercase().contains(&needle)
-                || entry.path.to_lowercase().contains(&needle)
-                || entry.display_path.to_lowercase().contains(&needle)
+            recent::matches_query(query, &[&entry.label, &entry.path, &entry.display_path])
         })
         .collect();
     (filtered, has_any)
