@@ -1089,7 +1089,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
             let url: String = doc.url.chars().take(16_384).collect();
             json!({"owns":true,"available":true, "target":doc.witness(), "registration":doc.registration,
                 "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward,
-                "fileUpload":cfg!(target_os = "windows")})
+                "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
         } else {
             json!({"owns":true,"available":false})
         };

@@ -329,19 +329,26 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
     let channel_address = format!("{second}/channel");
     let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
     let view = async {
-        for (index, expected) in
-            ["browser.probe", "browser.execute", "browser.probe", "browser.probe", "browser.execute"]
-                .into_iter()
-                .enumerate()
+        for (index, expected) in [
+            "browser.probe",
+            "browser.execute",
+            "browser.probe",
+            "browser.probe",
+            "browser.execute",
+            "browser.probe",
+            "browser.probe",
+            "browser.probe",
+        ]
+        .into_iter()
+        .enumerate()
         {
             let request: Value = http.get(&channel_address).send().await.unwrap().json().await.unwrap();
             assert_eq!(request["method"], expected);
             assert_eq!(request["params"]["workspaceIDs"], json!(["second"]));
             let value = if expected == "browser.probe" {
                 let mut probe = ready.clone();
-                if index == 3 {
-                    probe["fileUpload"] = json!(true);
-                }
+                probe["fileUpload"] = json!(matches!(index, 3 | 5 | 6));
+                probe["proxied"] = json!(index == 6);
                 probe
             } else {
                 assert_eq!(request["params"]["target"], "secondary:1");
@@ -381,6 +388,16 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
         assert_eq!(tab.run(&command, &owners).await["code"], "unsupported");
         let upload = tab.run(&command, &owners).await;
         assert_eq!(upload["result"]["value"]["id"], tab_id);
+        for upload_hint in [true, false, false] {
+            let drop = tab
+                .run(&json!({"action":{"type":"files.drop","tabID":tab_id,"ref":"e1","paths":["CV.pdf"]}}), &owners)
+                .await;
+            assert_eq!(drop["code"], "unsupported");
+            let message = drop["message"].as_str().unwrap();
+            assert_eq!(message.contains("files.upload with that input's ref"), upload_hint);
+            assert_eq!(message.contains("<input type=file>"), upload_hint);
+            assert!(message.to_ascii_lowercase().contains("attach the file manually"));
+        }
     };
     tokio::join!(view, run);
     assert_eq!(http.delete(second).send().await.unwrap().status(), Status::NO_CONTENT);
@@ -599,8 +616,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert_eq!(stale["code"], "stale_ref");
             let picker = tab.run(&json!({"action":{"type":"click","ref":"e_file"}}), &owners).await;
             assert_eq!(picker["code"], "operation_failed");
-            assert!(picker["message"].as_str().unwrap().contains("not available in the CodeNomad browser"));
-            assert!(picker["message"].as_str().unwrap().contains("use files.upload with the file input ref"));
+            assert_eq!(picker["message"], "The native file picker is not available in the CodeNomad browser. Attach the file manually in the preview.");
 
             // Unhonored option -> unsupported
             let right_click = tab.run(&json!({"action":{"type":"click","ref":"e1","button":"right"}}), &owners).await;
@@ -609,6 +625,9 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let interactive = tab.run(&json!({"action":{"type":"snapshot","interactive":true}}), &owners).await;
             assert_eq!(interactive["code"], "unsupported");
             assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
+            let background = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/","focus":false}}), &owners).await;
+            assert_eq!(background["code"], "unsupported");
+            assert!(background["message"].as_str().unwrap().contains("Omit focus: false to open the preview in the foreground."));
             for action in [
                 json!({"type":"preview","path":"index.html"}),
                 json!({"type":"navigate.path","tabID":"tab_fixture","path":"index.html"}),

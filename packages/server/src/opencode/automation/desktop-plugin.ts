@@ -5,7 +5,7 @@ import { followPresence } from "../desktop-plugin-presence"
 const browserGuideKey = "codenomad.browser"
 const browserGuide = `OpenCode's browser skill documents tools.browser.* in Code Mode. The notes below describe CodeNomad's preview.
 A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
-tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs.
+tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.
 snapshot returns a bounded page accessibility outline with refs; find narrows it by text.
 Refs expire when the document changes, including on navigation or a submission that changes the document.
 Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, keyboard (press) and text input. macOS and Linux Rune (WebKit) lack those operations but support scripted selection in native HTML select controls.
@@ -14,6 +14,7 @@ Native pointer and text input produce trusted events. Scripted clicks and value 
 fill sets text (including accents) in one call where supported; fill_form batches text, select and check fields. console and network diagnostics depend on the preview engine.
 Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on a file input ref (up to eight files, 5 MiB total). Agent clicks do not open native file pickers.
 evaluate is available in direct Windows Rune (WebView2) previews, for the main page or a live element ref. Proxied previews refuse evaluation, and frameID is unsupported.
+wait({selector}) and wait({ref}) use evaluate, so they are unavailable in WebKit and proxied previews. Waits for text, textGone, URL, load and delays do not require evaluate.
 tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported.
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`
 

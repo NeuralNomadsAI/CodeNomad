@@ -121,10 +121,26 @@ impl<'a> Tab<'a> {
         }
         self.details["loading"] = json!(next["loading"] == true);
         self.details["fileUpload"] = json!(next["fileUpload"] == true);
+        self.details["proxied"] = next["proxied"].clone();
         for field in ["url", "title", "canGoBack", "canGoForward"] {
             if let Some(value) = next.get(field) {
                 self.details[field] = value.clone();
             }
+        }
+    }
+
+    fn supports_file_upload(&self) -> bool {
+        self.window.is_some() && self.details["fileUpload"] == true
+    }
+
+    fn file_attachment_hint(&self, action: &Value) -> &'static str {
+        if self.supports_file_upload()
+            && self.details["proxied"] == false
+            && action["tabID"].as_str().is_none_or(|id| id == self.id)
+        {
+            "If the page offers an <input type=file>, use files.upload with that input's ref. Otherwise attach the file manually."
+        } else {
+            "Attach the file manually in the preview."
         }
     }
 
@@ -391,6 +407,10 @@ impl<'a> Tab<'a> {
                 &format!("Opening workspace files is not available in the CodeNomad browser. {URL_GUIDANCE}"),
             );
         }
+        if kind == "files.drop" {
+            self.refresh(owners).await;
+            return unavailable("browser.files.drop", self.file_attachment_hint(action));
+        }
         let Some(fields) = fields(kind) else {
             return unsupported(kind);
         };
@@ -402,12 +422,13 @@ impl<'a> Tab<'a> {
                     && !default_option(key, value)
             })
         }) {
-            let hint = match kind {
-                "tabs.open" | "navigate" => URL_GUIDANCE,
-                "click" => "Use click({tabID, ref}) for one left click.",
-                "press" => PRESS_GUIDANCE,
-                "snapshot" => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
-                "screenshot" => {
+            let hint = match (kind, key.as_str()) {
+                ("tabs.open", "focus") => "Omit focus: false to open the preview in the foreground.",
+                ("tabs.open" | "navigate", _) => URL_GUIDANCE,
+                ("click", _) => "Use click({tabID, ref}) for one left click.",
+                ("press", _) => PRESS_GUIDANCE,
+                ("snapshot", _) => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
+                ("screenshot", _) => {
                     "On Windows Rune, use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page."
                 }
                 _ => "Omit this option; see the browser skill for the action's inputs.",
@@ -575,7 +596,7 @@ impl<'a> Tab<'a> {
         }
 
         // Only the hold channel can carry a full upload; older previews cannot receive it.
-        if kind == "files.upload" && (self.window.is_none() || self.details["fileUpload"] != true) {
+        if kind == "files.upload" && !self.supports_file_upload() {
             return unsupported(kind);
         }
         let command = match command(kind, action, &input["files"]) {
@@ -586,6 +607,15 @@ impl<'a> Tab<'a> {
         let response = self.dispatch(command, owners).await;
         let mut done = match response {
             Ok(value) => value,
+            Err(message) if kind == "click" && message.contains("native file picker") => {
+                return failure(
+                    "operation_failed",
+                    &format!(
+                        "The native file picker is not available in the CodeNomad browser. {}",
+                        self.file_attachment_hint(action)
+                    ),
+                );
+            }
             Err(message) => return map_error(kind, &message),
         };
         if matches!(kind, "tabs.open" | "navigate" | "back" | "forward" | "reload") {
@@ -877,12 +907,6 @@ fn map_error(kind: &str, message: &str) -> Value {
     if message.contains("Unknown or stale ref") {
         return failure("stale_ref", &format!("{message}. Take a new snapshot."));
     }
-    if kind == "click" && message.contains("native file picker") {
-        return failure(
-            "operation_failed",
-            "The native file picker is not available in the CodeNomad browser. On Windows Rune, use files.upload with the file input ref.",
-        );
-    }
     if message.contains("not implemented")
         || message.contains("not supported")
         || message.contains("unavailable in WebKit")
@@ -1008,7 +1032,6 @@ fn unsupported(action: &str) -> Value {
             "Use snapshot or find to inspect the page. Evaluation requires a direct Windows Rune (WebView2) preview."
         }
         "files.upload" => "File upload requires Windows Rune (WebView2); use the file input ref.",
-        "files.drop" => "Use files.upload on a file input in Windows Rune (WebView2).",
         "press" => "Native keyboard input requires Windows Rune (WebView2). Use snapshot or find to inspect the page.",
         "screenshot" => "PNG screenshots require Windows Rune (WebView2). Use snapshot or find to inspect the page.",
         "fill" | "fill_form" => "Native text entry requires Windows Rune (WebView2).",
