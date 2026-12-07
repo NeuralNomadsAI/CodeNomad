@@ -778,6 +778,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codenomad-glib-variant-str-regression"
+version = "0.1.0"
+dependencies = [
+ "glib",
+]
+
+[[package]]
 name = "codenomad-host-process"
 version = "0.1.0"
 dependencies = [

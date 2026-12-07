@@ -461,7 +461,6 @@ credentials follow their separate registry lifetime and revocation rules.
   `CODENOMAD_REMOTE_CONTROL_LIVE=1`) repeats the flow through the hosted
   relay, using a throwaway profile and data directory, and deletes that tunnel
   afterwards. It creates a public, certificate-logged hostname.
-- The packaged smoke test imports the packaged server with Tauri's bundled Node.
 
 ## Agent conventions
 

@@ -1,5 +1,5 @@
 //! Embedded Hex process lifecycle manager (spawn, health check, prewarm, file snapshot guard,
-//! 180 s idle retirement), ported from `packages/tauri-app/src-tauri/src/device_speech_hex_service.rs`.
+//! 180 s idle retirement).
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read},

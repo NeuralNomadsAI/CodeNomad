@@ -10,15 +10,9 @@ const { cargoLock, outputs, spec, verifyCrates } = require("./download-cache.cjs
 
 const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex")
 const workflow = (name) => yaml.parse(fs.readFileSync(path.join(__dirname, "../workflows", name), "utf8"), { strict: true, uniqueKeys: true })
-const packageLock = JSON.stringify({ packages: {
-  "node_modules/@tauri-apps/cli": { version: "2.12.4" },
-} })
 const crate = (name, version, checksum, source = "registry+https://github.com/rust-lang/crates.io-index") =>
   `[[package]]\nname = "${name}"\nversion = "${version}"\nsource = "${source}"\nchecksum = "${checksum}"\n`
 const linux = { env: {}, platform: "linux", arch: "x64", home: "/home/runner" }
-const windows = { env: { LOCALAPPDATA: "C:\\Users\\runneradmin\\AppData\\Local" }, platform: "win32", arch: "x64", home: "C:\\Users\\runneradmin" }
-const mac = { env: {}, platform: "darwin", arch: "x64", home: "/Users/runner" }
-
 test("Cargo caches only download directories, keyed by the lockfile whatever its line endings", () => {
   const lock = crate("serde", "1.0.0", "aa")
   const result = spec("cargo", linux, { cargoLock: lock })
@@ -33,19 +27,8 @@ test("Cargo caches only download directories, keyed by the lockfile whatever its
   assert.ok(git.paths.includes(path.join("/home/runner", ".cargo", "git", "db")))
 })
 
-test("Tauri and AppImage runtime caches exist only where the bundler downloads", () => {
-  const digest = "a".repeat(64)
-  assert.deepEqual(spec("tauri", linux, { packageLock, pluginDigest: digest }), {
-    key: `tauri-linux-x64-2.12.4-${digest}`, paths: [path.join("/home/runner/.cache", "tauri")],
-  }, "the continuous AppImage plugin's digest keys the Linux tools")
-  assert.equal(spec("tauri", linux, { packageLock }), null)
-  assert.deepEqual(spec("tauri", windows, { packageLock }), {
-    key: "tauri-win32-x64-2.12.4", paths: [path.join(windows.env.LOCALAPPDATA, "tauri")],
-  })
-  assert.equal(spec("tauri", mac, { packageLock }), null)
-  assert.equal(spec("appimage-runtime", linux, { runtimeDigest: digest }).key, `appimage-runtime-x86_64-${digest}`)
-  assert.equal(spec("appimage-runtime", linux, { runtimeDigest: undefined }), null, "no digest, no cache")
-  assert.equal(spec("appimage-runtime", windows, { runtimeDigest: digest }), null)
+test("cache outputs list the key, paths and restore keys", () => {
+  assert.throws(() => spec("tauri", linux, {}), /Unknown download cache kind/)
   assert.equal(outputs(null), "")
   assert.equal(outputs({ key: "k", paths: ["a", "b"], restoreKeys: "k-" }), "key=k\npath<<__PATHS__\na\nb\n__PATHS__\nrestore-keys=k-\n")
 })
@@ -66,7 +49,7 @@ test("restored crates that Cargo.lock does not verify are removed", (t) => {
 })
 
 test("only trusted dev runs write caches, and jobs restore before downloading", () => {
-  for (const name of ["pr-build.yml", "signpath-test-signing.yml"]) {
+  for (const name of ["pr-build.yml"]) {
     assert.equal(workflow(name)["cache-mode"], "read", name)
   }
   const seed = workflow("download-cache.yml")

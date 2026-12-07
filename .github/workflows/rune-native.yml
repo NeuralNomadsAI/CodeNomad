@@ -14,6 +14,8 @@ on:
       - 'scripts/native-fixture-*'
       - 'scripts/native-product-fixture.mjs'
       - 'scripts/perf/**'
+      - 'scripts/vendored-patches.test.mjs'
+      - 'vendor/**'
       - 'packages/ui/src/**'
       - 'packages/ui/tests/**'
       - '.github/workflows/rune-native.yml'
@@ -93,6 +95,7 @@ jobs:
         run: |
           node --test scripts/rune/*.test.mjs
           node --test scripts/perf/*.test.mjs
+          node --test scripts/vendored-patches.test.mjs
       - name: Check Rust formatting, lints and style policy
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |

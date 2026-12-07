@@ -87,10 +87,8 @@ command. On Windows, that alias is skipped only when the npm `.cmd` script
 positively invokes the package's `.cjs` target; a customized `.cmd` wrapper
 keeps PATH priority and the automatic npm updater never overwrites it.
 
-Default host installation uses the backend's npm (beside Tauri's bundled Node, or
-beside a standalone server's Node) for a global `@opencode/cli` installation. Tauri
-bundles the npm release pinned in `.npm-version` (`dev-docs/RUNTIME_MAINTENANCE.md`);
-a standalone server uses the npm installed with its Node. npm blocks dependency install
+Default host installation uses the npm installed beside the backend's Node for a global
+`@opencode/cli` installation. npm blocks dependency install
 scripts unless its `allow-scripts` policy lists them (the default from npm 12), and the
 package's postinstall links the platform executable. CodeNomad's global installation
 therefore allows exactly the `@opencode/cli@<version>` it installs:
@@ -399,22 +397,13 @@ resolved latest stable, plus the cross-platform native pruning gate.
 
 ### Reproduce desktop and WSL acceptance
 
-Windows desktop fixtures launch only the specified worktree's built artifacts,
-use isolated native profiles/service ports and dynamically discover instrumentation.
-Tauri loads the fixture's PATH-registration guard through `NODE_OPTIONS` and
-requires its startup receipt before allowing installation.
-
 ```text
-node scripts/test-opencode-setup-desktop.mjs both ABSOLUTE_CURRENT_CLI
-node scripts/test-opencode-setup-desktop.mjs both ABSOLUTE_CURRENT_CLI --resume-folder
-node scripts/test-opencode-setup-desktop.mjs both ABSOLUTE_OLD_CLI --old-daemon --resume-folder
-node scripts/test-opencode-setup-desktop.mjs both ABSOLUTE_OLDER_ADMITTED_CLI --compatible-daemon --resume-folder
 node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI native
 node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI mounted
 node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI aliased reload-safety
 ```
 
-Each desktop fixture emits `results.json`, artifact/resource hashes, per-host
+Each fixture emits `results.json`, artifact/resource hashes, per-host
 logs/API responses and screenshots in its isolated output directory. Retain those
 artifacts with the qualification PR/CI; never document machine-local paths.
 

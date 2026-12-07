@@ -13,7 +13,6 @@
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
 - [Session recovery](SESSION_RECOVERY.md): reconciling saved session activity with native state.
 - [Cache refresh conventions](CACHE_REFRESH_CONVENTIONS.md): display snapshots, invalidation and authoritative mutation reads.
-- [Bundled runtime maintenance](RUNTIME_MAINTENANCE.md): Node/npm pinning, update proposals, the npm audit and CI download caches.
 
 ## History and pruning
 
@@ -63,7 +62,7 @@
 - [Rust backend user-service installation](../packages/server-rs/install/README.md): signed `codenomad-rs` releases, key rotation and unattended Linux/Windows services.
 - [Rune qualification commands](../scripts/rune/QUALIFICATION.md): headless native checks, pixel comparison and latency benchmarks.
 - [Rune web shell packaging](../scripts/rune/web-README.md): WebAssembly bundling, Brotli serving and browser/Android test harnesses.
-- [Vendored Tauri crates](../packages/tauri-app/vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.
+- [Vendored crates](../vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.
 - [Build guide](../BUILD.md): Rust, WebAssembly and Android packaging and platform build commands.
 - [Code signing policy](../CODE_SIGNING.md): Windows SignPath signing in the release workflows, its configuration and approvals.
 - [Contributing](../CONTRIBUTING.md): development and test workflows.

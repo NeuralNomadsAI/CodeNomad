@@ -1,12 +1,12 @@
 name: Restore download cache
 description: >-
   Restore one download cache written only by trusted dev runs, then check the
-  files that Cargo and the Tauri bundler would use unverified. Never saves; a
+  crates that Cargo would use unverified. Never saves; a
   miss leaves every download to its tool.
 
 inputs:
   kind:
-    description: cargo, tauri or appimage-runtime
+    description: cargo
     required: true
   exact:
     description: Restore only the exact key (seeding), without an older Cargo cache

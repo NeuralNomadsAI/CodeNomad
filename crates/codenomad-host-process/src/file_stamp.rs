@@ -1,5 +1,4 @@
-//! Cross-platform non-symlink file/directory identity stamps matching
-//! `packages/tauri-app/src-tauri/src/device_speech_hex_files.rs`.
+//! Cross-platform non-symlink file/directory identity stamps.
 use std::{
     fs::{self, Metadata},
     io,

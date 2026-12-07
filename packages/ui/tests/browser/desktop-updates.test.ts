@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
 import { before, after, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { borrowFixture } from "./fixture-borrow"
 import { chromium, type Browser, type Page } from "playwright"
 import { armFixtureNavigationBudget } from "./fixture-navigation-budget"
@@ -202,11 +200,6 @@ test("the Preferences update button installs in place, or opens the release it s
     localUrl: "http://127.0.0.1:9899", host: "127.0.0.1", listeningMode: "local", localPort: 9899, workspaceRoot: "/fixture",
     addresses: [], serverVersion: "0.20.0", ui: { version: "0.20.0", source: "bundled" }, updateFeed: "preview",
     update: { version: "0.21.0-dev-20261020-aaaaaaaa", url: "https://example.com/preview" },
-  }
-  // Tauri shows this card in the separate Preferences window, which must be allowed to update.
-  const capability = JSON.parse(await readFile(fileURLToPath(new URL("../../../tauri-app/src-tauri/capabilities/preferences-window.json", import.meta.url)), "utf8"))
-  for (const permission of ["allow-check-desktop-update", "allow-install-desktop-update", "allow-take-desktop-update-failure"]) {
-    assert.ok(capability.permissions.includes(permission), permission)
   }
   const available = await fixture("available", "tauri", "preferences", meta, "?settings")
   try {

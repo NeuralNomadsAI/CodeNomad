@@ -20,7 +20,7 @@ const versionGroup = (patterns) => ({
 function assertPolicy(config) {
   assert.equal(config.version, 2)
   assert.deepEqual(config.updates.map((entry) => [entry["package-ecosystem"], entry.directory ?? entry.directories]), [
-    ["cargo", "/packages/tauri-app"], ["github-actions", "/"], ["npm", "/"], ["npm", "/packages/cloudflare"],
+    ["cargo", "/"], ["github-actions", "/"], ["npm", "/"], ["npm", "/packages/cloudflare"],
   ])
   for (const entry of config.updates) {
     assert.equal(entry.schedule.interval, "weekly")
@@ -42,12 +42,7 @@ function assertPolicy(config) {
   }, "only the related worker toolchain shares a security group")
   assert.equal(actions.allow, undefined)
   assert.equal(actions.groups, undefined)
-  assert.deepEqual(Object.keys(cargo.groups), ["tauri-security", "tauri"],
-    "only related Tauri updates share a group")
-  assert.deepEqual(cargo.groups, {
-    "tauri-security": { "applies-to": "security-updates", patterns: ["tauri", "tauri-*", "wry"] },
-    tauri: versionGroup(["tauri", "tauri-*", "wry"]),
-  })
+  assert.equal(cargo.groups, undefined, "Cargo updates stay individual")
   assert.deepEqual(Object.keys(npm.groups), ["fastify-security", "tauri-js", "opencode-sdk"],
     "only related families share a group")
   assert.deepEqual(npm.groups, {
@@ -64,19 +59,16 @@ test("Dependabot keeps broad security coverage and bounded routine updates", () 
 test("policy check rejects security restrictions, broad majors and incorrect grouping", () => {
   const mutations = [
     ...[0, 1, 2, 3].map(index => (config) => { config.updates[index]["open-pull-requests-limit"] = 1 }),
-    (config) => { config.updates[0].allow[0]["dependency-name"] = "tauri*" },
+    (config) => { config.updates[0].allow[0]["dependency-name"] = "glib*" },
     (config) => { config.updates[0].allow[0]["dependency-type"] = "direct" },
     (config) => { config.updates[0]["target-branch"] = "other-branch" },
     (config) => { config.updates[2].allow[0]["update-types"].push("version-update:semver-major") },
     (config) => { delete config.updates[2].allow[0]["update-types"] },
     (config) => { config.updates[2].allow.pop() },
     (config) => { config.updates[2].ignore = [{ "dependency-name": "*" }] },
-    (config) => { config.updates[0].groups.catchall = versionGroup(["*"]) },
-    (config) => { config.updates[0].groups["tauri-security"].patterns.push("*") },
+    (config) => { config.updates[0].groups = { catchall: versionGroup(["*"]) } },
     (config) => { config.updates[2].groups["fastify-security"].patterns = ["*"] },
-    (config) => { config.updates[0].groups["tauri-security"]["update-types"] = ["minor", "patch"] },
     (config) => { config.updates[2].groups["fastify-security"]["update-types"] = ["minor", "patch"] },
-    (config) => { delete config.updates[0].groups["tauri-security"] },
     (config) => { delete config.updates[2].groups["fastify-security"] },
     (config) => { config.updates.pop() },
     (config) => { config.updates[2].directories = ["/", "/packages/cloudflare"]; delete config.updates[2].directory },
@@ -86,7 +78,7 @@ test("policy check rejects security restrictions, broad majors and incorrect gro
     (config) => { config.updates[3].allow.push({ "dependency-name": "wrangler", "update-types": ["version-update:semver-major"] }) },
     (config) => { config.updates[3]["target-branch"] = "other-branch" },
     (config) => { config.updates[3].groups = { catchall: versionGroup(["*"]) } },
-    (config) => { config.updates[0].groups = Object.fromEntries(Object.entries(config.updates[0].groups).reverse()) },
+    (config) => { config.updates[2].groups = Object.fromEntries(Object.entries(config.updates[2].groups).reverse()) },
   ]
   for (const mutate of mutations) {
     const config = parse(source)

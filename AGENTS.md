@@ -46,7 +46,7 @@ Paths are under `packages/ui/src/` or `packages/server/src/` unless stated.
 - **OpenCode integrations** (`opencode/integrations/`, `integration-types.ts`; fixtures `scripts/fixtures/fake-integration/`, `scripts/fixtures/fake-npm-registry.mjs`): `dev-docs/OPENCODE_INTEGRATIONS.md`.
 - **Remote Control and Remote Access settings**: `dev-docs/REMOTE_CONTROL.md`; **SideCars**: `dev-docs/architecture.md`.
 - **Browser previews and automation**: `dev-docs/BROWSER_AUTOMATION.md`, `dev-docs/BROWSER_DEVICE_EMULATION.md`.
-- **Desktop hosts**: data profiles `dev-docs/DESKTOP_DATA_PROFILES.md`; updates and update feed `dev-docs/TAURI_UPDATER.md`; vendored Tauri crates (Tao, updater) `packages/tauri-app/vendor/README.md`; Tauri's bundled Node and npm `dev-docs/RUNTIME_MAINTENANCE.md`.
+- **Desktop hosts**: data profiles `dev-docs/DESKTOP_DATA_PROFILES.md`; updates and update feed `dev-docs/TAURI_UPDATER.md`; vendored crates `vendor/README.md`.
 - **Public help** (`docs/help/`, help entry points): `dev-docs/USER_HELP.md`.
 - **Rust server** (`packages/server-rs/`: behaviour matches `packages/server`, checked by its comparison bench): `packages/server-rs/README.md`.
 
@@ -70,7 +70,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Desktop Runtime Launch
 - Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.
-- For Windows Tauri, stop and relaunch the release executable only when the linker cannot replace it; never stop the shared OpenCode daemon.
+- Never stop the shared OpenCode daemon.
 
 ## Pull Requests
 - A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `dev`, and CI checks only its structure and links. Answer the non-blocking `help-update-reminder.yml` comment (English UI messages changed without `docs/help`) before merging: update the help, or confirm nothing user-facing is documented there.

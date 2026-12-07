@@ -9,7 +9,7 @@ on:
     branches: [dev]
     paths:
       - package-lock.json
-      - packages/tauri-app/Cargo.lock
+      - Cargo.lock
       - .github/actions/download-cache/**
       - .github/scripts/download-cache.cjs
       - .github/workflows/download-cache.yml
@@ -58,7 +58,6 @@ jobs:
       - id: cargo-seed
         if: ${{ steps.cargo.outputs.key != '' && steps.cargo.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        working-directory: packages/tauri-app
         run: cargo fetch --locked
       - if: ${{ steps.cargo-seed.outcome == 'success' }}
         uses: actions/cache/save@v6.1.0
@@ -66,25 +65,3 @@ jobs:
           key: ${{ steps.cargo.outputs.key }}
           path: ${{ steps.cargo.outputs.path }}
 
-      - id: runtime
-        uses: ./.github/actions/download-cache
-        with:
-          kind: appimage-runtime
-          exact: "true"
-      - id: runtime-seed
-        if: ${{ steps.runtime.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true' }}
-        env:
-          CACHE_KEY: ${{ steps.runtime.outputs.key }}
-          CACHE_PATH: ${{ steps.runtime.outputs.path }}
-        run: node .github/scripts/download-cache.cjs seed appimage-runtime
-      - if: ${{ steps.runtime-seed.outputs.ready == 'true' }}
-        uses: actions/cache/save@v6.1.0
-        with:
-          key: ${{ steps.runtime.outputs.key }}
-          path: ${{ steps.runtime.outputs.path }}
-
-      # Only a trusted dev binary build can write the Tauri bundler's tools
-      # (build-and-upload.yml); restoring them here keeps them from eviction.
-      - uses: ./.github/actions/download-cache
-        with:
-          kind: tauri

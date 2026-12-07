@@ -1,10 +1,10 @@
 # codenomad-rs
 
-Rust server for CodeNomad: it serves the same HTTP/SSE API as `packages/server` to the Solid UI and drives the OpenCode daemon. It runs as a remote backend, and `codenomad-rs serve [options]` honours the launch contract Tauri uses with the TypeScript server; Tauri launches it instead of the TypeScript server when started with `CODENOMAD_SERVER_IMPL=rust`, or when the selected `config.yaml` sets `server.implementation: rust` (the variable wins; any other value means TypeScript).
+Rust server for CodeNomad: it serves the same HTTP/SSE API as `packages/server` to the native Rune app and drives the OpenCode daemon. It runs as a remote backend, and `codenomad-rs serve [options]` honours the TypeScript server's launch contract.
 
 ## Desktop host
 
-Tauri (`cli_manager.rs`, `Runner::Rust`) runs the binary directly with the TypeScript server's arguments, environment (including `RUST_BACKTRACE=1`) and stdio contract. Packaged builds stage it as `server/codenomad-rs[.exe]` beside `server/public` (`scripts/rust-server-binary.cjs`, called by `prebuild.js`), with its debug info (`codenomad_rs.pdb`, `codenomad-rs.dSYM`; inside the binary on Linux) so release panic backtraces name files and lines. Development runs the newest `debug` or `release` build under `CARGO_TARGET_DIR` or `packages/server-rs/target`, then the staged copy. `CNRS_FIXTURE_PANIC=1` (bench only) panics at startup to check the backtrace the host logs.
+Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with the launch contract below and owns its lifetime. `CNRS_FIXTURE_PANIC=1` (bench only) panics at startup to check the backtrace the host logs.
 
 ## Launch
 
@@ -48,7 +48,7 @@ UI (Solid) ──HTTP + SSE──▶ codenomad-rs ──HTTP, basic auth, loopba
 | `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped plugin RPC |
 | `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |
 | `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; the bundled OpenCode plugin owns the journal and calendar execution. |
-| `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics ([design note](docs/automation.md)) |
+| `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics |
 | `src/host/` | Desktop host channel (`CODENOMAD_NATIVE_PARENT=1`): native requests over stdout/stdin |
 | `src/shared/` | Cross-domain helpers |
 | `contracts/`, `tests/fixtures/` | Frozen schemas and parity cases generated from the TypeScript server |
