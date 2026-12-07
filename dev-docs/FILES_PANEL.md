@@ -103,11 +103,13 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   blank header return 400. The route admits both the browsing checkout and
   the resolved write target against deletion and holds that admission through
   the blocking write. It serializes by resolved path and, for an existing
-  file, by physical file identity. It rechecks both under the locks; a conditional save
-  compares the supplied version with bytes from the current file handle, so
-  hard-link aliases share the version check. It returns 409 on conflict and
-  204 with the new `ETag` on success. Rune sends the exact directory, path
-  and observed version
+  file, by physical file identity. It rechecks both under the locks; a
+  conditional save compares the supplied version with bytes from the current
+  handle, so hard-link aliases share the version check. A conditional save
+  returns 409 for a missing target or mismatched version. Success returns 204
+  with the new `ETag`.
+  Rune sends the exact directory, path and observed version; a reread without
+  a usable version stops the editor before dispatching a write
   (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).
 - The server stages and flushes data alongside the resolved target before
   replacement. New files publish without clobbering a concurrently created

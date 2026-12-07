@@ -78,10 +78,10 @@ and source/recipient lifetime. `server.connected` carries an opaque daemon
 token that survives verified same-source reconnects and changes on replacement.
 
 Routing limits are 2,048 jobs, 32 MiB retained payload and 60 seconds
-including queue time. `packages/server-rs/src/events/hub.rs` separately
-limits SSE queues to 4 MiB per subscriber and 32 MiB shared; it folds
-superseding events and triggers resynchronization on overflow. Keep recovery
-on the ordinary reconnect path.
+including queue time. `packages/server-rs/src/events/hub.rs` allows 4 MiB
+of backlog per subscriber beyond its largest queued frame, with 32 MiB
+retained across subscribers. This lets a legal frame exceed 4 MiB. The hub
+folds superseding events and triggers resynchronization on overflow.
 
 ### UI event stream liveness
 

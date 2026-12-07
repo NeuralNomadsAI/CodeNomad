@@ -28,9 +28,12 @@ to leave the dock's controls reachable.
   `once`, `always` or `reject` and an optional reason of up to 4,096 UTF-16
   units. Interruption validates the optional boolean `resume`. The proxy
   rechecks session ownership before forwarding the reply. Receipt preparation
-  uses the admitted pending snapshot and pins its storage record. After a
-  successful native reply, confirmation updates that record and emits the
-  receipt-change event only if the workspace record is still current
+  uses the admitted pending snapshot and pins its original storage namespace.
+  After a successful native reply, durable confirmation can update that
+  record even if the workspace closes. It requires the snapshot to still
+  exist and writes only when the receipt slot is empty or contains the same
+  decision observed from the native service.
+  Only event emission requires the workspace record to remain current
   (`packages/server-rs/src/opencode/proxy/mutation.rs`,
   `packages/server-rs/src/sessions/receipts.rs`). Use native pending queues to
   authorize replies.

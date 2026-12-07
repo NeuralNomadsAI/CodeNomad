@@ -6,6 +6,12 @@ The authenticated Rust broker exposes three fixed read-only operations under
 staged revert after native I/O (`packages/server-rs/src/sessions/history/`).
 Never expose generic RPC or SQL.
 
+Window, outline, outline preview and session attachment reads reuse a
+verified database binding only for the same `ctx.storage` object, resolved
+path, device and nonzero inode. Otherwise the plugin issues a fresh
+`ctx.storage` challenge and checks its nonce through the read-only SQLite
+connection (`packages/opencode-plugins/src/opencode/session-pruning/history-database.ts`).
+
 ## Read contract
 
 The bundled plugin implements these operations in

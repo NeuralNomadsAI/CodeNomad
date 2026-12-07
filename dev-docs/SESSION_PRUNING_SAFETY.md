@@ -33,11 +33,13 @@ daemon restart.
    databases, remote event ownership, retained event rows for the aggregate, and
    trigger definitions outside the audit in
    `packages/opencode-plugins/src/opencode/session-pruning/derived-triggers.ts`
-   (OpenCode's `session_search` index
-   triggers in either of OpenCode's layouts, `compact` or `text`, the Missions journal-head
-   triggers), any object named like one of their tables or the source view (in any case)
-   with another definition or from the other layout, any added index on them or the FTS5
-   shadow tables, and any foreign key that cascades from them. Definitions compare after
+   (OpenCode's `session_search` layouts `compact` and `text`, and the Missions
+   journal-head triggers). An installed search layout requires every trigger in
+   its audited definition. Reject conflicting derived table or source view
+   definitions, added indexes on the derived tables or FTS5 shadow tables, and
+   every foreign key referencing a `session_search*` table,
+   `codenomad_mission_head_v1` or `session_part`, regardless of its action.
+   The foreign-key comparison is case-insensitive. Definitions compare after
    collapsing SQLite's ASCII token separators outside quotes; SQL with a comment never
    matches. Commit only when the receipt insert wrote one row.
    Never rewrite/replay events to repair them or mutate V1 tables.

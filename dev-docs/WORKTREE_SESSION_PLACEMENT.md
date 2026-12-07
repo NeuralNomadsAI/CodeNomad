@@ -91,9 +91,13 @@ fenced by stream generation (`packages/server-rs/src/events/bridge/`).
 
 ### Family transactions
 
-`packages/server-rs/src/worktrees/linked/placement.rs` checks the complete
-family and inactivity, then moves same-location subtrees as units. It
-verifies resulting locations and guards rollback against concurrent changes.
+An ordinary family move enters deletion permits for the destination and
+every source checkout, then blocks conflicting requests for each family
+member. With those guards held, it checks inactivity and rereads the family
+before the first move. A changed family signature restarts admission within
+the retry bound. The server moves same-location subtrees as units, verifies
+resulting locations and guards rollback against concurrent changes
+(`packages/server-rs/src/worktrees/linked/placement.rs`).
 Removal blocks and drains the checkout being deleted, the evacuation
 destination, and the checkouts implicated by the affected families. The
 server rereads the family inventory under those fences and refuses evacuation
