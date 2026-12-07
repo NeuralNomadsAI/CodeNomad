@@ -36,7 +36,7 @@ Las vistas previas nativas comparten cookies, inicios de sesión y almacenamient
 
 Cada sesión tiene una sola vista previa nativa. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla dentro de la misma ventana. La pestaña anterior muestra entonces el mismo mensaje. Al cerrar la pestaña que contiene la vista previa, puedes abrirla en otra.
 
-Mientras una ventana de escritorio muestra una conversación, sus agentes pueden abrir, navegar y tomar instantáneas de la vista previa nativa visible con las herramientas de navegador de OpenCode (OpenCode 2.4 o posterior); se rechaza ejecutar scripts arbitrarios en la página. El agente abre la vista previa en la pestaña que la contiene o, si aún no está abierta, en la última pestaña usada para esa sesión. Las acciones sobre la página se aplican a la vista previa nativa visible. Las páginas se cargan por la red de este equipo, como en la vista previa que ves, así que `localhost` es este equipo aunque OpenCode se ejecute en WSL.
+Mientras una ventana de escritorio muestra una conversación, sus agentes pueden abrir la vista previa nativa visible, navegar por ella y tomar instantáneas con las herramientas de navegador de OpenCode (OpenCode 2.4 o posterior). El agente abre la vista previa en la pestaña que la contiene o, si aún no está abierta, en la última pestaña usada para esa sesión. Las acciones sobre la página se aplican a la vista previa nativa visible. Las páginas se cargan por la red de este equipo, como en la vista previa que ves, así que `localhost` es este equipo aunque OpenCode se ejecute en WSL.
 
 El agente toma una instantánea antes de interactuar con la vista previa o capturarla. Si la vista previa cambia, el comando se detiene en lugar de usar otra.
 
@@ -44,7 +44,7 @@ En Windows, un agente puede adjuntar archivos a un formulario en la vista previa
 
 | Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
 | --- | --- | --- | --- |
-| Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
+| Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Abrir, navegar, tomar instantáneas y ejecutar JavaScript (`browser.evaluate`) en la página principal de la vista previa visible de la sesión o sobre un elemento referenciado | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
 | Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux); descargas; diálogos e impresión en Linux | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
 | Aplicación de Android | Vista previa integrada Android WebView | Sin objetivo local de escritorio | Se ajusta al área de vista previa disponible |
 | Navegador web / vista remota | Alternativa iframe | Sin objetivo local de escritorio | Solo dimensiones |

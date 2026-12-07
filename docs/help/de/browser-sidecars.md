@@ -36,7 +36,7 @@ Native Vorschauen teilen Cookies, Anmeldungen und Websitespeicher über Projekte
 
 Jede Sitzung hat eine native Vorschau. Zeigt eine doppelte Registerkarte **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um dorthin zu wechseln, oder **Hier öffnen**, um die Vorschau im selben Fenster zu verschieben. Die bisherige Registerkarte zeigt dann dieselbe Meldung. Nach dem Schließen der Registerkarte mit der Vorschau lässt sie sich in einer anderen öffnen.
 
-Solange ein Desktop-Fenster eine Unterhaltung zeigt, können ihre Agenten deren sichtbare native Vorschau mit den Browser-Werkzeugen von OpenCode öffnen, navigieren und einen Snapshot davon erstellen (OpenCode 2.4 oder neuer); die Ausführung beliebiger Seitenskripte wird abgelehnt. Der Agent öffnet die Vorschau in der Registerkarte, der sie gehört, oder sonst in der zuletzt für die Sitzung verwendeten Registerkarte. Seitenaktionen gelten für die sichtbare native Vorschau. Seiten laden wie in der sichtbaren Vorschau über das Netzwerk dieses Computers; `localhost` ist also dieser Computer, auch wenn OpenCode in WSL läuft.
+Solange ein Desktop-Fenster eine Unterhaltung zeigt, können ihre Agenten deren sichtbare native Vorschau mit den Browser-Werkzeugen von OpenCode öffnen, darin navigieren und einen Snapshot davon erstellen (OpenCode 2.4 oder neuer). Der Agent öffnet die Vorschau in der Registerkarte, der sie gehört, oder sonst in der zuletzt für die Sitzung verwendeten Registerkarte. Seitenaktionen gelten für die sichtbare native Vorschau. Seiten laden wie in der sichtbaren Vorschau über das Netzwerk dieses Computers; `localhost` ist also dieser Computer, auch wenn OpenCode in WSL läuft.
 
 Vor einer Aktion oder Aufnahme erstellt der Agent einen Snapshot der Vorschau. Ändert sich die Vorschau, bricht der Befehl ab, statt eine andere Vorschau zu verwenden.
 
@@ -44,7 +44,7 @@ Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular 
 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |
-| Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Öffnen, Navigieren und Snapshot für die sichtbare zugehörige Sitzungsvorschau | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
+| Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Öffnen, navigieren, Snapshot erstellen und JavaScript (`browser.evaluate`) auf der Hauptseite der sichtbaren Sitzungsvorschau oder für ein referenziertes Element ausführen | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
 | macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren und Snapshot für die sichtbare zugehörige Sitzungsvorschau | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
 | Android-App | Eingebettete Android-WebView-Vorschau | Kein lokales Desktop-Vorschauziel | Passt sich dem verfügbaren Vorschaubereich an |
 | Webbrowser / Remote-Ansicht | Iframe-Fallback | Kein lokales Desktop-Vorschauziel | Nur Abmessungen |

@@ -14,6 +14,8 @@ const MAX_WAIT_MS: u64 = 30_000;
 const PAGE_WAIT_MS: u64 = 15_000;
 const LOAD_POLL: Duration = Duration::from_millis(100);
 const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_SCRIPT_UNITS: usize = 100_000;
+const MAX_EVALUATION_BYTES: usize = 100 * 1024;
 
 pub(super) struct Tab<'a> {
     session: &'a str,
@@ -174,6 +176,7 @@ impl<'a> Tab<'a> {
                     kind,
                     "snapshot"
                         | "find"
+                        | "evaluate"
                         | "screenshot"
                         | "console"
                         | "network.list"
@@ -398,7 +401,11 @@ impl<'a> Tab<'a> {
             return success(self.state());
         }
         if kind != "tabs.open" {
-            if self.target.is_none() || action["tabID"].as_str().is_some_and(|id| id != self.id) {
+            let tab_id = action["tabID"].as_str();
+            if self.target.is_none()
+                || tab_id.is_some_and(|id| id != self.id)
+                || (kind == "evaluate" && tab_id.is_none())
+            {
                 return failure(
                     "operation_failed",
                     "No matching tab is shown. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
@@ -558,7 +565,7 @@ impl<'a> Tab<'a> {
         };
         let prev_tab_id = self.id.clone();
         let response = self.dispatch(command, owners).await;
-        let done = match response {
+        let mut done = match response {
             Ok(value) => value,
             Err(message) => return map_error(kind, &message),
         };
@@ -589,6 +596,18 @@ impl<'a> Tab<'a> {
             self.details["url"] = json!(url);
         }
         match kind {
+            "evaluate" => {
+                let Some(value) = done.get_mut("value").map(Value::take) else {
+                    return failure("operation_failed", "The preview returned no JavaScript value.");
+                };
+                if value.to_string().len() > MAX_EVALUATION_BYTES {
+                    return failure(
+                        "operation_failed",
+                        "The JavaScript result exceeds 100 KiB. Return a smaller value.",
+                    );
+                }
+                success(json!({ "tab": self.tab(), "value": value }))
+            }
             "snapshot" | "find" => {
                 let content = done["snapshot"].as_str().unwrap_or("");
                 let max_lines = action["maxLines"].as_u64().filter(|&n| n > 0).unwrap_or(u64::MAX) as usize;
@@ -637,6 +656,7 @@ fn fields(kind: &str) -> Option<&'static [&'static str]> {
         "tabs.open" | "navigate" => &["url"],
         "snapshot" => &["ref", "maxChars", "maxLines"],
         "find" => &["text", "maxChars", "maxLines"],
+        "evaluate" => &["script", "expression", "code", "ref", "frameID"],
         "click" | "hover" => &["ref"],
         "files.upload" => &["ref", "paths"],
         "drag" => &["from", "to"],
@@ -702,6 +722,7 @@ fn command(kind: &str, action: &Value, files: &Value) -> Result<Value, Value> {
             command
         }
         "back" | "forward" | "reload" | "screenshot" => json!({"action": kind}),
+        "evaluate" => evaluate_command(action)?,
         "click" => json!({ "action": "click", "ref": req_ref("ref", "click requires ref.")?, "noFilePicker": true }),
         "files.upload" => {
             let reference = req_ref("ref", "files.upload requires a file input ref.")?;
@@ -778,6 +799,52 @@ fn upload_files(paths: &Value, files: &Value) -> Result<Vec<Value>, Value> {
         .collect()
 }
 
+fn evaluate_command(action: &Value) -> Result<Value, Value> {
+    let mut script = None;
+    for field in ["script", "expression", "code"] {
+        if action[field].is_null() {
+            continue;
+        }
+        let source = action[field]
+            .as_str()
+            .ok_or_else(|| failure("operation_failed", "evaluate requires a JavaScript string."))?;
+        if script.is_some_and(|previous| previous != source) {
+            return Err(failure(
+                "operation_failed",
+                "Conflicting script, expression or code. Pass one script to evaluate.",
+            ));
+        }
+        script = Some(source);
+    }
+    let script = script.ok_or_else(|| failure("operation_failed", "evaluate requires script."))?;
+    if script.encode_utf16().count() > MAX_SCRIPT_UNITS {
+        return Err(failure("operation_failed", "The JavaScript script exceeds 100,000 UTF-16 code units."));
+    }
+    if !action["frameID"].is_null() {
+        return Err(failure(
+            "unsupported",
+            "The CodeNomad preview does not support frameID. Omit it to evaluate in the main page or on a ref.",
+        ));
+    }
+    let mut command = json!({ "action": "evaluate", "script": script });
+    if !action["ref"].is_null() {
+        let reference =
+            action["ref"].as_str().ok_or_else(|| failure("operation_failed", "evaluate requires a valid ref."))?;
+        let reference = reference.strip_prefix('@').unwrap_or(reference);
+        let valid = reference.strip_prefix('e').is_some_and(|digits| {
+            !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse::<u64>().is_ok()
+        });
+        if !valid {
+            return Err(failure(
+                "operation_failed",
+                "evaluate requires a valid ref. Use an element ref from a snapshot.",
+            ));
+        }
+        command["ref"] = json!(reference);
+    }
+    Ok(command)
+}
+
 fn is_page_moved(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("changed")
@@ -788,6 +855,9 @@ fn is_page_moved(message: &str) -> bool {
 }
 
 fn map_error(kind: &str, message: &str) -> Value {
+    if kind == "evaluate" && message.starts_with("Page JavaScript") {
+        return failure("operation_failed", message);
+    }
     if message.contains("Unknown or stale ref") {
         return failure("stale_ref", message);
     }
@@ -797,7 +867,7 @@ fn map_error(kind: &str, message: &str) -> Value {
         || message.contains("diagnostics are unavailable")
         || message.contains("does not support diagnostics")
     {
-        return unsupported(kind);
+        return if kind == "evaluate" { failure("unsupported", message) } else { unsupported(kind) };
     }
     if is_page_moved(message) {
         return failure("document_changed", message);
@@ -944,5 +1014,44 @@ mod tests {
         files[1]["data"] = json!("YWI=");
         assert!(command("files.upload", &action, &files).unwrap_err()["message"].as_str().unwrap().contains("5 MiB"));
         assert_eq!(map_error("files.upload", "File uploads are not supported on this platform")["code"], "unsupported");
+    }
+
+    #[test]
+    fn evaluate_maps_the_native_action_and_aliases() {
+        for field in ["script", "expression", "code"] {
+            let mut action = json!({"type":"evaluate","tabID":"tab_test","ref":"@e4"});
+            action[field] = json!("(element) => element.id");
+            assert!(fields("evaluate").unwrap().contains(&field));
+            assert_eq!(
+                command("evaluate", &action, &Value::Null).unwrap(),
+                json!({"action":"evaluate","script":"(element) => element.id","ref":"e4"})
+            );
+        }
+        assert_eq!(
+            command("evaluate", &json!({"script":"return 1"}), &Value::Null).unwrap(),
+            json!({"action":"evaluate","script":"return 1"})
+        );
+        for action in [
+            json!({}),
+            json!({"script":1}),
+            json!({"script":"x","code":"y"}),
+            json!({"script":"x","ref":"@@e4"}),
+            json!({"script":"x","ref":false}),
+            json!({"script":"😀".repeat(50_001)}),
+        ] {
+            assert_eq!(command("evaluate", &action, &Value::Null).unwrap_err()["code"], "operation_failed");
+        }
+        assert!(command("evaluate", &json!({"script":"😀".repeat(50_000)}), &Value::Null).is_ok());
+        let frame = command("evaluate", &json!({"script":"x","frameID":"frame-1"}), &Value::Null).unwrap_err();
+        assert_eq!(frame["code"], "unsupported");
+        assert!(frame["message"].as_str().unwrap().contains("frameID"));
+    }
+
+    #[test]
+    fn evaluate_exception_text_does_not_change_the_failure_code() {
+        assert_eq!(
+            map_error("evaluate", "Page JavaScript threw an exception. Error: not supported after a navigation")["code"],
+            "operation_failed"
+        );
     }
 }

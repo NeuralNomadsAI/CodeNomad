@@ -36,7 +36,7 @@ Native previews share cookies, sign-ins and site storage across projects/session
 
 Each session has one native preview. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it within the same window. The previous tab then shows the same message. Closing the owning tab frees the preview for another tab.
 
-While a desktop window shows a conversation, its agents can open, navigate and snapshot the conversation's visible native preview with OpenCode's browser tools (OpenCode 2.4 or later); running arbitrary page scripts is refused. An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. Pages load over this computer's network, as in the preview you see, so `localhost` is this computer even when OpenCode runs in WSL.
+While a desktop window shows a conversation, its agents can open, navigate and snapshot the conversation's visible native preview with OpenCode's browser tools (OpenCode 2.4 or later). An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. Pages load over this computer's network, as in the preview you see, so `localhost` is this computer even when OpenCode runs in WSL.
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 
@@ -44,7 +44,7 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
-| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate and snapshot for the visible owned session preview | Android/Chromium identity, touch and pixel-density emulation |
+| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate, snapshot and run JavaScript (`browser.evaluate`) in the visible session preview's main page or on an element ref | Android/Chromium identity, touch and pixel-density emulation |
 | macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; downloads; dialogs and printing on Linux | Open, navigate and snapshot for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
 | Android app | Embedded Android WebView preview | No local desktop preview target | Fits available preview area |
 | Web browser / remote view | Iframe fallback | No local desktop preview target | Dimensions only |

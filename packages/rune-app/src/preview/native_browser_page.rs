@@ -1,11 +1,14 @@
 //! Multi-step semantic page engine for Rune's native browser previews.
 //!
 //! Runs on a background async task and sends atomic closed `PageOp` steps to the UI thread
-//! without blocking the message loop. Never executes caller-supplied scripts or arbitrary CDP.
+//! without blocking the message loop. Only the session preview's evaluate action runs agent
+//! JavaScript, and the host chooses every protocol method.
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use codenomad_desktop_webview::{KeyboardEvent, PageArg, PageOp, PointerEvent, WheelEvent};
+use codenomad_desktop_webview::{
+    KeyboardEvent, MAX_SCRIPT_UNITS, PageArg, PageOp, PointerEvent, WheelEvent,
+};
 use serde_json::{Value, json};
 
 use super::native_browser_keys::key_chord;
@@ -34,6 +37,7 @@ pub(super) fn is_page_action(action: &str) -> bool {
         action,
         "snapshot"
             | "screenshot"
+            | "evaluate"
             | "click"
             | "upload"
             | "hover"
@@ -718,6 +722,51 @@ impl<R: PageRunner> Session<'_, R> {
         Ok(json!({ "url": self.url, "checked": checked }))
     }
 
+    async fn evaluate(&mut self, command: &Value, deadline: Instant) -> Result<Value, String> {
+        if !self.is_cdp {
+            return Err("JavaScript evaluation is not supported on this platform".into());
+        }
+        if !command["frameID"].is_null() {
+            return Err("frameID is not supported in this preview; omit it".into());
+        }
+        let script = command["script"]
+            .as_str()
+            .ok_or("evaluate requires script")?;
+        if script.encode_utf16().count() > MAX_SCRIPT_UNITS {
+            return Err("The JavaScript script exceeds 100,000 UTF-16 code units".into());
+        }
+        let handle = if command["ref"].is_null() {
+            None
+        } else {
+            let reference = req_ref(command, "ref")?;
+            let node = self.runner.resolve_ref(reference).await?;
+            Some(self.resolve_element(reference, node).await.map_err(|err| {
+                if err == gone(reference) {
+                    "Unknown or stale ref in this preview".into()
+                } else {
+                    err
+                }
+            })?)
+        };
+        let mut result = self
+            .runner
+            .op(PageOp::Evaluate {
+                script: script.to_owned(),
+                handle,
+                deadline,
+            })
+            .await?;
+        self.checkpoint().await?;
+        if let Some(error) = result["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        let value = result
+            .get_mut("value")
+            .map(Value::take)
+            .ok_or("The preview returned no JavaScript value")?;
+        Ok(json!({ "url": self.url, "value": value }))
+    }
+
     async fn scroll(&mut self, command: &Value) -> Result<Value, String> {
         let (dx, dy) = if let Some(delta) = command.get("delta").and_then(Value::as_object) {
             (
@@ -957,6 +1006,7 @@ pub(super) async fn execute<R: PageRunner>(
         "type" => session.type_text(command).await,
         "select" => session.select(command).await,
         "checked" => session.checked(command).await,
+        "evaluate" => session.evaluate(command, expires).await,
         "scroll" => session.scroll(command).await,
         "press" => session.press_key(command).await,
         "wait" => session.wait(command, expires).await,
@@ -1106,6 +1156,71 @@ mod tests {
                 );
                 assert!(mock.upload.is_none());
             }
+        });
+    }
+
+    #[test]
+    fn evaluate_uses_a_live_element_and_releases_it_without_delivering_input() {
+        crate::platform::block_on(async {
+            let mut mock = MockRunner::new(true);
+            let expires = Instant::now() + Duration::from_secs(2);
+            let command = json!({"action":"evaluate","ref":"e1","script":"e => e.id"});
+            mock.push_ok(json!({ "handle": "h1" }));
+            mock.push_ok(json!({ "value": null }));
+            let output = execute(&mut mock, &command, expires).await.unwrap();
+            assert_eq!(output, json!({ "url": mock.url, "value": null }));
+            assert_eq!(
+                mock.ops,
+                [
+                    PageOp::Resolve { node: 10 },
+                    PageOp::Evaluate {
+                        script: "e => e.id".into(),
+                        handle: Some("h1".into()),
+                        deadline: expires,
+                    },
+                    PageOp::ReleaseHandles,
+                ]
+            );
+            assert!(mock.ended);
+
+            let mut stale = MockRunner::new(true);
+            stale.refs.clear();
+            assert_eq!(
+                execute(&mut stale, &command, expires).await.unwrap_err(),
+                "Unknown or stale ref in this preview"
+            );
+            assert_eq!(stale.ops, [PageOp::ReleaseHandles]);
+        });
+    }
+
+    #[test]
+    fn evaluate_discards_a_result_if_the_document_changes_and_refuses_webkit() {
+        crate::platform::block_on(async {
+            let command = json!({"action":"evaluate","script":"await document.title"});
+            let expires = Instant::now() + Duration::from_secs(2);
+            let mut changed = MockRunner::new(true);
+            changed.push_ok(json!({ "value": "A" }));
+            changed.check_errors.push_back(Err("Page changed".into()));
+            assert_eq!(
+                execute(&mut changed, &command, expires).await.unwrap_err(),
+                "Page changed"
+            );
+            assert!(matches!(
+                changed.ops.as_slice(),
+                [
+                    PageOp::Evaluate { handle: None, .. },
+                    PageOp::ReleaseHandles
+                ]
+            ));
+
+            let mut webkit = MockRunner::new(false);
+            assert!(
+                execute(&mut webkit, &command, expires)
+                    .await
+                    .unwrap_err()
+                    .contains("not supported")
+            );
+            assert_eq!(webkit.ops, [PageOp::ReleaseHandles]);
         });
     }
 

@@ -1,4 +1,6 @@
 //! Windows WebView2 CDP executor for closed `PageOp` operations.
+mod evaluate;
+
 use super::cdp;
 use crate::{
     WebViewError,
@@ -73,6 +75,11 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
             "DOM.setFileInputFiles",
             json!({ "backendNodeId": node, "files": files }),
         )),
+        PageOp::Evaluate {
+            script,
+            handle,
+            deadline,
+        } => evaluate::call(script, handle.as_deref(), *deadline),
         PageOp::Call {
             function,
             handle,
@@ -179,6 +186,7 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
 fn normalize_result(op: &PageOp, raw: Value) -> Value {
     match op {
         PageOp::Resolve { .. } => optional("handle", raw.pointer("/object/objectId")),
+        PageOp::Evaluate { .. } => evaluate::normalize(raw),
         PageOp::Call { function, .. } => {
             if let Some(failure) = raw.get("exceptionDetails") {
                 let message = failure
@@ -469,6 +477,88 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("evil()")
+        );
+    }
+
+    #[test]
+    fn evaluate_uses_fixed_methods_without_a_user_gesture() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        for (handle, expected_method, source_field) in [
+            (None, "Runtime.evaluate", "expression"),
+            (
+                Some("element-1"),
+                "Runtime.callFunctionOn",
+                "functionDeclaration",
+            ),
+        ] {
+            let (method, params) = cdp_call(&PageOp::Evaluate {
+                script: "element => element.title".into(),
+                handle: handle.map(str::to_owned),
+                deadline,
+            })
+            .unwrap();
+            assert_eq!(method, expected_method);
+            assert_eq!(params["awaitPromise"], true);
+            assert_eq!(params["returnByValue"], true);
+            assert_eq!(params["userGesture"], false);
+            assert_eq!(params["objectGroup"], OBJECT_GROUP);
+            assert!(
+                params[source_field]
+                    .as_str()
+                    .unwrap()
+                    .contains("element => element.title")
+            );
+            if let Some(handle) = handle {
+                assert_eq!(params["objectId"], handle);
+                assert_eq!(params["arguments"], json!([{ "objectId": handle }]));
+                assert!(params.get("timeout").is_none()); // CDP only accepts timeout for Runtime.evaluate.
+            } else {
+                assert!((1..=2000).contains(&params["timeout"].as_u64().unwrap()));
+                assert!(params.get("contextId").is_none()); // The main frame's default context.
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_normalizes_json_exceptions_and_unserializable_or_large_results() {
+        let op = PageOp::Evaluate {
+            script: "x".into(),
+            handle: None,
+            deadline: std::time::Instant::now(),
+        };
+        let normalize = |value| normalize_result(&op, json!({"result":{"value":value}}));
+        assert_eq!(normalize(json!({"json":"null"})), json!({"value":null}));
+        assert_eq!(
+            normalize(json!({"json":"[1, false]"})),
+            json!({"value":[1,false]})
+        );
+        let error = normalize_result(
+            &op,
+            json!({"exceptionDetails":{"exception":{"description":"é".repeat(850)}}}),
+        );
+        assert!(error["error"].as_str().unwrap().ends_with(&"é".repeat(800)));
+        assert!(!error["error"].as_str().unwrap().contains(&"é".repeat(801)));
+        assert!(
+            normalize(json!({"exception":"Error: failed"}))["error"]
+                .as_str()
+                .unwrap()
+                .contains("Error: failed")
+        );
+        assert!(
+            normalize(json!({"json":"invalid"}))["error"]
+                .as_str()
+                .unwrap()
+                .contains("not JSON-serializable")
+        );
+        assert!(
+            normalize(json!({"json":json!("é".repeat(55_000)).to_string()}))["error"]
+                .as_str()
+                .unwrap()
+                .contains("100 KiB")
+        );
+        assert_eq!(
+            normalize(json!({"stale":true}))["error"],
+            "Unknown or stale ref in this preview"
         );
     }
 
