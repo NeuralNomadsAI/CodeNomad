@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 const TASK: &str = "CodeNomad-OpenCode-Login";
 const LAUNCHER: &str = "opencode-login-launcher.exe";
+#[cfg(windows)]
+const LAUNCHER_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/opencode-login-launcher.exe"));
 
 pub(super) fn wsl_launch(selection: &str) -> Result<Launch, Failure> {
     if super::super::launch::retired(selection) || selection.contains(['\0', '\n', '\r']) {
@@ -93,17 +95,8 @@ impl Owner {
         }
         let sid = self.powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value").await?;
         let xml = task(&sid, &self.launcher, &self.home, launch)?;
-        let here = std::env::current_exe().map_err(|_| Failure::Failed)?;
-        let dist = here.parent().ok_or(Failure::Failed)?.join("dist");
-        let source = crate::config::plugin_assets()
-            .map(PathBuf::from)
-            .and_then(|assets| assets.parent().map(Path::to_path_buf))
-            .unwrap_or(dist)
-            .join("host-lifetime")
-            .join(LAUNCHER);
-        let bytes = std::fs::read(source).map_err(|_| Failure::Unavailable)?;
-        if !std::fs::read(&self.launcher).is_ok_and(|old| old == bytes) {
-            install_file(&self.launcher, &bytes)?;
+        if !std::fs::read(&self.launcher).is_ok_and(|old| old == LAUNCHER_BYTES) {
+            install_file(&self.launcher, LAUNCHER_BYTES)?;
         }
         let effect = format!(
             "if ((State) -eq 'foreign') {{ 'foreign'; exit 0 }};Register-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -Xml {} -Force | Out-Null;",
@@ -217,4 +210,11 @@ fn wsl_uses_an_explicit_distro_and_executable_without_a_shell() {
         ["--distribution", "Fixture distro", "--exec", "/home/user/opencode", "serve", "--service"]
     );
     assert_eq!(wsl_launch(r"\\wsl.localhost\Fixture distro").err(), Some(Failure::Unsupported));
+}
+
+#[test]
+fn embedded_launcher_uses_the_gui_subsystem() {
+    let pe = u32::from_le_bytes(LAUNCHER_BYTES[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&LAUNCHER_BYTES[pe..pe + 4], b"PE\0\0");
+    assert_eq!(&LAUNCHER_BYTES[pe + 0x5c..pe + 0x5e], &2u16.to_le_bytes());
 }
