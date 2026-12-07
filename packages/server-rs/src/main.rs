@@ -67,6 +67,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
             Ok(host::cli::Command::Serve(launch)) => *launch,
+            Ok(host::cli::Command::Pair(location)) => {
+                if let Err(message) = remote_control::cli_pair::command(&location).await {
+                    eprintln!("error: {message}");
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
             Ok(host::cli::Command::Upgrade(opts)) => std::process::exit(host::upgrade::command(opts).await),
             Ok(host::cli::Command::Print(text)) => return Ok(println!("{text}")),
             Err(message) => {
@@ -106,7 +113,11 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         return Err("Workspace root must be a local absolute path".into());
     }
     bench::attest_fixture_daemon().await?;
-    let auth = auth::Auth::new(launch.auth)?;
+    let auth = if launch.remote_control {
+        auth::Auth::for_remote_control(launch.auth)?
+    } else {
+        auth::Auth::new(launch.auth)?
+    };
     if let Some(token) = auth.bootstrap_token().filter(|_| launch.serve) {
         host::line(&format!("CODENOMAD_BOOTSTRAP_TOKEN:{token}"));
     }
@@ -251,10 +262,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         }
         tokio::spawn(tls.serve(remote_router, shutdown.clone()))
     });
-    let resume_state = state.clone();
-    tokio::spawn(async move {
-        resume_state.remote_control.resume(&resume_state).await;
-    });
+    let cli_pairing = launch.serve && !bench::fixture_requested();
     let ui = Arc::new(launch.ui);
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes
@@ -273,10 +281,16 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
                 }
             }
         })
-        .layer(from_fn_with_state(state.clone(), auth::admit))
-        .layer(from_fn_with_state(state.clone(), previews::admit_local))
-        .layer(from_fn(panic_guard::catch))
-        .with_state(state.clone());
+        .layer(from_fn_with_state(state.clone(), auth::admit));
+    let local = if cli_pairing {
+        state.remote_control.enable_cli_pairing();
+        local.merge(remote_control::cli_pair::routes())
+    } else {
+        local
+    }
+    .layer(from_fn_with_state(state.clone(), previews::admit_local))
+    .layer(from_fn(panic_guard::catch))
+    .with_state(state.clone());
     tokio::spawn(auth::Auth::sweep(state.clone()));
     tokio::spawn(events::bridge(state.clone(), shutdown.clone()));
     tokio::spawn(meta::releases::run(state.clone(), shutdown.clone()));
@@ -286,6 +300,14 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         host::announce(&local_url, Some(remote_url.unwrap_or(format!("http://localhost:{port}"))).as_deref());
     } else {
         println!("{local_url}");
+    }
+    if launch.remote_control {
+        tokio::spawn(remote_control::cli_pair::start(state.clone(), shutdown.clone()));
+    } else {
+        let resume_state = state.clone();
+        tokio::spawn(async move {
+            resume_state.remote_control.resume(&resume_state).await;
+        });
     }
     let done = shutdown.clone();
     let local_state = state.clone();

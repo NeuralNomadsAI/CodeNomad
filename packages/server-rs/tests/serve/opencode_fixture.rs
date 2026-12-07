@@ -300,6 +300,7 @@ async fn injected_opencode_cannot_use_host_setup() {
             .env("CNRS_SERVER_PASSWORD", "fixture-only")
             .env("CNRS_FIXTURE_STDIN_STOP", "1")
             .env("CLI_UNRESTRICTED_ROOT", "1")
+            .env("CLI_REMOTE_CONTROL", "typo")
             .env("npm_config_registry", &registry_url)
             .env("npm_config_prefix", fixture.join("other-npm"))
             .env("npm_config_userconfig", &npmrc);
@@ -323,6 +324,7 @@ async fn injected_opencode_cannot_use_host_setup() {
     let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
     let get = |path| client.get(format!("{url}{path}")).header("cookie", cookie);
     let post = |path| client.post(format!("{url}{path}")).header("cookie", cookie);
+    assert_eq!(post("/api/remote-control/local-pair").send().await.unwrap().status(), 501);
     let outside = post("/api/workspaces").json(&json!({"path":foreign})).send().await.unwrap();
     assert_eq!(outside.status(), 400);
     assert!(outside.text().await.unwrap().contains("Workspace directory is not authorized"));

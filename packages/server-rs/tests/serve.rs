@@ -2,6 +2,8 @@
 //! then the ready line, the token exchange, the UI, the TLS files and a clean stop over stdin.
 #[path = "serve/opencode_fixture.rs"]
 mod opencode_fixture;
+#[path = "serve/remote_control_cli.rs"]
+mod remote_control_cli;
 #[path = "serve/settings_layout.rs"]
 mod settings_layout;
 

@@ -29,8 +29,9 @@ environment. Rust validates private paths, PATH and the Git discovery ceiling, a
 inherited credentials.
 Fixture subprocesses use the system shell and a private Git config with an empty credential
 helper and system config disabled. Git discovery stops at the private root's parent. Git SSH
-transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes and installation stay inside the fixture
-root. Login-start is unavailable under an injected daemon.
+transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes
+and installation stay inside the fixture root. Login-start and CLI pairing are unavailable under
+an injected daemon. Positional launches ignore `CLI_REMOTE_CONTROL`.
 The optional fifth positional argument sets the private root when it differs from the workspace
 root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
 Positional launchers use the shared preparation to issue a private, one-use daemon challenge.

@@ -34,7 +34,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
     };
     let identity = PathBuf::from(identity);
     let data = identity.with_extension("data");
-    let root = if env::var_os("CNRS_FIXTURE_URL").is_some() {
+    let root = if fixture_requested() {
         let private = match tail {
             [] => root,
             [private] => private,
@@ -104,6 +104,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
             _ => host::ui::Source::Absent,
         },
         serve: false,
+        remote_control: false,
     })
 }
 
@@ -111,6 +112,11 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
 pub fn native_endpoint() -> Option<&'static (reqwest::Url, String)> {
     FIXTURE_ENDPOINT.get()
 }
+/// CLI admission checks run before a positional launch can validate and set its private root.
+pub fn fixture_requested() -> bool {
+    env::var_os("CNRS_FIXTURE_URL").is_some()
+}
+
 pub fn native_endpoint_set() -> bool {
     FIXTURE_ROOT.get().is_some()
 }

@@ -37,11 +37,13 @@ test("positional launch drops ambient credentials and stops Git discovery at the
       XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined, XDG_STATE_HOME: undefined, XDG_CACHE_HOME: undefined,
       XDG_RUNTIME_DIR: undefined, CLI_CONFIG: undefined,
       CURSOR_ACCESS_TOKEN: "dummy", GH_TOKEN: "dummy", SSH_AUTH_SOCK: "dummy",
+      CLI_REMOTE_CONTROL: "on",
       GIT_CEILING_DIRECTORIES: root,
       CNRS_FIXTURE_URL: `http://127.0.0.1:${endpoint.address().port}/`,
     }
     const { env } = prepareRustFixtureLaunch([root, path.join(root, "identity.json"), "0", "fixture"], supplied)
     for (const key of ["CURSOR_ACCESS_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK"]) assert.equal(env[key], undefined)
+    assert.equal(env.CLI_REMOTE_CONTROL, undefined)
     const git = (cwd, env, ...args) => spawnSync("git", args, { cwd, env, windowsHide: true, encoding: "utf8" })
     const init = git(parent, env, "init", "--quiet")
     assert.equal(init.status, 0, init.stderr)

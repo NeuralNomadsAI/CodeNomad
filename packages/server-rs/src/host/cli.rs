@@ -25,7 +25,7 @@ enum Kind {
 }
 use Kind::*;
 
-const OPTIONS: [(&str, Kind, &str); 27] = [
+const OPTIONS: [(&str, Kind, &str); 28] = [
     ("host", Value, "CLI_HOST"),
     ("host-from-config", Flag, ""),
     ("https", Value, "CLI_HTTPS"),
@@ -51,21 +51,23 @@ const OPTIONS: [(&str, Kind, &str); 27] = [
     ("password", Value, "CODENOMAD_SERVER_PASSWORD"),
     ("auth-cookie-name", Value, "CODENOMAD_AUTH_COOKIE_NAME"),
     ("generate-token", Flag, "CODENOMAD_GENERATE_TOKEN"),
+    ("remote-control", Flag, "CLI_REMOTE_CONTROL"),
     ("dangerously-skip-auth", Flag, "CODENOMAD_SKIP_AUTH"),
     ("upgrade", Optional, ""),
 ];
 
 pub enum Command {
     Serve(Box<Launch>),
+    Pair(Location),
     /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
     Upgrade(super::upgrade::Options),
     /// `--version` or `--help`: printed, exit 0.
     Print(String),
 }
 
-/// Whether these arguments start `serve` rather than the positional bench launch.
+/// Whether these arguments use the CLI rather than the positional bench launch.
 pub fn serves(args: &[String]) -> bool {
-    args.first().is_none_or(|first| first == "serve" || first.starts_with('-'))
+    args.first().is_none_or(|first| matches!(first.as_str(), "serve" | "pair") || first.starts_with('-'))
 }
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
@@ -96,20 +98,24 @@ fn parse_with_env(
     log_destination_env: Option<&OsStr>,
     log_level_env: Option<&str>,
 ) -> Result<Command, String> {
+    let pair = args.first().is_some_and(|arg| arg == "pair");
     let mut given: HashMap<&str, Option<String>> = HashMap::new();
-    let mut rest = args.iter().peekable();
+    let mut rest = args.iter().skip(usize::from(pair)).peekable();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--" => break,
             "-v" | "--version" => return Ok(Command::Print(crate::config::VERSION.into())),
             "-h" | "--help" => return Ok(Command::Print(help())),
-            word if !word.starts_with('-') || word == "-" => continue,
+            word if !pair && (!word.starts_with('-') || word == "-") => continue,
             _ => {}
         }
         let unknown = || format!("unknown option '{arg}'");
         let body = arg.strip_prefix("--").ok_or_else(unknown)?;
         let (name, inline) = body.split_once('=').map_or((body, None), |(n, v)| (n, Some(v.to_owned())));
         let &(name, kind, _) = OPTIONS.iter().find(|o| o.0 == name).ok_or_else(unknown)?;
+        if pair && name != "config" {
+            return Err(unknown());
+        }
         let value = match (kind, inline) {
             (Flag, Some(_)) => return Err(format!("option '--{name}' does not take an argument")),
             (Flag, None) => None,
@@ -128,6 +134,13 @@ fn parse_with_env(
             || variable(name).and_then(env::var_os).is_some_and(|v| !v.is_empty())
     };
     let flag = |name: &str| Ok::<_, String>(variable(name).map_or(Ok(false), switch)? || given.contains_key(name));
+    let settings = || Location::resolve(&value("config").unwrap_or_default());
+    if pair {
+        if crate::bench::fixture_requested() {
+            return Err("The pair command is unavailable in a bench launch".into());
+        }
+        return Ok(Command::Pair(settings()));
+    }
     if let Some(raw_feed) = given.get("upgrade") {
         let feed = match raw_feed.as_deref() {
             Some(value) => Some(super::upgrade::Feed::parse(value).ok_or_else(|| {
@@ -142,9 +155,20 @@ fn parse_with_env(
     }
     flag("ui-no-update")?;
 
-    let remote_control = env::var("CODENOMAD_REMOTE_CONTROL").unwrap_or_default();
-    if !remote_control.is_empty() && remote_control.trim().to_lowercase() != "disabled" {
+    let remote_control = if crate::bench::fixture_requested() {
+        if given.contains_key("remote-control") {
+            return Err("--remote-control is unavailable in a bench launch".into());
+        }
+        false
+    } else {
+        flag("remote-control")?
+    };
+    let policy = env::var("CODENOMAD_REMOTE_CONTROL").unwrap_or_default();
+    if !policy.is_empty() && !policy.trim().eq_ignore_ascii_case("disabled") {
         return Err("CODENOMAD_REMOTE_CONTROL accepts only \"disabled\"".into());
+    }
+    if remote_control && !policy.is_empty() {
+        return Err(crate::remote_control::REMOTE_CONTROL_DISABLED.into());
     }
     let locked = locked.unwrap_or_default().to_str().ok_or("CODENOMAD_LOCKED_HOST must be an address")?;
     let locked_host = parse_locked_host(locked)?;
@@ -164,7 +188,7 @@ fn parse_with_env(
     let root =
         path("workspace-root").map_or_else(env::current_dir, |p| Ok(PathBuf::from(p))).map_err(|e| e.to_string())?;
     let unrestricted = flag("unrestricted-root")?;
-    let settings = Location::resolve(&value("config").unwrap_or_default());
+    let settings = settings();
     let (base, yaml) = (settings.base.clone(), settings.config.clone());
     let raw_log_destination = given
         .get("log-destination")
@@ -243,6 +267,7 @@ fn parse_with_env(
         auth,
         ui,
         serve: true,
+        remote_control,
     })))
 }
 
@@ -310,7 +335,9 @@ fn timeout(name: &str, default: u64) -> Result<Duration, String> {
 }
 
 fn help() -> String {
-    let mut text = String::from("Usage: codenomad [serve] [options]\n\nOptions:\n  -v, --version\n  -h, --help\n");
+    let mut text = String::from(
+        "Usage: codenomad-rs [serve] [options]\n       codenomad-rs pair [--config <path>]\n\nOptions:\n  -v, --version\n  -h, --help\n",
+    );
     for (name, kind, variable) in OPTIONS {
         let value = match kind {
             Value => " <value>",
@@ -330,6 +357,7 @@ mod tests {
     fn launch(args: &[&str]) -> Result<Launch, String> {
         match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
             Command::Serve(launch) => Ok(*launch),
+            Command::Pair(_) => Err("pair".into()),
             Command::Upgrade(_) => Err("upgrade".into()),
             Command::Print(_) => Err("printed".into()),
         }
