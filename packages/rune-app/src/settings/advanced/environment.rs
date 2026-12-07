@@ -11,7 +11,7 @@ use std::{cell::RefCell, rc::Rc};
 pub(in crate::settings) struct Editor {
     owner: Option<String>,
     open: bool,
-    info_open: bool,
+    help: crate::settings::ExternalLink,
     selected: Option<String>,
     name: TextEdit,
     value: TextEdit,
@@ -248,27 +248,39 @@ impl Editor {
                 );
             }
         }
-        let info = chrome::info_tip(title, help, self.info_open, move |s| {
-            let editor = edit(s);
-            editor.info_open = !editor.info_open;
+        let url = format!(
+            "https://codenomad.neuralnomadsai.org/{}/opencode.html#session-environment",
+            crate::strings::locale()
+        );
+        let info = chrome::info_link(help, move |s: &mut S, tx| {
+            edit(s)
+                .help
+                .open(&url, tx, move |s| Some(&mut edit(s).help));
         })
         .key("environment-variables-info");
+        let help_failed = self
+            .help
+            .failed()
+            .then(|| chrome::palette::save_error(t("commands.openHelp.failed")));
         chrome::card(
-            chrome::disclosure_with_meta(
-                title,
-                Some(&count),
-                Some(info),
-                Some(chrome::server_scope_badge(t("settings.scope.server"))),
-                self.open,
-                body,
-                move |s| {
-                    let editor = edit(s);
-                    editor.open = !editor.open;
-                    editor.reveal = false;
-                },
-            )
-            .help(help)
-            .description(help),
+            col()
+                .full_width()
+                .children([chrome::disclosure_with_meta(
+                    title,
+                    Some(&count),
+                    Some(info),
+                    Some(chrome::server_scope_badge(t("settings.scope.server"))),
+                    self.open,
+                    body,
+                    move |s| {
+                        let editor = edit(s);
+                        editor.open = !editor.open;
+                        editor.reveal = false;
+                    },
+                )
+                .help(help)
+                .description(help)])
+                .children(help_failed),
         )
     }
 }

@@ -199,9 +199,14 @@ fn hint(
     let focus_key = key.to_owned();
     let hover = hints.clone();
     let focus = hints.clone();
+    // A closed "i" keeps no transient state, so Escape still reaches the surface beneath.
+    let transient = kind != HintKind::Info;
     let trigger = trigger
         .hover_delays(Duration::from_millis(200), Duration::from_millis(180))
         .on_hover_change_any(move |inside, _| {
+            if !transient {
+                return;
+            }
             let mut state = hover.0.borrow_mut();
             if inside {
                 state.focus_wins = false;
@@ -210,7 +215,7 @@ fn hint(
         })
         .on_focus_change_any(move |inside, tx| {
             let mut state = focus.0.borrow_mut();
-            let keyboard_focus = inside && tx.focus_visible();
+            let keyboard_focus = transient && inside && tx.focus_visible();
             if keyboard_focus {
                 state.focus_wins = true;
             }
@@ -453,9 +458,14 @@ mod tests {
         rt.update(|_, tx| tx.focus("info", true));
         rt.frame(0.1);
         assert!(!shown(&rt), "keyboard focus alone does not show the hint");
+        assert!(
+            !rt.state.hints.dismiss(),
+            "a closed hint leaves Escape to the surface beneath"
+        );
         rt.key(key(Key::Enter));
         rt.frame(0.2);
         assert!(rt.state.hints.pinned("status-hint-Permissions"));
+        assert!(shown(&rt), "activation shows the hint");
         rt.key(key(Key::Enter));
         rt.frame(0.25);
         assert!(!shown(&rt), "a second activation closes the hint");
