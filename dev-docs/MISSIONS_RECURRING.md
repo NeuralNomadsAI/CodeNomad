@@ -40,10 +40,12 @@ The Rust [Form reply bridge](../packages/server-rs/src/missions/human_answer.rs)
 can mark a session-bound reply when it receives the human-answer opt-in
 header and verifies a local login cookie or an authorized paired device, exact
 Form target, owned Mission-family session and current connection. A backend
-callback revalidates the principal and placement at dispatch. Missing proof
-prerequisites, failed or timed-out binding, and failed pre-dispatch revalidation
-fall back to the ordinary reply path under its usual admission checks. Rune
-uses ordinary Form replies through
+callback revalidates the principal and placement. Before Rust dispatches the
+marked-reply RPC, missing prerequisites, failed or timed-out binding, and failed
+Rust revalidation fall back to ordinary reply admission. After dispatch, Rust
+requires the plugin's positive answer acknowledgement; failures, including the
+plugin's callback revalidation before native Form reply, return HTTP 409 with
+an unconfirmed outcome. Rune uses ordinary Form replies through
 [`agent_api/actions.rs`](../crates/codenomad-client/src/agent_api/actions.rs);
 those replies leave the Wayfinder human-evidence gate unmet.
 
@@ -85,13 +87,19 @@ qualifies transactional compare-and-set in the receiving graph. One-time
 creation stores the prepared coordinator and original inputs; first Play
 holds the original request, message and admission proof. A prepared hand-off
 that requested automatic Play consumes its one exact intent before dispatch.
-Receipt reads and recovered creation observe it. Journal-only one-time maps
-continue through their journal controls with the same stored representation.
+The [automatic-start CAS](../packages/opencode-plugins/src/missions/automatic-start.ts)
+binds author, source Mission, selected Location, document and map revision and
+the derived lifecycle request ID. Receipt reads and recovered creation observe
+that slot. First Play freezes watched context in its intent for exact replay;
+only the matching coordinator admission increases the launch count. Display
+metadata includes configuration and time generations and the first-Play
+input digest. Journal-only one-time maps continue through their journal controls
+with the same stored representation.
 
 Stored schedule documents are read by the
 [calendar operation](../packages/server-rs/src/missions/calendars.rs). Eligible
-configurations save under the same ID with their Automation initially paused;
-unsupported criteria retain a prepared one-time Mission. After processing the
-stored schedule's Automation IDs and tombstone, an eligible running schedule's
-calendar resumes. Busy schedules wait for a later operation. Native calendars
-own their own checkpoints and run history.
+configurations save under the same ID: the backend creates the native Automations
+and sends separate Pause requests. Unsupported criteria retain a prepared
+one-time Mission. After processing the stored schedule's Automation IDs and
+tombstone, an eligible running schedule's calendar resumes. Busy schedules wait
+for a later operation. Native calendars own their own checkpoints and run history.

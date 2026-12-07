@@ -9,6 +9,12 @@ entry. Document and human-answer checks acquire their services inside that
 invocation. Background journal reads use the activation's qualified range
 reader when available. Resolve private services by the consumed shape in the
 graph; never manufacture a service or use an unrelated root graph.
+`documentCapabilities` qualifies the receiving RPC graph independently of the
+presence-owned business handlers. Calendar steps reach a fresh receiving
+invocation via the service's own authenticated registration. Keep its discovery
+and process identity inside the trusted adapter; never accept endpoints or
+registration paths from model input. Human lifecycle and marked Form replies
+have their own authenticated admission.
 
 [`native-invocation.ts`](../packages/opencode-plugins/src/opencode/missions/native-invocation.ts)
 gives each check a 10-second budget, joins its own pending reads and finalizers,
@@ -22,6 +28,8 @@ when supplied; an omitted `expectedCoordinatorLocation` uses the normalized
 project Location. First Play persists its exact validated admission in the
 same document CAS as admission time and launch count. That proof can reconstruct
 a missing journal acknowledgement even after native messages have been pruned.
+Public first-Play metadata exposes IDs, times and an optional frozen-input
+digest; the full acknowledgement remains internal.
 Document desired state and journal state both gate new work. Journal-only maps
 retain their immediate controls and journal representation. See
 [`mission-document-one-time.ts`](../packages/opencode-plugins/src/missions/mission-document-one-time.ts).
@@ -54,7 +62,10 @@ keys with their checkpoints; a changed source can launch a Mission.
   16 MiB per check. Unsafe paths and unreadable or concurrently changed data
   leave coverage unknown. The local reader compares two snapshots during
   observation under one ten-second budget. Its separate `revalidate()` rereads
-  the source for callers that require a fresh publication check.
+  the source for callers that require a fresh publication check. Local Git
+  commands cap their output at 1 MiB and disable lazy fetch, optional locks
+  and prompts. Filesystem reads release an opened handle when the operation
+  finally returns, even if its caller already timed out.
 - [`mission-repository-source.ts`](../packages/opencode-plugins/src/missions/mission-repository-source.ts)
   pins the detected forge repository and account for remote ref changes and
   pull-request/issue activity. It uses bounded pages and restartable checkpoints
@@ -63,15 +74,21 @@ keys with their checkpoints; a changed source can launch a Mission.
   uses a fixed `github.com` CLI transport, up to four 50-item pages and a shared
   15-second deadline. Server time and timestamp-tie IDs establish a baseline. Account,
   repository and optional author selectors remain pinned; checkpoints contain
-  observation data rather than credentials.
+  observation data rather than credentials. Notifications use `all=true` and
+  preserve read status. Dependabot pagination uses a bounded opaque `after`
+  token with the original endpoint and filters reconstructed by the reader.
 
 One-time first Play uses
 [`native-scheduled-passage-sources.ts`](../packages/opencode-plugins/src/opencode/missions/native-scheduled-passage-sources.ts)
 to freeze followed conversations. An owned, cycle-bounded ancestry read excludes
-technical carriers and the Mission's own coordinator family. Stable prefixes
-are bounded at 32 messages per source and checked again at publication. Changed
-placement, reverted/changed anchors and insufficient launch input capacity
-block admission.
+the Mission's own coordinator family and sessions with the `ses_cn_schedule_`
+prefix or `codenomad.schedule-carrier` marker. Stable prefixes are bounded at 32 messages
+per source, with at most 256 KiB for one native message and bounded text in the
+launch envelope. The reader stops at a streaming or changed message and
+point-reads the anchor and each accepted message; restart notices and technical
+inputs supply no launch prose. Changed placement, reverted/changed anchors and
+insufficient launch input capacity block admission. The publication fence
+rechecks pinned message and placement projections in the document transaction.
 
 The separate [event-reader fixture](../scripts/test-mission-event-readers-native.mjs)
 exercises the document reader adapters, including Mission completion/success
@@ -79,3 +96,15 @@ and conversation event proofs, in an isolated daemon. These adapter checks use
 durable admission and later terminal input correlation, live family quiescence
 and source revalidation. The [calendar criteria](MISSIONS_RECURRING.md#launch-criteria)
 define the product's supported launch sources.
+
+The fixture's [`native-mission-condition-reader.ts`](../packages/opencode-plugins/src/opencode/missions/native-mission-condition-reader.ts)
+checks a bounded graph of up to 64 dependency documents. Each unseen scheduled
+success requires its retained receipt and completed journal; one-time completion
+uses the original native admission. Active families can defer consumption;
+missing coverage blocks. [`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
+qualifies `Session.active`, family ancestry and native requests alongside
+`session_v2`, `session_inbox`, `session_message`, `event_sequence`, and durable
+`job.background/` records in `kv`. It correlates the original input with a later
+terminal `idle` in sequence order and checks family quiescence separately.
+An unresolved restart claim or a completed child's undelivered background
+result keeps settlement uncertain.

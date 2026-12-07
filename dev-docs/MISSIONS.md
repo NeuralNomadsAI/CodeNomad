@@ -25,6 +25,12 @@ resolves the caller's native session, project and exact Location. Native effects
 use a fresh authoritative map and recheck connection, ownership and physical
 checkout under the worktree-deletion fence. The bridge validates the full native
 project snapshot within a 64 MiB response limit; its inbound body limit is 512 KiB.
+Public map mutations hold the checkout permit through one native RPC, with the
+workspace and connection rechecked immediately before dispatch. Recognized
+`mission.rejected` RPC codes carry the failure through HTTP; opaque RPC failures
+use the unavailable response. Display reads distinguish `host-unavailable`,
+`plugin-unavailable`, `plugin-failed` and `workspace-unavailable`
+([`reads.rs`](../packages/server-rs/src/missions/reads.rs)).
 
 The plugin's [`sendMissionInput`](../packages/opencode-plugins/src/opencode/automation-plugin.ts)
 discovers ownership per send. A unique owner uses the Rust bridge for assignment
@@ -33,6 +39,13 @@ current profile environment before input and refreshes the optional named memory
 instruction where supported. Environment sync fails closed, including for a WSL
 session when the backend cannot supply its base environment. Native queues use
 the session's environment and model at execution time.
+
+The [bridge listener](../packages/server-rs/src/automation/mod.rs) binds a private
+IPv4 loopback port and publishes its process registration before plugin
+provisioning. Browser/forwarded requests are refused on that channel. The
+backend supplies the fresh profile environment to an owned native session,
+excluding private service variables and credentials. See
+[session environment](SESSION_ENVIRONMENT.md) for the execution-time contract.
 
 When no backend claims ownership and none remains indeterminate, the plugin
 can use its own session API for assignments, report notifications, Start and
@@ -66,15 +79,31 @@ and managed-session cleanup need an owning backend. See the
   original outcome. For a new Rune calendar, **Start automatically** saves the
   programming enabled when checked or paused when unchecked; the enabled calendar
   launches according to its criteria.
-- On an uncertain creation, keep the original request, backend, project and
-  Location. Rune checks `GET /api/workspaces/{id}/missions/creation/{request}`;
-  the backend reconciles the native creation receipt under the original hold.
+- A definite rejection keeps Rune's creation draft usable. After dispatch, the
+  backend treats a native rejection as definite only with exact no-effect proof
+  for its request and Mission. On uncertainty, Rune retains the request, checks
+  `GET /api/workspaces/{id}/missions/creation/{request}` on its original backend,
+  project and Location, and reconciles the native receipt under the original hold.
   For `mission.prepare` reuse the original tool `requestID` and inputs, including
   followed conversations and automatic-start choice. The plugin binds it to the
   author and any originating Mission. It retains up to 128 uncertain preference
   reservations per project for 24 hours; an existing creation or tombstone still
   governs replay after expiry. `inspect.start` uses its native invocation identity
   and the original creation metadata.
+
+The backend holds up to 128 creation outcomes. Terminal entries are evictable;
+unsettled entries retain their physical permit for reconciliation. The original
+request and input digest distinguish a retry from a new submission. Receipt
+reads release the permit after exact creation evidence and a matching retained
+attempt. Recovery of a Supervised permission block reads native evidence
+separately and preserves the native rules.
+
+Preparation looks for the original author and request across maps, saved
+preparation bindings, documents and tombstones; multiple matches are a conflict.
+A refusal during prevalidation preserves an earlier uncertain attempt's choices.
+Capacity counting skips unreadable entries, preserving their bytes; an exact
+retry refuses unreadable evidence. Keep the tool's original request ID distinct
+from the native creation or first-Play ID returned by a receipt.
 
 Owners: Rune [`one_time/`](../packages/rune-app/src/missions/one_time/), server
 [`creation_admission.rs`](../packages/server-rs/src/missions/creation_admission.rs)
@@ -100,7 +129,12 @@ profile/admission evidence.
 Supplying the coordinator, each exact role and the task mode skips preference
 discovery. With no proven backend `inspect.start` can use explicit settings and
 native defaults, recording the unavailable-preferences warning. An ambiguous
-owner, failed discovery or invalid preferences prevents inheritance.
+owner, failed discovery or invalid preferences prevents inheritance. Backend
+preference discovery runs before the `inspect.start` mutation lane. Admission
+rechecks the recorded choices there and honors the original objective, title,
+notes, template and requested selection on exact replay, including after edits.
+Coordinator profile changes are best-effort on an existing conversation; the
+actual native agent/model remains the authority for execution.
 
 [`agent_settings.rs`](../packages/server-rs/src/missions/agent_settings.rs) and
 [`settings/`](../packages/server-rs/src/settings/) own conditional profile writes.
@@ -115,13 +149,18 @@ owner, failed discovery or invalid preferences prevents inheritance.
 Profile writes compare the raw field and its presence, including for repair of
 invalid data, and preserve sibling fields. Read afresh after conflict or
 uncertainty. The library and profile defaults belong to the CodeNomad profile;
-depth belongs to the project Location.
+depth belongs to the project Location. Restore inheritance with an omitted
+role; `{}` is an explicit native-default role. Resetting the profiles of a scope
+while keeping its task mode uses that scope with `profiles: {}`. The suggested
+configuration title collapses whitespace and fits the 60-character Mission
+title bound.
 
 Rune's [one-time editor](../packages/rune-app/src/missions/one_time/) edits
-objective and notes against the recorded revision, loading their exact bodies
-before enabling the edit. The
+objective and notes against the recorded revision, reading separate,
+digest-pinned body streams before enabling the edit. The
 [configuration saver](../packages/rune-app/src/missions/briefs/)
-copies the recorded instructions and selectors into a configuration for a separate run.
+checks the selected snapshot's descriptors before copying recorded instructions
+and selectors into a configuration for a separate run.
 
 ### Agent one-time controls
 
@@ -143,9 +182,10 @@ shows the supersession. Never resend from a passive read.
 ## Native execution and new-mission policy
 
 The coordinator writes topology via `mission.delegate` and `mission.revise`.
-Use stable task keys and put real business dependencies in `blockedBy`. Launch
-independent ready work before waiting on another workstream. Preserve resource,
-permission and evidence gates and serialize conflicting writes.
+Use stable task keys and put real business dependencies in `blockedBy`.
+The playbook asks the coordinator to chart every requested workstream and
+launch independent ready work before waiting on another. Preserve resource,
+permission and evidence gates, and state what requires serial work.
 
 - Native tasks declare a contract and return their canonical `assignmentPrompt`
   for an ordinary native subagent call when ready. Helpers return to their
@@ -163,6 +203,9 @@ permission and evidence gates and serialize conflicting writes.
   declaration for every task. A stored task without an execution mode uses
   root admission. Root actors report directly; notifications use native inbox
   admission. Never turn a denied or depth-limited helper call into a root assignment.
+  Managed root reuse keeps the original creation and cleanup provenance. The
+  original dispatch acknowledgement, rather than root existence, qualifies a
+  later assignment's reuse.
 - `mission.inspect({ catalog: true })` returns the caller's Location catalog.
   Role and execution profile are independent: native tasks accept `subagent`/`all`,
   root actors accept `primary`/`all`. Use real catalog agent, provider, model and
@@ -175,9 +218,12 @@ The plugin implements declaration and native evidence in
 and [`native-report-provenance.ts`](../packages/opencode-plugins/src/missions/native-report-provenance.ts).
 The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessions.rs)
 discovers canonical assignment children for display on native tasks launched
-directly by the coordinator (`parentTaskKey: null`). In that same scope, the
-coordinator can use `mission.interrupt` on a retired task after checking for
-live tasks in its families. Retirement preserves admitted work and late results.
+directly by the coordinator (`parentTaskKey: null`), using the first native user
+message's assignment header, inspecting at most 200 children. In that scope
+`mission.interrupt` checks for
+live continuations, including nested chains, then interrupts each retired
+conversation's family deepest first and cancels its queued inputs. It preserves
+the coordinator and plan. Retirement preserves admitted work and late results.
 
 OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs/src/subagent_depth/)
 validates the runtime's integer schema, follows the highest-priority effective
@@ -186,7 +232,12 @@ edit. An override adds a marked General nesting allowance where the winning
 agent rules can carry it; Inherit removes marked, unchanged allowances and can
 repair a redundant empty project block. A retained block without depth selects
 the runtime default. The project limit and resolved native agent permissions
-remain authoritative.
+remain authoritative. The snapshot distinguishes configured, effective and
+origin values and reports whether a General target is allowed or the tool is
+hidden. The marked allowance belongs to the winning project `General` block
+and preserves neighbor rules and comments. An unmarked rule belongs to the
+user. Repair can also remove a project object whose only remaining `media_blob`
+matches the inherited value when the native and fresh Global evidence agree.
 
 ### Inspection and bounded results
 
@@ -197,22 +248,38 @@ bound indented tool output to 100,000 UTF-16 code units. Follow
 `{ omittedCharacters, read }` are read via the exact `mission.inspect(read)`
 and its `next` values. Content cursors pin the SHA-256 digest of UTF-16LE text;
 map-scoped reads also pin revision. Join the entire assignment prompt before
-passing it to a subagent. Oversized interrupt receipts are held under the
+passing it to a subagent. Bounded mutations carry the disposition, revision,
+frontier and affected tasks; a frontier or prompt that exceeds the bound carries
+an exact omission read. A revision pages affected tasks in map order.
+The catalog is Location-scoped and its slice reads repeat the ownership and live
+catalog checks without reading the journal. `inspect({ list: true })` returns
+newest-first project rows; an oversized task page preserves task and report
+identity while large fields move to content reads.
+
+An oversized interruption result keeps `complete`, aggregate totals and as many
+conversation outcomes and descendant counts as fit. Its receipt body is held under the
 interrupting coordinator's identity and can expire on replacement, budget
-eviction or plugin reload.
+eviction or plugin reload. A newer receipt replaces the resolved task's slot;
+eviction is least recently held or read. A receipt above the registration's entire 32 MiB
+budget still gets an omission marker, whose body read returns unavailable
+([`interrupt-receipts.ts`](../packages/opencode-plugins/src/missions/interrupt-receipts.ts)).
 
 `inspect({ taskKey })` reads one contract, its prompt, reports and any observed
 native conversations or verified decision candidates. `inspect({ project })`
 exposes bounded panel reads, local branches, native conversations, coordinator
 roots, forge detection and playbook instructions through the owning backend
 ([`agent_read.rs`](../packages/server-rs/src/missions/agent_read.rs)).
+Follow explicit source cursors. Git branch discovery selects local refs of the
+owned checkout; use ordinary project file tools for relative file criteria.
 
 ## Human questions and decisions
 
 The [playbooks](../packages/opencode-plugins/src/missions/recipes.ts) direct helpers
-to return open decisions to their parents. The coordinator resolves what it can,
+to return open decisions to their parents with options, evidence, consequences,
+reversibility and a recommendation. The coordinator resolves what it can,
 starts unrelated ready work, then batches irreducible consent, credentials and
-product choices into a native question. In native Wayfinder, the coordinator
+product choices into a native question and waits when those block the remaining
+work. In native Wayfinder, the coordinator
 either records its own reversible decision with `decidedBy: "coordinator"`,
 defers it by retiring the task with `mission.revise` and keeping the question
 in the notes, or asks one tagged Form field per task.
@@ -220,9 +287,10 @@ A human claim must pass the [Wayfinder human decision mark](MISSIONS_RECURRING.m
 In independent mode the worker reports its brief and the coordinator records the
 outcome and decision maker in the notes.
 
-The recipe boundary permits staging, committing, pushing, PR creation or issue
-changes only when the objective or notes explicitly ask for that action. A
-specialist also needs its assignment to authorize it. Native permissions apply.
+The recipe instructions permit staging, committing, pushing, PR creation or
+issue changes only when the objective or notes explicitly ask for that action.
+A specialist also needs its assignment to authorize it. Native permissions
+remain authoritative.
 
 ## Included playbooks
 
@@ -241,8 +309,10 @@ specialist also needs its assignment to authorize it. Native permissions apply.
 - **Compare two models** uses byte-identical input/criteria briefs and different
   provider/model pairs. Each model run uses its frozen role model and variant.
   Both runs and the judge require fresh conversations. The recipe instructs the
-  coordinator to send anonymized outputs to the judge, whose default model is
-  the coordinator's. The judge returns a version-1
+  coordinator to send both attempts to the judge with anonymized outputs,
+  including failures or missing output. A completed run report accounts for
+  the attempt and can record that it produced no usable output. The judge
+  defaults to the coordinator's model and returns a version-1
   [artifact](../packages/opencode-plugins/src/missions/compare-artifact.ts) with
   scores (0–10), evidence and verdict `a`, `b`, `equivalent` or `inconclusive`.
   For every verdict, `runRefs` names completed, unreplaced `model-a` and
@@ -262,7 +332,14 @@ The plugin [`journal.ts`](../packages/opencode-plugins/src/missions/journal.ts)
 appends version-1 events under `codenomad-missions/v2`. Deterministic receipt and
 native input IDs make exact replays observable. Revision compares under project
 exclusion; planned changes can retire or add tasks, rewire dependencies and edit
-text in one event. Reports, previous contracts and lineage remain evidence.
+text in one event. `mission.revise` accepts dependency rewrites only on `ready`
+or `blocked` tasks, requires explicit updates for live dependents of retired
+tasks and rejects cycles. Reports, previous contracts and lineage remain evidence.
+Revision takes a stable request ID, exact revision and reason. A single
+replacement can retire several tasks and names one as its lineage head.
+The map projects its last 50 plan changes, distinguishing objective and notes
+edits by the user from coordinator revisions. Exact content reads can retrieve
+an older recorded change by revision.
 One-time completion requires the coordinator's final completed report, completed
 live tasks and applicable evidence checks, including Wayfinder's human-answer
 verification. Every tracked native call requires an observed invocation end,
@@ -271,63 +348,117 @@ work needs its actor's terminal report or an observed native end. Terminal Stop
 is a lifecycle operation.
 
 An independent actor's saved report and its notification have separate
-acknowledgements. [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
-recovers pending notifications through the same deterministic input ID. Paused
-Missions park notifications. A report saved after Stop is late evidence.
+acknowledgements. A saved report succeeds even when the notification fails;
+the returned map exposes the pending notification.
+[`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
+retries only the notification with its original native input ID. Paused Missions
+park notifications. The outbox scans on activation, retries with bounded
+backoff and rechecks the authoritative map before both admission and receipt.
+A native session-store confirmation that the coordinator was deleted suppresses
+further deliveries to it for this activation. A report saved after Stop is
+late evidence; a moved actor must satisfy its original admitted Location to report.
 
 The SQLite [journal range and head](../packages/opencode-plugins/src/opencode/missions/native-journal-range.ts)
 qualify inside the native graph. Head stamps and bounded cached folds serve
 unchanged ranges without transferring event bodies; missing derived data uses
-range reconstruction. Compact header and task display records are keyed to the
-journal stamp and refer back to exact events for bodies. The activation-owned
+range reconstruction. One range observation uses a transaction and batches of
+up to 128 rows and 1 MiB of bodies; an oversized row is read alone. The head
+triggers publish same-size changes as well as additions. A changed schema cookie
+forces requalification of the head definition and its incarnation; unavailable
+heads use an exact byte digest. Derived header (48 KiB), task and pin records
+(96 KiB each) are keyed to the stamp and point back to exact events for bodies.
+The activation-owned
 [`journal-index.ts`](../packages/opencode-plugins/src/missions/journal-index.ts)
 indexes summaries and candidate ranges, refreshing dirty ranges and rebuilding
-for outside writes (60-second staleness threshold). Use hints for discovery;
-admit writes and native effects from authoritative evidence. The ordinary
-journal's durable finish sequence supplies the completion watermark.
+for outside writes (60-second staleness threshold). Every ordinary write attempt
+marks its range dirty before the effect; another writer generation forces a
+rebuild. `readHints` extracts results synchronously under append exclusion.
+Use hints for context, display, outbox candidates and presence, and authoritative
+reads for writes and effects. The ordinary journal's durable finish counter is
+independent of map retention, reserved before the finish append and reused by
+exact replay. Gaps are valid. Native RPC events invalidate displays; reconnecting
+Rune reads fresh observations.
+
+The [mutation and append lanes](../packages/opencode-plugins/src/missions/exclusive.ts)
+are shared across bundle incarnations in one service. An in-flight operation
+retains its exclusion through plugin disposal. Keep range observation, append
+and purge ordering intact so reads never mix pre- and post-purge pages.
 
 ### Explicit execution controls
 
 [`run.rs`](../packages/server-rs/src/missions/run.rs) admits public
 create/update/delete/control/recover operations. Play/Resume uses native Start.
 Graceful Pause records paused state and directs actors and their descendants to
-finish the current step. Immediate Pause interrupts the family, retaining
-queued inputs; Stop also cancels Mission inputs and withdraws unfinished tasks.
+finish the current step. Immediate Pause interrupts the family and parks queued
+inputs. Stop withdraws unfinished tasks and drains queued user and synthetic
+inputs in descendants. At the root it cancels this Mission's queued inputs and
+native subagent deliveries. A root now serving another active Mission settles
+as `target-reused`, preserving that root and its inbox.
 Native resumption uses stored actor selection and exact receipts; it can tell the
-coordinator which descendants the preceding Pause interrupted.
+coordinator which descendants the preceding Pause interrupted and which of
+those are still natively interrupted. Graceful Pause persists without native
+targets and constrains future model turns in the owned family. It can be
+followed by immediate Pause while current work is finishing.
+
+[`lifecycle.ts`](../packages/opencode-plugins/src/missions/lifecycle.ts) reserves
+the desired state and exact root targets before side effects. It controls up to
+eight roots at a time and records each acknowledged target. Completed old
+requests return the current map without applying their effects to newer state.
+The toolbar's Check reconciles the original request before an explicit retry.
 
 [`family.rs`](../packages/server-rs/src/missions/family.rs) walks up to 4,096
 family sessions and interrupts deepest first, with bounded rechecks around root
-interruption to catch deliveries or new descendants. A full interruption needs
-a complete, quiet verification and successful applicable cancellations;
-`descendants.complete` carries that evidence. The 32-descendant display reader
-is a different bound. Partial controls keep the original receipt and pending
-targets for explicit reconciliation.
+interruption to catch deliveries or new descendants. It makes up to three
+descendant passes within 50 seconds; bounded post-root reads and a short settle
+loop drain late deliveries. A full interruption needs a complete, quiet
+verification and successful applicable cancellations; `descendants.complete`
+carries that evidence with counts and up to 64 interrupted descendant IDs.
+The 32-descendant display reader is a different bound. Partial controls keep
+the original receipt and pending targets for explicit reconciliation.
 
 Targeted recovery (`POST .../{mission}/recover`) nudges the coordinator or asks
-one admitted actor for its missing report. It checks project scope, exact
-revision, activity, family inboxes, Forms, permissions and Shells with fresh
-reads ([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). Native
-admission acknowledges the nudge. A failed Mission can be reopened through
-coordinator recovery, with membership checked again.
+one admitted actor for its missing report. It checks project scope and exact
+revision, and reads current activity, family inboxes, Forms, permissions and
+Shells ([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). Native
+admission acknowledges the nudge. The native input ID is derived from Mission,
+revision and target, and the prompt asks for existing evidence. Report recovery
+on the bridge targets an admitted independent root. An applicable global
+request, active descendant or running Shell with unknown owner blocks a nudge.
+An oversized inventory can establish busy from positive active ancestry;
+incomplete coverage otherwise remains unknown. Coordinator recovery can reopen
+a failed Mission after checking its exact revision and exclusive membership.
 
 Deletion tombstones the map, retaining conversations by default.
 [`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) uses authoritative
 targets; only eligible managed specialist roots with exact ownership/metadata
 can be removed. Coordinators, reused/shared/moved roots and roots with children
 are preserved. Document compaction and per-root removals have separate receipts.
+The [unified document](../packages/opencode-plugins/src/missions/mission-document-deletion.ts)
+records stopped desired state and the exact deletion request, revision and
+option, then reserves a tombstone before removing the map. Unresolved document
+effects or lack of reservation capacity keep the stopped map. `documentPending`
+marks missing compaction evidence independently of the native target count.
+Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
 keeps pending cleanup and the newest 20 settled entries, and records the
 original deletion before purging eligible ranges. Damage and shared cleanup
-references keep the evidence in place.
+references keep the evidence in place. The point-read deletion record survives
+purge, refuses recreation and answers exact deletion replay; events encountered
+after removal of their creation event are absorbed by the record.
+
+Rune's **Confirm Mission deletion** preference controls first confirmation.
+A definite stale revision can be loaded and confirmed as a new deletion;
+cleanup of an already saved deletion uses its original identity.
 
 ### On-demand project briefing
 
 Rune's [briefing controller](../packages/rune-app/src/missions/briefing.rs) first
 reads the authoritative admission view and steers one fixed request on the
 existing coordinator profile. It tracks admission separately from a published
-briefing with the exact request ID. Use Open conversation and the ordinary
-composer for other steering.
+briefing with the exact request ID. The controller checks view and connection
+before submitting its one prompt. An uncertain send is held for observation;
+an explicit follow-up has its own confirmation. Use Open conversation and the
+ordinary composer for other steering.
 
 [`briefing.ts`](../packages/opencode-plugins/src/missions/briefing.ts) binds the
 coordinator's narrative to an assessed revision and exact live task sources.
@@ -338,8 +469,11 @@ human request. If the latest automatic briefing is still the last journal event,
 `auto` without `basedOnRevision` resolves to its existing ID: exact content
 returns the saved result, and changed content is refused. A new briefing
 advances the journal and records narrative only; task results, observed activity
-and final outcomes have their own evidence. The snapshot retains the 16 latest
-explicit responses.
+and final outcomes have their own evidence. Each of achieved, ongoing, obstacles
+and next has at most three entries. The snapshot retains the 16 latest explicit
+responses. The [overview reader](../packages/rune-app/src/missions/reader/overview_view.rs)
+gives the final summary precedence, otherwise marks a briefing stale after
+later map changes.
 
 Report and briefing summaries are short, outcome-first prose in the user's
 language. Keep technical identities, commands and checks in the evidence.
@@ -353,12 +487,34 @@ status fields. Rune uses `POST /api/workspaces/{id}/missions/panel-page` for
 bounded directory, map, task and activity demand. The plugin's
 [`mission-panel-page.ts`](../packages/opencode-plugins/src/missions/mission-panel-page.ts)
 caps selectors at 16 KiB, serialized responses at 64 KiB and each transfer at
-50 pieces. `next` pins digest, row and offset; hash and assemble a complete row
-before adopting it. A changed cursor requires a fresh read. Directory windows use
-hints; header, field and task selections read their named range. An initial
-summary window can seed the persisted finish watermark from the durable counter.
+50 pieces. `next` pins digest, row and offset. Join contiguous fragments, verify
+the whole window digest and publish only complete rows. A changed cursor
+requires a fresh read. Directory windows use hints; header, field and task
+selections read their named range. Range damage stays local to the observation;
+a damaged missing map yields `damaged` rather than a clean absence. An initial
+summary window can seed the persisted finish watermark from the durable counter,
+including numbers from purged Missions.
 `window.order` fences directory or field windows as a collection; the page digest
 fences only the selected window. Keep failed middle selectors available for retry.
+
+Directory `summaries` and `cleanups` windows have up to 50 rows. Windowed summaries
+carry `actorCount`; windowed cleanup includes all pending records, including
+document-only cleanup, plus the retained settled history. Each continuation
+reconstructs its selection and checks the digests. The original list read
+(`include` up to four IDs, optional `summaries` hash) projects compact open and
+included maps and omits the summary array when the hash matches. The single-map
+compatibility read reopens its named range and includes that range's cleanup.
+
+The [typed client](../crates/codenomad-client/src/missions/directory.rs)
+pins backend, selector, project, revision/order and cursor for the full read.
+It limits transfers for a window to 64 MiB total and 30 seconds; each source
+also has a logical UTF-16 budget. Summaries and task marks use 256 Ki units,
+headers 1 Mi, field/cleanup/task windows 8 Mi and activity 24 Mi. Over-budget
+or malformed content stays an explicit read failure. Persisted fields also
+support surrogate-safe raw JSON windows of 32 Ki units through `text: true`.
+A missing panel method reports unavailability instead of widening the read.
+
+### Paged live activity
 
 `activity` and `marks` read bounded persisted actor contexts, then the backend's
 [`activity/`](../packages/server-rs/src/missions/activity/) observes live native
@@ -367,7 +523,22 @@ actor roots; mark windows select up to 16 Missions and 10 roots each. A window
 can report a positive owned request even with partial coverage. Separately read
 windows supply display evidence; whole-family idle and recovery readiness need
 their own fresh authority. `task-marks` carries persisted, versioned task facts
-without native activity reads.
+without native activity reads. Mark order puts live tasks in plan order, then
+finished tasks newest first. `taskMarksThrough` pins the upper bound for
+acknowledging a Mission's child tasks, including unloaded rows.
+
+The backend validates the persisted `phase: "context"` row's digest, identity
+and damage flags before observing, then returns `phase: "observed"` with
+coverage and `observedAt`. Keep `observed`, `partial` and `unknown` coverage
+distinct from the status of an individual actor. Continue actor windows with `actorOffset` and
+`actorOrder`, or mark windows with `missionOffset` and `missionOrder`.
+Observation continuations re-observe native state; changed rows return `changed`
+and keep partial data outside the display. Owned visible requests can contribute
+positive evidence when other reads fail. An uncorrelated global request, failed
+read or unobserved actor keeps a complete-absence claim uncertain.
+The [activity cache](../packages/server-rs/src/missions/activity/cache.rs)
+keys family trees by endpoint and root, with a 60-second lifetime and structural
+event / stream-state invalidation; exact root absence can be cached separately.
 
 ### Compact maps and task pages
 
@@ -376,7 +547,13 @@ keeps root identity, body descriptors, collection descriptors, coordinator
 and task version metadata. A compact task page covers 50 rows in dependency
 order; the map can add up to 20 pins for attention, reports and briefing sources.
 Separate windows load ordinary, attention or named tasks. Use `taskPage` for
-whole-map totals, and the attention sequence for attention coverage.
+whole-map totals, the attention sequence for attention coverage, and actor
+evidence for whole-map report and call obligations. Rows carry order, dependent
+and report counts, a descriptor for whole report history and at most one nested
+late report. The compact map keeps bounded excerpts alongside exact body
+descriptors. Read complete report content by its original ID, including old and
+late reports. Read lifecycle receipts and pending targets by distinct parts of
+the `control` field.
 
 Rune's [detail controller](../packages/rune-app/src/missions/detail/) joins
 matching header and task revisions before publication, retaining the last
@@ -391,13 +568,17 @@ asking conversation.
 
 [`mission-content.ts`](../packages/opencode-plugins/src/missions/mission-content.ts)
 serves exact slices from the named map, task, report or plan-change field.
-Continuations pin the first content digest. Use the complete original text
-for Copy, and a descriptor-pinned read for editing or saving instructions.
+Start at offset zero; continuations repeat the first content digest. Changes
+to that value return `content-changed`; unrelated changes may keep a slice
+valid. The wire distinguishes a string from JSON and distinguishes missing
+content from a missing Mission. Use the complete original text for Copy.
+The editor and configuration saver make their own content reads.
 Rune's [reader cache](../packages/rune-app/src/missions/reader/body_cache.rs)
 loads to displayed demand, retains last-good content during refresh, and keeps
 unused bodies within its 4 MiB/128-entry cache. A changed content response can
-restart from offset zero within a bounded retry count. Use authoritative reads
-for mutations and native admission.
+restart from offset zero up to four times. Whole structured sections parse after
+assembly; display-only Markdown fence context stays separate from copying the
+original source. Use authoritative reads for mutations and native admission.
 
 ## Mission calendar tool
 
@@ -412,10 +593,12 @@ Before first launch it may prepare a new map for changed instructions; edits
 after first launch preserve the running Mission's inputs. A paused calendar
 whose Mission disappeared can prepare another.
 `mission.program` uses the caller's directory; `save` requires a concrete agent
-and model for the coordinator and every role. `paused: true` starts a new
-calendar paused; saving an existing calendar preserves its pause state.
-Deleting programming leaves its current Mission available for normal one-time
-deletion.
+and model for the coordinator and every role. A new `paused: true` save creates
+the native Automations and then pauses them through separate requests. For an
+existing calendar, the prior pause state determines whether to send those requests.
+If creation or pausing fails, the backend attempts cleanup of newly created
+rules. Deleting programming leaves its current Mission available for normal
+one-time deletion.
 
 The Automation's fixed Code Mode program calls `codenomad.mission_calendar_run`
 from its carrier. The [tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-tool.ts)
@@ -430,6 +613,10 @@ first: no change returns `idle`; with news, a recovered active launch returns
 `waiting` after saving the checkpoints. A source-read failure yields `unread`
 and preserves the checkpoint.
 
+Automations for one calendar serialize their occurrences under that slot.
+Each run is identified by its Automation ID and run number; an exact repeated
+run reuses its recorded launch and can settle the same Start.
+
 The runner can finish a saved Start. Eligible first runs start the prepared
 Mission. For replacements, the runner tries the configured coordinator, then
 the previous launch's coordinator, then a new root. It retires the previous map
@@ -441,10 +628,17 @@ presents the programming with its current Mission and follows that selection
 when the launch changes. While a launch is underway, the
 [lifecycle controller](../packages/rune-app/src/missions/lifecycle/programming.rs)
 pauses the calendar before pausing the Mission and resumes the Mission before
-resuming the calendar. For a prepared or terminal Mission, the
+resuming the calendar. Stop during a launch ends that launch and keeps the
+programming. For a prepared or terminal Mission, the
 [toolbar](../packages/rune-app/src/missions/view/toolbar.rs) pauses or resumes
 the calendar alone; Stop asks for confirmation to delete the programming while
 retaining the Mission. See [launch criteria](MISSIONS_RECURRING.md#launch-criteria).
+
+Rune retains the calendar ID and request on uncertain creation. Checking an
+explicit retry observes that calendar and matches its current Mission and rule
+set before settling the draft. Reconciliation can pause a partial rule set or
+restore the requested enabled state. Editing programming retains the calendar
+identity and uses its recorded criteria and profiles as the draft source.
 
 ## Safety limits
 
@@ -456,9 +650,38 @@ retaining the Mission. See [launch criteria](MISSIONS_RECURRING.md#launch-criter
   each Mission at 2,000 events and reserves space for Stop and deletion receipts.
   Qualified native range storage bounds reads in batches and applies the actor
   and terminal-target caps independently of history length.
+- Managed roots use time-prefixed `ses_` identities with a deterministic
+  Mission/task suffix. Stored deterministic IDs retain their meaning for
+  ownership and cleanup. See
+  [`session-identity.ts`](../packages/opencode-plugins/src/missions/session-identity.ts).
 - Dependents stay blocked until their required reports settle. Only a
   coordinator dispatches ready assignments; retirement requires explicit
   dependency rewrites where needed and retains prior contracts and reports.
+
+## Agent conventions
+
+- Keep tool schemas portable and validate scopes and action variants inside
+  their codecs. Keep the public HTTP principal, signed agent command and
+  authenticated human-answer evidence at their own boundaries.
+- Keep window selection, reader and task acknowledgements scoped to the
+  project occurrence. In Rune, panel hiding suspends directory demand; an open
+  reader can still demand its selected detail. Reconnect retires in-flight
+  publication authority while keeping the display
+  ([`directory/mod.rs`](../packages/rune-app/src/missions/directory/mod.rs)).
+  Event invalidation coalesces one trailing read. Display rows, receipt fields
+  and actor observations retain their own read provenance.
+- Keep observed activity, report outcomes and user requests separate.
+  Show an actionable question from a correlated native Form or permission.
+  Preserve the selected task's exact actor identity; the Mission toolbar
+  carries the coordinator link. Whole-Mission or whole-family claims require
+  complete evidence from their own projection.
+- Keep the panel's existing typed reads and bounded readers. New large prose
+  belongs in `MISSION_BODY_FIELDS`; compact rows hold excerpts and descriptors.
+  Keep project and range damage scoped to their sources. Never reuse a
+  display projection as write or recovery authority.
+- Keep native runtime checks capability-based. Never configure a persistent
+  CodeNomad host for unattended Mission work, modify the user's shared daemon
+  for qualification, or change task mode or depth to bypass a native limit.
 
 ## Validation
 
@@ -466,6 +689,8 @@ Use private fixtures:
 
 - `cargo test --manifest-path packages/server-rs/Cargo.toml missions::` covers
   the Rust route, bridge, observation and calendar contracts.
+- `cargo test -p codenomad-rune-app missions::` exercises Rune's bounded reads,
+  panel, editor and lifecycle state.
 - `node --import tsx --test packages/opencode-plugins/src/missions/native-wire-schema.test.ts`
   checks the native RPC wire schemas.
 - `node scripts/test-mission-journal-head-native.mjs <absolute-isolated-opencode-cli>`
@@ -473,5 +698,9 @@ Use private fixtures:
 - After building the plugin, `node --import tsx scripts/test-mission-calendar-run-e2e.mjs <absolute-isolated-opencode-cli>`
   exercises unattended calendar launches, replacement, independent reports,
   branch-event admission and OpenCode restart.
+- [`scripts/rune/web-smoke.mjs`](../scripts/rune/web-smoke.mjs) `--missions`
+  uses the connected Rune browser fixture, including paged directory, task and
+  lifecycle responses. Attach it only to an explicitly attested isolated loopback
+  fixture with its private storage state.
 
 Never point a native fixture at the shared daemon.

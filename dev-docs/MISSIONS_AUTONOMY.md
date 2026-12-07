@@ -11,9 +11,18 @@ keeps Mission business handlers active while a backend lease or retained work
 requires them. A calendar step can activate them without a backend, and a
 durable registration marker lets an already running project resume registration
 after OpenCode starts again. Prepared and paused one-time Missions wait for
-Play. The [native goal watchdog](../packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts)
+Play. The [business tool hook](../packages/opencode-plugins/src/opencode/missions-plugin.ts)
+removes the `mission_*` tools from model requests when the route is dormant.
+Executors require an active route. The
+[native goal watchdog](../packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts)
 reconciles an opted-in coordinator's `/goal` across service restart; mission
 identity and goal lifecycle remain separate records.
+
+[`lifetime.ts`](../packages/opencode-plugins/src/opencode/missions/lifetime.ts)
+retains the business route for work, pending receipts or uncertain journal
+coverage. Hints can retain the route; release requires the authoritative
+snapshot. A wake that needs the calendar's Mission RPCs retains the route for
+those steps; an event check with no news can skip registration.
 
 [`coordinator-goal.ts`](../packages/opencode-plugins/src/missions/coordinator-goal.ts)
 arms a deterministic goal for Start, pauses/resumes the Mission-owned goal
