@@ -64,7 +64,7 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 ### 💻 Standalone Server (`codenomad-rs`)
 
-Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Place the WebAssembly UI bundle in `public/` beside the binary or pass `--ui-dir <path>`.
+Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Start `serve` from the directory containing the projects you want to open, or pass `--workspace-root <path>`; by default, workspaces must be within that root. Place the WebAssembly UI bundle in `public/` beside the binary or pass `--ui-dir <path>`.
 
 **Headless Remote Control:** Start the server without a password or an inbound port:
 
@@ -72,7 +72,7 @@ Run `codenomad-rs` on your development machine and connect from a browser, mobil
 codenomad-rs serve --remote-control
 ```
 
-In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. For another device, or if the server runs with redirected output, run `codenomad-rs pair` in a terminal on the host as the server user with the same configuration. See [Headless server](docs/help/en/remote-control.md#headless-server).
+In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. For another device, or if the server runs with redirected output, run `codenomad-rs pair` in a terminal on the host as the server user with the same configuration. See [Headless server](docs/help/en/remote-control.md#headless-server-headless-server).
 
 **Local sign-in or direct HTTPS:** On a fresh profile, start with a local bootstrap token:
 

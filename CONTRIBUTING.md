@@ -166,7 +166,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app/src/missions/` | Missions directory, task map, activity, editors, and lifecycle controls |
 | `packages/rune-app/src/preview/` | Session web previews, native desktop WebView bridge, and SideCar host |
 | `packages/rune-app/src/panel_scripts/` | JavaScript/TypeScript right-panel extension host integration (native builds) |
-| `packages/rune-app/src/settings/` | Preferences window (15 sections in full order: General, Chat, Keyboard shortcuts, Notifications, Voice, Remote Access, Servers, OpenCode, Providers, Missions, Stats, SideCars, Config Files, Advanced, Info; Servers, Stats, and Config Files are conditional on backend support) |
+| `packages/rune-app/src/settings/` | Preferences window (15 sections in full order: General, Chat, Keyboard shortcuts, Notifications, Voice, Remote Access, Servers, OpenCode, Providers, Missions, Stats, SideCars, Config Files, Advanced, Info). In inline Settings, Remote Access, Servers, OpenCode, Stats, and Config Files depend on backend readiness or capabilities. |
 | `packages/rune-app/src/shell/` | Tabs, panels, command palette, notifications, Status panel, shortcuts, temporary workspaces |
 | `packages/rune-app/src/timeline/` | Conversation timeline rail and full-history search |
 | `packages/rune-app/src/platform/` | Desktop, WebAssembly and mobile adapters (host launch, profiles, titlebar, wake lock, notifications, updater) |
