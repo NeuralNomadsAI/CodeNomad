@@ -221,6 +221,9 @@ impl Services for Lent {
                     )
                     .await
                     .ok();
+                // Held while storing: a frame fetched for a previous conversation never lands in the new one.
+                let current = shared.viewport_session.lock().unwrap();
+                let fetched = fetched.filter(|_| *current == session);
                 let summary = match fetched {
                     Some(ViewportFramePayload::Rgba {
                         width,
@@ -266,6 +269,7 @@ impl Services for Lent {
                     }
                     _ => serde_json::json!({ "status": "unavailable" }),
                 };
+                drop(current);
                 done.complete(data(&summary));
                 wake();
             });
@@ -301,9 +305,10 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
-            let mut answer = answer;
             if let Some((key, epoch)) = integration_key {
-                if shared.viewport_epochs.lock().unwrap().get(&key) == Some(&epoch) {
+                // Held while the stream opens or closes, so a conversation switch cannot slip in between.
+                let epochs = shared.viewport_epochs.lock().unwrap();
+                if epochs.get(&key) == Some(&epoch) {
                     match answer
                         .as_ref()
                         .and_then(super::viewport_stream::DirectEndpoint::from_state)
@@ -316,12 +321,16 @@ impl Services for Lent {
                             wake.clone(),
                         ),
                         // No stream for this conversation (or no answer): close the previous one so inputs go
-                        // through the integration's checks instead of a host it may have detached.
-                        None => super::viewport_stream::close(&shared, &key),
+                        // through the integration's checks instead of a host it may have detached. With no host
+                        // at all, also drop its last picture so the panel shows its own content.
+                        None => super::viewport_stream::close(
+                            &shared,
+                            &key,
+                            answer
+                                .as_ref()
+                                .is_some_and(|answer| answer["status"] == "unavailable"),
+                        ),
                     }
-                } else {
-                    // A newer request or a conversation switch superseded this answer.
-                    answer = Some(serde_json::json!({ "status": "unavailable" }));
                 }
             }
             if shows
@@ -521,9 +530,21 @@ impl Lent {
         }
         *current = session;
         drop(current);
-        for epoch in self.shared.viewport_epochs.lock().unwrap().values_mut() {
+        // Held across the reset: an answer from the previous conversation either finished opening its stream
+        // before (and is dropped here) or sees its request superseded.
+        let mut epochs = self.shared.viewport_epochs.lock().unwrap();
+        for epoch in epochs.values_mut() {
             *epoch += 1;
         }
+        super::viewport_stream::reset(&self.shared);
+        drop(epochs);
+        self.viewport_images.borrow_mut().clear();
+    }
+}
+
+impl Drop for Lent {
+    /// Stream tasks hold `Shared`, which holds the streams: close them when the panel goes away.
+    fn drop(&mut self) {
         super::viewport_stream::reset(&self.shared);
     }
 }

@@ -104,12 +104,12 @@ impl DirectStream {
 
 /// Drops `integration`'s stream and the pictures and state it pushed, so the panel falls back to its
 /// integration (and shows its own content instead of a frozen frame).
-pub(super) fn close(shared: &Shared, integration: &str) {
-    let Some(stream) = shared.direct_streams.lock().unwrap().remove(integration) else {
-        return;
-    };
-    drop(stream);
-    forget_pictures(shared, integration);
+pub(super) fn close(shared: &Shared, integration: &str, no_host: bool) {
+    let stream = shared.direct_streams.lock().unwrap().remove(integration);
+    if stream.is_some() || no_host {
+        drop(stream);
+        forget_pictures(shared, integration);
+    }
 }
 
 /// Drops every stream and every picture and state they or the integration's RPC left.
