@@ -1,4 +1,4 @@
-use super::{Mutation, Namespace, entry, identity, routes, service, temp};
+use super::{Mutation, Namespace, entry, identity, routes, service, temp, yaml};
 use crate::{App, Shared, Workspace, auth, opencode::Native};
 use axum::{Json, Router, http::StatusCode as Status, routing::get};
 use serde_json::{Value, json};
@@ -136,13 +136,46 @@ async fn bridge_claim_distinguishes_verified_absence_from_unreadable_session_or_
 }
 
 #[tokio::test]
-async fn context_bridge_withholds_old_titles_when_a_session_moves_during_capability_discovery() {
+async fn bridge_claim_requires_a_well_formed_workspace_location() {
+    let base = dunce::canonicalize(temp("bridge-location")).unwrap();
+    let root = base.clone();
+    let router = Router::new().route(
+        "/api/session/{id}",
+        get(move |axum::extract::Path(id): axum::extract::Path<String>| async move {
+            let location = match id.as_str() {
+                "ses_legacy_without_directory" => json!({"workspaceID": "legacy"}),
+                "ses_workspace_without_directory" => json!({"workspaceID": "wrk_fixture"}),
+                "ses_bad_directory" => json!({"workspaceID": "wrk_fixture", "directory": "relative"}),
+                "ses_bad_workspace" => json!({"workspaceID": "legacy", "directory": root}),
+                "ses_native_workspace" => json!({"workspaceID": "wrk_fixture", "directory": root}),
+                _ => panic!("unexpected session {id}"),
+            };
+            Json(json!({"id": id, "location": location}))
+        }),
+    );
+    let fixture = fixture(&base, router, &[&base]).await;
+    for session in
+        ["ses_legacy_without_directory", "ses_workspace_without_directory", "ses_bad_directory", "ses_bad_workspace"]
+    {
+        assert_eq!(
+            routes::bridge(&fixture.app, "memory-probe", session, None).await.unwrap_err().0,
+            Status::SERVICE_UNAVAILABLE
+        );
+    }
+    let verdict = routes::bridge(&fixture.app, "memory-probe", "ses_native_workspace", None).await.unwrap().0;
+    assert_eq!(verdict["result"]["available"], false);
+    drop(fixture);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn context_bridge_leaves_storage_untouched_when_a_session_moves_out_during_discovery() {
     let _git = crate::git::test_git_serial().await;
     let base = dunce::canonicalize(temp("bridge-move")).unwrap();
     let old = base.join("old");
-    let new = base.join("new");
+    let outside = base.join("outside");
     fs::create_dir(&old).unwrap();
-    fs::create_dir(&new).unwrap();
+    fs::create_dir(&outside).unwrap();
     let directory = Arc::new(Mutex::new(old.clone()));
     let observed = Arc::new(Notify::new());
     let resume = Arc::new(Notify::new());
@@ -168,30 +201,45 @@ async fn context_bridge_withholds_old_titles_when_a_session_moves_during_capabil
                     }}))
                 }),
             );
-    let fixture = fixture(&base, router, &[&old, &new]).await;
+    let fixture = fixture(&base, router, &[&old]).await;
     let app = &fixture.app;
     // Give this mock daemon its own generation for the capability memo.
     app.inner.lock().unwrap().generation = u64::MAX;
     let ns = Namespace::Project(identity::resolve(old.to_str().unwrap()).await.unwrap());
-    service::store(app)
+    let store = service::store(app);
+    store
         .mutate(&ns, None, |_| async {
             Ok(Mutation::Save(entry("old-title", "Old location title", "A project note."), ()))
         })
         .await
         .unwrap();
+    // A genuine read would recover this admitted save, even if its response were discarded.
+    let pending = yaml::encode_entry(&entry("pending", "Pending recovery", "A global note.")).unwrap();
+    let journal = super::super::store::ordered_json(&[
+        ("version", json!(1)),
+        ("id", json!(uuid::Uuid::new_v4().to_string())),
+        ("file", json!("global/pending.md")),
+        ("content", json!(pending)),
+    ]);
+    let journal_path = store.directory.join(".transaction.json");
+    let pending_path = store.directory.join("global/pending.md");
+    fs::write(&journal_path, &journal).unwrap();
     let request = tokio::spawn({
         let app = app.clone();
         async move { routes::bridge(&app, "memory-context", "ses_child", None).await }
     });
     tokio::time::timeout(Duration::from_secs(4), observed.notified()).await.unwrap();
-    *directory.lock().unwrap() = new;
+    *directory.lock().unwrap() = outside;
     resume.notify_one();
     let response = request.await.unwrap().unwrap().0;
     assert_eq!(response["result"], json!({"supported": true, "value": null}));
+    assert_eq!(fs::read_to_string(&journal_path).unwrap(), journal);
+    assert!(!pending_path.exists(), "an unowned context request must not run journal recovery");
 
     *directory.lock().unwrap() = old;
     let response = routes::bridge(app, "memory-context", "ses_child", None).await.unwrap().0;
     assert!(response["result"]["value"].as_str().unwrap().contains("Old location title"));
+    assert!(!journal_path.exists() && pending_path.exists(), "an owned read completes the pending save");
     drop(fixture);
     let _ = fs::remove_dir_all(&base);
 }

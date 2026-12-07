@@ -174,14 +174,20 @@ pub async fn session_owner(app: &App, session: &str) -> Result<Option<String>> {
         Err(_) => return Err(unavailable()),
     };
     let location = record["location"].as_object().ok_or_else(unavailable)?;
-    if let Some(workspace) = location.get("workspaceID") {
-        return if workspace.as_str().is_some_and(|id| !id.is_empty()) { Ok(None) } else { Err(unavailable()) };
-    }
     let directory = location
         .get("directory")
         .and_then(Value::as_str)
         .filter(|directory| crate::files::paths::local_absolute(directory))
         .ok_or_else(unavailable)?;
+    if let Some(workspace) = location.get("workspaceID") {
+        // The native Location.Ref requires both an absolute directory and a valid optional Workspace.ID.
+        workspace
+            .as_str()
+            .and_then(|id| id.strip_prefix("wrk_"))
+            .filter(|suffix| crate::opencode::valid_id(suffix))
+            .ok_or_else(unavailable)?;
+        return Ok(None);
+    }
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     let mut unknown = false;
     for w in &workspaces {

@@ -137,8 +137,10 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
         match mode {
             "memory-probe" => Ok(json!({"available": service::session_owner(app, session).await?.is_some()})),
             "memory-context" => {
+                let endpoint =
+                    app.native.endpoint().ok_or_else(|| fail(Code::Unreadable, "Memory session is unavailable"))?;
                 let directory = service::session_target(app, session).await?;
-                Ok(prepare_for_directory(app, session, Some(directory)).await)
+                Ok(prepare_for_directory(app, session, Some((directory, endpoint))).await)
             }
             _ => {
                 let task_app = app.clone();
@@ -174,14 +176,14 @@ fn contract(document: &Value) -> &'static str {
     "supported"
 }
 
-/// Only authoritative answers are retained, per native connection generation.
-async fn capability(app: &Shared) -> &'static str {
+/// Caches authoritative answers per native connection generation and reports whether discovery made a native request.
+async fn capability(app: &Shared) -> (&'static str, bool) {
     static CACHE: Mutex<Option<(u64, &'static str)>> = Mutex::new(None);
     let generation = app.inner.lock().unwrap().generation;
     if let Some((g, v)) = *CACHE.lock().unwrap()
         && g == generation
     {
-        return v;
+        return (v, false);
     }
     let response = app.native.get("/openapi.json").timeout(Duration::from_secs(5)).send().await;
     let result = match response {
@@ -196,7 +198,7 @@ async fn capability(app: &Shared) -> &'static str {
     if matches!(result, "supported" | "unsupported") {
         *CACHE.lock().unwrap() = Some((generation, result));
     }
-    result
+    (result, true)
 }
 
 const RULES: &str = "CodeNomad agent memory is enabled. Use codenomad_memory to maintain your own persistent memory.
@@ -272,17 +274,34 @@ pub(crate) async fn prepare(app: &Shared, session: &str) -> Value {
     prepare_for_directory(app, session, None).await
 }
 
-async fn prepare_for_directory(app: &Shared, session: &str, directory: Option<String>) -> Value {
+async fn prepare_for_directory(
+    app: &Shared,
+    session: &str,
+    admitted: Option<(String, std::sync::Arc<crate::opencode::Endpoint>)>,
+) -> Value {
     let attempt = async {
         if !service::enabled(app)? {
             return Ok(json!({"supported": true, "value": null}));
         }
         match capability(app).await {
-            "unsupported" => Ok(json!({"supported": false})),
-            "supported" => {
-                let directory = match directory {
-                    Some(directory) => directory,
-                    None => service::session_target(app, session).await?,
+            ("unsupported", _) => Ok(json!({"supported": false})),
+            ("supported", probed) => {
+                let directory = match (admitted, probed) {
+                    (Some((_, endpoint)), _) if !app.native.current(&endpoint) => {
+                        return Err(fail(Code::Unreadable, "Memory session is unavailable"));
+                    }
+                    (Some((directory, _)), false) => directory,
+                    (admitted, _) => {
+                        // Discovery can suspend long enough for the native session to move.
+                        // Authorize again before opening storage, whose reads can recover a journal.
+                        let current = service::session_target(app, session).await?;
+                        if admitted
+                            .is_some_and(|(directory, endpoint)| directory != current || !app.native.current(&endpoint))
+                        {
+                            return Err(fail(Code::Conflict, "Memory session moved"));
+                        }
+                        current
+                    }
                 };
                 let titles = service::session_titles(app, session, &directory).await?;
                 Ok(json!({"supported": true, "value": titles.map(|t| build(&t))}))

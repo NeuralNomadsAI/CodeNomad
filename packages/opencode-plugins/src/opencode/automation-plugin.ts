@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { execFile, spawn } from "node:child_process"
-import { mkdir, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, open, opendir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin"
@@ -343,6 +343,19 @@ export async function verifyHumanAnswerBridge(body: import("../missions/human-an
   return false
 }
 
+async function registryDirectoryAbsent(directory: string): Promise<boolean> {
+  for (let current = directory;; current = path.dirname(current)) {
+    const entry = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    if (entry) {
+      if (current === directory) return false
+      return entry.isDirectory() || entry.isSymbolicLink() && (await stat(current)).isDirectory()
+    }
+    if (current === path.dirname(current)) return false
+  }
+}
+
 async function registrations({ pruneStale = true, strict }: { pruneStale?: boolean; strict?: "mission" | "memory" } = {},
   signal?: AbortSignal, checkCurrent = () => signal?.throwIfAborted()): Promise<DiscoveredBridgeRegistration[]> {
   const found: DiscoveredBridgeRegistration[] = []
@@ -375,7 +388,8 @@ async function registrations({ pruneStale = true, strict }: { pruneStale?: boole
       }
     } catch (error) {
       checkCurrent()
-      if (strict && ((error as NodeJS.ErrnoException).code !== "ENOENT" || strict === "memory" && opened)) throw error
+      if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (strict === "memory" && (opened || !await registryDirectoryAbsent(directory))) throw error
       continue
     }
     entries.sort((left, right) => right.startedAt - left.startedAt)
@@ -436,7 +450,8 @@ async function callBridge(
   signal?: AbortSignal,
 ): Promise<{ status: number; body: BridgeResponse }> {
   signal?.throwIfAborted()
-  const rejectRedirects = body.mode === "developer-restart" || body.mode === "developer-reconnect"
+  const rejectRedirects = body.mode === "developer-restart" || body.mode === "developer-reconnect" ||
+    typeof body.mode === "string" && body.mode.startsWith("memory-")
   if (registration[WINDOWS_INTEROP]) return callWindowsBridge(registration, body, timeoutMs, signal, rejectRedirects)
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
   const response = await fetch(registration.url, {

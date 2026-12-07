@@ -324,13 +324,15 @@ The native plugin awaits `memory-context` through the authenticated bridge befor
 every prompt admission, including children outside the proxy. A single registered
 backend checks ownership in that call; multiple registrations use `memory-probe`
 and require one owner and verified non-ownership from all peers. A verified native
-session-not-found response or a confirmed location elsewhere establishes
-non-ownership. Unreadable registries, unverified responses and discovery limits
-leave ownership unknown. The context call reuses its initial authorized
-directory for the scope reads and rechecks session
-ownership, project identity and enablement before returning titles. A session
-move during capability discovery can invalidate that directory; the hook attempts
-removal within the shared budget and the next admission resolves the new location.
+session-not-found response or a confirmed, well-formed Location elsewhere
+establishes non-ownership. A worktree inventory miss needs a fresh read.
+Unreadable registries, redirects, unverified responses and discovery limits
+leave ownership unknown. The context call rechecks ownership before opening
+storage when capability discovery made a native request. A cached capability
+answer on the current connection lets it reuse the initial authorized directory.
+The call rechecks session ownership, project identity and enablement before
+returning titles. If a move invalidates the directory, the hook attempts removal
+within the shared budget; the next admission resolves the new Location.
 The bridge uses the same capability and scope projection as direct sends.
 The hook shares the two-second memory budget across discovery, publication and
 cleanup. Content-free plugin warnings distinguish retrieval timeout from

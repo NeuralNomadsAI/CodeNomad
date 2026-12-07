@@ -499,6 +499,7 @@ impl HistoryInventory {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResolveMode {
     Validated,
+    FreshMiss,
     RegisteredFirst,
     RegisteredOnly,
 }
@@ -509,7 +510,7 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
 
 /// Checks Location ownership without looking up checkout metadata for the exact opened root.
 pub(crate) async fn resolve_owned_directory(app: &App, w: &Workspace, directory: &str) -> Result<Option<String>, ()> {
-    Ok(resolve_location(app, w, directory, true, ResolveMode::Validated).await?.map(|owner| match owner {
+    Ok(resolve_location(app, w, directory, true, ResolveMode::FreshMiss).await?.map(|owner| match owner {
         LocationOwner::OpenedRoot => w.path.to_string_lossy().into_owned(),
         LocationOwner::Checkout(owned) => owned.directory,
     }))
@@ -687,7 +688,7 @@ async fn resolve_location(
         let opened = root.clone();
         let res_owned = resolved.clone();
         let check_root = hit.from_cache;
-        let verify_miss = strict && (!hit.from_cache || hit.refreshed_on_miss);
+        let verify_miss = strict && (!hit.from_cache || hit.refreshed_on_miss && mode != ResolveMode::FreshMiss);
         super::inventory::inventory_read(move || {
             let live = !check_root || cat.root_live_for(&opened);
             let owner = if live { catalogue_checkout(&cat, &res_owned, verify_miss)? } else { None };
@@ -702,11 +703,11 @@ async fn resolve_location(
             checkout,
         })));
     }
-    if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
-        let retry_mode = if root_live {
-            crate::worktrees::linked::ReadMode::RefreshOnMiss(hit.generation)
+    if hit.from_cache && (mode == ResolveMode::FreshMiss || !root_live || !hit.refreshed_on_miss) {
+        let retry_mode = if root_live && mode != ResolveMode::FreshMiss {
+            ReadMode::RefreshOnMiss(hit.generation)
         } else {
-            crate::worktrees::linked::ReadMode::Fresh
+            ReadMode::Fresh
         };
         let refreshed =
             crate::automation::diagnostics::suppress(crate::worktrees::linked::http_read(app, w, retry_mode))

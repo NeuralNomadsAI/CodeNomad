@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
@@ -19,6 +19,8 @@ import {
   formatInspection,
   publishAutomationBridge,
   removeLegacyAutomationPlugin,
+  requestMemoryContext,
+  sendMemoryInput,
   setupAutomationPlugin,
   sendMissionInput,
 } from "./automation-plugin"
@@ -77,6 +79,59 @@ function isolateAutomationBridgeRegistry(root: string): () => void {
     else process.env.WSL_DISTRO_NAME = previousWslDistroName
   }
 }
+
+test("memory rejects a peer redirect without contacting its target or selecting the other backend", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-memory-redirect-"))
+  const restore = isolateAutomationBridgeRegistry(root)
+  const servers: http.Server[] = []
+  const registrations: Array<() => Promise<void>> = []
+  t.after(async () => {
+    await Promise.all(registrations.map(remove => remove()))
+    await Promise.all(servers.map(closeServer))
+    restore()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  let redirected = 0
+  const target = await listen(async () => { redirected++; return { result: { available: false } } })
+  servers.push(target.server)
+  const peer = await listen(async (_body, response) => {
+    response.statusCode = 307
+    response.setHeader("location", `${target.url}/not-the-registered-bridge`)
+    return {}
+  })
+  servers.push(peer.server)
+  const calls: unknown[] = []
+  const owner = await listen(async body => {
+    if (body.mode === "memory-probe") return { result: { available: true } }
+    calls.push(body.mode)
+    return { result: { supported: true, value: "private" } }
+  })
+  servers.push(owner.server)
+  for (const bridge of [owner, peer]) {
+    registrations.push(await publishAutomationBridge(createAutomationBridgeRegistration(bridge.url)))
+  }
+  await assert.rejects(requestMemoryContext("ses_child"), /exactly one owning/)
+  await assert.rejects(sendMemoryInput("ses_child", {
+    action: "save", scope: "global", content: { title: "Test", type: "fact", text: "Verify ownership." },
+  }), /exactly one owning/)
+  assert.equal(redirected, 0, "the redirect target must not receive the bridge request or token")
+  assert.deepEqual(calls, [], "the peer's ownership stays unknown")
+})
+
+test("memory distinguishes a missing backend registry from a dangling registry link", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-memory-registry-link-"))
+  const restore = isolateAutomationBridgeRegistry(root)
+  t.after(async () => {
+    restore()
+    await rm(root, { recursive: true, force: true })
+  })
+  const directory = automationBridgeDirectory()
+  await assert.rejects(requestMemoryContext("ses_child"), /exactly one owning/)
+  await mkdir(path.dirname(directory), { recursive: true })
+  await symlink(path.join(root, "unavailable"), directory, process.platform === "win32" ? "junction" : "dir")
+  await assert.rejects(requestMemoryContext("ses_child"), { code: "ENOENT" })
+})
 
 test("validates Developer Mode actions", () => {
   assert.deepEqual(parseDeveloperAction({ action: "type", ref: "e4", text: "CodeNomad" }), {
