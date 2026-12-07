@@ -92,7 +92,7 @@ export async function admissions() {
       assert.equal(inspected.mission.coordinatorSessionId, coordinator.id)
       await play(inspected.mission)
       gate("authenticated first Play of the attached conversation admits one native turn and replays its exact receipt")
-      await setConfig("server", { environmentVariables: { MISSION_FIXTURE: "first" } })
+      await setConfig("server", { environmentVariables: { CN_MIGRATION_TEST: "first" } })
       stage = "explicit independent root assignment"
       const existingActor = await client.session.create({ location, title: "Existing durable fixture actor", ...task.execution })
       const delegated = await invoke("delegate", { ...task, targetSessionID: existingActor.id })
@@ -107,7 +107,7 @@ export async function admissions() {
       assert.deepEqual(delegated.mission.tasks.find(value => value.key === task.taskKey).executionMode, task.executionMode)
       gate("explicit independent root selection and variant persistence")
       await probeEnvironment(actorID, "first")
-      await setConfig("server", { environmentVariables: { MISSION_FIXTURE: "changed" } })
+      await setConfig("server", { environmentVariables: { CN_MIGRATION_TEST: "changed" } })
       stage = "busy independent root queue and environment"
       blockNext()
       await client.session.prompt({ sessionID: actorID, text: "Busy actor" })

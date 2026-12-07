@@ -8,7 +8,7 @@ export async function presence() {
   let blockedSyntheticPath
   let refusedAdmissions = 0
   await withMissionTools(async fixture => {
-    const { client, location, play, requests, until, setConfig, probeEnvironment, activation,
+    const { client, location, play, requests, until, setConfig, probeEnvironment, activation, reload, observedPresence,
       blockNext, hideBridge, hidePresence, heldSessions, release } = fixture
     const coordinator = await client.session.create({ location, title: "Missions fixture coordinator" })
     const invoke = (tool, input, sessionID = coordinator.id, callID) =>
@@ -16,7 +16,7 @@ export async function presence() {
     let stage = "setup"
     try {
       const info = await client.server.info()
-      await setConfig("server", { environmentVariables: { MISSION_FIXTURE: "changed" } })
+      await setConfig("server", { environmentVariables: { CN_MIGRATION_TEST: "changed" } })
       const started = await invoke("inspect", { start: { objective: "Check durable reports", template: "custom" } })
       await play(started.mission)
       const existingActor = await client.session.create({ location, title: "Existing durable fixture actor", ...task.execution })
@@ -28,17 +28,14 @@ export async function presence() {
       const selectedModel = task.execution.model
       const reloadWithoutPresence = async assertRetained => {
         const previous = await activation()
+        await until(async () => await observedPresence() === "present", "the activation acknowledges the lease")
         const restorePresence = await hidePresence()
         let reloaded
         try {
+          await until(async () => await observedPresence() === "absent", "the activation reconciles without a lease")
+          assert.equal(await activation(), previous, "The same activation observes lease loss")
           await assertRetained()
-          await client.location.reload({ signal: AbortSignal.timeout(20_000) })
-          // The fixture RPC nonce belongs to its native Location's setup scope.
-          // The shipped Missions RPC must answer in the renewed scope too.
-          reloaded = await until(async () => {
-            const current = await activation().catch(() => undefined)
-            return current && current !== previous && await readSnapshot().catch(() => undefined)
-          }, "a fresh native plugin activation serves the Missions snapshot")
+          reloaded = await reload(previous)
         } finally { await restorePresence() }
         await until(async () => {
           const { catalog } = await invoke("inspect", { catalog: true })
@@ -54,6 +51,17 @@ export async function presence() {
         await invoke("delegate", { ...task, taskKey, targetSessionID: actorID })
         await client.session.wait({ sessionID: actorID }, { signal: AbortSignal.timeout(20_000) })
         return { taskKey, outcome: "completed", summary: `Recovered report ${taskKey}` }
+      }
+      const parkReport = async (input, turnMark) => {
+        const refusalMark = refusedAdmissions
+        blockedSyntheticPath = `/api/session/${coordinator.id}/synthetic`
+        assert.equal((await invoke("report", input, actorID)).disposition, "reported")
+        assert.ok(refusedAdmissions > refusalMark, "The relay refused native admission")
+        const pending = await savedReport(input.taskKey)
+        assert.equal(pending.summary, input.summary)
+        assert.equal(pending.notificationStatus, "pending")
+        assert.equal(coordinatorTurns().length, turnMark, "A pending report does not wake the coordinator")
+        return pending
       }
       const correlatedMessage = async taskKey => {
         const transcript = await client.message.list({ sessionID: coordinator.id, limit: { order: "asc", limit: 100 } })
@@ -97,6 +105,17 @@ export async function presence() {
           }
         } finally { await restoreBridge() }
         await assertReplay(fallback, turnMark, messageID)
+
+        // A newly parked report can only reach the coordinator through a
+        // background pass. Its no-effect replay waits behind that pass's lock.
+        const witness = await prepareReport(`${fallback.taskKey}-witness`)
+        const witnessMark = coordinatorTurns().length
+        await parkReport(witness, witnessMark)
+        blockedSyntheticPath = undefined
+        const witnessMessage = await awaitDelivery(witness, witnessMark)
+        await assertReplay(witness, witnessMark, witnessMessage)
+        assert.equal(coordinatorTurns().length, turnMark + 2, "Only the fallback and the witness wake the coordinator")
+        assert.equal(await correlatedMessage(fallback.taskKey), messageID)
         gate(`native fallback retains one correlated message after bridge return (plugin reload=${restart})`)
       }
 
@@ -107,14 +126,7 @@ export async function presence() {
         const taskKey = restart ? "outbox-restart" : "outbox-live"
         const input = await prepareReport(taskKey)
         const turnMark = coordinatorTurns().length
-        const refusalMark = refusedAdmissions
-        blockedSyntheticPath = `/api/session/${coordinator.id}/synthetic`
-        assert.equal((await invoke("report", input, actorID)).disposition, "reported")
-        assert.ok(refusedAdmissions > refusalMark, "The backend attempted native admission and the relay refused it")
-        const pending = await savedReport(taskKey)
-        assert.equal(pending.summary, input.summary)
-        assert.equal(pending.notificationStatus, "pending")
-        assert.equal(coordinatorTurns().length, turnMark, "A pending report does not wake the coordinator")
+        const pending = await parkReport(input, turnMark)
         if (restart) {
           const reloaded = await reloadWithoutPresence(async () => {
             assert.deepEqual(await savedReport(taskKey), pending, "Presence loss retains the pending report")
@@ -152,7 +164,7 @@ export async function presence() {
       await client.session.prompt({ sessionID: managedReuseSession, text: "Busy managed actor before reused assignment" })
       await until(() => heldSessions.size > 0)
       const beforeManagedReuse = await client.session.list({ location, limit: 32 })
-      await setConfig("server", { environmentVariables: { MISSION_FIXTURE: "managed-reuse-fresh" } })
+      await setConfig("server", { environmentVariables: { CN_MIGRATION_TEST: "managed-reuse-fresh" } })
       const reusedManagedInput = { ...task, taskKey: "managed-reuse-queued", targetSessionID: managedReuseSession,
         executionMode: { kind: "independent", reason: "existing-root", explanation: "Reuse the same managed actor's durable native context without creating another root or changing its profile." } }
       const reusedManaged = await invoke("delegate", reusedManagedInput)

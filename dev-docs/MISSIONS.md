@@ -1358,6 +1358,8 @@ The outbox must wake the coordinator exactly once without another report call
 or human prompt. Exact replay preserves one correlated native message. A
 separate check qualifies the native fallback with the bridge absent and exact
 replay after the bridge returns, with and without a fresh plugin activation.
+The fixture observes reconciliation with an absent lease before reload and uses
+a second pending report to witness an outbox pass before rechecking fallback.
 
 ## Native execution and new-mission policy
 

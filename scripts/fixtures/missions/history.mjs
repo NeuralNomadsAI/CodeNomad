@@ -9,7 +9,7 @@ const gate = label => console.log(`PASS ${label}`)
 
 export async function history() {
   await withMissionTools(async fixture => {
-    const { client, root, location, http, missionURL, play, requests, until, createPrepared, invoke } = fixture
+    const { client, root, location, http, missionURL, play, requests, reload, createPrepared, invoke } = fixture
     let stage = "setup"
     try {
       stage = "finished mission history and journal index"
@@ -57,8 +57,7 @@ export async function history() {
       } finally {
         seeding.close()
       }
-      await client.location.reload({ signal: AbortSignal.timeout(30_000) })
-      await until(async () => { try { return Boolean(await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })) } catch { return false } })
+      await reload()
       const live = (await createPrepared({ requestID: "native-history-live", objective: "Live beside history", template: "custom" })).mission
       const liveCoordinator = live.coordinatorSessionId
       await play(live)

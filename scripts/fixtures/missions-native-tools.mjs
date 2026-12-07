@@ -13,6 +13,10 @@ export const invocation = {
   id: "missions.fixture",
   methods: {
     activation: { input: { type: "object" }, output: { type: "string" } },
+    observedPresence: {
+      input: { type: "object", properties: { directory: { type: "string" } }, required: ["directory"] },
+      output: { type: "string", enum: ["present", "absent", "unconfirmed"] },
+    },
     invoke: { input: { type: "object" }, output: { type: "string" } },
     panelShape: { input: { type: "object" }, output: CODENOMAD_MISSIONS_RPC.methods.panelPage.output },
   },
@@ -53,6 +57,16 @@ export function withMissionTools(run, options) {
           const activation = randomUUID()
           yield* ctx.rpc.register(Rpc.define(${JSON.stringify(invocation)}), {
             activation: () => Effect.succeed(activation),
+            observedPresence: ({ directory }) => Effect.sync(() => {
+              // Followers publish their acknowledgement after the retention decision.
+              const presence = globalThis[Symbol.for("codenomad.desktop-plugin-presence.snapshot.v2")]?.get(directory)
+              if (!presence?.followers.size || presence.pending) return "unconfirmed"
+              const followers = [...presence.followers]
+              if (presence.leases.length === 0)
+                return followers.every(follower => follower.acknowledged.size === 0) ? "absent" : "unconfirmed"
+              return followers.every(follower => presence.leases.every(lease => follower.acknowledged.has(lease)))
+                ? "present" : "unconfirmed"
+            }),
             invoke: Effect.fn(function*(input) {
               const signal = yield* Effect.abortSignal
               const tool = (yield* ctx.tool.list()).find(tool => tool.id === "mission_" + input.tool)
@@ -124,7 +138,7 @@ export function withMissionTools(run, options) {
       const directory = await mkdtemp(path.join(root, "environment-probe-"))
       const file = path.join(directory, "environment.json")
       await writeFile(path.join(directory, "probe.cjs"),
-        `require("node:fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.env.MISSION_FIXTURE ?? null))`)
+        `require("node:fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.env.CN_MIGRATION_TEST ?? null))`)
       const id = `msg_${randomUUID().replaceAll("-", "")}`
       await client.session.shell({ sessionID, id, command: `node ${path.basename(directory)}/probe.cjs` }, { signal })
       const completed = await until(async () => {
@@ -153,16 +167,29 @@ export function withMissionTools(run, options) {
     }
     const hideBridge = () => hideOwnedFile(path.join(root, process.platform === "win32"
       ? "AppData/Local/CodeNomad/automation-bridges" : ".config/codenomad/automation-bridges"), ".json")
-    const hidePresence = async () => {
+    const presenceDirectory = async () => {
       const shim = await readFile(path.join(root, "config", "plugins", "codenomad-missions.ts"), "utf8")
       const [, presence] = shim.match(/export default desktopPlugin\(("(?:[^"\\]|\\.)+")/) ?? []
       assert(presence, "Expected the fixture's managed plugin shim to name one presence directory")
-      return hideOwnedFile(JSON.parse(presence), ".lease")
+      const directory = JSON.parse(presence)
+      fixturePath(root, directory)
+      return directory
+    }
+    const hidePresence = async () => hideOwnedFile(await presenceDirectory(), ".lease")
+    const observedPresence = async () =>
+      invokeRpc.observedPresence({ directory: await presenceDirectory() }, { location, signal })
+    const activation = () => invokeRpc.activation({}, { location, signal })
+    const reload = async (before = undefined) => {
+      const previous = before ?? await activation()
+      await client.location.reload({ signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) })
+      return until(async () => {
+        const current = await activation().catch(() => undefined)
+        return current && current !== previous && await rpc.snapshot({}, { location, signal }).catch(() => undefined)
+      }, "a fresh native plugin activation serves the Missions snapshot")
     }
     try {
-      const activation = () => invokeRpc.activation({}, { location, signal })
-      return await run({ ...fixture, rpc, activation, invoke, createPrepared, play, setConfig, probeEnvironment, requests, blockSessions,
-        heldSessions, blockNext, release, hideBridge, hidePresence })
+      return await run({ ...fixture, rpc, activation, reload, observedPresence, invoke, createPrepared, play,
+        setConfig, probeEnvironment, requests, blockSessions, heldSessions, blockNext, release, hideBridge, hidePresence })
     } finally {
       for (const id of heldSessions.keys()) release(id)
     }
