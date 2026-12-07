@@ -41,8 +41,11 @@ dispatched delete (`packages/rune-app/src/workspace/state/drafts/capture.rs`).
 The server verifies exact placement and a
 worktree deletion permit. It excludes favorites, archived sessions, forks,
 schedule carriers and staged reverts, and requires complete empty child and
-message pages, empty Form/permission queues and inbox, and inactive native
-execution. The final message and favorite checks precede removal
+message pages, an empty candidate Form queue and inbox, and inactive native
+execution. The permission read must match the candidate's directory. A
+permission row blocks cleanup if its `sessionID` matches the candidate or
+is missing or non-string. Permissions with another string ID can remain
+queued. The final message and favorite checks precede removal
 (`packages/rune-app/src/shell/blank_cleanup/`,
 `packages/server-rs/src/sessions/cleanup.rs`).
 
@@ -92,8 +95,13 @@ original association.
 A closed occurrence stashes its draft bundles. Opening in the same project
 can claim eligible bundles after loading its own snapshot. An exact saved
 workspace ID establishes precedence for that occurrence; folder-only
-fallback fills untouched slots. A failed or early close returns undelivered
-bundles, and a delivered bundle follows the receiving occurrence.
+fallback fills untouched slots. While delivery is pending, snapshots preserve
+each distinct eligible claimed bundle once for restart, reconciling pending
+copies across matching open and stashed tabs
+(`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
+`packages/rune-app/src/workspace/state/snapshot.rs`). A failed or early close
+returns undelivered bundles, and a delivered bundle follows the receiving
+occurrence.
 
 Clearing or sending a draft derived from a restored copy retires matching
 copies, preserving independently edited sibling drafts. The snapshot keeps a

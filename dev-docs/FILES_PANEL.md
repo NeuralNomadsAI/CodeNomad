@@ -26,11 +26,12 @@ Changes has separate staged and unstaged disclosures, with commit actions in
 the staged section. Identical status inventories preserve the projection;
 changed inventories reuse equal rows. Each section shows 200 rows initially,
 plus pinned selection/preview rows. Show more reveals the next 200 hidden
-rows and focuses the first. Range selection follows the visible window, while
-counts cover the entire filtered inventory. Pins survive selection and preview
-changes while their row remains in the inventory. After removal, row focus
-prefers the same file, a following row or Show more, then a preceding row or
-the section header (`packages/rune-app/src/git/changes.rs`,
+rows and focuses the first. Shift ranges use both sections' row windows even
+when a section is collapsed. A bulk stage or unstage can therefore include
+hidden files. Counts cover the entire filtered inventory. Pins survive
+selection and preview changes while their row remains in the inventory.
+After removal, row focus prefers the same file, a following row or Show
+more, then a preceding row or the section header (`packages/rune-app/src/git/changes.rs`,
 `packages/rune-app/src/git/view/changes_panel.rs`).
 
 ## Folders without a repository

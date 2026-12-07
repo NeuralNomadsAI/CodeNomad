@@ -34,7 +34,8 @@ generic RPC access closed.
 - `message-storage.ts`: bounded native message relation for inline content and ordinal `session_part` rows followed by any inline tail; schema inspection selects the stored representation. Headers account for both stores before JSON materialization. Invalid part ownership, type or call identity is refused. Metadata-only rowid/sequence seeks retain their native tables.
 - `claim-fence.ts`: native execution-claim and database-identity checks.
 - `service.ts`: database connection and a fresh `ctx.storage` challenge.
-- `isolated-store.ts`: in-memory-only test adapter; never a live write bypass.
+- `isolated-store.ts`: test adapter that starts its own transaction on a
+  single in-memory database.
 - `plugin.ts`: native RPC registration and post-commit notifications.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
   assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
@@ -171,7 +172,9 @@ a missing boundary row leaves the full sequence visible.
   such as mismatched location or unsupported storage.
 
 Generation annotations (`generationKey`, `parentKeys`, `otherRefs`) appear only on
-proven images; other images are `origin: "unverifiable"` and keep their pixels.
+proven images; other image entries are `origin: "unverifiable"`. The gallery can
+list an image whose URI cannot be embedded; `imageRead` returns
+`blocked: unavailable` for it.
 The proof covers the window rows, up to 32 older assistant rows within 32 MiB, and
 one scan of at most 4,096 synthetic rows from the lowest covered `seq` to `through`,
 decoded by SQLite only for rows of at most 64 KiB. A read of file `F` over
