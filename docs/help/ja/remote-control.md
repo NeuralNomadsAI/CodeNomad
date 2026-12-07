@@ -8,7 +8,7 @@
 ./codenomad-rs serve --remote-control
 ```
 
-表示されたリンクを各端末で開きます。端末をもう 1 台追加するには `./codenomad-rs pair` を実行します。
+表示されたリンクを 1 台の端末で開きます。ほかの端末では、1 台ごとに `./codenomad-rs pair` を実行し、その端末で新しいリンクを開きます。
 
 ## 開始してペアリングする {#start-and-pair}
 

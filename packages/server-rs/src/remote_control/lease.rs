@@ -63,6 +63,10 @@ impl OwnerLease {
         }
     }
 
+    pub(super) fn is_owner(&self) -> bool {
+        self.owner() == Some(self.pid)
+    }
+
     /// Non-blocking async wrapper around `try_acquire` that keeps `guard` held inside the
     /// blocking task until the OS lock acquisition completes.
     pub async fn try_acquire_guarded(

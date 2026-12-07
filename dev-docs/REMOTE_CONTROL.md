@@ -66,8 +66,8 @@ override them. An unknown value refuses startup.
 ## Rust server CLI
 
 - `codenomad-rs serve --remote-control` (`CLI_REMOTE_CONTROL`) opts into launch-resume under the existing owner lease. Startup continues serving locally if the lease is held or the tunnel fails to connect. Administrator-disabled policy refuses this switch. Without a password, the loopback UI accepts only a bootstrap token if one was requested.
-- `codenomad-rs pair [--config <path>]` (`CLI_CONFIG`) issues a fresh five-minute, single-use link on the running tunnel. Launch and `pair` print links and QR codes only to a terminal.
-- The local HTTP listener alone mounts `POST /api/remote-control/local-pair`. It requires a loopback socket and authenticates a nonce with a constant-time HMAC check; the CLI authenticates the reply with the same per-run secret. One server per config directory registers its listener port and secret in private `remote-control-cli.json` (0600 on Unix; inherited private ACL on Windows) and removes the record on shutdown. TLS listeners, tunnel ingress, device requests and browser requests cannot issue links through it.
+- `codenomad-rs pair [--config <path>]` (`CLI_CONFIG`) issues a fresh five-minute link for one device. Launch and `pair` print links and QR codes only to a terminal.
+- The local HTTP listener alone mounts `POST /api/remote-control/local-pair`. It requires a loopback socket and authenticates a nonce with a constant-time HMAC check; the CLI authenticates the reply with the same secret. The active tunnel's launch-lease owner publishes its listener port and secret in private `remote-control-cli.json` (0600 on Unix; inherited private ACL on Windows). It removes the record when the tunnel stops, before releasing the lease. TLS listeners, tunnel ingress, device requests and browser requests cannot issue links through it.
 
 ## Admission
 

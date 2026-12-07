@@ -8,7 +8,7 @@ Remote Control ले paired browser वा desktop client लाई inbound net
 ./codenomad-rs serve --remote-control
 ```
 
-छापिएको लिंक प्रत्येक उपकरणमा खोल्नुहोस्। अर्को उपकरण थप्न: `./codenomad-rs pair`।
+छापिएको लिंक एउटा उपकरणमा खोल्नुहोस्। प्रत्येक थप उपकरणका लागि `./codenomad-rs pair` चलाउनुहोस् र त्यस उपकरणमा नयाँ लिंक खोल्नुहोस्।
 
 ## सुरु र pair गर्नुहोस् {#start-and-pair}
 

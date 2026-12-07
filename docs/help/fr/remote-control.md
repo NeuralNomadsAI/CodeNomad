@@ -8,7 +8,7 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 ./codenomad-rs serve --remote-control
 ```
 
-Sur chaque appareil, ouvrez le lien affiché. Pour ajouter un autre appareil : `./codenomad-rs pair`.
+Ouvrez le lien affiché sur un appareil. Pour chaque autre appareil, exécutez `./codenomad-rs pair` et ouvrez le nouveau lien sur cet appareil.
 
 ## Démarrer et appairer {#start-and-pair}
 

@@ -58,7 +58,7 @@ const OPTIONS: [(&str, Kind, &str); 28] = [
 
 pub enum Command {
     Serve(Box<Launch>),
-    Pair(PathBuf),
+    Pair(Location),
     /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
     Upgrade(super::upgrade::Options),
     /// `--version` or `--help`: printed, exit 0.
@@ -139,7 +139,7 @@ fn parse_with_env(
         if crate::bench::native_endpoint_set() {
             return Err("The pair command is unavailable in a bench launch".into());
         }
-        return Ok(Command::Pair(settings().base));
+        return Ok(Command::Pair(settings()));
     }
     if let Some(raw_feed) = given.get("upgrade") {
         let feed = match raw_feed.as_deref() {

@@ -103,7 +103,12 @@ pub(super) fn build_test_app(dir: &PathBuf, origins: Vec<String>, disabled_by_ad
     build_test_app_with_port(dir, 0, origins, disabled_by_admin)
 }
 
-fn build_test_app_with_port(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: bool) -> Shared {
+pub(super) fn build_test_app_with_port(
+    dir: &PathBuf,
+    port: u16,
+    origins: Vec<String>,
+    disabled_by_admin: bool,
+) -> Shared {
     let origin = origins.first().cloned().unwrap_or_default();
     let devices = auth::devices::open_for_test_with_policy(dir, origin, origins, disabled_by_admin);
     let auth = auth::Auth::new(auth::Settings {

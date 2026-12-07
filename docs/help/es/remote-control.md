@@ -8,7 +8,7 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 ./codenomad-rs serve --remote-control
 ```
 
-En cada dispositivo, abre el enlace que se muestra. Para añadir otro dispositivo: `./codenomad-rs pair`.
+Abre el enlace que se muestra en un dispositivo. Para cada dispositivo adicional, ejecuta `./codenomad-rs pair` y abre el enlace nuevo en ese dispositivo.
 
 ## Iniciar y emparejar {#start-and-pair}
 

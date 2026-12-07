@@ -64,6 +64,8 @@ struct ManagerState {
     error: Option<String>,
     last_connected_at: Option<String>,
     tunnel: Option<Arc<ActiveTunnel>>,
+    cli_pairing_enabled: bool,
+    cli_pairing: Option<cli_pair::Registration>,
     starting: Option<InFlightStart>,
     start_request: Option<Uuid>,
     pending_start_request: Option<Uuid>,
@@ -72,6 +74,11 @@ struct ManagerState {
 }
 
 impl ManagerState {
+    fn take_tunnel(&mut self) -> Option<Arc<ActiveTunnel>> {
+        self.cli_pairing = None;
+        self.tunnel.take()
+    }
+
     fn register_closing(&mut self, rx: watch::Receiver<bool>) -> (u64, Option<watch::Receiver<bool>>) {
         self.next_close_id = self.next_close_id.wrapping_add(1);
         let id = self.next_close_id;
@@ -160,6 +167,7 @@ impl Drop for StartingGuard {
             if state.generation == self.generation {
                 if state.enabled {
                     state.enabled = false;
+                    state.cli_pairing = None;
                     state.error = Some(msg);
                 }
                 let (close_tx, close_rx) = watch::channel(false);
@@ -280,6 +288,25 @@ impl Manager {
         self.ingress.attach_router(router);
     }
 
+    pub fn enable_cli_pairing(&self) {
+        self.state.lock().unwrap().cli_pairing_enabled = true;
+    }
+
+    fn register_cli_pairing(&self, app: &Shared, state: &mut ManagerState) {
+        if state.cli_pairing_enabled
+            && state.enabled
+            && state.tunnel.is_some()
+            && state.cli_pairing.is_none()
+            && self.lease.read().unwrap().is_owner()
+        {
+            // The state lock keeps publication ordered with Stop and lease release.
+            match cli_pair::Registration::publish(&app.data, app.port) {
+                Ok(registration) => state.cli_pairing = Some(registration),
+                Err(err) => eprintln!("Local pair command unavailable: {err}"),
+            }
+        }
+    }
+
     pub fn ingress_port(&self) -> Option<u16> {
         self.ingress.port()
     }
@@ -309,10 +336,8 @@ impl Manager {
         (state.enabled).then(|| state.tunnel.as_ref().map(|t| t.url.clone())).flatten()
     }
 
-    fn issue_cli_pairing(&self, app: &Shared) -> Result<Value, &'static str> {
+    fn issue_cli_pairing(app: &Shared, state: &ManagerState) -> Result<Value, &'static str> {
         let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
-        // Keep the tunnel current until the pairing code has been installed.
-        let state = self.state.lock().unwrap();
         let mut devices = devices.lock().unwrap();
         if devices.disabled_by_admin {
             return Err(REMOTE_CONTROL_DISABLED);
@@ -539,6 +564,9 @@ impl Manager {
                                 state.start_request = request;
                             }
                             state.error = None;
+                            if acquired {
+                                app_task.remote_control.register_cli_pairing(&app_task, &mut state);
+                            }
                             Ok(state.generation)
                         }
                     };
@@ -705,7 +733,7 @@ impl Manager {
                     s.cleanup.clone()
                 });
                 let (close_id, prev_closing) = state.register_closing(close_rx_for_task);
-                (state.generation, close_id, state.tunnel.take(), prev_cleanup, prev_closing)
+                (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing)
             };
             app_task.remote_control.spawn_release(
                 &app_task,
@@ -756,7 +784,7 @@ impl Manager {
                 s.cleanup.clone()
             });
             let (close_id, prev_closing) = state.register_closing(close_rx.clone());
-            (state.generation, close_id, state.tunnel.take(), prev_cleanup, prev_closing)
+            (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing)
         };
         app.previews.revoke_devices();
         if let Some(devices) = &app.devices {
@@ -944,6 +972,7 @@ impl Manager {
                 });
                 self.ingress.set_origin(generation, Some(url));
                 state.tunnel = Some(active.clone());
+                self.register_cli_pairing(app, &mut state);
                 state.last_connected_at = Some(crate::now());
                 Some(active)
             }
@@ -988,7 +1017,7 @@ impl Manager {
             let mut state = self.state.lock().unwrap();
             if let Some(active) = state.tunnel.as_ref().filter(|t| t.id == active_id) {
                 let gen_id = active.generation;
-                state.tunnel = None;
+                state.take_tunnel();
                 state.enabled = false;
                 state.error = Some(err.unwrap_or_else(|| "Remote Control tunnel stopped".to_owned()));
                 let (close_id, prev_closing) = state.register_closing(close_rx);

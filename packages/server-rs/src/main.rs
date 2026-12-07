@@ -67,8 +67,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
             Ok(host::cli::Command::Serve(launch)) => *launch,
-            Ok(host::cli::Command::Pair(data)) => {
-                if let Err(message) = remote_control::cli_pair::command(&data).await {
+            Ok(host::cli::Command::Pair(location)) => {
+                if let Err(message) = remote_control::cli_pair::command(&location).await {
                     eprintln!("error: {message}");
                     std::process::exit(1);
                 }
@@ -261,19 +261,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         }
         tokio::spawn(tls.serve(remote_router, shutdown.clone()))
     });
-    let pairing = if launch.serve && !bench::native_endpoint_set() {
-        match remote_control::cli_pair::Registration::publish(&state.data, port) {
-            Ok(registration) => Some(registration),
-            Err(err) => {
-                if launch.remote_control {
-                    eprintln!("Local pair command unavailable: {err}");
-                }
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let cli_pairing = launch.serve && !bench::native_endpoint_set();
     let ui = Arc::new(launch.ui);
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes
@@ -293,9 +281,11 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
             }
         })
         .layer(from_fn_with_state(state.clone(), auth::admit));
-    let local = match &pairing {
-        Some(registration) => local.merge(registration.routes()),
-        None => local,
+    let local = if cli_pairing {
+        state.remote_control.enable_cli_pairing();
+        local.merge(remote_control::cli_pair::routes())
+    } else {
+        local
     }
     .layer(from_fn_with_state(state.clone(), previews::admit_local))
     .layer(from_fn(panic_guard::catch))
@@ -333,7 +323,6 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         host::native_parent::close();
     })
     .await;
-    drop(pairing);
     shutdown.cancel();
     host::native_parent::close();
     browser_holds.await?;

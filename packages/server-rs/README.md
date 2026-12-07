@@ -12,7 +12,7 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 With HTTPS enabled, `--host 0.0.0.0` or `--host ::` listens on all interfaces for the selected address family. `CODENOMAD_LOCKED_HOST` takes precedence over `--host` and `CLI_HOST`. With `--host-from-config` and no address override, a native desktop launch uses `0.0.0.0` for `server.listeningMode: all` in the selected configuration, and `127.0.0.1` otherwise. Only local requests may change the saved listening mode. The HTTPS listener admits paired devices only; `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing. The local URL always points to the HTTP listener on `127.0.0.1`.
 
-Use `serve --generate-token` to set up a local password on first launch, or `serve --remote-control` for passwordless headless access through paired devices. Run `codenomad-rs pair` in a terminal on the host for another one-use link.
+Use `serve --generate-token` to set up a local password on first launch, or `serve --remote-control` for passwordless headless access through paired devices. Run `codenomad-rs pair` in a terminal on the host for a new one-use link for each additional device.
 
 `serve` reads `server.opencodeBinary` from the selected profile at startup. A saved custom executable takes precedence over automatic discovery; an empty selection, `opencode` or `opencode2` uses discovery.
 

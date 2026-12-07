@@ -8,7 +8,7 @@
 ./codenomad-rs serve --remote-control
 ```
 
-在每台设备上打开打印出的链接。要再添加一台设备，请运行 `./codenomad-rs pair`。
+在一台设备上打开打印出的链接。每添加一台设备，请运行 `./codenomad-rs pair`，并在该设备上打开新生成的链接。
 
 ## 启动和配对 {#start-and-pair}
 

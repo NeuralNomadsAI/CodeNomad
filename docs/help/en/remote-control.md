@@ -8,7 +8,7 @@ Remote Control lets a paired browser or desktop client use your running CodeNoma
 ./codenomad-rs serve --remote-control
 ```
 
-Open the printed link on each device. For one more device: `./codenomad-rs pair`.
+Open the printed link on one device. For each other device, run `./codenomad-rs pair` and open its new link.
 
 ## Start and pair {#start-and-pair}
 

@@ -8,7 +8,7 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 ./codenomad-rs serve --remote-control
 ```
 
-Öffnen Sie den ausgegebenen Link auf jedem Gerät. Für ein weiteres Gerät: `./codenomad-rs pair`.
+Öffnen Sie den ausgegebenen Link auf einem Gerät. Führen Sie für jedes weitere Gerät `./codenomad-rs pair` aus und öffnen Sie den neuen Link auf diesem Gerät.
 
 ## Starten und koppeln {#start-and-pair}
 

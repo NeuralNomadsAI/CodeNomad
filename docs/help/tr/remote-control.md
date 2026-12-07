@@ -8,7 +8,7 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 ./codenomad-rs serve --remote-control
 ```
 
-Yazdırılan bağlantıyı her cihazda açın. Bir cihaz daha eklemek için `./codenomad-rs pair` komutunu çalıştırın.
+Yazdırılan bağlantıyı bir cihazda açın. Diğer her cihaz için `./codenomad-rs pair` komutunu çalıştırıp yeni bağlantıyı o cihazda açın.
 
 ## Başlatın ve eşleştirin {#start-and-pair}
 

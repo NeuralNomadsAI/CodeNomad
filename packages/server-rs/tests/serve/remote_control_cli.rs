@@ -3,7 +3,7 @@ use std::{fs, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
 
 const EXE: &str = env!("CARGO_BIN_EXE_codenomad-rs");
-const LISTEN: &[&str] = &["--host=127.0.0.1", "--http=true", "--http-port=0", "--https=false"];
+const LISTEN: &[&str] = &["--host=127.0.0.1", "--http=true", "--http-port=0", "--https=true", "--https-port=0"];
 
 fn command(root: &Path) -> Command {
     let mut command = Command::new(EXE);
@@ -59,7 +59,7 @@ async fn cli_remote_control_parses_strict_switch_and_pair_config() {
         "No server password configured",
     )
     .await;
-    refused(command(&root).arg("pair"), "No running CodeNomad server for this configuration").await;
+    refused(command(&root).arg("pair"), "No running Remote Control tunnel for this configuration").await;
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -74,6 +74,8 @@ async fn cli_remote_control_allows_passwordless_start_without_opening_local_ui()
     });
     let ready = server.line().await;
     let local = ready.strip_prefix("Local Connection URL : ").unwrap();
+    let remote_ready = server.line().await;
+    let remote = remote_ready.strip_prefix("Remote Connection URL : ").unwrap();
     let client = client();
     let auth_status: serde_json::Value =
         client.get(format!("{local}/api/auth/status")).send().await.unwrap().json().await.unwrap();
@@ -85,13 +87,17 @@ async fn cli_remote_control_allows_passwordless_start_without_opening_local_ui()
         .await
         .unwrap();
     assert_eq!(login.status(), 401);
+    assert_eq!(client.get(format!("{local}/api/workspaces")).send().await.unwrap().status(), 401);
+    let ca = reqwest::Certificate::from_pem(&fs::read(server.config.join("tls/ca-cert.pem")).unwrap()).unwrap();
+    let https = reqwest::Client::builder().no_proxy().add_root_certificate(ca).build().unwrap();
+    assert_eq!(https.get(format!("{remote}/api/workspaces")).send().await.unwrap().status(), 401);
     assert!(!server.config.join("auth.json").exists());
     let config_file = server.config.join("config.yaml");
     let pair_registration = server.config.join("remote-control-cli.json");
-    assert!(pair_registration.exists());
+    assert!(!pair_registration.exists());
     refused(
         command(&root).env("CLI_CONFIG", root.join("other")).arg("pair").arg("--config").arg(config_file),
-        "in a terminal to see a pairing link",
+        "No running Remote Control tunnel for this configuration",
     )
     .await;
     server.stop_without_cleanup(b"").await;

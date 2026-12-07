@@ -1,6 +1,6 @@
 //! Local CLI pairing over the application's private loopback HTTP listener.
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, IsTerminal, Read},
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -22,16 +22,15 @@ use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Shared, auth, host};
+use crate::{Shared, auth, host, settings::document::Location};
 
-use super::tunnel::START_TIMEOUT;
+use super::{Manager, tunnel::START_TIMEOUT};
 
 const PATH: &str = "/api/remote-control/local-pair";
 const PROOF: &str = "x-codenomad-local-pair";
 const RECORD: &str = "remote-control-cli.json";
 const MAX_REPLY: usize = 4096;
-const NO_SERVER: &str = "No running CodeNomad server for this configuration";
-const PAIR_IN_TERMINAL: &str = "Run `codenomad-rs pair` in a terminal to see a pairing link.";
+const NO_SERVER: &str = "No running Remote Control tunnel for this configuration";
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Record {
@@ -56,40 +55,23 @@ impl Record {
     }
 }
 
-pub struct Registration {
+pub(super) struct Registration {
     path: PathBuf,
     record: Record,
-    _lock: File,
 }
 
 impl Registration {
-    pub fn publish(data: &Path, port: u16) -> io::Result<Self> {
-        let mut options = OpenOptions::new();
-        options.create(true).read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let lock = options.open(data.join("remote-control-cli.lock"))?;
-        lock.try_lock().map_err(io::Error::from)?;
+    pub(super) fn publish(data: &Path, port: u16) -> io::Result<Self> {
         let path = data.join(RECORD);
         let record = Record { port, secret: random()? };
         auth::tls::write_private(&path, &serde_json::to_vec(&record)?)?;
-        Ok(Self { path, record, _lock: lock })
-    }
-
-    pub fn routes(&self) -> Router<Shared> {
-        let record = self.record.clone();
-        // Mount this only on the local HTTP router, outside the UI session gate.
-        Router::new()
-            .route(PATH, post(move |State(app): State<Shared>, req: Request| async move { issue(&app, &record, req) }))
+        Ok(Self { path, record })
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        // The lock still belongs to this process while its registration is removed.
+        // The tunnel's launch lease is still held while its registration is removed.
         let _ = fs::remove_file(&self.path);
     }
 }
@@ -123,24 +105,33 @@ fn authorized(record: &Record, req: &Request) -> Option<[u8; 32]> {
     bool::from(record.proof(b"request", &nonce, b"").as_ref().ct_eq(&proof)).then_some(nonce)
 }
 
-fn issue(app: &Shared, record: &Record, req: Request) -> Response {
+/// Mounted only on the local HTTP listener, outside the UI session gate.
+pub fn routes() -> Router<Shared> {
+    Router::new().route(PATH, post(|State(app): State<Shared>, req: Request| async move { issue(&app, req) }))
+}
+
+fn issue(app: &Shared, req: Request) -> Response {
     let private = [(header::CACHE_CONTROL, "no-store")];
+    let state = app.remote_control.state.lock().unwrap();
+    let Some(record) = state.cli_pairing.as_ref().map(|registration| &registration.record) else {
+        return (StatusCode::NOT_FOUND, private).into_response();
+    };
     let Some(nonce) = authorized(record, &req) else {
         return (StatusCode::FORBIDDEN, private).into_response();
     };
-    let result = app.remote_control.issue_cli_pairing(app);
+    let result = Manager::issue_cli_pairing(app, &state);
     let body = serde_json::to_vec(&result).expect("pairing reply serializes");
     let proof = URL_SAFE_NO_PAD.encode(record.proof(b"reply", &nonce, &body).as_ref());
     (private, [(header::CONTENT_TYPE, "application/json")], [(PROOF, proof)], body).into_response()
 }
 
-pub async fn command(data: &Path) -> Result<(), String> {
-    let record = read_record(data).map_err(|err| match err.kind() {
+pub async fn command(location: &Location) -> Result<(), String> {
+    let record = read_record(&location.base).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::InvalidData => NO_SERVER.to_owned(),
         _ => format!("Could not read the local pair registration: {err}"),
     })?;
     if !io::stdout().is_terminal() {
-        return Err(PAIR_IN_TERMINAL.into());
+        return Err(terminal_hint(location));
     }
     let pairing = request(&record).await?;
     print_pairing(&pairing)
@@ -206,7 +197,7 @@ pub async fn start(app: Shared, shutdown: CancellationToken) {
     let result = match started {
         Ok(Ok(())) => show_startup_pairing(&app, io::stdout().is_terminal()),
         Ok(Err(message)) => Err(message),
-        Err(_) => Err("Timed out waiting for the tunnel. Use `codenomad-rs pair` once it connects.".into()),
+        Err(_) => Err(format!("Timed out waiting for the tunnel. {}", terminal_hint(&app.settings.location))),
     };
     if let Err(message) = result {
         eprintln!("Remote Control startup: {message}");
@@ -215,12 +206,25 @@ pub async fn start(app: Shared, shutdown: CancellationToken) {
 
 fn show_startup_pairing(app: &Shared, terminal: bool) -> Result<(), String> {
     if terminal {
-        let pairing = app.remote_control.issue_cli_pairing(app).map_err(str::to_owned)?;
+        let pairing = Manager::issue_cli_pairing(app, &app.remote_control.state.lock().unwrap())?;
         print_pairing(&pairing)
     } else {
-        host::line(PAIR_IN_TERMINAL);
+        host::line(&terminal_hint(&app.settings.location));
         Ok(())
     }
+}
+
+fn terminal_hint(location: &Location) -> String {
+    let mut command = String::from("codenomad-rs pair");
+    if location.config != Location::resolve("").config {
+        let path = location.config.to_string_lossy();
+        #[cfg(windows)]
+        let quoted = path.replace('\'', "''");
+        #[cfg(not(windows))]
+        let quoted = path.replace('\'', "'\\''");
+        command.push_str(&format!(" --config '{quoted}'"));
+    }
+    format!("Run `{command}` in a terminal to see a pairing link.")
 }
 
 fn print_pairing(pairing: &Value) -> Result<(), String> {
