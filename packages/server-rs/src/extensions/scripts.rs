@@ -382,11 +382,13 @@ pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failur
 
 /// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
 type FollowTarget = (String, crate::plugin_controls::snapshot::ControlLocation);
+/// Requests made meanwhile wait their turn, one per workspace and location (the latest one for each).
 struct Following {
     running: bool,
-    again: Option<(Principal, FollowTarget)>,
+    again: Vec<(Principal, FollowTarget)>,
 }
-static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: None });
+static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: Vec::new() });
+const FOLLOW_QUEUE: usize = 8;
 
 /// Checks, in the background, whether active integrations at `target`'s workspace and location ship newer
 /// versions of installed panels.
@@ -394,7 +396,13 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
     {
         let mut state = FOLLOWING.lock().unwrap();
         if state.running {
-            state.again = Some((principal.clone(), target));
+            let same = |(_, (workspace, location)): &(Principal, FollowTarget)| {
+                *workspace == target.0 && location.directory == target.1.directory
+            };
+            state.again.retain(|queued| !same(queued));
+            if state.again.len() < FOLLOW_QUEUE {
+                state.again.push((principal.clone(), target));
+            }
             return;
         }
         state.running = true;
@@ -404,7 +412,7 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
         loop {
             super::scripts_integration::follow_integration_panels(app.clone(), principal, target).await;
             let mut state = FOLLOWING.lock().unwrap();
-            match state.again.take() {
+            match (!state.again.is_empty()).then(|| state.again.remove(0)) {
                 Some(next) => (principal, target) = next,
                 None => {
                     state.running = false;
