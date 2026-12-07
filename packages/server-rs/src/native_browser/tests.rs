@@ -419,6 +419,8 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
     let log = executed.clone();
     let checked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let checked_flag = checked.clone();
+    let webkit = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let webkit_flag = webkit.clone();
     let probe_url = Arc::new(Mutex::new(String::from("https://example.test/start")));
     let url_cell = probe_url.clone();
     let witness = Arc::new(Mutex::new(String::from("witness:1")));
@@ -441,6 +443,9 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let cmd = params["command"].clone();
             log.lock().unwrap().push(cmd.clone());
             match cmd["action"].as_str().unwrap_or("") {
+                "press" | "screenshot" if webkit_flag.load(Ordering::Relaxed) => {
+                    Err("This browser action is not supported on this platform".into())
+                }
                 "click" if cmd["ref"] == "e_stale" => Err("Unknown or stale ref in this preview".into()),
                 "click" if cmd["ref"] == "e_file" => Err("e_file opens a native file picker, which agent actions cannot use".into()),
                 "click" if cmd["ref"] == "e_link" => {
@@ -565,6 +570,15 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let shot = tab.run(&json!({"action":{"type":"screenshot"}}), &owners).await;
             assert_eq!(shot["type"], "success");
             assert_eq!(shot["result"]["files"][0]["mime"], "image/png");
+
+            webkit.store(true, Ordering::Relaxed);
+            for action in [json!({"type":"press","key":"Enter"}), json!({"type":"screenshot"})] {
+                let refused = tab.run(&json!({"action":action}), &owners).await;
+                assert_eq!(refused["code"], "unsupported");
+                let message = refused["message"].as_str().unwrap();
+                assert!(message.contains("not available in the CodeNomad browser"));
+                assert!(message.contains("Windows Rune") && message.contains("Use snapshot or find"));
+            }
 
             // Clipboard shortcut refusal
             let refused = tab.run(&json!({"action":{"type":"press","key":"Control+C"}}), &owners).await;

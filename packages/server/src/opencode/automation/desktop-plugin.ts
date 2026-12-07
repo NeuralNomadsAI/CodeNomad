@@ -4,13 +4,14 @@ import { followPresence } from "../desktop-plugin-presence"
 
 const browserGuideKey = "codenomad.browser"
 const browserGuide = `OpenCode's browser skill documents tools.browser.* in Code Mode. The notes below describe CodeNomad's preview.
-A session exposes at most one visible preview. tabs.list/open/focus and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs.
+A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
+tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs.
 snapshot returns a bounded page accessibility outline with refs; find narrows it by text.
 Refs expire when the document changes, including on navigation or a submission that changes the document.
-Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, key and text input. macOS and Linux Rune (WebKit) lack those operations; only the scripted paths of click and fill can work there.
-click uses a script for boxless left-click targets and native select options. fill uses a scripted value setter for controls such as date and color inputs, or for appending where a field has no caret API.
+Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, keyboard (press) and text input. macOS and Linux Rune (WebKit) lack those operations but support scripted selection in native HTML select controls.
+click uses a script for boxless left-click targets and native select options. fill uses a scripted value setter for controls such as date and color inputs.
 Native pointer and text input produce trusted events. Scripted clicks and value setters can emit untrusted events (isTrusted=false), which anti-bot checks can detect and framework-controlled inputs may ignore.
-fill sets text (including accents) in one call where supported; fill_form batches text, select and check fields. press sends one key or chord. console and network diagnostics depend on the preview engine.
+fill sets text (including accents) in one call where supported; fill_form batches text, select and check fields. console and network diagnostics depend on the preview engine.
 Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on file inputs and evaluate for page inspection. Agent clicks do not open native file pickers.
 tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported.
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`

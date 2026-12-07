@@ -407,7 +407,9 @@ impl<'a> Tab<'a> {
                 "click" => "Use click({tabID, ref}) for one left click.",
                 "press" => PRESS_GUIDANCE,
                 "snapshot" => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
-                "screenshot" => "Use screenshot({tabID}) for a PNG of the visible preview.",
+                "screenshot" => {
+                    "On Windows Rune, use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page."
+                }
                 _ => "Omit this option; see the browser skill for the action's inputs.",
             };
             return unavailable(&format!("browser.{kind} with {key}"), hint);
@@ -1005,7 +1007,8 @@ fn unsupported(action: &str) -> Value {
         "evaluate" => "Use snapshot or find to read the page; evaluate requires Windows Rune (WebView2).",
         "files.upload" => "File upload requires Windows Rune (WebView2); use the file input ref.",
         "files.drop" => "Use files.upload on a file input in Windows Rune (WebView2).",
-        "press" => PRESS_GUIDANCE,
+        "press" => "Native keyboard input requires Windows Rune (WebView2). Use snapshot or find to inspect the page.",
+        "screenshot" => "PNG screenshots require Windows Rune (WebView2). Use snapshot or find to inspect the page.",
         _ => {
             "Use tabs.list/open/focus, navigate, back, forward, reload, snapshot, find, screenshot, click, hover, drag, \
              fill, fill_form, select, check, press, scroll, wait, console or network (where supported)."
