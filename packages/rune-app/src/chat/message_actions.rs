@@ -84,7 +84,7 @@ struct Job {
     navigation: u64,
     /// The composer draft when a revert was clicked: the reverted prompt replaces it, but not
     /// text typed while the revert was in flight.
-    draft_at_start: (String, usize),
+    draft_at_start: DraftSnapshot,
 }
 
 enum Intent {
@@ -520,8 +520,14 @@ pub(crate) fn refresh_after_session_prune(s: &mut State) {
     s.revision += 1;
 }
 
-fn draft_snapshot(draft: &rune::TextEdit, composer: &crate::composer::Owner) -> (String, usize) {
-    (draft.text.to_string(), composer.draft.active_count(draft))
+/// The composer text and attachments, so a swapped attachment also counts as a change.
+pub(super) type DraftSnapshot = (String, Vec<crate::composer::draft::Attachment>);
+
+pub(super) fn draft_snapshot(
+    draft: &rune::TextEdit,
+    composer: &crate::composer::Owner,
+) -> DraftSnapshot {
+    (draft.text.to_string(), composer.draft.attachments.clone())
 }
 
 fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {

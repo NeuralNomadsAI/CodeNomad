@@ -293,7 +293,8 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             })),
         });
     }
-    if user && owner.backend.is_some() {
+    // Nor anything to revert to.
+    if user && owner.backend.is_some() && !s.composer.is_optimistic(id) {
         let id_owned = id.clone();
         let return_focus = focus("revert");
         actions.push(ActionEntry {
@@ -304,7 +305,10 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             description: None,
             disabled: !can_revert(s),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
-                if let Some(row) = lookup(s, &id_owned).filter(|row| row.role == "user") {
+                if let Some(row) = lookup(s, &id_owned)
+                    .filter(|row| row.role == "user")
+                    .filter(|_| !s.composer.is_optimistic(&id_owned))
+                {
                     start(
                         s,
                         Intent::Edit {
