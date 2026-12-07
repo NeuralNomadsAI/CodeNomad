@@ -8,7 +8,7 @@ On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api
 
 `packages/server-rs/src/opencode/admission.rs` rejects plain releases below **2.4.2** and numbered `0.0.0-beta-*` builds (`426`, `opencode_update_required`). The exact minimum uses the known contract. Every other label goes through authenticated, read-only recognition of `/openapi.json`: session, permission, Form and inbox shapes; the session environment PUT; and assistant and compaction replay fields. Recognition also records optional configuration-reload and on-demand automation capabilities. See [qualification policy](OPENCODE_COMPATIBILITY.md#qualification-policy) for the plugin pins and required behaviours.
 
-Programmed Missions check the native Automation API, effective configuration and activation before arming a schedule; see [Missions recurring](MISSIONS_RECURRING.md) and [native contracts](MISSIONS_NATIVE_CONTRACTS.md).
+Saving a programmed Mission prepares or reuses the Mission (`packages/server-rs/src/missions/calendars.rs`). The Rust calendar manager ensures the carrier session, lists its existing automations and creates the schedule through the native Automation API (`packages/server-rs/src/missions/calendars_native.rs`). See [Missions recurring](MISSIONS_RECURRING.md) and [native contracts](MISSIONS_NATIVE_CONTRACTS.md).
 
 ## Setup and recovery
 

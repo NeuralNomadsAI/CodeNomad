@@ -49,9 +49,12 @@ installations, Rune stages a verified update before gracefully closing its
 windows and embedded backend (`packages/rune-app/src/platform/updater.rs`).
 Windows uses the registered per-user install; macOS requires a writable `.app`
 and parent, Linux a writable AppImage directory and valid target. A release
-page is available for unsupported desktop installs. With Windows release
-signing, the WinGet relay runs after publication and Authenticode verification;
-see [WinGet release automation](../docs/guides/winget-release-automation.md).
+page is available for unsupported desktop installs. WinGet handoff requires
+successful non-prerelease publication and a release-signed Windows installer
+(`.github/workflows/reusable-release.yml`). The direct Rune workflow limits
+its WinGet job to Stable and can reuse an already published, release-signed
+installer (`.github/workflows/reusable-rune-release.yml`). See
+[WinGet release automation](../docs/guides/winget-release-automation.md).
 
 Android discovers `android-arm64` offers with a signed manifest and a
 release-signed APK. The app verifies the download into private cache.
