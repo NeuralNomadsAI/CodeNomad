@@ -1,15 +1,14 @@
 import assert from "node:assert/strict"
 import { missionRpc as CODENOMAD_MISSIONS_RPC } from "../missions-native.mjs"
 import { task, withMissionTools } from "../missions-native-tools.mjs"
-import path from "node:path"
-import { readFile, writeFile } from "node:fs/promises"
 import { assertDocumentDeletion } from "./receipts.mjs"
 
 const gate = label => console.log(`PASS ${label}`)
 
 export async function admissions() {
   await withMissionTools(async fixture => {
-    const { client, root, location, play, requests, until, setConfig, blockNext, heldSessions, release, countRouteTrace } = fixture
+    const { client, location, play, requests, until, setConfig, probeEnvironment,
+      blockNext, heldSessions, release, countRouteTrace } = fixture
     const preferenceReads = () => countRouteTrace("mission-profile-defaults read")
     let readsBeforeReplay
     const coordinator = await client.session.create({ location, title: "Missions fixture coordinator" })
@@ -107,13 +106,7 @@ export async function admissions() {
       assert(requests.some(request => request.session === actorID && request.model === "selected"))
       assert.deepEqual(delegated.mission.tasks.find(value => value.key === task.taskKey).executionMode, task.executionMode)
       gate("explicit independent root selection and variant persistence")
-      const probe = async (sessionID, expected) => {
-        const file = path.join(root, "environment.json")
-        await writeFile(path.join(root, "probe.cjs"), `require('node:fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.env.MISSION_FIXTURE))`)
-        await client.session.shell({ sessionID, command: "node probe.cjs" })
-        assert.equal(JSON.parse(await readFile(file, "utf8")), expected)
-      }
-      await probe(actorID, "first")
+      await probeEnvironment(actorID, "first")
       await setConfig("server", { environmentVariables: { MISSION_FIXTURE: "changed" } })
       stage = "busy independent root queue and environment"
       blockNext()
@@ -129,11 +122,11 @@ export async function admissions() {
       assert.deepEqual((await client.session.get({ sessionID: actorID })).model, before.model)
       for (const id of heldSessions.keys()) release(id)
       await client.session.wait({ sessionID: actorID }, { signal: AbortSignal.timeout(20_000) })
-      await probe(actorID, "changed")
+      await probeEnvironment(actorID, "changed")
       await invoke("report", { taskKey: task.taskKey, outcome: "completed", summary: "Native verified" }, actorID)
       await until(() => requests.some(request => request.session === coordinator.id && request.messages.includes("Native verified")))
       await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
-      await probe(coordinator.id, "changed")
+      await probeEnvironment(coordinator.id, "changed")
       gate("busy root queue, selection conflict, fresh actor/coordinator environment and idle coordinator report consumption")
       stage = "default native task declaration"
       const nativeTask = { taskKey: "native-declaration", title: "Native declaration", brief: "Return ordinary native evidence to the coordinator.",

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { readFile, readdir, rename, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdtemp, readFile, readdir, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { tsImport } from "tsx/esm/api"
 import { fixturePath } from "../native-fixture-location.mjs"
@@ -116,6 +117,20 @@ export function withMissionTools(run, options) {
       const response = await http({ method: "PATCH", url: `/api/storage/config/${owner}`, payload })
       assert.equal(response.statusCode, 200, response.body)
     }
+    const probeEnvironment = async (sessionID, expected) => {
+      const directory = await mkdtemp(path.join(root, "environment-probe-"))
+      const file = path.join(directory, "environment.json")
+      await writeFile(path.join(directory, "probe.cjs"),
+        `require("node:fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.env.MISSION_FIXTURE ?? null))`)
+      const id = `msg_${randomUUID().replaceAll("-", "")}`
+      await client.session.shell({ sessionID, id, command: `node ${path.basename(directory)}/probe.cjs` }, { signal })
+      const completed = await until(async () => {
+        const { data } = await client.message.list({ sessionID, limit: { order: "desc", limit: 32 } }, { signal })
+        return data.find(message => message.id === id && message.type === "shell" && message.status === "exited")
+      }, `environment probe exits in ${sessionID}`)
+      assert.equal(completed.exit, 0, completed.output?.output)
+      assert.equal(JSON.parse(await readFile(file, "utf8")), expected)
+    }
     const blockNext = () => { holdNext = true }
     const release = session => {
       heldSessions.get(session)?.()
@@ -142,7 +157,7 @@ export function withMissionTools(run, options) {
       return hideOwnedFile(JSON.parse(presence), ".lease")
     }
     try {
-      return await run({ ...fixture, rpc, invoke, createPrepared, play, setConfig, requests, blockSessions,
+      return await run({ ...fixture, rpc, invoke, createPrepared, play, setConfig, probeEnvironment, requests, blockSessions,
         heldSessions, blockNext, release, hideBridge, hidePresence })
     } finally {
       for (const id of heldSessions.keys()) release(id)

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict"
 import { missionRpc as CODENOMAD_MISSIONS_RPC } from "../missions-native.mjs"
 import { task, withMissionTools } from "../missions-native-tools.mjs"
-import path from "node:path"
-import { readFile, writeFile } from "node:fs/promises"
 
 const gate = label => console.log(`PASS ${label}`)
 
@@ -10,7 +8,7 @@ export async function presence() {
   let blockedSyntheticPath
   let refusedAdmissions = 0
   await withMissionTools(async fixture => {
-    const { client, root, location, play, requests, until, setConfig,
+    const { client, location, play, requests, until, setConfig, probeEnvironment,
       blockNext, hideBridge, hidePresence, heldSessions, release } = fixture
     const coordinator = await client.session.create({ location, title: "Missions fixture coordinator" })
     const invoke = (tool, input, sessionID = coordinator.id, callID) =>
@@ -25,12 +23,6 @@ export async function presence() {
       const actorID = existingActor.id
       await invoke("delegate", { ...task, targetSessionID: actorID })
       await client.session.wait({ sessionID: actorID })
-      const probe = async (sessionID, expected) => {
-        const file = path.join(root, "environment.json")
-        await writeFile(path.join(root, "probe.cjs"), `require('node:fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.env.MISSION_FIXTURE))`)
-        await client.session.shell({ sessionID, command: "node probe.cjs" })
-        assert.equal(JSON.parse(await readFile(file, "utf8")), expected)
-      }
       const coordinatorTurns = () => requests.filter(request => request.session === coordinator.id)
       const savedReport = async taskKey => {
         const { missions } = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
@@ -108,6 +100,12 @@ export async function presence() {
         await until(async () => { try { await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location }); return false } catch { return true } })
       } finally { await restorePresence() }
       await until(async () => { try { return Boolean(await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })) } catch { return false } })
+      const selectedModel = task.execution.model
+      await until(async () => {
+        const { catalog } = await invoke("inspect", { catalog: true })
+        return catalog.models.some(model => model.providerID === selectedModel.providerID
+          && model.id === selectedModel.id && model.variants.includes(selectedModel.variant))
+      }, "the fixture model and variant reappear in the native catalog after reload")
       assert.equal((await invoke("delegate", { ...task, targetSessionID: actorID })).disposition, "existing")
       const afterRestart = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
       assert.deepEqual(afterRestart.missions, beforeRestart.missions)
@@ -121,7 +119,7 @@ export async function presence() {
       assert.equal(managedReuseActor.agent, task.execution.agent)
       assert.deepEqual(managedReuseActor.model, task.execution.model)
       await client.session.wait({ sessionID: managedReuseSession }, { signal: AbortSignal.timeout(20_000) })
-      await probe(managedReuseSession, "changed")
+      await probeEnvironment(managedReuseSession, "changed")
       blockNext()
       await client.session.prompt({ sessionID: managedReuseSession, text: "Busy managed actor before reused assignment" })
       await until(() => heldSessions.size > 0)
@@ -141,7 +139,7 @@ export async function presence() {
       for (const id of heldSessions.keys()) release(id)
       await client.session.wait({ sessionID: managedReuseSession }, { signal: AbortSignal.timeout(20_000) })
       assert.deepEqual((await client.session.get({ sessionID: managedReuseSession })).model, managedReuseActor.model)
-      await probe(managedReuseSession, "managed-reuse-fresh")
+      await probeEnvironment(managedReuseSession, "managed-reuse-fresh")
       gate("managed root creation, environment and busy reuse preserve original ownership and durable queue")
     } catch (error) {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
