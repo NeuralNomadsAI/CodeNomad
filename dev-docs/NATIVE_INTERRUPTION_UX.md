@@ -95,17 +95,20 @@ optional action and message, and optional source message/tool-call IDs.
 Settlement adds decision, provenance, resolution time and an optional reason.
 Keep raw native metadata and permission diffs out of the durable record.
 
-CodeNomad-confirmed replies retain their submitted reason when present.
-Settlement observed from native events can create a minimal record with
-`native` provenance even before a request snapshot is available. The reason
-field is reserved for confirmation. A late snapshot with an action can enrich
-that fallback record and anchor it to its source message when known.
+A durable decision requires an observed native settlement event or a
+CodeNomad-confirmed reply. A native event can create a minimal record with
+`native` provenance before a request snapshot is available; a late snapshot
+with an action can enrich it and anchor it to its source message when known.
+Confirmed replies retain the submitted reason when present. Saved Always
+Allow rules record policy; receipts identify the decision that settled a
+particular request.
 
 Stored text is capped at 4,096 UTF-16 units and resources at 64; session
 deletion retires its records. Owned reads scan up to 500 records to return
 up to 100 receipts per page;
-an empty page may carry a cursor. Reconnect enumerates loaded Locations and
-checks registered ownership before reading permission queues
+an empty page may carry a cursor. Reconnect enumerates loaded Locations,
+checks registered ownership and captures snapshots only for requests still
+in the permission queues
 (`packages/server-rs/src/sessions/receipts/recovery.rs`).
 
 ## Conversation permissions

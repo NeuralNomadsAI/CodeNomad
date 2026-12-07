@@ -43,6 +43,11 @@ the oldest access times are evicted above 200 entries. Restoring a saved tab
 preserves recency order. Saved-server Browse reads that server's recent folders.
 Keep history and live tab bindings scoped to the selected backend
 (`packages/rune-app/src/launcher/recent.rs`, `packages/rune-app/src/launcher/menus.rs`).
+The host's `ui.remoteProjectHistory` keys saved-server entries by connection
+policy and normalized folder path. It keeps the greatest access timestamp
+for each key, retaining the newest 20 entries for active policies plus the
+latest entry for each active policy absent from those 20
+(`packages/server-rs/src/settings/remote_project_history.rs`).
 The clone dialog suggests the repository name under the chosen parent, else
 the saved `lastCloneParent` or the parent of the most recent project folder.
 A typed destination is passed to the backend (`packages/rune-app/src/launcher/clone.rs`).
@@ -96,9 +101,13 @@ removes only an empty registered direct child with matching identity
 (`packages/rune-app/src/launcher/projects.rs`,
 `packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
-Rune silently tries `onlyIfEmpty` for an untouched temporary tab. A refusal or
-nonempty tab offers Keep/Discard/Cancel. The closing tab yields to a neighbor
-while discard runs and returns to its slot on refusal. Confirmed discard
+Rune silently tries `onlyIfEmpty` for an untouched temporary tab and offers
+Keep/Discard/Cancel for a touched tab. During discard the closing tab yields
+to a neighbor. On an ordinary quiet refusal, Rune restores the tab and offers
+Keep/Discard/Cancel if the neighbor is idle and the dialog can open. It
+reports the failure if the neighbor is busy or another modal owns the window.
+Authentication failures restore the tab and request sign-in; a missing
+occurrence is detached, preserving in-memory work if present. Confirmed discard
 purges the temporary project's drafts. Whole-window release retains the
 folder; open temporary tabs restore with their temporary mark. Registry events
 clear kept marks across windows (`packages/rune-app/src/shell/temporary/`,

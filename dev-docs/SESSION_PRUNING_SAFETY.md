@@ -6,17 +6,18 @@ daemon owns database writes.
 
 ## Native ownership
 
-`packages/opencode-plugins/src/opencode/session-pruning/claim-fence.ts` consumes
-the durable native `session_v2.time_suspended` claim. Native execution commits
-that claim before entering the runner. A claim committed before the plugin's
-SQLite write lock blocks the prune; a later writer waits for the transaction.
 The [native execution service](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/execution.ts)
-releases the claim when committing terminal success, failure or deliberate
-interruption. Shutdown preserves it for recovery. The plugin requires a
-cleared claim inside the transaction, including after the process has stopped.
-It also rechecks
-`time_compacting`, staged `revert`, directory, project and workspace under
-the same lock.
+commits the durable `session_v2.time_suspended` claim with the start event
+before entering the runner. The claim spans the whole busy period, including
+coalesced queued or steered drains. One terminal event settles that period:
+success, failure or deliberate interruption releases the claim, and shutdown
+preserves it for recovery.
+
+`packages/opencode-plugins/src/opencode/session-pruning/claim-fence.ts` reads
+the durable claim under the SQLite write lock, even after the process stops.
+A non-null claim blocks pruning; a claim writer arriving after the lock waits
+for the transaction. The plugin also rechecks `time_compacting`, staged
+`revert`, directory, project and workspace under the same lock.
 
 Pre-commit readers and requests already assembled can finish with the snapshot
 they captured. Fresh native history observes the committed result. The isolated

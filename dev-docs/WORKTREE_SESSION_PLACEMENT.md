@@ -105,7 +105,9 @@ The relay verifies the move payload independently of the event envelope.
 It sends to a workspace that owns the resolved event location, previously
 received the session's events, or owns the verified destination. Delivery
 back to a source-only workspace requires an envelope identifying that
-source or a remembered source recipient. Moves and deletes retain per-session
+source or a remembered source recipient. The relay remembers verified
+destination owners for the next move and forgets recipients when delivering
+a move whose destination they do not own. Moves and deletes retain per-session
 order; stream generation fences ownership checks
 (`packages/server-rs/src/events/bridge/delivery.rs`).
 
@@ -143,10 +145,13 @@ the observer detaches (`packages/server-rs/src/worktrees/fence.rs`,
 `packages/server-rs/src/opencode/proxy_write.rs`).
 
 Rune retains the draft and reading anchor when rebinding a verified move.
-A settled response still needs fresh placement/activity checks before
-releasing the UI hold. A lost acknowledgement leaves the family held in
-that window; never replay the move to infer its outcome
-(`packages/rune-app/src/git/binding.rs`).
+After an acknowledged move response, releasing the UI hold requires a
+complete native-project inventory, an exact placement read for the selected
+session, and activity reads covering the directories of both the surviving
+affected members and the current family. A lost acknowledgement leaves the
+family held in that window; never replay the move to infer its outcome
+(`packages/rune-app/src/launcher/placement.rs`,
+`packages/rune-app/src/git/binding.rs`).
 
 ## Session placement instructions
 

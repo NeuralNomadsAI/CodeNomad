@@ -40,9 +40,12 @@ The bundled plugin implements these operations in
   windows overlap by 16. Staged undo excludes the boundary and everything
   after it in sequence. A missing boundary row leaves the full sequence
   visible; a missing or hidden navigation target returns `anchor_missing`.
-  Native media reconstruction applies 16 MiB/message and 24 MiB/window bounds.
+  Exceeding the 16 MiB per-message or 24 MiB per-window output bound returns
+  `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
-  SHA-256 references with a 64 MiB input budget. `/api/events?userFiles=reference-v1`
+  SHA-256 references. The 64 MiB raw-input budget can shorten the page before
+  projection; if the required rows cannot fit, the read returns
+  `blocked: unsupported_storage`. `/api/events?userFiles=reference-v1`
   selects references for queued input. The relay projects queued frames over
   16 Mi UTF-16 units before routing, within the 32 MiB routing budget.
   For streams without the opt-in, the hub skips the projected frame and
