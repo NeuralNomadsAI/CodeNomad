@@ -27,14 +27,14 @@ bytes. It signs `latest-rune.json`, verifies the signature and checks both
 uploaded digests before publishing the draft.
 
 `crates/codenomad-desktop-updater/src/github.rs` and `manifest.rs` select the
-release. Stable requires a published, non-prerelease Rune manifest and ranks
-eligible versions by SemVer across the release pages. Preview excludes
-alpha-tagged releases; Alpha includes them. On desktop, both select the newest
-eligible candidate by publication time from the first eligible page. Android
-scans through the last page or the 20-page bound, comparing eligible Android
-candidates across the scanned pages. Once selected, the candidate must be published
-later than the installed release when its tag is known. If the installed tag
-remains unknown after lookup, the selected candidate must be newer by SemVer.
+release. Stable ranks eligible published, non-prerelease releases with a Rune
+manifest by SemVer and requires a version strictly greater than the installed
+version. Preview excludes alpha-tagged releases; Alpha includes them. Both
+rank eligible releases by publication time. On desktop they stop at the first
+eligible page; Stable and Android compare candidates across pages. All scans
+are bounded at 20 pages. For Preview and Alpha, the candidate must have been
+published later than the installed release when both timestamps are available;
+otherwise it must be strictly newer by SemVer.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 

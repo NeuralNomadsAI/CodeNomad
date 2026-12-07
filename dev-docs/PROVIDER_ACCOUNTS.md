@@ -6,7 +6,7 @@ Preferences → Providers uses a native picker for the active account and the or
 
 ## Login-derived names
 
-`GET /api/workspaces/:id/provider-accounts/:integration` (`packages/server-rs/src/provider_usage/accounts.rs`) reads the owned Location's native integration and credentials. Only the `default` label can show a bounded email projected by the supported adapter. The returned account snapshot carries display data and policy state; raw credentials and claims stay on the backend. Preserve explicit aliases.
+`GET /api/workspaces/:id/provider-accounts/:integration` (`packages/server-rs/src/provider_usage/accounts.rs`) requires a `directory` query parameter and reads the owned Location's native integration and credentials. Only the `default` label can show a bounded email projected by the supported adapter. The returned account snapshot carries display data and policy state; raw credentials and claims stay on the backend. Preserve explicit aliases.
 
 ## Supported integrations
 
@@ -40,7 +40,7 @@ Readers that use effective `baseURL` or `apiKey` consume location-scoped `provid
 
 The relative Rust filenames in this table are under `packages/server-rs/src/provider_usage/`.
 
-The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs`, `go_selection`) checks the projected `server` field for both OAuth tokens and API keys. The projection preserves any `server` value for `opencode` credentials, and only strings for `opencode-go` credentials (`packages/server-rs/src/provider_usage/selection.rs`). The projected field may be absent; when present it must parse to the origin `https://opencode.ai` before the reader sends credentials. Console OAuth also requires a declared expiry more than two minutes ahead, and a numeric JWT expiry within that window or in the past blocks the read. A skipped read yields unknown quota for selection.
+The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs`, `go_selection`) checks the projected `server` field for both OAuth tokens and API keys. The projection preserves any `server` value for `opencode` credentials, and only strings for `opencode-go` credentials (`packages/server-rs/src/provider_usage/selection.rs`). The projected field may be absent; when present it must parse to the origin `https://opencode.ai` before the reader sends credentials. Console OAuth also requires an organization ID for the `x-org-id` header and a declared expiry more than two minutes ahead. A numeric JWT expiry within that window or in the past blocks the read. A skipped read yields unknown quota for selection.
 
 ## Google usage
 

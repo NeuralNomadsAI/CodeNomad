@@ -19,7 +19,7 @@ Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay f
 
 The ingress attaches its remote channel at socket acceptance (`packages/server-rs/src/remote_control/ingress.rs`); that membership is authoritative even though the peer is on loopback. `packages/server-rs/src/auth/remote.rs` matches `Host` to an admitted HTTPS origin. The gate validates origin-form paths before routing: it rejects absolute targets, malformed escapes and ambiguous decoded segments, with narrow encoded-segment allowances for instance storage keys and session media IDs. Static route matching uses the original segment spelling. Standard gate refusals, such as malformed paths or a mismatched `Host`, send `Connection: close` to prevent an unread body carrying over to the next request.
 
-Ordinary browser mutations require the exact channel `Origin`. Whenever a browser sends an `Origin` on an ordinary route, it must match, including on `GET`/`HEAD` to `/` and `/remote-pair`. Those entry navigations alone may carry a foreign `Referer`. The device principal and its cancellation signal guard dispatch and the response stream. Keep host-only APIs, ordinary SideCar content and the private automation bridge on the local channel. `/api/meta` exposes the host's UI capabilities; local password administration and global OpenCode log snapshots stay local.
+Ordinary browser mutations require the exact channel `Origin`. Whenever a browser sends an `Origin` on an ordinary route, it must match, including on `GET`/`HEAD` to `/` and `/remote-pair`. Those entry navigations alone may carry a foreign `Referer`. The device principal and its cancellation signal guard dispatch and the response stream. Keep host-only APIs, `/sidecars/` and the private automation bridge on the local channel. `/api/meta` exposes the host's UI capabilities; local password administration and global OpenCode log snapshots stay local.
 
 Before dispatching a paired-device request to the application, the remote gate strips `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `X-CodeNomad-Remote-Control` and `X-CodeNomad-Backend-Authority`. It preserves the last header only for the reviewed paired-browser relay and preview control routes (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/mod.rs`).
 
@@ -43,7 +43,7 @@ The registry removes the revoked credential in memory before persisting the chan
 
 Rune Preferences → Servers and the launcher use the host's `/api/remote-servers/` and `/api/backends/` routes (`packages/server-rs/src/previews/backend.rs` and `packages/server-rs/src/previews/backend/endpoints.rs`). The local guard requires a live principal. It accepts an `Origin` equal to `http://<Host>`. With Origin absent, a same-origin `Referer` is accepted only on `GET`/`HEAD` with `Sec-Fetch-Site: same-origin`. Local requests with neither header require a single 43-character base64url-shaped `X-CodeNomad-Backend-Authority` header on `/api/backends/`; the handler checks it against the current destination generation. The literal `bootstrap` requires the ordinary Origin or applicable Referer path.
 
-Paired browsers on Remote Control or direct HTTPS can use the reviewed relay operations when `ui.settings.multiBackend` is enabled (the default). The same live-principal rule covers changes to `ui.remoteServers`, including a whole-owner patch that removes the list (`packages/server-rs/src/settings/mod.rs`). The browser-device admission for the memory routes additionally requires that flag to be explicitly `true`, independently of the direct HTTPS server-device rule above. See [Agent memory](AGENT_MEMORY.md).
+`ui.settings.multiBackend` is enabled by default. It gates the reviewed relay operations for paired browsers on Remote Control or direct HTTPS, and also gates local Browse and Connect. Existing relay proofs are unusable while it is disabled. The same live-principal rule covers changes to `ui.remoteServers`, including a whole-owner patch that removes the list (`packages/server-rs/src/settings/mod.rs`). The browser-device admission for the memory routes additionally requires that flag to be explicitly `true`, independently of the direct HTTPS server-device rule above. See [Agent memory](AGENT_MEMORY.md).
 
 Connect takes the destination from the saved profile. When the caller supplies `expected`, the host compares its normalized `baseUrl`, `skipTlsVerify` and optional `ssh.host` to that destination. A mismatch returns HTTP 404 `unknown_server` before sending credentials (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
@@ -66,7 +66,7 @@ A replacement forward normally attests the same remote installation through an i
 ### Remote UI operation lifetime
 
 - Relay dispatch carries the captured request principal and exact destination generation through upstream I/O and response streaming. Closing or revoking that authority ends its transfers. A mutation already dispatched may complete remotely; reconcile before retrying.
-- Browse, Connect and Forget use the same local/paired-browser guard. Check the profile again at credential or result publication. A background SSH forward is owned by its destination generation, independently of any one waiting request.
+- Browse, Connect and Forget use the same local/paired-browser guard. Browse returns HTTP 409 `needs_credentials` before requesting a folder listing if the destination reports that it is unauthenticated (`packages/server-rs/src/previews/backend/relay.rs`). Check the profile again at credential or result publication. A background SSH forward is owned by its destination generation, independently of any one waiting request.
 - Memory and preview grants retain their own ownership checks; see [remote-client path capabilities](BROWSER_AUTOMATION.md#remote-client-path-capabilities) for content and revocation. Relayed live voice is the only supported business WebSocket upgrade.
 
 ## Direct HTTPS devices
@@ -81,7 +81,7 @@ Before password-session admission, `packages/server-rs/src/auth/mod.rs` requires
 
 The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. The `__codenomad_authority` query carrier is reserved for the relay's exact EventSource and live voice GET routes.
 
-The default session expiry is 24 hours idle and seven days absolute; `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` override these limits. Local logout revokes the current session; a successful password change revokes that user's local sessions. Remote HTTPS and the tunnel require pairing independently of local password or skipped-auth settings.
+The default server-side session expiry is 24 hours idle and seven days absolute; `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` override these limits. The password-session cookie has a fixed seven-day `Max-Age`, independent of the server-side deadlines. Local logout revokes the current session; a successful password change revokes that user's local sessions. Remote HTTPS and the tunnel require pairing independently of local password or skipped-auth settings.
 
 ### Isolated remote preview capabilities
 
@@ -90,6 +90,8 @@ See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-tran
 `packages/server-rs/src/previews/proxy.rs` rejects preview capability hosts and the isolated listener's port, and checks all resolved answers against local backend and ingress listeners before dialing. Eligible addresses are pinned for the HTTP or WebSocket connection. Saved-profile preview content uses its generation's pinned transport with a content capability; private credentialed calls create and delete the remote token.
 
 The local SideCar proxy checks its loopback destination port against the host's HTTP, HTTPS and ingress listeners before dialing. On HTTP requests and WebSocket handshakes it removes the configured session cookie, `codenomad_session`, the `codenomad_session_` namespace and `__Host-codenomad_device` from the upstream request, and filters those same names out of response `Set-Cookie` (`packages/server-rs/src/sidecars/proxy.rs`).
+
+`server.sidecarsOverDirectHttps` is a host-only setting. The server compares the authoritative before and after documents on remote writes and refuses changes to its effective enabled state, including removal of an enabled flag in a whole-owner patch (`packages/server-rs/src/settings/mod.rs`, `packages/server-rs/src/settings/normalize.rs`).
 
 ### Live voice upgrades
 
