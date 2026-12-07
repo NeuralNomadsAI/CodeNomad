@@ -117,3 +117,8 @@ Run each workspace fixture separately with
 
 Build the bundled plugin assets before running `pruning-location-ready`. Pass
 `--part-rows` after the executable to check the split-part storage format.
+
+Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml git_fallback_`
+alongside `test:native:git-degraded`. These worktree ownership tests cover Git's
+dubious-ownership refusal, a custom discovery ceiling, and filesystem-only
+linked-checkout identity with Git missing.

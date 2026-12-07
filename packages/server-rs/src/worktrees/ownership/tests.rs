@@ -1,4 +1,6 @@
-use super::git_discovery::{read_common_directory, shares_common_directory, shares_common_directory_strict};
+use super::git_discovery::{
+    read_common_directory, shares_common_directory, shares_common_directory_strict, strict_common_directory,
+};
 use super::*;
 
 #[test]
@@ -107,4 +109,129 @@ async fn non_git_directory_returns_none_without_spawning_git() {
         fallback_trace.lock().unwrap()
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+const FALLBACK_ROOT: &str = "CNRS_TEST_WORKTREE_FALLBACK_ROOT";
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture_git(root: &Path, directory: &Path, args: &[&str]) -> tokio::process::Command {
+    let mut command = crate::git::command(directory, args);
+    command.current_dir(root).env("GIT_CONFIG_GLOBAL", root.join("gitconfig")).env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
+async fn run_fallback_child(test: &str, variable: &str, value: impl FnOnce(&Path) -> PathBuf) {
+    let scratch = Scratch(crate::shared::test_dir("worktree-fallback"));
+    let root = &scratch.0;
+    let repo = root.join("repo");
+    std::fs::create_dir_all(repo.join("nested")).unwrap();
+    std::fs::create_dir(root.join("empty-bin")).unwrap();
+    std::fs::write(root.join("gitconfig"), "").unwrap();
+    for args in [
+        &["init", "--quiet", "--template="][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+        &["worktree", "add", "--detach", root.join("linked").to_str().unwrap(), "HEAD"],
+    ] {
+        let output = fixture_git(root, &repo, args).output().await.unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    // Apply each environment to one re-executed test; concurrent tests keep their own Git settings.
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", &format!("worktrees::ownership::tests::{test}")]).current_dir(root).kill_on_drop(true);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+            child.env_remove(key);
+        }
+    }
+    child
+        .env(FALLBACK_ROOT, root)
+        .env("GIT_CONFIG_GLOBAL", root.join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(variable, value(root));
+    #[cfg(windows)]
+    child.creation_flags(0x0800_0000);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), child.output()).await.unwrap().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn git_fallback_dubious_ownership_keeps_filesystem_linked_identity() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_fallback_dubious_ownership_keeps_filesystem_linked_identity",
+            "GIT_TEST_ASSUME_DIFFERENT_OWNER",
+            |_| "1".into(),
+        )
+        .await;
+        return;
+    };
+    let repo = root.join("repo");
+    let linked = root.join("linked");
+    let output = fixture_git(&root, &linked, &["rev-parse", "--show-toplevel"])
+        .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("dubious ownership"));
+    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
+}
+
+#[tokio::test]
+async fn git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof",
+            "GIT_CEILING_DIRECTORIES",
+            |root| root.join("repo"),
+        )
+        .await;
+        return;
+    };
+    let repo = root.join("repo");
+    let nested = repo.join("nested");
+    let output = crate::git::run(&nested, &["rev-parse", "--show-toplevel"], 4096).await.unwrap();
+    assert!(output.not_a_repository(), "Git discovery must stop before reaching the parent checkout");
+    assert_eq!(strict_common_directory(&nested).await, Err(()));
+    assert_eq!(shares_common_directory_strict(&repo, &root.join("linked")).await, Err(()));
+}
+
+#[tokio::test]
+async fn git_fallback_missing_executable_keeps_filesystem_linked_identity() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child("git_fallback_missing_executable_keeps_filesystem_linked_identity", "PATH", |root| {
+            root.join("empty-bin")
+        })
+        .await;
+        return;
+    };
+    let repo = root.join("repo");
+    let linked = root.join("linked");
+    let error = crate::git::run(&linked, &["rev-parse", "--show-toplevel"], 4096).await.err().unwrap();
+    assert!(crate::git::is_missing_git(&error));
+    let common = dunce::canonicalize(repo.join(".git")).unwrap();
+    assert_eq!(strict_common_directory(&linked).await, Ok(Some(common)));
+    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
+    assert_eq!(shares_common_directory_strict(&repo, &root.join("empty-bin")).await, Ok(false));
 }

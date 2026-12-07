@@ -239,9 +239,16 @@ await withCodenomadRs({
   await observed("session.deleted", explicit.id, start)
   await wait(async () => !await recorded(explicit), "permission copy removed on deletion")
 
-  const elsewhere = await create({ location: { directory: other.directory } }, `?directory=${encodeURIComponent(location.directory)}`)
-  assert.equal(elsewhere.location.directory, other.directory, "Body Location selects the new session when the query names the root")
-  assert.equal((await getMode(a, elsewhere)).mode, "supervised")
+  const query = `?${new URLSearchParams(location)}`
+  const refused = await request(fetch, `${a.proxyPath}/api/session${query}`, {
+    method: "POST", body: { location: { directory: other.directory } }, status: 403,
+  })
+  assert.equal(refused.error, "Location does not belong to workspace")
+  for (const [body, selector] of [[{ location }, query], [{ location }, ""], [{}, query]]) {
+    const session = await create(body, selector)
+    assert.deepEqual(session.location, location)
+    assert.equal((await getMode(a, session)).mode, "supervised")
+  }
 })
 
 console.log("PASS supervised defaults, native permissions and replies, serialized writes, inheritance and fork provenance")
