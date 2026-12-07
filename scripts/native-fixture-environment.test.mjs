@@ -145,7 +145,37 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
   }
 })
 
-test("daemon launch requires a marked root and accepts only a loopback npm registry", async () => {
+test("daemon launch excludes forge CLIs beside an approved tool", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-forge-"))
+  const original = process.env.PATH
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const tools = path.join(parent, "tools")
+    await mkdir(tools)
+    const suffix = process.platform === "win32" ? ".exe" : ""
+    const forges = ["gh", "glab", "tea"]
+    for (const name of ["git", ...forges]) {
+      await writeFile(path.join(tools, name + suffix), "#!/bin/sh\nexit 42\n", { mode: 0o700 })
+    }
+    process.env.PATH = tools
+    const env = prepareFixtureDaemonEnvironment(process.execPath, root, {}, root)
+    assert(!env.PATH.split(path.delimiter).includes(await realpath(tools)))
+    const transport = new URL("../packages/opencode-plugins/src/forge/transport.ts", import.meta.url)
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { runProcess } from ${JSON.stringify(transport.href)};
+      const results = await Promise.all(${JSON.stringify(forges)}.map(name => runProcess(name, ["api"])));
+      console.log(JSON.stringify(results.map(({ code }) => code)));
+    `], { cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000 })
+    assert.equal(child.status, 0, child.error?.message ?? child.stderr)
+    assert.deepEqual(JSON.parse(child.stdout), forges.map(() => "ENOENT"))
+  } finally {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test("daemon launch defaults to offline npm and accepts only a loopback registry in a marked root", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-root-"))
   try {
     const env = { HOME: parent }
@@ -158,6 +188,14 @@ test("daemon launch requires a marked root and accepts only a loopback npm regis
     for (const registry of ["https://registry.npmjs.org/", "http://127.0.0.1:1234/packages", "http://127.0.0.1:1234@elsewhere/"]) {
       assert.throws(() => prepare(registry), /registry must be loopback/)
     }
-    assert.equal(prepare("http://127.0.0.1:1234/").npm_config_registry, "http://127.0.0.1:1234/")
+    const offline = prepare()
+    assert.equal(offline.npm_config_registry, "http://127.0.0.1:0/")
+    assert.equal(offline.npm_config_offline, "true")
+    for (const key of ["prefix", "cache", "userconfig", "globalconfig"]) {
+      assert.equal(path.dirname(offline[`npm_config_${key}`]), root)
+    }
+    const online = prepare("http://127.0.0.1:1234/")
+    assert.equal(online.npm_config_registry, "http://127.0.0.1:1234/")
+    assert.equal(online.npm_config_offline, "false")
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })

@@ -63,28 +63,8 @@ fn credential_variable(upper: &str) -> bool {
         || upper == "OPENCODE_GO_WORKSPACE_ID"
 }
 
-pub(crate) fn fixture_controls_session_variable(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    PRIVATE_DIRS.iter().chain(PRIVATE_OVERRIDES).any(|key| name.eq_ignore_ascii_case(key))
-        || ["XDG_", "GIT_", "SSH_", "NPM_CONFIG_"].iter().any(|prefix| upper.starts_with(prefix))
-        || upper.ends_with("_PROXY")
-        || upper.ends_with("_CREDENTIALS")
-        || credential_variable(&upper)
-        || matches!(
-            upper.as_str(),
-            "PATH"
-                | "PATHEXT"
-                | "HOMEDRIVE"
-                | "HOMEPATH"
-                | "COMSPEC"
-                | "SHELL"
-                | "SYSTEMROOT"
-                | "WINDIR"
-                | "SYSTEMDRIVE"
-                | "NODE_OPTIONS"
-                | "LD_PRELOAD"
-                | "DYLD_INSERT_LIBRARIES"
-        )
+pub(crate) fn allows_fixture_session_override(name: &str) -> bool {
+    name.eq_ignore_ascii_case("CN_MIGRATION_TEST")
 }
 
 pub(super) fn capture_child_environment() {

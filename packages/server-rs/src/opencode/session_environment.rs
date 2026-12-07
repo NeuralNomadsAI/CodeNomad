@@ -121,7 +121,7 @@ fn variables(
         if !valid(&key, &value) {
             return None;
         }
-        if fixture && (crate::bench::fixture_controls_session_variable(&key) || secure.contains(&key.to_uppercase())) {
+        if fixture && (!crate::bench::allows_fixture_session_override(&key) || secure.contains(&key.to_uppercase())) {
             continue;
         }
         put(key, value);

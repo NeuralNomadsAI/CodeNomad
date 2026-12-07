@@ -97,7 +97,6 @@ const daemonVariables = [
   "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
   "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_AUTOUPDATE",
   "OPENCODE_FLAGS", "OPENCODE_SERVER_PASSWORD",
-  "npm_config_registry", "npm_config_audit", "npm_config_fund",
 ]
 
 export function assertNoSystemOpenCodeConfig() {
@@ -124,7 +123,8 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
   assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
   const root = requireFixtureRoot(directory)
-  if (supplied?.npm_config_registry !== undefined) assertFixtureRegistry(supplied.npm_config_registry)
+  const registry = supplied?.npm_config_registry
+  if (registry !== undefined) assertFixtureRegistry(registry)
   assertNoSystemOpenCodeConfig()
   const rebase = value => {
     if (!isLocalAbsolutePath(value) || value.split(/[\\/]/).includes("..")) return value
@@ -145,16 +145,28 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   for (const key of daemonPaths) if (supplied?.[key] !== undefined) env[key] = fixturePath(root, rebase(supplied[key]))
   for (const key of daemonVariables) if (supplied?.[key] !== undefined) env[key] = supplied[key]
   env.OPENCODE_TEST_HOME ??= root
+  env.npm_config_prefix ??= path.join(root, "npm-prefix")
+  env.npm_config_cache ??= path.join(root, "npm-cache")
   env.npm_config_userconfig ??= path.join(root, ".fixture-user.npmrc")
   env.npm_config_globalconfig ??= path.join(root, ".fixture-global.npmrc")
+  env.npm_config_registry = registry ?? "http://127.0.0.1:0/"
+  env.npm_config_offline = registry === undefined ? "true" : "false"
+  env.npm_config_audit = env.npm_config_fund = "false"
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
 
+  const forge = process.platform === "win32" ? /^(gh|glab|tea)(?:\.(exe|com|bat|cmd|ps1))?$/i : /^(gh|glab|tea)$/
+  const search = env.PATH.split(path.delimiter).map(dir => ({ dir, entries: readdirSync(dir) }))
+    .filter(({ entries }) => !entries.some(name => forge.test(name)))
+  assert(search.length, "A fixture daemon needs PATH directories without forge CLIs")
+  env.PATH = search.map(({ dir }) => dir).join(path.delimiter)
+  if (process.platform === "win32") env.NoDefaultCurrentDirectoryInExePath = "1"
+
   // Co-located tools stay usable. If an approved tool directory also
   // provides OpenCode, put a private name ahead of that executable.
   const names = /^opencode2?(?:\.(?:exe|com|bat|cmd|ps1))?$/i
-  if (env.PATH.split(path.delimiter).some(dir => readdirSync(dir).some(name => names.test(name)))) {
+  if (search.some(({ entries }) => entries.some(name => names.test(name)))) {
     const bin = mkdtempSync(path.join(root, "fixture-bin-"))
     if (process.platform === "win32") {
       assert.equal(path.extname(executable).toLowerCase(), ".exe", "Use a native private OpenCode executable")
