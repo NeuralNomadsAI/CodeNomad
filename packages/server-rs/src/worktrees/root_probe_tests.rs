@@ -324,28 +324,55 @@ async fn memory_linked_directory_is_resolved_again_after_the_git_directory_check
         }
     }
 
+    fn unlink_directory(alias: &Path) {
+        #[cfg(unix)]
+        std::fs::remove_file(alias).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(alias).unwrap();
+    }
+
+    async fn assert_retarget_refused(h: &Harness, initial: &Path, destination: &Path) {
+        let alias = h._dir.0.join("alias");
+        link_directory(&alias, initial);
+        let directory = alias.to_str().unwrap();
+        assert!(ownership::resolve_session_directory(&h.app, directory).await.is_some());
+
+        let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
+        let check =
+            AFTER_SHARED_DIRECTORY.scope(pause.clone(), ownership::resolve_session_directory(&h.app, directory));
+        let retarget = async {
+            tokio::time::timeout(Duration::from_secs(10), pause.reached.acquire()).await.unwrap().unwrap().forget();
+            unlink_directory(&alias);
+            link_directory(&alias, destination);
+            pause.release.add_permits(1);
+        };
+        let (owned, ()) = tokio::join!(check, retarget);
+        unlink_directory(&alias);
+        assert!(owned.is_none(), "retargeted alias to {destination:?} was authorized: {owned:?}");
+    }
+
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("memory-retarget-directory", true, true).await;
+    let linked = h.linked.as_deref().unwrap();
     let outside = TempDir(crate::shared::test_dir("memory-retarget-outside"));
     assert!(!crate::files::paths::under(&h.app.scope, &outside.0));
-    let alias = h._dir.0.join("alias");
-    link_directory(&alias, h.linked.as_deref().unwrap());
-    let directory = alias.to_str().unwrap();
-    assert!(ownership::resolve_session_directory(&h.app, directory).await.is_some());
+    assert_retarget_refused(&h, linked, &outside.0).await;
 
-    let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
-    let check = AFTER_SHARED_DIRECTORY.scope(pause.clone(), ownership::resolve_session_directory(&h.app, directory));
-    let retarget = async {
-        tokio::time::timeout(Duration::from_secs(10), pause.reached.acquire()).await.unwrap().unwrap().forget();
-        #[cfg(unix)]
-        std::fs::remove_file(&alias).unwrap();
-        #[cfg(windows)]
-        std::fs::remove_dir(&alias).unwrap();
-        link_directory(&alias, &outside.0);
-        pause.release.add_permits(1);
-    };
-    let (owned, ()) = tokio::join!(check, retarget);
-    assert!(owned.is_none(), "a retargeted alias must not authorize its old checkout");
+    // The first workspace projects only `narrow`. The second used to see the
+    // original location under its root and skip checking the destination's Git repository.
+    let mut first = h.ws.clone();
+    first.id = Uuid::new_v4();
+    first.path = h.ws.path.join("narrow");
+    first.location = json!({"directory": first.path});
+    let initial = h.ws.path.join("initial");
+    let foreign = linked.join("foreign");
+    for path in [&first.path, &linked.join("narrow"), &initial, &foreign] {
+        std::fs::create_dir(path).unwrap();
+    }
+    git_fixture(&foreign, &["init", "--quiet"]).await;
+    assert!(crate::files::paths::under(&h.app.scope, &foreign));
+    h.app.inner.lock().unwrap().workspaces = vec![first, h.ws.clone()];
+    assert_retarget_refused(&h, &initial, &foreign).await;
 }
 
 #[tokio::test]
