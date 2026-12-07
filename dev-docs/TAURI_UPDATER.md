@@ -32,9 +32,11 @@ manifest by SemVer and requires a version strictly greater than the installed
 version. Preview excludes alpha-tagged releases; Alpha includes them. Both
 rank eligible releases by publication time. On desktop they stop at the first
 eligible page; Stable and Android compare candidates across pages. All scans
-are bounded at 20 pages. For Preview and Alpha, the candidate must have been
-published later than the installed release when both timestamps are available;
-otherwise it must be strictly newer by SemVer.
+are bounded at 20 pages. For Preview and Alpha, if there is a candidate and the
+installed release is absent from the scanned pages, discovery looks up the
+installed version by exact release tag. The candidate must have been published
+later than the installed release when both timestamps are available; otherwise
+it must be strictly newer by SemVer.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 

@@ -2,6 +2,8 @@
 
 The Rust backend applies `server.environmentVariables` before a conversation's next prompt, custom command or session shell request. `packages/server-rs/src/opencode/proxy/mutation.rs` validates ownership and worktree admission, sends a complete `PUT /api/session/{sessionID}/environment` with `{ variables }`, then rechecks its authority before forwarding the input on the same connection. A failed snapshot or native write refuses the input with `session_environment_failed`; logs carry a fixed diagnostic and omit values and request bodies.
 
+The client treats `session_environment_failed` with `X-CodeNomad-Before-Dispatch: 1` as a definite rejection. Rune restores the draft when the composer can accept it without overwriting newer edits (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/composer/actions/reconcile.rs`).
+
 The ordinary session mutation guard (`packages/server-rs/src/opencode/proxy/guards.rs`) classifies a session as a carrier if any one of these matches: an ID starting `ses_cn_schedule_`, the presence of `metadata["codenomad.schedule-carrier"]`, model provider ID `codenomad-missions-local` or the title `Mission schedule carrier`. It checks both the initial and freshly read records. Family moves, worktree evacuation and temporary discard use the same guard on their resolved targets before destructive effects (`packages/server-rs/src/worktrees/linked/placement.rs`, `packages/server-rs/src/temporary_workspaces/handlers.rs`). Ordinary input and writes reject the reserved metadata keys `schedule`, `automation` and `codenomad.schedule-carrier`. The workspace mutation gate excludes `POST /api/experimental/session/import` entirely.
 
 ## Fresh profile reads at admission
