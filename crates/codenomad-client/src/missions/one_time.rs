@@ -579,6 +579,9 @@ impl Backend {
             .send()
             .await?
             .error_for_status()?;
+        if !response.status().is_success() {
+            return Err(format!("UI config HTTP {}", response.status()).into());
+        }
         let body = read_json_limited(response, MAX_RESPONSE_BYTES).await?;
         if !body.is_object()
             || body
