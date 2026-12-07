@@ -205,10 +205,11 @@ digest-pinned body streams before enabling the edit. The
 [configuration saver](../packages/rune-app/src/missions/briefs.rs)
 checks the selected snapshot's descriptors before copying recorded instructions
 and selectors into a configuration for a separate run. Replacing an existing
-named configuration requires confirmation for its exact ID. Saving under a
-loaded configuration's name compares the current record to the saved baseline;
-a rename, deletion or edit blocks the overwrite. The write also checks the
-library expectation.
+named configuration requires confirmation for its exact ID. Rune uses the
+most recent record with that name loaded into or saved from the current draft
+as its baseline. A rename, deletion or edit breaks the exact match and blocks
+the overwrite. Without a baseline, duplicate names are ambiguous and Rune
+refuses the save. The write also checks the library expectation.
 
 ### Agent one-time controls
 
@@ -389,9 +390,10 @@ ask the human or answer for them. They return open questions to their parents
 with options, evidence, consequences, reversibility and a recommendation,
 and continue work that can proceed while an answer is pending. The coordinator
 resolves what it can, starts unrelated ready work, then batches irreducible
-consent, credentials and product choices into a native question and waits
-when those block the remaining work. In native Wayfinder, the coordinator
-either records its own reversible decision with `decidedBy: "coordinator"`,
+questions about consent, credentials, choices expensive to reverse, and
+product decisions left open by the objective into a native question call.
+It waits when those block the remaining work. In native Wayfinder, the
+coordinator either records its own reversible decision with `decidedBy: "coordinator"`,
 defers it by retiring the task with `mission.revise` and keeping the question
 in the notes, or asks one tagged Form field per task.
 A human claim must pass the [Wayfinder human decision mark](MISSIONS_RECURRING.md#wayfinder-human-decision-mark--both-execution-modes).
@@ -608,11 +610,13 @@ preserves that root and its inbox.
 Rune's [Stop confirmation](../packages/rune-app/src/missions/lifecycle_view.rs)
 for a one-time Mission binds the selected target and revision; confirmation
 dispatches only while both still match and Stop remains eligible.
-Play uses the stored actor selection and sends a lifecycle resume input. It
-asks the coordinator to resume existing queued assignments without duplicating
-them. The graceful-Pause context uses only the recorded Pause and asks the
-coordinator to read the last results and pick up unfinished conversations
-where they stopped. If the preceding lifecycle request was an immediate Pause,
+Play targets the coordinator and eligible independent specialist roots with
+queued or dispatching tasks or outstanding execution. The Rust bridge sends
+each target its own synthetic resume input. The coordinator's prompt asks it to
+resume existing queued assignments without duplicating them. The graceful-Pause
+context uses only the recorded Pause and asks the coordinator to read the last
+results and pick up unfinished conversations where they stopped. If the
+preceding lifecycle request was an immediate Pause,
 the journal takes descendant IDs from that Pause's exact interruption receipts.
 A fresh family read limits the resume prompt to matching descendants still in
 the native `interrupted` state. When listing matches, the prompt names at most
@@ -930,7 +934,10 @@ criteria and profiles as the draft source.
 
 - One native project per Mission. Coordinator and independent actors require
   owned roots; descendant reports use native ancestry and provenance separately.
-  Each actor belongs to at most one active Mission.
+  Creation rejects a supplied coordinator already recorded in an active
+  Mission or one with a pending lifecycle control for that root. When preparation
+  finds multiple recorded active memberships, it chooses the marked active
+  Mission if present, otherwise the earliest by `createdAt`, then ID.
 - [`journal.ts`](../packages/opencode-plugins/src/missions/journal.ts) caps
   distinct actor IDs and terminal targets at 2,000. The generic scanner caps
   each Mission at 2,000 events, counting pending receipt reservations.
