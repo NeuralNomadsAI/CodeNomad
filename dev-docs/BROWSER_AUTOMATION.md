@@ -53,9 +53,10 @@ The host's remaining command duration sets the CDP main-page execution timeout a
 `packages/server-rs/src/previews/` (`mod.rs`, `remote.rs`, `backend.rs`, `backend/relay.rs`, `proxy.rs`, `rewrite.rs`, `ssh.rs`) owns the lazy, content-only IPv4 loopback listener and remote preview capabilities. Local callers receive a fresh `<capability>.preview.localhost`
 origin on that listener's ephemeral port. On HTTPS, creating a
 [path capability](#remote-client-path-capabilities) requires a paired browser
-device and enabled `multiBackend`. Creation rejects `X-CodeNomad-Server-Request`
-and returns the capability on the browser's own origin
-(`packages/server-rs/src/previews/backend.rs`, `packages/server-rs/src/previews/remote.rs`).
+device, enabled `multiBackend`, and enabled **Web previews**. Creation
+rejects `X-CodeNomad-Server-Request` and returns the capability on the browser's own origin
+(`packages/server-rs/src/previews/backend.rs`, `packages/server-rs/src/previews/remote.rs`,
+`packages/server-rs/src/remote_control/mod.rs`).
 Every HTTP path and WebSocket upgrade on the loopback listener resolves only
 through that capability's remote preview token.
 Responses use a sandbox with `allow-same-origin` on the exclusive content
@@ -99,7 +100,7 @@ site addresses as navigation requests.
 
 A saved server's SideCars use the same transport. While a blank tab browses a saved server, the launcher's Browse card lists that server's SideCars through the relay (`packages/rune-app/src/launcher/remote_sidecars.rs`). Opening one binds its tab to that connection for the run (`Entry::remote_sidecar`; the tab saves as blank) and requests a capability for the server's own loopback address (`SideCarPreview::remote_target`, under `/sidecars/<id>/` in preserve mode). It shows in restricted mode without cookie seeding or a path prefix, the web client frames its exclusive capability origin like other capability content (an opaque path document stays without `allow-same-origin`), its content address never opens externally, and every path that drops the SideCar releases the capability. Never give a saved server's SideCar application-origin privileges.
 
-Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/native.rs`). On desktop engines restricted mode keeps the ordinary preview browser policy for context menus, clipboard, link dragging, status bar, link previews and developer tools. Printing and page dialogs also keep their ordinary preview policy on engines that support them. A content address that reaches a context menu, the clipboard or a printout only loads from this machine while its capability lives. See [Preview permissions](#preview-permissions) for each engine's permission behavior. On desktop a link that opens a new window goes to the system browser unless it names a content address; WebView2 requires a user gesture. Downloads follow the ordinary desktop preview policy; Android suppresses new windows and downloads in restricted previews. Agent snapshots and supported page operations stay available through the hold-scoped channel. Agent diagnostics are available only on Windows WebView2 (`crates/codenomad-desktop-webview/src/windows_impl.rs`, `linux_impl.rs`, `macos_impl.rs`).
+Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/native.rs`). On desktop engines restricted mode keeps the ordinary preview browser policy for context menus, clipboard, link dragging, status bar, link previews and developer tools. Printing and page dialogs also keep their ordinary preview policy on engines that support them. A content address that reaches a context menu, the clipboard or a printout only loads from this machine while its capability lives. See [Preview permissions](#preview-permissions) for each engine's permission behavior. On desktop a link that opens a new window goes to the system browser unless it names a content address. WebView2 requires a user gesture, and WKWebView and WebKitGTK disable automatic JavaScript popups in restricted previews. Downloads follow the ordinary desktop preview policy; Android suppresses new windows and downloads in restricted previews. Agent snapshots and supported page operations stay available through the hold-scoped channel. Agent diagnostics are available only on Windows WebView2 (`crates/codenomad-desktop-webview/src/windows_impl.rs`, `linux_impl.rs`, `macos_impl.rs`).
 
 The preview source gate rejects requests carrying the `Service-Worker` header
 before upstream dispatch (`packages/server-rs/src/previews/mod.rs`).
@@ -110,8 +111,8 @@ best-effort cleanup; each new isolated capability gets a fresh content origin.
 ### Remote-client path capabilities
 
 Paired remote browsers (Remote Control or direct HTTPS, including installed
-PWAs) load capability content on their own host. With `multiBackend` enabled (the default), the
-same creation route issues them a host path capability instead:
+PWAs) load capability content on their own host. With `multiBackend` and
+**Web previews** enabled, the same creation route issues them a host path capability:
 `contentUrl` is `/previews/<capability>/…` on the page's own origin. The
 remote token accompanies the creation result as source metadata; content uses
 the host capability prefix. Creation binds it to the destination generation
