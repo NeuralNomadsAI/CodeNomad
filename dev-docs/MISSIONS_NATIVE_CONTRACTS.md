@@ -106,8 +106,11 @@ uses the original native admission. Active families can defer consumption;
 missing coverage blocks. [`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
 qualifies `Session.active`, family ancestry and native requests alongside
 `session_v2`, `session_inbox`, `session_message`, `event_sequence`, and durable
-`job.background/` records in `kv`. It correlates the original input with a later
-terminal `idle` in sequence order and checks family quiescence separately.
+`job.background/` records in `kv`. The latest durable message must be a
+terminal `idle` with a sequence after the exact input and any inherited
+baseline. The failure count covers only the interval ending at that idle,
+starting after the inherited baseline when present or the input otherwise.
+Family quiescence is checked separately.
 The live read fails when `Session.active` exceeds 4,096 entries or any Form,
 permission or Shell inventory exceeds 1,024 entries.
 Sessionless Forms and permission requests, and running Shells without a

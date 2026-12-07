@@ -10,9 +10,12 @@ Rune presents the map, controls and readers. See [native contracts](MISSIONS_NAT
 
 Rune's [right-panel customization](../packages/rune-app/src/shell/right_panel_customize.rs)
 couples enabling the Missions tab to Global plugin activation. Disabling it asks
-for confirmation; sweeping across checkboxes skips it. The standalone or desktop
-backend provisions the content-addressed plugin through
+for confirmation; sweeping across checkboxes skips it. The backend provisions
+the content-addressed plugin through
 [`extensions/provision.rs`](../packages/server-rs/src/extensions/provision.rs).
+`codenomad-rs serve` selects Missions by default. A positional launch selects
+it via `CNRS_PROVISION_PLUGINS=1` or a comma-separated selection containing
+`missions`.
 Build it with `npm run build:missions --workspace @codenomad/opencode-plugins`.
 
 ## Backend routing
@@ -663,9 +666,12 @@ caps selectors at 16 KiB, serialized responses at 64 KiB and each transfer at
 the whole window digest and publish only complete rows. A changed cursor
 requires a fresh read. Directory windows use hints; header, field and task
 selections read their named range. Range damage stays local to the observation.
-A read that finds a damaged range with a missing map returns `damaged`. An initial
-summary window can seed the persisted finish watermark from the durable counter,
-including numbers from purged Missions.
+A read that finds a damaged range with a missing map returns `damaged`. The
+plugin emits `finishHighWater` from its durable counter in the first transfer
+of an initial summary window. Rune seeds its in-memory seen-completion
+set from loaded completed summary rows on first load and when extending the
+directory. Its task-read baseline uses the newest loaded row timestamp when
+a saved baseline is unavailable.
 `window.order` fences directory or field windows as a collection; the page digest
 fences only the selected window. Keep failed middle selectors available for retry.
 
@@ -697,7 +703,10 @@ windows supply display evidence; whole-family idle and recovery readiness need
 their own fresh authority. `task-marks` carries persisted, versioned task facts
 without native activity reads. Mark order puts live tasks in plan order, then
 finished tasks newest first. `taskMarksThrough` pins the upper bound for
-acknowledging a Mission's child tasks, including unloaded rows.
+acknowledging a Mission's child tasks, including unloaded rows. Rune marks a
+completed task read on selection or via its checkmark. The Mission chevron
+offers **Mark as read** when it observes an unseen completed child and
+acknowledges child tasks through the observed watermark.
 
 The backend validates the persisted `phase: "context"` row's digest, identity
 and damage flags before observing, then returns `phase: "observed"` with
@@ -801,8 +810,9 @@ Mission. If that Mission was manually started or ended before the first
 scheduled launch, the runner counts it as a previous launch and waits if it
 is still active. For replacements, the runner tries the configured coordinator,
 then the previous launch's coordinator, then a new root. It retires the previous map
-with conversations retained and keeps failed deletions for retry on a later
-launch. Each Automation exposes its latest answer in `state.last`.
+with conversations retained. Its deletion retry list holds at most eight
+previous Mission IDs, so older failed deletions can fall out when newer
+ones are added. Each Automation exposes its latest answer in `state.last`.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection
