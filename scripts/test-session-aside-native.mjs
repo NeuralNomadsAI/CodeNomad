@@ -16,7 +16,7 @@ assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable pa
 const parent = path.join(os.tmpdir(), "opencode")
 await mkdir(parent, { recursive: true })
 const root = temporaryFixtureRoot(path.join(parent, "aside-native-"))
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/i.test(key)))
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_|npm_config_registry$)/i.test(key)))
 for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 const password = randomUUID()
 Object.assign(env, { HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,

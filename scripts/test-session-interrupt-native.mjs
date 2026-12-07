@@ -14,7 +14,7 @@ if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute CLI path; s
 const temporary = path.join(os.tmpdir(), "opencode")
 await mkdir(temporary, { recursive: true })
 const root = temporaryFixtureRoot(path.join(temporary, "interrupt-native-"))
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/i.test(key)))
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_|npm_config_registry$)/i.test(key)))
 for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 Object.assign(env, {
   HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,

@@ -26,7 +26,8 @@ const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe", t
 git("init"); git("config", "user.name", "Synthetic fixture"); git("config", "user.email", "fixture@example.invalid")
 await writeFile(path.join(repo, "fixture.txt"), "synthetic")
 git("add", "."); git("commit", "-m", "fixture"); git("worktree", "add", "-b", "fixture-worktree", worktree)
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/.test(key)))
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !/^(OPENCODE_|XDG_)/.test(key) && key.toLowerCase() !== "npm_config_registry"))
 for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 const password = randomUUID()
 Object.assign(env, { HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
