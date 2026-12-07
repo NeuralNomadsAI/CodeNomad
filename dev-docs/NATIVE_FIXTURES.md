@@ -64,6 +64,16 @@ discarding the profile and exiting.
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+- `catalog` selects a loopback integration release server for positional fixtures.
+  Supply a deterministic server, such as `startCatalog` in `scripts/fixtures/fake-integration/product.mjs`.
+  Without one, integration reads use the private catalog cache.
+- `deferBackend: true` lets a test sample the daemon before Rust starts. `startBackend()` adds an
+  authenticated Rust backend with an independent identity, data directory and daemon relay;
+  `stop()` closes that backend's relay and process. `distinctBackendConfig: true` tests
+  discovery against an already-running daemon with different configuration paths.
+- `onNativeRequest` observes Rust-to-daemon traffic after relay attestation. `fetchNative` uses the
+  same owned, location-bounded transport as the SDK. `registerService()` publishes the attested
+  daemon in the fixture's private service-registration directory for host discovery.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -97,3 +107,25 @@ allowlisted system variables and use a PATH restricted to system and Git/Node to
 Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
 and accepts only a loopback npm registry. A private PATH entry takes precedence over OpenCode
 names found beside the system or developer tools.
+
+### Plugins, integrations and settings
+
+Run the cases serially: `npm run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
+Build plugin assets for `plugin-packages`, `automation` and `memory-tool`. Set
+`CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
+for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
+
+| Case | Coverage |
+|---|---|
+| `plugin-packages` | Registry check/update, source install/failure/removal, Git manifest version and full commit |
+| `plugin-removal` | Exact source revision, active host binding, preserved metadata/files and call/log audit |
+| `opencode-settings` | Web search, image generation and media storage, watcher reload and Global layering |
+| `subagent-nesting` | Depth settings and project inheritance, real General families and completion delivery |
+| `integrations-recognition` | Mixed inventory, catalog installation, raw RPC and Python discovery/host lifecycle |
+| `integrations-host-install` | Real integration-kit install and WSL policy, RPC/request/event audit and private writes |
+| `automation` | Provisioning against an existing daemon, model-visible tools, heartbeat and independent leases |
+| `memory-tool` | Model CRUD and safe context, advisory bridge faults, committed response loss and leases |
+
+`integrations-recognition` uses Python 3; `CODENOMAD_FIXTURE_PYTHON` selects an absolute
+executable. `integrations-host-install` takes a second absolute argument: the read-only checkout
+containing the built `packages/integration-kit` package.

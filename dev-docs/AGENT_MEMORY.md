@@ -490,8 +490,8 @@ npm run typecheck --workspace @neuralnomads/codenomad
 node --import tsx scripts/test-memory-instructions-native.mjs <absolute-opencode-executable>
 node --import tsx --test packages/server/src/opencode/memory/*.test.ts
 node --import tsx --test packages/server/src/workspaces/session-memory-context.test.ts packages/server/src/server/__tests__/session-environment.test.ts packages/server/src/server/routes/mission-input.test.ts packages/server/src/server/routes/mission-lifecycle.test.ts packages/server/src/server/routes/mission-authority-checkpoint.test.ts
-npm run build:memory --workspace @neuralnomads/codenomad
-node --import tsx scripts/test-memory-tool-native.mjs <absolute-opencode-executable>
+npm run build:memory --workspace @codenomad/opencode-plugins
+npm run test:native:memory-tool -- <absolute-opencode-executable>
 node --import tsx --test packages/ui/tests/browser/agent-memory.test.ts
 npm run test:help
 npm run build:help
@@ -505,7 +505,7 @@ loopback synthetic provider. It checks session-local parent entries, first-call
 child instructions through the awaited hook, resumed-child updates, removal of
 only the memory key and independent mandatory admission refusal with an empty inbox. Its plugin bundle uses
 `packages/server/scripts/native-plugin-build.mjs`.
-The shipped-tool qualification also exercises the real bridge/store projection
+The [shipped-tool qualification](NATIVE_FIXTURES.md#plugins-integrations-and-settings) exercises the Rust bridge and store projection
 before a native child's first model call, title-only safe instructions, removal
 after disable while preserving another key, an unrelated native Location, and
 successful prompt admission with stale-key cleanup during a memory bridge outage.

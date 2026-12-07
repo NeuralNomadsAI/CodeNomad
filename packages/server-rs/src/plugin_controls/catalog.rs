@@ -150,7 +150,15 @@ pub(crate) struct CatalogSource {
 
 impl CatalogSource {
     pub(crate) fn new(state_file: Option<PathBuf>, events: std::sync::Weak<crate::events::Hub>) -> Self {
-        let releases_url = if cfg!(test) { None } else { Some(INTEGRATION_CATALOG_RELEASES_URL.to_owned()) };
+        let releases_url = if crate::bench::isolated_opencode() {
+            crate::bench::releases_fixture()
+                .and_then(|origin| origin.join("integration-catalog/releases").ok())
+                .map(Into::into)
+        } else if cfg!(test) {
+            None
+        } else {
+            Some(INTEGRATION_CATALOG_RELEASES_URL.to_owned())
+        };
         Self { state_file, state: Arc::new(Mutex::new(CatalogState { releases_url, ..Default::default() })), events }
     }
 
@@ -301,7 +309,11 @@ async fn run_refresh(
     events: std::sync::Weak<crate::events::Hub>,
 ) {
     let total_budget = Duration::from_millis(INTEGRATION_CATALOG_TIMEOUT_MS);
-    let outcome = match Client::builder().build() {
+    let mut builder = Client::builder();
+    if crate::bench::isolated_opencode() {
+        builder = builder.no_proxy().redirect(reqwest::redirect::Policy::none());
+    }
+    let outcome = match builder.build() {
         Ok(client) => {
             tokio::time::timeout(total_budget, async {
                 let (release_opt, new_tag) =

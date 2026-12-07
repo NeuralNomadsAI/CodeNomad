@@ -13,7 +13,15 @@
     "typecheck": "npm run typecheck --workspace @codenomad/opencode-plugins",
     "bumpVersion": "node ./scripts/bump-version.js",
     "build:help": "node scripts/build-help.mjs",
-    "test:help": "node scripts/test-help.mjs"
+    "test:help": "node scripts/test-help.mjs",
+    "test:native:plugin-packages": "node scripts/test-plugin-packages-native.mjs",
+    "test:native:plugin-removal": "node scripts/test-plugin-removal-native.mjs",
+    "test:native:opencode-settings": "node scripts/test-opencode-settings-native.mjs",
+    "test:native:subagent-nesting": "node scripts/test-subagent-nesting-native.mjs",
+    "test:native:integrations-recognition": "node scripts/test-integrations-recognition-native.mjs",
+    "test:native:integrations-host-install": "node scripts/test-integrations-host-install-native.mjs",
+    "test:native:automation": "node scripts/test-automation-native.mjs",
+    "test:native:memory-tool": "node scripts/test-memory-tool-native.mjs"
   },
   "dependencies": {
     "7zip-bin": "^5.2.0",

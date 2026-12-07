@@ -1422,9 +1422,9 @@ own rules. Both are evaluated for display only: the last matching rule with Open
 case-insensitive on Windows hosts per `getServicePathStyle`. Never write the rule
 in the Global document or through top-level `permissions`, which would also
 override Explore's built-in rules.
-`node --import tsx scripts/test-subagent-nesting-native.mjs <absolute-isolated-opencode-cli>`
-(latest-runtime CI job; it reads project configuration, so locally set
-`CODENOMAD_NATIVE_FIXTURE_PARENT` outside your home) runs real General subagents
+`npm run test:native:subagent-nesting -- <absolute-isolated-opencode-cli>`
+([private fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings))
+drives the Rust depth route and runs real General subagents
 under a deterministic provider: one level with only a Global depth of 3, still one
 level at a project depth of 1 whose rule General then has, a General grandchild at a
 project depth of 2, no subagent at 0, and the file and denial restored by Inherit;

@@ -176,6 +176,7 @@ Browser automation uses the visible owned session target on every desktop Rune h
 - Rune automation bridge: unit and offscreen tests in `packages/rune-app/src/platform/automation/tests.rs`, `driver_tests.rs`, and `offscreen_tests.rs`.
 - Rune preview and viewport picker: unit tests in `packages/rune-app/src/preview/tests.rs`.
 - Rust server automation and native browser holds: tests in `packages/server-rs/src/native_browser/tests.rs`, `packages/server-rs/src/automation/`, and `packages/server-rs/src/previews/ssh/tests.rs`.
+- `npm run test:native:automation -- <absolute-cli>` checks the shipped OpenCode tools, Rust bridge, provisioning and independent presence leases in a [private fixture](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
 - WebView storage and policy: unit tests in `crates/codenomad-desktop-webview/src/storage.rs` and `policy.rs`.
 
 ## Agent conventions

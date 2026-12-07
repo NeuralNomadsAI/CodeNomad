@@ -201,6 +201,7 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
 
 async function runProductRuntime(root, cli, run, { service = false, respond, cleanup }, { password, env, configuration }) {
   const requests = []
+  const kinds = new WeakMap()
   let providerError
   const provider = createServer(async (req, res) => {
     try {
@@ -208,9 +209,17 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       for await (const chunk of req) raw += chunk
       const request = JSON.parse(raw)
       requests.push(request)
-      res.setHeader("Content-Type", "text/event-stream")
-      const scripted = await respond?.(request)
+      const kind = req.headers["x-codenomad-fixture-kind"]
+      if (kind) kinds.set(request, kind)
+      const scripted = await respond?.(request, kind)
       const firstDelta = scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }
+      if (!request.stream) {
+        res.setHeader("Content-Type", "application/json")
+        res.end(JSON.stringify({ id: "fixture", object: "chat.completion", model: "fixture",
+          choices: [{ index: 0, message: firstDelta, finish_reason: "stop" }] }))
+        return
+      }
+      res.setHeader("Content-Type", "text/event-stream")
       for (const [delta, finish_reason] of [[firstDelta, null], [{}, firstDelta.tool_calls ? "tool_calls" : "stop"]]) {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
@@ -242,7 +251,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     })
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-      ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
+      update: "disable", ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
         package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
       } },
     })
@@ -291,9 +300,12 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
-    const result = await run({ client, root, requests, env, connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
+    const result = await run({ client, root, requests, requestKind: request => kinds.get(request), env, daemonLog: currentOutput,
+      connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
     return result
+  } catch (error) {
+    throw providerError ?? error
   } finally {
     try {
       await dispose()

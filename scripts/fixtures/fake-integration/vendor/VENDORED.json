@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/NeuralNomadsAI/opencode-integrations",
+  "revision": "3d5fc4c7e9305189c61741524cac3df56bf3355d",
+  "files": {
+    "rpc.schema.json": {
+      "source": "spec/schemas/rpc.schema.json",
+      "blob": "e17f86b05bccb0407354aac2ea90e520f16ca4ce"
+    },
+    "opencode_service.py": {
+      "source": "packages/integration-kit/python/opencode_service.py",
+      "blob": "5354867b5e11def884ea92ff7c657619ef6f8a41"
+    }
+  }
+}
