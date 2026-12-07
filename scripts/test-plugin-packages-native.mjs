@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 import { parse } from "jsonc-parser"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
-import { fixtureEnvironment } from "./native-product-fixture.mjs"
+import { fixtureToolEnvironment } from "./native-product-fixture.mjs"
 import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { jsonRequest, jsonResponse, workspaceApi } from "./fixtures/native-product-http.mjs"
 import { publishPackage } from "./fixtures/native-registry-package.mjs"
@@ -119,8 +119,7 @@ try {
     async prepare({ root }) {
       repository = path.join(root, "git-package")
       await mkdir(repository)
-      gitEnv = await fixtureEnvironment(root)
-      gitEnv.GIT_ALLOW_PROTOCOL = "file"
+      gitEnv = await fixtureToolEnvironment(root)
       await writeFile(path.join(repository, "index.js"), 'export default { id: "fixture.git", setup() {} }\n')
       await git("init", "--template=")
       revision = await commitGitPlugin("1.2.3")

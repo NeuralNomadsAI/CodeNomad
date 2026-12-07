@@ -510,8 +510,8 @@ after disable while preserving another key, an unrelated native Location, and
 successful prompt admission with stale-key cleanup during a memory bridge outage.
 It also holds an accepted context request until the native hook's own budget
 admits the prompt, preserving other instruction owners.
-The fixture bundles the shipped hook with timing around its original bridge
-call, then records ten first-child admissions against the two-second budget.
+The fixture bundles the shipped hook in a private child environment, then times
+its original bridge call across ten first-child admissions against the two-second budget.
 
 ## Agent conventions
 

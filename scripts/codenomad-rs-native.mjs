@@ -87,7 +87,7 @@ export async function withCodenomadRs({
     const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
     const stopBackends = () => backendCleanup ??= settleCleanup([...backends].map(backend => backend.stop()))
     const untrackSignal = onFixtureSignal(stopBackends, () => lifetime.abort())
-    const startBackend = async ({ selectedWsl = false, wslEnvironment = false } = {}) => {
+    const startBackend = async ({ selectedWsl = false, wslEnvironment = false, wslKernel = false } = {}) => {
       lifetime.signal.throwIfAborted()
       assert(!wslEnvironment || process.platform === "linux", "The backend's WSL environment probe requires Linux")
       const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
@@ -137,6 +137,7 @@ export async function withCodenomadRs({
             CNRS_SERVER_PASSWORD: password,
             ...(onNativeRequest ? { CLI_LOG_LEVEL: "trace" } : {}),
             ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
+            ...(wslKernel ? { CNRS_FIXTURE_WSL_KERNEL: "1" } : {}),
             ...(catalog ? { CNRS_FIXTURE_RELEASES: catalog } : {}),
             ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: pluginAssets, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
           },

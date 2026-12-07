@@ -412,8 +412,9 @@ Commands:
 - `npm run test:native:integrations-host-install -- <absolute-cli> <absolute-integration-checkout>`:
   Rust installation route against the built integration kit. Kit environment and kernel WSL probes
   run with and without an authenticated host offer. On a non-WSL backend the Linux kit control
-  invokes one installer callback and writes one private sentinel. A selected WSL executable,
-  the WSL environment on Linux, and a WSL kernel each refuse before catalog refresh or native RPC.
+  invokes one installer callback and writes one private sentinel. A selected WSL executable
+  and a fixture-injected WSL kernel each refuse before catalog reads or native RPCs. The
+  fixture also checks the backend's WSL environment guard on Linux.
   HTTP, native events, raw SSE and logs are scanned
   for sentinel secrets. See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
 

@@ -69,7 +69,8 @@ discarding the profile and exiting.
   `fixturePluginAssets` selects assets prepared under the private fixture root.
 - `catalog` selects a loopback integration release server for positional fixtures.
   Supply a deterministic server, such as `startCatalog` in `scripts/fixtures/fake-integration/product.mjs`.
-  Without one, integration reads use the private catalog cache.
+  Without a loopback release server, the Rust release monitor stays offline and
+  integration reads use the private catalog cache.
 - `deferBackend: true` lets a test sample the daemon before Rust starts. `startBackend()` adds an
   authenticated Rust backend with an independent identity, data directory and daemon relay;
   `stop()` closes that backend's relay and process. `distinctBackendConfig: true` tests

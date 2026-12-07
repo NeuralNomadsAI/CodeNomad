@@ -75,6 +75,13 @@ export async function fixtureEnvironment(root, extra = {}) {
   return setFixtureSubprocessEnvironment(env, root)
 }
 
+export async function fixtureToolEnvironment(root) {
+  const env = await fixtureEnvironment(root)
+  setFixtureToolPath(env)
+  env.GIT_ALLOW_PROTOCOL = "file"
+  return env
+}
+
 /** Every key a fixture child receives from this process is allowlisted; the rest is the fixture's own. */
 export function assertFixtureEnvironment(env) {
   const leaked = Object.keys(env).filter(key => process.env[key] !== undefined && process.env[key] === env[key] && !INHERITED.test(key))

@@ -3,25 +3,35 @@ import { writeFile, mkdir, readdir, readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { fileURLToPath } from "node:url"
+import { launchFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { jsonRequest, jsonResponse } from "./fixtures/native-product-http.mjs"
 import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
-import { buildTimedMemoryPlugin } from "./fixtures/native-memory-timing.mjs"
+import { fixtureToolEnvironment } from "./native-product-fixture.mjs"
 
 const toolName = "codenomad_memory"
 const fixturePluginAssets = "timed-plugins"
+const timingCompiler = fileURLToPath(new URL("./fixtures/native-memory-timing.mjs", import.meta.url))
 let project, unowned, config, samplesFile, pending, sequence = 0, calls = 0, providerCalls = 0
 const toolCall = (name, args) => ({ role: "assistant", tool_calls: [{
   index: 0, id: `call_${++calls}`, type: "function", function: { name, arguments: JSON.stringify(args) },
 }] })
 
 await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAssets, deferBackend: true, projectConfig: true,
-  async prepare({ root, configDirectory }) {
+  async prepare({ root, configDirectory, signal }) {
     config = configDirectory
     samplesFile = path.join(root, "memory-admission.jsonl")
     await writeFile(samplesFile, "")
-    await buildTimedMemoryPlugin(path.join(root, fixturePluginAssets), samplesFile)
+    const builder = launchFixture(process.execPath, [timingCompiler, path.join(root, fixturePluginAssets), samplesFile],
+      { cwd: root, env: await fixtureToolEnvironment(root), fixtureRoot: root })
+    const deadline = new AbortController()
+    try {
+      const code = await Promise.race([builder.closed, delay(30_000, "timeout", {
+        signal: AbortSignal.any([signal, deadline.signal]), ref: false,
+      })])
+      assert.equal(code, 0, `Timed memory plugin build failed (${code}): ${builder.output()}`)
+    } finally { deadline.abort(); await builder.stop() }
     project = path.join(root, "project")
     unowned = path.join(root, "unowned")
     await mkdir(project)

@@ -8,7 +8,7 @@ import { nativePluginBuild } from "../../packages/opencode-plugins/scripts/nativ
 const entry = fileURLToPath(new URL("../../packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts", import.meta.url))
 const call = "const context = await requestMemoryContext(event.sessionID, signal)"
 
-export async function buildTimedMemoryPlugin(assets, samplesFile) {
+async function buildTimedMemoryPlugin(assets, samplesFile) {
   const options = {
     ...nativePluginBuild,
     entryPoints: [entry],
@@ -37,6 +37,7 @@ async function timeMemoryRead(sessionID, signal, read) {
           assert.equal(parts.length, 2, "instrument exactly the shipped prompt hook's context call")
           return {
             loader: "ts",
+            resolveDir: path.dirname(entry),
             contents: parts.join("const context = await timeMemoryRead(event.sessionID, signal, () => requestMemoryContext(event.sessionID, signal))"),
           }
         })
@@ -45,3 +46,5 @@ async function timeMemoryRead(sessionID, signal, read) {
   }
   try { await build(options) } finally { await stop() }
 }
+
+await buildTimedMemoryPlugin(process.argv[2], process.argv[3])

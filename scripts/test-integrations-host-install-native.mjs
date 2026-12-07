@@ -97,7 +97,9 @@ export default { id: marker.plugin, async setup(ctx) {
     const { read, location } = workspaceApi(fixture, workspace)
     const rpc = integrationRpc(fixture, location, check)
     const { signal, root } = fixture
-    const earlyBackends = [await fixture.startBackend({ selectedWsl: true })]
+    const selectedWsl = await fixture.startBackend({ selectedWsl: true })
+    const kernelWsl = await fixture.startBackend({ wslKernel: true })
+    const earlyBackends = [selectedWsl, kernelWsl]
     if (process.platform === "linux") earlyBackends.push(await fixture.startBackend({ wslEnvironment: true }))
     const earlyWorkspaces = await Promise.all(earlyBackends.map(backend => backend.openWorkspace()))
     await activePlugins(fixture, location, ids.map(id => `neuralnomads.${id}`))
