@@ -110,7 +110,7 @@ impl PlatformHost {
         } else {
             // A saved server's SideCar is preview content, never the app's origin: its own
             // isolated `<capability>.preview.localhost` origin, or an opaque one on a host path.
-            let isolated = reqwest::Url::parse(url)
+            let isolated = url::Url::parse(url)
                 .ok()
                 .and_then(|u| u.host_str().map(|h| h.ends_with(".preview.localhost")))
                 .unwrap_or(false);
