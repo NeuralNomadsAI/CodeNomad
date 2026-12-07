@@ -10,7 +10,7 @@ Workspaces enter ready state only after folder and native Location validation (`
 
 ## Session Shell, Background Shells, And PTYs
 
-- Session Shell's `/api/session/{id}/shell` route sends a command into its conversation; Voice uses the experimental session instructions entries.
+- Session Shell's `/api/session/{id}/shell` route sends a command into its conversation. Classic voice uses the experimental session instructions entries; Gemini Live and OpenAI Realtime use CodeNomad’s `/api/speech/conversation/live` WebSocket.
 - `packages/server-rs/src/opencode/proxy/shells.rs` joins running `/api/experimental/job?kind=shell&status=running` results to native Shells by Location and authorizes output and removal by the originating session, or `cwd` for direct API shells.
 - `packages/rune-app/src/shell/status_background_shells/` refreshes Status when it is visible and expanded on shell lifecycle, tool completion and reconnect. Interactive PTY uses the separate native `pty` API.
 

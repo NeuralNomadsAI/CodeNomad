@@ -3,8 +3,9 @@
 CodeNomad's soft collection adapts the referenced editor themes' surface
 relationships under its own localized names and semantic roles. Built-in inputs
 and tokens live in `crates/rune-theme-codenomad/assets/palettes.json`.
-`packages/rune-app/src/settings/{general,palettes}.rs` filters the picker by
-appearance and exposes both Light and Dark slots in Auto.
+`packages/rune-app/src/settings/{general,palettes}.rs` filters the palette picker
+by appearance. Auto shows one picker for the currently resolved appearance; an
+in-progress draft keeps the appearance it was opened for.
 
 | CodeNomad family | Light ID | Dark ID | Visual reference |
 | --- | --- | --- | --- |

@@ -12,7 +12,7 @@ Server paths below are relative to `packages/server-rs/src/`; client paths are r
 
 1. The scoped client (`backend.rs`, `agent_api/`) prefixes native calls with `/workspaces/:id/instance`.
 2. `opencode/proxy/` validates the request and its conversation Location. Prompt, command and Shell sends synchronize the profile's environment before dispatch.
-3. Voice conversation uses the native instructions entry API. Session Shell uses `/api/session/{id}/shell`; interactive PTY has separate routes.
+3. Classic voice uses the native session instructions entry API. Gemini Live and OpenAI Realtime use CodeNomad’s `/api/speech/conversation/live` WebSocket. Session Shell uses `/api/session/{id}/shell`; interactive PTY has separate routes.
 4. Status background Shells uses `opencode/proxy/shells.rs` to join running jobs to Location-scoped shell records. Output and removal recheck ownership and preserve native output cursors.
 
 ## Conversation Permissions
