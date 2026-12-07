@@ -164,7 +164,8 @@ async function startDaemon(label) {
     snapshot: () => client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, callOpts),
     goal: async sessionID => (await client.rpc.call({ rpcID: "opencode.goal", method: "get", input: { sessionID }, location }, { headers: callOpts.headers })).output,
     stop: async ({ restart = false } = {}) => {
-      await (restart ? hardKillFixtureChild : stopFixtureChild)(child, stopped)
+      if (restart) await hardKillFixtureChild(child, stopped)
+      else await stopFixtureChild(child, stopped)
       await writeFile(path.join(root, `daemon-${label}.log`), output)
     } }
 }
