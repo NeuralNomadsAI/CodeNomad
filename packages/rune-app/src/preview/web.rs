@@ -108,8 +108,13 @@ impl PlatformHost {
         if key.0 == ViewKind::WebPreview {
             iframe.set_title(crate::strings::t("sessionPreview.title"));
         } else {
-            // A saved server's SideCar is preview content: an opaque origin, never the app's.
-            let sandbox = if restricted {
+            // A saved server's SideCar is preview content, never the app's origin: its own
+            // isolated `<capability>.preview.localhost` origin, or an opaque one on a host path.
+            let isolated = url::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.ends_with(".preview.localhost")))
+                .unwrap_or(false);
+            let sandbox = if restricted && !isolated {
                 WEB_PREVIEW_SANDBOX
             } else {
                 SIDECAR_SANDBOX

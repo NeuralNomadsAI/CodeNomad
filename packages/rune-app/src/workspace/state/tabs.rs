@@ -448,6 +448,8 @@ pub(crate) fn open_remote_sidecar_in_tab(
         if let Some(ui) = &mut s.workspace {
             let active = ui.active;
             ui.entries[active].remote_sidecar = Some(bound.clone());
+            // A new revision so the snapshot saved next replaces the one taken as a host SideCar.
+            ui.changed();
         }
     };
     open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx)
