@@ -401,9 +401,13 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
             let same = |(_, (workspace, location)): &(Principal, FollowTarget)| {
                 *workspace == target.0 && location.directory == target.1.directory
             };
-            // One per workspace and location (so bounded by them), the latest; revoked sessions leave.
-            state.again.retain(|queued| !same(queued) && !queued.0.0.is_cancelled());
-            state.again.push((principal.clone(), target));
+            // One per workspace and location (so bounded by them): the latest request replaces the one waiting,
+            // in its place in line; revoked sessions leave.
+            state.again.retain(|queued| !queued.0.0.is_cancelled());
+            match state.again.iter_mut().find(|queued| same(queued)) {
+                Some(queued) => *queued = (principal.clone(), target),
+                None => state.again.push((principal.clone(), target)),
+            }
             return;
         }
         state.running = true;

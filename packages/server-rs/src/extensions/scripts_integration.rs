@@ -43,7 +43,8 @@ use crate::{
 const MAX_RGBA_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENCODED_FRAME_BYTES: usize = 12 * 1024 * 1024;
 const MAX_FRAME_DIM: u32 = 4096;
-const MAX_INTEGRATION_PROBES: usize = 16;
+// As many as the store holds panels, so a follow-up never leaves an installed one out.
+const MAX_INTEGRATION_PROBES: usize = 32;
 const BUNDLE_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 
 static LOCAL_FRAME_FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
