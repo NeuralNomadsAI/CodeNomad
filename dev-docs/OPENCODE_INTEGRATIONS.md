@@ -55,7 +55,7 @@ Binding reads use exact native session lookup, validate complete authority for `
 
 The exact Location check refuses a session moved to another worktree, even on the same backend. Binding reads use native `session.get` by exact ID and the plugin's fixed `bindingRead` RPC; keep session enumeration and stored metadata out of binding authority. An authoritative `none` is a conforming reply with its complete authority object.
 
-Attach and detach serialize per session. Attach writes `metadata["codenomad.integrationAttachment"] = { integration, label, attachedAt }` after a successful attachment; detach removes it for `detached` or `none`. The hint uses catalog ID, the offer label and Unix milliseconds. The backend reads the current metadata immediately before replacing the native metadata object to preserve its other keys. Other native clients share whole-object replacement semantics. Live plugin bindings own attachment state.
+Attach and detach serialize per session. Attach writes `metadata["codenomad.integrationAttachment"] = { integration, label, attachedAt }` after a successful attachment; detach removes it for `detached` or `none`. The hint uses catalog ID, the offer label and Unix milliseconds. The backend reads the current metadata immediately before replacing the native metadata object to preserve its other keys. Other native clients share whole-object replacement semantics. Live plugin bindings own attachment state. An HTTP error can follow a successful native attach or detach if the subsequent metadata update or ownership check fails. Read the binding again before retrying.
 
 ### Confirmed source removal
 
