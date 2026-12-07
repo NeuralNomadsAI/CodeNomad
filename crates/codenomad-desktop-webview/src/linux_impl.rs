@@ -914,7 +914,19 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
             .unwrap_or(false);
         if !allowed {
             download.cancel();
+            return;
         }
+        // A safe, unique name in the Downloads folder, like macOS; never an overwrite failure.
+        download.connect_decide_destination(|download, suggested| {
+            let uri = glib::user_special_dir(glib::UserDirectory::Downloads)
+                .and_then(|dir| crate::download_destination(&dir, suggested))
+                .and_then(|path| glib::filename_to_uri(&path, None).ok());
+            match uri {
+                Some(uri) => download.set_destination(&uri),
+                None => download.cancel(),
+            }
+            true
+        });
     });
 }
 

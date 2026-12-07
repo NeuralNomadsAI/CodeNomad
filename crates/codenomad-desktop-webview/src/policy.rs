@@ -128,9 +128,66 @@ pub fn extract_origin(raw: &str) -> Option<String> {
     ))
 }
 
+/// A download's file in `dir`: the page's suggested name reduced to one safe file name, made
+/// unique with ` (n)` before its extension so no existing file is overwritten. `None` once 999
+/// copies exist.
+pub fn download_destination(dir: &std::path::Path, suggested: &str) -> Option<std::path::PathBuf> {
+    let base = suggested.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut name: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+        .collect();
+    name = name
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_owned();
+    if name.is_empty() {
+        name = "download".to_owned();
+    }
+    while name.len() > 200 {
+        name.pop();
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name.as_str(), ""),
+    };
+    (0..1000)
+        .map(|n| {
+            if n == 0 {
+                name.clone()
+            } else {
+                format!("{stem} ({n}){ext}")
+            }
+        })
+        .map(|candidate| dir.join(candidate))
+        .find(|path| !path.exists())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_destination_keeps_one_safe_name_and_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("cn-download-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = |s: &str| {
+            download_destination(&dir, s)
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(name("../../etc/report.csv"), "report.csv");
+        assert_eq!(name("C:\\Users\\x\\a:b?.txt"), "ab.txt");
+        assert_eq!(name("  .hidden.  "), "hidden");
+        assert_eq!(name(""), "download");
+        std::fs::write(dir.join("report.csv"), b"x").unwrap();
+        assert_eq!(name("report.csv"), "report (1).csv");
+        std::fs::write(dir.join("report (1).csv"), b"x").unwrap();
+        assert_eq!(name("report.csv"), "report (2).csv");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn navigation_policy_blocks_credentials_and_unsafe_schemes() {

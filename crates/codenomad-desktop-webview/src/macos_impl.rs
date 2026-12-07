@@ -5,8 +5,8 @@
 //! `sidecars/shared-v1`.
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent,
-    download_url_allowed, extract_origin, is_allowed_navigation_url, is_private_preview_url,
-    sidecar_url_allowed, site_url_allowed,
+    download_destination, download_url_allowed, extract_origin, is_allowed_navigation_url,
+    is_private_preview_url, sidecar_url_allowed, site_url_allowed,
 };
 use block2::{Block, RcBlock};
 use objc2::{
@@ -20,12 +20,14 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     MainThreadMarker, NSError, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieName,
     NSHTTPCookiePath, NSHTTPCookiePropertyKey, NSHTTPCookieSecure, NSHTTPCookieValue,
-    NSMutableDictionary, NSObjectProtocol, NSString, NSURL, NSURLRequest, NSUUID, ns_string,
+    NSHTTPURLResponse, NSMutableDictionary, NSObjectProtocol, NSString, NSURL, NSURLRequest,
+    NSURLResponse, NSUUID, ns_string,
 };
 use objc2_web_kit::{
-    WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate,
-    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKContentWorld, WKDownload, WKDownloadDelegate, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataStore, WKWindowFeatures,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -161,7 +163,7 @@ define_class!(
                         }
                     } else if should_download {
                         if download_url_allowed(&uri, guard.current_origin.as_deref()) {
-                            WKNavigationActionPolicy::Allow
+                            WKNavigationActionPolicy::Download
                         } else {
                             WKNavigationActionPolicy::Cancel
                         }
@@ -191,7 +193,18 @@ define_class!(
                 return;
             };
             let can_show = unsafe { response.canShowMIMEType() };
-            let policy = if can_show {
+            // `Content-Disposition: attachment` downloads even a type the view could show.
+            let attachment = unsafe { response.response() }
+                .downcast::<NSHTTPURLResponse>()
+                .ok()
+                .and_then(|r| r.valueForHTTPHeaderField(ns_string!("Content-Disposition")))
+                .is_some_and(|v| {
+                    v.to_string()
+                        .trim_start()
+                        .to_ascii_lowercase()
+                        .starts_with("attachment")
+                });
+            let policy = if can_show && !attachment {
                 WKNavigationResponsePolicy::Allow
             } else {
                 let uri = unsafe { response.response().URL() }
@@ -200,15 +213,41 @@ define_class!(
                     .unwrap_or_default();
                 let allowed = inner_rc
                     .try_borrow()
-                    .map(|g| !g.disposed && download_url_allowed(&uri, g.current_origin.as_deref()))
+                    .map(|g| {
+                        !g.disposed
+                            && g.kind != ViewKind::OfflineHtml
+                            && download_url_allowed(&uri, g.current_origin.as_deref())
+                    })
                     .unwrap_or(false);
                 if allowed {
-                    WKNavigationResponsePolicy::Allow
+                    WKNavigationResponsePolicy::Download
                 } else {
                     WKNavigationResponsePolicy::Cancel
                 }
             };
             decision_handler.call((policy,));
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn action_became_download(
+            &self,
+            _web_view: &WKWebView,
+            _action: &WKNavigationAction,
+            download: &WKDownload,
+        ) {
+            // SAFETY: the delegate lives as long as the view, which owns the download.
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn response_became_download(
+            &self,
+            _web_view: &WKWebView,
+            _response: &WKNavigationResponse,
+            download: &WKDownload,
+        ) {
+            // SAFETY: as above.
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
@@ -288,6 +327,31 @@ define_class!(
             _error: &NSError,
         ) {
             self.emit_load_failed(web_view, navigation);
+        }
+    }
+
+    unsafe impl WKDownloadDelegate for RuneWebViewDelegate {
+        /// Saves into the user's Downloads folder under a safe, unique name, never overwriting
+        /// and never opening the file; without a home folder the download is cancelled.
+        #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
+        fn decide_download_destination(
+            &self,
+            _download: &WKDownload,
+            _response: &NSURLResponse,
+            suggested: &NSString,
+            completion: &Block<dyn Fn(*mut NSURL)>,
+        ) {
+            let destination = std::env::var_os("HOME")
+                .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+                .filter(|dir| std::fs::create_dir_all(dir).is_ok())
+                .and_then(|dir| download_destination(&dir, &suggested.to_string()));
+            match destination {
+                Some(path) => {
+                    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+                    completion.call((Retained::as_ptr(&url).cast_mut(),));
+                }
+                None => completion.call((std::ptr::null_mut(),)),
+            }
         }
     }
 
