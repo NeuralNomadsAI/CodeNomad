@@ -71,12 +71,16 @@ The [pending-request broker](NATIVE_INTERRUPTION_UX.md#pending-recovery)
 uses the same bundle for a loaded-only snapshot at its owned bootstrap
 Location. Coverage remains per directory; an error keeps existing queues.
 
-Rune offers part, message, group and session cleanup. For a selected part,
-`crates/codenomad-client/src/message_actions.rs` reads the native message,
-resolves tools by ID and reasoning by content identity, then sends the
-indexes and canonical SHA-256 content revision. Ambiguous selections and
-stale content fail closed. Whole-session cleanup uses compact planning and
-batch pruning through the [history routes](SESSION_HISTORY_QUERIES.md).
+Rune offers part, message, group and session cleanup. For selected parts,
+`crates/codenomad-client/src/message_actions.rs` captures the authoritative
+SHA-256 revision from the pruning preview before fetching the native message.
+It requires the two reads to agree on every technical part's index and kind,
+then resolves each selection uniquely: tools by ID, reasoning by text (or
+retained prefix and total UTF-16 length) and creation/completion timestamps.
+It submits the resolved indexes with the original preview revision, so the
+transaction refuses changed content. Whole-session
+cleanup uses compact planning and batch pruning through the
+[history routes](SESSION_HISTORY_QUERIES.md).
 The plugin compares that revision with the reconstructed native read form (`message-storage.ts`, `media-blob.ts`),
 deletes selected split rows and removes selected entries from the inline tail under the same write lock.
 Retained split rows keep their original ordinals and JSON bytes; native readers order ordinals without requiring contiguous values.

@@ -21,9 +21,13 @@ requires that folder to exist at the starting commit.
 with the explicit source, commit and parent, then attaches the named branch
 with Git. It preserves Git's refusal for a branch checked out elsewhere and
 verifies cleanup of a newly created checkout after a branch-attachment
-failure. Removal uses the native worktree API and checks Git's dirty and
-locked constraints, other open workspaces and session-family safety; it
-keeps the branch and conversation history.
+failure. Removal uses the native worktree API, checks for other open
+workspaces and session-family blockers, and keeps the branch and conversation
+history. By default Rust checks Git cleanliness before and after evacuation.
+Rune offers an unchecked **Force** checkbox when the backend advertises
+`force-worktree-delete`. Checking it skips both cleanliness checks and
+forwards `force: true` to native deletion; ownership, session and running
+terminal safeguards still apply (`packages/server-rs/src/worktrees/linked/remove.rs`).
 
 ## Shared model, explicit user choice
 
@@ -45,11 +49,14 @@ unavailable as a new placement. Missing roots and invalid Git identities
 are distinguished during ownership verification.
 
 The display inventory retains the last good snapshot and revalidates on
-demand or after invalidation; ownership and family transactions use verified
-reads. Registered-only HTTP and SSE reads have their own flights and never
-trigger native strategy discovery. Physical checkout/Git identity and
-workspace generation fence late results. Session-media reads keep their
-private directory proof (`packages/server-rs/src/worktrees/ownership/`).
+demand or after invalidation. When ordinary prompts or transcript reads
+need checkout inventory to prove ownership, they try a scoped registered
+snapshot first and fall back to validated discovery if the registrations
+alone cannot prove the target. Event routing stays registered-only on its
+own flight. Physical checkout/Git identity and workspace generation fence
+late results. Strict session-media reads keep their private directory proof
+(`packages/server-rs/src/worktrees/ownership/`,
+`packages/server-rs/src/worktrees/inventory/cache.rs`).
 
 The Rust proxy returns exact registered placement on an opted-in session GET.
 A proven foreign placement uses `session_located_elsewhere`; a failed
@@ -103,8 +110,8 @@ compare its exact session read, directory-scoped inventory and workspace proof.
 
 ## Agent conventions
 
-- Keep native strategy discovery out of event routing. Shared project IDs and
-  stale display inventory grant no checkout authority.
+- Keep native strategy discovery out of event routing. Establish checkout
+  authority from current filesystem and native registration evidence.
 - Keep creation, family moves and removal under the existing physical identity
   and deletion fences. Use native worktree mutation APIs and Git for checkout
   proof and branch attachment.

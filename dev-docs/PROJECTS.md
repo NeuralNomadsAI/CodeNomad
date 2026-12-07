@@ -28,7 +28,13 @@ An empty tab presents Browse and Recent tabs. Browse selects this computer, a
 saved server or a SideCar. Recent projects can be filtered by name and path.
 A row opens a new occurrence; the Open badge selects the matching tab in this
 window. A matching live backend record outside the window yields the Open
-elsewhere indicator. Both launchers exclude registered temporary folders.
+elsewhere indicator.
+
+The tab strip's **+** context action opens the searchable **New Instance**
+launcher; with **+** focused, Down, Menu and Shift+F10 also open it. It offers
+**Temporary** when available. Both Recent tabs and the New Instance launcher
+exclude registered temporary folders (`packages/rune-app/src/workspace/state/strip.rs`,
+`packages/rune-app/src/shell/new_instance_launcher/`).
 
 Eligible explicit local/direct opens update `ui.recentFolders` with timestamps.
 Saved-server Browse reads that server's recent folders. Keep history and live

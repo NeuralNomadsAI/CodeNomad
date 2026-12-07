@@ -34,15 +34,21 @@ The bundled plugin implements these operations in
   media reconstruction applies 16 MiB/message and 24 MiB/window bounds.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
   SHA-256 references with a 64 MiB input budget. `/api/events?userFiles=reference-v1`
-  selects references for queued input. The owned `session-attachment` read
+  selects references for queued input. The relay projects queued frames over
+  16 Mi UTF-16 units before routing, within the 32 MiB routing budget.
+  Streams without the opt-in resynchronize and reconnect for an authoritative
+  queue read (`packages/server-rs/src/events/bridge/mod.rs`,
+  `packages/server-rs/src/events/hub.rs`). The owned `session-attachment` read
   fetches up to 8 MiB by message, ordinal and digest, with a current-digest
   confirmation before returning bytes. Queued references are downloadable
   once the message is stored.
 - `X-CodeNomad-Window-Filter` selects `windowFilteredV1`. It scans batches of
   256, up to 16,384 rows per scan, preserving anchors, errors and active tools.
-  Kept parts carry native ordinals; skipped technical steps supply
-  `priorTurnUsage`. The broker falls back to `windowUserFilesV1` or `window`
-  on a declared missing method.
+  Kept parts carry native ordinals; deferred tool-media references use the
+  original `partIndex` rather than the filtered array offset
+  (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical
+  steps supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`
+  or `window` on a declared missing method.
 
 ## UI navigation
 

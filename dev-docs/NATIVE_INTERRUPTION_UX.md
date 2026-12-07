@@ -34,16 +34,21 @@ to leave the dock's controls reachable.
 `packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts`.
 The broker prepares the plugin at one owned bootstrap Location, then queries
 existing native Locations through `codenomad.pending-requests/snapshot`.
-It checks physical ownership, connection and deletion scope before and after
-native I/O. Optional historical candidates can be excluded with fresh
-filesystem proof; an exclusion supplies no queue coverage. Missing required
-candidates, unverified placements and partial reads preserve uncertainty.
+It verifies registered-only checkout ownership, connection and deletion
+scope before and after native I/O. Optional historical candidates can be
+excluded with fresh filesystem proof; an exclusion supplies no queue coverage.
+Missing required candidates, unverified placements and partial reads preserve
+uncertainty.
 
 `crates/codenomad-client/src/agent_api/pending_scan.rs` batches and rotates
 worktree coverage, subdividing failed batches within time and concurrency
-bounds. When the broker is unsupported, the client's Form path tries scoped
-native lists for up to 16 directories per sweep. With no candidate inventory
-it can make a best-effort default-scope Form read. These reads carry their
+bounds. After preparation, the broker reports `supported: false` only for a
+strict native HTTP 400 `RpcError` with type `rpc.method_not_found` or
+`rpc.unavailable` and a message of 1–4,096 bytes, and only after revalidating
+the exact owned root. Other snapshot failures stay unavailable. The client's
+Form path tries ordinary scoped lists for up to 16 directories per sweep on
+unsupported capability; failed snapshots retain incomplete coverage. With no
+candidate inventory it can make a best-effort default-scope Form read. These reads carry their
 own coverage and provide no external permission snapshot. Rune keeps
 uncovered queues and form drafts and uses bounded follow-ups for incomplete
 project scans.
@@ -54,7 +59,10 @@ The completed question card reads native input and `metadata.answers`
 (`packages/rune-app/src/chat/tools/question.rs`). Durable permission receipts
 are separate read-only annotations in `packages/rune-app/src/chat/receipts/`:
 a source message anchors its receipts, and session-level disclosure holds
-unanchored ones. Other Forms are presented through the request dock.
+unanchored ones. Receipt-change events dirty the affected cached pages and
+reconnect dirties all receipt pages. A completion overtaken by invalidation
+is discarded; an on-screen entry rereads when its pending request settles.
+Other Forms are presented through the request dock.
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and confirmed
 decisions in atomic per-request records under `permission-receipts`. The

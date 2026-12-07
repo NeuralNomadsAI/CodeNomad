@@ -5,15 +5,14 @@
 Rune reconciles catalogue metadata, current native activity and pending
 requests separately. `crates/codenomad-client/src/catalog/inventory.rs`
 projects an interrupted outcome with its native `time.idle` boundary when
-active, retrying and pending-request facts permit. A saved working marker
-alone never establishes interruption.
+active, retrying and pending-request facts permit. Interruption requires
+native outcome or event evidence.
 
 `packages/rune-app/src/workspace/state/idle_markers/` combines live events
 and bounded activity/ancestry reads. An active snapshot can clear a working
 marker by omission only when complete; newer activity events take precedence.
 Pending requests keep their own coverage and override stale interruption
-attention. Reconnect revalidates native state; recovery reads never replay a
-prompt or an interruption.
+attention. Reconnect revalidates native state through read-only recovery.
 
 ## Display acknowledgement
 
@@ -42,7 +41,10 @@ execution. The final message and favorite checks precede removal
 `packages/server-rs/src/sessions/cleanup.rs`).
 
 The backend reserves a session across workspace occurrences and checks
-addressed proxy mutations and favorite writes against that reservation.
+addressed proxy mutations against that reservation. Favorites in every stored
+scope protect the favorited sessions and their recorded ancestors. Adding a
+favorite holds cleanup mutation guards for the target and each ancestor
+through the saved write (`packages/server-rs/src/sessions/favorites.rs`).
 Client disconnect cancels preflight; after dispatch the reservation outlives
 the observer. An uncertain reply retains a hold until exact native absence
 or a deletion event proves settlement. The native delete accepts the session

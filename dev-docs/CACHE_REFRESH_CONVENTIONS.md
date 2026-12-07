@@ -10,13 +10,14 @@
 - Fence publication by attachment, target and request generation. Release
   busy state by request identity even when a result has lost authority.
 - A confirmed mutation must be visible to its next dependent read. Use fresh
-  ownership and transactional checks for authority; display snapshots never
-  grant it.
+  ownership and transactional checks to authorize reads and writes.
 - A collection update preserves the user's selection, open state, keyboard
   target and inline actions by stable identity.
 - Rune Preferences keeps optimistic choices and write settlement separate from
-  owner snapshots. Reconcile only the admitted server and document, and read
-  back uncertain choices before another edit
+  owner snapshots. On same-address reattachment, an admitted write becomes a
+  barrier: replacement reads and edits for that document wait for settlement,
+  then a fresh read precedes queued edits. Reconcile uncertain choices against
+  the admitted server and document
   (`packages/rune-app/src/settings/preferences/document/`).
 
 ## Implementations and limits

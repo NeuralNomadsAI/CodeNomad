@@ -86,15 +86,20 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   names the workspace and changed listing scope
   (`packages/server-rs/src/files/watch.rs`).
 - `/api/workspaces/:id/files/preview` reads up to 5 MiB as base64 and returns
-  the quoted SHA-256 version as `version` and `ETag`. A conditional `PUT
-  /api/workspaces/:id/files/content` accepts either `expectedVersion` or
-  `If-Match`, checks the resolved checkout and file under its deletion and
-  identity fences, returns 409 on conflict, and returns 204 with the new
-  `ETag` on success. Rune sends the exact directory, path and observed version
+  the quoted SHA-256 version as `version` and `ETag`. `PUT
+  /api/workspaces/:id/files/content` accepts one version selector
+  (`expectedVersion` or `If-Match`), or neither for an unconditional save.
+  Both selectors, repeated `If-Match` headers, an empty body selector or a
+  blank header return 400. The route checks the resolved checkout and file
+  under deletion and identity fences, returns 409 on conflict, and returns
+  204 with the new `ETag` on success. Rune sends the exact directory, path
+  and observed version
   (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).
 - The server stages and flushes data alongside the resolved target before
-  replacement. Symlinks retain their target, and hard links or supported
-  replacement limitations use a verified in-place write. That path requires a
+  replacement. New files publish without clobbering a concurrently created
+  target, using an exclusive publication operation or exclusive create when
+  the filesystem requires that fallback. Symlinks retain their target. Hard
+  links or supported replacement limitations use a verified in-place write. That path requires a
   synced private backup and restores the original on error. A failed
   restoration retains the backup and its `original-path.json`
   (`packages/server-rs/src/files/save.rs`).
