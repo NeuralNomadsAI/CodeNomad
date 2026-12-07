@@ -297,6 +297,7 @@ mod tests {
             url,
             false,
             None,
+            Default::default(),
             s.wake.clone(),
         );
         s.preview.viewport_bounds = Some([0.0, 0.0, 400.0, 300.0]);
