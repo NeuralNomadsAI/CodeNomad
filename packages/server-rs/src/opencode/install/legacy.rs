@@ -8,7 +8,10 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Error, assert_writable, layout::Prefix};
+use super::{
+    Error, assert_writable,
+    layout::{Prefix, remove_install_tree, rename_install, unlink_install},
+};
 use crate::opencode::admission;
 
 /// OpenCode 1.x is published on npm as `opencode-ai`; 2.x as `@opencode/cli`.
@@ -267,6 +270,7 @@ pub(crate) fn is_npm_companion_shim(path: &Path, expected_binary: &Path) -> bool
 /// Preflights every native image of the verified `opencode-ai` installation, then removes its
 /// package folder and shims without Node/npm, classifying busy/in-use vs partial removal.
 pub fn remove_legacy(prefix: &Prefix, legacy: &Legacy) -> Result<(), Error> {
+    prefix.check_fixture_tree()?;
     let root = legacy_package_root(prefix);
     let images = legacy_native_images(&root, 64);
     for image in &images {
@@ -275,8 +279,9 @@ pub fn remove_legacy(prefix: &Prefix, legacy: &Legacy) -> Result<(), Error> {
 
     let staging = prefix.staging().map_err(Error::failed)?;
     let parked = staging.join("legacy-opencode-ai");
-    if let Err(err) = fs::rename(&root, &parked) {
-        let _ = fs::remove_dir_all(&staging);
+    crate::bench::check_opencode_path(&parked)?;
+    if let Err(err) = rename_install(&root, &parked) {
+        let _ = remove_install_tree(&staging);
         let intact = legacy_npm_installation(&legacy.command, prefix).is_some() && images.iter().all(|p| p.exists());
         if !intact {
             return Err(Error::new(
@@ -304,11 +309,11 @@ pub fn remove_legacy(prefix: &Prefix, legacy: &Legacy) -> Result<(), Error> {
     }
     let mut removed_any = false;
     for shim in &shims {
-        if let Err(err) = fs::remove_file(shim)
+        if let Err(err) = unlink_install(shim)
             && err.kind() != ErrorKind::NotFound
         {
-            let _ = fs::rename(&parked, &root);
-            let _ = fs::remove_dir_all(&staging);
+            let _ = rename_install(&parked, &root);
+            let _ = remove_install_tree(&staging);
             let intact = !removed_any
                 && legacy_npm_installation(&legacy.command, prefix).is_some()
                 && images.iter().all(|p| p.exists());
@@ -329,7 +334,7 @@ pub fn remove_legacy(prefix: &Prefix, legacy: &Legacy) -> Result<(), Error> {
         removed_any = true;
     }
 
-    if fs::remove_dir_all(&staging).is_err() || root.exists() {
+    if remove_install_tree(&staging).is_err() || root.exists() {
         return Err(Error::new("legacy_partially_removed", "Could not completely remove the OpenCode 1.x package"));
     }
     Ok(())

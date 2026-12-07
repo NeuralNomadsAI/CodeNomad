@@ -90,6 +90,38 @@ pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<Session
     None
 }
 
+/// Whether the focused window shows the chat with no pending interruption: the condition that
+/// clears a viewed conversation's Idle marker and reads its notifications.
+pub(in crate::workspace::state) fn viewing_chat(s: &State) -> bool {
+    let has_pending_interruption = s.agent.as_ref().is_some_and(|a| {
+        a.has_own_permissions() || a.has_own_forms() || (!a.dock_collapsed && !a.ids().is_empty())
+    });
+    s.notifications.main_window_focused() && !s.screen.is_launcher() && !has_pending_interruption
+}
+
+/// The conversation the focused window shows, as the Idle marker's view check sees it.
+pub(crate) fn viewed_session(s: &State) -> Option<String> {
+    if !viewing_chat(s) {
+        return None;
+    }
+    let ui = s.workspace.as_ref()?;
+    match &ui.entries.get(ui.active)?.saved {
+        Tab::Workspace(saved) => saved.active_session_id.clone(),
+        Tab::Blank | Tab::SideCar(_) => None,
+    }
+}
+
+/// Publishes the app icon's conversation status, or unread notifications when the option is
+/// off. Runs after Settings polling so a changed preference applies in the same turn.
+pub(crate) fn publish_icon_status(s: &mut State) {
+    let status = settings::icon_session_status(s).then(|| {
+        s.workspace.as_ref().map_or_else(Default::default, |ui| {
+            super::Tracker::icon_status(ui.entries.iter().map(|entry| &entry.idle_markers))
+        })
+    });
+    s.notifications.set_session_status(status);
+}
+
 pub(crate) fn clear_session_badge(s: &mut State, session_id: &str) -> bool {
     let boundary = s
         .workspace

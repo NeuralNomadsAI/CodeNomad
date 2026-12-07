@@ -2,9 +2,11 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { fixtureChildPid, spawnFixtureChild as spawn } from "./native-fixture-guards.mjs"
+import { prepareFixtureDaemonEnvironment } from "./native-fixture-environment.mjs"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -21,16 +23,16 @@ if (![0, 2, 8, 32].includes(contextMiB)) throw new Error("--context-mib accepts 
 const skipOutline = process.argv.includes("--skip-outline")
 const temporaryRoot = path.join(os.tmpdir(), "opencode")
 await mkdir(temporaryRoot, { recursive: true })
-const root = await realpath(await mkdtemp(path.join(temporaryRoot, "compaction-isolation-")))
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/i.test(key)))
-for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
-Object.assign(env, {
+const root = temporaryFixtureRoot(path.join(temporaryRoot, "compaction-isolation-"))
+const env = prepareFixtureDaemonEnvironment(cli, root, {
+  ...Object.fromEntries(["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
+    .map(key => [key, path.join(root, key)])),
   HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
   OPENCODE_CONFIG_DIR: path.join(root, "config"), OPENCODE_DB: path.join(root, "test.db"),
   OPENCODE_SERVER_PASSWORD: "private-compaction-fixture", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1",
-})
-const runtimeVersion = execFileSync(cli, ["--version"], { cwd: root, env, encoding: "utf8" }).trim().replace(/^opencode2? v/, "")
+}, root)
+const runtimeVersion = execFileSync(cli, ["--version"], { cwd: root, env, encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
 // Follows the technical minimum: any published release at or above it, patches included.
 const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await tsImport("../packages/opencode-plugins/src/opencode/runtime-support.ts", import.meta.url)
 assert.ok(/^\d+\.\d+\.\d+$/.test(runtimeVersion) && !isBelowOpenCodeMinimum(runtimeVersion),
@@ -117,7 +119,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   plugins: [path.join(root, "plugin"), { package: path.join(root, "pruning"), options: { databasePath: env.OPENCODE_DB } }],
 })
 let output = "", observerError, spawnError
-const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], { cwd: root, env, windowsHide: true })
+const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
 child.stdout.on("data", data => { output += data })

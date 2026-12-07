@@ -60,6 +60,8 @@ async fn discover_directory(binary: &str) -> Result<String, LogError> {
 }
 
 fn read_log_file_blocking(file_path: &Path) -> Result<Value, LogError> {
+    let checked = crate::bench::checked_fixture_path(file_path).map_err(|_| LogError::Failed)?;
+    let file_path = checked.as_ref();
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]

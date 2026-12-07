@@ -221,7 +221,11 @@ pub(super) async fn git(path: &Path, args: &[&str]) -> Result<String, Error> {
 }
 pub(super) fn physical(s: &str) -> Option<PathBuf> {
     // Network and device paths are never opened, whoever names them.
-    if !crate::files::paths::local_absolute(s) { None } else { dunce::canonicalize(s).ok().filter(|p| p.is_dir()) }
+    if !crate::files::paths::local_absolute(s) {
+        return None;
+    }
+    let path = crate::bench::checked_fixture_path(Path::new(s)).ok()?;
+    dunce::canonicalize(path).ok().filter(|p| p.is_dir())
 }
 pub(super) fn host(path: &Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| native_error())
@@ -238,7 +242,8 @@ async fn repo_common(path: &Path, non_git: Status) -> Result<PathBuf, Error> {
         return Err(error(non_git, "Workspace is not a Git repository"));
     }
     let text = out.ok()?.text();
-    dunce::canonicalize(text.trim()).map_err(|_| native_error())
+    let path = crate::bench::checked_fixture_path(Path::new(text.trim())).map_err(|_| native_error())?;
+    dunce::canonicalize(path).map_err(|_| native_error())
 }
 
 /// Coordinate session moves and worktree deletions across occurrences of the same repository.

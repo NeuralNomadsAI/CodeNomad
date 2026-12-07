@@ -1,43 +1,28 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
-import { lstat, mkdtemp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
+import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
+import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
+import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
+import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const execFileAsync = promisify(execFile)
 const { OpenCode } = await import(resolveWorktreePackage("@opencode/client"))
 const { Service } = await import(resolveWorktreePackage("@opencode/client/service"))
 
-async function assertNoSystemOpenCodeConfig() {
-  if (process.platform === "win32") return
-  const paths = process.platform === "darwin"
-    ? ["/Library/Application Support/opencode",
-       path.join("/Library/Managed Preferences", os.userInfo().username, "ai.opencode.managed.plist"),
-       "/Library/Managed Preferences/ai.opencode.managed.plist"]
-    : ["/etc/opencode"]
-  for (const candidate of paths) {
-    let stat
-    try { stat = await lstat(candidate) } catch (error) { if (error.code === "ENOENT") continue; throw error }
-    if (stat.isDirectory()) {
-      const entries = await readdir(candidate)
-      assert.equal(entries.length, 0, `Host system OpenCode config must be empty for private fixtures: ${candidate}`)
-    } else {
-      throw Error(`Host system OpenCode config must be absent for private fixtures: ${candidate}`)
-    }
-  }
-}
-
 function assertNoAncestorProjectConfig(directory) {
   let current = directory
   for (;;) {
-    for (const marker of [".opencode", "opencode.json", "opencode.jsonc", "AGENTS.md", "CLAUDE.md"]) {
+    for (const marker of [".opencode", ".agents", ".claude", "opencode.json", "opencode.jsonc", "AGENTS.md", "CLAUDE.md"]) {
       assert(!existsSync(path.join(current, marker)),
         `Project-config fixture ancestor must not contain ${marker}: ${current}`)
     }
@@ -67,11 +52,12 @@ export async function fixtureParent({ projectConfig = false } = {}) {
 
 // Inherited only to run binaries: never provider credentials, cloud SDK settings, Git
 // variables or user profile paths (a daemon reads all of them for provider discovery).
-const INHERITED = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|SYSTEMDRIVE|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432|LANG|LANGUAGE|LC_[A-Z_]+|TZ|CI|SHELL|USER|LOGNAME|TERM)$/i
+const INHERITED = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|SYSTEMDRIVE|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432|LANG|LANGUAGE|LC_[A-Z_]+|TZ|CI|USER|LOGNAME|TERM)$/i
 
 /** The environment of a fixture-owned child: allowlisted process variables, then a private
  * home, profile, temp, XDG and npm tree under `root`, then `extra`. */
 export async function fixtureEnvironment(root, extra = {}) {
+  root = requireFixtureRoot(root)
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => INHERITED.test(key)))
   const temp = path.join(root, "tmp")
   Object.assign(env, {
@@ -86,7 +72,7 @@ export async function fixtureEnvironment(root, extra = {}) {
   })
   for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.ProgramData, temp]) await mkdir(directory, { recursive: true })
   assertFixtureEnvironment(env)
-  return env
+  return setFixtureSubprocessEnvironment(env, root)
 }
 
 /** Every key a fixture child receives from this process is allowlisted; the rest is the fixture's own. */
@@ -115,32 +101,105 @@ export async function writeFixtureServiceRegistration(env, { url, pid, version, 
 // (`npm_config_registry`), so package fixtures never reach the public registry.
 // `service` enables native persisted calendar wakes in this owned child only.
 // `flags` sets OPENCODE_FLAGS in the owned daemon for native flag qualification.
+// `cleanup` removes the private profile after the daemon and provider have stopped.
 // `run` also receives the daemon's `env`, the environment of every other fixture-owned child.
-export async function withProductRuntime(cli, prepare, run, { projectConfig = false, registry, service = false, flags, respond } = {}) {
-  assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
-  assert(!registry || /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry), "A fixture registry must be loopback")
-  await assertNoSystemOpenCodeConfig()
-  const root = await mkdtemp(path.join(await fixtureParent({ projectConfig }), "product-native-"))
+async function settledWithin(work, timeout) {
+  const timer = new AbortController()
+  try {
+    return await Promise.race([
+      Promise.resolve(work).then(() => true, () => true),
+      delay(timeout, false, { signal: timer.signal }),
+    ])
+  } finally { timer.abort() }
+}
+
+export async function withProductRuntime(cli, prepare, run, options = {}) {
+  const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork } = options
+  if (!resolveCli) assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
+  if (registry) assertFixtureRegistry(registry)
+  assertNoSystemOpenCodeConfig()
+  const parent = await fixtureParent({ projectConfig })
+  let root, preparation, removal, unblock
+  const startup = new AbortController()
+  const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const discard = () => removal ??= (async () => {
+    const abandoned = `${root}.abandoned-${randomUUID()}`
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(root, abandoned)
+        break
+      } catch (error) {
+        if (error.code === "ENOENT") return
+        if (attempt === 5 || !["EACCES", "EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code)) {
+          throw Error(`Unable to discard fixture profile ${root}: ${error.message}`, { cause: error })
+        }
+        await delay(100 * (attempt + 1))
+      }
+    }
+    // Occupy the old path until the writer settles or the process exits.
+    writeFileSync(root, "", { flag: "wx" })
+    unblock = () => {
+      process.off("exit", unblock)
+      rmSync(root, { force: true })
+    }
+    process.once("exit", unblock)
+    await rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
+  })()
+  const untrack = cleanup ? onFixtureSignal(async () => {
+    const finished = await settledWithin(Promise.allSettled([preparation, profileWork?.()]), 12_000)
+    if (finished || !root) return remove()
+    await discard()
+    return unblock
+  }, () => startup.abort(), { untilSettled: true }) : undefined
+  try {
+    assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
+    // Install the signal hook before allocation, then publish the path in the same JS turn.
+    root = temporaryFixtureRoot(path.join(parent, "product-native-"))
+    preparation = prepareProductRuntime(root, prepare, options, startup.signal)
+    const prepared = await preparation
+    startup.signal.throwIfAborted()
+    if (resolveCli) cli = resolveCli(root)
+    return await runProductRuntime(root, cli, run, options, prepared)
+  } finally {
+    try {
+      if (cleanup) {
+        const writer = profileWork?.()
+        if (writer && !await settledWithin(writer, 2_000)) {
+          await discard()
+          void Promise.resolve(writer).catch(() => {}).then(() => unblock?.()).catch(console.error)
+        } else {
+          await remove()
+        }
+      }
+    } finally { untrack?.() }
+  }
+}
+
+async function prepareProductRuntime(root, prepare, { projectConfig, registry, flags, cleanup }, signal) {
   const password = randomUUID()
   const env = await fixtureEnvironment(root, {
     ...(registry ? { npm_config_registry: registry, npm_config_audit: "false", npm_config_fund: "false" } : {}),
     OPENCODE_CONFIG_DIR: path.join(root, "config"), OPENCODE_DB: path.join(root, "fixture.db"),
     ...(projectConfig ? {} : { OPENCODE_CONFIG_PROJECT_DISABLE: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1" }), OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1",
     OPENCODE_SERVER_PASSWORD: password, ...(flags === undefined ? {} : { OPENCODE_FLAGS: flags }) })
-  await mkdir(env.OPENCODE_CONFIG_DIR)
-  const daemonEnv = {
-    ...env,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: path.join(root, "empty.gitconfig"),
-    GIT_TEMPLATE_DIR: "",
-    GIT_CEILING_DIRECTORIES: path.dirname(root),
+  for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) {
+    await mkdir(env[key], { recursive: true })
   }
-  const configuration = await prepare({ root, configDirectory: env.OPENCODE_CONFIG_DIR })
+  setFixtureLocations(env, root)
+  setFixtureToolPath(env)
+  await mkdir(env.OPENCODE_CONFIG_DIR)
+  signal.throwIfAborted()
+  const configuration = await prepare({ root, configDirectory: env.OPENCODE_CONFIG_DIR, signal })
+  signal.throwIfAborted()
   if (!existsSync(path.join(root, ".git"))) {
     await execFileAsync("git", ["-c", "core.hooksPath=", "init", "--quiet", "--template=", root], {
-      windowsHide: true, timeout: 30_000, env: daemonEnv,
+      windowsHide: true, timeout: cleanup ? 5_000 : 30_000, env,
     })
   }
+  return { password, env, configuration }
+}
+
+async function runProductRuntime(root, cli, run, { service = false, respond, cleanup }, { password, env, configuration }) {
   const requests = []
   let providerError
   const provider = createServer(async (req, res) => {
@@ -159,12 +218,6 @@ export async function withProductRuntime(cli, prepare, run, { projectConfig = fa
       res.end("data: [DONE]\n\n")
     } catch (error) { providerError = error; res.destroy(error) }
   })
-  await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve))
-  const configContent = JSON.stringify({ ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
-    package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
-  } } })
-  env.OPENCODE_CONFIG_CONTENT = configContent
-  daemonEnv.OPENCODE_CONFIG_CONTENT = configContent
   const outRedactor = createStreamRedactor([password])
   const errRedactor = createStreamRedactor([password])
   let output = "", stdout = "", spawnError
@@ -172,9 +225,28 @@ export async function withProductRuntime(cli, prepare, run, { projectConfig = fa
   const appendErr = chunk => { if (chunk) output = (output + chunk).slice(-65536) }
   const currentStdout = () => stdout + outRedactor.peek()
   const currentOutput = () => output + outRedactor.peek() + errRedactor.peek()
-  let child, stopped, attestedFetch
+  let child, stopped, attestedFetch, disposal
+  const dispose = () => disposal ??= (async () => {
+    try {
+      try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
+    } finally {
+      provider.closeAllConnections()
+      await new Promise(resolve => provider.close(resolve))
+    }
+  })()
+  const untrack = cleanup ? registerFixtureChild(dispose) : undefined
   try {
-    child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env: daemonEnv, windowsHide: true })
+    await new Promise((resolve, reject) => {
+      provider.once("error", reject)
+      provider.listen(0, "127.0.0.1", resolve)
+    })
+    assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
+        package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
+      } },
+    })
+    child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())
       appendErr(errRedactor.flush())
@@ -213,20 +285,24 @@ export async function withProductRuntime(cli, prepare, run, { projectConfig = fa
     const port = Number(new URL(endpoint.url).port)
     await verifyLoopbackListenerOwner(port, pid)
     attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
-    const boundedFetch = (url, init) => attestedFetch(url, { ...init, signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(30_000)]) })
-    const client = OpenCode.make({ baseUrl: endpoint.url,
-      headers: Service.headers(endpoint), fetch: boundedFetch })
+    const boundedFetch = fixtureOpenCodeFetch(root, request => attestedFetch(request, {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
+    }))
+    const headers = Service.headers(endpoint)
+    const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
-    await run({ client, root, requests, env, connection: { endpoint, client, fetch: boundedFetch, assertCurrent() {} } })
+    const result = await run({ client, root, requests, env, connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
+    return result
   } finally {
     try {
-      try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
+      await dispose()
     } finally {
-      provider.closeAllConnections()
-      await new Promise(resolve => provider.close(resolve))
-      await writeFile(path.join(root, "daemon.log"), redactSecrets(output, [password]))
-      console.log(`Isolated fixture: ${root}`)
+      untrack?.()
+      if (!cleanup) {
+        await writeFile(path.join(root, "daemon.log"), redactSecrets(output, [password]))
+        console.log(`Isolated fixture: ${root}`)
+      }
     }
   }
 }

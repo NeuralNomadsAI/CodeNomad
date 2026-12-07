@@ -7,7 +7,7 @@ El historial almacenado, lo que muestra actualmente la transcripción y el conte
 1. Abre **Buscar en el historial del chat** en la cabecera de la conversación o usa su atajo configurado (por defecto **Ctrl/Cmd+F**).
 2. Selecciona **Toda la sesión** o **Todo el espacio de trabajo** e introduce un término de búsqueda.
 3. Activa **Incluir herramientas y razonamiento** si necesitas contenido técnico además del texto legible.
-4. Selecciona un fragmento. En **Toda la sesión**, usa **Siguientes resultados** para recorrer las páginas cronológicas.
+4. Selecciona un fragmento. En **Toda la sesión**, los resultados más recientes aparecen primero. Usa **Siguientes resultados** para ver coincidencias anteriores.
 
 **Toda la sesión** busca una frase literal sin distinguir mayúsculas en el historial guardado. **Todo el espacio de trabajo** clasifica los resultados del árbol y los worktrees autorizados del proyecto abierto con hasta seis términos y muestra los 40 mejores en una lista. Primero aparece el mejor resultado de cada conversación, con títulos y etiquetas del worktree actual en orden de relevancia. Los términos se resaltan en los fragmentos y en la transcripción de destino tras **Abrir en la sesión**. Se busca texto legible y, opcionalmente, herramientas y razonamiento.
 

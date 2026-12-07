@@ -150,6 +150,8 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 fn read_source(path: &Path) -> io::Result<Option<String>> {
+    let checked = crate::bench::checked_fixture_path(path)?;
+    let path = checked.as_ref();
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error)
@@ -212,7 +214,9 @@ fn archive_key(location: &Location, json: &str, yaml: &str) -> String {
 }
 
 fn record_archive(location: &Location, json: &str, yaml: &str) -> io::Result<()> {
-    crate::auth::tls::write_private(&archive_receipt(location), archive_key(location, json, yaml).as_bytes())
+    let file = archive_receipt(location);
+    let checked = crate::bench::checked_fixture_path(&file)?;
+    crate::auth::tls::write_private(&checked, archive_key(location, json, yaml).as_bytes())
 }
 
 fn backup_paths(path: &Path, text: &str) -> [PathBuf; 2] {
@@ -220,16 +224,21 @@ fn backup_paths(path: &Path, text: &str) -> [PathBuf; 2] {
 }
 
 fn backup_matches(path: &Path, text: &str) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+    crate::bench::checked_fixture_path(path).is_ok()
+        && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
         && read_source(path).is_ok_and(|contents| contents.as_deref() == Some(text))
 }
 
 fn backup(path: &Path, text: &str) -> io::Result<()> {
     let paths = backup_paths(path, text);
+    for path in &paths {
+        crate::bench::checked_fixture_path(path)?;
+    }
     if paths.iter().any(|file| backup_matches(file, text)) {
         return Ok(());
     }
     let staged = path.with_extension(format!("{}.migration-backup.tmp", Uuid::new_v4()));
+    crate::bench::checked_fixture_path(&staged)?;
     let mut file = private_file().create_new(true).open(&staged)?;
     let result = (|| {
         file.write_all(text.as_bytes())?;

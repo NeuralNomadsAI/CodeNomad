@@ -15,10 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -193,6 +190,9 @@ pub(crate) fn validate_repository_url(app: &App, url: &str) -> Result<(), Error>
         && !scheme.contains('\\')
     {
         let lower = scheme.to_ascii_lowercase();
+        if lower == "ssh" && crate::bench::isolated_opencode() {
+            return Err(bad("SSH clones are unavailable in fixtures"));
+        }
         if !matches!(lower.as_str(), "https" | "http" | "ssh" | "git" | "file") {
             return Err(bad("Unsupported repository URL protocol"));
         }
@@ -255,6 +255,9 @@ pub(crate) fn validate_repository_url(app: &App, url: &str) -> Result<(), Error>
         };
         if host.is_empty() {
             return Err(bad("Invalid repository URL"));
+        }
+        if crate::bench::isolated_opencode() {
+            return Err(bad("SSH clones are unavailable in fixtures"));
         }
         return Ok(());
     }
@@ -586,7 +589,10 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
         return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
     }
     let parent = destination.parent().ok_or_else(|| bad("Destination path cannot be a filesystem root"))?;
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::bench::command("git");
+    if crate::bench::isolated_opencode() {
+        cmd.args(["-c", "credential.helper=", "-c", "core.askPass="]);
+    }
     cmd.current_dir(parent)
         .args([
             "-c",
@@ -606,7 +612,7 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // Keep user credential/SSH configuration while preventing ambient repo relocation or config injection.
+    // Prevent ambient repo relocation or config injection.
     for key in [
         "GIT_DIR",
         "GIT_COMMON_DIR",
@@ -624,7 +630,7 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     crate::shared::process_group::prepare(&mut cmd);
 
-    let mut child = cmd.spawn().map_err(|e| internal(format!("Failed to start git clone: {e}")))?;
+    let mut child = crate::bench::spawn(&mut cmd).map_err(|e| internal(format!("Failed to start git clone: {e}")))?;
     let Some(group) = crate::shared::process_group::Group::adopt(&mut child) else {
         return Err(internal("Failed to start git clone"));
     };
