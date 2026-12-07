@@ -175,9 +175,14 @@ impl<R: PageRunner> Session<'_, R> {
         if files.len() > 1 && input["multiple"] != true {
             return Err(format!("{reference} only accepts one file."));
         }
-        self.runner
-            .set_files(node, command["files"].clone())
-            .await?;
+        let sent = self.runner.set_files(node, command["files"].clone()).await;
+        // A form can submit or navigate on `change` before CDP acknowledges the files.
+        if sent.as_ref().is_err_and(|err| page_moved(err)) {
+            return Err(format!(
+                "The page changed during the upload to {reference}; the files may already be set or submitted. Take a new snapshot before uploading again."
+            ));
+        }
+        sent?;
         self.input_delivered = true;
         self.checkpoint().await?;
         Ok(json!({ "url": self.url }))
