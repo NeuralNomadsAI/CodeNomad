@@ -82,7 +82,7 @@ test("text-only searches project readable fields, preserve part positions and sk
     ] as const
     for (const [n, [type, value]] of samples.entries()) db.prepare("INSERT INTO session_message VALUES (?, 's', ?, ?, ?)").run(`text-${n}`, type, n, JSON.stringify(value))
     for (const [n, value] of ["{", "null", "[]", '{"content":42}', '"scalar"'].entries()) {
-      db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)").run(`bad-${n}`, n, value)
+      db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)").run(`bad-${n}`, samples.length + n, value)
     }
     let materialized = 0
     const prepare = db.prepare.bind(db)
@@ -100,7 +100,7 @@ test("text-only searches project readable fields, preserve part positions and sk
       return statement
     }) as typeof db.prepare
     const pages = await all(db, scope, { purpose: "search", query: "été", includeTechnical: false })
-    assert.deepEqual(pages.flatMap(p => p.hits.map(h => [h.messageID, h.partIndex])), [["text-0", 4], ["text-1", 0], ["text-2", 0], ["text-3", 0], ["text-4", 0]])
+    assert.deepEqual(pages.flatMap(p => p.hits.map(h => [h.messageID, h.partIndex])), [["text-4", 0], ["text-3", 0], ["text-2", 0], ["text-1", 0], ["text-0", 4]])
     assert.equal(pages.reduce((n, p) => n + p.skipped, 0), 5)
     assert(pages.every(p => p.tools === 0 && p.reasoning === 0))
     assert(materialized < 1024, `unneeded payload materialized: ${materialized} characters`)
@@ -175,6 +175,39 @@ test("sparse search amortizes scan batches without exceeding the native hit limi
     const dense = await all(db, scope, { purpose: "search", query: "answer", includeTechnical: false })
     assert.equal(dense.flatMap(p => p.hits).length, 1100)
     assert(dense.every(p => p.hits.length <= 32 && p.scanned <= 1024))
+  } finally { db.close() }
+})
+
+test("conversation search finds the newest assistant Markdown in the first batch and pages back", async () => {
+  const db = fixture(1100)
+  try {
+    const text = "- `WALL_GEOMETRY_SOURCE` constant"
+    const update = db.prepare("UPDATE session_message SET data=?, seq=? WHERE id=?")
+    // Native sequence, rather than row insertion order, puts this reply last.
+    update.run(JSON.stringify(data), 1097, "m-0")
+    update.run(JSON.stringify({ ...data, content: [{ type: "text", text }] }), 0, "m-1097")
+    update.run(JSON.stringify({ ...data, content: [...content.slice(0, 2), { type: "text", text }] }), 1100, "m-1098")
+    update.run(JSON.stringify({ ...data, content: [{ type: "reasoning", text }] }), 1099, "m-1099")
+    db.exec("CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id,seq)")
+    const input = historyQuerySchema.parse({ sessionID: "s", query: "wall_geometry_source", includeTechnical: false })
+    const signal = new AbortController().signal
+    const first = await queryHistoryPage(db, scope, input, signal)
+    assert.deepEqual(first.hits.map(hit => [hit.messageID, hit.partIndex, hit.kind, hit.excerpt]), [["m-1098", 2, "text", text]])
+    assert(first.cursor)
+
+    // This write is outside the first batch's horizon even though its sequence is older.
+    db.prepare("INSERT INTO session_message VALUES ('late','s','assistant',?,?)")
+      .run(1098, JSON.stringify({ ...data, content: [{ type: "text", text }] }))
+    const messages = first.hits.map(hit => hit.messageID)
+    let scanned = first.scanned, cursor: string | null = first.cursor
+    while (cursor) {
+      const page = await queryHistoryPage(db, scope, { ...input, cursor }, signal)
+      messages.push(...page.hits.map(hit => hit.messageID))
+      scanned += page.scanned
+      cursor = page.cursor
+    }
+    assert.deepEqual(messages, ["m-1098", "m-1097"])
+    assert.equal(scanned, 1100)
   } finally { db.close() }
 })
 

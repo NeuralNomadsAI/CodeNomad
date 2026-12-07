@@ -229,8 +229,8 @@ test("hardKillFixtureChild terminates a stubborn owned child tree and confirms i
 })
 
 test("Missions native fixtures stop their owned serve with bounded escalation", () => {
-  const guardsSource = fs.readFileSync(new URL("native-fixture-guards.mjs", import.meta.url), "utf8")
-  assert.match(guardsSource, /required = process\.platform === "win32" \|\| process\.platform === "darwin"/,
+  const launcherSource = fs.readFileSync(new URL("native-fixture-job.mjs", import.meta.url), "utf8")
+  assert.match(launcherSource, /required = process\.platform === "win32" \|\| process\.platform === "darwin"/,
     "native codenomad-fixture-job supervisor must be required on Windows and macOS")
   for (const script of ["test-mission-calendar-run-e2e.mjs", "test-mission-coordinator-goal-e2e.mjs", "test-mission-goal-restart-native.mjs", "test-missions-terminal-native.mjs"]) {
     const source = fs.readFileSync(new URL(script, import.meta.url), "utf8")

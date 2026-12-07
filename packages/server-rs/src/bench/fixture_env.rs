@@ -63,28 +63,8 @@ fn credential_variable(upper: &str) -> bool {
         || upper == "OPENCODE_GO_WORKSPACE_ID"
 }
 
-pub(crate) fn fixture_controls_session_variable(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    PRIVATE_DIRS.iter().chain(PRIVATE_OVERRIDES).any(|key| name.eq_ignore_ascii_case(key))
-        || ["XDG_", "GIT_", "SSH_", "NPM_CONFIG_"].iter().any(|prefix| upper.starts_with(prefix))
-        || upper.ends_with("_PROXY")
-        || upper.ends_with("_CREDENTIALS")
-        || credential_variable(&upper)
-        || matches!(
-            upper.as_str(),
-            "PATH"
-                | "PATHEXT"
-                | "HOMEDRIVE"
-                | "HOMEPATH"
-                | "COMSPEC"
-                | "SHELL"
-                | "SYSTEMROOT"
-                | "WINDIR"
-                | "SYSTEMDRIVE"
-                | "NODE_OPTIONS"
-                | "LD_PRELOAD"
-                | "DYLD_INSERT_LIBRARIES"
-        )
+pub(crate) fn allows_fixture_session_override(name: &str) -> bool {
+    name.eq_ignore_ascii_case("CN_MIGRATION_TEST")
 }
 
 pub(super) fn capture_child_environment() {
@@ -98,6 +78,7 @@ pub(super) fn capture_child_environment() {
                         name.as_str(),
                         "PATH"
                             | "PATHEXT"
+                            | "NODEFAULTCURRENTDIRECTORYINEXEPATH"
                             | "SYSTEMROOT"
                             | "WINDIR"
                             | "SYSTEMDRIVE"
@@ -118,6 +99,64 @@ pub(super) fn capture_child_environment() {
             })
             .collect(),
     );
+}
+
+pub(crate) fn fixture_npm_registry() -> Result<reqwest::Url, String> {
+    env::var("npm_config_registry")
+        .ok()
+        .as_deref()
+        .and_then(parse_npm_registry)
+        .ok_or_else(|| "A loopback npm registry is required for OpenCode fixtures".into())
+}
+
+fn parse_npm_registry(raw: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(raw).ok().filter(|url| {
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port_or_known_default().is_some_and(|port| port != 0)
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
+
+pub(crate) fn session_environment(root: &Path) -> Vec<(OsString, OsString)> {
+    let mut snapshot = CHILD_ENVIRONMENT.get().cloned().unwrap_or_default();
+    snapshot.retain(|(key, _)| !key.eq_ignore_ascii_case("GIT_ALLOW_PROTOCOL"));
+    let registry = fixture_npm_registry().ok();
+    let offline = if registry.is_none() { "true" } else { "false" };
+    snapshot.extend([
+        ("GIT_ALLOW_PROTOCOL".into(), "file".into()),
+        (
+            "npm_config_registry".into(),
+            registry.map_or_else(|| "http://127.0.0.1:0/".into(), |url| url.as_str().into()),
+        ),
+        ("npm_config_offline".into(), offline.into()),
+        ("npm_config_audit".into(), "false".into()),
+        ("npm_config_fund".into(), "false".into()),
+    ]);
+    for (name, default) in [
+        ("npm_config_prefix", "npm-prefix"),
+        ("npm_config_cache", "npm-cache"),
+        ("npm_config_userconfig", ".fixture-user.npmrc"),
+        ("npm_config_globalconfig", ".fixture-global.npmrc"),
+    ] {
+        snapshot.push((name.into(), env::var_os(name).unwrap_or_else(|| root.join(default).into_os_string())));
+    }
+    snapshot
+}
+
+#[cfg(test)]
+#[test]
+fn registry_uses_http_default_port_and_reserves_port_zero_for_offline_mode() {
+    for (raw, port) in [("http://127.0.0.1:80/", 80), ("http://127.0.0.1/", 80), ("http://127.0.0.1:43210/", 43210)] {
+        assert_eq!(parse_npm_registry(raw).and_then(|url| url.port_or_known_default()), Some(port), "{raw}");
+    }
+    for raw in ["http://127.0.0.1:0/", "http://127.0.0.1:80@registry.npmjs.org/", "http://registry.npmjs.org/"] {
+        assert!(parse_npm_registry(raw).is_none(), "{raw}");
+    }
 }
 
 pub(crate) fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
