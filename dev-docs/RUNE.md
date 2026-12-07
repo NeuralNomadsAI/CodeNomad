@@ -21,6 +21,8 @@ Shared dialogs and comboboxes supply localized close/search labels. Standalone s
 
 Shared menu and window primitives live under `crates/rune-theme-codenomad/src/` (`action_menu.rs`, `layout.rs`, `output_window.rs`). Menu state lives outside a virtual row. Pointer-opened menus focus the group and keyboard openings focus the first or last item according to direction; closing restores focus only if the closing menu still owns it. Rune's keyboard focus and the web accessibility mirror are distinct paths; qualify both.
 
+The main window registers a fallback for popup menus the native platform delegates (`packages/rune-app/src/platform/titlebar.rs`). `shell/render.rs` appends it to the shell overlays on Linux. On Android and iOS, `settings/appearance.rs` places it above Settings and sign-in, outside the safe-area wrapper so it uses window coordinates.
+
 ## Tests
 
 - Use `#[test]` and the standard Rust harness through the same entry points as callers; reuse fixtures. For data loss, admission, parsing or transactional bugs, start with a test that fails without the fix. Assert behavior such as keyboard focus or error recovery rather than implementation shape; rework brittle tests around the behavior.

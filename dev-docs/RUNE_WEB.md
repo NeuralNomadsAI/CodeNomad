@@ -59,4 +59,13 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist
 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
 ```
 
+For the launcher fixture, build the debug backend at its default path or set `RUNE_SERVER_EXE` to an absolute executable path:
+
+```powershell
+cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml --target-dir packages/server-rs/target
+npx playwright install chromium
+```
+
+Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
+
 `node scripts/rune/web-loopback-links.mjs <bundle>` verifies loopback conversation link behavior in mobile Chromium using the `transcript-loopback` scene from a bundle built and packaged with `test-support`.

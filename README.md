@@ -58,7 +58,7 @@ chmod +x "$appimage"
 
 Without FUSE (for example in a container), start the AppImage with `--appimage-extract-and-run`.
 
-Desktop packages bundle `codenomad-rune`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. On first launch, select an existing compatible OpenCode executable or install OpenCode through setup. Manage the executable, updates, and shared service later in **Preferences → OpenCode**.
+Desktop packages bundle `codenomad-rune`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad uses a discoverable compatible OpenCode executable automatically. If setup is needed, select an executable or install OpenCode there. Manage the executable, updates, and shared service in **Preferences → OpenCode**.
 
 Open a project folder, connect your model provider, and start a session. Git must be available to the CodeNomad backend for repository and worktree features; see [Requirements](#requirements).
 
@@ -232,7 +232,7 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Rune-linux-x64-2.0.0.AppImage
 
 ## Community
 
-[![GitHub stars](https://img.shields.io/github/stars/NeuralNomadsAI/CodeNomad?style=flat-square&label=GitHub%20stars)](https://github.com/NeuralNomadsAI/CodeNomad/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/NeuralNomadsAI/CodeNomad?style=flat-square&label=GitHub%20stars)](https://github.com/NeuralNomadsAI/CodeNomad)
 
 <a href="https://www.star-history.com/?repos=NeuralNomadsAI%2FCodeNomad&amp;type=date">
   <picture>

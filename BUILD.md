@@ -181,13 +181,20 @@ node scripts/rune/bundle-android.mjs \
 
 ### iOS app (`arm64`)
 
-On macOS, build the executable and bundle it with `scripts/rune/bundle-ios.sh`:
+On macOS, build the executable and package it from a fresh staging directory:
 
 ```bash
-cargo +1.99.1 build --locked --profile dist --target aarch64-apple-ios -p codenomad-rune-app --bin codenomad-rune
-version=2.0.0 # Set to the release version.
-bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/dist/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" 1
-zip -qr "CodeNomad-Rune-ios-$version-unsigned.ipa" Payload
+(
+  set -e
+  version=2.0.0 # Set to the release version.
+  CODENOMAD_RUNE_VERSION="$version" cargo +1.99.1 build --locked --profile dist --target aarch64-apple-ios --target-dir target -p codenomad-rune-app --bin codenomad-rune
+  staging=$(mktemp -d "${TMPDIR:-/tmp}/codenomad-ios.XXXXXXXX")
+  trap 'rm -rf -- "$staging"' EXIT
+  archive="CodeNomad-Rune-ios-$version-unsigned.ipa"
+  bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/dist/codenomad-rune iPhoneOS "$staging/Payload/CodeNomad.app" "$version" 1
+  (cd "$staging" && zip -qry "$archive" Payload)
+  mv -f "$staging/$archive" "$PWD/$archive"
+)
 ```
 
 For the Apple Silicon simulator, use `aarch64-apple-ios-sim` and `iPhoneSimulator`. The CI simulator and device packaging are in [`.github/workflows/rune-ios.yml`](.github/workflows/rune-ios.yml).

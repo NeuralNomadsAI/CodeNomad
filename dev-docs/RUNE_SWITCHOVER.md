@@ -4,11 +4,13 @@
 
 | Branch | Role |
 |---|---|
-| `dev` | Development and PR target. [`dev-release.yml`](../.github/workflows/dev-release.yml) packages preview releases (`vX.Y.Z-dev-*`) on the nightly schedule and on manual runs. |
-| `main` | Stable releases (`vX.Y.Z`) and the public help site. [`release.yml`](../.github/workflows/release.yml) starts the release pipeline on a push to `main`. |
+| `dev` | Development and PR target. [`dev-release.yml`](../.github/workflows/dev-release.yml) packages previews (`vX.Y.Z-dev-*`) on the nightly schedule and on manual runs. This branch is also eligible for manual Rune stable releases. |
+| `main` | Unified stable releases (`vX.Y.Z`) and the public help site. [`release.yml`](../.github/workflows/release.yml) starts the unified pipeline on a push to `main`. |
 | `legacy` | CodeNomad 1.x maintenance base. |
 
 [`reusable-release.yml`](../.github/workflows/reusable-release.yml) creates the draft and calls [`reusable-rune-release.yml`](../.github/workflows/reusable-rune-release.yml) with `publish_release: false` to assemble, sign and upload artifacts. The wrapper's `publish-release` job verifies the uploaded assets, including both updater manifest files for stable releases, then publishes the draft. See [release deliverables](../BUILD.md#release-workflows-and-deliverables).
+
+The separate [**Rune Stable Release** workflow](../.github/workflows/rune-release.yml) uses the manually dispatched commit, including a dispatch on `dev`, and publishes `rune-vX.Y.Z`.
 
 ## Pre-Release Gates
 
