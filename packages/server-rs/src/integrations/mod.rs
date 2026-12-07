@@ -301,8 +301,18 @@ async fn get_integrations(
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .any(|value| value.trim().eq_ignore_ascii_case("codenomad-cached-catalog"));
+    let follower = principal.as_ref().map(|Extension(principal)| principal.clone());
     match reader::read(&app, &workspace_id, &location, principal_token(principal).as_ref(), reuse_catalog).await {
-        Ok(view) => no_store((Status::OK, Json(view)).into_response()),
+        Ok(view) => {
+            // Status reads again after plugins change: once this read is valid, an updated integration's installed
+            // panel follows it.
+            if let Some(principal) = &follower {
+                // At the location this read validated, not the raw request path.
+                let validated = view.location.clone();
+                crate::extensions::scripts::follow_integrations(&app, principal, (workspace_id.clone(), validated));
+            }
+            no_store((Status::OK, Json(view)).into_response())
+        }
         Err(Fail::Status(status, message)) => no_store((status, Json(json!({ "error": message }))).into_response()),
         Err(Fail::Generic) => no_store(
             (Status::INTERNAL_SERVER_ERROR, Json(json!({ "error": "OpenCode integrations read failed" })))
