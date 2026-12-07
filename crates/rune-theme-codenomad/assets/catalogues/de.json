@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "Noch keine zuletzt verwendeten Projekte.",
   "newInstanceLauncher.noMatch": "Kein Projekt passt.",
   "newInstanceLauncher.recentTitle": "Zuletzt verwendete Tabs",
-  "newInstanceLauncher.searchLabel": "Zuletzt verwendete Projekte durchsuchen",
+  "newInstanceLauncher.searchLabel": "Zuletzt verwendete Tabs durchsuchen",
   "newInstanceLauncher.searchPlaceholder": "Zuletzt verwendete Tabs durchsuchen…",
   "newTab.items.one": "{count} Eintrag",
   "newTab.items.other": "{count} Einträge",

@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "עדיין אין פרויקטים אחרונים.",
   "newInstanceLauncher.noMatch": "אין פרויקט תואם.",
   "newInstanceLauncher.recentTitle": "כרטיסיות אחרונות",
-  "newInstanceLauncher.searchLabel": "חיפוש בפרויקטים אחרונים",
+  "newInstanceLauncher.searchLabel": "חיפוש בכרטיסיות אחרונות",
   "newInstanceLauncher.searchPlaceholder": "חיפוש בכרטיסיות אחרונות…",
   "newTab.items.one": "פריט {count}",
   "newTab.items.other": "{count} פריטים",

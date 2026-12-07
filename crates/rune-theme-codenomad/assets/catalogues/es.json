@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "Todavía no hay proyectos recientes.",
   "newInstanceLauncher.noMatch": "Ningún proyecto coincide.",
   "newInstanceLauncher.recentTitle": "Pestañas recientes",
-  "newInstanceLauncher.searchLabel": "Buscar proyectos recientes",
+  "newInstanceLauncher.searchLabel": "Buscar pestañas recientes",
   "newInstanceLauncher.searchPlaceholder": "Buscar pestañas recientes…",
   "newTab.items.one": "{count} elemento",
   "newTab.items.other": "{count} elementos",

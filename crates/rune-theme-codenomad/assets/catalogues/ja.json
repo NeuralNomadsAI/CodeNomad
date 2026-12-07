@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "最近のプロジェクトはまだありません。",
   "newInstanceLauncher.noMatch": "一致するプロジェクトはありません。",
   "newInstanceLauncher.recentTitle": "最近のタブ",
-  "newInstanceLauncher.searchLabel": "最近のプロジェクトを検索",
+  "newInstanceLauncher.searchLabel": "最近のタブを検索",
   "newInstanceLauncher.searchPlaceholder": "最近のタブを検索…",
   "newTab.items.one": "{count} 件",
   "newTab.items.other": "{count} 件",

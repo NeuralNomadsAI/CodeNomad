@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "Henüz son kullanılan proje yok.",
   "newInstanceLauncher.noMatch": "Eşleşen proje yok.",
   "newInstanceLauncher.recentTitle": "Son sekmeler",
-  "newInstanceLauncher.searchLabel": "Son projelerde ara",
+  "newInstanceLauncher.searchLabel": "Son sekmelerde ara",
   "newInstanceLauncher.searchPlaceholder": "Son sekmelerde ara…",
   "newTab.items.one": "{count} öğe",
   "newTab.items.other": "{count} öğe",

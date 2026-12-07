@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "Aucun projet récent pour le moment.",
   "newInstanceLauncher.noMatch": "Aucun projet ne correspond.",
   "newInstanceLauncher.recentTitle": "Onglets récents",
-  "newInstanceLauncher.searchLabel": "Rechercher un projet récent",
+  "newInstanceLauncher.searchLabel": "Rechercher dans les onglets récents",
   "newInstanceLauncher.searchPlaceholder": "Rechercher dans les onglets récents…",
   "newTab.items.one": "{count} élément",
   "newTab.items.other": "{count} éléments",

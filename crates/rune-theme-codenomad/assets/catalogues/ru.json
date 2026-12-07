@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "Недавних проектов пока нет.",
   "newInstanceLauncher.noMatch": "Нет подходящих проектов.",
   "newInstanceLauncher.recentTitle": "Недавние вкладки",
-  "newInstanceLauncher.searchLabel": "Поиск по недавним проектам",
+  "newInstanceLauncher.searchLabel": "Поиск по недавним вкладкам",
   "newInstanceLauncher.searchPlaceholder": "Поиск по недавним вкладкам…",
   "newTab.items.one": "{count} элемент",
   "newTab.items.other": "{count} элементов",

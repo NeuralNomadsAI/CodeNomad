@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "还没有最近的项目。",
   "newInstanceLauncher.noMatch": "没有匹配的项目。",
   "newInstanceLauncher.recentTitle": "最近的标签页",
-  "newInstanceLauncher.searchLabel": "搜索最近的项目",
+  "newInstanceLauncher.searchLabel": "搜索最近的标签页",
   "newInstanceLauncher.searchPlaceholder": "搜索最近的标签页…",
   "newTab.items.one": "{count} 个项目",
   "newTab.items.other": "{count} 个项目",

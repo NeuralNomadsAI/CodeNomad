@@ -1683,7 +1683,7 @@
   "newInstanceLauncher.empty": "No recent projects yet.",
   "newInstanceLauncher.noMatch": "No project matches.",
   "newInstanceLauncher.recentTitle": "Recent tabs",
-  "newInstanceLauncher.searchLabel": "Search recent projects",
+  "newInstanceLauncher.searchLabel": "Search recent tabs",
   "newInstanceLauncher.searchPlaceholder": "Search recent tabs…",
   "newTab.items.one": "{count} item",
   "newTab.items.other": "{count} items",
