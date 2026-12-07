@@ -447,12 +447,8 @@ fn rev(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
 }
 
-#[tokio::test]
-async fn only_images_lookup_waits_for_cold_location_readiness() {
-    let h = Harness::new(true).await;
-    let digest = rev('a');
-    let store = h.app.data.join("panel-scripts.json");
-    let mut panel = json!({
+fn images_panel(digest: &str) -> Value {
+    json!({
         "version": 1,
         "records": [{
             "manifest": {
@@ -464,7 +460,41 @@ async fn only_images_lookup_waits_for_cold_location_readiness() {
             "digest": digest,
             "enabled": true
         }]
-    });
+    })
+}
+
+#[tokio::test]
+async fn images_lookup_dispatches_to_standalone_plugin_without_backend_lease() {
+    let mut h = Harness::new(true).await;
+    h._readiness = None;
+    let digest = rev('a');
+    fs::write(h.app.data.join("panel-scripts.json"), images_panel(&digest).to_string()).unwrap();
+    h.mock.lock().unwrap().rpc_output = Some(json!({"status":"absent"}));
+
+    let response = h
+        .client
+        .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+        .json(&json!({"instanceId": h.workspace_id, "digest": digest, "method": "conversation.status"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(body["lookup"], "absent");
+    let mock = h.mock.lock().unwrap();
+    assert_eq!(mock.plugin_polls, 0);
+    assert_eq!(mock.calls.len(), 1);
+    assert_eq!(mock.calls[0].method, "imagesConversation");
+    assert_eq!(mock.calls[0].input, json!({"mode":"lookup"}));
+}
+
+#[tokio::test]
+async fn only_images_lookup_waits_for_cold_location_readiness() {
+    let h = Harness::new(true).await;
+    let digest = rev('a');
+    let store = h.app.data.join("panel-scripts.json");
+    let mut panel = images_panel(&digest);
     fs::write(&store, panel.to_string()).unwrap();
     {
         let mut mock = h.mock.lock().unwrap();

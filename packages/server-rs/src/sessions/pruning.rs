@@ -587,12 +587,15 @@ pub(crate) async fn panel_images_lookup(
             && super::permission_mode::workspace_current(app, workspace)
             && displays[0].load(Relaxed)
     };
-    grant()?;
-    prepare_pruning(app, endpoint, &directory, deadline, is_current).await.map_err(|_| UNAVAILABLE)?;
-    if let (Some(session_id), Some(target)) = (session_id, &target) {
-        revalidate(app, workspace, endpoint, session_id, Action::Preview, target, &displays, remaining)
-            .await
-            .map_err(|_| UNAVAILABLE)?;
+    // A standalone plugin can serve the lookup without a backend presence lease.
+    if crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint) {
+        grant()?;
+        prepare_pruning(app, endpoint, &directory, deadline, is_current).await.map_err(|_| UNAVAILABLE)?;
+        if let (Some(session_id), Some(target)) = (session_id, &target) {
+            revalidate(app, workspace, endpoint, session_id, Action::Preview, target, &displays, remaining)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
+        }
     }
     grant()?;
     if !is_current() || remaining().is_zero() {
