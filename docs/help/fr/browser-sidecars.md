@@ -44,7 +44,7 @@ Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aper�
 
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
-| Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation, instantané et exécution de JavaScript (`browser.evaluate`) dans la page principale de l’aperçu visible de la session ou sur un élément référencé | Émulation d’identité Android/Chromium, tactile et densité de pixels |
+| Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation et instantané de l’aperçu visible de la session. Si l’aperçu se charge sans relais, exécution de JavaScript (`browser.evaluate`) dans la page principale ou sur un élément référencé. | Émulation d’identité Android/Chromium, tactile et densité de pixels |
 | Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
 | Application Android | Aperçu intégré Android WebView | Aucune cible locale de bureau | S’adapte à la zone d’aperçu disponible |
 | Navigateur web / vue distante | Iframe de repli | Aucune cible locale de bureau | Dimensions seules |

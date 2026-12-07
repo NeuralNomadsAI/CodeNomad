@@ -44,7 +44,7 @@ Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular 
 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |
-| Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Öffnen, navigieren, Snapshot erstellen und JavaScript (`browser.evaluate`) auf der Hauptseite der sichtbaren Sitzungsvorschau oder für ein referenziertes Element ausführen | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
+| Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Sichtbare Sitzungsvorschau öffnen, darin navigieren und einen Snapshot erstellen. Bei direkt geladener Vorschau JavaScript (`browser.evaluate`) auf der Hauptseite oder für ein referenziertes Element ausführen. | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
 | macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren und Snapshot für die sichtbare zugehörige Sitzungsvorschau | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
 | Android-App | Eingebettete Android-WebView-Vorschau | Kein lokales Desktop-Vorschauziel | Passt sich dem verfügbaren Vorschaubereich an |
 | Webbrowser / Remote-Ansicht | Iframe-Fallback | Kein lokales Desktop-Vorschauziel | Nur Abmessungen |

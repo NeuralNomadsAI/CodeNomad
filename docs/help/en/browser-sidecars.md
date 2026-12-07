@@ -44,7 +44,7 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
-| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate, snapshot and run JavaScript (`browser.evaluate`) in the visible session preview's main page or on an element ref | Android/Chromium identity, touch and pixel-density emulation |
+| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate and snapshot the visible session preview. Run JavaScript (`browser.evaluate`) in the main page or on an element ref when the preview loads without a relay. | Android/Chromium identity, touch and pixel-density emulation |
 | macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; downloads; dialogs and printing on Linux | Open, navigate and snapshot for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
 | Android app | Embedded Android WebView preview | No local desktop preview target | Fits available preview area |
 | Web browser / remote view | Iframe fallback | No local desktop preview target | Dimensions only |

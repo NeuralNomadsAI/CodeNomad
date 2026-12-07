@@ -44,7 +44,7 @@ En Windows, un agente puede adjuntar archivos a un formulario en la vista previa
 
 | Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
 | --- | --- | --- | --- |
-| Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Abrir, navegar, tomar instantáneas y ejecutar JavaScript (`browser.evaluate`) en la página principal de la vista previa visible de la sesión o sobre un elemento referenciado | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
+| Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Abrir la vista previa visible de la sesión, navegar y tomar instantáneas. Si se carga sin intermediario, ejecutar JavaScript (`browser.evaluate`) en la página principal o sobre un elemento referenciado. | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
 | Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux); descargas; diálogos e impresión en Linux | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
 | Aplicación de Android | Vista previa integrada Android WebView | Sin objetivo local de escritorio | Se ajusta al área de vista previa disponible |
 | Navegador web / vista remota | Alternativa iframe | Sin objetivo local de escritorio | Solo dimensiones |

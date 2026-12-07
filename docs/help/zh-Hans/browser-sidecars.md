@@ -44,7 +44,7 @@ iframe 预览和 SideCar 会拒绝连接到 CodeNomad 自身的监听地址和�
 
 | 客户端 | 预览实现 | 智能体浏览器自动化 | 移动预设 |
 | --- | --- | --- | --- |
-| Windows 桌面端 | 内嵌 WebView2 预览；下载、对话框和打印 | 支持打开可见的会话预览、导航、获取快照，以及在主页面或引用指定的元素上运行 JavaScript（`browser.evaluate`） | Android/Chromium 身份、触摸和像素密度仿真 |
+| Windows 桌面端 | 内嵌 WebView2 预览；下载、对话框和打印 | 支持打开可见的会话预览、导航和获取快照。预览无需中继即可加载时，可在主页面或引用指定的元素上运行 JavaScript（`browser.evaluate`）。 | Android/Chromium 身份、触摸和像素密度仿真 |
 | macOS 与 Linux 桌面端 | 内嵌 WKWebView（macOS）或 WebKitGTK（Linux）预览；下载；Linux 上支持对话框和打印 | 支持可见且归属已确认会话预览的打开、导航和快照 | WebKit 移动标识和 CSS 视口；密度与输入受原生限制 |
 | Android 应用 | 内嵌 Android WebView 预览 | 无本地桌面预览目标 | 适配可用预览区域 |
 | 网页浏览器 / 远程视图 | iframe 后备实现 | 无本地桌面预览目标 | 仅尺寸 |

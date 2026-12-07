@@ -473,6 +473,11 @@ pub(super) struct Document {
 }
 
 impl Document {
+    fn page_op_refusal(&self, op: &PageOp) -> Option<&'static str> {
+        (self.site.is_some() && matches!(op, PageOp::Evaluate { .. }))
+            .then_some("JavaScript evaluation is not supported in proxied previews")
+    }
+
     /// Page output as the agent may read it.
     pub(super) fn text<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
         self.site.as_ref().map_or(raw.into(), |site| site.text(raw))
@@ -899,6 +904,12 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
+            if let Some(message) =
+                platform(s, lease.view).and_then(|p| p.document().page_op_refusal(&op))
+            {
+                let _ = reply.try_send(Err(message.into()));
+                return;
+            }
             if matches!(op, PageOp::SetFileChooserIntercept { enabled: true }) {
                 lease.file_chooser_intercepted = true;
             } else if matches!(op, PageOp::SetFileChooserIntercept { enabled: false }) {
@@ -1247,7 +1258,18 @@ mod tests {
     fn a_proxied_document_tells_the_agent_its_site_address() {
         let content = "http://cap.preview.localhost:4999/previews/tok";
         let mut preview = Document::new();
+        let evaluate = PageOp::Evaluate {
+            script: "location.origin".into(),
+            handle: None,
+            deadline: Instant::now(),
+        };
+        assert_eq!(preview.page_op_refusal(&evaluate), None);
         preview.site = super::super::bridge::Site::new(content, "http://localhost:3000/", "tok");
+        assert_eq!(
+            preview.page_op_refusal(&evaluate),
+            Some("JavaScript evaluation is not supported in proxied previews")
+        );
+        assert_eq!(preview.page_op_refusal(&PageOp::Tree), None);
         preview.observe(&WebViewEvent::SourceChanged(format!("{content}/a")));
         assert_eq!(preview.url, "http://localhost:3000/a");
         // The page it replaced can no longer name itself.

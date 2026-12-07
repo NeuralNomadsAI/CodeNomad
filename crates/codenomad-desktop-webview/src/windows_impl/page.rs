@@ -186,7 +186,6 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
 fn normalize_result(op: &PageOp, raw: Value) -> Value {
     match op {
         PageOp::Resolve { .. } => optional("handle", raw.pointer("/object/objectId")),
-        PageOp::Evaluate { .. } => evaluate::normalize(raw),
         PageOp::Call { function, .. } => {
             if let Some(failure) = raw.get("exceptionDetails") {
                 let message = failure
@@ -416,6 +415,17 @@ pub(super) fn execute(
 
     let (method, params) = cdp_call(&op)?;
     let guard = CallbackGuard::new(callback);
+    if matches!(op, PageOp::Evaluate { .. }) {
+        return cdp::send_raw(&view, method, params, move |result| {
+            guard.finish(
+                result
+                    .map(|raw| evaluate::normalize(&raw).to_string())
+                    .ok_or(WebViewError::RuntimeInitFailed),
+            );
+        })
+        .then_some(())
+        .ok_or(WebViewError::RuntimeInitFailed);
+    }
     if !cdp::send(&view, method, params, move |result| {
         let out = result
             .map(|raw| normalize_result(&op, raw).to_string())
@@ -483,16 +493,22 @@ mod tests {
     #[test]
     fn evaluate_uses_fixed_methods_without_a_user_gesture() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        for (handle, expected_method, source_field) in [
-            (None, "Runtime.evaluate", "expression"),
+        for (handle, expected_method, source_field, script) in [
+            (
+                None,
+                "Runtime.evaluate",
+                "expression",
+                "document.title; // title",
+            ),
             (
                 Some("element-1"),
                 "Runtime.callFunctionOn",
                 "functionDeclaration",
+                "element => element.title",
             ),
         ] {
             let (method, params) = cdp_call(&PageOp::Evaluate {
-                script: "element => element.title".into(),
+                script: script.into(),
                 handle: handle.map(str::to_owned),
                 deadline,
             })
@@ -502,17 +518,18 @@ mod tests {
             assert_eq!(params["returnByValue"], true);
             assert_eq!(params["userGesture"], false);
             assert_eq!(params["objectGroup"], OBJECT_GROUP);
-            assert!(
-                params[source_field]
-                    .as_str()
-                    .unwrap()
-                    .contains("element => element.title")
-            );
+            let source = params[source_field].as_str().unwrap();
+            assert!(source.contains("setTimeout(() => resolve(\"t\"), remaining)"));
             if let Some(handle) = handle {
                 assert_eq!(params["objectId"], handle);
-                assert_eq!(params["arguments"], json!([{ "objectId": handle }]));
+                assert_eq!(
+                    params["arguments"],
+                    json!([{ "objectId": handle }, { "value": script }])
+                );
+                assert!(!source.contains(script));
                 assert!(params.get("timeout").is_none()); // CDP only accepts timeout for Runtime.evaluate.
             } else {
+                assert!(source.contains(script));
                 assert!((1..=2000).contains(&params["timeout"].as_u64().unwrap()));
                 assert!(params.get("contextId").is_none()); // The main frame's default context.
             }
@@ -521,44 +538,58 @@ mod tests {
 
     #[test]
     fn evaluate_normalizes_json_exceptions_and_unserializable_or_large_results() {
-        let op = PageOp::Evaluate {
-            script: "x".into(),
-            handle: None,
-            deadline: std::time::Instant::now(),
+        let normalize =
+            |value: &str| evaluate::normalize(&json!({"result":{"value":value}}).to_string());
+        assert_eq!(normalize("vnull"), json!({"value":null}));
+        assert_eq!(normalize("v[1, false]"), json!({"value":[1,false]}));
+        let exception = |size| {
+            evaluate::normalize(
+                &json!({"exceptionDetails":{"exception":{"description":"é".repeat(size)}}})
+                    .to_string(),
+            )
         };
-        let normalize = |value| normalize_result(&op, json!({"result":{"value":value}}));
-        assert_eq!(normalize(json!({"json":"null"})), json!({"value":null}));
-        assert_eq!(
-            normalize(json!({"json":"[1, false]"})),
-            json!({"value":[1,false]})
-        );
-        let error = normalize_result(
-            &op,
-            json!({"exceptionDetails":{"exception":{"description":"é".repeat(850)}}}),
-        );
+        let error = exception(850);
         assert!(error["error"].as_str().unwrap().ends_with(&"é".repeat(800)));
         assert!(!error["error"].as_str().unwrap().contains(&"é".repeat(801)));
         assert!(
-            normalize(json!({"exception":"Error: failed"}))["error"]
+            normalize("eError: failed")["error"]
                 .as_str()
                 .unwrap()
                 .contains("Error: failed")
         );
         assert!(
-            normalize(json!({"json":"invalid"}))["error"]
+            normalize("vinvalid")["error"]
                 .as_str()
                 .unwrap()
                 .contains("not JSON-serializable")
         );
         assert!(
-            normalize(json!({"json":json!("é".repeat(55_000)).to_string()}))["error"]
+            normalize(&format!("v{}", json!("é".repeat(55_000))))["error"]
                 .as_str()
                 .unwrap()
                 .contains("100 KiB")
         );
         assert_eq!(
-            normalize(json!({"stale":true}))["error"],
+            normalize("s")["error"],
             "Unknown or stale ref in this preview"
+        );
+        assert!(
+            normalize("t")["error"]
+                .as_str()
+                .unwrap()
+                .contains("deadline")
+        );
+        assert!(
+            exception(evaluate::MAX_CDP_BYTES)["error"]
+                .as_str()
+                .unwrap()
+                .contains("100 KiB")
+        );
+        assert!(
+            evaluate::normalize(&"!".repeat(evaluate::MAX_CDP_BYTES + 1))["error"]
+                .as_str()
+                .unwrap()
+                .contains("100 KiB")
         );
     }
 

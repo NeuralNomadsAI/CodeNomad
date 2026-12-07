@@ -44,7 +44,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 
 | İstemci | Önizleme uygulaması | Ajan tarayıcı otomasyonu | Mobil ön ayarlar |
 | --- | --- | --- | --- |
-| Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Görünür oturum önizlemesini açma, gezinme, anlık görüntü alma ve ana sayfada veya referansla belirtilen öğe üzerinde JavaScript (`browser.evaluate`) çalıştırma | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
+| Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Görünür oturum önizlemesini açma, gezinme ve anlık görüntü alma. Önizleme doğrudan yükleniyorsa ana sayfada veya referansla belirtilen öğe üzerinde JavaScript (`browser.evaluate`) çalıştırma. | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
 | macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
 | Android uygulaması | Gömülü Android WebView önizlemesi | Yerel masaüstü önizleme hedefi yok | Kullanılabilir önizleme alanına sığar |
 | Web tarayıcısı / uzak görünüm | Alternatif iframe görünümü | Yerel masaüstü önizleme hedefi yok | Yalnızca boyutlar |
