@@ -61,6 +61,27 @@ impl Tracker {
         (last_deadline.is_some(), last_deadline)
     }
 
+    /// The app icon's session status: conversations waiting for an answer, top-level ones
+    /// finished and not yet viewed, and whether any works.
+    pub(in crate::workspace::state) fn icon_status(
+        &self,
+    ) -> crate::shell::notifications::SessionStatus {
+        let mut status = crate::shell::notifications::SessionStatus::default();
+        for marker in self.sessions.values() {
+            if !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty() {
+                status.waiting += 1;
+            } else if marker.working || marker.retry.is_some() {
+                status.busy = true;
+            } else if marker.idle_since.is_some()
+                && marker.parent_known
+                && marker.parent_id.is_none()
+            {
+                status.finished += 1;
+            }
+        }
+        status
+    }
+
     pub(in crate::workspace::state) fn tab_idle_visible(
         &self,
         now: f64,

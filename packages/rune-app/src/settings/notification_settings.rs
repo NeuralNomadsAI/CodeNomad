@@ -148,6 +148,22 @@ pub(super) fn view<S: 'static>(
     let focused = prefs.notifications_focused();
     let owner = shared.clone();
     let retry = shared.clone();
+    let icon_title = t("settings.notifications.icon.sessionStatus");
+    let icon_owner = shared.clone();
+    let icon_row = chrome::setting_row(
+        icon_title,
+        chrome::checkbox_cell(
+            icon_title.into(),
+            prefs.icon_session_status(),
+            !prefs.notification_ready(),
+            move |_: &mut S| {
+                let mut prefs = icon_owner.borrow_mut();
+                let enabled = !prefs.icon_session_status();
+                prefs.set_icon_session_status(enabled);
+            },
+        )
+        .key("notifications-icon-status"),
+    );
     col()
         .full_width()
         .children(prefs.notifications_error().map(|error| {
@@ -162,6 +178,13 @@ pub(super) fn view<S: 'static>(
                 ))
         }))
         .child(chrome::card(table))
+        .child(chrome::card(
+            col()
+                .full_width()
+                .separate(Space::Sm)
+                .child(heading(t("settings.notifications.icon.title")))
+                .child(icon_row),
+        ))
         .child(chrome::card(
             col()
                 .full_width()
@@ -250,7 +273,7 @@ fn a_system_check_requests_permission_in_its_click_but_a_history_check_does_not(
         );
         runtime.frame(0.0);
         let tree = runtime.accessibility_json().to_string();
-        assert_eq!(tree.matches("\"role\":\"check-box\"").count(), 28);
+        assert_eq!(tree.matches("\"role\":\"check-box\"").count(), 29);
         assert_eq!(tree.matches("\"role\":\"column-header\"").count(), 4);
         assert_eq!(tree.matches("\"role\":\"row-header\"").count(), 9);
         assert_eq!(tree.matches("\"role\":\"cell\"").count(), 27);

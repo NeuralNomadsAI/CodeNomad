@@ -45,6 +45,26 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::with_background_wake;
 
+/// Conversation status the app icon shows when **Show conversation status** is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SessionStatus {
+    /// Conversations waiting for an answer.
+    pub waiting: u32,
+    /// Top-level conversations finished and not yet viewed.
+    pub finished: u32,
+    pub busy: bool,
+}
+
+impl SessionStatus {
+    pub(crate) fn add(self, other: Self) -> Self {
+        Self {
+            waiting: self.waiting.saturating_add(other.waiting),
+            finished: self.finished.saturating_add(other.finished),
+            busy: self.busy || other.busy,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
     pub tab: Option<String>,
@@ -86,6 +106,8 @@ pub(crate) struct Host {
     clicks: codenomad_client::Receiver<SystemClick>,
     send_click: codenomad_client::Sender<SystemClick>,
     badge: notification_badge::Count,
+    /// Set when the icon shows conversation status instead of unread notifications.
+    session_status: Option<SessionStatus>,
     #[cfg(target_arch = "wasm32")]
     favicon: notification_badge::Favicon,
     #[cfg(not(target_arch = "wasm32"))]
@@ -165,6 +187,7 @@ impl Default for Host {
             clicks,
             send_click,
             badge: Default::default(),
+            session_status: None,
             #[cfg(target_arch = "wasm32")]
             favicon: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -219,8 +242,25 @@ impl Host {
         }
     }
 
+    fn badge_count(&self) -> usize {
+        self.session_status.map_or_else(
+            || self.in_app.unread(),
+            |status| status.waiting.saturating_add(status.finished) as usize,
+        )
+    }
+
     fn sync_badge(&mut self) {
-        if self.badge.update(self.in_app.unread()) {
+        if self.badge.update(self.badge_count()) {
+            self.publish_badge();
+        }
+    }
+
+    /// Switches the icon to conversation status (`Some`) or back to unread notifications.
+    pub(crate) fn set_session_status(&mut self, status: Option<SessionStatus>) {
+        if self.session_status != status {
+            self.session_status = status;
+            self.badge.update(self.badge_count());
+            // The taskbar bar can change with the same count.
             self.publish_badge();
         }
     }
@@ -245,7 +285,16 @@ impl Host {
         self.favicon.set(self.badge.get() > 0);
         #[cfg(target_os = "windows")]
         if let Some(window) = &self.window {
-            window.set_taskbar(self.badge.taskbar());
+            let progress = match self.session_status {
+                Some(status) if status.waiting > 0 => rune::TaskbarProgress::Paused,
+                Some(status) if status.busy => rune::TaskbarProgress::Busy,
+                _ => rune::TaskbarProgress::None,
+            };
+            window.set_taskbar(
+                self.badge
+                    .taskbar(self.session_status.is_some())
+                    .progress(progress),
+            );
         }
         #[cfg(target_os = "macos")]
         if self.window.is_some() && !rune_theme_codenomad::shell::is_headless() {

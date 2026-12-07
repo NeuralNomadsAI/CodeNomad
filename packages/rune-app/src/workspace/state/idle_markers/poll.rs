@@ -494,5 +494,15 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
     if let Some(session) = viewed {
         changed |= s.notifications.read_session(&session);
     }
+    let status = settings::icon_session_status(s).then(|| {
+        ui.entries
+            .iter()
+            .map(|entry| entry.idle_markers.icon_status())
+            .fold(
+                Default::default(),
+                crate::shell::notifications::SessionStatus::add,
+            )
+    });
+    s.notifications.set_session_status(status);
     changed
 }
