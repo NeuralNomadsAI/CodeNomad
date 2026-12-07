@@ -988,6 +988,8 @@ Use private fixtures:
   the Rust route, bridge, observation and calendar contracts.
 - `cargo test -p codenomad-rune-app missions::` exercises Rune's bounded reads,
   panel, editor and lifecycle state.
+- `npm run test:native:subagent-nesting -- <absolute-cli>` checks depth settings,
+  configuration inheritance and native nesting with an isolated OpenCode CLI.
 - `node --import tsx --test packages/opencode-plugins/src/missions/native-wire-schema.test.ts`
   checks the native RPC wire schemas.
 - `node scripts/test-mission-journal-head-native.mjs <absolute-isolated-opencode-cli>`
