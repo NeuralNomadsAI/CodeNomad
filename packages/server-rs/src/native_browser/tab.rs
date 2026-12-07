@@ -1009,6 +1009,8 @@ fn unsupported(action: &str) -> Value {
         "files.drop" => "Use files.upload on a file input in Windows Rune (WebView2).",
         "press" => "Native keyboard input requires Windows Rune (WebView2). Use snapshot or find to inspect the page.",
         "screenshot" => "PNG screenshots require Windows Rune (WebView2). Use snapshot or find to inspect the page.",
+        "fill" | "fill_form" => "Native text entry requires Windows Rune (WebView2).",
+        "tabs.close" => "Use the preview's own close control.",
         _ => {
             "Use tabs.list/open/focus, navigate, back, forward, reload, snapshot, find, screenshot, click, hover, drag, \
              fill, fill_form, select, check, press, scroll, wait, console or network (where supported)."

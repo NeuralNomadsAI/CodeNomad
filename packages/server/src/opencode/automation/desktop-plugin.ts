@@ -16,9 +16,11 @@ Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on file input
 tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported.
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`
 
+const guideBlock = `<context key="${browserGuideKey}">\n${browserGuide}\n</context>`
+
 // OpenCode renders entries as keyed blocks in the prefix and as system messages
 // in chronological history. Those history messages can lack stored metadata.
-const guideUpdate = /^(?:The context under "codenomad\.browser" changed and supersedes the previous value:\n)?<context key="codenomad\.browser">\n[\s\S]*?^<\/context>$|^The context under "codenomad\.browser" no longer applies\. Disregard it\.$/m
+const guideUpdate = /^(?:The context under "codenomad\.browser" changed and supersedes the previous value:\n)?(<context key="codenomad\.browser">\n[\s\S]*?^<\/context>)$|^The context under "codenomad\.browser" no longer applies\. Disregard it\.$/m
 
 // Definitions follow backend presence. Per-session routing remains authoritative.
 export function desktopPlugin(presenceDirectory: string | readonly string[]): Plugin.Plugin {
@@ -32,14 +34,23 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
         const tools = await ctx.tool.transform((editor) => {
           addDeveloperTools(editor)
         })
+        const lifetime = new AbortController()
+        const putGuide = async (sessionID: Parameters<typeof ctx.session.instructions.entry.put>[0]["sessionID"]) => {
+          if (lifetime.signal.aborted) return
+          try {
+            await ctx.session.instructions.entry.put({ sessionID, key: browserGuideKey, value: browserGuide },
+              { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(2_000)]) })
+          } catch { /* An advisory entry must not block a model request. */ }
+        }
         try {
           const guide = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
-            ? await ctx.session.hook("context", async ({ sessionID, system, messages }) => {
-              let seen = false
+            ? await ctx.session.hook("context", async ({ sessionID, system, messages, options }) => {
+              let latest: string | undefined
               const keepLatest = (text: string) => {
-                if (!guideUpdate.test(text)) return text
-                if (seen) return text.replace(guideUpdate, "").trim()
-                seen = true
+                const match = guideUpdate.exec(text)
+                if (!match) return text
+                if (latest !== undefined) return text.replace(match[0], "").trim()
+                latest = match[1] ?? ""
                 return text
               }
               for (let index = messages.length - 1; index >= 0; index--) {
@@ -58,16 +69,25 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
                 if (text) system[index] = { ...part, text }
                 else system.splice(index, 1)
               }
-              if (seen) return
-              // The native entry list was already read for this request.
-              system.push({ type: "text", text: `<context key="${browserGuideKey}">\n${browserGuide}\n</context>` })
-              try {
-                await ctx.session.instructions.entry.put({ sessionID, key: browserGuideKey, value: browserGuide },
-                  { signal: AbortSignal.timeout(2_000) })
-              } catch { /* An advisory entry must not block a model request. */ }
+              // Claude builds its system prompt from this option, not from late changes to `system`.
+              const claude = options.claudeCodeInstructions
+              if (typeof claude === "string" && guideUpdate.exec(claude)?.[1] !== (latest ?? guideBlock)) {
+                options.claudeCodeInstructions = [claude.replace(guideUpdate, "").trim(), latest ?? guideBlock].filter(Boolean).join("\n\n")
+              }
+              if (latest !== undefined) return
+              system.push({ type: "text", text: guideBlock })
+              await putGuide(sessionID)
             }) : undefined
+          const created = guide && typeof ctx.event?.subscribe === "function" ? (async () => {
+            for await (const { data } of ctx.event.subscribe({ types: ["session.created"], signal: lifetime.signal })) {
+              if (data.projectID === ctx.location.project.id && data.location.directory === ctx.location.directory
+                && data.location.workspaceID === ctx.location.workspaceID) await putGuide(data.sessionID)
+            }
+          })().catch(() => undefined) : undefined
           return async () => {
-            guide?.dispose()
+            lifetime.abort()
+            await created
+            await guide?.dispose()
             await tools.dispose()
           }
         } catch (error) {

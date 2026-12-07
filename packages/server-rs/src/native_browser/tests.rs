@@ -443,7 +443,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let cmd = params["command"].clone();
             log.lock().unwrap().push(cmd.clone());
             match cmd["action"].as_str().unwrap_or("") {
-                "press" | "screenshot" if webkit_flag.load(Ordering::Relaxed) => {
+                "press" | "screenshot" | "type" if webkit_flag.load(Ordering::Relaxed) => {
                     Err("This browser action is not supported on this platform".into())
                 }
                 "click" if cmd["ref"] == "e_stale" => Err("Unknown or stale ref in this preview".into()),
@@ -579,6 +579,14 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
                 assert!(message.contains("not available in the CodeNomad browser"));
                 assert!(message.contains("Windows Rune") && message.contains("Use snapshot or find"));
             }
+            for action in [
+                json!({"type":"fill","ref":"e1","text":"Grace"}),
+                json!({"type":"fill_form","fields":[{"type":"text","ref":"e1","value":"Grace"}]}),
+            ] {
+                let refused = tab.run(&json!({"action":action}), &owners).await;
+                assert_eq!(refused["code"], "unsupported");
+                assert!(refused["message"].as_str().unwrap().ends_with("Native text entry requires Windows Rune (WebView2)."));
+            }
 
             // Clipboard shortcut refusal
             let refused = tab.run(&json!({"action":{"type":"press","key":"Control+C"}}), &owners).await;
@@ -609,10 +617,9 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
                 assert_eq!(path["code"], "preview_unavailable");
                 assert!(path["message"].as_str().unwrap().contains("Pass a credential-free HTTP(S) URL"));
             }
-            let unsupported = tab.run(&json!({"action":{"type":"tabs.close"}}), &owners).await;
-            let message = unsupported["message"].as_str().unwrap();
-            assert!(message.contains("not available in the CodeNomad browser"));
-            assert!(message.contains("snapshot, find") && message.contains("fill, fill_form"));
+            let close = tab.run(&json!({"action":{"type":"tabs.close"}}), &owners).await;
+            assert_eq!(close["code"], "unsupported");
+            assert_eq!(close["message"], "browser.tabs.close is not available in the CodeNomad browser. Use the preview's own close control.");
 
             // Wait conditions: url, load, text, condition_unmet
             assert_eq!(tab.run(&json!({"action":{"type":"wait","condition":"load","timeoutMs":50}}), &owners).await["type"], "success");

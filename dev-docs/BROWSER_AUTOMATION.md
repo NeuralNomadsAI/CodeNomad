@@ -4,7 +4,9 @@ CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the buil
 
 ## Browser session instructions
 
-The bundled automation plugin (`packages/server/src/opencode/automation/desktop-plugin.ts`) uses OpenCode's session context hook and named `codenomad.browser` instruction entry. The latest native update or removal takes precedence over the request's initial instruction prefix. If neither source mentions the key, the hook adds the guide to the request and attempts to write it through `session.instructions.entry.put`. The advisory guide follows backend presence independently of whether a preview is open. It points to the native browser skill and explains CodeNomad's capabilities and pitfalls; execution requires the session's visible owned preview.
+The bundled automation plugin (`packages/server/src/opencode/automation/desktop-plugin.ts`) seeds the named `codenomad.browser` instruction entry on session creation. The session context hook honors the latest native update or removal over the initial prefix, including in the instructions passed to Claude Code. If neither source mentions the key, the hook adds the guide to the request and attempts to write the entry. The guide follows backend presence independently of whether a preview is open.
+
+`tabs.open({url})` can create a preview when the owning session is active in a desktop view. Page operations require the session's visible owned preview.
 
 ## Integration and shared bridge
 

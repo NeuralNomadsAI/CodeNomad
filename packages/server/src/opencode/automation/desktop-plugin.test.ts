@@ -31,7 +31,15 @@ test("all unified tools follow independent backend leases, expiry, and unload", 
       return { dispose: async () => { callbacks.delete(callback); await reload() } }
     } }
   }
-  const ctx = { tool: registry(tools), skill: registry(skills) } as unknown as Plugin.Context
+  const request = { sessionID: "ses_fixture", system: [], messages: [], options: { claudeCodeInstructions: "Existing instructions" } }
+  const hooks: { context?: (event: typeof request) => Promise<void> } = {}
+  const ctx = { tool: registry(tools), skill: registry(skills), session: {
+    hook: async (_name: string, callback: NonNullable<typeof hooks.context>) => {
+      hooks.context = callback
+      return { dispose() { delete hooks.context } }
+    },
+    instructions: { entry: { put: async () => {} } },
+  } } as unknown as Plugin.Context
   let first: (() => Promise<void>) | undefined
   let second: (() => Promise<void>) | undefined
   let stop: Plugin.Cleanup | void = undefined
@@ -46,6 +54,9 @@ test("all unified tools follow independent backend leases, expiry, and unload", 
     await until(() => tools.size === 3)
     assert.deepEqual([...tools].sort(), ["act", "inspect", "screenshot"])
     assert.equal(skills.size, 0)
+    assert(hooks.context)
+    await hooks.context(request)
+    assert.match(request.options.claudeCodeInstructions, /^Existing instructions\n\n<context key="codenomad\.browser">/)
     const source = await readFile(path.join(paths.config, "plugins", "codenomad-automation.ts"), "utf8")
     assert(!source.includes("node_modules"))
     second = await installDesktopPluginPresence("automation", bundle, paths)

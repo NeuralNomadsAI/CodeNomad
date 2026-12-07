@@ -117,6 +117,7 @@ try {
   assert(browserSystem(baseline.firstChildRequest).includes(childGuide.value), "The first child model request includes the browser guide")
 
   const synthetic = await client.session.create({ location })
+  await until(async () => (await browserEntry(synthetic.id))?.value === childGuide.value, "browser entry seeded before any input")
   await client.session.synthetic({ sessionID: synthetic.id, text: "BROWSER_SYNTHETIC_PROOF" })
   await until(() => requests.some(body => body.stream && JSON.stringify(body.messages.at(-1)).includes("BROWSER_SYNTHETIC_PROOF")), "first synthetic model request")
   const firstSyntheticRequest = requests.find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes("BROWSER_SYNTHETIC_PROOF"))
