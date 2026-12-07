@@ -30,11 +30,13 @@ successful status requires parseable JSON within 16 KiB; an oversized or
 invalid body leaves deletion uncertain
 (`packages/server-rs/src/worktrees/linked.rs`).
 
-Ordinary removal checks for other open workspaces and session-family blockers,
-keeps the branch and conversation history, and verifies absence from the
-filesystem and inventory. The main checkout, locked worktrees and other
-non-removable targets are refused in both modes. By default Rust checks Git
-cleanliness before and after evacuation.
+Ordinary removal checks for other open workspaces and session-family blockers
+and keeps the branch and conversation history. After native deletion succeeds,
+Rust returns HTTP 204 if the refreshed inventory lacks the slug and
+`Path::exists()` returns false for the registered checkout path. That call
+also returns false when filesystem metadata cannot be read. The main checkout,
+locked worktrees and other non-removable targets are refused in both modes.
+By default Rust checks Git cleanliness before and after evacuation.
 Rune offers an unchecked **Force** checkbox when the backend advertises
 `force-worktree-delete`. Checking it skips only the server's two cleanliness checks and
 forwards `force: true` to native deletion; ownership, session and running
@@ -180,10 +182,12 @@ family held in that window; never replay the move to infer its outcome
 
 ## Session placement instructions
 
-Rune awaits the native `codenomad.session-placement` instruction update before
-prompt, command or shell submission. It appends the verified default worktree
-parent when available; the separate voice instruction has its own key
-(`crates/codenomad-client/src/session_instructions.rs`).
+Rune requires the native `codenomad.session-placement` instruction update
+to succeed before dispatching a prompt, slash command or shell command. A
+failed update rejects the submission. The instruction includes the verified
+default worktree parent when available. The separate `codenomad.voice-mode`
+update is best-effort (`crates/codenomad-client/src/session_instructions.rs`,
+`crates/codenomad-client/src/recovery/receipts.rs`).
 
 Create a checkout and move the conversation as separate actions. A request to
 continue the conversation's task in the worktree authorizes a move unless

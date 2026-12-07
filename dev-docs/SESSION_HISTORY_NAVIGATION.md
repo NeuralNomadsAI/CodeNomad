@@ -40,7 +40,8 @@ The bundled plugin implements these operations in
 - `navigation-store.ts` reconstructs up to 200 native messages by `seq` for
   `around`, `before`, `after`, `oldest` or `latest`. An around window can
   contain 80 predecessors and 120 rows starting at the target. Neighbor
-  windows overlap by 16. Staged undo excludes the boundary and everything
+  windows overlap by up to 16 rows, with fewer possible under the attachment
+  reference budget. Staged undo excludes the boundary and everything
   after it in sequence. A missing boundary row leaves the full sequence
   visible; a missing or hidden navigation target returns `anchor_missing`.
   Exceeding the 16 MiB per-message or 24 MiB per-window output bound returns

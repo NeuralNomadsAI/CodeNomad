@@ -140,9 +140,9 @@ a missing boundary row leaves the full sequence visible.
 - `images({ sessionID, cursor?, prompts? })` lists, newest first, one `image` entry
   per image file (`image/png|jpeg|gif|webp|avif`) of a `read` tool part and one
   `generation` entry per image tool call — both Code Mode `generate_image` calls
-  recorded in an `execute` part's `metadata.toolCalls` and stored direct
-  `generate_image` / `experimental_image_generate` tool parts — in part, call
-  and file order. A page holds
+  recorded in `part.state.metadata.toolCalls` on an `execute` part and
+  stored direct `generate_image` / `experimental_image_generate` tool parts
+  — in part, call and file order. A page holds
   at most 32 assistant messages, 32 MiB of stored JSON (each row size-checked
   before it loads; a row over 16 MiB gives `blocked: limit`), 64 entries and 1 MiB
   serialized. Every admitted row is emitted before the cursor advances: a row the
@@ -157,8 +157,9 @@ a missing boundary row leaves the full sequence visible.
   over 16 MiB returns `blocked: limit`. Decode bounds belong to the caller's
   channel.
 - `imageReference({ sessionID, target })` takes an image target or a generation
-  target `{ messageID, part, call?, digest }` (`call` indexes `metadata.toolCalls`
-  on an `execute` part). The generation digest is SHA-256 of
+  target `{ messageID, part, call?, digest }` (`call` indexes
+  `part.state.metadata.toolCalls` on an `execute` part). The generation
+  digest is SHA-256 of
   `partID + NUL + callIndex + NUL + jobID` for Code Mode or
   `partID + NUL + jobID` for direct calls. The method returns
   `{ status: "path", path }` with a location-relative path for the exact target,
