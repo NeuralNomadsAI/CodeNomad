@@ -1,112 +1,90 @@
 # Mission launch criteria and documents
 
-Programmed Missions (the native Automations that launch a Mission again) are described in
-[Missions](MISSIONS.md), §Mission calendar tool. The Wayfinder UI-answer mark below applies to every Mission.
+Native Automations own programmed launches. See the [calendar tool](MISSIONS.md#mission-calendar-tool)
+for the launch and replacement workflow.
 
 ## Launch criteria
 
-A launch policy (`missions/launch-policy.ts`) is one ordered list `{ when }` of criteria, each a
-schedule (`{ kind: "now" }` once at Play, or one cron with its IANA zone) or an event. A sole
-`now` criterion and an empty list make a one-time Mission.
+A launch policy is an ordered `{ when }` list. Empty criteria or a sole `now`
+use one-time Play. Programmed criteria use cron rules with IANA zones or events:
 
-`missionCriteriaStructure` (`missions/mission-launch-kind.ts`) is the one parser the codec, the
-calendars, the editor and the list summary share. It reads the list as groups of consecutive
-schedules or events. Between two adjacent cards the connector depends only on their kinds: same
-kind **or**, schedule → event **if**.
+- Consecutive schedules are alternatives. Following events are OR conditions
+  shared by that schedule group (`if`).
+- Event-only calendars check for any new occurrence every 15 minutes.
+- Events can select local branch commits, changed files, remote branch commits,
+  forge repository activity, or GitHub notifications, security alerts,
+  pull requests and issues. The first observation establishes a checkpoint.
 
-- Events alone launch on each new occurrence (OR), checked every 15 minutes.
-- Events after a schedule group are the conditions (OR) of every schedule of that group: at each
-  of its slots the Mission launches only if one of them changed since the last successful launch.
-
-The editor keeps schedules above events. `missionCalendarAutomations`
-(`missions/calendar-automation.ts`) refuses what a calendar cannot carry: a schedule group after
-events, an end date or count, followed conversations, and the events of other Missions or of
-conversations. A stored policy naming one of those events stays under "Stored scheduling policy" in the form until it is replaced.
+The Rust [configuration parser](../packages/server-rs/src/missions/configuration.rs)
+and [Automation mapping](../packages/server-rs/src/missions/calendars_native.rs)
+validate the criteria and the Location. `calendar-unsupported` identifies a
+fallback schedule after events, an end date or count, followed conversations,
+or an unsupported event (including Mission and conversation events). The
+[Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
+uses its retained-policy view for saved criteria the editable cards cannot
+represent. The [plugin launch model](../packages/opencode-plugins/src/missions/mission-launch-kind.ts)
+interprets both supported persisted policy shapes.
 
 ## Wayfinder human decision mark — both execution modes
 
-When the user answers a native Form through CodeNomad's InterruptionDock, the
-backend records `{ formID, sessionID, answeredAt, via: "ui" }` in two phases:
-a `pending` mark with a fresh `attemptID` before forwarding, promoted to
-`confirmed` only after the native reply returns positively for that attempt.
-A definitely failed forward (Form still observed pending) removes the mark; a
-lost/uncertain reply leaves it pending forever. Pending never qualifies, so a
-later non-UI answer cannot borrow an earlier failed UI attempt; the coordinator may ask again.
-A Wayfinder decision readout that claims the human's answer passes only with a native
-Form carrying the matching confirmed UI mark; the coordinator's own decision
-(`decidedBy: "coordinator"`) needs no mark and is never shown or counted as the
-human's (`MISSIONS.md`, §Human questions and decisions). A refusal reaches the model
-as "Human decision required: the user must answer this question from the CodeNomad
-interface", with the gate's cause as a detail.
-The gate also proves the asking conversation natively. The coordinator asks from its
-own root conversation (`coordinator-form-answer`): the Form's session must be that
-mission's coordinator and a root, the cited field's own question must end with the
-cited decision task's `questionTag` with no other tag in its question or header, the
-answer must postdate the task's declaration, and one Form field settles at most one
-live decision task. A decision conversation's own question (`native-form-answer`, missions whose
-decision workers asked themselves) needs a fresh child of the expected parent's exact
-`subagent` call whose prompt carries the declared assignment. Answers
-and execution failures are read from durable message projections (completed question
-part, `idle` outcome). Native question and delegation evidence counts only from
-local tool parts and events: `isLocalNativeTool` (`missions/native-call-observation.ts`)
-accepts `executed === false`; `true` (provider-hosted) or a missing flag never qualifies.
-Do not infer identity from answer text, tool completion or the agent's assertion.
+A Wayfinder coordinator decision can be recorded with a structured
+`decidedBy: "coordinator"` artifact. A native decision task claiming a human
+answer requires a confirmed mark in `codenomad-missions/human-marks-v1`.
+Independent decision workers return a brief; the coordinator records the
+decision in the Mission notes.
 
-Only Forms whose session belongs to a Mission family take the mark path: a root
-with `codenomad.mission` metadata, or a metadata-less root (an attached
-existing coordinator) that the plugin finds as the coordinator actor of a
-Mission in the project's durable one-time journal, after walking the bounded
-native parent chain to exactly that root. Every other Form uses the ordinary
-native reply unchanged and gets no mark. Marks live under
-`codenomad-missions/human-marks-v1`.
+The Rust [Form reply bridge](../packages/server-rs/src/missions/human_answer.rs)
+can mark a session-bound reply when it receives the human-answer opt-in
+header and verifies a local login cookie or an authorized paired device, exact
+Form target, owned Mission-family session and current connection. A backend
+callback revalidates the principal and placement at dispatch. A Form outside
+the eligible Mission family takes the ordinary reply path. Rune currently
+uses ordinary Form replies through
+[`agent_api/actions.rs`](../crates/codenomad-client/src/agent_api/actions.rs);
+those replies leave the Wayfinder human-evidence gate unmet.
 
-The UI principal is explicit in the private bridge proof: a local login cookie
-session (auth enabled), or a paired Remote Control device chosen by ingress
-socket membership. A device qualifies only while Remote Control is connected
-and the device is still paired, unrevoked and unexpired; the route and the
-bridge callback revalidate that principal across native I/O. A device ID never
-poses as a cookie session. When the mark cannot be prepared before forwarding
-(no authenticated principal, plugin/binding unavailable, revocation or a
-session move), the answer falls back to the ordinary reply without a mark; the
-user is never blocked from answering. The human-answer header alone (automation,
-SDK) never mints a mark. Rune's form replies carry no human-answer header, so
-answering in Rune records no mark. Only a dispatched mark reply with a lost
-outcome is reported as uncertain.
+The [native mark writer](../packages/opencode-plugins/src/opencode/missions/native-human-answer.ts)
+saves `pending` with a fresh attempt ID before the native reply, and promotes
+that exact attempt only after positive native acknowledgement. A failed
+attempt with a Form still pending can clear its mark. Lost acknowledgement or
+failed promotion can leave it pending. Only confirmed marks qualify; never
+replay an uncertain answer.
 
-Missing evidence leaves the gate unmet and never replays an answer; the ordinary
-answer path keeps its ownership and uncertainty checks.
+[`decision-gate.ts`](../packages/opencode-plugins/src/missions/decision-gate.ts)
+and [`decision-question-tag.ts`](../packages/opencode-plugins/src/missions/decision-question-tag.ts)
+bind the coordinator's root Form to one task per field. End the field's question
+with its `questionTag`, include only that tag in its question/header, and ask
+after declaration. Answers and choices cannot bind a field. A decision worker's
+own Form evidence needs its exact canonical native subagent call and expected
+parent. Only local native parts (`executed === false`) qualify; the gate
+rechecks stored question/answer provenance and its decision binding at final
+report. `mission.inspect({ taskKey })` lists verified candidates; omit the
+artifact only for complete discovery with exactly one candidate.
 
 ## Agent conventions
 
 ### Unified document foundation
 
-`missions/launch-policy.ts` and `mission-document{,-state,-store}.ts` provide a
-strict internal configuration codec and conditional document store. Their
-`codenomad-missions/documents-v1` namespace owns paused creation, launch criteria
-(triggers and conditions), the stored legacy policies read
-through `missionLaunchModel`, the single deferred launch and an admitted-passage
-count. Relative legacy origins are frozen at first Play; the slot end applies to
-recorded due times, including late arrivals. Engine code reads launch policies only
-through `missionLaunchModel` and its helpers, never their stored fields.
-Each passage references its execution journal by immutable mission ID. The existing
-journal ranges, deletion reserve and activation index own execution history.
+[`mission-document.ts`](../packages/opencode-plugins/src/missions/mission-document.ts),
+[`mission-document-state.ts`](../packages/opencode-plugins/src/missions/mission-document-state.ts)
+and [`mission-document-store.ts`](../packages/opencode-plugins/src/missions/mission-document-store.ts)
+define `codenomad-missions/documents-v1`. The document owns configuration,
+desired state, exact creation and first-Play identities and admitted launch
+count. The journal owns execution history and results. Read policy meaning via
+`missionLaunchModel`, which handles stored timing and criteria documents.
 
+[`native-mission-document-storage.ts`](../packages/opencode-plugins/src/opencode/missions/native-mission-document-storage.ts)
+qualifies transactional compare-and-set in the receiving graph. One-time
+creation stores the prepared coordinator and original inputs; first Play
+holds the original request, message and admission proof. A prepared hand-off
+that requested automatic Play consumes its one exact intent before dispatch.
+Receipt reads and recovered creation observe it. Journal-only one-time maps
+continue through their journal controls with the same stored representation.
 
-The store requires transactional revision compare-and-set and a synchronous fresh
-ownership guard. `opencode/missions/native-mission-document-storage.ts` acquires
-the private Database in the current RPC graph and performs revision/byte-checked
-publication inside an immediate transaction. One-time product creation and first
-Play use this adapter through `mission-document-one-time.ts`; their immutable
-creation receipt reserves the coordinator identity before native creation, and the
-first Play retains its original lifecycle request/message and admission count.
-Panel reads project bounded document metadata through the existing map RPCs.
-
-`documentCapabilities` qualifies new unified document creation. Journal-only
-one-time maps keep their existing execution controls, declarations, continuations
-and final reports through the journal path, with their stored representation
-preserved.
-
-`documentCapabilities` qualifies new unified document creation. Journal-only
-one-time maps keep their existing execution controls, declarations, continuations
-and final reports through the journal path, with their stored representation
-preserved.
+Stored schedule documents are read by the
+[calendar operation](../packages/server-rs/src/missions/calendars.rs). Eligible
+configurations save under the same ID with their Automation initially paused;
+unsupported criteria retain a prepared one-time Mission. After processing the
+stored schedule's Automation IDs and tombstone, an eligible running schedule's
+calendar resumes. Busy schedules wait for a later operation. Native calendars
+own their own checkpoints and run history.

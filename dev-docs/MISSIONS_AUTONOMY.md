@@ -1,16 +1,29 @@
-# Missions : cahier des charges d'autonomie dans OpenCode
+# Missions autonomy in OpenCode
 
-## Cible obligatoire
+Programmed Missions run in the OpenCode service while both Rune and its
+CodeNomad backend are closed. Native Automations own scheduled wakes. The
+[calendar tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-tool.ts)
+uses the service's own authenticated Mission RPCs to create, start and observe
+a one-time launch. See [calendar execution](MISSIONS.md#mission-calendar-tool).
 
-- `codenomad.missions` s'exécute **dans le service OpenCode**.
-- Missions et tâches programmées fonctionnent lorsque l'interface **et le serveur
-  intermédiaire CodeNomad sont fermés** ; le service OpenCode demeure nécessaire.
-- CodeNomad configure, affiche et pilote.
-- Admission, autorisations, environnement/profil, stockage et programmation
-  s'exécutent côté OpenCode pendant que le service fonctionne.
-- Ne jamais satisfaire cette cible par un serveur CodeNomad persistant en arrière-plan.
+[`desktop-plugin.ts`](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts)
+keeps Mission business handlers active while a backend lease or retained work
+requires them. A calendar step can activate them without a backend, and a
+durable registration marker lets an already running project resume registration
+after OpenCode starts again. Prepared and paused one-time Missions wait for
+Play. The [native goal watchdog](../packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts)
+reconciles an opted-in coordinator's `/goal` across service restart; mission
+identity and goal lifecycle remain separate records.
 
-## Responsabilités
+[`coordinator-goal.ts`](../packages/opencode-plugins/src/missions/coordinator-goal.ts)
+arms a deterministic goal for Start, pauses/resumes the Mission-owned goal
+with lifecycle control, and clears it when the Mission ends. Restart recovery
+is limited to one resume per dead boot and three per Mission. The runtime
+respects foreign goals, manual clears and pauses unrelated to Mission controls
+or service restart.
 
-- Les Automations natives d'OpenCode persistent les échéances et lancent les Missions
-  programmées (`MISSIONS.md`, §Mission calendar tool).
+Unattended assignments and report delivery use the native session's existing
+environment and permissions. An owning backend supplies profile environment
+and host-scoped controls through [backend routing](MISSIONS.md#backend-routing).
+Keep autonomy in the service; never keep a CodeNomad backend alive to run a
+Mission calendar or modify OpenCode to add a parallel scheduler.
