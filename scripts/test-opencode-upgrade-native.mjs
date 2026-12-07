@@ -4,7 +4,7 @@ import { mkdir, open, readFile } from "node:fs/promises"
 import path from "node:path"
 import { launchFixture, rustOrigin, signInFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { loginCommand, reservePort, serviceFixtureCleanup } from "./fixtures/opencode-login-start.mjs"
-import { createAttestedFetch, pidAlive, verifyExecutableMatches, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
+import { createAttestedFetch, pidAlive, processIdentityOf, resolveLoopbackListenerPid, verifyExecutableMatches, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { assertNoSystemOpenCodeConfig } from "./native-fixture-environment.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
 import {
@@ -72,15 +72,43 @@ await withPublishedRegistry(async registry => {
         },
       }
     }
-    let original, replacement, host, http, restartSent
+    let original, replacement, host, http, restartSent, initialPid
+    const registeredReplacement = async () => {
+      const row = await registration().catch(error => {
+        if (!(error instanceof SyntaxError)) throw error
+      })
+      if (!row || row.pid === initialPid || !pidAlive(row.pid)) return undefined
+      assert.equal(row.url, origin, "the replacement registers only on the private endpoint")
+      return row.pid
+    }
+    const listeningReplacement = async () => {
+      const pid = await registeredReplacement()
+      if (!pid || await resolveLoopbackListenerPid(port).catch(() => undefined) !== pid) return undefined
+      await verifyExecutableMatches(pid, binary)
+      return pid
+    }
     const cleanup = serviceFixtureCleanup(async () => {
       try {
-        const row = restartSent && await registration()
-        if (row?.url === origin && row.pid !== await old.pid() && pidAlive(row.pid)) {
-          await verifyExecutableMatches(row.pid, binary)
-          await verifyLoopbackListenerOwner(port, row.pid)
-          await loginCommand(binary, ["service", "stop"], root, env)
-          await until(() => !pidAlive(row.pid), "the replacement daemon stops", 15_000)
+        if (restartSent) {
+          try {
+            // Losing the HTTP response does not cancel the activation task.
+            const pid = await until(listeningReplacement, "the replacement registers and listens", 35_000)
+            await loginCommand(binary, ["service", "stop"], root, env)
+            await until(() => !pidAlive(pid), "the replacement daemon stops", 15_000)
+          } catch (error) {
+            // Stop the owned backend before checking for a daemon left by an incomplete start.
+            await host.stop()
+            const pid = await registeredReplacement() ?? await resolveLoopbackListenerPid(port).catch(() => undefined)
+            if (pid && pid !== initialPid) {
+              const identity = await processIdentityOf(pid, { refresh: true })
+              await verifyExecutableMatches(pid, binary)
+              assert.ok(identity && (await processIdentityOf(pid, { refresh: true }))?.startId === identity.startId,
+                "the private replacement must retain its process identity before stopping it")
+              process.kill(pid, "SIGTERM")
+              await until(() => !pidAlive(pid), "the incomplete replacement stops", 15_000)
+            }
+            throw error
+          }
         }
       } finally {
         await Promise.allSettled([original?.close(), replacement?.close(), http?.dispose()])
@@ -89,7 +117,7 @@ await withPublishedRegistry(async registry => {
     })
     try {
       await old.ready(stdout => stdout.includes(`server listening on ${origin}`), 30_000)
-      const initialPid = await old.pid()
+      initialPid = await old.pid()
       await until(async () => {
         const row = await registration()
         return row?.pid === initialPid && row.url === origin

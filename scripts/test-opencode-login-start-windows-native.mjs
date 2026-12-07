@@ -4,7 +4,7 @@ import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, verifyRunningWslFixture, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -84,9 +84,11 @@ try {
     }
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
+    const profile = await verifyWslServiceProfile(home, linux, runCli)
     readRegistration = async state => {
       assert.ok(state.startsWith(`${home}/`) && !state.split("/").includes(".."))
-      return linux(["/bin/cat", `${state}/service.json`])
+      assert.equal(await linux(["/usr/bin/realpath", "-e", "--", state]), profile.state)
+      return linux(["/bin/cat", `${profile.state}/service.json`])
     }
     listenerProof = async pid => {
       assert.equal(await linux(["/usr/bin/readlink", `/proc/${pid}/exe`]), cli)

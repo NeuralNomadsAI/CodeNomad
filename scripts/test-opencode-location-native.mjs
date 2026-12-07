@@ -114,7 +114,11 @@ await withCodenomadRs({
     event.event.data.sessionID === cloneSession.id), "foreign session's routing barrier", 20_000, signal)
   assert.deepEqual(renames(cloneSession.id), [])
 
+  const changeCount = () => events.filter(event => event.type === "workspace.worktreesChanged" &&
+    event.workspaceId === workspace.id).length
+  const beforeCreate = changeCount()
   const created = await json(fetch(worktrees, post({ slug: "feature/ui", fromSlug: source.slug })), 201)
+  await until(() => changeCount() > beforeCreate, "created worktree publication reaches SSE", 10_000, signal)
   const checkout = created.registeredDirectory
   assert.equal(path.dirname(checkout), path.join(await realpath(repo), ".codenomad", "worktrees"))
   assert.equal(await git(checkout, "symbolic-ref", "--short", "HEAD"), "feature/ui")
@@ -124,10 +128,8 @@ await withCodenomadRs({
   assert.ok(await git(repo, "check-ignore", checkout))
   assert.ok((await list()).worktrees.some(tree => tree.slug === created.slug), "create is visible immediately")
 
-  await git(checkout, "branch", "-m", "feature/renamed")
-  const changeCount = () => events.filter(event => event.type === "workspace.worktreesChanged" &&
-    event.workspaceId === workspace.id).length
   const changes = changeCount()
+  await git(checkout, "branch", "-m", "feature/renamed")
   const renameScan = refreshes
   let renameEntered = false
   const releaseRename = Promise.withResolvers()

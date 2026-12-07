@@ -58,6 +58,28 @@ export async function verifyRunningWslFixture(distro, cli, runWsl, read = readFi
   return { distro: listed, home, user }
 }
 
+export async function verifyWslServiceProfile(home, linux, runCli) {
+  const canonical = (...args) => linux(["/usr/bin/realpath", ...args])
+  assert.equal(await canonical("-e", "--", home), home, "The disposable Linux home must be canonical")
+  await linux(["/bin/sh", "-ec", `
+    if [ -e /etc/opencode ] || [ -L /etc/opencode ]; then
+      test ! -L /etc/opencode && test -d /etc/opencode || exit 1
+      entry=$(find /etc/opencode -mindepth 1 -maxdepth 1 -print -quit)
+      test -z "$entry"
+    fi
+  `])
+  const paths = {}
+  for (const kind of ["config", "state"]) {
+    const reported = await runCli(["debug", "paths", kind])
+    assert.ok(reported.startsWith(`${home}/`) && !reported.split("/").includes(".."),
+      `The Linux service ${kind} path must be under the disposable home`)
+    const resolved = await canonical("-m", "--", reported)
+    assert.ok(resolved.startsWith(`${home}/`), `The Linux service ${kind} path resolves outside the disposable home`)
+    paths[kind] = resolved
+  }
+  return paths
+}
+
 export async function disposableAccount() {
   const { username, homedir } = os.userInfo()
   assert.match(username, /^cn-native-fixture(?:-[a-z\d]+)?$/i, "Use a fresh cn-native-fixture account on a disposable VM")

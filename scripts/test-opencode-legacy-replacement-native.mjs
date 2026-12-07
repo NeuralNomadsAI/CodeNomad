@@ -1,15 +1,39 @@
 import assert from "node:assert/strict"
-import { access, copyFile, readFile, readdir, chmod } from "node:fs/promises"
+import { createReadStream } from "node:fs"
+import { access, copyFile, readFile, readdir, stat, unlink } from "node:fs/promises"
 import path from "node:path"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { launchFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { setFixtureToolPath } from "./native-fixture-environment.mjs"
 import {
   command, installCliEnvironment, installation, publishOpenCode, recommended, runInstaller,
   terminalVersion, version, windows, withPublishedRegistry,
 } from "./fixtures/opencode-installation.mjs"
 
 const legacyVersion = process.env.CODENOMAD_FIXTURE_LEGACY_VERSION ?? "1.18.10"
+
+async function selectedLegacyImage(launcher, platformRoot) {
+  const paths = (await readdir(platformRoot)).filter(name => /^opencode-[a-z\d-]+$/.test(name))
+    .map(name => path.join(platformRoot, name, "bin", windows ? "opencode.exe" : "opencode"))
+  const target = await stat(launcher, { bigint: true })
+  for (const candidate of paths) {
+    const info = await stat(candidate, { bigint: true })
+    if (target.ino !== 0n && target.ino === info.ino && target.dev === info.dev) return candidate
+  }
+  // The published installer copies the image on filesystems without hard links.
+  const digest = async file => {
+    const hash = createHash("sha512")
+    for await (const chunk of createReadStream(file)) hash.update(chunk)
+    return hash.digest("hex")
+  }
+  const expected = await digest(launcher)
+  for (const candidate of paths) {
+    if (await digest(candidate) === expected) return candidate
+  }
+  assert.fail("The legacy launcher must match an image in its installed platform packages")
+}
+
 await withPublishedRegistry(async registry => {
   await publishOpenCode(registry, legacyVersion, "opencode-ai")
   await publishOpenCode(registry, recommended)
@@ -24,17 +48,20 @@ await withPublishedRegistry(async registry => {
       await command(process.execPath, [npm, "install", "--global", "--ignore-scripts", `opencode-ai@${legacyVersion}`], root, env)
       legacyRoot = path.join(modules, "opencode-ai")
       manifest = JSON.parse(await readFile(path.join(legacyRoot, "package.json"), "utf8"))
-      const platform = windows ? "windows" : process.platform
-      const match = `opencode-${platform}-${process.arch}`
-      const platformRoot = path.join(legacyRoot, "node_modules")
-      const installedPackages = await readdir(platformRoot)
-      const nativePackage = installedPackages.find(name => name === match) ??
-        installedPackages.find(name => name.startsWith(`${match}-`))
-      assert.ok(nativePackage, "npm installed the published platform package")
-      nativeImage = path.join(platformRoot, nativePackage, "bin", windows ? "opencode.exe" : "opencode")
+      const postinstall = /^node (?:\.\/)?(postinstall\.m?js)$/.exec(manifest.scripts?.postinstall)?.[1]
+      assert.ok(postinstall, "The legacy package declares a local Node postinstall")
+      // Run only the verified package's postinstall with the fixture registry
+      // and the system tools it uses to detect AVX2 and musl.
+      const postinstallEnv = { ...env }
+      setFixtureToolPath(postinstallEnv)
+      if (windows) postinstallEnv.PATH = path.dirname(env.SHELL) + path.delimiter + postinstallEnv.PATH
+      await command(process.execPath, [path.join(legacyRoot, postinstall)], legacyRoot, postinstallEnv)
       const launcher = path.join(legacyRoot, manifest.bin.opencode)
-      await copyFile(nativeImage, launcher)
-      if (!windows) await chmod(launcher, 0o755)
+      nativeImage = await selectedLegacyImage(launcher, path.join(legacyRoot, "node_modules"))
+      if (windows) {
+        await unlink(launcher)
+        await copyFile(nativeImage, launcher)
+      }
       assert.equal(await version(launcher, root, env), legacyVersion)
       return {}
     },

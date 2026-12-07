@@ -27,7 +27,7 @@ const entries = async () => (await readdir(units, { recursive: true }).catch(err
   throw error
 })).filter(entry => entry !== "default.target.wants").sort()
 const show = async () => Object.fromEntries((await systemctl([
-  "show", name, "-p", "MainPID,ActiveState,NRestarts,UnitFileState",
+  "show", name, "-p", "MainPID,ActiveState,NRestarts,UnitFileState,ExecMainStartTimestampMonotonic,ExecMainCode,ExecMainStatus,Result",
 ])).split("\n").map(line => line.split("=")))
 const registration = async state => {
   assert.ok(path.isAbsolute(state) && state.startsWith(`${account.home}/`))
@@ -112,10 +112,21 @@ await withLoginStartRoutes(account, cli, async route => {
 
     const occupied = await reservePort(state.port)
     try {
-      await cleanup.mutate(() => systemctl(["start", name])).catch(() => {})
-      const before = (await show()).NRestarts
+      const before = await show()
+      let startError
+      try { await cleanup.mutate(() => systemctl(["start", name])) } catch (error) {
+        if (error.code !== 1) throw error
+        startError = error
+      }
+      const attempted = await until(async () => {
+        const row = await show()
+        return Number(row.ExecMainStartTimestampMonotonic) > Number(before.ExecMainStartTimestampMonotonic) && row
+      }, "systemd executes the service with its port occupied", 5_000)
+      // systemctl may report a failed job if the executable already exited.
+      if (startError && !(attempted.Result === "exit-code" && attempted.ExecMainCode === "1" &&
+        Number(attempted.ExecMainStatus) > 0 && Number(attempted.ExecMainStatus) < 200)) throw startError
       await delay(7_000)
-      assert.equal((await show()).NRestarts, before, "the occupied port triggers no restart loop")
+      assert.equal((await show()).NRestarts, before.NRestarts, "the occupied port triggers no restart loop")
     } finally {
       try { await systemctl(["stop", name]) } finally { await occupied.close() }
     }
