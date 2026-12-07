@@ -56,7 +56,7 @@ Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#c
 $env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
 npm ci --ignore-scripts --no-audit --no-fund
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
+rustup run 1.99.1 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
 ```
 
 For the launcher fixture, build the debug backend at its default path or set `RUNE_SERVER_EXE` to an absolute executable path:

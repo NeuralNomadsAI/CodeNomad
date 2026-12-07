@@ -20,13 +20,13 @@ Before promoting changes to `main`:
 
 1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.
 2. Verify workspace manifest and lockfile versions with `node scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
-3. Verify signed desktop Preview and Stable update offers. For standalone server offers, use `codenomad-rs upgrade preview --check` and `codenomad-rs upgrade stable --check`. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
+3. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 
 ## Promote 2.0 to Stable
 
 1. Confirm the selected `dev` commit has passed the gates and its `package.json` sets version `2.0.0`. Record the current `main` commit and stable release as recovery targets.
 2. Merge the `dev` → `main` release PR. The push to `main` starts **Release Binaries** for `v2.0.0`.
-3. Confirm publication of the expected assets and signed manifests, then verify the stable update offer and the public help download links.
+3. After the stable release is public, verify the expected assets, signed manifests and public help download links. From older installations with the updater key, verify the desktop Stable offer and run `codenomad-rs upgrade stable --check` for the standalone offer.
 
 ## Rollback Procedure
 

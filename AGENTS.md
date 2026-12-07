@@ -61,7 +61,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Pull Requests
 - A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `main`. Before merging, resolve any non-blocking comment from `.github/workflows/help-update-reminder.yml` by updating the affected pages or confirming that no documented behavior changed.
-- After a PR merges, remove its local worktree and branch; GitHub deletes the merged head branch (repository setting). Delete a remote branch you created only once its PR is merged or closed for good, and ask before deleting branches created by others or by automation.
+- After a PR from a disposable branch merges, remove its local worktree and branch; GitHub auto-deletes eligible remote heads. Keep long-lived branches such as `dev`, `main` and `legacy`. Delete a disposable remote branch you created only once its PR is merged or closed for good, and ask before deleting branches created by others or by automation.
 
 ## Commit Message Guidelines
 - Commit messages: a concise conventional-style subject, then body paragraphs explaining why the change exists, the user-visible behavior change, the implementation approach, important edge cases or platform considerations, and the validation or tests that prevent regressions.

@@ -96,7 +96,7 @@ CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.4.5** recommended). Newer
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
 - **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Preferences → OpenCode**.
-- **Install or roll back.** Install through desktop setup or use `codenomad-rs opencode install [<version>]` on the backend host. Use `codenomad-rs opencode status` to inspect the selection and `codenomad-rs opencode rollback` to restore a previous managed installation when available.
+- **Install or roll back.** Install through desktop setup or use `codenomad-rs opencode install [<version>]` on the backend host. `codenomad-rs opencode status` reports automatic discovery. Check **Preferences → OpenCode** or `server.opencodeBinary` for the profile's executable override. Use `codenomad-rs opencode rollback` to restore a previous managed installation when available.
 - **Updating the CLI and restarting its service are separate actions.** Use the service controls in **Preferences → OpenCode** when you want the running daemon to switch to an updated executable.
 
 For a manual CLI installation, follow the [OpenCode V2 installation guide](https://opencode.ai/v2/docs/). The npm package is `@opencode/cli` and the command is `opencode`.

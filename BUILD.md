@@ -110,7 +110,7 @@ Ensure `npm ci --ignore-scripts --no-audit --no-fund` has run (`bundle-web.mjs` 
 export CARGO_TARGET_DIR="$PWD/target"
 export CODENOMAD_RUNE_VERSION=2.0.0 # Set to the package version before bundling.
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-node scripts/rune/bundle-web.mjs \
+rustup run 1.99.1 node scripts/rune/bundle-web.mjs \
   --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" \
   --brotli-only-wasm \
   --out target/rune-web
@@ -170,7 +170,7 @@ export CARGO_TARGET_DIR="$PWD/target"
 version=2.0.0
 version_code=20000 # For release updates, increase this beyond the last published code.
 cargo +1.99.1 build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
-node scripts/rune/bundle-android.mjs \
+rustup run 1.99.1 node scripts/rune/bundle-android.mjs \
   --lib "$CARGO_TARGET_DIR/aarch64-linux-android/dist/examples/libandroid.so" \
   --abi arm64-v8a \
   --version "$version" \
