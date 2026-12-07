@@ -83,13 +83,16 @@ One-time first Play uses
 [`native-scheduled-passage-sources.ts`](../packages/opencode-plugins/src/opencode/missions/native-scheduled-passage-sources.ts)
 to freeze followed conversations. An owned, cycle-bounded ancestry read excludes
 the Mission's own coordinator family and sessions with the `ses_cn_schedule_`
-prefix or `codenomad.schedule-carrier` marker. Stable prefixes are bounded at 32 messages
-per source, with at most 256 KiB for one native message and bounded text in the
-launch envelope. The reader stops at a streaming or changed message and
-point-reads the anchor and each accepted message; restart notices and technical
+prefix or `codenomad.schedule-carrier` marker. Stable prefixes are bounded at
+32 messages per source and 256 KiB per native message. When first Play includes
+followed conversations, its objective, source references and followed text share
+a [16,384 UTF-16 code unit budget](../packages/opencode-plugins/src/missions/recurrence-read-budget.ts).
+Admission blocks when the combined input cannot fit. The reader stops at a
+streaming or changed message and point-reads the anchor and each accepted
+message; restart notices and technical
 inputs supply no launch prose. A full 32-message prefix of technical records
-blocks first Play, as do changed placement, reverted or changed anchors and
-insufficient launch input capacity. The publication fence
+blocks first Play, as do changed placement and reverted or changed anchors.
+The publication fence
 rechecks pinned message and placement projections in the document transaction.
 
 The separate [event-reader fixture](../scripts/test-mission-event-readers-native.mjs)
@@ -106,11 +109,14 @@ uses the original native admission. Active families can defer consumption;
 missing coverage blocks. [`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
 qualifies `Session.active`, family ancestry and native requests alongside
 `session_v2`, `session_inbox`, `session_message`, `event_sequence`, and durable
-`job.background/` records in `kv`. The latest durable message must be a
-terminal `idle` with a sequence after the exact input and any inherited
-baseline. The failure count covers only the interval ending at that idle,
-starting after the inherited baseline when present or the input otherwise.
-Family quiescence is checked separately.
+`job.background/` records in `kv`. For an input-correlated terminal proof the
+latest durable message must be an `idle` with a sequence after the exact input
+and any inherited baseline. The failure count covers only the interval ending
+at that idle, starting after the inherited baseline when present or the input
+otherwise.
+An inherited descendant with no expected passage input can qualify through an
+unchanged proof: the saved latest message ID and sequence and the exact durable
+`event_sequence` watermark must match. This still requires family quiescence.
 The live read fails when `Session.active` exceeds 4,096 entries or any Form,
 permission or Shell inventory exceeds 1,024 entries.
 Sessionless Forms and permission requests, and running Shells without a

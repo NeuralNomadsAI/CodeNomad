@@ -20,7 +20,9 @@ The Rust [configuration parser](../packages/server-rs/src/missions/configuration
 and [Automation mapping](../packages/server-rs/src/missions/calendars_native.rs)
 validate the criteria and the Location. `calendar-unsupported` identifies a
 fallback schedule after events, an end date or count, followed conversations,
-or an unsupported event (including Mission and conversation events). The
+or an unsupported event (including Mission and conversation events). Calendar
+Save with empty criteria or a sole `now` returns `calendar-unsupported` with
+reason `one-time`. The
 [Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
 uses its retained-policy view for saved criteria outside the editable card
 format. In the stored `{ timing, condition, ends }` format, a supported `every`

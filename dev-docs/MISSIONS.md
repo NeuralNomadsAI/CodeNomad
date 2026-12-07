@@ -201,7 +201,10 @@ a positive callback verification before reading receipts or applying the command
 Rust verifies the signature and fresh caller scope on that callback.
 `control` offers Play/Resume, graceful Pause, immediate Interrupt, terminal Stop,
 coordinator or report recovery, and a briefing request. `configure` edits objective
-and notes. `delete` freezes the managed-session option into the request.
+and notes. If `mission.delete` omits `deleteManagedSessions`, Rust first reads
+the original receipt and uses its option when present. Otherwise it reads the
+owning profile's `missionDeleteSessions` preference, defaulting to false when
+unset. Rust inserts the resolved option before fingerprinting the request.
 
 Every write retains its `requestID` and `expectedRevision`. For an uncertain
 write, Rust holds the checkout permit and request fingerprint in memory. A changed
@@ -558,8 +561,9 @@ prompt asks the coordinator to resume existing queued assignments without
 duplicating them, and to re-delegate or continue interrupted descendants'
 unfinished tasks as needed. Any re-delegation is a separate coordinator action.
 Graceful Pause persists without native targets and constrains future model
-turns in the owned family. It can be followed by immediate Pause while current
-work is finishing.
+turns in the owned family. Rune offers **Interrupt now** when a paused Mission
+has a recorded graceful Pause and positive evidence that work is still in
+progress.
 
 [`lifecycle.ts`](../packages/opencode-plugins/src/missions/lifecycle.ts) reserves
 the desired state and exact root targets before side effects. It controls up to
@@ -595,7 +599,9 @@ request, active descendant or running Shell with unknown owner blocks a nudge.
 An oversized inventory can establish busy from positive active ancestry;
 incomplete coverage otherwise remains unknown.
 
-Deletion tombstones the map, retaining conversations by default.
+Deletion tombstones the map. A resolved `deleteManagedSessions: true` allows
+cleanup of eligible specialist conversations, including when the option
+comes from the profile preference. A false option retains conversations.
 [`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) uses authoritative
 targets; only eligible managed specialist roots with exact ownership/metadata
 can be removed. Coordinators, reused/shared/moved roots and roots with children
