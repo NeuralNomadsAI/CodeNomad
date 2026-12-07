@@ -113,7 +113,7 @@ The Rust backend mounts the SideCar proxy only on the local router and rejects `
 
 ### Live voice upgrades
 
-`/api/speech/conversation/live?engine=…` (`packages/server-rs/src/speech/live/mod.rs`) requires a recognized realtime engine and exact secure-context Origin. The local listener accepts a loopback Origin. For password-authenticated local voice, the gateway retains the session principal and ends the stream when logout, session expiry or successful password replacement cancels it (`packages/server-rs/src/auth/mod.rs`).
+`/api/speech/conversation/live?engine=…` (`packages/server-rs/src/speech/live/mod.rs`) requires a recognized realtime engine and exact secure-context `Origin`. The gateway rejects preview capability hosts (`*.preview.localhost`) in either `Host` or `Origin`, even over HTTPS. The local listener accepts a loopback `Origin`. For password-authenticated local voice, the gateway retains the session principal and ends the stream when logout, session expiry or successful password replacement cancels it (`packages/server-rs/src/auth/mod.rs`).
 
 Both remote channels require their exact HTTPS Origin and a paired device. An upgrade carrying `X-CodeNomad-Server-Request: 1` requires a paired server device (`packages/server-rs/src/auth/remote.rs`). The gateway ties that stream to the device principal across the HTTP-to-WebSocket handoff. Paired-browser voice also tracks the accepting socket. Device revocation or expiry cancels the device principal, and backend shutdown ends all voice streams.
 

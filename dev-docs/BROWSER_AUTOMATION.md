@@ -1,6 +1,6 @@
 # Browser Automation
 
-CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the built-in `browser` skill from `opencode.browser`, OpenCode 2.4+) directly from the visible web preview attached to each session.
+CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the built-in `browser` skill from `opencode.browser`) directly from the visible web preview attached to each session. The backend checks the daemon's version before attaching the tools; the minimum is OpenCode 2.4.2 (`packages/server-rs/src/native_browser/attachment.rs`, `packages/server-rs/src/opencode/admission.rs`).
 
 ## Browser session instructions
 
@@ -191,7 +191,7 @@ Browser automation uses the visible owned session target on supported desktop ho
 - Typed/restored URLs accept credential-free HTTP(S); file and application schemes remain blocked (`policy.rs`). Camera, microphone, geolocation and notifications remain denied on every host.
 - `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) use separate stores scoped to the `(profile, configIdentity)` pair on Windows/Linux and on macOS with WebKit's identified-store API (`crates/codenomad-desktop-webview/src/storage.rs`). With the macOS fallback, previews use WebKit's default persistent store and SideCars use a nonpersistent store (`crates/codenomad-desktop-webview/src/macos_impl.rs`).
 - Rune's Web preview (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) accepts messages only from the exact active guest's window proxy, opaque origin and issued proxy path, restricting guest navigation with `frame-src`. Address and history retain logical site URLs.
-- Element comment mode (`packages/rune-app/src/preview/comment.rs`, `windows_impl/comment.rs`) reads element selections with a fixed main-frame program in an isolated world while Comment mode is active and inserts the confirmed comment into the current conversation's draft.
+- Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the current iframe's window and opaque origin before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
 - `packages/rune-app/src/preview/owners.rs` coordinates preview ownership across tabs and sessions so one session owns one visible preview target at a time; closing the tab or window releases ownership.
 
 ## Focused Validation
