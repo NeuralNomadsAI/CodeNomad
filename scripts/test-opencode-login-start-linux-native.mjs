@@ -174,6 +174,16 @@ await withLoginStartRoutes(account, cli, async route => {
       assert.ok(await verifyPlannedFile(), "Only remove the unit recorded in the receipt")
       assert.equal(await route(false), "off")
     }
+    const cached = await show()
+    if (cached.LoadState === "loaded") {
+      // The file can be gone even when systemd has not reloaded it yet.
+      assert.ok(cached.FragmentPath === unit && !cached.DropInPaths && !await fileProof(),
+        "Only stop a cached fixture unit whose file is absent")
+      assertLocked()
+      await systemctl(["stop", name])
+      assertLocked()
+      await systemctl(["daemon-reload"])
+    }
     await verifyAbsentUnit(state.detached?.pid)
     if (state.detached) {
       const { pid, startId } = state.detached

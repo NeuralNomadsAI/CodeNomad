@@ -95,7 +95,7 @@ async function checkUpgrade(registry, previous) {
     assert.equal(await cli("debug", "paths", "state"), state)
     fixturePath(root, await cli("debug", "paths", "config"))
     assert.equal(await cli("service", "status"), "stopped")
-    const reservation = await reservePort(0, state)
+    const reservation = await reservePort(0, { registrationDirectory: state })
     const { port } = reservation
     await reservation.close()
     const origin = `http://127.0.0.1:${port}`

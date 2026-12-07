@@ -193,7 +193,13 @@ await verifyLocalServiceProfile(account.home, undefined, { pristine: !recovering
     port = journal.port
   } else {
     assert.equal(await service("status"), "stopped")
-    const reservation = await reservePort()
+    const listeners = distro ? await linux(["/usr/bin/ss", "-Hltn"]) : ""
+    const excludedPorts = listeners.split("\n").filter(Boolean).map(row => {
+      const port = Number(row.trim().split(/\s+/)[3]?.split(":").at(-1))
+      assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, "Expected a numeric WSL listener port")
+      return port
+    })
+    const reservation = await reservePort(0, { excludedPorts })
     await reservation.close()
     port = reservation.port
   }
