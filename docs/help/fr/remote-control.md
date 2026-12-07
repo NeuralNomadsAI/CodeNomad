@@ -49,9 +49,9 @@ Changer le mot de passe d’accès direct ne révoque **pas** les appareils. **A
 
 ### Réappairer sans perdre sa place {#re-pair}
 
-1. Si le client affiche **Appairer à nouveau cet appareil**, laissez cette page ouverte.
-2. Sur l’hôte, créez un lien pour la connexion d’origine : **Créer un nouveau lien d’appairage** pour le tunnel, ou sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis **Créer un lien d’appairage HTTPS**. Ouvrez-le dans le **même navigateur/profil client**. Une fenêtre distante séparée réutilise son stockage.
-3. Revenez à la page en attente et choisissez **Vérifier la connexion** ; la vérification se refait aussi quand la page reprend le focus.
+1. Si le navigateur affiche **Appairer à nouveau cet appareil**, gardez la page ouverte. Dans l’application, ouvrez le formulaire de connexion depuis la ligne du serveur enregistré ou du projet.
+2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. En HTTPS direct, sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis **Créer un lien d’appairage HTTPS**.
+3. Ouvrez le lien dans le même profil de navigateur, revenez à la page en attente, puis choisissez **Vérifier la connexion**. Dans le formulaire du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**.
 
 La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer. Un mot de passe d’accès direct ne peut pas récupérer un appairage de Contrôle à distance.
 
@@ -80,7 +80,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Contenu et WebSockets SideCar | Utilisez le bouclage HTTP. Les SideCars de serveurs enregistrés peuvent s’ouvrir en [aperçu web](browser-sidecars.md#register-sidecar) si la connexion le permet. |
 | Enregistrement des SideCars (`/api/sidecars`) | Disponible aux appareils appairés. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
-| Pont d’automatisation | Indisponible (`/api/opencode-plugin/`). Les capacités natives de bureau ne deviennent pas des capacités navigateur. |
+| Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
 
 L’accès HTTPS direct garde les mêmes restrictions pour les mots de passe, les SideCars et la gestion du contrôle à distance.
@@ -95,4 +95,4 @@ TLS se termine dans le backend CodeNomad. Le relais transfère du texte chiffré
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Un administrateur peut désactiver le contrôle à distance pour tous les utilisateurs d’un ordinateur : définissez la variable d’environnement `CODENOMAD_REMOTE_CONTROL=disabled` pour tout le système, puis redémarrez CodeNomad. Le backend ne connecte alors jamais de tunnel, refuse **Démarrer le contrôle à distance** et les liens d’appairage et ne se reconnecte pas au lancement ; les réglages affichent **Désactivé par l’administrateur**. Les appareils appairés auparavant ne peuvent pas se connecter et restent listés pour que vous puissiez les révoquer. Non définie ou vide, elle n’impose aucune politique ; toute autre valeur, même composée seulement d’espaces, empêche le backend de démarrer.
+Définissez `CODENOMAD_REMOTE_CONTROL=disabled` au niveau de la machine et redémarrez CodeNomad pour couper le tunnel et désactiver l’appairage et l’accès des appareils appairés, y compris en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils restent listés pour révocation. Laissez la variable vide ou non définie pour ne pas appliquer de politique ; toute autre valeur empêche le démarrage.

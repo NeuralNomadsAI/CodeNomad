@@ -8,7 +8,7 @@ L’accès à CodeNomad peut exécuter du travail sur l’hôte du backend via O
 | --- | --- |
 | `--password` ou `CODENOMAD_SERVER_PASSWORD` | Remplacement d’exécution pour ce processus backend. Requis à chaque démarrage ; non enregistré. Remplace le fichier de mot de passe géré. |
 | Mot de passe défini dans les paramètres | Enregistre un hachage scrypt salé dans `auth.json` à côté du YAML de configuration actif. Utilisé aux démarrages suivants sans remplacement d’exécution. |
-| `--generate-token` | Active une initialisation locale à usage unique ; le jeton affiché dure 60 secondes. Ce n’est ni un jeton API réutilisable ni un lien de Contrôle à distance. |
+| `--generate-token` | Imprime un jeton valable 60 secondes pour une seule connexion d’initialisation locale. |
 | Appairage | Identifiants d’appareil distincts pour le [contrôle à distance et HTTPS direct](remote-control.md#direct-https). |
 
 Le nom d’utilisateur par défaut est `codenomad`. Le fichier d’authentification conserve le nom enregistré. Un serveur autonome exige un mot de passe, un jeton d’initialisation, `--remote-control` ou la désactivation explicite de l’authentification locale. Sans mot de passe, `serve --remote-control` permet l’accès par appairage. Ajoutez `--generate-token` pour administrer l’hôte par le bouclage.

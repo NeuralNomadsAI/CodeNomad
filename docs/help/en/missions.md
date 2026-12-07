@@ -74,7 +74,7 @@ Calendar-backed scheduling requires an explicit agent and model for the coordina
 
 ## Scheduling {#daily-schedules}
 
-A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, **Launched passages** and **Past runs** (the last 20 launches). With **Start automatically** off, it is created paused. **Edit selected mission** reopens the creation form, and the next launch uses what you save. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. ■ stops the launch under way; once nothing runs, it stops the scheduling permanently and leaves the Mission in the list.
+A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** reopens the creation form, and the next launch uses what you save. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. ■ stops the launch under way; once nothing runs, it stops the scheduling permanently and leaves the Mission in the list.
 
 ### Criteria {#native-scheduling}
 
@@ -103,7 +103,7 @@ Events at the beginning can launch a passage on each new occurrence; trigger eve
 
 ### Counts and history {#scheduling-limits}
 
-**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to use an eligible root conversation in this project and execution Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work in that conversation. See **Past runs** for each passage's result and journal.
+**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to use an eligible root conversation in this project and execution Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work already in the selected conversation.
 
 You can ask an agent to prepare the schedule using its current root conversation. Passages wait for the conversation to be idle.
 

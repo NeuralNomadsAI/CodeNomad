@@ -55,7 +55,7 @@ Ubuntu 24.04 glibc gereksinimini karşılar, Ubuntu 22.04 karşılamaz. Hex, kon
 
 Hex, kayıt başladığında modelini arka planda yükler ve son diktenin ardından üç dakika hazır tutar.
 
-Yerel tanıma, yerel uygulamada açılan WSL projelerinde de çevrimdışı çalışır. Uyumlu bir uzak pencerede **Bu cihazda dikte et** penceresini açmak için mikrofona tıklayın. Hedefi doğrulayın ve bu penceredeki kayıt ve ekleme denetimlerini kullanın. Taslağa yalnızca metin döner. Uzak proje için sunucu bağlantısı yine gerekir.
+Masaüstü proje sekmesinde, yerel veya uzak projeler için yazma alanının mikrofonunu kullanın. **Hex (yerel)** WSL projeleri dahil bu cihazda çevrimdışı yazıya döker. **API sağlayıcısı** kaydı seçili projenin sunucusu üzerinden gönderir. Yazma alanındaki metni gözden geçirin.
 
 ## Mesajları yüksek sesle oku {#playback}
 

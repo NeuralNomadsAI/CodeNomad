@@ -51,7 +51,7 @@ Setzen Sie Port 9898 oder 9899 nicht voraus: Nicht angegebene Ports können bei 
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Ein Administrator kann die Abhöradresse festlegen: Setzen Sie `CODENOMAD_LOCKED_HOST` systemweit auf die Adresse, die der Server verwenden muss, und starten Sie CodeNomad neu. Sie hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**, das das Ergebnis anzeigt, es aber nicht ändern kann. Verwenden Sie eine Intranetadresse, damit Kollegen den Server über das Firmennetz erreichen, oder `127.0.0.1`, um ihn auf diesem Computer zu halten. Damit jeder Zugriff im Firmennetz bleibt, setzen Sie zusätzlich `CODENOMAD_REMOTE_CONTROL=disabled` ([Fernsteuerung](remote-control.md#administrator-policy)).
+Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeben und CodeNomad neu starten. Die Variable hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie für direktes HTTPS eine Intranet-Adresse oder für lokalen Zugriff `127.0.0.1`. `CODENOMAD_REMOTE_CONTROL=disabled` schaltet den Tunnel ab und sperrt neue Kopplungen und bestehende Gerätekennungen, auch für direktes HTTPS. Siehe [Administratorrichtlinie](remote-control.md#administrator-policy).
 
 ## Akzeptierte HTTPS-Adressen {#upgrading}
 
@@ -86,7 +86,7 @@ Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt
 
 Das erzeugte Serverzertifikat gilt 30 Tage. Beim Start wird es innerhalb von drei Tagen vor Ablauf, bei fehlenden erforderlichen SANs, fehlgeschlagenen Zertifikatsprüfungen oder fehlender privater Schlüsseldatei erneuert. Die erzeugte CA gilt 365 Tage und wird bei Ablauf, fehlgeschlagenen Zertifikatsprüfungen oder fehlender privater Schlüsseldatei ersetzt; dabei wird auch das Serverzertifikat neu ausgestellt. Clients müssen der Ersatz-CA vertrauen. Es gibt keine kontinuierliche Erneuerung im laufenden Prozess: Planen Sie für Langzeitbereitstellungen einen bewussten Neustart vor Ablauf.
 
-Meldet ein Client eine Zertifikatswarnung, halten Sie an und prüfen Sie Hostname, SANs, Vertrauensspeicher und Ablauf. Deaktivieren Sie keine Prüfung und machen Sie das Wegklicken von Warnungen nicht zum Bereitstellungsverfahren. Vertrauenswürdiges HTTPS ist auch für entfernte Browserfunktionen wie [PWA-Installation und Mikrofonzugriff](mobile.md) erforderlich.
+Prüfen Sie bei einer Zertifikatswarnung Hostname, SANs, Truststore und Ablaufdatum. Nutzen Sie vertrauenswürdiges HTTPS für Browserzugriff und [Mikrofon](mobile.md#secure-context).
 
 ## Remote-Server speichern {#saved-servers}
 

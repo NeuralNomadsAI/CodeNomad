@@ -39,7 +39,7 @@ cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-如需构建浏览器 WebAssembly 包，请添加 `wasm32-unknown-unknown` 目标（`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`），安装 `Cargo.lock` 中固定的 `wasm-bindgen-cli` 版本，使用 `--profile wasm-dist` 构建，再通过 `node scripts/rune/bundle-web.mjs` 打包。如需构建 Android 版，请添加 `aarch64-linux-android`，配置 Android SDK/NDK，使用 `--features android` 构建 `android` 库示例，再通过 `node scripts/rune/bundle-android.mjs` 打包 APK。
+打包请参阅 BUILD.md 的 [WebAssembly 包](../../../BUILD.md#web--webassembly-bundle)或 [Android APK](../../../BUILD.md#android-apk-arm64)完整命令。`CARGO_TARGET_DIR` 必须为绝对路径；网页打包需要 `--wasm`，Android 打包需要 `--lib` 和 `--abi`。
 
 原生打包需要相应目标工具；优先在目标操作系统构建。
 

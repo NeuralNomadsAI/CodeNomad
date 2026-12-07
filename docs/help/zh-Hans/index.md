@@ -12,7 +12,7 @@
 
 ## 用手机继续工作 {#phone-access}
 
-远程控制通过一次性链接或二维码，将手机、平板或另一台电脑与运行中的 CodeNomad 后端配对，无需开放入站网络端口。你可以在手机上跟进对话、回答问题和权限请求；项目、凭据和智能体执行都保留在主机上。参阅[远程控制](remote-control.md)和[移动设备与 PWA](mobile.md)。
+远程控制通过一次性链接或二维码，将手机、平板或另一台电脑与运行中的 CodeNomad 后端配对，无需开放入站网络端口。你可以在手机上跟进对话、回答问题和权限请求；项目、凭据和智能体执行都保留在主机上。参阅[远程控制](remote-control.md)和[移动访问](mobile.md)。
 
 ## 在长历史记录中找到方向 {#large-histories}
 
@@ -45,9 +45,9 @@ codenomad-rs serve --generate-token
 | 会话浏览器预览 | Windows、macOS 和 Linux 上的原生 WebView（WebView2、WKWebView、WebKitGTK） | 支持时使用 iframe | Android 应用中使用 Android WebView；主机允许网页预览时在浏览器中使用 iframe |
 | 原生桌面/浏览器自动化 | 所拥有的本地窗口和预览 | 不能代替原生桌面自动化 | 主机专用自动化端点不可用 |
 | 身份验证 | 托管本地会话或密码 | 环回 HTTP 使用密码或初始化令牌；HTTPS 使用设备配对 | 配对链接；Android 也可扫描配对二维码 |
-| 安装与更新 | 带签名应用内更新的原生应用 | 由 `codenomad-rs` 提供；可在可信 HTTPS 下可选安装浏览器 PWA | 带应用内**安装并重启**更新的签名 Android `arm64` APK，或移动浏览器/PWA |
+| 安装和更新 | 支持签名应用内更新的原生应用 | 由 `codenomad-rs` 提供的网页应用 | 支持应用内更新的 Android `arm64` APK、侧载的 iPhone/iPad 应用或移动浏览器 |
 
-具体限制请参阅[浏览器预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动设备/PWA](mobile.md)。从另一台设备连接不会将该设备的文件系统变成服务器工作区。
+具体限制请参阅[浏览器预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动访问](mobile.md)。从另一台设备连接不会将该设备的文件系统变成服务器工作区。
 
 ## 了解状态的归属 {#state-and-scope}
 

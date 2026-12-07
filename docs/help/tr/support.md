@@ -39,7 +39,7 @@ cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Tarayıcı WebAssembly paketi için `wasm32-unknown-unknown` hedefini ekleyin (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), `Cargo.lock` içinde sabitlenen `wasm-bindgen-cli` sürümünü kurun, `--profile wasm-dist` ile derleyin ve `node scripts/rune/bundle-web.mjs` ile paketleyin. Android için `aarch64-linux-android` hedefini ekleyin, Android SDK/NDK'yı yapılandırın, `--features android` ile `android` kütüphane örneğini derleyin ve `node scripts/rune/bundle-android.mjs` ile APK oluşturun.
+Paketlemek için BUILD.md'deki [WebAssembly paketi](../../../BUILD.md#web--webassembly-bundle) veya [Android APK](../../../BUILD.md#android-apk-arm64) komutlarını izleyin. Mutlak bir `CARGO_TARGET_DIR` kullanın; web betiği `--wasm`, Android betiği `--lib` ve `--abi` alır.
 
 Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim sistemi üzerinde derlemeleri tercih edin.
 

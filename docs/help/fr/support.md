@@ -39,7 +39,7 @@ cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Pour le paquet WebAssembly navigateur, ajoutez la cible `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), installez la version de `wasm-bindgen-cli` épinglée dans `Cargo.lock`, compilez avec `--profile wasm-dist`, puis assemblez-le avec `node scripts/rune/bundle-web.mjs`. Pour Android, ajoutez `aarch64-linux-android`, configurez le SDK/NDK Android, compilez l’exemple de bibliothèque `android` avec `--features android`, puis assemblez l’APK avec `node scripts/rune/bundle-android.mjs`.
+Pour créer les paquets, suivez les commandes de BUILD.md pour le [paquet WebAssembly](../../../BUILD.md#web--webassembly-bundle) ou l’[APK Android](../../../BUILD.md#android-apk-arm64). Utilisez un `CARGO_TARGET_DIR` absolu ; le script web attend `--wasm`, celui d’Android `--lib` et `--abi`.
 
 La création de paquets natifs nécessite les outils de cible appropriés ; privilégiez une compilation sur le système cible.
 

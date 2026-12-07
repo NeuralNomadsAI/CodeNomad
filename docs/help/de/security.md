@@ -8,7 +8,7 @@ Zugriff auf CodeNomad kann über OpenCode Arbeit auf dem Backend-Host ausführen
 | --- | --- |
 | `--password` oder `CODENOMAD_SERVER_PASSWORD` | Laufzeitüberschreibung für diesen Backend-Prozess. Bei jedem Start erneut nötig; nicht gespeichert. Übersteuert die verwaltete Passwortdatei. |
 | In Einstellungen gesetztes Passwort | Speichert einen gesalzenen scrypt-Hash in `auth.json` neben der aktiven Konfigurations-YAML. Bei späteren Starts ohne Laufzeitüberschreibung verwendet. |
-| `--generate-token` | Aktiviert lokale einmalige Ersteinrichtung; ausgegebenes Token gilt 60 Sekunden. Kein wiederverwendbares API-Token und kein Fernsteuerungslink. |
+| `--generate-token` | Gibt einen 60 Sekunden gültigen Token für eine einmalige lokale Erstanmeldung aus. |
 | Gerätekopplung | Eigene Gerätekennung für [Fernsteuerung und direktes HTTPS](remote-control.md#direct-https). |
 
 Der Standardbenutzername lautet `codenomad`. Die Authentifizierungsdatei behält ihren Benutzernamen. Der eigenständige Server erfordert ein Kennwort, einen Starttoken, `--remote-control` oder ausdrücklich deaktivierte lokale Authentifizierung. Mit `serve --remote-control` ohne Kennwort ist der Tunnel nach der Kopplung nutzbar. Ergänzen Sie `--generate-token` zur Verwaltung per Loopback.

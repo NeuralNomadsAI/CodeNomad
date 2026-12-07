@@ -13,7 +13,7 @@
 | Windows 10 ואילך | [מתקין, x64](release:rune-windows-x64) | מתקין למשתמש יחיד (`setup.exe`); תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
 | macOS 14 ואילך (תצוגות מקדימות לפי פרופיל) | [ארכיון, Apple Silicon](release:rune-macos-arm64) · [ארכיון, Intel](release:rune-macos-x64) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView. |
 | Linux ‏(glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
-| Android 8.0 ‏(API 26) ואילך | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [מובייל ו־PWA](mobile.md#android-app). |
+| Android 8.0 ‏(API 26) ואילך | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [גישה מנייד](mobile.md#android-app). |
 | iPhone ו־iPad | [IPA לא חתום](https://github.com/NeuralNomadsAI/CodeNomad/releases) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
 
 גרסאות שולחן העבודה כוללות את היישום המקורי, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך היישום וללא צורך ב־Node.js או ב־npm. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Windows, ב־macOS וב־Linux; ‏macOS ו־Linux משתמשות בתצוגות WebKit עם מגבלות צפיפות וקלט התלויות במנוע. [פרטי פלטפורמות](install.md#desktop-downloads).
@@ -40,11 +40,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## מנהלי חבילות ושרת עצמאי {#package-managers}
 
-ב־Windows, ‏winget מתקין את יישום שולחן העבודה ל־Windows:
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+WinGet מציע את CodeNomad 1.x בשם `NeuralNomadsAI.CodeNomad`. להתקנת CodeNomad 2.0 ב־Windows פתחו את [הגרסאות ב־GitHub](https://github.com/NeuralNomadsAI/CodeNomad/releases), בחרו גרסת תצוגה מקדימה שפורסמה מסוג `v2.0.0-dev-*` והפעילו את `CodeNomad-Rune-windows-x64-<version>-setup.exe` שלה.
 
 כדי להריץ את CodeNomad כשרת עצמאי ולהשתמש בו בדפדפן, הפעילו את `codenomad-rs` במארח יחד עם חבילת הממשק WebAssembly בתיקיית `public/`:
 

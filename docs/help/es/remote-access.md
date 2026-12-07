@@ -51,7 +51,7 @@ No supongas que el puerto es 9898 o 9899: los puertos omitidos pueden cambiar si
 
 ## Política del administrador {#administrator-policy}
 
-Un administrador puede fijar la dirección de escucha: define `CODENOMAD_LOCKED_HOST` para todo el sistema con la dirección que debe usar el servidor y reinicia CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**, que muestra el resultado pero no puede cambiarlo. Usa una dirección de la intranet para que los compañeros accedan por la red de la empresa, o `127.0.0.1` para mantenerlo en este equipo. Para que todo acceso quede dentro de la red de la empresa, define también `CODENOMAD_REMOTE_CONTROL=disabled` ([control remoto](remote-control.md#administrator-policy)).
+Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una IP de intranet para HTTPS directo o `127.0.0.1` para acceso local. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el túnel y bloquea tanto nuevos emparejamientos como credenciales existentes, incluido HTTPS directo. Consulta la [política de administración](remote-control.md#administrator-policy).
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
@@ -86,7 +86,7 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 
 El certificado de servidor generado dura 30 días. El inicio lo renueva si faltan tres días o menos para caducar, si faltan SAN requeridos, si el certificado falla sus comprobaciones o si falta su archivo de clave privada. La CA generada dura 365 días y se reemplaza al caducar, si su certificado falla las comprobaciones o si falta su archivo de clave privada; reemplazarla también reemite el certificado del servidor. Los clientes deben confiar en la CA de reemplazo. No hay renovación continua dentro del proceso: organiza un reinicio deliberado antes de la caducidad en despliegues de larga duración.
 
-Si un cliente muestra una advertencia de certificado, detente y comprueba el nombre de host, los SAN, el almacén de confianza y la caducidad. No desactives la verificación ni conviertas saltarse advertencias en tu procedimiento de despliegue. HTTPS de confianza también es necesario para funciones de navegador remoto como la [instalación PWA y el acceso al micrófono](mobile.md).
+Si hay una advertencia de certificado, comprueba el nombre del host, los SAN, el almacén de confianza y la caducidad. Usa HTTPS de confianza para el acceso remoto y el [micrófono](mobile.md#secure-context).
 
 ## Guardar un servidor remoto {#saved-servers}
 

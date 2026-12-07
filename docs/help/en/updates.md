@@ -27,9 +27,9 @@ Stable selects the latest final release carrying `latest-rune.json`. Preview and
 
 In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available, and browser or ineligible builds show **Download update**. **Help → Get Updates...** runs the native update check and notifies you when an update is ready.
 
-Every desktop and Android update verifies `latest-rune.json` and Ed25519 minisign signatures (plus payload SHA-256 when listed) before installing or downloading. Updater signatures are distinct from OS code-signing or notarization assurances.
+In-app installation verifies the payload signature and checks SHA-256 when present. Stable releases and Android also require verification of the detached signature on `latest-rune.json` and a payload SHA-256. A desktop build without an updater key can offer **Download update**, which opens the release page without verifying the manifest.
 
-Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The independently owned OpenCode daemon is not stopped. Closing CodeNomad still interrupts backend-dependent features until it returns; do not infer uninterrupted UI services from a continuing OpenCode session.
+Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The shared OpenCode daemon keeps running while CodeNomad's backend-dependent features wait for the app to return.
 
 ## Update a standalone server {#standalone-update}
 

@@ -8,7 +8,7 @@ El acceso a CodeNomad permite ejecutar trabajo en el equipo del backend mediante
 | --- | --- |
 | `--password` o `CODENOMAD_SERVER_PASSWORD` | Valor de ejecución para ese proceso del backend. Debe proporcionarse en cada inicio; no se conserva. Prevalece sobre el archivo de contraseña gestionado. |
 | Contraseña establecida en Configuración | Conserva un hash scrypt con sal en `auth.json` junto al YAML de configuración activo. Se usa en inicios posteriores sin un valor de ejecución que lo sustituya. |
-| `--generate-token` | Activa la inicialización local de un solo uso; el token indicado dura 60 segundos. No es un token API reutilizable ni un enlace de Control remoto. |
+| `--generate-token` | Imprime un token de 60 segundos para un único inicio de sesión inicial local. |
 | Emparejamiento | Credenciales de dispositivo para [Control remoto y HTTPS directo](remote-control.md#direct-https). |
 
 El usuario predeterminado es `codenomad`. El archivo de autenticación conserva el nombre guardado. El servidor autónomo requiere contraseña, token inicial, `--remote-control` o desactivar expresamente la autenticación local. Con `serve --remote-control` sin contraseña se entra por el túnel mediante emparejamiento. Añade `--generate-token` para administrar el host por el bucle local.

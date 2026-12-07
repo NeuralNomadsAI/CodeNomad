@@ -51,7 +51,7 @@ Ne supposez pas le port 9898 ou 9899 : les ports omis peuvent changer s’ils so
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Un administrateur peut fixer l’adresse d’écoute : définissez `CODENOMAD_LOCKED_HOST` pour tout le système avec l’adresse que le serveur doit utiliser, puis redémarrez CodeNomad. Elle l’emporte sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**, qui affiche le résultat sans pouvoir le changer. Utilisez une adresse intranet pour que vos collègues joignent le serveur par le réseau de l’entreprise, ou `127.0.0.1` pour le garder sur cet ordinateur. Pour que tout accès reste dans le réseau de l’entreprise, définissez aussi `CODENOMAD_REMOTE_CONTROL=disabled` ([contrôle à distance](remote-control.md#administrator-policy)).
+Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST` au niveau de la machine, suivi d’un redémarrage. Cette variable prime sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**. Utilisez une adresse intranet pour l’appairage HTTPS direct ou `127.0.0.1` pour l’accès local. `CODENOMAD_REMOTE_CONTROL=disabled` coupe le tunnel, bloque les nouveaux appairages et refuse les identifiants déjà appairés, y compris en HTTPS direct. Voir la [politique d’administration](remote-control.md#administrator-policy).
 
 ## Adresses HTTPS acceptées {#upgrading}
 
@@ -86,7 +86,7 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 
 Le certificat serveur généré dure 30 jours. Le démarrage le renouvelle à moins de trois jours de l’expiration, si des SAN requis manquent, s’il échoue aux contrôles ou si son fichier de clé privée manque. L’AC générée dure 365 jours et est remplacée lorsqu’elle expire, échoue aux contrôles ou que son fichier de clé privée manque ; cela réémet aussi le certificat serveur. Les clients doivent faire confiance à l’AC de remplacement. Aucun renouvellement continu n’a lieu dans le processus : prévoyez un redémarrage délibéré avant expiration pour les déploiements de longue durée.
 
-Si un client signale un avertissement de certificat, arrêtez-vous et vérifiez le nom d’hôte, les SAN, le magasin de confiance et l’expiration. Ne désactivez pas la vérification et ne faites pas du contournement des avertissements votre procédure de déploiement. Un HTTPS de confiance est aussi requis pour des fonctions de navigateur distant telles que [l’installation PWA et l’accès au microphone](mobile.md).
+En cas d’alerte de certificat, vérifiez le nom d’hôte, les SAN, le magasin de confiance et l’expiration. Utilisez un HTTPS de confiance pour l’accès distant et le [microphone](mobile.md#secure-context).
 
 ## Enregistrer un serveur distant {#saved-servers}
 

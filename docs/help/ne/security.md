@@ -8,7 +8,7 @@ CodeNomad पहुँचले OpenCode मार्फत backend host मा 
 | --- | --- |
 | `--password` वा `CODENOMAD_SERVER_PASSWORD` | त्यस backend process को runtime override। हरेक start मा फेरि दिनुपर्छ; स्थायी रूपमा बचत हुँदैन। managed password file override गर्छ। |
 | Settings बाट password | सक्रिय configuration YAML छेउ `auth.json` मा salted scrypt hash बचत गर्छ। runtime override नभएका पछिल्ला start मा प्रयोग हुन्छ। |
-| `--generate-token` | local, one-time bootstrap सक्षम; छापिएको token 60 सेकेन्ड चल्छ। reusable API token वा Remote Control link होइन। |
+| `--generate-token` | एक पटकको स्थानीय सुरुको साइन इनका लागि ६० सेकेन्डको टोकन छाप्छ। |
 | उपकरण जोडी | [रिमोट कन्ट्रोल र प्रत्यक्ष HTTPS](remote-control.md#direct-https) का लागि अलग उपकरण प्रमाण। |
 
 पूर्वनिर्धारित प्रयोगकर्ता नाम `codenomad` हो। प्रमाणीकरण फाइलमा बचत भएको नाम रहन्छ। अलग सर्भर सुरु गर्न पासवर्ड, सुरुको टोकन, `--remote-control` वा स्थानीय प्रमाणीकरण स्पष्ट रूपमा बन्द गर्नुपर्छ। पासवर्डबिनाको `serve --remote-control` मा टनेल चलाउन जोडी बनाउनुहोस्। स्थानीय लुपब्याकबाट व्यवस्थापन गर्न `--generate-token` थप्नुहोस्।

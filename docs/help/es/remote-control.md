@@ -49,9 +49,9 @@ Cambiar la contraseña de acceso directo **no** revoca dispositivos. **Detener c
 
 ### Volver a emparejar sin perder tu lugar {#re-pair}
 
-1. Si el cliente muestra **Vincular de nuevo este dispositivo**, deja abierta esa página.
-2. En el anfitrión, crea un enlace para la conexión original: **Crear nuevo enlace de emparejamiento** para el túnel, o selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**. Ábrelo en el **mismo navegador/perfil del cliente**. Una ventana remota independiente reutiliza su almacenamiento.
-3. Vuelve a la página en espera y elige **Comprobar conexión**; también vuelve a comprobarla cuando la página recupera el foco.
+1. Si el navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta. En la aplicación, abre el formulario de conexión desde la fila del servidor guardado o del proyecto.
+2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
+3. Abre el enlace en el mismo perfil del navegador, vuelve a la página en espera y elige **Comprobar conexión**. En el formulario del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**.
 
 La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo. Una contraseña de acceso directo no puede recuperar el emparejamiento de Control remoto.
 
@@ -80,7 +80,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Contenido y WebSockets de SideCars | Usa HTTP de bucle local. Si se admite, un SideCar guardado se abre como [vista previa web](browser-sidecars.md#register-sidecar). |
 | Registro de SideCars (`/api/sidecars`) | Disponible para dispositivos emparejados. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
-| Puente de automatización | No disponible (`/api/opencode-plugin/`). Las capacidades nativas de escritorio no se convierten en capacidades del navegador. |
+| Puente de automatización | Usa el listener de bucle local del host para `/api/opencode-plugin/`. |
 | Actualizaciones de conexión a WebSocket | Disponibles para vistas previas web y, en dispositivos emparejados, para [conversaciones de voz en directo](voice.md#conversation). |
 
 HTTPS directo aplica los mismos límites del host para contraseñas, contenido SideCar y gestión del control remoto.
@@ -95,4 +95,4 @@ TLS termina en el backend de CodeNomad. El relé reenvía texto cifrado y no pue
 
 ## Política del administrador {#administrator-policy}
 
-Un administrador puede desactivar el control remoto para todos los usuarios de un equipo: define la variable de entorno `CODENOMAD_REMOTE_CONTROL=disabled` para todo el sistema y reinicia CodeNomad. El backend nunca conecta un túnel, rechaza **Iniciar control remoto** y los enlaces de emparejamiento y no se reconecta al iniciar; Ajustes muestra **Desactivado por el administrador**. Los dispositivos emparejados antes no pueden conectarse y siguen en la lista para que puedas revocarlos. Sin definir o vacía no aplica ninguna política; cualquier otro valor, incluso solo espacios, impide que el backend se inicie.
+Establece `CODENOMAD_REMOTE_CONTROL=disabled` en el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados, incluido HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos siguen en la lista para revocarlos. Sin valor o sin definir, no hay política; otro valor impide el arranque.

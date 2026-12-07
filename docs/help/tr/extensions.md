@@ -21,11 +21,11 @@ Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi h
 
 ## Rune paketleri {#rune}
 
-Katalogdaki bir Rune paketini veya bildirim dosyası ve giriş betiği içeren güvenilir bir ZIP kullanın.
+Katalogdan bir Rune paketi veya güvenilir bir ZIP kullanın. Tarayıcıda **Sağ paneli özelleştir** yerleşik sekmeleri listeler. **Design** dahil uzantı sekmeleri için yerel uygulamayı kullanın.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
-1. **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üzerindeki eklenti satırına dönün. Yüklü ancak devre dışı eklentiler bu listede kalır.
+1. Yerel uygulamada **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üstünde eklenti satırını bulun. Kurulu ancak devre dışı olan eklentiler de burada kalır.
 2. Etkinleştirmek için onay kutusunu seçin. Devre dışı bırakmak için aynı onay kutusunun işaretini kaldırın.
 
 Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genelinde yapılır. Uzak bağlantıda bu durum yalnızca görüntüleme cihazınızı değil, sunucunun yüklü uzantı deposunu da etkiler.
@@ -82,7 +82,7 @@ Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu ga
 **Design** uzantısı, bir projenin **Design sohbeti** içinde CodeNomad'in Design ajanıyla oluşturduğunuz görseller için bir ışık masasıdır. Görselleri gösterir, mesaj kutusunda istekler hazırlar ve her üretimi sizin gönderdiğiniz mesajlara bırakır.
 
 1. Görsel modeli sunan bir sağlayıcı bağlayın. Görsel oluşturma, **Ayarlar → Provider'lar → Görseller** içinde kapatılmadıkça açıktır ([Görsel oluşturma ve saklama](providers.md#images)).
-2. **Sağ paneli özelleştir → Uzantılar** içinde, izinlerini inceledikten sonra ([Bağlam, varlık izni ve korumalı alan sınırları](#permissions-sandbox)) **Design** uzantısını katalogdan yükleyin ([İnceleyin ve devre dışı olarak yükleyin](#install)), ardından onay kutusunu seçin ([Etkinleştirin ve kapsamını anlayın](#activate-scope)).
+2. Yerel uygulamada **Sağ paneli özelleştir → Uzantılar** bölümünü açın. İnceleyip [**Design** uzantısını kurun](#install), ardından [kutusunu işaretleyin](#activate-scope).
 3. **Design** panelini açın ve **Design sohbetini aç** öğesini seçin.
 
 Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.

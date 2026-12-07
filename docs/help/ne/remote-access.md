@@ -51,7 +51,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## प्रशासक नीति {#administrator-policy}
 
-प्रशासकले सुन्ने ठेगाना तोक्न सक्छ: सर्भरले प्रयोग गर्नुपर्ने ठेगानामा `CODENOMAD_LOCKED_HOST` सम्पूर्ण प्रणालीमा सेट गर्नुहोस्, त्यसपछि CodeNomad पुनः सुरु गर्नुहोस्। यसले `--host`, `CLI_HOST` र **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** लाई उछिन्छ; स्विचले नतिजा देखाउँछ तर परिवर्तन गर्न सक्दैन। सहकर्मीहरूले कम्पनीको नेटवर्कबाट सर्भरमा पुग्न इन्ट्रानेट ठेगाना, वा यो कम्प्युटरमै राख्न `127.0.0.1` प्रयोग गर्नुहोस्। सबै पहुँच कम्पनीको नेटवर्कभित्रै राख्न `CODENOMAD_REMOTE_CONTROL=disabled` पनि सेट गर्नुहोस् ([रिमोट कन्ट्रोल](remote-control.md#administrator-policy))।
+प्रशासकले मेसिनभरि `CODENOMAD_LOCKED_HOST` राखेर CodeNomad पुनः सुरु गरी सुन्ने ठेगाना तोक्न सक्छन्। यसले `--host`, `CLI_HOST` र **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** लाई उछिन्छ। प्रत्यक्ष HTTPS का लागि इन्ट्रानेट ठेगाना वा स्थानीय पहुँचका लागि `127.0.0.1` चलाउनुहोस्। `CODENOMAD_REMOTE_CONTROL=disabled` ले टनेल, नयाँ जोडी र पहिलेका उपकरण प्रमाण बन्द गर्छ; यो प्रत्यक्ष HTTPS मा पनि लागू हुन्छ। [प्रशासन नीति](remote-control.md#administrator-policy) हेर्नुहोस्।
 
 ## स्वीकार गरिने HTTPS ठेगाना {#upgrading}
 
@@ -86,7 +86,7 @@ HTTPS enabled र key/certificate pair नदिँदा CodeNomad ले confi
 
 generated server certificate 30 दिन चल्छ। expiry को तीन दिनभित्र, आवश्यक SAN छुट्दा, certificate जाँच असफल हुँदा वा private-key फाइल हराउँदा startup ले renew गर्छ। generated CA 365 दिन चल्छ र expiry, certificate जाँच असफल वा private-key फाइल हराउँदा बदलिन्छ; बदल्दा server certificate पनि फेरि जारी हुन्छ। client ले replacement CA trust गर्नुपर्छ। निरन्तर in-process renewal छैन: दीर्घकालीन deployment मा expiry अघि सचेत restart मिलाउनुहोस्।
 
-certificate चेतावनी आए रोकिएर hostname, SAN, trust store र expiry जाँच्नुहोस्। verification अक्षम वा चेतावनी क्लिक गरेर जानुलाई deployment प्रक्रिया नबनाउनुहोस्। [PWA स्थापना र microphone पहुँच](mobile.md) जस्ता remote browser सुविधालाई पनि trusted HTTPS चाहिन्छ।
+प्रमाणपत्र चेतावनी आए होस्टनाम, SAN, विश्वास भण्डार र म्याद जाँच्नुहोस्। रिमोट ब्राउजर र [माइक्रोफोन](mobile.md#secure-context) का लागि विश्वसनीय HTTPS चलाउनुहोस्।
 
 ## remote server बचत {#saved-servers}
 

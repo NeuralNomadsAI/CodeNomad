@@ -12,7 +12,7 @@ Describe the work once. The mission's coordinator plans it as a task tree, deleg
 
 ## Keep working from your phone {#phone-access}
 
-Remote Control pairs a phone, tablet or another computer with your running CodeNomad backend through a one-use link or QR code, without opening an inbound network port. From the phone you can follow conversations and answer questions and permissions; projects, credentials and agent execution stay on the host. See [Remote Control](remote-control.md) and [Mobile and PWA](mobile.md).
+Remote Control pairs a phone, tablet or another computer with your running CodeNomad backend through a one-use link or QR code, without opening an inbound network port. From the phone you can follow conversations and answer questions and permissions; projects, credentials and agent execution stay on the host. See [Remote Control](remote-control.md) and [Mobile access](mobile.md).
 
 ## Find your way through long histories {#large-histories}
 
@@ -45,9 +45,9 @@ codenomad-rs serve --generate-token
 | Session browser preview | Native WebView (WebView2, WKWebView, WebKitGTK) on Windows, macOS and Linux | Iframe where available | Android WebView in the Android app; iframe in a browser while the host allows web previews |
 | Native desktop/browser automation | Owned local windows and previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
 | Authentication | Managed local session or password | Password/bootstrap on loopback HTTP; pairing on HTTPS | Pairing link; Android also scans the pairing QR code |
-| Installation and updates | Native app with signed in-app updates | Served by `codenomad-rs`; browser PWA optional over trusted HTTPS | Signed Android `arm64` APK with in-app **Install and restart** updates, or mobile browser/PWA |
+| Installation and updates | Native app with signed in-app updates | Web app served by `codenomad-rs` | Android `arm64` APK with in-app updates, sideloaded iPhone/iPad app, or mobile browser |
 
-For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile/PWA](mobile.md). Connecting from another device does not turn that device's filesystem into the server workspace.
+For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile access](mobile.md). Connecting from another device does not turn that device's filesystem into the server workspace.
 
 ## Know what owns the state {#state-and-scope}
 

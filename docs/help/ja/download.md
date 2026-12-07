@@ -13,7 +13,7 @@
 | Windows 10 以降 | [インストーラー、x64](release:rune-windows-x64) | ユーザー単位インストーラー（`setup.exe`）。埋め込みプレビューには WebView2 を使用します。 |
 | macOS 14 以降（プロファイル別プレビュー） | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | `CodeNomad Rune.app` を展開します。埋め込みプレビューには WKWebView を使用します。 |
 | Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | 埋め込みプレビューには Vulkan/OpenGL ドライバーと WebKitGTK 4.1 が必要です。 |
-| Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルと PWA](mobile.md#android-app)を参照してください。 |
+| Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルアクセス](mobile.md#android-app)を参照してください。 |
 | iPhone と iPad | [未署名 IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | [iPhone と iPad へのインストール](mobile.md#ios-app)を参照。 |
 
 デスクトップリリースには、ネイティブアプリ、`codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが含まれ、アプリ内更新に対応しており Node.js や npm は不要です。Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[プラットフォーム別の詳細](install.md#desktop-downloads)。
@@ -40,11 +40,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## パッケージマネージャーとスタンドアロンサーバー {#package-managers}
 
-Windows では、winget で Windows デスクトップアプリをインストールできます。
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+WinGet の `NeuralNomadsAI.CodeNomad` で入手できるのは CodeNomad 1.x です。Windows に CodeNomad 2.0 をインストールするには、[GitHub Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) で公開済みの `v2.0.0-dev-*` プレビューを選び、`CodeNomad-Rune-windows-x64-<version>-setup.exe` を実行します。
 
 CodeNomad をスタンドアロンサーバーとして実行してブラウザーで使うには、ホスト上で `public/` WebAssembly UI バンドルとともに `codenomad-rs` を起動します。
 

@@ -49,9 +49,9 @@ Changing the direct-access password does **not** revoke devices. **Stop Remote C
 
 ### Re-pair without losing your place {#re-pair}
 
-1. If the client shows **Pair this device again**, leave that page open.
-2. On the host, create a link for the original connection: **Create new pairing link** for the tunnel, or select the original **HTTPS address** under **Direct HTTPS pairing** and choose **Create HTTPS pairing link**. Open it in the **same client browser/profile**. A fresh link for a separate remote window reuses that window's storage.
-3. Return to the waiting page and choose **Check connection**; it also checks again when the page regains focus.
+1. In a browser that shows **Pair this device again**, leave that page open. In a CodeNomad app, open the saved server's connection form from its server or project row.
+2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, select the original **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
+3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server's connection form, paste the link in **New pairing link** and choose **Connect**.
 
 Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it. A direct-access password cannot recover Remote Control pairing.
 
@@ -80,7 +80,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | SideCar content and WebSockets (`/sidecars/`) | Require the host's loopback HTTP listener. A saved server's SideCar can open as a [web preview](browser-sidecars.md#register-sidecar) when supported. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
-| Automation bridge | Unavailable (`/api/opencode-plugin/`). Native desktop capabilities do not become browser capabilities. |
+| Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
 
 The direct HTTPS listener enforces the same host-only boundaries for passwords, SideCar content and Remote Control management.
@@ -95,4 +95,4 @@ TLS terminates in the CodeNomad backend. The relay forwards ciphertext and canno
 
 ## Administrator policy {#administrator-policy}
 
-An administrator can turn Remote Control off for everyone on a computer: set the environment variable `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide, then restart CodeNomad. The backend never connects a tunnel, refuses **Start Remote Control** and pairing links and does not reconnect at launch; Settings shows **Disabled by administrator**. Devices paired earlier cannot connect and stay listed so you can revoke them. Unset or empty means no policy; any other value, including spaces only, prevents the backend from starting.
+Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. Unset or empty means no policy; any other value, including spaces only, prevents the backend from starting.

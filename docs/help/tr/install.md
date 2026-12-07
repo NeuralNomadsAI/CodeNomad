@@ -13,8 +13,8 @@
 | Windows | Yükleyici (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 veya sonrası; gömülü önizlemeler WebView2 kullanır. |
 | macOS | Arşiv (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad Rune.app` uygulamasını çıkarır; gömülü önizlemeler WKWebView kullanır (macOS 14+ sürümünde profil başına depolar). |
 | Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) ve Ubuntu 24.04 (`arm64`, glibc 2.39+) üzerinde derlenmiştir; gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
-| Android | İmzalı APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil ve PWA](mobile.md)). |
-| iPhone, iPad | İmzasız uygulama (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil ve PWA](mobile.md#ios-app)). |
+| Android | İmzalı APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil erişim](mobile.md)). |
+| iPhone, iPad | İmzasız uygulama (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil erişim](mobile.md#ios-app)). |
 
 Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır; bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
 

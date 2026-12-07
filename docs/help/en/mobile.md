@@ -1,11 +1,11 @@
-# Mobile and PWA
+# Mobile apps and browser access
 
-Continue work from the Android or iPhone/iPad app, a mobile browser, or an installed PWA. Projects and agent execution stay on the connected host.
+Continue work from the Android or iPhone/iPad app or from a mobile browser. Projects and agent execution stay on the connected host.
 
 ## Android app {#android-app}
 
 1. Download and install the signed Android `arm64` APK from CodeNomad releases.
-2. Connect using the built-in QR scanner next to **Server address or link** (which handles both initial pairing and re-pairing), or paste a pairing link or trusted HTTPS server URL.
+2. To pair, paste a link from the host into **Server address or link**, or scan its pairing QR code with the button next to that field.
 3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. Some phones, such as Xiaomi with HyperOS, open Android's installer instead, which asks you to confirm each update. The app closes once the update is installed; open it again.
 
 Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews and SideCars open inside an Android WebView. Voice features (dictation, playback and live voice conversation) and system notifications are unavailable in the Android app; in-app notifications and notification history remain available.
@@ -14,7 +14,7 @@ Attaching files to prompts and saving downloads or diagnostic reports use Androi
 
 1. From a CodeNomad Rune release, download the unsigned `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. Install it with a sideloading tool such as Sideloadly, which signs it with your Apple account. With a free account, sign and install it again every 7 days; install newer versions the same way. On iOS 16 and later, turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) before opening it the first time.
-3. Connect by entering a pairing link or trusted HTTPS server URL in **Server address or link**.
+3. To pair, paste a link from the host into **Server address or link**.
 
 Attaching a device file or saving a download or report opens the system file picker. The iPhone app does not show embedded previews, scan QR codes or update itself; voice features and system notifications are unavailable.
 
@@ -26,19 +26,19 @@ Saved servers are available from **Browse** in an empty tab and **Settings → S
 2. In the Android app, tap the QR scanner button beside **Server address or link** to scan the pairing QR code. In a mobile browser, scan the QR code with your device and open the link in the browser you intend to keep using.
 3. If you connect over your own network instead, configure [direct access](remote-access.md) and use a [direct HTTPS pairing link](remote-control.md#direct-https).
 
-Direct HTTPS also needs a reachable address and a trusted certificate. Losing site data or switching browser profiles can require pairing again; see [Remote Control](remote-control.md#re-pair).
+Direct HTTPS also needs a reachable address and a trusted certificate. After pairing, reopen the saved server or use the same HTTPS address to reconnect with the saved credential. If that credential is gone or expired, [pair again](remote-control.md#re-pair).
 
-## Install the PWA {#install-pwa}
+## Add CodeNomad to your home screen {#install-pwa}
 
-1. Open the working CodeNomad URL over trusted HTTPS in a browser that supports installation.
-2. In Chrome/Edge and similar browsers, use the address-bar install action or the browser's **Install CodeNomad** action when offered. On iPhone/iPad Safari, use **Share → Add to Home Screen**; the exact wording depends on the OS/browser.
-3. Open the new launcher and pair there if its browser storage is separate.
+1. Open the working CodeNomad URL over trusted HTTPS in your mobile browser.
+2. Use your browser's own add-to-home-screen or install-site action, if offered. In Safari on iPhone or iPad, use **Share → Add to Home Screen**.
+3. Open the new shortcut and pair there if it uses separate browser storage.
 
-Installation is per device/browser and origin. It does not install Node, Git or OpenCode on the phone, start a backend, or grant native desktop integrations. Removing the launcher does not delete host conversations; revoke a paired device separately when removing access.
+The launcher opens the site on this device and still uses the connected backend. To remove the device's access, [revoke it on the host](remote-control.md#paired-devices).
 
 ### Secure context and certificates {#secure-context}
 
-Remote PWA installation and microphone access need a browser-recognized secure context. Use a trusted HTTPS certificate matching the exact hostname/IP. A generated local certificate must be explicitly trusted by the client device/browser; a warning page or bypass is not a reliable installation setup. Browser localhost exceptions apply to that device, not to an HTTP LAN address for another host.
+Use trusted HTTPS matching the exact hostname or IP for remote browser access. Microphone access requires a browser-recognized secure context. If using a [generated local CA](remote-access.md#generated-certificates), install its CA certificate in the client device or browser's trust store.
 
 Do not turn off authentication or TLS verification to fix installation.
 
@@ -50,15 +50,15 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 
 ## Capability and connectivity limits {#limits}
 
-| Capability | Android app | Mobile browser / PWA |
+| Capability | Android app | Mobile browser |
 | --- | --- | --- |
 | Projects, conversations, files and permissions | Operate on the connected backend host. Device attachments and saving downloads or diagnostics use Android's native system file picker (Storage Access Framework); project references resolve on the host. | Operate on the connected backend host, subject to its access controls. Device attachments upload from the phone; project references resolve on the host. |
 | Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Install and restart**. | Pair via system camera/link; UI updates are served from the connected host. |
 | Browser preview | Embedded Android WebView preview (no desktop browser-automation tools or viewport presets). | Browser iframe fallback (dimensions only; no native guest-browser capabilities). |
 | SideCar content and WebSockets | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). |
-| Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard, notifications and install prompt depend on browser/OS support, secure context and user permissions. |
-| Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | Not supplied by installing the PWA. Static UI assets may be cached, but documents and API responses are not an offline workspace. |
+| Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard and notifications depend on browser/OS support, secure context and user permissions. |
+| Workspace access | Uses the connected host. | Uses the connected host, including when opened from a home-screen launcher. |
 
-Keep the backend reachable. Check whether an action completed before retrying it. Closing the PWA does not stop a standalone backend; quitting the host desktop app and its backend makes Remote Control unavailable until the next launch.
+Keep the backend reachable. Check whether an action completed before retrying it. A standalone backend keeps running when you close the browser. Quitting the host desktop app and its backend takes Remote Control offline until the next launch.
 
-Each browser tab, including the installed PWA, keeps its open projects, selected conversations, unsent drafts and scroll positions for that tab: when the page reloads, or the mobile OS reloads it after an app switch or screen lock, they come back. A new tab, or a PWA the OS fully closed, opens with an empty tab. Turn this off for the tab with **Settings → General → Restore previous state**.
+Each browser tab restores its projects, selected conversations, drafts and scroll positions when that tab reloads, including after an app switch or screen lock. A new browser tab opens with an empty project tab. To turn off restoration, use **Settings → General → Restore previous state**.

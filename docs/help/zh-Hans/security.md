@@ -8,7 +8,7 @@
 | --- | --- |
 | `--password` 或 `CODENOMAD_SERVER_PASSWORD` | 该后端进程的运行时覆盖值。每次启动需重新提供；不持久保存。覆盖受管理密码文件。 |
 | 在设置中设定的密码 | 将加盐 scrypt 哈希持久保存在活动 YAML 配置旁的 `auth.json` 中。后续启动无运行时覆盖时使用。 |
-| `--generate-token` | 启用本地一次性初始化；打印的令牌有效 60 秒。它不是可复用 API 令牌或远程控制链接。 |
+| `--generate-token` | 打印有效期为 60 秒的令牌，供一次本地初始化登录使用。 |
 | 设备配对 | [远程控制与直接 HTTPS](remote-control.md#direct-https) 使用单独的设备凭据。 |
 
 默认用户名为 `codenomad`。身份验证文件保留其用户名。独立服务器启动需要密码、初始化令牌、`--remote-control` 或显式跳过本地验证。无密码运行 `serve --remote-control` 时，需配对设备才能使用隧道；如需通过环回地址管理主机，再加上 `--generate-token`。

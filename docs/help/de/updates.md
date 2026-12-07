@@ -27,9 +27,9 @@ Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- 
 
 Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen und Android **Installieren und neu starten**, wenn ein überprüftes Release verfügbar ist, und Browser oder nicht geeignete Builds zeigen **Update herunterladen**. **Hilfe → Nach Updates suchen…** führt die native Update-Prüfung aus und benachrichtigt Sie, sobald ein Update bereitsteht.
 
-Jedes Desktop- und Android-Update prüft `latest-rune.json` sowie Ed25519-Minisign-Signaturen (und die SHA-256-Prüfsumme der Nutzdaten, sofern angegeben) vor der Installation oder dem Herunterladen. Updater-Signaturen unterscheiden sich von OS-Code-Signatur- oder Notarisierungszusicherungen.
+Die In-App-Installation prüft die Paketsignatur und, falls enthalten, SHA-256. Stabile Versionen und Android verlangen außerdem die Prüfung der separaten Signatur von `latest-rune.json` und eine SHA-256-Prüfsumme für das Paket. Ein Desktop-Build ohne Update-Schlüssel kann **Update herunterladen** anbieten und damit die Release-Seite ohne Manifestprüfung öffnen.
 
-Die Desktop-Installation sichert den Fensterzustand, schließt alle Fenster des Profils und stoppt das zugehörige lokale `codenomad-rs`-Backend vor dem Ersetzen und Neustarten der App. Der unabhängig verwaltete OpenCode-Daemon wird nicht gestoppt. CodeNomad zu schließen unterbricht dennoch Backend-abhängige Funktionen bis zur Rückkehr; schließen Sie aus einer weiterlaufenden OpenCode-Sitzung nicht auf ununterbrochene UI-Dienste.
+Die Desktop-Installation speichert den Fensterzustand, schließt alle Fenster des Profils und stoppt den lokalen `codenomad-rs` vor dem Ersetzen und Neustarten der App. Der gemeinsame OpenCode-Dienst läuft weiter, während CodeNomad-Funktionen auf den Neustart warten.
 
 ## Eigenständigen Server aktualisieren {#standalone-update}
 

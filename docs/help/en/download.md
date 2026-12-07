@@ -13,7 +13,7 @@ Free and open-source (MIT). Desktop builds bundle the `codenomad-rs` backend and
 | Windows 10 or later | [Installer, x64](release:rune-windows-x64) | Per-user installer (`setup.exe`); embedded previews use WebView2. |
 | macOS 14 or later (per-profile previews) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extracts `CodeNomad Rune.app`; embedded previews use WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requires Vulkan/OpenGL drivers and WebKitGTK 4.1 for embedded previews. |
-| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Mobile and PWA](mobile.md#android-app). |
+| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Android app](mobile.md#android-app). |
 | iPhone and iPad | [Unsigned IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | See [iPhone and iPad installation](mobile.md#ios-app). |
 
 Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Native agent browser automation is supported on Windows, macOS and Linux; macOS and Linux use WebKit previews with engine-specific density and input limits. [Platform details](install.md#desktop-downloads).
@@ -40,11 +40,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Package managers and standalone server {#package-managers}
 
-On Windows, winget installs the Windows desktop app:
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+WinGet offers CodeNomad 1.x as `NeuralNomadsAI.CodeNomad`. To install CodeNomad 2.0 on Windows, open [GitHub Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases), select a published `v2.0.0-dev-*` preview, and run its `CodeNomad-Rune-windows-x64-<version>-setup.exe` from **Assets**.
 
 To run CodeNomad as a standalone server and use it in a browser, start `codenomad-rs` on the host with its `public/` WebAssembly UI bundle:
 

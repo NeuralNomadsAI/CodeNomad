@@ -13,7 +13,7 @@ Kostenlos und quelloffen (MIT). Die Desktop-App enthält `codenomad-rs` und verb
 | Windows 10 oder neuer | [Installationsprogramm, x64](release:rune-windows-x64) | Benutzer-Installationsprogramm (`setup.exe`); eingebettete Vorschauen nutzen WebView2. |
 | macOS 14 oder neuer (Vorschauen pro Profil) | [Archiv, Apple Silicon](release:rune-macos-arm64) · [Archiv, Intel](release:rune-macos-x64) | Entpackt `CodeNomad Rune.app`; eingebettete Vorschauen nutzen WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Erfordert Vulkan/OpenGL-Treiber und WebKitGTK 4.1 für eingebettete Vorschauen. |
-| Android 8.0 (API 26) oder neuer | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Mobilgerät und PWA](mobile.md#android-app). |
+| Android 8.0 (API 26) oder neuer | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Mobiler Zugriff](mobile.md#android-app). |
 | iPhone und iPad | [Unsignierte IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Siehe [Installation auf iPhone und iPad](mobile.md#ios-app). |
 
 Desktop-Releases bündeln die native App, das `codenomad-rs`-Backend und das WebAssembly-Browserpaket – mit In-App-Updates und ohne Node.js oder npm. Native Browser-Automatisierung durch Agenten wird unter Windows, macOS und Linux unterstützt; macOS und Linux nutzen WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe. [Plattformdetails](install.md#desktop-downloads).
@@ -40,11 +40,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Paketmanager und eigenständiger Server {#package-managers}
 
-Unter Windows installiert winget die Windows-Desktop-App:
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+WinGet bietet CodeNomad 1.x als `NeuralNomadsAI.CodeNomad` an. Für CodeNomad 2.0 unter Windows öffnen Sie die [GitHub-Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases), wählen eine veröffentlichte Vorschau `v2.0.0-dev-*` und führen deren `CodeNomad-Rune-windows-x64-<version>-setup.exe` aus.
 
 Um CodeNomad als eigenständigen Server zu betreiben und im Browser zu verwenden, starten Sie `codenomad-rs` auf dem Host mit seinem `public/`-WebAssembly-UI-Paket:
 

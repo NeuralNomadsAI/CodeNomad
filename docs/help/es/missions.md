@@ -70,7 +70,7 @@ La programación basada en calendario requiere agente y modelo explícitos para 
 
 ## Programación {#daily-schedules}
 
-Una Misión con un horario repetido o un evento sigue siendo una sola fila de la lista: cada lanzamiento sustituye al anterior en la misma conversación de coordinación y espera mientras el anterior siga activo. Su detalle muestra **Lanzar cuando**, **Estado deseado**, la próxima activación o comprobación, **Pasadas iniciadas** y **Ejecuciones anteriores** (los últimos 20 lanzamientos). Con **Iniciar automáticamente** desactivado, se crea en pausa. **Editar la misión seleccionada** vuelve a abrir el formulario de creación, y el siguiente lanzamiento usa lo que guarde. **Eliminar la misión seleccionada…** quita primero su programación. ⏸ de la barra de herramientas la pausa por completo, el lanzamiento en curso y su programación, y ▶ reanuda ambos. ■ detiene el lanzamiento en curso; cuando ya no se ejecuta nada, detiene definitivamente la programación y deja la Misión en la lista.
+Una Misión con un horario repetido o un evento sigue siendo una sola fila de la lista: cada lanzamiento sustituye al anterior en la misma conversación de coordinación y espera mientras el anterior siga activo. Su detalle muestra **Lanzar cuando**, **Estado deseado**, la próxima activación o comprobación, **Pasadas iniciadas** y **Ejecuciones anteriores** (fecha y resultado de hasta 20 lanzamientos anteriores). Con **Iniciar automáticamente** desactivado, se crea en pausa. **Editar la misión seleccionada** vuelve a abrir el formulario de creación, y el siguiente lanzamiento usa lo que guarde. **Eliminar la misión seleccionada…** quita primero su programación. ⏸ de la barra de herramientas la pausa por completo, el lanzamiento en curso y su programación, y ▶ reanuda ambos. ■ detiene el lanzamiento en curso; cuando ya no se ejecuta nada, detiene definitivamente la programación y deja la Misión en la lista.
 
 ### Criterios {#native-scheduling}
 
@@ -96,7 +96,7 @@ Los eventos iniciales se comprueban cada 15 minutos. El primer inicio fija la re
 
 ### Contadores e historial {#scheduling-limits}
 
-En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para usar una conversación principal apta. Cada lanzamiento usa el perfil del coordinador y aparece en **Ejecuciones anteriores**.
+En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para usar una conversación principal apta. Cada lanzamiento usa el perfil del coordinador y conserva el historial y los permisos. Los controles de misión también afectan al trabajo que ya esté en marcha en esa conversación.
 
 Puedes pedir a un agente que prepare la programación con su conversación raíz actual. Los pases esperan a que la conversación esté inactiva.
 

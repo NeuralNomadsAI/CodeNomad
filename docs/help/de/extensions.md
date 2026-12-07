@@ -21,11 +21,11 @@ Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch
 
 ## Rune-Pakete {#rune}
 
-Verwenden Sie ein Rune-Paket aus dem Katalog oder eine vertrauenswürdige ZIP-Datei mit Manifest und Einstiegsskript.
+Verwenden Sie ein Rune-Paket aus dem Katalog oder eine vertrauenswürdige ZIP-Datei. Im Browser listet **Rechtes Panel anpassen** die integrierten Tabs. Erweiterungstabs wie **Design** verwenden Sie in einer nativen App.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
-1. Kehren Sie zur Add-on-Zeile über dem Abschnitt **Erweiterungen** in **Rechtes Panel anpassen** zurück. Installierte deaktivierte Add-ons bleiben in dieser Liste.
+1. Suchen Sie in der nativen App die Add-on-Zeile über **Erweiterungen** in **Rechtes Panel anpassen**. Installierte deaktivierte Erweiterungen bleiben dort.
 2. Aktivieren Sie das Kontrollkästchen zur Aktivierung. Deaktivieren Sie dasselbe Kontrollkästchen zum Abschalten.
 
 Aktivierung gilt konfigurationsweit über Projekte hinweg, nicht pro Ordner. Bei Remote-Verbindung betrifft sie den Erweiterungsspeicher des Servers, nicht nur Ihr Anzeigegerät.
@@ -82,7 +82,7 @@ Die Sandbox ist keine Prozess-/CPU-Isolation und kein Versprechen harmlosen gene
 Die Erweiterung **Design** ist ein Leuchttisch für die Bilder, die Sie mit dem Design-Agenten von CodeNomad in der **Design-Unterhaltung** eines Projekts erstellen. Sie zeigt die Bilder, bereitet Anfragen im Nachrichtenfeld vor und überlässt jede Generierung den Nachrichten, die Sie senden.
 
 1. Verbinden Sie einen Anbieter, der ein Bildmodell bietet. Die Bildgenerierung ist eingeschaltet, sofern sie nicht unter **Einstellungen → Anbieter → Bilder** abgeschaltet wurde ([Bildgenerierung und -speicherung](providers.md#images)).
-2. Installieren Sie unter **Rechtes Panel anpassen → Erweiterungen** **Design** aus dem Katalog ([Prüfen und deaktiviert installieren](#install)), nachdem Sie seine Berechtigungen geprüft haben ([Kontext, Asset-Zustimmung und Sandbox-Grenzen](#permissions-sandbox)), und aktivieren Sie dann sein Kontrollkästchen ([Aktivieren und Geltungsbereich verstehen](#activate-scope)).
+2. Öffnen Sie in der nativen App **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install), dann [aktivieren Sie sein Kontrollkästchen](#activate-scope).
 3. Öffnen Sie das Panel **Design** und wählen Sie **Design-Unterhaltung öffnen**.
 
 Solange die Erweiterung aktiviert ist, fügt CodeNomad OpenCode seinen Design-Agenten und seine Bild-Skills hinzu. Ihr eigener `design`-Agent und Ihre eigenen `design-*`-Skills haben immer Vorrang; wenn Sie einen eigenen `design`-Agenten bereitstellen, zeigt das Panel **Ihr eigener Design-Agent wird verwendet.**

@@ -51,7 +51,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 管理员策略 {#administrator-policy}
 
-管理员可以固定监听地址：在系统范围将 `CODENOMAD_LOCKED_HOST` 设置为服务器必须使用的地址，然后重启 CodeNomad。它优先于 `--host`、`CLI_HOST` 和 **允许其他 IP 连接**；该开关会显示结果，但无法更改。使用内网地址可让同事通过公司网络访问服务器，使用 `127.0.0.1` 则仅限本机。若要让所有访问都留在公司网络内，还需设置 `CODENOMAD_REMOTE_CONTROL=disabled`（[远程控制](remote-control.md#administrator-policy)）。
+管理员可在系统范围设置 `CODENOMAD_LOCKED_HOST` 并重启 CodeNomad，以固定监听地址。它优先于 `--host`、`CLI_HOST` 和 **允许其他 IP 连接**。使用内部网络地址进行直接 HTTPS 配对，或使用 `127.0.0.1` 仅限本地访问。`CODENOMAD_REMOTE_CONTROL=disabled` 会关闭隧道，阻止新配对和已有设备凭据，也适用于直接 HTTPS。参阅[管理员策略](remote-control.md#administrator-policy)。
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
@@ -86,7 +86,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 生成的服务器证书有效 30 天。启动时会在距离过期三天内、缺少必需 SAN、证书检查失败或私钥文件缺失时续期。生成的 CA 有效 365 天，会在过期、证书检查失败或私钥文件缺失时替换；替换也会重新签发服务器证书。客户端必须信任替换 CA。进程内不会持续续期：长期运行部署请在过期前安排明确重启。
 
-客户端报告证书警告时，请停止并检查主机名、SAN、信任库和有效期。不要禁用验证，也不要将点击绕过警告作为部署流程。远程浏览器功能，如 [PWA 安装和麦克风访问](mobile.md)，也要求可信 HTTPS。
+出现证书警告时，请检查主机名、SAN、信任存储和有效期。远程浏览器访问及[麦克风访问](mobile.md#secure-context)请使用受信任的 HTTPS。
 
 ## 保存远程服务器 {#saved-servers}
 

@@ -21,11 +21,11 @@ La instalación no necesita reiniciar OpenCode y nunca concede activación autom
 
 ## Paquetes Rune {#rune}
 
-Usa un paquete Rune del catálogo o un ZIP de confianza con su manifiesto y script de entrada.
+Usa un paquete Rune del catálogo o un ZIP de confianza. En el navegador, **Personalizar panel derecho** lista las pestañas integradas. Usa una aplicación nativa para las pestañas de extensiones, incluida **Design**.
 
 ## Activar y comprender el ámbito {#activate-scope}
 
-1. Vuelve a la fila del complemento sobre la sección **Extensiones** en **Personalizar panel derecho**. Los complementos instalados desactivados permanecen en esa lista.
+1. En la aplicación nativa, busca la fila del complemento encima de **Extensiones** en **Personalizar panel derecho**. Los complementos instalados y desactivados siguen ahí.
 2. Marca su casilla para activarlo. Desmarca esa misma casilla para desactivarlo.
 
 La activación abarca todos los proyectos de la configuración, no una carpeta. En una conexión remota afecta al almacén de extensiones instaladas del servidor, no solo al dispositivo desde el que miras.
@@ -82,7 +82,7 @@ El aislamiento no es aislamiento de proceso/CPU ni una promesa de que el código
 La extensión **Design** es una mesa de luz para las imágenes que creas con el agente Design de CodeNomad en la **conversación Design** de un proyecto. Muestra las imágenes, prepara solicitudes en el cuadro de mensaje y deja cada generación a los mensajes que tú envías.
 
 1. Conecta un proveedor que ofrezca un modelo de imagen. La generación de imágenes está activada salvo que se haya desactivado en **Configuración → Proveedores → Imágenes** ([Generación y almacenamiento de imágenes](providers.md#images)).
-2. En **Personalizar panel derecho → Extensiones**, instala **Design** desde el catálogo ([Revisar e instalar desactivada](#install)) después de revisar sus permisos ([Contexto, consentimiento de recursos y límites del aislamiento](#permissions-sandbox)) y marca su casilla ([Activar y comprender el ámbito](#activate-scope)).
+2. En la aplicación nativa, abre **Personalizar panel derecho → Extensiones**. Revisa e [instala **Design**](#install), luego [marca su casilla](#activate-scope).
 3. Abre el panel **Design** y elige **Abrir la conversación Design**.
 
 Mientras la extensión está activada, CodeNomad añade a OpenCode su agente Design y sus habilidades de imagen. Tu propio agente `design` y tus propias habilidades `design-*` siempre tienen prioridad; cuando aportas tu propio agente `design`, el panel muestra **Se usa tu propio agente Design.**

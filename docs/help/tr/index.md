@@ -12,7 +12,7 @@ Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına d
 
 ## Telefonunuzdan çalışmaya devam edin {#phone-access}
 
-Uzaktan Kontrol, bir telefonu, tableti veya başka bir bilgisayarı tek kullanımlık bir bağlantı ya da QR kodu aracılığıyla, gelen bir ağ bağlantı noktası açmadan çalışan CodeNomad arka ucunuzla eşleştirir. Telefondan konuşmaları takip edebilir, soruları ve izinleri yanıtlayabilirsiniz; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. Bkz. [Uzaktan Kontrol](remote-control.md) ve [Mobil ve PWA](mobile.md).
+Uzaktan Kontrol, bir telefonu, tableti veya başka bir bilgisayarı tek kullanımlık bir bağlantı ya da QR kodu aracılığıyla, gelen bir ağ bağlantı noktası açmadan çalışan CodeNomad arka ucunuzla eşleştirir. Telefondan konuşmaları takip edebilir, soruları ve izinleri yanıtlayabilirsiniz; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. Bkz. [Uzaktan Kontrol](remote-control.md) ve [Mobil erişim](mobile.md).
 
 ## Uzun geçmişlerde yolunuzu bulun {#large-histories}
 
@@ -45,9 +45,9 @@ codenomad-rs serve --generate-token
 | Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
 | Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
 | Kimlik doğrulama | Yönetilen yerel oturum veya parola | Döngüsel HTTP’de parola veya ilk kurulum belirteci; HTTPS’de eşleştirme | Eşleştirme bağlantısı; Android QR kodunu da tarar |
-| Kurulum ve güncellemeler | İmzalı uygulama içi güncellemelere sahip yerel uygulama | `codenomad-rs` tarafından sunulur; güvenilir HTTPS üzerinden isteğe bağlı tarayıcı PWA'sı | Uygulama içi **Yükle ve yeniden başlat** güncellemelerine sahip imzalı Android `arm64` APK'sı ya da mobil tarayıcı/PWA |
+| Kurulum ve güncellemeler | İmzalı uygulama içi güncellemeleri olan yerel uygulama | `codenomad-rs` tarafından sunulan web uygulaması | Uygulama içi güncellemeli Android `arm64` APK, elle yüklenen iPhone/iPad uygulaması veya mobil tarayıcı |
 
-Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [mobil/PWA](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.
+Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [Mobil erişim](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.
 
 ## Durumun kime ait olduğunu bilin {#state-and-scope}
 

@@ -8,7 +8,7 @@ Access to CodeNomad can execute work on the backend host through OpenCode. Treat
 | --- | --- |
 | `--password` or `CODENOMAD_SERVER_PASSWORD` | Runtime override for that backend process. Required again on each start; not persisted. Overrides the managed password file. |
 | Password set in Settings | Persists a salted scrypt hash in `auth.json` beside the active configuration YAML. Used on subsequent starts without a runtime override. |
-| `--generate-token` | Enables local, one-time bootstrap; the printed token lasts 60 seconds. It is not a reusable API token or a Remote Control link. |
+| `--generate-token` | Prints a 60-second token for one local bootstrap sign-in. |
 | Device pairing | Separate device credentials for [Remote Control and direct HTTPS](remote-control.md#direct-https), managed from the host. |
 
 The default username is `codenomad`. A stored auth file retains its username. Standalone startup requires a password, bootstrap mode, `--remote-control`, or explicitly skipped local authentication. With passwordless `serve --remote-control`, pair a device to use the tunnel. To administer the host through the loopback UI, also request `--generate-token` and use the token there.

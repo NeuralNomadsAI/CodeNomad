@@ -1,11 +1,11 @@
-# Mobil und PWA
+# Mobil-Apps und Browserzugriff
 
-Arbeiten Sie über die Android- oder iPhone/iPad-App, einen mobilen Browser oder eine installierte PWA weiter. Projekte und Agenten laufen auf dem verbundenen Host.
+Arbeiten Sie in der Android- oder iPhone/iPad-App oder im mobilen Browser weiter. Projekte und Agenten bleiben auf dem verbundenen Host.
 
 ## Android-App {#android-app}
 
 1. Laden Sie die signierte Android-`arm64`-APK aus den CodeNomad-Releases herunter und installieren Sie sie.
-2. Verbinden Sie sich über den integrierten QR-Scanner neben **Serveradresse oder -link** (für Erstkopplung und erneute Kopplung) oder fügen Sie einen Kopplungslink bzw. eine vertrauenswürdige HTTPS-Serveradresse ein.
+2. Fügen Sie zur Kopplung einen Link vom Host in **Serveradresse oder -link** ein, oder scannen Sie den Kopplungs-QR-Code über die Schaltfläche daneben.
 3. Öffnen Sie zum Aktualisieren **Einstellungen → Info → Updates** (oder nutzen Sie den Update-Hinweis in der App) und wählen Sie bei einer neueren signierten Version **Installieren und neu starten**. Erlauben Sie CodeNomad beim ersten Mal, Apps zu installieren, wenn Android danach fragt; ab Android 12 werden spätere Updates in der Regel ohne Bestätigung installiert. Manche Telefone, etwa Xiaomi mit HyperOS, öffnen stattdessen den Android-Installer, der jedes Update bestätigen lässt. Nach der Installation wird die App geschlossen; öffnen Sie sie erneut.
 
 Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichten nutzen den nativen Android-Systemdateiauswahldialog (Storage Access Framework). Eingebettete Web-Vorschauen und SideCars werden in einer Android WebView geöffnet. Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sowie Systembenachrichtigungen sind in der Android-App nicht verfügbar; In-App-Benachrichtigungen und Verlauf bleiben verfügbar.
@@ -14,7 +14,7 @@ Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichte
 
 1. Laden Sie aus einer CodeNomad-Rune-Version die unsignierte `CodeNomad-Rune-ios-<version>-unsigned.ipa` herunter.
 2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise. Aktivieren Sie unter iOS 16 und neuer vor dem ersten Öffnen den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
-3. Verbinden Sie sich, indem Sie einen Kopplungslink oder eine vertrauenswürdige HTTPS-Serveradresse in **Serveradresse oder -link** eingeben.
+3. Fügen Sie zur Kopplung einen Link vom Host in **Serveradresse oder -link** ein.
 
 Zum Anhängen einer Gerätedatei oder Speichern eines Downloads oder Berichts öffnet sich die Dateiauswahl des Systems. Die iPhone-App zeigt keine eingebetteten Vorschauen, scannt keine QR-Codes und aktualisiert sich nicht selbst; Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar.
 
@@ -26,19 +26,19 @@ Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen
 2. Tippen Sie in der Android-App auf die QR-Scanner-Schaltfläche neben **Serveradresse oder -link**, um den Kopplungs-QR-Code zu scannen. Im mobilen Browser scannen Sie den QR-Code mit Ihrem Gerät und öffnen den Link im Browser, den Sie weiterverwenden möchten.
 3. Richten Sie im eigenen Netz den [Direktzugriff](remote-access.md) ein und öffnen Sie auf dem Gerät einen [direkten HTTPS-Kopplungslink](remote-control.md#direct-https).
 
-Nach dem Löschen von Websitedaten oder einem Profilwechsel kann eine [erneute Kopplung](remote-control.md#re-pair) nötig sein.
+Direktes HTTPS braucht eine erreichbare Adresse und ein vertrauenswürdiges Zertifikat. Nach der Kopplung öffnen Sie den gespeicherten Server oder dieselbe HTTPS-Adresse erneut. Dabei wird die gespeicherte Kennung verwendet. Ist sie weg oder abgelaufen, [koppeln Sie erneut](remote-control.md#re-pair).
 
-## PWA installieren {#install-pwa}
+## CodeNomad zum Startbildschirm hinzufügen {#install-pwa}
 
-1. Öffnen Sie die funktionierende CodeNomad-URL über vertrauenswürdiges HTTPS in einem Browser mit Installationsunterstützung.
-2. Verwenden Sie in Chrome/Edge und ähnlichen Browsern die Installationsaktion in der Adressleiste oder die angebotene Browseraktion **Install CodeNomad**. Verwenden Sie auf iPhone/iPad in Safari **Share → Add to Home Screen**; der genaue Wortlaut hängt von OS/Browser ab.
-3. Öffnen Sie die PWA und koppeln Sie sie, wenn sie einen eigenen Speicher nutzt.
+1. Öffnen Sie die CodeNomad-URL über vertrauenswürdiges HTTPS im mobilen Browser.
+2. Verwenden Sie, sofern angeboten, die Browserfunktion zum Hinzufügen zum Startbildschirm oder Installieren der Website. In Safari auf iPhone oder iPad öffnen Sie das Teilen-Menü und wählen **Zum Home-Bildschirm**.
+3. Öffnen Sie die Verknüpfung und koppeln Sie das Gerät, wenn sie einen eigenen Speicher nutzt.
 
-Installation gilt pro Gerät/Browser und Origin. Sie installiert weder Node, Git noch OpenCode auf dem Telefon, startet kein Backend und gewährt keine nativen Desktop-Integrationen. Das Entfernen des Starters löscht keine Host-Unterhaltungen; widerrufen Sie beim Entzug des Zugriffs ein gekoppeltes Gerät separat.
+Die Verknüpfung öffnet die Website auf diesem Gerät und nutzt den verbundenen Server. Um den Zugriff zu entziehen, [widerrufen Sie das Gerät auf dem Host](remote-control.md#paired-devices).
 
 ### Sicherer Kontext und Zertifikate {#secure-context}
 
-Entfernte PWA-Installation und Mikrofonzugriff benötigen einen vom Browser anerkannten sicheren Kontext. Verwenden Sie ein vertrauenswürdiges HTTPS-Zertifikat für exakt den Hostnamen/die IP. Ein erzeugtes lokales Zertifikat muss vom Client-Gerät/Browser ausdrücklich als vertrauenswürdig eingestuft werden; Warnseite oder Umgehung sind keine zuverlässige Installationseinrichtung. Browserausnahmen für localhost gelten für dieses Gerät, nicht für eine HTTP-LAN-Adresse eines anderen Hosts.
+Verwenden Sie für den Fernzugriff vertrauenswürdiges HTTPS für die exakte Adresse. Das Mikrofon braucht einen sicheren Kontext. Importieren Sie bei einer [erzeugten lokalen CA](remote-access.md#generated-certificates) deren Zertifikat in den Truststore.
 
 Deaktivieren Sie zur Installationsreparatur weder Authentifizierung noch TLS-Prüfung.
 
@@ -50,15 +50,15 @@ Das Eingabefeld behält Agent, Modell und Denken in der Fußzeile. Seine Größe
 
 ## Fähigkeits- und Verbindungsgrenzen {#limits}
 
-| Funktion | Android-App | Mobiler Browser / PWA |
+| Funktion | Android-App | Mobiler Browser |
 | --- | --- | --- |
 | Projekte, Unterhaltungen, Dateien und Berechtigungen | Arbeiten auf dem verbundenen Backend-Host. Dateianhänge und das Speichern von Downloads oder Diagnosen nutzen die native Android-Dateiauswahl (Storage Access Framework); Projektreferenzen werden auf dem Host aufgelöst. | Arbeiten auf dem verbundenen Backend-Host unter dessen Zugriffskontrollen. Geräteanhänge werden vom Telefon hochgeladen; Projektreferenzen auf dem Host aufgelöst. |
 | Kopplung und Updates | Integrierter QR-Scanner neben **Serveradresse oder -link**; signierte APK-Updates über **Einstellungen → Info → Updates → Installieren und neu starten**. | Kopplung über Systemkamera/Link; UI-Updates kommen direkt vom verbundenen Host. |
 | Browser-Vorschau | Eingebettete Android-WebView-Vorschau (ohne Desktop-Browserautomatisierung oder Viewport-Vorlagen). | Iframe-Fallback des Browsers (nur Abmessungen; keine nativen Gastbrowserfähigkeiten). |
 | SideCar-Inhalte und WebSockets | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). |
-| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage, Benachrichtigungen und Installationsaufforderung hängen von Browser-/OS-Unterstützung, sicherem Kontext und Benutzerrechten ab. |
-| Native Desktop-Fenster und Offline-Arbeit | Kein lokales Backend, keine Desktop-Fenster und kein Offline-Arbeitsbereich; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. | Werden nicht durch PWA-Installation bereitgestellt. Statische Oberflächendateien können im Cache liegen, Dokumente und API-Antworten sind aber kein Offline-Arbeitsbereich. |
+| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage und Benachrichtigungen hängen von Browser, System, sicherem Kontext und Berechtigungen ab. |
+| Arbeitsbereich | Nutzt den verbundenen Host. | Nutzt den verbundenen Host, auch über eine Startbildschirm-Verknüpfung. |
 
-Halten Sie das Backend erreichbar. Prüfen Sie vor Wiederholung, ob eine Aktion abgeschlossen wurde. PWA-Schließen stoppt kein eigenständiges Backend; das Beenden der Host-Desktop-App samt Backend macht Fernsteuerung bis zum nächsten Start unverfügbar.
+Halten Sie den Server erreichbar und prüfen Sie vor einem erneuten Versuch, ob die Aktion abgeschlossen wurde. Ein eigenständiger Server läuft nach Schließen des Browsers weiter. Beenden der Desktop-App samt Server unterbricht die Fernsteuerung bis zum nächsten Start.
 
-Jeder Browser-Tab, auch die installierte PWA, behält für diesen Tab geöffnete Projekte, ausgewählte Unterhaltungen, nicht gesendete Entwürfe und Scrollpositionen: Sie kehren zurück, wenn die Seite neu lädt oder das mobile Betriebssystem sie nach einem App-Wechsel oder einer Bildschirmsperre neu lädt. Ein neuer Tab oder eine vom Betriebssystem vollständig geschlossene PWA öffnet einen leeren Tab. Schalten Sie dies für den Tab unter **Einstellungen → Allgemein → Vorherigen Zustand wiederherstellen** aus.
+Beim Neuladen stellt jeder Browser-Tab seine Projekte, Gespräche, Entwürfe und Scrollpositionen wieder her. Ein neuer Browser-Tab öffnet einen leeren Projekt-Tab. Abschalten lässt sich dies unter **Einstellungen → Allgemein → Vorherigen Zustand wiederherstellen**.

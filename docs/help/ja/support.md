@@ -39,7 +39,7 @@ cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-ブラウザー向け WebAssembly バンドルを作るには、`wasm32-unknown-unknown` ターゲットを追加し（`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`）、`Cargo.lock` に固定されたバージョンの `wasm-bindgen-cli` をインストールして `--profile wasm-dist` でビルドしたあと、`node scripts/rune/bundle-web.mjs` でパッケージ化します。Android 向けには `aarch64-linux-android` を追加して Android SDK/NDK を構成し、`--features android` で `android` ライブラリ例をビルドしたあと、`node scripts/rune/bundle-android.mjs` で APK を組み立てます。
+パッケージ化には BUILD.md の [WebAssembly バンドル](../../../BUILD.md#web--webassembly-bundle)または [Android APK](../../../BUILD.md#android-apk-arm64) の完全なコマンドを使います。`CARGO_TARGET_DIR` には絶対パスを設定し、Web では `--wasm`、Android では `--lib` と `--abi` を渡します。
 
 ネイティブのパッケージ化には対象に合ったツールが必要です。対象 OS 上のビルドを優先してください。
 

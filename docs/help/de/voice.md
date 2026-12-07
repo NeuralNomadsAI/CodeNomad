@@ -55,7 +55,7 @@ Ubuntu 24.04 erfüllt die glibc-Anforderung, Ubuntu 22.04 hingegen nicht. Hex er
 
 Hex lädt sein Modell beim Start der Aufnahme im Hintergrund und hält es nach dem letzten Diktat drei Minuten bereit.
 
-Die lokale Erkennung funktioniert offline, auch für WSL-Projekte in der lokalen App. Klicken Sie in einem kompatiblen Remote-Fenster auf das Mikrofon, um **Auf diesem Gerät diktieren** zu öffnen. Prüfen Sie das Ziel und verwenden Sie die Aufnahme- und Einfügefunktionen des Fensters. Nur der Text kehrt in den Entwurf zurück. Das Remote-Projekt braucht weiterhin seine Serververbindung.
+Verwenden Sie im Desktop-Projekt-Tab das Mikrofon im Eingabefeld für lokale oder entfernte Projekte. **Hex (lokal)** transkribiert offline auf diesem Gerät, auch für WSL-Projekte. **API-Anbieter** sendet die Aufnahme über den Server des gewählten Projekts. Prüfen Sie den Text im Eingabefeld.
 
 ## Nachrichten vorlesen {#playback}
 

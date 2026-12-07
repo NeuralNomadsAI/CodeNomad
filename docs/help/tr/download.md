@@ -13,7 +13,7 @@
 | Windows 10 veya sonrası | [Yükleyici, x64](release:rune-windows-x64) | Kullanıcı başına yükleyici (`setup.exe`); gömülü önizlemeler WebView2 kullanır. |
 | macOS 14 veya sonrası (profile göre önizlemeler) | [Arşiv, Apple Silicon](release:rune-macos-arm64) · [Arşiv, Intel](release:rune-macos-x64) | `CodeNomad Rune.app` dosyasını çıkarır; gömülü önizlemeler WKWebView kullanır. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
-| Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil ve PWA](mobile.md#android-app). |
+| Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
 | iPhone ve iPad | [İmzasız IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
 
 Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux'ta desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. [Platform ayrıntıları](install.md#desktop-downloads).
@@ -40,11 +40,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Paket yöneticileri ve bağımsız sunucu {#package-managers}
 
-Windows'ta winget, Windows masaüstü uygulamasını yükler:
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+WinGet, CodeNomad 1.x’i `NeuralNomadsAI.CodeNomad` olarak sunar. Windows’a CodeNomad 2.0 kurmak için [GitHub Sürümleri](https://github.com/NeuralNomadsAI/CodeNomad/releases) sayfasında yayımlanmış bir `v2.0.0-dev-*` önizlemesi seçip `CodeNomad-Rune-windows-x64-<version>-setup.exe` dosyasını çalıştırın.
 
 CodeNomad'i bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kullanmak için, ana bilgisayarda `codenomad-rs` aracını `public/` WebAssembly arayüz paketiyle başlatın:
 

@@ -27,9 +27,9 @@ Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizl
 
 **Ayarlar → Bilgi → Güncellemeler** bölümünde, doğrulanmış bir sürüm mevcut olduğunda uygun masaüstü kurulumları ve Android **Yükle ve yeniden başlat**, tarayıcı veya uygun olmayan derlemeler ise **Güncellemeyi indir** öğesini gösterir. **Yardım → Güncellemeleri denetle…** yerel güncelleme denetimini çalıştırır ve bir güncelleme hazır olduğunda sizi bilgilendirir.
 
-Her masaüstü ve Android güncellemesi, yüklemeden veya indirmeden önce `latest-rune.json` dosyasını ve Ed25519 minisign imzalarını (listelendiğinde yük SHA-256 değeriyle birlikte) doğrular. Güncelleyici imzaları, işletim sistemi kod imzalama veya noter onayı güvencelerinden farklıdır.
+Uygulama içi kurulum, paket imzasını ve varsa SHA-256 özetini doğrular. Kararlı sürümler ve Android ayrıca `latest-rune.json` dosyasının ayrı imzasının doğrulanmasını ve paketin SHA-256 özetini gerektirir. Güncelleme anahtarı olmayan masaüstü derlemesi, manifesti doğrulamadan sürüm sayfasını açan **Güncellemeyi indir** seçeneğini sunabilir.
 
-Masaüstü kurulumu, uygulamayı değiştirip yeniden başlatmadan önce pencere durumunu kaydeder, profilin tüm pencerelerini kapatır ve kendisine ait yerel `codenomad-rs` arka ucunu durdurur. Bağımsız yönetilen OpenCode daemon'ı durdurulmaz. CodeNomad'i kapatmak, geri dönene kadar arka uca bağlı özellikleri yine kesintiye uğratır; süren bir OpenCode oturumundan kesintisiz arayüz hizmeti sonucu çıkarmayın.
+Masaüstü kurulumu pencere durumunu kaydeder, profil pencerelerini kapatır ve uygulamayı değiştirip yeniden başlatmadan önce yerel `codenomad-rs` sunucusunu durdurur. CodeNomad’ın sunucuya bağlı özellikleri uygulamanın dönüşünü beklerken ortak OpenCode hizmeti çalışmayı sürdürür.
 
 ## Bağımsız bir sunucuyu güncelleme {#standalone-update}
 

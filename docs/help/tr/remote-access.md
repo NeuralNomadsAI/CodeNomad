@@ -51,7 +51,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Bir yönetici dinleme adresini sabitleyebilir: `CODENOMAD_LOCKED_HOST` değişkenini sistem genelinde sunucunun kullanması gereken adrese ayarlayın ve CodeNomad'ı yeniden başlatın. Bu adres `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** üzerinde önceliklidir; anahtar sonucu gösterir ama değiştiremez. Çalışma arkadaşlarınızın sunucuya şirket ağı üzerinden ulaşması için bir intranet adresi, bu bilgisayarda tutmak için `127.0.0.1` kullanın. Tüm erişimin şirket ağı içinde kalması için ayrıca `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayın ([Uzaktan Kontrol](remote-control.md#administrator-policy)).
+Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeNomad’ı yeniden başlatarak dinleme adresini sabitleyebilir. `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** seçeneğinden önceliklidir. Doğrudan HTTPS için intranet adresi, yerel erişim için `127.0.0.1` kullanın. `CODENOMAD_REMOTE_CONTROL=disabled` tüneli kapatır; doğrudan HTTPS dahil yeni eşleştirmeleri ve mevcut cihaz kimlik bilgilerini engeller. Bkz. [yönetici ilkesi](remote-control.md#administrator-policy).
 
 ## Kabul edilen HTTPS adresleri {#upgrading}
 
@@ -86,7 +86,7 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 
 Oluşturulan sunucu sertifikası 30 gün geçerlidir. Başlangıçta, bitimine üç gün veya daha az kaldığında, gerekli SANs eksikse, sertifika kontrolleri başarısızsa veya özel anahtar dosyası yoksa yenilenir. Oluşturulan CA 365 gün geçerlidir; süresi dolunca, sertifika kontrolleri başarısızsa veya özel anahtarı yoksa değiştirilir; değiştirilmesi sunucu sertifikasını da yeniden üretir. İstemciler yeni CA'ya güvenmelidir. Süreç içinde sürekli yenileme yoktur: uzun süre çalışan kurulumlarda süre dolmadan bilinçli yeniden başlatma planlayın.
 
-Bir istemci bir sertifika uyarısı bildirirse, durdurun ve ana bilgisayar adını, SANs'yi, güven deposunu ve son kullanma tarihini kontrol edin. Doğrulamayı devre dışı bırakmayın veya uyarılara tıklamayı dağıtım prosedürünüz haline getirmeyin. Güvenilir HTTPS, [PWA kurulumu ve mikrofon erişimi](mobile.md) gibi uzak tarayıcı özellikleri için de gereklidir.
+Sertifika uyarısında ana makine adını, SAN’ları, güven deposunu ve süreyi denetleyin. Uzak tarayıcı erişimi ve [mikrofon](mobile.md#secure-context) için güvenilir HTTPS kullanın.
 
 ## Uzak sunucuyu kaydedin {#saved-servers}
 

@@ -27,9 +27,9 @@ Estable selecciona la última versión final con `latest-rune.json`. Los canales
 
 En **Configuración → Info → Actualizaciones**, las instalaciones de escritorio elegibles y Android muestran **Instalar y reiniciar** cuando hay una versión verificada disponible, y el navegador o las compilaciones no elegibles muestran **Descargar actualización**. **Ayuda → Buscar actualizaciones…** ejecuta la comprobación nativa de actualizaciones y te avisa cuando hay una actualización lista.
 
-Cada actualización de escritorio y Android verifica `latest-rune.json` y las firmas Ed25519 minisign (además del SHA-256 de la carga útil cuando se indica) antes de instalar o descargar. Las firmas del actualizador son distintas de las garantías de firma de código o notarización del sistema operativo.
+La instalación integrada verifica la firma del paquete y su SHA-256 si se incluye. Las versiones estables y Android también requieren verificar la firma separada de `latest-rune.json` y contar con un SHA-256 del paquete. Una compilación de escritorio sin clave de actualización puede ofrecer **Descargar actualización**, que abre la página de la versión sin verificar el manifiesto.
 
-La instalación en escritorio guarda el estado de las ventanas, cierra todas las ventanas del perfil y detiene el backend local propio `codenomad-rs` antes de reemplazar y reiniciar la aplicación. El daemon OpenCode de propiedad independiente no se detiene. Cerrar CodeNomad sigue interrumpiendo las funciones dependientes del backend hasta que vuelva; no deduzcas que los servicios de interfaz continúan sin interrupción porque una sesión OpenCode siga activa.
+La instalación de escritorio guarda el estado de las ventanas, cierra las del perfil y detiene `codenomad-rs` local antes de sustituir y reiniciar la aplicación. El servicio compartido de OpenCode sigue activo mientras las funciones de CodeNomad esperan al reinicio.
 
 ## Actualizar un servidor independiente {#standalone-update}
 

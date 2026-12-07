@@ -13,7 +13,7 @@
 | Windows 10 или новее | [Установщик, x64](release:rune-windows-x64) | Пользовательский установщик (`setup.exe`); встроенные предпросмотры используют WebView2. |
 | macOS 14 или новее (предпросмотры по профилям) | [Архив, Apple Silicon](release:rune-macos-arm64) · [Архив, Intel](release:rune-macos-x64) | Распаковывает `CodeNomad Rune.app`; встроенные предпросмотры используют WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
-| Android 8.0 (API 26) или новее | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильные устройства и PWA](mobile.md#android-app). |
+| Android 8.0 (API 26) или новее | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
 | iPhone и iPad | [Неподписанный IPA](https://github.com/NeuralNomadsAI/CodeNomad/releases) | См. [Установка на iPhone и iPad](mobile.md#ios-app). |
 
 Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Нативная автоматизация браузера агентами поддерживается в Windows, macOS и Linux; macOS и Linux используют предпросмотры WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. [Подробности по платформам](install.md#desktop-downloads).
@@ -40,11 +40,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Менеджеры пакетов и отдельный сервер {#package-managers}
 
-В Windows winget устанавливает настольное приложение для Windows:
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+В WinGet доступна CodeNomad 1.x под именем `NeuralNomadsAI.CodeNomad`. Чтобы установить CodeNomad 2.0 в Windows, выберите опубликованную предварительную сборку `v2.0.0-dev-*` в [GitHub Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) и запустите её `CodeNomad-Rune-windows-x64-<version>-setup.exe`.
 
 Чтобы запустить CodeNomad как отдельный сервер и использовать его в браузере, запустите `codenomad-rs` на хосте вместе с его пакетом интерфейса WebAssembly `public/`:
 

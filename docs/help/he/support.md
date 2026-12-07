@@ -39,7 +39,7 @@ cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-עבור חבילת ה־WebAssembly לדפדפן, הוסיפו את היעד `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), התקינו את גרסת `wasm-bindgen-cli` המקובעת ב־`Cargo.lock`, בנו עם `--profile wasm-dist` וארזו באמצעות `node scripts/rune/bundle-web.mjs`. עבור Android, הוסיפו את `aarch64-linux-android`, הגדירו את Android SDK/NDK, בנו את דוגמת הספרייה `android` עם `--features android` וארזו את קובץ ה־APK באמצעות `node scripts/rune/bundle-android.mjs`.
+לאריזה, פעלו לפי הפקודות ב־BUILD.md עבור [חבילת WebAssembly](../../../BUILD.md#web--webassembly-bundle) או [APK ל־Android](../../../BUILD.md#android-apk-arm64). השתמשו בנתיב מוחלט ב־`CARGO_TARGET_DIR`. לאריזת ווב דרוש `--wasm`, ול־Android דרושים `--lib` ו־`--abi`.
 
 אריזה מקורית דורשת את כלי היעד המתאימים; העדיפו בנייה במערכת ההפעלה של היעד.
 

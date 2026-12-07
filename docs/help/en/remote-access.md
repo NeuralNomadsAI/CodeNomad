@@ -51,7 +51,7 @@ Do not assume port 9898 or 9899: omitted ports can fall back when busy. An expli
 
 ## Administrator policy {#administrator-policy}
 
-An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide to the address the server must use, then restart CodeNomad. It wins over `--host`, `CLI_HOST` and **Allow connections from other IPs**, which shows the result but cannot change it. Use an intranet address so colleagues reach the server over the company network, or `127.0.0.1` to keep it on this computer. To keep all access inside the company network, also set `CODENOMAD_REMOTE_CONTROL=disabled` ([Remote Control](remote-control.md#administrator-policy)).
+An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide to the address the server must use, then restart CodeNomad. It takes precedence over `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address for direct HTTPS pairing on that network, or `127.0.0.1` for local access. `CODENOMAD_REMOTE_CONTROL=disabled` turns off the tunnel and disables both new pairings and existing device credentials, including those for direct HTTPS. See [Remote Control policy](remote-control.md#administrator-policy).
 
 ## Accepted HTTPS addresses {#upgrading}
 
@@ -86,7 +86,7 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 
 The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Clients must trust the replacement CA. There is no continuous in-process renewal: arrange a deliberate restart before expiry in long-running deployments.
 
-If a client reports a certificate warning, stop and check the hostname, SANs, trust store and expiry. Do not disable verification or make clicking through warnings your deployment procedure. Trusted HTTPS is also required for remote browser features such as [PWA installation and microphone access](mobile.md).
+If a client reports a certificate warning, check the hostname, SANs, trust store and expiry. Use trusted HTTPS for remote browser access, including [microphone access](mobile.md#secure-context).
 
 ## Save a remote server {#saved-servers}
 

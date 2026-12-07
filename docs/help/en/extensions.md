@@ -21,11 +21,11 @@ Installation needs no OpenCode restart and never grants activation automatically
 
 ## Rune packages {#rune}
 
-Use a Rune package from the online catalogue or a trusted ZIP containing the manifest and entry script. Activate it in **Customize right panel**.
+Use a Rune package from the online catalogue or a trusted ZIP containing the manifest and entry script. Installed extensions run in the native apps. The browser lists built-in tabs in **Customize right panel**; use a native app for extension tabs, including **Design**.
 
 ## Activate and understand the scope {#activate-scope}
 
-1. Return to the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
+1. In a native app, find the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
 2. Select its checkbox to activate it. Clear that same checkbox to disable it.
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
@@ -82,7 +82,7 @@ The sandbox is not process/CPU isolation or a promise that approved code is harm
 The **Design** extension is a light table for the images you create with CodeNomad's Design agent in a project's **Design conversation**. It shows the images, prepares requests in the message box and leaves every generation to the messages you send.
 
 1. Connect a provider that offers an image model. Image generation is on unless it was turned off in **Settings → Providers → Images** ([Image generation and storage](providers.md#images)).
-2. In **Customize right panel → Extensions**, install **Design** from the catalogue ([Review and install disabled](#install)) after reviewing its permissions ([Context, asset consent and sandbox limits](#permissions-sandbox)), then select its checkbox ([Activate and understand the scope](#activate-scope)).
+2. In a native app, open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
 3. Open the **Design** panel and choose **Open the Design conversation**.
 
 While the extension is enabled, CodeNomad adds its Design agent and image skills to OpenCode. Your own `design` agent and your own `design-*` skills always take precedence; when you supply your own `design` agent, the panel shows **Your own Design agent is used.**

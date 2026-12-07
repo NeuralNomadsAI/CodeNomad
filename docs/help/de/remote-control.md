@@ -49,9 +49,9 @@ Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernst
 
 ### Ohne Positionsverlust erneut koppeln {#re-pair}
 
-1. Zeigt der Client **Dieses Gerät erneut koppeln**, lassen Sie diese Seite offen.
-2. Erstellen Sie auf dem Host einen Link für die ursprüngliche Verbindung: **Neuen Kopplungslink erstellen** für den Tunnel oder unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse** wählen und dann **HTTPS-Kopplungslink erstellen**. Öffnen Sie den Link im **selben Client-Browser/-Profil**. Ein separates Remote-Fenster verwendet seinen vorhandenen Speicher.
-3. Kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**; sie prüft auch erneut, wenn die Seite wieder den Fokus erhält.
+1. Zeigt der Browser **Dieses Gerät erneut koppeln**, lassen Sie die Seite offen. Öffnen Sie in der App das Verbindungsformular über die Zeile des gespeicherten Servers oder Projekts.
+2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
+3. Öffnen Sie den Link im selben Browserprofil, kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**. Im Formular des gespeicherten Servers fügen Sie den Link in **Neuer Kopplungslink** ein und wählen **Verbinden**.
 
 Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war. Ein Direktzugriffspasswort kann die Fernsteuerungskopplung nicht wiederherstellen.
 
@@ -80,7 +80,7 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | SideCar-Inhalte und WebSockets | Verwenden Sie Loopback-HTTP. SideCars gespeicherter Server können, sofern unterstützt, als [Webvorschau](browser-sidecars.md#register-sidecar) geöffnet werden. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
-| Automatisierungsbrücke | Nicht verfügbar (`/api/opencode-plugin/`). Native Desktop-Fähigkeiten werden nicht zu Browserfähigkeiten. |
+| Automatisierungsbrücke | Verwenden Sie für `/api/opencode-plugin/` den Loopback-Listener des Hosts. |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
 
 Für Kennwörter, SideCar-Inhalte und Fernsteuerungsverwaltung gelten beim HTTPS-Direktzugriff dieselben Host-Grenzen.
@@ -95,4 +95,4 @@ TLS endet im CodeNomad-Backend. Das Relay leitet Chiffretext weiter und kann Anw
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Ein Administrator kann die Fernsteuerung für alle Benutzer eines Computers ausschalten: Setzen Sie die Umgebungsvariable `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu. Das Backend verbindet dann nie einen Tunnel, lehnt **Fernsteuerung starten** und Kopplungslinks ab und verbindet sich beim Start nicht erneut; die Einstellungen zeigen **Vom Administrator deaktiviert**. Zuvor gekoppelte Geräte können sich nicht verbinden und bleiben zum Widerrufen aufgelistet. Nicht gesetzt oder leer bedeutet keine Richtlinie; jeder andere Wert, auch nur Leerzeichen, verhindert den Start des Backends.
+Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel und die Kopplung sowie den Zugriff gekoppelter Geräte auch über direktes HTTPS zu sperren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Die Geräte bleiben für den Widerruf gelistet. Leer oder nicht gesetzt gilt keine Richtlinie; andere Werte verhindern den Start.

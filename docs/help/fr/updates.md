@@ -27,9 +27,9 @@ Stable sélectionne la dernière version finale portant `latest-rune.json`. Les 
 
 Dans **Paramètres → Info → Mises à jour**, les installations de bureau admissibles et Android affichent **Installer et redémarrer** lorsqu’une version vérifiée est disponible, et le navigateur ou les builds non admissibles affichent **Télécharger la mise à jour**. **Aide → Rechercher des mises à jour…** exécute la vérification native des mises à jour et vous avertit lorsqu’une mise à jour est prête.
 
-Chaque mise à jour de bureau et Android vérifie `latest-rune.json` et les signatures Ed25519 minisign (ainsi que le SHA-256 de la charge utile lorsqu’il est indiqué) avant d’installer ou de télécharger. Les signatures de mise à jour sont distinctes des garanties de signature de code ou de notarisation du système.
+L’installation intégrée vérifie la signature du fichier et son SHA-256 si fourni. Les versions stables et Android exigent aussi la signature détachée de `latest-rune.json` et un SHA-256 du fichier. Sur ordinateur, une version sans clé de mise à jour peut proposer **Télécharger la mise à jour**, qui ouvre la page de publication sans vérifier le manifeste.
 
-L’installation sur ordinateur enregistre l’état des fenêtres, ferme toutes les fenêtres du profil et arrête le backend local détenu `codenomad-rs` avant de remplacer et redémarrer l’application. Le démon OpenCode détenu indépendamment n’est pas arrêté. Fermer CodeNomad interrompt malgré tout les fonctions dépendantes du backend jusqu’à son retour ; une session OpenCode qui continue ne garantit pas des services d’interface ininterrompus.
+L’installation sur ordinateur enregistre l’état des fenêtres, ferme celles du profil et arrête le serveur local `codenomad-rs` avant de remplacer et relancer l’application. Le service OpenCode partagé reste actif ; les fonctions qui dépendent du serveur CodeNomad reprennent au retour de l’application.
 
 ## Mettre à jour un serveur autonome {#standalone-update}
 

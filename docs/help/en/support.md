@@ -39,7 +39,7 @@ cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-For the browser WebAssembly bundle, add the `wasm32-unknown-unknown` target (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), install the `wasm-bindgen-cli` version pinned in `Cargo.lock`, build with `--profile wasm-dist`, and package it with `node scripts/rune/bundle-web.mjs`. For Android, add `aarch64-linux-android`, configure the Android SDK/NDK, build the `android` library example with `--features android`, and package the APK with `node scripts/rune/bundle-android.mjs`.
+For packaging, follow the complete commands in BUILD.md for the [WebAssembly bundle](../../../BUILD.md#web--webassembly-bundle) or the [Android APK](../../../BUILD.md#android-apk-arm64). Use an absolute `CARGO_TARGET_DIR`; the web bundler takes `--wasm`, and the Android bundler takes `--lib` and `--abi`.
 
 Native packaging needs the appropriate target tools; prefer builds on the target OS.
 

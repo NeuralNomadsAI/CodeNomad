@@ -21,11 +21,11 @@ L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamai
 
 ## Paquets Rune {#rune}
 
-Utilisez un paquet Rune du catalogue ou un ZIP de confiance contenant le manifeste et le script d’entrée. Activez-le dans **Personnaliser le panneau droit**.
+Utilisez un paquet Rune du catalogue ou un ZIP de confiance. Dans le navigateur, **Personnaliser le panneau droit** liste les onglets intégrés. Pour exécuter une extension, dont **Design**, utilisez une application native.
 
 ## Activer et comprendre la portée {#activate-scope}
 
-1. Revenez à la ligne du module au-dessus de la section **Extensions** dans **Personnaliser le panneau droit**. Les modules installés désactivés restent dans cette liste.
+1. Dans l’application native, repérez la ligne du module au-dessus de **Extensions** dans **Personnaliser le panneau droit**. Les modules installés et désactivés y restent.
 2. Cochez sa case pour l’activer. Décochez cette même case pour le désactiver.
 
 L’activation concerne tous les projets de la configuration, pas un dossier. Sur une connexion distante, elle affecte le stockage d’extensions du serveur, pas seulement votre appareil d’affichage.
@@ -82,7 +82,7 @@ Le bac à sable n’est pas une isolation de processus/CPU ni une promesse d’i
 L’extension **Design** est une table lumineuse pour les images que vous créez avec l’agent Design de CodeNomad dans la **conversation Design** d’un projet. Elle affiche les images, prépare des demandes dans la zone de message et laisse chaque génération aux messages que vous envoyez.
 
 1. Connectez un fournisseur qui propose un modèle d’image. La génération d’images est activée, sauf si elle a été désactivée dans **Paramètres → Fournisseurs → Images** ([Génération et stockage d'images](providers.md#images)).
-2. Dans **Personnaliser le panneau droit → Extensions**, installez **Design** depuis le catalogue ([Examiner et installer sans activer](#install)) après avoir examiné ses permissions ([Contexte, consentement aux ressources et limites du bac à sable](#permissions-sandbox)), puis cochez sa case ([Activer et comprendre la portée](#activate-scope)).
+2. Dans l’application native, ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install), puis [cochez sa case](#activate-scope).
 3. Ouvrez le panneau **Design** et choisissez **Ouvrir la conversation Design**.
 
 Tant que l’extension est activée, CodeNomad ajoute à OpenCode son agent Design et ses compétences d’image. Votre propre agent `design` et vos propres compétences `design-*` restent toujours prioritaires ; quand vous fournissez votre propre agent `design`, le panneau affiche **Votre propre agent Design est utilisé.**

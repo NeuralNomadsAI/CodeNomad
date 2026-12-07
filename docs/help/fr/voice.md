@@ -55,7 +55,7 @@ Ubuntu 24.04 satisfait au prérequis glibc, contrairement à Ubuntu 22.04. Hex d
 
 Hex charge son modèle en arrière-plan dès le début de l’enregistrement et le garde prêt pendant trois minutes après la dernière dictée.
 
-La reconnaissance locale fonctionne hors ligne, y compris pour les projets WSL ouverts dans l’application locale. Dans une fenêtre distante compatible, cliquez sur le micro pour ouvrir **Dicter sur cet appareil**. Vérifiez la destination, puis utilisez les commandes d’enregistrement et d’insertion de cette fenêtre. Seul le texte revient dans le brouillon ; le projet distant doit rester connecté à son serveur.
+Dans un onglet de projet de l’application de bureau, utilisez le microphone du composeur pour un projet local ou distant. **Hex (local)** transcrit hors ligne sur cet appareil, y compris pour un projet WSL. **Fournisseur API** transmet l’audio via le serveur du projet sélectionné. Relisez le texte dans le composeur.
 
 ## Lire les messages à voix haute {#playback}
 

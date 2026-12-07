@@ -8,7 +8,7 @@ CodeNomad erişimi, OpenCode aracılığıyla arka uç ana bilgisayarında iş y
 | --- | --- |
 | `--password` veya `CODENOMAD_SERVER_PASSWORD` | Bu arka uç sürecine ait çalışma zamanı geçersiz kılmasıdır. Her başlatmada yeniden gerekir; kalıcı kaydedilmez. Yönetilen parola dosyasını geçersiz kılar. |
 | Ayarlardan belirlenen parola | Etkin YAML yapılandırmasının yanındaki `auth.json` dosyasına tuzlanmış scrypt özeti kaydeder. Çalışma zamanı geçersiz kılması olmadan sonraki başlatmalarda kullanılır. |
-| `--generate-token` | Yerel, tek kullanımlık ilk kurulumu etkinleştirir; yazdırılan belirteç 60 saniye geçerlidir. Yeniden kullanılabilir API belirteci veya Uzaktan Kontrol bağlantısı değildir. |
+| `--generate-token` | Tek bir yerel ilk kurulum oturumu için 60 saniyelik belirteç yazdırır. |
 | Cihaz eşleştirme | [Uzaktan Denetim ve doğrudan HTTPS](remote-control.md#direct-https) için ayrı cihaz kimlik bilgileri. |
 
 Varsayılan kullanıcı adı `codenomad`’dır. Kimlik doğrulama dosyası kayıtlı adı korur. Bağımsız sunucu parola, ilk kurulum belirteci, `--remote-control` veya yerel kimlik doğrulamayı açıkça atlamayı gerektirir. Parolasız `serve --remote-control` ile tünele erişmek için cihazı eşleştirin. Döngü üzerinden yönetim için `--generate-token` da ekleyin.

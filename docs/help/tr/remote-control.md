@@ -49,9 +49,9 @@ Doğrudan erişim parolasını değiştirmek cihazları **iptal etmez**. **Uzakt
 
 ### Yerinizi kaybetmeden yeniden eşleştirin {#re-pair}
 
-1. İstemci **Bu cihazı yeniden eşleştirin** gösterirse bu sayfayı açık bırakın.
-2. Ana bilgisayarda ilk bağlantı için yeni bir bağlantı oluşturun: tünel için **Yeni eşleştirme bağlantısı oluştur** öğesini seçin veya **Doğrudan HTTPS eşleştirme** bölümünde ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** öğesini kullanın. Bağlantıyı aynı istemci tarayıcısında veya profilinde açın. Ayrı bir uzak pencere mevcut depolama alanını yeniden kullanır.
-3. Bekleme sayfasına dönün ve **Bağlantıyı kontrol et** öğesini seçin; sayfa yeniden odak kazandığında da kontrol tekrarlanır.
+1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
+2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçeneğini kullanın. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** altında ilk **HTTPS adresi** seçeneğini, ardından **HTTPS eşleştirme bağlantısı oluştur** seçeneğini seçin.
+3. Bağlantıyı aynı tarayıcı profilinde açın, bekleyen sayfaya dönüp **Bağlantıyı kontrol et** seçeneğini kullanın. Kayıtlı sunucu formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini seçin.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin. Doğrudan erişim parolası Uzaktan Kontrol eşleştirmesini kurtaramaz.
 
@@ -80,7 +80,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | SideCar içeriği ve WebSocket’ler | Döngüsel HTTP kullanın. Destekleniyorsa kayıtlı bir sunucunun SideCar’ı [web önizlemesi](browser-sidecars.md#register-sidecar) olarak açılabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlara açıktır. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
-| Otomasyon köprüsü | Kullanılamaz (`/api/opencode-plugin/`). Native masaüstü yetenekleri tarayıcı yeteneğine dönüşmez. |
+| Otomasyon köprüsü | `/api/opencode-plugin/` için ana makinenin geri döngü dinleyicisini kullanın. |
 | WebSocket yükseltmeleri | Web önizlemelerinde ve eşleştirilmiş cihazlarda [canlı sesli konuşmalarda](voice.md#conversation) kullanılabilir. |
 
 Doğrudan HTTPS, parolalar, SideCar içeriği ve uzaktan denetim yönetimi için aynı ana makine sınırlarını uygular.
@@ -95,4 +95,4 @@ TLS, CodeNomad arka ucunda sonlanır. Röle şifreli metni iletir ve uygulama i�
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Bir yönetici, bir bilgisayardaki tüm kullanıcılar için Uzaktan Kontrol'ü kapatabilir: `CODENOMAD_REMOTE_CONTROL=disabled` ortam değişkenini sistem genelinde ayarlayın ve CodeNomad'ı yeniden başlatın. Arka uç hiçbir zaman tünel bağlamaz, **Uzaktan Kontrolü başlat** ve eşleştirme bağlantılarını reddeder ve açılışta yeniden bağlanmaz; ayarlarda **Yönetici tarafından devre dışı** görünür. Daha önce eşleştirilmiş cihazlar bağlanamaz ve iptal edebilmeniz için listede kalır. Ayarlanmamış veya boş değer ilke uygulamaz; yalnızca boşluk dahil başka herhangi bir değer arka ucun başlamasını engeller.
+Ana makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Tünel, eşleştirme ve eşleştirilmiş cihaz erişimi doğrudan HTTPS dahil kapanır. Ayarlarda **Yönetici tarafından devre dışı** görünür. İptal için cihazlar listede kalır. Boş veya ayarlanmamış değer ilke uygulamaz; başka değer başlatmayı engeller.

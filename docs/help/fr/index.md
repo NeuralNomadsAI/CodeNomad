@@ -12,7 +12,7 @@ Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des 
 
 ## Continuer à travailler depuis votre téléphone {#phone-access}
 
-Le Contrôle à distance appaire un téléphone, une tablette ou un autre ordinateur avec votre backend CodeNomad en cours d’exécution grâce à un lien à usage unique ou un QR code, sans ouvrir de port réseau entrant. Depuis le téléphone, vous pouvez suivre les conversations et répondre aux questions et autorisations ; les projets, les identifiants et l’exécution des agents restent sur l’hôte. Voir [Contrôle à distance](remote-control.md) et [Mobile et PWA](mobile.md).
+Le Contrôle à distance appaire un téléphone, une tablette ou un autre ordinateur avec votre backend CodeNomad en cours d’exécution grâce à un lien à usage unique ou un QR code, sans ouvrir de port réseau entrant. Depuis le téléphone, vous pouvez suivre les conversations et répondre aux questions et autorisations ; les projets, les identifiants et l’exécution des agents restent sur l’hôte. Voir [Contrôle à distance](remote-control.md) et [Accès mobile](mobile.md).
 
 ## S’y retrouver dans les longs historiques {#large-histories}
 
@@ -45,9 +45,9 @@ codenomad-rs serve --generate-token
 | Aperçu navigateur de session | WebView native (WebView2, WKWebView, WebKitGTK) sous Windows, macOS et Linux | Iframe si disponible | WebView Android dans l’application Android ; iframe dans un navigateur tant que l’hôte autorise les aperçus web |
 | Automatisation native du bureau/navigateur | Fenêtres et aperçus locaux détenus | Ne remplace pas l’automatisation native du bureau | Points d’accès d’automatisation réservés à l’hôte indisponibles |
 | Authentification | Session locale gérée ou mot de passe | Mot de passe ou jeton sur HTTP de bouclage ; appairage en HTTPS | Lien d’appairage ; Android peut aussi scanner le QR code |
-| Installation et mises à jour | Application native avec mises à jour signées dans l’application | Servi par `codenomad-rs` ; PWA navigateur en option en HTTPS de confiance | APK Android `arm64` signé avec mises à jour dans l’application via **Installer et redémarrer**, ou navigateur mobile/PWA |
+| Installation et mises à jour | Application native avec mises à jour signées | Application web servie par `codenomad-rs` | APK Android `arm64` avec mises à jour intégrées, app iPhone/iPad installée manuellement ou navigateur mobile |
 
-Pour les limites précises, consultez [aperçus navigateur et SideCars](browser-sidecars.md), [Contrôle à distance](remote-control.md) et [mobile/PWA](mobile.md). Vous connecter depuis un autre appareil ne transforme pas le système de fichiers de cet appareil en espace de travail du serveur.
+Pour les limites précises, consultez [aperçus navigateur et SideCars](browser-sidecars.md), [Contrôle à distance](remote-control.md) et [Accès mobile](mobile.md). Vous connecter depuis un autre appareil ne transforme pas le système de fichiers de cet appareil en espace de travail du serveur.
 
 ## Savoir à qui appartient l’état {#state-and-scope}
 
