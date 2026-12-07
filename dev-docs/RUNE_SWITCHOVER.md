@@ -24,4 +24,4 @@ Before promoting changes to `main`, check the corresponding `dev` preview and th
 
 1. Pause further stable promotions and cancel any in-progress release jobs for the affected commit. Check whether its draft was published.
 2. Restore the last known-good `main` tree through a revert PR, or land a verified correction if it is ready. Keep released tags and artifacts immutable.
-3. If the affected release reached stable downloads or update feeds, withdraw it from stable distribution and verify the resulting offers and help links. Already-updated installations need a corrective release with a higher version or their installation-specific rollback.
+3. If the affected release reached stable downloads or update feeds, withdraw it from stable distribution. Run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and update offers. Already-updated installations need a corrective release with a higher version or their installation-specific rollback.

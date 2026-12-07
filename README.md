@@ -6,11 +6,11 @@ CodeNomad is a **desktop, browser, and mobile workspace for OpenCode V2** — bu
 
 > OpenCode gives you the engine. CodeNomad gives you the cockpit.
 
-![CodeNomad workspace with project tabs, nested sessions, a conversation timeline, and the Status panel](docs/screenshots/workspace-0.20.png)
+![CodeNomad 1.x workspace with project tabs, nested sessions, a conversation timeline, and the Status panel](docs/screenshots/workspace-0.20.png)
 
-*Workspace interface rendered with demonstration data. [Browse CodeNomad releases](https://github.com/NeuralNomadsAI/CodeNomad/releases).*
+*CodeNomad 1.x interface with demo data.*
 
-▶️ [Watch the 90-second tour of CodeNomad](https://youtu.be/IGuOApJ6-Kc)
+▶️ [Watch the 90-second CodeNomad 1.x tour](https://youtu.be/IGuOApJ6-Kc)
 
 [User help](https://codenomad.neuralnomadsai.org/) · [Read the English guide on GitHub](docs/help/en/index.md) — multilingual help for CodeNomad and OpenCode V2.
 
@@ -48,11 +48,12 @@ Download the package for your platform from [Releases](https://github.com/Neural
 
 Supported desktop installations built with the embedded signing public key update in place from signed `latest-rune.json` manifests (see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune)).
 
-On Linux, from the download folder:
+On Linux, use the filename you downloaded in place of the sample:
 
 ```bash
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+appimage=./CodeNomad-Rune-linux-x64-2.0.0.AppImage
+chmod +x "$appimage"
+"$appimage"
 ```
 
 Without FUSE (for example in a container), start the AppImage with `--appimage-extract-and-run`.
@@ -214,16 +215,16 @@ On Intel Macs, also check **System Settings → Privacy & Security** on first la
 <details>
 <summary><strong>Linux: AppImage without FUSE or WebKitGTK preview issues on Wayland + NVIDIA</strong></summary>
 
-If FUSE is unavailable:
+Use your downloaded AppImage filename in the examples below. If FUSE is unavailable:
 
 ```bash
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-Rune-linux-x64-2.0.0.AppImage --appimage-extract-and-run
 ```
 
 If an embedded WebKitGTK preview fails under Wayland + NVIDIA DMA-BUF/GBM:
 
 ```bash
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Rune-linux-x64-<version>.AppImage
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Rune-linux-x64-2.0.0.AppImage
 ```
 </details>
 

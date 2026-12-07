@@ -122,15 +122,16 @@ node scripts/rune/bundle-web.mjs \
 `scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs `codenomad-rune.exe`, `codenomad-rs.exe`, bundled plugins, and `public/` into a deterministic `payload.zip`, and compiles `crates/codenomad-rune-setup` into a per-user self-extracting installer (`CodeNomad-Rune-windows-x64-<version>-setup.exe`):
 
 ```powershell
-node scripts/rune/package-windows-installer.mjs `
+$version = '2.0.0' # Match the packaged binaries.
+rustup run 1.99.1 node scripts/rune/package-windows-installer.mjs `
   --rune-exe target/dist/codenomad-rune.exe `
   --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
   --plugins-dir packages/opencode-plugins/dist/plugins `
   --public-dir target/rune-web `
   --build-setup `
   --profile dist `
-  --version <version> `
-  --setup-out target/rune-release/CodeNomad-Rune-windows-x64-<version>-setup.exe
+  --version $version `
+  --setup-out "target/rune-release/CodeNomad-Rune-windows-x64-$version-setup.exe"
 ```
 
 Release builds sign the installer through SignPath when signing is enabled (see [CODE_SIGNING.md](CODE_SIGNING.md)).
@@ -158,12 +159,14 @@ The AppDir places `codenomad-rune`, `codenomad-rs`, `plugins/`, and `public/` un
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target"
+version=2.0.0
+version_code=20000 # For release updates, increase this beyond the last published code.
 cargo +1.99.1 build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
 node scripts/rune/bundle-android.mjs \
   --lib "$CARGO_TARGET_DIR/aarch64-linux-android/dist/examples/libandroid.so" \
   --abi arm64-v8a \
-  --version <version> \
-  --version-code <integer-1-to-2100000000> \
+  --version "$version" \
+  --version-code "$version_code" \
   --release
 ```
 

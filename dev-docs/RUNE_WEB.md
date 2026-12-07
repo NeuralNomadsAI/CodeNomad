@@ -42,7 +42,7 @@ Project tabs expose separate selection and close controls. Shared action menus e
 
 The `--web-keyboard-viewport` matrix exercises `320`, `360`, and `390` CSS px (short edge) in portrait and landscape touch-emulated contexts with active permission and question requests—verifying top-of-stack return, inner top-edge conversation anchoring (`<= 2 px`) across shrink/restore, continuous composer focus and draft retention, partial interruption inputs, unclipped canvas rendering of interruption and send buttons, and real pointer activation (model picker toggle, composer focus, permission deny `POST 200`, and question cancel `DELETE 200`). On the Android emulator, `interactive-widget=resizes-content` resizes the layout viewport when Gboard opens. Detailed harness commands and limits live in [`scripts/rune/web-README.md`](../scripts/rune/web-README.md).
 
-Build and check for `wasm32-unknown-unknown` with an absolute `CARGO_TARGET_DIR`:
+From the repository root, build and check for `wasm32-unknown-unknown`:
 
 ```powershell
 rustup target add --toolchain 1.99.1 wasm32-unknown-unknown
@@ -50,9 +50,10 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-client
 cargo +1.99.1 check --locked --target wasm32-unknown-unknown -p codenomad-rune-app
 ```
 
-Build a production WebAssembly bundle in the launcher fixtures' default directory (`target/rune-web-connected`). If using a different output directory, point `RUNE_WEB_DIR` at it when running the fixtures.
+Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#core-toolchain) and make it available on `PATH` or set `RUNE_WASM_BINDGEN` to its executable. Build a production bundle in the launcher fixtures' default directory (`target/rune-web-connected`). For another output directory, set `RUNE_WEB_DIR` when running the fixtures.
 
 ```powershell
+$env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
 npm ci --ignore-scripts --no-audit --no-fund
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm --out target/rune-web-connected
