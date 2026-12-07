@@ -39,7 +39,11 @@ The plugin's [`sendMissionInput`](../packages/opencode-plugins/src/opencode/auto
 discovers ownership per send. A unique owner uses the Rust bridge for assignment
 and report inputs, root creation and lifecycle effects. The bridge applies the
 current profile environment before input and refreshes the optional named memory
-instruction where supported. Environment sync fails closed. The Rust bridge's
+instruction where supported. If the profile defaults new conversations to
+Supervised, the bridge applies and verifies that permission block when creating
+a managed specialist root. It refreshes applicable permissions before admitting
+assignment prompts and Start.
+Environment sync fails closed. The Rust bridge's
 [`sync_environment`](../packages/server-rs/src/missions/bridge.rs)
 refuses WSL workspaces before reading profile settings. Native queues use the
 session's environment and model at execution time.
@@ -59,8 +63,9 @@ fallback accepts only pending Start operations. Immediate Pause and Stop need
 an owning backend, as do preparation, project settings, recovery, task-session
 observation and interruption, and managed-session cleanup. Direct fallback
 assignments, report notifications and Start use the session's existing native
-environment and permissions. The worktree-deletion permit and fresh profile
-environment and memory preparation apply to Rust-bridged sends. Strict
+environment and permissions; fallback root creation uses native permission
+defaults. The worktree-deletion permit and fresh profile environment and memory
+preparation apply to Rust-bridged sends. Strict
 preference and preparation discovery requires definitive owner or non-owner
 evidence. See the
 [activation and routing implementation](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts).
@@ -356,7 +361,8 @@ IDs. `sessionPage` counts returned and total conversations when necessary.
 The original coordinator can
 read the retained receipt after Mission deletion: the active registration
 checks the caller's ownership and reads its receipt store by owner and digest.
-A newer receipt replaces the resolved task's slot, and reload clears the store.
+A newer interruption replaces the resolved task's slot, clearing it if the
+result fits inline. Reload clears the store.
 The least recently held or read receipts are evicted first. A receipt above
 the entire 32 MiB registration budget still gets an omission marker, whose
 body read returns unavailable
@@ -793,7 +799,10 @@ coherent view during a reread. Off-page targets are looked up by identity.
 loaded rows in direct flow and virtualizes larger lists. The task graph draws
 declared dependencies. The toolbar follows Mission/task selection; the eye
 opens its reader, and a correlated open request can navigate to its exact
-asking conversation.
+asking conversation. Rune captures the panel and reader navigation generations
+when opening a conversation. Before adopting the result, it rechecks both
+generations and the exact active conversation or request identity. A selection
+change can invalidate a pending open.
 
 ### Body display
 

@@ -62,8 +62,8 @@ keys with their checkpoints; a changed source can launch a Mission.
   paths and absence or SHA-256 of bytes, at most 128 paths, 1 MiB per file and
   16 MiB per snapshot. Unsafe paths and unreadable or concurrently changed data
   leave coverage unknown. The local reader compares two snapshots during
-  observation under one ten-second budget. Its separate `revalidate()` rereads
-  the source for callers that require a fresh publication check. Local Git
+  observation. The separate `revalidate()` reread for a fresh publication check
+  shares the observation's original ten-second deadline. Local Git
   commands cap their output at 1 MiB and disable lazy fetch, optional locks
   and prompts. Filesystem reads release an opened handle when the operation
   finally returns, even if its caller already timed out.
@@ -123,6 +123,11 @@ otherwise.
 An inherited descendant with no expected passage input can qualify through an
 unchanged proof: the saved latest message ID and sequence and the exact durable
 `event_sequence` watermark must match. This still requires family quiescence.
+
+The publication fence pins the exact input and terminal message projections,
+including ID, sequence, type, data and absent rows. It rereads and compares their
+digests before publication, catching rewrites that preserve IDs and sequences.
+
 The live read fails when `Session.active` exceeds 4,096 entries or any Form,
 permission or Shell inventory exceeds 1,024 entries. The
 [durable background job read](../packages/opencode-plugins/src/opencode/missions/native-source-fence.ts)
