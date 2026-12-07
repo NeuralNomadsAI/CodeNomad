@@ -82,7 +82,7 @@ cargo +1.99.1 test --locked --workspace --no-fail-fast
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
 
-# Generated design/i18n/hotkey sources and public help (install locked Node modules first)
+# Generated design/hotkey sources and public help (install locked Node modules first)
 npm ci --ignore-scripts --no-audit --no-fund
 node scripts/rune/generate-theme.mjs --check
 node scripts/rune/generate-palettes.mjs --check
@@ -182,7 +182,7 @@ Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-do
 ### Internationalization (i18n)
 
 - Never hardcode user-visible strings in Rust.
-- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to the nine other locale files, keeping keys sorted.
+- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to the nine other locale files, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
 - Placeholders use `{name}` syntax (word characters only).
 
 ## Code Principles
