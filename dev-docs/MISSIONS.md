@@ -62,9 +62,11 @@ discovery requires definitive owner or non-owner evidence. See the
 
 - `mission.inspect({ start })` attaches the calling root as coordinator of a
   prepared Mission. `mission.prepare` creates a separate one-time Mission with
-  a new coordinator. Both accept objective, optional single-line title (1–60
-  characters), verbatim notes, playbook, profiles, task mode and the one-time
-  `coordinatorGoal` choice. `missionID` selects an
+  a new coordinator from any owned project conversation, including a descendant.
+  Preparation records the actual author session and walks its ancestry to
+  find the nearest proven source Mission. Both tools accept objective, optional
+  single-line title (1–60 characters), verbatim notes, playbook, profiles,
+  task mode and the one-time `coordinatorGoal` choice. `missionID` selects an
   existing Mission and is exclusive with `start`. For repeating or event-driven
   criteria, `mission.prepare` returns `use-mission-program` before creation;
   save those with [`mission.program`](#mission-calendar-tool).
@@ -201,13 +203,17 @@ permission and evidence gates, and state what requires serial work.
   exact-contract reports by native actors require an optional authorizer outside
   the bundled setup. Business settlement and native termination have separate
   evidence.
-- `reuseFromTaskKey` selects context independently of `blockedBy`. Reuse requires
-  the exact live native source task with the same parent, an observed exact
-  return and fresh idle admission. A Debugging resolver needs dependency-connected
-  implementer and review evidence. Native declarations name the live
-  implementer task in `reuseFromTaskKey`; admission reuses its exact completed
-  child with its report. Independent admission targets the exact completed
-  implementer root via `targetSessionID`. Reviewers and validators use fresh actors.
+- `reuseFromTaskKey` selects context independently of `blockedBy`. At declaration,
+  Missions validates a live native source task, the same declared parent and
+  an acyclic task graph. For the ordinary native continuation, the coordinator
+  must use the exact child and verify its observed return and fresh idle state.
+  OpenCode owns the actual continuation and execution.
+- A Debugging resolver needs dependency-connected implementer and review evidence.
+  At native declaration the role contract requires the live implementer task in
+  `reuseFromTaskKey`; the playbook directs the coordinator to continue the exact
+  completed implementer child after its call returns. Independent admission
+  enforces the exact completed implementer root via `targetSessionID`. The role
+  contract requires fresh assignments for both review axes and validation.
 - Independent roots require an explicit `location`, `lifetime`, `existing-root`
   or `playbook` exception with a reason; independent mode requires that
   declaration for every task. A stored task without an execution mode uses
@@ -222,10 +228,9 @@ permission and evidence gates, and state what requires serial work.
   optional variant IDs. Existing actors must match the requested selectors;
   a queued item uses the session's current native selection when it runs.
 
-The plugin implements declaration and native evidence in
-[`task-declaration.ts`](../packages/opencode-plugins/src/missions/task-declaration.ts),
-[`native-call-reconciliation.ts`](../packages/opencode-plugins/src/missions/native-call-reconciliation.ts)
-and [`native-report-provenance.ts`](../packages/opencode-plugins/src/missions/native-report-provenance.ts).
+Declaration and role validation live in
+[`task-declaration.ts`](../packages/opencode-plugins/src/missions/task-declaration.ts)
+and [`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts).
 The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessions.rs)
 discovers canonical assignment children for display on native tasks launched
 directly by the coordinator (`parentTaskKey: null`), using the first native user
@@ -274,8 +279,10 @@ eviction is least recently held or read. A receipt above the registration's enti
 budget still gets an omission marker, whose body read returns unavailable
 ([`interrupt-receipts.ts`](../packages/opencode-plugins/src/missions/interrupt-receipts.ts)).
 
-`inspect({ taskKey })` reads one contract, its prompt, reports and any observed
-native conversations or verified decision candidates. `inspect({ project })`
+`inspect({ taskKey })` reads the task, its reports and any available observed
+native conversations or verified decision candidates. A live native task
+with a valid contract generation also returns its contract and canonical
+assignment prompt. `inspect({ project })`
 exposes bounded panel reads, local branches, native conversations, coordinator
 roots, forge detection and playbook instructions through the owning backend
 ([`agent_read.rs`](../packages/server-rs/src/missions/agent_read.rs)).
@@ -328,9 +335,9 @@ remain authoritative.
   For every verdict, `runRefs` names completed, unreplaced `model-a` and
   `model-b` tasks in that order, each with a completed, non-late report.
 
-The backend exports exact instructions at `GET /api/missions/playbooks?taskMode=`
-from its mode-specific playbook data
-([`run.rs`](../packages/server-rs/src/missions/run.rs)); the plugin builds
+The [backend](../packages/server-rs/src/missions/run.rs) exports exact
+instructions at `GET /api/missions/playbooks`. Omit `taskMode` for the native
+playbook or pass `taskMode=native` or `taskMode=independent`. The plugin builds
 runtime instructions with [`recipes.ts`](../packages/opencode-plugins/src/missions/recipes.ts)
 and uses [`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts)
 to validate role declarations and enforce Compare and Debugging completion
@@ -361,9 +368,10 @@ An independent actor's saved report and its notification have separate
 acknowledgements. A saved report succeeds even when the notification fails;
 the returned map exposes the pending notification.
 [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
-retries only the notification with its original native input ID. Paused Missions
-park notifications. The outbox scans on activation, retries with bounded
-backoff and rechecks the authoritative map before both admission and receipt.
+retries only the notification with its original native input ID. Retry selection
+and the pre-send check require a running Mission with no pending lifecycle
+control. The outbox scans on activation, retries with bounded backoff and rechecks
+the authoritative map before both admission and receipt.
 A native session-store confirmation that the coordinator was deleted suppresses
 further deliveries to it for this activation. A report saved after Stop is
 late evidence; a moved actor must satisfy its original admitted Location to report.
@@ -402,8 +410,9 @@ Graceful Pause records paused state and directs actors and their descendants to
 finish the current step. Immediate Pause interrupts the family and parks queued
 inputs. Stop withdraws unfinished tasks and drains queued user and synthetic
 inputs in descendants. At the root it cancels this Mission's queued inputs and
-native subagent deliveries. A root now serving another active Mission settles
-as `target-reused`, preserving that root and its inbox.
+native subagent deliveries. When the target serves another active Mission,
+Start and immediate Pause are refused; Stop settles as `target-reused` and
+preserves that root and its inbox.
 Rune's [Stop confirmation](../packages/rune-app/src/missions/lifecycle_view.rs)
 for a one-time Mission binds the selected target and revision; confirmation
 dispatches only while both still match and Stop remains eligible.
