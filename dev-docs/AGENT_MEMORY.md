@@ -2,7 +2,7 @@
 
 ## Entry model
 
-`packages/server-rs/src/memory/model.rs` validates `global` (60 entries) and `project` (200) memory. Each `fact`, `preference` or `reference` has a nonblank single-line title of at most 60 Unicode code points and a Markdown body of at most 2,000. The UTF-8 entry has YAML frontmatter with `id`, `title`, `type`, `createdAt`, `updatedAt` and `sessionId`; dates are ISO timestamps with a timezone. The ID is a portable filename segment of 1–128 ASCII letters, digits, underscores or hyphens, beginning with a letter or digit; Windows device names are refused.
+`packages/server-rs/src/memory/model.rs` validates `global` (60 entries) and `project` (200) memory. Each `fact`, `preference` or `reference` has a nonblank title of at most 60 Unicode code points and a Markdown body of at most 2,000. Titles reject ASCII controls and DEL; Unicode separators such as U+2028 and U+2029 are allowed in a nonblank title. The UTF-8 entry has YAML frontmatter with `id`, `title`, `type`, `createdAt`, `updatedAt` and `sessionId`; dates are ISO timestamps with a timezone. The ID is a portable filename segment of 1–128 ASCII letters, digits, underscores or hyphens, beginning with a letter or digit; Windows device names are refused.
 
 The revision is SHA-256 over all fields. Human review includes `flagged` and, for flagged entries, `warning: suspected_injection`. Agent lists contain safe headers and revisions; reads add the safe text. Save acknowledges ID, revision and flag. Errors expose fixed business codes and optional capacity titles.
 
@@ -10,7 +10,7 @@ Mutation input is strict `{ title, type, text }`; header validation also require
 
 ## Project identity
 
-`packages/server-rs/src/memory/identity.rs` starts with the server-authorized directory. It selects `origin`, otherwise the lexically first Git remote. Network remotes (HTTP(S), SSH, Git and SCP-style) normalize to `authority/repository-path`: lowercase the host, discard credentials and URL query/fragment, strip the terminal `.git`, preserve explicit ports and path case, and decode and re-encode path segments as UTF-8. Empty, dot-only, control and encoded separator segments fail validation. Equivalent HTTPS and SSH/SCP addresses without an explicit port share an identity.
+`packages/server-rs/src/memory/identity.rs` starts with the server-authorized directory. It selects `origin`, otherwise the lexically first Git remote. Network remotes (HTTP(S), SSH, Git and SCP-style) normalize to `authority/repository-path`: lowercase the host, discard credentials and URL query/fragment, strip the terminal `.git`, preserve explicit ports and path case, and decode and re-encode path segments as UTF-8. The URL parser resolves `.` and `..` in HTTP(S) paths first; validation rejects empty or dot-only segments and control characters or separators that remain in decoded segments. Equivalent HTTPS and SSH/SCP addresses without an explicit port share an identity.
 
 With no selected remote or a successfully read URL that cannot be normalized, use the canonical shared repository root (the parent of `.git`, or the Git common directory for other layouts). A failed `git remote get-url` is an error. A verified non-Git folder uses its canonical path; other discovery failures remain errors. Git runs on the backend host with inherited `GIT_*` redirections cleared. Windows local identities are case-folded.
 
@@ -24,7 +24,7 @@ The frontmatter is a block mapping of string fields between `---` lines, followe
 
 The repository lock covers recovery, the fresh scope read and the write decision. A synced, same-directory temporary is atomically renamed to publish `.transaction.json`; execution continues if the caller loses its acknowledgement. An initial entry replacement or deletion failure discards the journal; a failed Git commit retains it for recovery on the next access. Recovery uses the transaction ID and tree to avoid duplicate commits.
 
-`packages/server-rs/src/memory/git.rs` initializes the repository without templates and bypasses hooks, signing, system/global Git configuration and content filters. It uses a private transaction index, exact-byte Git plumbing and a compare-and-swap branch update. Git history retains prior versions and deleted text; treat it as sensitive.
+`packages/server-rs/src/memory/git.rs` initializes the repository without templates and bypasses hooks, signing, system/global Git configuration and content filters. It uses a private transaction index and exact-byte Git plumbing. Every new transaction commits even when its tree is unchanged. The ordinary index is published after the compare-and-swap branch update, or after verifying the existing commit during recovery. Git history retains prior versions and deleted text; treat it as sensitive.
 
 Git commits use the local identity `CodeNomad Memory <memory@codenomad.local>` on `refs/heads/main`, with automatic GC and fsmonitor disabled. Missing host Git reports `git_unavailable`; failed or timed-out `git --version` qualification reports a retryable `conflict`. Corrupt journal or repository data leaves memory unavailable until repaired.
 
