@@ -66,7 +66,7 @@ await withMissions({
     const latest = (await rpc.snapshot({}, { location, signal })).missions.find(value => value.id === mission.id)
     return { mission: latest, family }
   }
-  const assertQuiet = async (label, family) => {
+  const assertQuiet = async (label, family, mark = turns.length) => {
     const ids = Object.values(family)
     const running = await active()
     assert.deepEqual(ids.filter(id => running[id]), [], `${label}: no family session remains active`)
@@ -74,7 +74,6 @@ await withMissions({
       assert.equal((await client.session.get({ sessionID }, { signal })).outcome, "interrupted",
         `${label}: ${sessionID} interrupted`)
     }
-    const mark = turns.length
     await delay(2_500, undefined, { signal })
     assert.deepEqual(turns.slice(mark).filter(value => ids.includes(value.sessionID)), [], `${label}: no family wake`)
     const after = await active()
@@ -101,7 +100,7 @@ await withMissions({
   assert.equal(mission.runState, "paused")
   assert.deepEqual(assertReceipt(mission, paused.family, "pause").cancellations, [])
   await assertQuiet("pause", paused.family)
-  const sessionID = paused.family.coordinator
+  const { coordinator: sessionID, ...descendants } = paused.family
   const parked = (await inbox(sessionID)).filter(item => item.type === "synthetic" && item.payload.metadata?.source === "subagent")
   assert(parked.length >= 1, "Interrupted child results stay parked at the coordinator")
   const coordinatorMessages = (from = 0) => turns.slice(from).filter(turn => turn.sessionID === sessionID)
@@ -126,7 +125,7 @@ await withMissions({
   assert.equal(resume.type, "synthetic")
   assert.equal(resume.text, play.admission.payload.text)
   assert.match(resume.text, /sub-agent conversations were interrupted when the mission was paused:/)
-  for (const id of [paused.family.a, paused.family.b, paused.family.leaf, paused.family.deep]) {
+  for (const id of Object.values(descendants)) {
     assert(resume.text.includes(id), `The new Play input names interrupted descendant ${id}`)
   }
   for (const item of parked) {
@@ -138,6 +137,7 @@ await withMissions({
   await client.session.wait({ sessionID }, { signal })
   assert.deepEqual((await inbox(sessionID)).filter(item => parked.some(old => old.id === item.id)), [],
     "Play consumes the parked results")
+  await assertQuiet("Play leaves interrupted descendants stopped", descendants, playMark)
 
   const stopping = await runningFamily("stop")
   mission = await control(stopping.mission, "stop", "family-stop")

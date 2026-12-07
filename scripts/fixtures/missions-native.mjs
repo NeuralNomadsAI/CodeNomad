@@ -29,9 +29,12 @@ export function withMissions({ prepare, respond, ...options } = {}, run) {
     const http = async ({ method = "GET", url, payload, headers, authenticated }) => {
       headers = new Headers(headers)
       if (payload !== undefined) headers.set("content-type", "application/json")
+      const readOnly = method === "GET" || url === `${missionURL}/panel-page`
+      // Mutations include setup and receipt handling around Rust's 85 s native RPC deadline.
+      const timeout = readOnly ? 45_000 : 120_000
       const response = await fetch(url, {
         method, headers, authenticated, body: JSON.stringify(payload),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       })
       const body = await response.text()
       return { statusCode: response.status, body, bytes: Buffer.byteLength(body), json: () => JSON.parse(body) }
