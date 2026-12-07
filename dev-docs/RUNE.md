@@ -252,6 +252,8 @@ Reasoning-heavy pages retain a smaller contiguous window around the requested an
 
 The Rune transcript renders native prose with kit Markdown and uses kit syntax for read, edit, shell and search output. Shell output with ANSI sequences uses styled text from the bounded display window; per-line and window-wide work limits retain readable output on densely styled logs. Copy retains the native sequences. Display windows count UTF-16 units and preserve line cuts. Tool disclosures and reveal steps belong to each project tab's live transcript state.
 
+A background subagent's launch and continuation cards share its newest round's status and end time until it reports terminally. Each card shows the newest report (by creation time, then message ID) created from its launch until the next launch that follows the first such report, so continuations made before that report share its reporting period (`chat/tools/task/delivery.rs`).
+
 Rune opens loopback conversation links in the system browser or a new browser tab. On a remote Rune origin, pointer hover and the context menu explain that the original address opens on the reader’s device. The context menu opens and copies the original address. Web popup menus follow the active theme palette via `PopupMenuStyle`. The Rust server's `/previews/{token}` admits a valid preview token on Remote Control ingress and on direct HTTPS listeners alike while remote previews are enabled.
 
 ANSI styling uses at most 4,096 ranges per block (including strikethrough and overline decorations). Beyond that limit plain text stays visible, concealed cells become spaces, and the tool's Copy action retains the native output.

@@ -6,8 +6,8 @@ start their own service with `fixtureEnvironment`. `withProductRuntime` provides
 an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and a loopback
 synthetic provider.
 
-Plugin-dependent native checks await the named plugin's active state in each newly
-admitted Location before their first RPC.
+Plugin-dependent native checks establish the named plugin's readiness in each newly
+admitted Location (its active state, or its own status RPC) before their first RPC.
 
 - Package installs go to a loopback fake npm registry, `scripts/fixtures/fake-npm-registry.mjs`, passed as the
   `registry` option (`npm_config_registry`); it serves what a test publishes and answers 404 for every other name.
