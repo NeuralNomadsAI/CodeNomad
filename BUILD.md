@@ -1,6 +1,6 @@
 # Building CodeNomad
 
-This guide covers building and packaging the native Rune client (`codenomad-rune`), the Rust backend server (`codenomad-rs`), the WebAssembly browser bundle, and the Android APK.
+This guide covers the Rune client (`codenomad-rune`), Rust backend (`codenomad-rs`), WebAssembly bundle, Android APK and iOS app.
 
 ## Prerequisites
 
@@ -12,9 +12,10 @@ This guide covers building and packaging the native Rune client (`codenomad-rune
 rustup toolchain install 1.99.1 --component rustfmt --component clippy
 rustup target add --toolchain 1.99.1 wasm32-unknown-unknown   # WebAssembly UI bundle
 rustup target add --toolchain 1.99.1 aarch64-linux-android    # Android arm64 APK
+rustup target add --toolchain 1.99.1 aarch64-apple-ios aarch64-apple-ios-sim # macOS host
 ```
 
-- **Node.js and npm** — Use the exact releases pinned in [`.node-version`](.node-version) (`24.22.3`) and [`.npm-version`](.npm-version) (`12.2.3`) for generator scripts, bundling (`scripts/rune/`), building bundled OpenCode plugins, and public help validation. Desktop releases and standalone `codenomad-rs` binaries require no Node.js runtime.
+- **Node.js and npm** — Use [`.node-version`](.node-version) and [`.npm-version`](.npm-version) for generator scripts, bundling, bundled OpenCode plugins and public help validation. Desktop releases and standalone `codenomad-rs` binaries have no Node.js runtime dependency.
 - **Git** — Required in `PATH` for source checkouts and backend Git/worktree tests.
 - **`wasm-bindgen-cli`** *(WebAssembly bundle only)* — Must match the exact `wasm-bindgen` version pinned in `Cargo.lock`:
 
@@ -31,6 +32,7 @@ cargo +1.99.1 install --locked wasm-bindgen-cli --version "$VER"
 - **macOS (`arm64` and `x64`)**:
   - Xcode Command Line Tools (`xcode-select --install`).
   - `nasm` on Intel (`x86_64`) Macs (`brew install nasm`).
+  - For iOS, use Xcode with the iPhoneOS SDK; the simulator build also requires the iPhoneSimulator SDK.
 - **Linux (`x64` and `arm64`)**:
   - Debian/Ubuntu build and WebKitGTK/graphics dependencies:
 
@@ -52,20 +54,7 @@ sudo apt-get install -y \
 
 ## Workspace layout and Cargo profiles
 
-The root [`Cargo.toml`](Cargo.toml) defines the client and shared-crate workspace (12 members):
-
-- `packages/rune-app` (`codenomad-rune-app`, default binary `codenomad-rune`; `--example android --features android` builds the Android `cdylib`)
-- `crates/codenomad-client`
-- `crates/rune-theme-codenomad`
-- `crates/codenomad-host-process`
-- `crates/codenomad-windows-notifications`
-- `crates/codenomad-windows-install`
-- `crates/codenomad-windows-webview`
-- `crates/codenomad-desktop-webview`
-- `crates/codenomad-desktop-updater`
-- `crates/codenomad-rune-setup`
-- `crates/rune-style-policy`
-- `crates/codenomad-panel-script`
+The root [`Cargo.toml`](Cargo.toml) lists the client, shared crates and vendored workspace member. `packages/rune-app` builds `codenomad-rune` by default; `--example android --features android` builds the Android `cdylib`.
 
 [`packages/server-rs`](packages/server-rs/Cargo.toml) (`codenomad-rs`) is excluded from the root workspace and built with `--manifest-path packages/server-rs/Cargo.toml`.
 
@@ -90,9 +79,7 @@ Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey de
 Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/opencode-plugins/dist/plugins`:
 
 ```bash
-for script in pruning automation missions memory; do
-  npm run "build:$script" --workspace @codenomad/opencode-plugins
-done
+npm run build --workspace @codenomad/opencode-plugins
 ```
 
 ## Building targets
@@ -181,6 +168,19 @@ node scripts/rune/bundle-android.mjs \
 ```
 
 `scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad.rune"`, `minSdk = 26`, `targetSdk = 36`). Passing `--release` outputs an unsigned APK at `target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk` (omitting `--release` builds a debug-signed APK); the release workflow aligns and signs release APKs separately in `reusable-rune-release.yml`.
+
+### iOS app (`arm64`)
+
+On macOS, build the executable and bundle it with `scripts/rune/bundle-ios.sh`:
+
+```bash
+cargo +1.99.1 build --locked --profile dist --target aarch64-apple-ios -p codenomad-rune-app --bin codenomad-rune
+version=2.0.0 # Set to the release version.
+bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/dist/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" 1
+zip -qr "CodeNomad-Rune-ios-$version-unsigned.ipa" Payload
+```
+
+For the Apple Silicon simulator, use `aarch64-apple-ios-sim` and `iPhoneSimulator`. The CI simulator and device packaging are in [`.github/workflows/rune-ios.yml`](.github/workflows/rune-ios.yml).
 
 ### Standalone server user-service installation
 

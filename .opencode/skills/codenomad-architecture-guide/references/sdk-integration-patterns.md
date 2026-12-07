@@ -2,42 +2,22 @@
 
 ## Shared Service
 
-`WorkspaceManager` owns one `OpenCodeSharedService`. Production runs the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle, validates the authenticated loopback endpoint, creates one Promise client, and invalidates failed connections. It owns no private port/database/registration/PID and never stops the daemon on backend shutdown. WSL requires Windows localhost forwarding and performs no cross-namespace PID operations.
-
-OpenCode owns standard state/database. Allowed configured environment variables are passed to `service start` for a missing daemon; existing daemons are unchanged, and `OPENCODE_DB`/`XDG_STATE_HOME` ownership variables are ignored. The guarded proxy also applies a complete profile environment through `session.environment` before every session prompt/command/shell send. See `dev-docs/SESSION_ENVIRONMENT.md`.
+Use the shared `Native` connection in `packages/server-rs/src/opencode/mod.rs`. Keep connection acquisition and capability admission separate from functional requests. The server runs the host CLI's lifecycle; native plugins share the runtime's Effect and plugin API. See `sdk-api-reference.md` and `dev-docs/SESSION_ENVIRONMENT.md`.
 
 ## Locations And Directories
 
-Workspace creation calls `client.location.get({ location: { directory } })` and records the returned directory. Its `project` field supplies project metadata. Public locations have no workspace selector. Closing a project tab deletes that occurrence's logical backend record only; sessions continue in OpenCode. CodeNomad never calls native location eviction. Whole-window close, quit and reload preserve restoration behavior.
-
-The technical minimum and the recommendation live in `opencode/runtime-support.ts` (see `sdk-api-reference.md`). Native plugins share the daemon's runtime through the common build settings. Keep `workspaceID` validation internal: reject public workspace selectors instead of erasing them from imports, cursors, pending Forms or move rollback. See `dev-docs/OPENCODE_COMPATIBILITY.md` for current qualification and `dev-docs/OPENCODE_RUNTIME_SETUP.md` for setup and admission.
-
-The instance proxy is method/path allowlisted, rejects unowned paths, `directory`, `location.directory`, and `location[directory]` values, and verifies session location before forwarding. Keep this check at the server trust boundary; new upstream routes require explicit review.
-
-## Client
-
-Use the project's root proxy client (`crates/codenomad-client`) with native location/directory inputs; never create per-worktree clients.
+Workspaces enter ready state only after folder and native Location validation (`packages/server-rs/src/workspaces.rs`). Public selectors are directory-based; reject a client-supplied workspace ID rather than dropping it. Use the project's scoped `crates/codenomad-client` backend with explicit native Location input where needed. Session-scoped calls revalidate the session's placement and live checkout at the server boundary.
 
 ## Session Shell, Background Shells, And PTYs
 
-- Shell mode calls `client.session.shell({ sessionID, command })`.
-- Conversation mode adds/removes `client.session.instructions.entry` before `client.session.prompt`.
-- Session Shell remains separate from background Shell and native PTY management.
-- Background Shells use `GET /api/experimental/job?kind=shell&status=running` joined to `client.shell.list` in the requested Location. The owned CodeNomad background-shells route returns only owned matches. The visible Status section refreshes on Shell lifecycle, tool completion and reconnect; an unavailable job inventory reports a load error.
-- Shell ID operations are ownership-checked against the tool's originating session Location, or `cwd` for direct API shells; output preserves the native cursor and removal uses `client.shell.remove`.
-- Interactive terminals use separate `client.pty.*` APIs.
+- Session Shell's `/api/session/{id}/shell` route sends a command into its conversation; Voice uses the experimental session instructions entries.
+- `packages/server-rs/src/opencode/proxy/shells.rs` joins running `/api/experimental/job?kind=shell&status=running` results to native Shells by Location and authorizes output and removal by the originating session, or `cwd` for direct API shells.
+- `packages/rune-app/src/shell/status_background_shells/` refreshes Status when it is visible and expanded on shell lifecycle, tool completion and reconnect. Interactive PTY uses the separate native `pty` API.
 
 ## Event Flow
 
-1. The server subscribes once with `client.event.subscribe()`.
-2. `InstanceEventBridge` maps location-scoped OpenCode events to CodeNomad `instance.event` records.
-3. `EventBus` also carries CodeNomad events such as workspace and storage changes.
-4. `/api/events` multiplexes those records to the UI; `crates/codenomad-client` reconnects and dispatches them.
-
-The native stream is volatile. Reconnect must refetch authoritative sessions and pending requests; file/config consumers must also refresh after gaps. Invalidations are `filesystem.changed` and `config.updated`, alongside native `session.*` lifecycle/output events.
+`packages/server-rs/src/events/upstream.rs` opens the upstream stream. `events/bridge/` routes `instance.event` by verified ownership, and `events/mod.rs` multiplexes CodeNomad events. Reconnect in `crates/codenomad-client/src/stream.rs` or `stream_browser.rs` triggers authoritative recovery in the active consumers.
 
 ## CodeNomad Policy Boundaries
 
-- Git mutations run validated `git` commands in `packages/server/src/workspaces/git-mutations.ts` through `/api/workspaces/:id/worktrees/:slug/git-*`.
-- `SessionPermissionModes` owns its exact native rule block and confirms changes by a fresh read. Native `session.permissions` invalidates displayed mode.
-- Never move these operations into a browser-only client or an OpenCode plugin.
+Git reads and writes stay in `packages/server-rs/src/git/`. Conversation permission mode and its owned rule record stay in `packages/server-rs/src/sessions/permission_mode/`; native `session.permissions` invalidates display state.

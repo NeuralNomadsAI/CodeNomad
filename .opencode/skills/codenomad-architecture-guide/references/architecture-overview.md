@@ -2,51 +2,21 @@
 
 ## Runtime Shape
 
-```text
-Rune client -> CodeNomad server -> one shared OpenCode service
-                   |                   |
-                   | /api/*            | Location-scoped /api/*
-                   v                   v
-Rune client <- /api/events <- event bridge
-```
+Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust server. `packages/server-rs/src/main.rs` registers CodeNomad's `/api/*` and the guarded native proxy, which talks to one externally owned OpenCode service. `packages/server-rs/src/events/bridge/` maps the daemon stream into the multiplexed client `/api/events` feed.
 
-The server uses `packages/server/src/workspaces/opencode-service.ts` and the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. It owns no private port/database/registration/PID and never stops the daemon on backend shutdown. WSL requires Windows localhost forwarding and performs no cross-namespace PID operations. `WorkspaceManager` validates each selected directory with `client.location.get()` and stores its `LocationRef`. Closing a project tab deletes only that occurrence's logical record; sessions continue in OpenCode. Whole-window close, quit and reload preserve restoration behavior. CodeNomad never evicts Locations.
-
-Native desktop identity is data profile plus config identity (`dev-docs/DESKTOP_DATA_PROFILES.md`) and uses one singleton process/backend per scope with multiple UUID windows. A second launch opens another window by default; Advanced settings can restore MRU focus, while `--new-window` always requests another window. Each scope isolates native/browser/client state. OpenCode sessions/messages remain shared; tabs, drafts, views, and restore membership are per-window.
-
-Preview and SideCar frame policy (opaque-origin preview iframes, trusted same-origin SideCars, native preview guests) is in `dev-docs/architecture.md`.
+`packages/server-rs/src/workspaces.rs` validates the native location before creating a logical project occurrence. A tab close releases its occurrence; the native conversation continues. Desktop profile identity and process coordination are in `packages/rune-app/src/platform/{data_profiles/,launch.rs}`. Each profile/config scope owns its managed backend, and each window has its own restored projects, drafts and layout.
 
 ## Boundaries
 
-| Owner | Responsibilities | Main paths |
-|---|---|---|
-| OpenCode V2 | Sessions, messages, permissions, Forms, files, session Shell/instructions, background Shells, interactive PTYs | pinned `@opencode/client` contract in the TypeScript server; host-owned native plugin runtime |
-| CodeNomad server | Shared service lifecycle, locations, proxy authorization, Git mutations, permission mode ownership, auth, storage, speech, SSE multiplexing, desktop automation bridge | `packages/server/src/` |
-| Native app | Rune desktop, web and Android client with native OS integration (`dev-docs/RUNE.md`) | `packages/rune-app/` |
+| Owner | Responsibilities |
+|---|---|
+| OpenCode | Sessions, messages, permission evaluation and settlement, Forms, Shell, instructions and PTYs |
+| Rust server | Logical workspaces, worktree authorization, Git, proxy, settings, permission block ownership, auth, speech, events and automation bridge |
+| Rune | App state, rendering and user interaction; platform adapters for windows, files, notifications and previews |
+| Bundled OpenCode plugins | Session pruning and history contracts, Missions, memory and automation |
 
-Session Shell remains separate from background Shell and PTY management. The Status panel lists location-scoped `shell.*` records, refreshes on Shell events/reconnect, displays native metadata, and supports ownership-checked removal. Output preserves native cursor pagination; interactive `pty.*` terminals remain separate. Never add server plugin or background-process extension points; the narrow bundled automation, Missions and session-pruning integrations use native V2 discovery and backend presence.
-
-Native Forms are the interruption API; never add a separate Question queue.
-
-## HTTP And Events
-
-- CodeNomad control endpoints live under `/api/*`, including `/api/workspaces`, Git routes and `/api/events`.
-- OpenCode requests use `/workspaces/:id/instance/api/*`. The explicit method/path allowlist injects service auth, validates supplied paths and `location`/`directory` values, checks session ownership, and defaults safe requests to the workspace directory. New upstream routes are exposed only after review.
-- Conversation permission mode uses `/api/workspaces/:id/sessions/:sessionId/permission-mode`; native `session.permissions` invalidates display state.
-- `InstanceEventBridge` subscribes once to the volatile shared OpenCode event stream and publishes typed `instance.event` records on CodeNomad's event bus. Reconnect must refetch authoritative state because missed events are lost.
+Native background Shells are independent of session Shell and interactive PTY. Forms supply native pending question state. Preview iframes use opaque sandboxed origins; SideCars are trusted local tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
 
 ## Persistence
 
-`packages/server/src/config/location.ts` resolves CodeNomad data under `~/.config/codenomad/`: canonical `config.yaml`, `state.yaml`, and `instances/`, with `config.json` retained only as migration input.
-
-OpenCode location/workspace identity is upstream state. CodeNomad persists its own preferences and the exact permission blocks it owns.
-
-OpenCode owns the global daemon's standard state and database. Allowed configured environment variables apply only when CodeNomad starts a missing daemon; an existing daemon is unchanged, and `OPENCODE_DB`/`XDG_STATE_HOME` ownership variables are ignored.
-
-## Entry Points
-
-- Server: `packages/server/src/index.ts`
-- HTTP/proxy: `packages/server/src/server/http-server.ts`
-- Workspace/location manager: `packages/server/src/workspaces/manager.ts`
-- API client: `crates/codenomad-client/`
-- Rune: `packages/rune-app/src/main.rs`
+`packages/server-rs/src/settings/document.rs` resolves `config.yaml`, `state.yaml` and `instances/`; `settings/migrate.rs` reads `config.json` for migration. OpenCode owns its own service database and state. The desktop host starts a missing daemon with the admitted startup environment; session input additionally synchronizes the profile environment through the native proxy.

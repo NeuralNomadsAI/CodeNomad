@@ -2,13 +2,13 @@
 
 ## The AI Coding Cockpit for OpenCode
 
-CodeNomad is a **native desktop, WebAssembly browser, and Android workspace for OpenCode V2** — built for developers who work across projects, long conversations, and Git worktrees. The native Rune client (`codenomad-rune`) and Rust backend (`codenomad-rs`) connect to OpenCode's shared background service, keeping sessions accessible from CodeNomad and compatible terminal clients.
+CodeNomad is a **desktop, browser, and mobile workspace for OpenCode V2** — built for developers who work across projects, long conversations, and Git worktrees. The Rune client (`codenomad-rune`) and Rust backend (`codenomad-rs`) connect to OpenCode's shared background service, keeping sessions accessible from CodeNomad and compatible terminal clients.
 
 > OpenCode gives you the engine. CodeNomad gives you the cockpit.
 
 ![CodeNomad workspace with project tabs, nested sessions, a conversation timeline, and the Status panel](docs/screenshots/workspace-0.20.png)
 
-*Workspace interface rendered with demonstration data. [Browse CodeNomad Rune releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) (stable `rune-v…` and alpha `v…-alpha-…` tags).*
+*Workspace interface rendered with demonstration data. [Browse CodeNomad releases](https://github.com/NeuralNomadsAI/CodeNomad/releases).*
 
 ▶️ [Watch the 90-second tour of CodeNomad](https://youtu.be/IGuOApJ6-Kc)
 
@@ -24,7 +24,7 @@ CodeNomad is a **native desktop, WebAssembly browser, and Android workspace for 
 - **🌳 Git worktrees** — Create and select worktrees, move a session with its subsessions, and review Git changes and commit history without leaving the workspace.
 - **💬 Rich conversations** — Markdown, syntax-highlighted code, diffs, Mermaid diagrams, tool-result images, configurable reasoning/tool visibility, and `/btw` for a side question.
 - **📎 Files and attachments** — Pick, paste, or drop device files; use `@` references for project files and browse or edit workspace files from the Files panel.
-- **🌐 Remote access and mobile** — Connect to a `codenomad-rs` backend from desktop, a WebAssembly browser workspace, or the native Android app with password authentication and HTTPS pairing. Or turn on **Remote Control** to pair a phone or another computer through an [OpenTunnel](https://github.com/anomalyco/opentunnel) relay without opening inbound ports; TLS terminates on your machine.
+- **🌐 Remote access and mobile** — Connect to a `codenomad-rs` backend from desktop, a WebAssembly browser workspace, or the native mobile client. Pair over direct HTTPS or turn on **Remote Control** to pair through an [OpenTunnel](https://github.com/anomalyco/opentunnel) relay without opening inbound ports; TLS terminates on your machine.
 - **🧩 Tools, SideCars, and panel extensions** — Monitor native background shells, manage MCP connections and Global/Project plugin activation, open trusted local web tools as SideCars, and run sandboxed JavaScript/TypeScript right-panel extensions in native builds.
 - **🔎 Agent-driven browser previews** — Let your agent open and inspect a visible embedded preview on Windows (WebView2), macOS (WKWebView), and Linux (WebKitGTK 4.1).
 - **🎙️ Voice input and speech** — Dictate prompts, listen to responses, and hold live voice conversations.
@@ -34,9 +34,9 @@ CodeNomad is a **native desktop, WebAssembly browser, and Android workspace for 
 
 ## Getting Started
 
-### 🖥️ Desktop and Android Apps
+### 🖥️ Desktop and mobile apps
 
-Download the package for your platform from a stable `rune-v…` or alpha `v…-alpha-…` release on [Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases).
+Download the package for your platform from [Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases). Preview releases use `v…-dev-…` tags.
 
 | Platform | Package | Architectures | Notes |
 | --- | --- | --- | --- |
@@ -44,6 +44,7 @@ Download the package for your platform from a stable `rune-v…` or alpha `v…-
 | macOS | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` | Apple Silicon (`arm64`), Intel (`x64`) | Extracts `CodeNomad Rune.app`, WKWebView previews |
 | Linux | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` | x64, arm64 | x64 built on Ubuntu 22.04 (glibc 2.35+), arm64 on Ubuntu 24.04 (glibc 2.39+), WebKitGTK 4.1 previews |
 | Android | `CodeNomad-Rune-android-arm64-<version>.apk` | arm64 | Android 8.0 (API 26) or later; remote client connecting to a running `codenomad-rs` backend (alpha builds without release keystore secrets publish `-debug.apk`) |
+| iOS | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | arm64 | iOS 16 or later; unsigned package for sideloading, when included in the release |
 
 Supported desktop installations built with the embedded signing public key update in place from signed `latest-rune.json` manifests (see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune)).
 
@@ -62,15 +63,15 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 ### 💻 Standalone Server (`codenomad-rs`)
 
-Run `codenomad-rs` on your development machine and connect from a browser, the Android app, or another desktop client. Place the WebAssembly UI bundle in `public/` beside the binary or pass `--ui-dir <path>`.
+Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Place the WebAssembly UI bundle in `public/` beside the binary or pass `--ui-dir <path>`.
 
 ```bash
 codenomad-rs serve --generate-token
 ```
 
-Startup prints the **Local Connection URL**, **Remote Connection URL**, and a one-use `CODENOMAD_BOOTSTRAP_TOKEN`. Open `/auth/token` at the printed **Local Connection URL** on the host to redeem the token and save a persistent server password; on subsequent starts, omit `--generate-token` or supply `CODENOMAD_SERVER_PASSWORD`.
+Startup prints the **Local Connection URL**, **Remote Connection URL**, and a short-lived, one-use `CODENOMAD_BOOTSTRAP_TOKEN`. On the host, open `<Local Connection URL>/auth/token#<token>` to establish a local session. Set a persistent password in **Preferences → Remote Access** for future sign-ins, or start the server with `CODENOMAD_SERVER_PASSWORD`.
 
-The server binds to `127.0.0.1` by default (HTTPS prefers port `9898`; HTTP prefers port `9899`). For direct LAN HTTPS access, add `--host 0.0.0.0` (HTTP stays on `127.0.0.1` only). Remote devices on the HTTPS listener or over OpenTunnel authenticate with a one-time pairing link generated from **Preferences → Remote Access** or `/api/remote-control/pairings` (unpaired requests receive `pairingRequired`).
+The server binds to `127.0.0.1` by default. HTTPS prefers port `9898`; the private HTTP listener uses an available port by default, or prefers `9899` with `--http=true`. For direct LAN HTTPS access, add `--host 0.0.0.0`; HTTP stays on loopback. Remote devices on HTTPS or OpenTunnel authenticate with a one-time pairing link generated from **Preferences → Remote Access** or `/api/remote-control/pairings`.
 
 > **TLS certificates:** With HTTPS enabled (the default), the server generates a local self-signed CA that signs its server certificate. Binding `--host 0.0.0.0` does not add client-facing LAN hostnames or IPs automatically: pass them via `--tlsSANs` and trust the generated CA on each client device ([Use the generated local CA](https://codenomad.neuralnomadsai.org/en/remote-access.html#generated-certificates)), or supply a trusted certificate covering those names with `--tls-cert` and `--tls-key`. For loopback-only HTTP, pass `--https=false --http=true`.
 
@@ -169,7 +170,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for web bun
 
 | Package / Crate | Description |
 | --- | --- |
-| **[packages/rune-app](packages/rune-app)** | Native desktop (`codenomad-rune`), WebAssembly browser, and Android application |
+| **[packages/rune-app](packages/rune-app)** | Rune client for desktop, WebAssembly browsers, Android and iOS |
 | **[packages/server-rs](packages/server-rs)** | Rust backend server (`codenomad-rs`) — workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
 | **[crates/codenomad-client](crates/codenomad-client)** | Typed asynchronous HTTP/SSE/WebSocket client shared by native and `wasm32-unknown-unknown` builds |
 | **[crates/rune-theme-codenomad](crates/rune-theme-codenomad)** | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
@@ -190,9 +191,9 @@ cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-The client and server compile into separate Cargo target directories (`target/debug/` and `packages/server-rs/target/debug/`), and `codenomad-rune` auto-launches only a sibling `codenomad-rs` binary. To run locally, either copy `codenomad-rs` beside `codenomad-rune` and launch `codenomad-rune`, or start `CODENOMAD_SERVER_PASSWORD="dev-password" codenomad-rs serve --https=false --http=true` in one terminal, launch `codenomad-rune` with `RUNE_BACKEND=http://127.0.0.1:<port>`, and sign in with that password.
+By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. Copy `codenomad-rs` beside `codenomad-rune` for desktop autolaunch, or set `RUNE_BACKEND` to the URL printed by a separately launched server. See [Contributing](CONTRIBUTING.md#quick-start) for the plugin assets and local sign-in.
 
-Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and Node.js from [`.node-version`](.node-version) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly, and Android packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
+Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and Node.js from [`.node-version`](.node-version) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
 
 ---
 

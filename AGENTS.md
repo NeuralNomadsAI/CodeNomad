@@ -22,12 +22,12 @@ Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (serv
 
 - **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): `dev-docs/RUNE.md`.
 - **Missions** (server `missions/`; plugins `missions/`, `opencode/missions/`, `opencode/missions-plugin.ts`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; launch criteria, documents and Wayfinder human gates (its "Wayfinder human decision mark" section) `dev-docs/MISSIONS_RECURRING.md`.
-- **Questions, permissions and pending-request recovery** (interruption dock, conversation permission modes and receipts; server `sessions/`; Rune `shell/status_permissions*`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
+- **Questions, permissions and pending-request recovery** (server `sessions/`; Rune `interruption/`, `shell/status_permissions.rs` and `shell/status_permissions/`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
 - **Long text**: display bounds `dev-docs/TEXT_DISPLAY_BOUNDS.md`.
 - **Timeline, transcript scrolling and history search** (Rune `timeline/`): `dev-docs/SESSION_HISTORY_NAVIGATION.md`, `dev-docs/SESSION_HISTORY_QUERIES.md`.
-- **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar`): `dev-docs/UI_SHELL.md`.
+- **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar.rs`, `platform/titlebar/`): `dev-docs/UI_SHELL.md`.
 - **Session state and recovery** (saved activity reconciliation, blank-session cleanup): `dev-docs/SESSION_RECOVERY.md`.
-- **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
+- **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory.rs`, `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
 - **Settings and Preferences** (settings rows/actions, Preferences window and project context, Providers/Web search, Stats, notifications, bug report): `dev-docs/SETTINGS.md`; provider accounts and usage `dev-docs/PROVIDER_ACCOUNTS.md`; hotkeys `dev-docs/HOTKEYS.md`; palettes `dev-docs/PALETTE_SOURCES.md`; plugin controls `dev-docs/PLUGIN_CONTROLS.md`; right-panel customization and panel extensions `dev-docs/PANEL_EXTENSIONS.md`.
 - **Projects and tabs** (closing tabs, temporary workspaces, new-instance launcher, Git-unavailable mode): `dev-docs/PROJECTS.md`.
 - **Files panel and Git** (Workspace/Changes/Commits, file watches, Git init, whitespace filter; Rune `files/`, `git/`): `dev-docs/FILES_PANEL.md`.
@@ -60,7 +60,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 - Never stop the shared OpenCode daemon.
 
 ## Pull Requests
-- A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `dev`, and CI checks only its structure and links. Answer the non-blocking `help-update-reminder.yml` comment (English UI messages changed without `docs/help`) before merging: update the help, or confirm nothing user-facing is documented there.
+- A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `main`; `.github/workflows/help-update-reminder.yml` reminds PR authors when English catalogue changes arrive without help updates.
 - After a PR merges, remove its local worktree and branch; GitHub deletes the merged head branch (repository setting). Delete a remote branch you created only once its PR is merged or closed for good, and ask before deleting branches created by others or by automation.
 
 ## Commit Message Guidelines
