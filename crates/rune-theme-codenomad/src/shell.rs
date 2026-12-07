@@ -32,7 +32,7 @@ pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
 };
 
-// Solid's shell/storage.ts and instance-shell2.tsx own these layout breakpoints.
+// Shell layout breakpoints; `assets/theme.json` (`layout`) copies the right drawer's for fixtures.
 pub const CENTER_MIN: f32 = 390.0;
 pub const PANEL_MIN: [f32; 2] = [220.0, 200.0];
 pub const PANEL_DEFAULT: [f32; 2] = [340.0, 260.0];
@@ -1058,6 +1058,23 @@ mod tests {
                 .find(|item| item["k"] == "button" && item["t"] == "Older messages")
                 .unwrap_or_else(|| panic!("missing older button: {}", rt.a11y_json()));
             assert_eq!(button.get("dis") == Some(&serde_json::json!(true)), busy);
+        }
+    }
+
+    #[test]
+    fn theme_layout_copy_matches_the_shell() {
+        let theme: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/theme.json")).unwrap();
+        for (key, value) in [
+            ("rightDrawerWidth", PANEL_DEFAULT[1]),
+            ("minimumRightDrawerWidth", PANEL_MIN[1]),
+            ("minimumSessionCenterWidth", CENTER_MIN),
+        ] {
+            assert_eq!(
+                theme["layout"][key].as_f64(),
+                Some(f64::from(value)),
+                "{key}"
+            );
         }
     }
 }
