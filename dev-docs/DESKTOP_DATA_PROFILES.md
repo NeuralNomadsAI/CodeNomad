@@ -32,9 +32,9 @@ Evaluated by `codenomad_desktop_webview::parse_profile_name` (`crates/codenomad-
 
 ### Storage and read-only snapshot import
 
-Rune stores its own desktop window state, file drafts, draft blobs and profile locks under `<localData>/CodeNomad/rune/<scope>` (or `<localData>/CodeNomad/rune/default` for the default profile), where `<localData>` is `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` / `~/.local/share` on Linux:
+Rune stores its own desktop window state, file drafts and draft blobs under `<localData>/CodeNomad/rune/<scope>` (or `<localData>/CodeNomad/rune/default` for the default profile), where `<localData>` is `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` / `~/.local/share` on Linux:
 
-- `packages/rune-app/src/platform/storage/native.rs` (`Files`, `Store`) serializes window state, file drafts (`native/file_drafts.rs`), draft blobs (`native/draft_blobs.rs`) and restore policy (`native/profile_policy.rs`, `native/windows.rs`) under non-symlink directories locked with `state.lock`, `<scope>.profile.lock`, and `<scope>.host.lock`.
+- `packages/rune-app/src/platform/storage/native.rs` (`Files`, `Store`) serializes window state, file drafts (`native/file_drafts.rs`), draft blobs (`native/draft_blobs.rs`) and restore policy (`native/profile_policy.rs`, `native/windows.rs`) in non-symlink directories using `state.lock`. The profile and host locks sit beside the profile directory as `<localData>/CodeNomad/rune/<scope>.profile.lock` and `<localData>/CodeNomad/rune/<scope>.host.lock`, with `default` as the leaf for the default scope (`packages/rune-app/src/platform/data_profiles/presence.rs`, `packages/rune-app/src/platform/host/config.rs`).
 - `packages/rune-app/src/platform/data_profiles/presence.rs` publishes a cleanup witness (`participant.<pid>.rune-storage-<nonce>.json`) in the shared `client-state/election` directory and holds `<scope>.profile.lock` for the lifetime of the open profile.
 - `packages/rune-app/src/workspace/tauri_import.rs` performs a bounded, read-only import of existing desktop client-state snapshots (v1, v2, and v3 envelopes; 32 MiB root limit, 1 MiB partition limit, 256 MiB graph limit, 4096 keys) into Rune's own `CodeNomad/rune/` store on first open, without joining any shared publication or election protocol. It verifies plain non-symlink parent directories and checks root-file stability across reads. The first present shared snapshot is authoritative: `restoreEnabled: false` in a shared v1 or v2 snapshot stops import without falling back to another snapshot. In v3, the flag excludes its window record; the importer prefers the active window when valid and restore-enabled, then the newest valid restore-enabled window. With the shared snapshots absent, a recognized app-specific v1 snapshot with `restoreEnabled: false` blocks the entire app-specific fallback. The `tauri-import-blocked` marker and profiles prefixed with `trial-` or `compare-` block import.
 
@@ -47,7 +47,7 @@ Desktop scope layout (including files read for snapshot import):
 
 ## Automatic choice
 
-On a packaged launch without `CODENOMAD_PROFILE`/alias and without a usable remembered choice, `packages/rune-app/src/platform/data_profiles/selection.rs` and `transition.rs` decide read-only without prompting:
+On a release build without `CODENOMAD_PROFILE`/alias and without a usable remembered choice, `packages/rune-app/src/platform/data_profiles/selection.rs` and `transition.rs` decide read-only without prompting, including when the build is unpackaged:
 
 1. Checks the default profile and the `dev` and `dev-v2` scopes for the same config identity (32 MiB per root and 1 MiB per snapshot). A restore-enabled inline snapshot needs a workspace tab; a restore-enabled partitioned snapshot needs a valid session partition reference and at least one other partition key. Default app-specific snapshots are considered when `~/.codenomad/client-state/v2/client-state.json` is absent.
 2. None → default profile (`stable`). One → that profile. Several → the most recently modified client-state write (ties go to `stable`, then `dev`, then `dev-v2`).
@@ -63,7 +63,7 @@ Preferences → General's startup card (**Restore previous state**, `packages/ru
 
 - Size walks are read-only, never follow symlinks or junctions, and cap at `MAX_SCOPE_ENTRIES = 512` scopes per root, `MAX_SIZE_ENTRIES = 20_000` entries and `MAX_SIZE_DEPTH = 32` per profile (marking `size_complete = false` when capped).
 - A radio chooses the profile the next launch opens (`choose_next_launch`) among selectable profiles of the current configuration. **New profile** validates the `CODENOMAD_PROFILE` grammar and saves it to `choices.json` (creating its plain `scopes/<scope>` folder inside the lock so the remembered check retains it).
-- While the remembered next-launch profile differs from the open profile, **Restart in <name>** requests a relaunch (`relaunch` / `finish_relaunch`). When `CODENOMAD_PROFILE`, its alias or an unpackaged build pins the launch (`pinned`), selection controls are disabled while deletion of idle other profiles remains available.
+- While the remembered next-launch profile differs from the open profile, **Restart in <name>** requests a relaunch (`relaunch` / `finish_relaunch`). When `CODENOMAD_PROFILE`, its alias or a debug build (`cfg!(debug_assertions)`) pins the launch, selection controls are disabled while deletion of idle other profiles remains available.
 
 ### Deleting a profile
 
