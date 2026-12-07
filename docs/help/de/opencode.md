@@ -29,7 +29,7 @@ Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versuc
 
 ## Beim Systemstart starten {#login-start}
 
-Unter **Einstellungen → OpenCode** lässt **Beim Systemstart starten** das Betriebssystem den OpenCode-Dienst bei Ihrer Anmeldung im Hintergrund starten, auch wenn CodeNomad geschlossen ist. Die Einstellung bleibt aus, bis Sie sie einschalten, wirkt ab Ihrer nächsten Anmeldung und gilt für Ihr Konto auf dem Computer, auf dem der CodeNomad-Server läuft. Die konfigurierte Programmdatei wird gestartet; die Auswahl einer anderen unterstützten nativen Programmdatei aktualisiert die Startaufgabe.
+Unter **Einstellungen → OpenCode** lässt **Beim Systemstart starten** das Betriebssystem den OpenCode-Dienst bei Ihrer Anmeldung im Hintergrund starten, auch wenn CodeNomad geschlossen ist. Die Einstellung bleibt aus, bis Sie sie einschalten, wirkt ab Ihrer nächsten Anmeldung und gilt für Ihr Konto auf dem Computer, auf dem der CodeNomad-Server läuft. Die Auswahl einer anderen unterstützten Programmdatei aktualisiert den Starteintrag. Wird die neue Auswahl nicht unterstützt, startet der vorhandene Eintrag weiterhin die vorherige Programmdatei.
 
 | System | Was OpenCode startet | Nach einem Absturz |
 | --- | --- | --- |

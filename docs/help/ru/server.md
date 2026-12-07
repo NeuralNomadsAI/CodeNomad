@@ -57,7 +57,7 @@ codenomad-rs serve --generate-token
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-слушатель. Должен быть включён хотя бы один протокол: HTTPS или HTTP. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; значение `true` позволяет выбрать порт HTTP на петлевом интерфейсе. Иначе порт закрытого слушателя назначает ОС. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | Предпочтительно `9898`; `0` автоматически. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Действует только при явном включении HTTP; предпочтительно `9899`, `0` — автоматически. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Задаёт порт при явном включении HTTP; предпочтительно `9899`, `0` — автоматически. Недопустимое значение препятствует запуску даже с `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Не задан; закрытый ключ PEM, требует `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Не задан; сертификат PEM, требует `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Не задан; необязательная цепочка CA PEM для переданных сертификатов. |

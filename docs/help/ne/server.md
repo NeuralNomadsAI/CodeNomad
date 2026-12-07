@@ -57,7 +57,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener। HTTPS वा HTTP मध्ये कम्तीमा एउटा सक्रिय हुनुपर्छ। |
 | `--http <enabled>` | `CLI_HTTP` | `false`; loopback HTTP port छान्न `true` प्रयोग गर्नुहोस्। अन्यथा अपरेटिङ सिस्टमले निजी listener का लागि port तोक्छ। |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic। |
-| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP स्पष्ट रूपमा सक्रिय गर्दा मात्र लागू हुन्छ; `9899` प्राथमिक, `0` स्वतः। |
+| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP स्पष्ट रूपमा सक्रिय गर्दा पोर्ट तोक्छ; `9899` प्राथमिक हो र `0` ले स्वतः तोक्छ। अमान्य मान भए `--http=false` हुँदा पनि सर्भर सुरु हुँदैन। |
 | `--tls-key <path>` | `CLI_TLS_KEY` | unset; PEM private key, `--tls-cert` चाहिन्छ। |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | unset; PEM certificate, `--tls-key` चाहिन्छ। |
 | `--tls-ca <path>` | `CLI_TLS_CA` | unset; supplied certificate को ऐच्छिक PEM CA chain। |

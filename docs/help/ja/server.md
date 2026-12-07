@@ -57,7 +57,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `--https <enabled>` | `CLI_HTTPS` | `true`。HTTPS リスナー。HTTPS と HTTP の少なくとも一方を有効にする必要があります。 |
 | `--http <enabled>` | `CLI_HTTP` | `false`。`true` にするとループバック HTTP ポートを選べます。それ以外は OS が非公開リスナーのポートを割り当てます。 |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` を優先。`0` は自動。 |
-| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP を明示的に有効にした場合のみ適用。`9899` を優先し、`0` は自動割り当てです。 |
+| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP を明示的に有効にした場合のポートを指定します。`9899` を優先し、`0` は自動割り当てです。無効な値を指定すると、`--http=false` でも起動しません。 |
 | `--tls-key <path>` | `CLI_TLS_KEY` | 未設定。PEM 秘密鍵。`--tls-cert` が必要。 |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | 未設定。PEM 証明書。`--tls-key` が必要。 |
 | `--tls-ca <path>` | `CLI_TLS_CA` | 未設定。指定証明書用の任意の PEM CA チェーン。 |

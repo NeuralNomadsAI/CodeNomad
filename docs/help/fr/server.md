@@ -57,7 +57,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--https <enabled>` | `CLI_HTTPS` | `true` ; écoute HTTPS. Au moins l’un des deux protocoles, HTTPS ou HTTP, doit être activé. |
 | `--http <enabled>` | `CLI_HTTP` | `false` ; utilisez `true` pour pouvoir choisir le port HTTP de la boucle locale. Sinon, le système attribue un port à l’écoute privée. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` préféré ; `0` automatique. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | S’applique uniquement si HTTP est activé explicitement ; `9899` préféré, `0` automatique. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Définit le port si HTTP est activé explicitement ; `9899` préféré, `0` automatique. Une valeur invalide empêche le démarrage même avec `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Non défini ; clé privée PEM, nécessite `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Non défini ; certificat PEM, nécessite `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Non défini ; chaîne d’AC PEM facultative pour les certificats fournis. |
@@ -66,7 +66,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false` ; autorise la navigation sur tout le système de fichiers. Ce n’est pas un réglage de bac à sable pour l’agent. |
 | `--config <path>` | `CLI_CONFIG` | Valeur active résolue par défaut : `~/.config/codenomad/config.yaml`. Accepte un répertoire ou un fichier YAML pour un emplacement explicite. |
 | `--log-level <level>` | `CLI_LOG_LEVEL` | Niveau minimum du journal serveur : `trace`, `debug`, `info` (par défaut), `warn`, `error`. |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Fichier journal du serveur : `logs/server.log` sous le répertoire de configuration par défaut. `stdout` désactive la journalisation dans un fichier. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Fichier journal du serveur ; par défaut, `logs/server.log` dans le répertoire de configuration sélectionné par `--config`. `stdout` désactive la journalisation dans un fichier. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad` ; nom d’utilisateur d’authentification à l’exécution. Un fichier d’authentification conserve son nom enregistré quand aucun mot de passe d’exécution ne le remplace. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Non défini ; mot de passe limité à l’exécution, prioritaire sur le fichier d’authentification géré. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session` ; les caractères autres que lettres, chiffres, `_` et `-` deviennent `_`. |

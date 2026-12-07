@@ -6,6 +6,7 @@
 - Native capability recognition for unfamiliar version labels uses authenticated `/openapi.json` (`opencode/admission.rs`). See `dev-docs/OPENCODE_COMPATIBILITY.md` for consumed contracts.
 - Proxy authorization and HTTP dispatch must use the same live daemon connection. Recheck connection, workspace and physical checkout ownership at dispatch, including after waits and body preparation (`opencode/proxy/{admission,dispatch,mutation}.rs`). A late stream can retire only its own connection. Never retry a write through another contract or replay an unconfirmed mutation.
 - Session placement verifies `session.location.directory` and the owned workspace or linked checkout. Worktree deletion fences the same physical identity across proxy, file and Git writes (`worktrees/{ownership,fence}`).
+- Inbox list rows carry their timestamp at `time.created`. The native `session.inbox.enqueued` event carries it at top-level `created`; `crates/codenomad-client/src/inbox.rs` falls back to the event item's `time.created` if needed.
 
 ## Shared Lifecycle
 

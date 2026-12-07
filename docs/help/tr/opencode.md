@@ -29,7 +29,7 @@ Proje sekmesi kapatıldığında bağlantısı hemen kesilir ve CodeNomad sunucu
 
 ## Başlangıçta başlat {#login-start}
 
-**Ayarlar → OpenCode** içindeki **Başlangıçta başlat**, oturum açtığınızda işletim sisteminin OpenCode hizmetini arka planda başlatmasını sağlar; CodeNomad kapalıyken de çalışır. Siz açana kadar kapalı kalır, bir sonraki oturum açılışınızda etkinleşir ve CodeNomad sunucusunu çalıştıran bilgisayardaki hesabınız için geçerlidir. Yapılandırılmış yürütülebilir dosyayı başlatır; desteklenen başka bir yerel yürütülebilir dosya seçtiğinizde görev güncellenir.
+**Ayarlar → OpenCode** içindeki **Başlangıçta başlat**, oturum açtığınızda işletim sisteminin OpenCode hizmetini arka planda başlatmasını sağlar; CodeNomad kapalıyken de çalışır. Siz açana kadar kapalı kalır, bir sonraki oturum açılışınızda etkinleşir ve CodeNomad sunucusunu çalıştıran bilgisayardaki hesabınız için geçerlidir. Desteklenen başka bir yürütülebilir dosya seçtiğinizde başlangıç kaydı güncellenir. Yeni seçim desteklenmiyorsa mevcut kayıt önceki yürütülebilir dosyayı çalıştırmaya devam eder.
 
 | Sistem | OpenCode'u ne başlatır | Çökmeden sonra |
 | --- | --- | --- |

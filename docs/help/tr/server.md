@@ -57,7 +57,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyicisi. HTTPS veya HTTP seçeneklerinden en az biri etkin olmalıdır. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` tercih edilir; `0` otomatik. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Yalnızca HTTP açıkça etkinleştirildiğinde geçerlidir; `9899` tercih edilir, `0` otomatik atamadır. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP açıkça etkinleştirildiğinde bağlantı noktasını belirler; `9899` tercih edilir, `0` otomatik atamadır. Geçersiz bir değer, `--http=false` ile bile başlatmayı engeller. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Ayarlanmadı; PEM özel anahtarı, `--tls-cert` gerektirir. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Ayarlanmadı; PEM sertifikası, `--tls-key` gerektirir. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Ayarlanmadı; sağlanan sertifikalar için isteğe bağlı PEM CA zinciri. |

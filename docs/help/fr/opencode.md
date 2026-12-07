@@ -29,7 +29,7 @@ Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer
 
 ## Lancer au démarrage {#login-start}
 
-Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de lancer le service OpenCode en arrière-plan quand vous ouvrez votre session, même CodeNomad fermé. Le réglage reste désactivé tant que vous ne l’activez pas, prend effet à la prochaine ouverture de session et concerne votre compte sur l’ordinateur qui exécute le serveur CodeNomad. La tâche lance l’exécutable configuré et se met à jour si vous choisissez un autre exécutable natif pris en charge.
+Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de lancer le service OpenCode en arrière-plan quand vous ouvrez votre session, même CodeNomad fermé. Le réglage reste désactivé tant que vous ne l’activez pas, prend effet à la prochaine ouverture de session et concerne votre compte sur l’ordinateur qui exécute le serveur CodeNomad. Choisir un autre exécutable pris en charge met à jour l’enregistrement de démarrage. Si le nouveau choix n’est pas pris en charge, l’enregistrement existant continue de lancer l’exécutable précédent.
 
 | Système | Ce qui lance OpenCode | Après un plantage |
 | --- | --- | --- |

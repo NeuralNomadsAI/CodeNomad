@@ -57,7 +57,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `--https <enabled>` | `CLI_HTTPS` | `true`；HTTPS 监听器。HTTPS 和 HTTP 必须至少启用一项。 |
 | `--http <enabled>` | `CLI_HTTP` | `false`；设为 `true` 后可选择回环 HTTP 端口。否则由操作系统为专用监听器分配端口。 |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | 首选 `9898`；`0` 自动。 |
-| `--http-port <number>` | `CLI_HTTP_PORT` | 仅在显式启用 HTTP 时生效；首选 `9899`，`0` 表示自动分配。 |
+| `--http-port <number>` | `CLI_HTTP_PORT` | 显式启用 HTTP 时设置端口；首选 `9899`，`0` 表示自动分配。即使设置了 `--http=false`，无效值也会阻止启动。 |
 | `--tls-key <path>` | `CLI_TLS_KEY` | 未设置；PEM 私钥，要求 `--tls-cert`。 |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | 未设置；PEM 证书，要求 `--tls-key`。 |
 | `--tls-ca <path>` | `CLI_TLS_CA` | 未设置；所提供证书的可选 PEM CA 链。 |

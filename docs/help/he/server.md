@@ -57,7 +57,7 @@ codenomad-rs serve --generate-token
 | `--https <enabled>` | `CLI_HTTPS` | `true`; מאזין HTTPS. יש להפעיל לפחות אחד מהפרוטוקולים HTTPS או HTTP. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; השתמשו ב־`true` כדי לבחור את יציאת HTTP בלולאה המקומית. אחרת מערכת ההפעלה מקצה יציאה למאזין הפרטי. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` מועדפת; `0` אוטומטית. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | חל רק כאשר HTTP מופעל במפורש; `9899` מועדפת, `0` אוטומטית. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | מגדיר את היציאה כאשר HTTP מופעל במפורש; `9899` מועדפת, `0` להקצאה אוטומטית. ערך לא תקין מונע הפעלה גם עם `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | לא מוגדר; מפתח PEM פרטי, דורש `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | לא מוגדר; תעודת PEM, דורשת `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | לא מוגדר; שרשרת CA ב־PEM אופציונלית לתעודות שסופקו. |

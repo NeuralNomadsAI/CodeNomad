@@ -57,7 +57,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--https <enabled>` | `CLI_HTTPS` | `true`; listener HTTPS. Debe estar activado al menos uno de los dos protocolos, HTTPS o HTTP. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; usa `true` para poder elegir el puerto HTTP de bucle local. De lo contrario, el sistema operativo asigna un puerto al listener privado. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferido; `0` automático. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Solo se aplica si activas HTTP explícitamente; `9899` preferido, `0` automático. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Fija el puerto cuando activas HTTP explícitamente; `9899` es el preferido y `0` lo asigna automáticamente. Un valor no válido impide el inicio incluso con `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Sin definir; clave privada PEM, requiere `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Sin definir; certificado PEM, requiere `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Sin definir; cadena CA PEM opcional para certificados proporcionados. |

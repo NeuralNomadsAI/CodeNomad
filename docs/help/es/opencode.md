@@ -29,7 +29,7 @@ Al cerrar una pestaña de proyecto, se desvincula de inmediato y CodeNomad inten
 
 ## Iniciar al arrancar {#login-start}
 
-En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema inicie el servicio OpenCode en segundo plano cuando inicias sesión, incluso con CodeNomad cerrado. Permanece desactivado hasta que lo actives, se aplica desde tu próximo inicio de sesión y afecta a tu cuenta en el equipo que ejecuta el servidor CodeNomad. Inicia el ejecutable configurado; elegir otro ejecutable nativo compatible actualiza la tarea.
+En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema inicie el servicio OpenCode en segundo plano cuando inicias sesión, incluso con CodeNomad cerrado. Permanece desactivado hasta que lo actives, se aplica desde tu próximo inicio de sesión y afecta a tu cuenta en el equipo que ejecuta el servidor CodeNomad. Al elegir otro ejecutable compatible se actualiza el registro de inicio. Si el nuevo ejecutable no es compatible, el registro existente sigue iniciando el anterior.
 
 | Sistema | Qué inicia OpenCode | Tras un fallo |
 | --- | --- | --- |

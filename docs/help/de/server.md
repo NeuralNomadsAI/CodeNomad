@@ -57,7 +57,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-Listener. Mindestens eines der Protokolle HTTPS oder HTTP muss aktiviert sein. |
 | `--http <enabled>` | `CLI_HTTP` | `false`; mit `true` lässt sich der Loopback-HTTP-Port wählen. Andernfalls weist das Betriebssystem dem privaten Listener einen Port zu. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` bevorzugt; `0` automatisch. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | Gilt nur bei ausdrücklich aktiviertem HTTP; `9899` bevorzugt, `0` automatisch. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Legt bei ausdrücklich aktiviertem HTTP den Port fest; `9899` bevorzugt, `0` automatisch. Ein ungültiger Wert verhindert den Start auch mit `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Nicht gesetzt; privater PEM-Schlüssel, benötigt `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Nicht gesetzt; PEM-Zertifikat, benötigt `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Nicht gesetzt; optionale PEM-CA-Kette für bereitgestellte Zertifikate. |
