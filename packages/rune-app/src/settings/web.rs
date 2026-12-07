@@ -58,6 +58,8 @@ pub(super) struct Panel {
     opencode: opencode::Status,
     logging: opencode::logging::Logging,
     remote: remote::Remote,
+    #[cfg(test)]
+    pub(super) browser_host_gate: bool,
     info: info::Info,
     recording_shortcut: bool,
     shortcut_capture: super::shortcuts::editor::Capture,
@@ -505,6 +507,10 @@ impl Panel {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            #[cfg(test)]
+            if self.browser_host_gate {
+                return self.local(prefs);
+            }
             let _ = prefs;
             true
         }
@@ -633,6 +639,14 @@ pub(super) fn open_providers(s: &mut State) {
 
 pub(super) fn open_remote(s: &mut State) {
     open_section(s, Section::Remote);
+}
+
+fn approval_access(s: &mut State) -> Option<&mut super::remote::Remote> {
+    if pairing_required(s) {
+        return None;
+    }
+    let panel = &mut s.settings.web;
+    (panel.shown && panel.section == Section::Remote).then_some(&mut panel.remote)
 }
 
 pub(super) fn open_sidecars(s: &mut State) {
@@ -1269,6 +1283,7 @@ pub(super) fn view(
                             && panel.remote_ready(&s.settings.shared.borrow()))
                         .then_some(&mut panel.remote)
                     },
+                    approval_access,
                     |s: &mut State| &mut s.settings.web.remote,
                 ))
         }

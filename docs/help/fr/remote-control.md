@@ -84,7 +84,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | --- | --- |
 | Interface authentifiée normale, espaces de travail, conversations et SSE | Disponible à un appareil appairé. |
 | Connexion/déconnexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Indisponibles ; les identifiants d’appareil sont requis même si l’authentification directe est désactivée. |
-| État du Contrôle à distance | Lisible par un appareil appairé ; la gestion est indisponible. Démarrage/arrêt, création d’appairage, liste et révocation des appareils restent sur le chemin d’accès de l’hôte. |
+| État du Contrôle à distance | Les appareils appairés peuvent lire l’état. Via le tunnel, ils voient aussi la liste des appareils et les demandes d’accès en attente. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
 | Serveurs enregistrés et relais | Les clients distants authentifiés peuvent utiliser/gérer tous les serveurs enregistrés sur l’hôte si la fonction et ses capacités l’autorisent. Les nouveaux mots de passe/liens d’appairage nécessitent le Contrôle à distance ou HTTPS, pas le HTTP simple sur le réseau local. Voir [Serveurs enregistrés](remote-access.md#saved-servers). |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
 | Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |

@@ -1091,7 +1091,7 @@ impl Remote {
         access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
-        self.view_gated(shared, true, access, edit)
+        self.view_gated(shared, true, access, access, edit)
     }
 
     pub fn view_gated<S: 'static>(
@@ -1099,6 +1099,7 @@ impl Remote {
         shared: &Rc<RefCell<Preferences>>,
         host_ready: bool,
         access: fn(&mut S) -> Option<&mut Self>,
+        approval_access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
@@ -1156,17 +1157,19 @@ impl Remote {
             t("remoteControl.refresh"),
             !(available || approval_available) || busy,
             move |s: &mut S| {
-                let Some(state) = access(s) else {
+                let can_refresh_approval = approval_access(s).is_some();
+                let mut prefs = refresh_shared.borrow_mut();
+                if can_refresh_approval {
+                    prefs.device_approval.invalidate();
+                    if let Some(wake) = &prefs.main_wake {
+                        wake();
+                    }
+                }
+                drop(prefs);
+                let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
-                let mut prefs = refresh_shared.borrow_mut();
-                prefs.device_approval.invalidate();
-                if let Some(wake) = &prefs.main_wake {
-                    wake();
-                }
-                if !host_ready {
-                    return;
-                }
+                let prefs = refresh_shared.borrow();
                 let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
                     return;
                 };
@@ -1419,7 +1422,7 @@ impl Remote {
                 ))
             }))
             .children(devices_card)
-            .children(approval::view(self, shared, access, edit))
+            .children(approval::view(self, shared, approval_access, edit))
             .children(available.then(|| self.direct.view(shared, available, access, edit)))
     }
 }

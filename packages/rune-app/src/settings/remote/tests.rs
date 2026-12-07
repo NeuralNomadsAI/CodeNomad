@@ -212,13 +212,106 @@ async fn pump(rt: &mut Runtime<Harness>, label: &str, until: impl Fn(&Harness) -
     );
 }
 
-fn click(rt: &mut Runtime<Harness>, key: &str) {
+fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("missing element {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
+}
+
+#[test]
+fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
+    platform::block_on(async {
+        let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server_step = step.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let body = match (method, path) {
+                ("GET", "/api/meta") => json!({
+                    "serverId":"tunnel-host","apiContract":1,"localRequest":false,
+                    "capabilities":["remote-control","device-approval"]
+                }),
+                ("GET", "/api/remote-control/device-requests") => {
+                    let step = server_step.load(std::sync::atomic::Ordering::Acquire);
+                    let pending = (step < 2).then(|| json!({
+                        "id":format!("request-{step}"),"device":"Android · Chrome","createdAt":"2026-12-07T03:04:05Z"
+                    }));
+                    json!({"pending":pending,"devices":[]})
+                }
+                ("POST", "/api/remote-control/device-requests/decision") => {
+                    server_step.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    return (204, "application/json", String::new());
+                }
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        }).await;
+        let backend = Backend::unauthenticated(&server.base).unwrap();
+        backend.attest_server().await.unwrap();
+        let mut rt = crate::settings::web_tests::inline_runtime((1150.0, 900.0));
+        rt.update(|s, _| {
+            s.settings.web.browser_host_gate = true;
+            let mut prefs = s.settings.shared.borrow_mut();
+            prefs.bind(Some(backend.clone()));
+            prefs.main_wake = Some(s.wake.clone());
+            drop(prefs);
+            crate::settings::web::open_remote(s);
+        });
+        async fn wait_for(rt: &mut Runtime<crate::State>, backend: &Backend, key: &str) {
+            for _ in 0..100 {
+                rt.update(|s, _| {
+                    let mut prefs = s.settings.shared.borrow_mut();
+                    prefs.poll();
+                    prefs
+                        .device_approval
+                        .poll(Some(backend), None, true, &s.wake);
+                    s.settings.web.poll(&mut prefs, &s.wake, true);
+                });
+                rt.frame(0.02);
+                if rt.find(key).is_some() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("expected {key}");
+        }
+        wait_for(&mut rt, &backend, "device-approval-code-request-0").await;
+        assert!(rt.find("remote-control-start").is_none());
+        assert!(rt.find("remote-control-new-link").is_none());
+        click(&mut rt, "device-approval-code-request-0");
+        rt.paste("H6P3WD");
+        rt.frame(0.02);
+        click(&mut rt, "device-approve");
+        wait_for(&mut rt, &backend, "device-approval-code-request-1").await;
+        click(&mut rt, "device-refuse");
+        for _ in 0..100 {
+            if step.load(std::sync::atomic::Ordering::Acquire) == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let requests = server.log.lock().unwrap();
+        assert!(
+            !requests
+                .iter()
+                .any(|(_, path, _)| path == "/api/remote-control/status")
+        );
+        let decisions: Vec<Value> = requests
+            .iter()
+            .filter(|(method, path, _)| {
+                method == "POST" && path == "/api/remote-control/device-requests/decision"
+            })
+            .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(
+            decisions,
+            [
+                json!({"action":"approve","id":"request-0","code":"H6P3WD"}),
+                json!({"action":"refuse","id":"request-1"}),
+            ]
+        );
+    });
 }
 
 fn find_text(node: &Value, needle: &str) -> bool {

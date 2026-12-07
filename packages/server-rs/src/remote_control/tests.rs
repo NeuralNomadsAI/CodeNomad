@@ -134,20 +134,22 @@ fn build_app(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: 
     let settings =
         settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
     let native = opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
-    let mut app = App::new(
-        auth,
-        port,
-        dir.clone(),
-        dir.clone(),
-        false,
-        settings,
-        if approval { json!({"capabilities":["remote-control"],"serverId":Uuid::new_v4()}) } else { Value::Null },
-        native,
-        PathBuf::new(),
-        Some(devices),
-        files::watch::Watches::new(tx),
-    );
-    app.device_approval_enabled = approval;
+    let build = || {
+        App::new(
+            auth,
+            port,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            if approval { json!({"capabilities":["remote-control"],"serverId":Uuid::new_v4()}) } else { Value::Null },
+            native,
+            PathBuf::new(),
+            Some(devices),
+            files::watch::Watches::new(tx),
+        )
+    };
+    let app = if approval { crate::config::with_serve_for_test(build) } else { build() };
     let app = Arc::new(app);
     let remote_router = Router::new()
         .merge(auth::routes())

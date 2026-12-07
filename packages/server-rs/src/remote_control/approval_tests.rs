@@ -106,6 +106,24 @@ impl Fixture {
             .await
             .unwrap()
     }
+
+    async fn pair_until_full(&self, current: usize) {
+        for _ in current..32 {
+            let (status, link) = response_json(auth::devices::issue(State(self.app.clone()), Bytes::new()).await).await;
+            assert_eq!(status, Status::OK);
+            self.pair(link["url"].as_str().unwrap()).await;
+        }
+    }
+
+    async fn approve(&self, cookie: &str, ticket: &Value) -> Response {
+        let pending = self.snapshot(cookie).await;
+        self.post(DECISION)
+            .header(header::COOKIE, cookie)
+            .json(&json!({"action":"approve","id":pending["pending"]["id"],"code":ticket["code"]}))
+            .send()
+            .await
+            .unwrap()
+    }
 }
 
 impl Drop for Fixture {
@@ -241,6 +259,7 @@ async fn device_approval_tunnel_lifecycle_keeps_secrets_with_the_requester() {
     );
     assert_eq!(decide(&allow).send().await.unwrap().status(), Status::NO_CONTENT);
     assert_eq!(decide(&allow).send().await.unwrap().status(), Status::GONE);
+    assert_eq!(fx.snapshot(&paired).await["devices"].as_array().unwrap().len(), 1);
     let claim = fx.claim(&ticket["proof"]).await;
     let new_device = Fixture::cookie(&claim);
     assert_eq!(claim.headers()[header::CONNECTION], "close");
@@ -323,11 +342,7 @@ async fn device_approval_checks_disk_capacity_without_evicting_any_device() {
     let fx = Fixture::new(true).await;
     let paired = fx.pair(&fx.first_link).await;
     let ticket = fx.create().await;
-    for _ in 1..32 {
-        let (status, link) = response_json(auth::devices::issue(State(fx.app.clone()), Bytes::new()).await).await;
-        assert_eq!(status, Status::OK);
-        fx.pair(link["url"].as_str().unwrap()).await;
-    }
+    fx.pair_until_full(1).await;
     let before = fx.snapshot(&paired).await;
     let id = &before["pending"]["id"];
     let response = fx
@@ -343,6 +358,70 @@ async fn device_approval_checks_disk_capacity_without_evicting_any_device() {
     let after = fx.snapshot(&paired).await;
     let ids = |snap: Value| snap["devices"].as_array().unwrap().iter().map(|d| d["id"].clone()).collect::<Vec<_>>();
     assert_eq!(ids(before), ids(after));
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_claim_checks_capacity_after_approval() {
+    let fx = Fixture::new(true).await;
+    let paired = fx.pair(&fx.first_link).await;
+    let ticket = fx.create().await;
+    assert_eq!(fx.approve(&paired, &ticket).await.status(), Status::NO_CONTENT);
+    fx.pair_until_full(1).await;
+    let before = fx.snapshot(&paired).await;
+    let claim = fx.claim(&ticket["proof"]).await;
+    assert_eq!(claim.status(), Status::CONFLICT);
+    assert!(claim.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(claim.json::<Value>().await.unwrap()["code"], "approval_full");
+    let after = fx.snapshot(&paired).await;
+    let ids = |snap: Value| snap["devices"].as_array().unwrap().iter().map(|d| d["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(before), ids(after));
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_stop_leaves_no_unclaimed_device() {
+    let fx = Fixture::new(true).await;
+    let paired = fx.pair(&fx.first_link).await;
+    let ticket = fx.create().await;
+    assert_eq!(fx.approve(&paired, &ticket).await.status(), Status::NO_CONTENT);
+    assert_eq!(fx.snapshot(&paired).await["devices"].as_array().unwrap().len(), 1);
+    stop_route(State(fx.app.clone())).await;
+    let disk: Value =
+        serde_json::from_slice(&std::fs::read(fx.app.data.join("remote-control-devices.json")).unwrap()).unwrap();
+    assert_eq!(disk["devices"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn device_approval_refusal_checks_revocation_by_another_backend() {
+    let fx = Fixture::new(true).await;
+    let paired = fx.pair(&fx.first_link).await;
+    let ticket = fx.create().await;
+    let snapshot = fx.snapshot(&paired).await;
+    let actor = snapshot["devices"][0]["id"].as_str().unwrap().to_owned();
+    let other = build_test_app(&fx.app.data, vec![], false);
+    let revoked = auth::devices::revoke(State(other), RoutePath(actor)).await;
+    assert_eq!(revoked.status(), Status::NO_CONTENT);
+    // Transport authentication still has a warm last-seen entry in the first backend.
+    let auth: Value = fx
+        .at(Method::GET, "/api/auth/status")
+        .header(header::COOKIE, &paired)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(auth["authenticated"], true);
+    let response = fx
+        .post(DECISION)
+        .header(header::COOKIE, &paired)
+        .json(&json!({"action":"refuse","id":snapshot["pending"]["id"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::UNAUTHORIZED);
+    assert_eq!(fx.claim(&ticket["proof"]).await.json::<Value>().await.unwrap()["state"], "pending");
     stop_route(State(fx.app.clone())).await;
 }
 
@@ -383,6 +462,7 @@ async fn device_approval_refuses_authority_lost_while_waiting_for_registry() {
 #[tokio::test]
 async fn device_approval_bench_refuses_even_on_an_active_tunnel() {
     let fx = Fixture::new(false).await;
+    assert!(!fx.app.device_approval_enabled);
     fx.pair(&fx.first_link).await;
     let response = fx.post(ROOT).send().await.unwrap();
     assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE);

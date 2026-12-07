@@ -1,8 +1,5 @@
 //! Short-lived tunnel pairing requests. Only the requester gets the code and claim proof.
-use super::{
-    Device, Devices, Duration, Instant, Status, Uuid, device_cookie, device_name, entropy, hash, make_device,
-    try_mutate_persisted_async,
-};
+use super::{Device, Devices, Document, Duration, Instant, Status, Uuid, device_cookie, device_name, entropy, hash};
 use crate::{
     Shared,
     auth::{Principal, remote::DeviceAdmission, tls::Channel},
@@ -20,8 +17,9 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use subtle::ConstantTimeEq;
 
-mod saved;
-pub(super) use saved::exchange as exchange_saved_grant;
+mod decision;
+mod redemption;
+pub(super) use redemption::exchange_saved_grant;
 
 const ROOT: &str = "/api/remote-control/device-requests";
 const CLAIM: &str = "/api/remote-control/device-requests/claim";
@@ -34,7 +32,7 @@ pub(in crate::auth) fn routes() -> Router<Shared> {
     Router::new()
         .route(ROOT, get(snapshot).post(create))
         .route(CLAIM, post(claim))
-        .route(DECISION, post(decide))
+        .route(DECISION, post(decision::decide))
         .layer(DefaultBodyLimit::max(1024))
 }
 
@@ -76,18 +74,18 @@ struct Pending {
     ticket: Ticket,
     code: [u8; 32],
     failures: u8,
-    saving: bool,
+    deciding: bool,
 }
 
 struct Receipt {
     ticket: Ticket,
-    approved: Option<Approved>,
+    approved: Option<Approval>,
 }
 
-#[derive(Clone)]
-enum Approved {
-    Device(Uuid, String),
-    SavedServer { approver: DeviceAdmission, name: String },
+struct Approval {
+    approver: DeviceAdmission,
+    principal: Principal,
+    name: String,
 }
 
 #[derive(Default)]
@@ -104,7 +102,7 @@ impl Requests {
     }
 
     pub(super) fn prune(&mut self, now: Instant) -> bool {
-        let expired = self.pending.as_ref().is_some_and(|p| !p.saving && p.ticket.until <= now);
+        let expired = self.pending.as_ref().is_some_and(|p| !p.deciding && p.ticket.until <= now);
         if expired {
             self.pending = None;
         }
@@ -133,13 +131,13 @@ impl Requests {
             ticket: Ticket { proof: hash(&proof), until: now + LIFETIME, origin, saved_server },
             code: hash(&code),
             failures: 0,
-            saving: false,
+            deciding: false,
         });
         self.next_creation = Some(now + COOLDOWN);
         Ok(json!({"proof":proof, "code":code, "expiresIn":LIFETIME.as_secs()}))
     }
 
-    fn finish(&mut self, id: Uuid, approved: Option<Approved>) {
+    fn finish(&mut self, id: Uuid, approved: Option<Approval>) {
         if self.pending.as_ref().is_some_and(|p| p.details.id == id) {
             let pending = self.pending.take().unwrap();
             if pending.ticket.until > Instant::now() {
@@ -252,45 +250,50 @@ async fn claim(
     }
     let proof = hash(&input.proof);
     let now = Instant::now();
-    let mut d = devices.lock().unwrap();
-    if !available(&d) {
-        return Refusal::Unavailable.into_response();
-    }
-    if d.approvals.pending.as_ref().is_some_and(|p| p.ticket.matches(&proof, &channel, now)) {
-        return json_response(json!({"state":"pending"}));
-    }
-    let Some(index) = d.approvals.receipts.iter().position(|r| r.ticket.matches(&proof, &channel, now)) else {
-        return Refusal::Expired.into_response();
-    };
-    if let Some(Approved::SavedServer { approver, .. }) = &d.approvals.receipts[index].approved {
-        return json_response(if current_approver(&app, &d, *approver) {
-            json!({"state":"approvedForServer"})
-        } else {
-            json!({"state":"refused"})
-        });
-    }
-    if d.approvals.receipts[index].approved.is_none() {
-        return json_response(json!({"state":"refused"}));
-    }
-    match d.approvals.receipts.remove(index).and_then(|r| r.approved) {
-        Some(Approved::Device(id, token)) if d.is_paired(id, None) => {
-            // The browser may have used this socket before signing out of a different device.
-            (
-                [
-                    (header::CACHE_CONTROL, "no-store".to_owned()),
-                    (header::SET_COOKIE, device_cookie(&token)),
-                    (header::CONNECTION, "close".to_owned()),
-                ],
-                Json(json!({"state":"approved"})),
-            )
-                .into_response()
+    let receipt = {
+        let mut d = devices.lock().unwrap();
+        if !available(&d) {
+            return Refusal::Unavailable.into_response();
         }
-        _ => json_response(json!({"state":"refused"})),
+        if d.approvals.pending.as_ref().is_some_and(|p| p.ticket.matches(&proof, &channel, now)) {
+            return json_response(json!({"state":"pending"}));
+        }
+        let Some(index) = d.approvals.receipts.iter().position(|r| r.ticket.matches(&proof, &channel, now)) else {
+            return Refusal::Expired.into_response();
+        };
+        let receipt = &d.approvals.receipts[index];
+        let Some(approval) = &receipt.approved else {
+            return json_response(json!({"state":"refused"}));
+        };
+        if receipt.ticket.saved_server {
+            return json_response(
+                if approval.principal.live().is_ok() && current_approver(&app, &d, approval.approver) {
+                    json!({"state":"approvedForServer"})
+                } else {
+                    json!({"state":"refused"})
+                },
+            );
+        }
+        d.approvals.receipts.remove(index).unwrap()
+    };
+    match redemption::redeem(&app, channel, receipt).await {
+        // The browser may have used this socket before signing out of a different device.
+        Ok((_, token)) => (
+            [(header::SET_COOKIE, device_cookie(&token)), (header::CONNECTION, "close".to_owned())],
+            json_response(json!({"state":"approved"})),
+        )
+            .into_response(),
+        Err(Refusal::Unauthorized) => json_response(json!({"state":"refused"})),
+        Err(error) => error.into_response(),
     }
 }
 
 fn current_approver(app: &Shared, d: &Devices, admission: DeviceAdmission) -> bool {
     d.is_paired(admission.id, None) && app.previews.logout_epoch(admission.id) == admission.logout_epoch
+}
+
+fn persisted_approver(doc: &Document, id: Uuid) -> Result<&Device, Refusal> {
+    doc.devices.iter().find(|d| d.id == id && d.origin.is_none() && d.live()).ok_or(Refusal::Unauthorized)
 }
 
 async fn snapshot(
@@ -310,149 +313,11 @@ async fn snapshot(
         .approvals
         .pending
         .as_ref()
-        .filter(|p| p.ticket.until > Instant::now() && p.ticket.origin == channel.origin && !p.saving)
+        .filter(|p| p.ticket.until > Instant::now() && p.ticket.origin == channel.origin && !p.deciding)
         .map(|p| &p.details);
     let devices: Vec<_> =
         d.doc.devices.iter().filter(|device| device.origin.is_none() && device.live()).map(Device::public).collect();
     json_response(json!({"pending":pending, "devices":devices}))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", tag = "action", deny_unknown_fields)]
-enum Decision {
-    Approve { id: Uuid, code: String },
-    Refuse { id: Uuid },
-}
-
-fn check_code(d: &mut Devices, id: Uuid, code: &str) -> Result<String, Refusal> {
-    let pending = d.approvals.pending.as_mut().unwrap();
-    let code = code.trim();
-    if code.len() == 6 && bool::from(hash(&code.to_ascii_uppercase()).ct_eq(&pending.code)) {
-        pending.saving = true;
-        return Ok(pending.details.device.clone());
-    }
-    pending.failures += 1;
-    let exhausted = pending.failures >= 5;
-    let limit = d.failure();
-    if exhausted {
-        d.approvals.finish(id, None);
-    }
-    match limit.or(exhausted.then_some(60)) {
-        Some(seconds) => Err(Refusal::Limited(seconds)),
-        None => Err(Refusal::Incorrect),
-    }
-}
-
-fn pending_for(p: &Pending, id: Uuid, channel: &Channel) -> bool {
-    p.details.id == id && p.ticket.origin == channel.origin && p.ticket.until > Instant::now()
-}
-
-async fn decide(
-    State(app): State<Shared>,
-    Extension(channel): Extension<Channel>,
-    Extension(admission): Extension<DeviceAdmission>,
-    Extension(principal): Extension<Principal>,
-    Json(input): Json<Decision>,
-) -> Response {
-    let Some(devices) = app.devices.as_ref().filter(|_| enabled(&app, &channel)) else {
-        return Refusal::Unavailable.into_response();
-    };
-    let (id, code) = match input {
-        Decision::Approve { id, code } => (id, Some(code)),
-        Decision::Refuse { id } => (id, None),
-    };
-    let checked = {
-        let mut d = devices.lock().unwrap();
-        if principal.live().is_err() || !current_approver(&app, &d, admission) {
-            return Refusal::Unauthorized.into_response();
-        }
-        if !d.approvals.pending.as_ref().is_some_and(|p| pending_for(p, id, &channel) && !p.saving) {
-            return Refusal::Expired.into_response();
-        }
-        if let Some(code) = code {
-            match check_code(&mut d, id, &code) {
-                Ok(name) if d.approvals.pending.as_ref().is_some_and(|p| p.ticket.saved_server) => {
-                    if d.paired_count() >= 32 {
-                        d.approvals.finish(id, None);
-                        Err(Refusal::Full)
-                    } else {
-                        d.approvals.finish(id, Some(Approved::SavedServer { approver: admission, name }));
-                        Ok(None)
-                    }
-                }
-                checked => checked.map(Some),
-            }
-        } else {
-            d.approvals.finish(id, None);
-            Ok(None)
-        }
-    };
-    let name = match checked {
-        Ok(Some(name)) => name,
-        Ok(None) => {
-            changed(&app);
-            return Status::NO_CONTENT.into_response();
-        }
-        Err(error) => {
-            if matches!(error, Refusal::Limited(_) | Refusal::Full) {
-                changed(&app);
-            }
-            return error.into_response();
-        }
-    };
-    // Let an admitted registry write settle even if the deciding client disconnects.
-    let result = tokio::spawn(async move {
-        let devices = app.devices.as_ref().unwrap();
-        let app_at_write = app.clone();
-        let result = try_mutate_persisted_async(devices, move |doc| {
-            if !live_tunnel(&app_at_write, &channel) {
-                return Err(Refusal::Unauthorized);
-            }
-            let d = app_at_write.devices.as_ref().unwrap().lock().unwrap();
-            if principal.live().is_err() || !current_approver(&app_at_write, &d, admission) {
-                return Err(Refusal::Unauthorized);
-            }
-            if !d.approvals.pending.as_ref().is_some_and(|p| pending_for(p, id, &channel) && p.saving) {
-                return Err(Refusal::Expired);
-            }
-            let approver = doc
-                .devices
-                .iter()
-                .find(|d| d.id == admission.id && d.origin.is_none() && d.live())
-                .ok_or(Refusal::Unauthorized)?;
-            let (device, token) =
-                make_device(name, None, false, Some(approver.name.clone())).map_err(|_| Refusal::Unavailable)?;
-            doc.devices.retain(Device::live);
-            if doc.devices.len() >= 32 {
-                return Err(Refusal::Full);
-            }
-            let id = device.id;
-            doc.devices.push(device);
-            Ok((id, token))
-        })
-        .await
-        .unwrap_or(Err(Refusal::Unavailable));
-        {
-            let mut d = devices.lock().unwrap();
-            match &result {
-                Ok((device, token)) => d.approvals.finish(id, Some(Approved::Device(*device, token.clone()))),
-                Err(Refusal::Full) => d.approvals.finish(id, None),
-                Err(_) => {
-                    if let Some(p) = d.approvals.pending.as_mut().filter(|p| p.details.id == id) {
-                        p.saving = false;
-                    }
-                }
-            }
-        }
-        changed(&app);
-        result.map(|_| ())
-    })
-    .await
-    .unwrap_or(Err(Refusal::Unavailable));
-    match result {
-        Ok(()) => Status::NO_CONTENT.into_response(),
-        Err(error) => error.into_response(),
-    }
 }
 
 #[cfg(test)]
@@ -477,4 +342,24 @@ fn device_approval_ticket_expires_on_its_own_channel() {
     assert!(!ticket.matches(&proof, &channel, now + LIFETIME));
     assert!(requests.prune(now + LIFETIME));
     assert!(requests.create(origin.into(), "Other device".into(), false, now + LIFETIME).is_ok());
+}
+
+#[cfg(test)]
+#[test]
+fn device_approval_unclaimed_receipt_expires_at_the_request_deadline() {
+    let mut requests = Requests::default();
+    let now = Instant::now();
+    requests.create("https://tunnel.example".into(), "Test device".into(), false, now).unwrap();
+    let id = requests.pending.as_ref().unwrap().details.id;
+    requests.finish(
+        id,
+        Some(Approval {
+            approver: DeviceAdmission { id: Uuid::new_v4(), logout_epoch: 0 },
+            principal: Principal(Default::default()),
+            name: "Test device".into(),
+        }),
+    );
+    assert_eq!(requests.receipts.len(), 1);
+    requests.prune(now + LIFETIME);
+    assert!(requests.receipts.is_empty());
 }

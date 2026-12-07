@@ -84,7 +84,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | --- | --- |
 | Normal authenticated UI, workspaces, conversations and SSE | Available to a paired device. |
 | Password login/logout, password changes, local token bootstrap | Unavailable; device credentials are required even if direct authentication is disabled. |
-| Remote Control status | Readable by a paired device; management is unavailable. Start/Stop, pairing creation, device list and revocation stay on the host access path. |
+| Remote Control status | Paired devices can read the status. On the tunnel, they can also see the device list and pending access requests. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
 | Saved servers and backend relay | Authenticated remote clients can use/manage all host-saved servers when the feature and host capabilities allow it. New server passwords/pairing links require Remote Control or HTTPS, not plain LAN HTTP. See [saved servers](remote-access.md#saved-servers). |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
 | SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |

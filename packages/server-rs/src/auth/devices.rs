@@ -602,10 +602,14 @@ where
     R: Send + 'static,
     F: FnOnce(&mut Document) -> R + Send + 'static,
 {
-    try_mutate_persisted_async(devices, move |doc| Ok(update(doc))).await?
+    try_mutate_persisted_async(devices, true, move |doc| Ok(update(doc))).await?
 }
 
-async fn try_mutate_persisted_async<R, E, F>(devices: &Arc<Lock<Devices>>, update: F) -> Result<Result<R, E>, String>
+async fn try_mutate_persisted_async<R, E, F>(
+    devices: &Arc<Lock<Devices>>,
+    allow_missing: bool,
+    update: F,
+) -> Result<Result<R, E>, String>
 where
     R: Send + 'static,
     E: Send + 'static,
@@ -625,7 +629,8 @@ where
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
-                    None => fallback,
+                    None if allow_missing => fallback,
+                    None => return Err("Missing device registry".into()),
                 };
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));

@@ -84,7 +84,7 @@ paired device ले समान ownership जाँचअन्तर्गत
 | --- | --- |
 | सामान्य authenticated UI, workspace, कुराकानी र SSE | paired device लाई उपलब्ध। |
 | password login/logout, password परिवर्तन, local token bootstrap | अनुपलब्ध; direct authentication disabled भए पनि device credential चाहिन्छ। |
-| Remote Control status | paired device ले पढ्न सक्छ; management अनुपलब्ध। Start/Stop, pairing सिर्जना, device सूची र revocation host access path मै रहन्छन्। |
+| Remote Control status | जोडिएका उपकरणले स्थिति पढ्न सक्छन्। टनेलमार्फत उपकरणको सूची र बाँकी पहुँच अनुरोधहरू पनि देखिन्छन्। रिमोट कन्ट्रोल सुरु वा बन्द गर्न, जोडी लिङ्क बनाउन र उपकरणको पहुँच रद्द गर्न होस्टमा पहुँच चाहिन्छ। |
 | बचत गरिएका सर्भर र ब्याकएन्ड रिले | सुविधा र होस्टको क्षमताले अनुमति दिँदा प्रमाणीकृत रिमोट क्लाइन्टहरूले होस्टमा बचत भएका सबै सर्भर प्रयोग/व्यवस्थापन गर्न सक्छन्। नयाँ सर्भर पासवर्ड वा जोडी बनाउने लिङ्कका लागि रिमोट कन्ट्रोल वा HTTPS चाहिन्छ, साधारण LAN HTTP होइन। [बचत भएका सर्भर](remote-access.md#saved-servers) हेर्नुहोस्। |
 | desktop remote window र window proxy | होस्टमा मात्र (`/api/remote-proxy/`)। |
 | SideCar सामग्री र WebSocket (`/sidecars/`) | टनेलबाट उपलब्ध छैन। Loopback प्रयोग गर्नुहोस् वा होस्टमा [SideCar को प्रत्यक्ष HTTPS पहुँच](browser-sidecars.md#register-sidecar) खोल्नुहोस्। |
