@@ -22,7 +22,7 @@ export const invocation = {
       output: { type: "string", enum: ["present", "absent", "unconfirmed"] },
     },
     invoke: { input: { type: "object" }, output: { type: "string" } },
-    prepare: { input: { type: "object" }, output: { type: "string" } },
+    mutate: { input: { type: "object" }, output: { type: "string" } },
     panelShape: { input: { type: "object" }, output: CODENOMAD_MISSIONS_RPC.methods.panelPage.output },
   },
   events: {},
@@ -39,9 +39,9 @@ export function withMissionTools(run, options) {
   let holdNext = false
   return withMissions({
     ...options,
-    // Preparation can spend 30 s proving ownership before the 95 s bridge call.
+    // Managed delegation makes two bridge calls, each with a 30 s probe and 95 s dispatch.
     nativeRequestTimeout: (method, pathname) =>
-      method === "POST" && pathname === `/api/rpc/${invocation.id}/prepare` ? 150_000 : undefined,
+      method === "POST" && pathname === `/api/rpc/${invocation.id}/mutate` ? 300_000 : undefined,
     async respond(request, response) {
       const session = response.req.headers["x-fixture-session"]
       if (response.req.headers["x-fixture-kind"] !== "primary") return
@@ -92,7 +92,7 @@ export function withMissionTools(run, options) {
                 ? "present" : "unconfirmed"
             }),
             invoke,
-            prepare: input => invoke({ ...input, tool: "prepare" }),
+            mutate: invoke,
             panelShape: input => Effect.succeed(input),
           })
         }) })
@@ -107,9 +107,11 @@ export function withMissionTools(run, options) {
     const invokeRpc = client.rpc(invocation)
     await until(async () => (await rpc.snapshot({}, { location, signal })).missions, "Missions journal is available")
     const invoke = async (tool, input, sessionID, callID = `fixture-${tool}`) => {
-      const call = { input, sessionID, callID }
-      const raw = tool === "prepare" ? await invokeRpc.prepare(call, { location, signal })
-        : await invokeRpc.invoke({ ...call, tool }, { location, signal })
+      const readOnly = tool === "inspect" && input?.start === undefined
+        || tool === "program" && input?.action === "list"
+        || ["configure", "control", "delete", "settings"].includes(tool) && input?.action === "read"
+      const method = readOnly ? "invoke" : "mutate"
+      const raw = await invokeRpc[method]({ tool, input, sessionID, callID }, { location, signal })
       const result = JSON.parse(raw)
       if (typeof result.fixtureToolError === "string") throw new Error(result.fixtureToolError)
       if (result.mission) return result
