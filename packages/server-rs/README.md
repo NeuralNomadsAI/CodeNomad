@@ -59,6 +59,8 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 
 ## Develop
 
+Run from the repository root:
+
 ```sh
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 fmt --manifest-path packages/server-rs/Cargo.toml -- --check

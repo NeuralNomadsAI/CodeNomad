@@ -2,7 +2,7 @@
 
 ## Agent conventions
 
-Rune opens Preferences in a secondary native desktop window (`packages/rune-app/src/settings/window.rs`) and inline on web and mobile (`settings/web.rs`). `settings/responsive.rs` defines the section order. `settings/host_support.rs` and each project-scoped section gate controls using the attached backend's metadata ([route families](architecture.md#server-metadata-contract)); if the selected section becomes unavailable, Preferences selects General.
+Rune opens Preferences in a secondary native desktop window (`packages/rune-app/src/settings/window.rs`) and inline on web and mobile (`settings/web.rs`). `settings/responsive.rs` defines the section order. `settings/host_support.rs` and project-scoped sections use the attached backend's metadata ([route families](architecture.md#server-metadata-contract)). Preferences falls back to General when the selected section becomes unavailable. Config Files stays selected while its draft is dirty.
 
 `settings/preferences/` keeps Config, State and Server owner snapshots and their pending choices separate. A reattested matching server retains its queued choices; different or unverified authority clears the documents. Retry reads the owner before sending only unconfirmed choices. Failed custom palette writes require a new explicit gesture. Closing desktop Preferences drains each owner's pending writes within its own deadline and reports unconfirmed writes; dirty palette, Config Files or Memory drafts retain discard confirmation. Native window close defers through Preferences while these guards apply (`settings/view/lifecycle.rs`); inline Settings can hide while shared writes settle. See [cache refresh rules](CACHE_REFRESH_CONVENTIONS.md#common-rules).
 

@@ -36,7 +36,7 @@ CodeNomad is a **desktop, browser, and mobile workspace for OpenCode V2** — bu
 
 ### 🖥️ Desktop and mobile apps
 
-Download the package for your platform from [Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases). Stable releases use `vX.Y.Z` or `rune-vX.Y.Z` tags; preview builds use `vX.Y.Z-dev-*` and alpha builds use `vX.Y.Z-alpha-*`.
+For CodeNomad 2.0, choose a published `v2.0.0-dev-*` Preview from [Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases), or choose a 2.0 Stable tag (`v2.0.0` or `rune-v2.0.0`) once available. Check the release tag: CodeNomad 1.x also uses the package names below. Alpha builds use `vX.Y.Z-alpha-*` tags.
 
 | Platform | Package | Architectures | Notes |
 | --- | --- | --- | --- |

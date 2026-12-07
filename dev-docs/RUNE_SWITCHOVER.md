@@ -16,7 +16,7 @@ Before promoting changes to `main`:
 
 1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.
 2. Check the applicable desktop, server, version and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
-3. Verify signed desktop Preview and Stable update offers and `codenomad-rs --upgrade`. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
+3. Verify signed desktop Preview and Stable update offers. For standalone server offers, use `codenomad-rs upgrade preview --check` and `codenomad-rs upgrade stable --check`. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 
 ## Promote 2.0 to Stable
 
@@ -28,4 +28,5 @@ Before promoting changes to `main`:
 
 1. Pause further stable promotions and cancel any in-progress release jobs for the affected commit. Check whether its draft was published.
 2. Restore the last known-good `main` tree through a revert PR, or land a verified correction if it is ready. Keep released tags and artifacts immutable.
-3. If the affected release reached stable downloads or update feeds, withdraw it from stable distribution. Run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and update offers. Already-updated installations need a corrective release with a higher version or their installation-specific rollback.
+3. If the affected release is public, decide which feeds to withdraw it from. Marking it as a prerelease withdraws it from Stable while leaving it eligible on Preview and Alpha. For all-feed withdrawal, remove it from the public release listing.
+4. After withdrawal, run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and offers on the affected feeds. Already-updated installations need a corrective release with a higher version or their installation-specific rollback.

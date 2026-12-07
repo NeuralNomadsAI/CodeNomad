@@ -270,14 +270,16 @@ Release resolution requires `GITHUB_ACTIONS=true` and `GH_TOKEN`. For local buil
 omit `--release` or pass the fixture. The resolver lists every release page
 (`per_page=100`, at most 10 pages, 20-second timeout per request, no redirects) and
 follows a `Link` `rel="next"` only to `https://api.github.com` release listings of
-this repository. `selectRelease` chooses one stable release across
-`vMAJOR.MINOR.PATCH` and `rune-vMAJOR.MINOR.PATCH` tags, newest publication first.
-It requires exactly one uploaded, positive-size asset at the expected repository
-URL for each `downloads.json` entry. Incomplete newer candidates produce a notice
-with their missing files. Malformed metadata (including duplicate candidate tags
-or asset names), request failures or absence of a complete release fail publishing
-and leave the deployed site live. The resolver revalidates the output and reads
-only release metadata; keep binaries out of this job.
+this repository. `selectRelease` checks all release records and rejects duplicate
+stable candidate tags. It examines `vMAJOR.MINOR.PATCH` and
+`rune-vMAJOR.MINOR.PATCH` candidates newest publication first and stops at the
+first complete release. For each examined candidate, it rejects duplicate
+matches for expected `downloads.json` names and requires one uploaded,
+positive-size asset at the expected URL per entry. Incomplete newer candidates
+produce a notice with their missing files. Invalid metadata, request failures or
+absence of a complete release fail publishing and leave the deployed site live.
+The resolver revalidates the output and reads only release metadata; keep
+binaries out of this job.
 
 Tests run the resolver offline against trimmed recordings of the release listing,
 `scripts/fixtures/help-release-api-page1.json` and `help-release-api-page2.json`,
