@@ -287,6 +287,9 @@ plugin.
 
 Run from the repository root with the npm workspace dependencies installed.
 The native fixture consumes the built pruning bundle and an isolated CLI.
+On Windows and macOS, build `codenomad-fixture-job` or set
+`CODENOMAD_FIXTURE_JOB_EXE` to its absolute path before running the native
+check (see [native fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures)).
 
 ```powershell
 node --import tsx --test 'packages/opencode-plugins/src/opencode/session-pruning/*.test.ts'

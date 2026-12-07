@@ -93,9 +93,12 @@ project scans.
 
 The completed question card reads native input and `metadata.answers`
 (`packages/rune-app/src/chat/tools/question.rs`). Durable permission receipts
-are separate read-only annotations in `packages/rune-app/src/chat/receipts/`:
-per-message receipts render only on assistant rows, and the session-level
-disclosure holds unanchored receipts. Receipt-change events dirty the
+are separate read-only annotations. Rune appends per-message receipts only
+to assistant rows, outside tool rendering; the session-level disclosure holds
+unanchored receipts. Message copy, search and speech use native message bodies
+and parts, separate from the annotations
+(`packages/rune-app/src/chat/reading/anchor.rs`,
+`packages/rune-app/src/chat/receipts/tests.rs`). Receipt-change events dirty the
 affected cached pages and reconnect dirties all receipt pages. A completion
 overtaken by invalidation is discarded; an on-screen entry rereads when its
 in-flight read settles.

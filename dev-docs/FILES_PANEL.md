@@ -71,14 +71,17 @@ needs confirmation (`packages/rune-app/src/files/document/editor/save.rs`).
 Explicit **Refresh** of a dirty file asks for discard confirmation. Acceptance
 clears the draft and rereads the file; cancellation keeps the edits
 (`packages/rune-app/src/files/document/editor.rs`).
-With restoration enabled, the separate durable draft store retains up to 32
-entries within 256 KiB of encoded data. The key binds the server, project,
-resolved native project identity (or its confirmed absence), checkout and
-path. While the native project identity read is unresolved, the editor
-stays read-only and waits to open the stored draft. On the first successful
-file read, Rune compares the current version with the saved baseline. It
-keeps the recovered text; a mismatch is marked `ChangedOnDisk`. Source
-selections and scroll positions have a separate five-entry in-memory cache
+With restoration enabled, native Rune stores file drafts in the persistent
+profile's `workspace-file-drafts.json`. Web Rune uses a separate
+`sessionStorage` key scoped to the browser tab
+(`packages/rune-app/src/platform/storage/web.rs`). Both stores retain up to
+32 entries within 256 KiB of encoded data. The draft key binds the server,
+project, resolved native project identity (or its confirmed absence),
+checkout and path. While the native project identity read is unresolved,
+the editor stays read-only and waits to open the stored draft. On the first
+successful file read, Rune compares the current version with the saved
+baseline. It keeps the recovered text; a mismatch is marked `ChangedOnDisk`.
+Source selections and scroll positions have a separate five-entry in-memory cache
 (`packages/rune-app/src/files/document/editor.rs`,
 `packages/rune-app/src/files/document/store.rs`,
 `packages/rune-app/src/workspace/persistence.rs`).
@@ -124,9 +127,11 @@ normalization during staging
   blank header return 400. A save fences both the browsing checkout and the
   resolved target against deletion through the blocking write, including
   when a link leads outside the checkout. It writes the resolved target
-  and serializes by resolved path and, for an existing
-  file, by physical file identity. It rechecks both under the locks; a
-  conditional save compares the supplied version with bytes from the current
+  and serializes by resolved path and, for an existing file, by physical file
+  identity. Reading that identity opens the target for writing before staging,
+  even for a replacement save. A target that cannot be opened for writing is
+  refused. The server rechecks both identities under the locks; a conditional
+  save compares the supplied version with bytes from the current
   handle, so hard-link aliases share the version check. A conditional save
   returns 409 for a missing target or mismatched version. Success returns 204
   with the new `ETag`.
@@ -142,12 +147,13 @@ normalization during staging
   the filesystem requires that fallback. Symlinks retain their target. Replace
   retains Unix ownership and ordinary permission bits, copies supported ACLs
   and extended attributes on Linux/macOS, and uses `ReplaceFileW` on Windows
-  to preserve the DACL and named streams. Hard links or supported replacement
-  limitations use a verified in-place write. The original must fit the
-  5 MiB bound. The server syncs its backup and `original-path.json` in the
-  private data directory. Before writing, it rereads the file and rejects
-  changed bytes even for an unconditional save. Write failure triggers
-  restoration of the original. A failed restoration retains the backup
+  to preserve the DACL and named streams. Hard links and supported
+  replacement limitations use a verified in-place write. For example, a
+  writable file can use that fallback when its parent denies staging. The
+  original must fit the 5 MiB bound. The server syncs its backup and
+  `original-path.json` in the private data directory. Before writing, it
+  rereads the file and rejects changed bytes even for an unconditional save.
+  Write failure triggers restoration of the original. A failed restoration retains the backup
   and its `original-path.json`; the HTTP 500 response
   and server log give the backup path
   (`packages/server-rs/src/files/save.rs`).
