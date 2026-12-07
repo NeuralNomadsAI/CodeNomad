@@ -430,8 +430,7 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
         },
         StatusCode::SERVICE_UNAVAILABLE => match error_code(body).as_deref() {
             Some("control-pending") => DeleteMissionOutcome::ControlPending,
-            // The deletion is recorded; the directory's cleanups lane retries what remains.
-            Some("cleanup-pending") => DeleteMissionOutcome::PendingCleanup,
+            // `cleanup-pending` can precede the deletion itself: retry the same request.
             _ => DeleteMissionOutcome::Unconfirmed,
         },
         _ => DeleteMissionOutcome::Unconfirmed,
@@ -554,8 +553,19 @@ impl Backend {
             .json(request)
             .send()
             .await;
-        let Ok(response) = response else {
-            return Ok(DeleteMissionOutcome::Unconfirmed);
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                // No connection was made: the server never received the request (`never_sent`).
+                #[cfg(not(target_arch = "wasm32"))]
+                let unsent = error.is_connect();
+                #[cfg(target_arch = "wasm32")]
+                let unsent = false;
+                if unsent {
+                    return Err(error.into());
+                }
+                return Ok(DeleteMissionOutcome::Unconfirmed);
+            }
         };
         let status = response.status();
         let body = read_json_limited(response, MAX_RESPONSE_BYTES)
