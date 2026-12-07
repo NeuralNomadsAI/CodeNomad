@@ -34,7 +34,9 @@ Yeniden başlatma iptal edilirse `codenomad.inspect` ile `targets: true` kullana
 
 Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındaki projeler/oturumlar arasında çerezleri, oturum açma bilgilerini ve site depolamasını paylaşır; bunlar güvenilir CodeNomad arayüzünden ayrıdır. Önizlemede siteden çıkış yapmak aynı depoyu kullanan diğer önizlemeleri etkiler. Belgeler, formlar, oturum depolaması, gezinme geçmişi ve otomasyon bağlantıları her oturuma aittir.
 
-Her oturumun tek bir yerel önizlemesi vardır. Yinelenen sekmede **Önizleme başka bir sekmede açık** görünürse **Sekmeye git** seçeneğini kullanın veya aynı pencere içinde taşımak için **Burada aç** seçeneğini seçin. Önceki sekme aynı mesajı gösterir. Önizlemenin bulunduğu sekmeyi kapattığınızda önizlemeyi başka bir sekmede açabilirsiniz.
+Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme bulunabilir. Yinelenen sekmede **Önizleme başka bir sekmede açık** görünürse **Sekmeye git** seçeneğini kullanın veya aynı pencere içinde taşımak için **Burada aç** seçeneğini seçin. Önceki sekme aynı mesajı gösterir. Önizlemenin bulunduğu sekmeyi kapattığınızda önizlemeyi başka bir sekmede açabilirsiniz.
+
+Aynı oturumun önizlemesi birden çok pencerede açıksa otomasyon önce erişilebilir bir sayfayı, sonra etkin bir önizlemeyi, son olarak da en son kullandığı pencereyi tercih eder.
 
 Proje masaüstü uygulamasına bağlıyken ajanlar OpenCode'un tarayıcı araçlarıyla (2.4 veya üzeri) kendi oturumlarının önizlemesini açabilir, sayfalarda gezinebilir ve anlık görüntü alabilir. Proje veya konuşma değiştiğinde önizleme aynı sayfayı korur. Windows'ta giriş ve PNG yakalama arka planda da çalışır. WebView2, önizleme gizliyken bir işlemi reddederse tekrar denemeden önce önizlemeyi gösterip sayfayı inceleyin. Yerel bir önizlemede OpenCode WSL'de çalışsa bile `localhost` bu bilgisayarı ifade eder.
 

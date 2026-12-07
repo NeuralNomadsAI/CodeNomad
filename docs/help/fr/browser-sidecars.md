@@ -34,7 +34,9 @@ Si le redémarrage est annulé, listez les fenêtres ouvertes avec `codenomad.in
 
 Les aperçus natifs partagent cookies, connexions et stockage de site entre projets/sessions dans le même moteur de bureau et périmètre profil/configuration, séparément du moteur de rendu de confiance CodeNomad. Se déconnecter d’un site dans un aperçu affecte les autres qui utilisent ce stockage. Documents, formulaires, stockage de session, historiques de navigation et rattachements d’automatisation appartiennent à chaque session.
 
-Chaque session a un seul aperçu natif. Si un onglet dupliqué affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer dans la même fenêtre. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire permet de rouvrir l’aperçu ailleurs.
+Chaque fenêtre de bureau peut contenir au plus un aperçu natif par session. Si un onglet dupliqué affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer dans la même fenêtre. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire permet de rouvrir l’aperçu ailleurs.
+
+Si plusieurs fenêtres ont un aperçu de la même session, l’automatisation privilégie d’abord une page disponible, puis un aperçu actif, puis la fenêtre qu’elle a utilisée en dernier.
 
 Tant que le projet est connecté dans l’application de bureau, ses agents peuvent ouvrir l’aperçu de leur session, y naviguer et en prendre un instantané avec les outils de navigateur d’OpenCode (2.4 ou ultérieur). L’aperçu conserve la même page quand vous changez de projet ou de conversation. Sous Windows, la saisie et la capture PNG fonctionnent aussi en arrière-plan ; si WebView2 refuse une opération sur un aperçu masqué, affichez l’aperçu et inspectez la page avant de réessayer. Dans un aperçu local, `localhost` désigne cet ordinateur, même si OpenCode tourne dans WSL.
 

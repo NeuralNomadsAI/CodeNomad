@@ -34,7 +34,9 @@ Si se cancela el reinicio, usa `codenomad.inspect` con `targets: true` para list
 
 Las vistas previas nativas comparten cookies, inicios de sesión y almacenamiento de sitios entre proyectos/sesiones dentro del mismo motor de escritorio y ámbito de perfil/configuración, separados del renderer de confianza de CodeNomad. Cerrar sesión en un sitio desde una vista previa afecta a las demás que usen ese almacén. Documentos, formularios, almacenamiento de sesión, historiales de navegación y vínculos de automatización pertenecen a cada sesión.
 
-Cada sesión tiene una sola vista previa nativa. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla dentro de la misma ventana. La pestaña anterior muestra entonces el mismo mensaje. Al cerrar la pestaña que contiene la vista previa, puedes abrirla en otra.
+Cada ventana de escritorio puede tener como máximo una vista previa nativa por sesión. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla dentro de la misma ventana. La pestaña anterior muestra entonces el mismo mensaje. Al cerrar la pestaña que contiene la vista previa, puedes abrirla en otra.
+
+Si varias ventanas tienen una vista previa de la misma sesión, la automatización da prioridad a una página disponible, después a una vista previa activa y, por último, a la ventana que usó más recientemente.
 
 Mientras el proyecto esté conectado en la aplicación de escritorio, los agentes pueden abrir la vista previa de su sesión, navegar y tomar instantáneas con las herramientas de navegador de OpenCode (2.4 o posterior). La vista previa conserva la misma página al cambiar de proyecto o conversación. En Windows, la entrada y las capturas PNG también funcionan en segundo plano. Si WebView2 rechaza una operación con la vista previa oculta, muéstrala e inspecciona la página antes de volver a intentarlo. En una vista previa local, `localhost` es este equipo aunque OpenCode se ejecute en WSL.
 

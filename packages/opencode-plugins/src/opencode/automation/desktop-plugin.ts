@@ -3,8 +3,9 @@ import { createDeveloperToolTransform } from "../automation-plugin"
 import { followPresence } from "../desktop-plugin-presence"
 
 const browserGuideKey = "codenomad.browser"
-const availability = `A session exposes at most one owned preview, including while its conversation is in the background. tabs.focus only returns that tab; it does not switch conversations.
-tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Use tabs.open({url}) whether or not the conversation is displayed; omit focus.`
+const openGuide = "tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Use tabs.open({url}) whether or not the conversation is displayed; omit focus."
+const availability = `Each desktop window can have at most one native preview per session. Across windows, automation prefers an available page, then an active preview, then the window it used most recently. tabs.focus only returns the selected browser tab; it does not switch conversations.
+${openGuide}`
 const browserGuide = `OpenCode's browser skill documents tools.browser.* in Code Mode. The notes below describe CodeNomad's preview.
 ${availability}
 snapshot returns a bounded page accessibility outline with refs; find narrows it by text.
@@ -20,8 +21,12 @@ tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipbo
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`
 
 const guideBlock = `<context key="${browserGuideKey}">\n${browserGuide}\n</context>`
-const previousGuideBlock = guideBlock.replace(availability, `A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
-tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.`)
+const previousGuideBlocks = [
+  `A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
+tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.`,
+  `A session exposes at most one owned preview, including while its conversation is in the background. tabs.focus only returns that tab; it does not switch conversations.
+${openGuide}`,
+].map(previous => guideBlock.replace(availability, previous))
 
 // OpenCode renders entries as keyed blocks in the prefix and as system messages
 // in chronological history. Those history messages can lack stored metadata.
@@ -57,10 +62,11 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
                 if (!match) return text
                 if (latest !== undefined) return text.replace(match[0], "").trim()
                 latest = match[1] ?? ""
-                if (latest === previousGuideBlock) {
+                if (previousGuideBlocks.includes(latest)) {
                   upgrade = true
+                  const previous = latest
                   latest = guideBlock
-                  return text.replace(previousGuideBlock, guideBlock)
+                  return text.replace(previous, guideBlock)
                 }
                 return text
               }

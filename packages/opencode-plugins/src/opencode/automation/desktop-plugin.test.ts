@@ -59,17 +59,22 @@ test("all unified tools follow independent backend leases, expiry, and unload", 
     await hooks.context(request)
     assert.match(request.options.claudeCodeInstructions, /^Existing instructions\n\n<context key="codenomad\.browser">/)
     const current = request.system[0].text
-    const previous = current.replace(/^A session exposes.*\ntabs\.list\/open.*$/m,
+    const previous = current.replace(/^Each desktop window.*\ntabs\.list\/open.*$/m,
       `A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
 tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.`)
     request.system[0].text = previous
     await hooks.context(request)
     assert.equal(request.system[0].text, current)
     assert.equal(changes.length, 2)
+    request.system[0].text = current.replace(/^Each desktop window.*$/m,
+      "A session exposes at most one owned preview, including while its conversation is in the background. tabs.focus only returns that tab; it does not switch conversations.")
+    await hooks.context(request)
+    assert.equal(request.system[0].text, current)
+    assert.equal(changes.length, 3)
     request.system[0].text = previous.replace("visible preview.", "custom preview.")
     await hooks.context(request)
     assert.match(request.system[0].text, /custom preview/)
-    assert.equal(changes.length, 2)
+    assert.equal(changes.length, 3)
     const source = await readFile(path.join(paths.config, "plugins", "codenomad-automation.ts"), "utf8")
     assert(!source.includes("node_modules"))
     second = await installDesktopPluginPresence("automation", bundle, paths)
