@@ -247,13 +247,13 @@ impl PlatformWebView {
             .build();
 
         let webview = WebView::with_context(&web_context);
+        // Remote previews behave like local ones; only offline documents stay locked down.
+        let locked = config.restricted && config.kind == ViewKind::OfflineHtml;
         if let Some(settings) = WebViewExt::settings(&webview) {
-            settings.set_enable_developer_extras(
-                config.kind == ViewKind::WebPreview && !config.restricted,
-            );
-            settings.set_javascript_can_open_windows_automatically(!config.restricted);
+            settings.set_enable_developer_extras(config.kind == ViewKind::WebPreview);
+            settings.set_javascript_can_open_windows_automatically(!locked);
         }
-        if config.restricted {
+        if locked {
             webview.set_has_tooltip(false);
         }
         vbox.pack_start(&webview, true, true, 0);
@@ -270,7 +270,7 @@ impl PlatformWebView {
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
-            restricted: config.restricted,
+            restricted: locked,
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,

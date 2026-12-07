@@ -22,7 +22,7 @@ Remote project previews use the project’s server and show the application URL.
 
 Preview controls appear once the host and the remote project server confirm that previews are available.
 
-Native remote previews suppress context menus, clipboard export, link dragging, printing, pop-ups, downloads, page dialogs and permission prompts to keep internal loading addresses private. Save page work before closing.
+On desktop, remote previews behave like local ones: context menus, the clipboard, link dragging, printing, page dialogs, pop-ups and downloads work. An internal loading address copied from a link or printed with a page only opens on this computer while the preview is open. Camera, microphone, location and notifications stay denied. Save page work before closing.
 
 For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. Signing out or revoking a paired device ends that client's previews and their WebSockets.
 
@@ -49,7 +49,7 @@ The agent takes a snapshot before acting on or capturing the preview. If the pre
 
 Turn on **Comment mode** in the preview toolbar (available on desktop and web previews), select an element on the page, enter your note, and choose **Add comment** to append it to the conversation draft. For sites blocking iframe embedding in a browser view, open them in an external browser.
 
-Native pop-ups share preview sign-ins, preserve `opener`/`postMessage` and close with their opener. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Desktop previews handle page `alert`, `confirm` and `prompt` dialogs (blocked in restricted remote previews).
+Native pop-ups share preview sign-ins, preserve `opener`/`postMessage` and close with their opener. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Desktop previews handle page `alert`, `confirm` and `prompt` dialogs.
 
 Sites can ask for confirmation when closing a native pop-up. Save page work before closing or reloading the owning CodeNomad window.
 

@@ -20,7 +20,7 @@ Cada pestaña guarda su elección de chat/vista previa; la sesión guarda la URL
 
 Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Cerrar la vista previa o su pestaña, desconectar el servidor o salir termina la página activa. Al reabrir se cargan la dirección y el historial, no los cambios sin guardar. Mantén privadas las direcciones internas.
 
-Las vistas previas remotas nativas desactivan menús contextuales, exportación al portapapeles, arrastre de enlaces, impresión, ventanas emergentes, descargas, diálogos de página y solicitudes de permisos para mantener privadas las direcciones internas. Guarda el trabajo de la página antes de cerrarla.
+En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces, la impresión, los diálogos de página, las ventanas emergentes y las descargas. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
 
 Los controles aparecen cuando el anfitrión y el servidor del proyecto remoto confirman que las vistas previas están disponibles.
 
@@ -49,7 +49,7 @@ El agente toma una instantánea antes de interactuar con la vista previa o captu
 
 Activa **Modo de comentarios** en la barra de herramientas de la vista previa (disponible en vistas previas de escritorio y web), selecciona un elemento de la página, escribe tu nota y elige **Agregar comentario** para añadirlo al borrador de la conversación. Para sitios que bloqueen la inserción en iframe en una vista de navegador, ábrelos en un navegador externo.
 
-Las ventanas emergentes nativas comparten las sesiones de la vista previa, conservan `opener`/`postMessage` y se cierran con su página de origen. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas usan nombres saneados y únicos en Descargas, sin sobrescribir ni abrir archivos automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. Las vistas previas de escritorio admiten los diálogos de página `alert`, `confirm` y `prompt` (bloqueados en vistas previas remotas restringidas).
+Las ventanas emergentes nativas comparten las sesiones de la vista previa, conservan `opener`/`postMessage` y se cierran con su página de origen. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas usan nombres saneados y únicos en Descargas, sin sobrescribir ni abrir archivos automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. Las vistas previas de escritorio admiten los diálogos de página `alert`, `confirm` y `prompt`.
 
 Los sitios pueden pedir confirmación al cerrar una ventana emergente nativa. Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
 
