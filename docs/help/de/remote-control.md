@@ -10,6 +10,14 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 
 Öffnen Sie den ausgegebenen Link auf einem Gerät. Führen Sie für jedes weitere Gerät `./codenomad-rs pair` aus und öffnen Sie den neuen Link auf diesem Gerät.
 
+Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
+
+### Jemanden einladen {#invite-someone}
+
+Eine Einladung koppelt ein Gerät über den Tunnel und ist standardmäßig sieben Tage gültig (`--days N`: 1–30). Teilen Sie den Link vertraulich wie ein Passwort. Die eingeladene Person kann den QR-Code scannen oder den Link in CodeNomad einfügen. Sind bereits 32 Geräte gekoppelt, widerrufen Sie eines, bevor die Einladung genutzt wird.
+
+Mit `pair --invites` sehen Sie, welche Einladungen wann genutzt wurden. Mit `pair --revoke-invite Ada` widerrufen Sie eine Einladung. Mit `--with-devices` widerrufen Sie auch den Zugriff des damit gekoppelten Geräts.
+
 ## Starten und koppeln {#start-and-pair}
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff**.

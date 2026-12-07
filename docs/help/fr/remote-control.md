@@ -10,6 +10,14 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 
 Ouvrez le lien affiché sur un appareil. Pour chaque autre appareil, exécutez `./codenomad-rs pair` et ouvrez le nouveau lien sur cet appareil.
 
+Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
+
+### Inviter quelqu’un {#invite-someone}
+
+Une invitation appaire un appareil via le tunnel et reste valable sept jours par défaut (`--days N` : de 1 à 30). Partagez le lien en privé, comme un mot de passe. La personne invitée peut scanner le QR code ou coller le lien dans CodeNomad. Si 32 appareils sont déjà appairés, révoquez l’accès de l’un d’eux avant d’utiliser l’invitation.
+
+Utilisez `pair --invites` pour voir quelles invitations ont été utilisées et quand. Utilisez `pair --revoke-invite Ada` pour révoquer une invitation ; ajoutez `--with-devices` pour révoquer aussi l’accès de l’appareil qu’elle a appairé.
+
 ## Démarrer et appairer {#start-and-pair}
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant**.

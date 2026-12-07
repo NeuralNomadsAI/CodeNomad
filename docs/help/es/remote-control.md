@@ -10,6 +10,14 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 
 Abre el enlace que se muestra en un dispositivo. Para cada dispositivo adicional, ejecuta `./codenomad-rs pair` y abre el enlace nuevo en ese dispositivo.
 
+Ejecuta `./codenomad-rs pair --invite --name Ada` en una terminal para crear una invitación con nombre.
+
+### Invitar a alguien {#invite-someone}
+
+Una invitación empareja un dispositivo a través del túnel y dura siete días por defecto (`--days N`: 1–30). Comparte el enlace en privado, como una contraseña. La persona invitada puede escanear el código QR o pegar el enlace en CodeNomad. Si ya hay 32 dispositivos emparejados, revoca uno antes de usar la invitación.
+
+Usa `pair --invites` para ver qué invitaciones se usaron y cuándo. Usa `pair --revoke-invite Ada` para revocar una invitación; añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella.
+
 ## Iniciar y emparejar {#start-and-pair}
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto**.

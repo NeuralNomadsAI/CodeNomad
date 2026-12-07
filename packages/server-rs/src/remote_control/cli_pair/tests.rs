@@ -36,15 +36,15 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
     assert!(app.devices.as_ref().unwrap().lock().unwrap().starts_on_launch());
     show_startup_pairing(&app, false).unwrap();
     assert!(app.devices.as_ref().unwrap().lock().unwrap().tunnel_pairing_id().is_none());
-    let first = request(record).await.unwrap();
-    let next = request(record).await.unwrap();
+    let first = request(record, &Operation::Pair).await.unwrap();
+    let next = request(record, &Operation::Pair).await.unwrap();
     assert_ne!(first["url"], next["url"]);
     assert!(next["url"].as_str().unwrap().contains("/remote-pair#"));
     let expires = chrono::DateTime::parse_from_rfc3339(next["expiresAt"].as_str().unwrap()).unwrap();
     assert!((295..=300).contains(&expires.signed_duration_since(chrono::Utc::now()).num_seconds()));
 
     let wrong = Record { secret: random().unwrap(), ..record.clone() };
-    assert_eq!(request(&wrong).await.unwrap_err(), NO_SERVER);
+    assert_eq!(request(&wrong, &Operation::Pair).await.unwrap_err(), NO_SERVER);
 
     let request_with_peer = |peer: &str| {
         let nonce = [1; 32];
@@ -56,7 +56,7 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
     };
     let body = axum::body::Body::empty;
     let lan = request_with_peer("192.0.2.1:1234").body(body()).unwrap();
-    assert_eq!(issue(&app, lan).status(), StatusCode::FORBIDDEN);
+    assert_eq!(handle(State(app.clone()), lan).await.status(), StatusCode::FORBIDDEN);
     let ingress = request_with_peer("127.0.0.1:1234")
         .extension(auth::tls::Channel {
             origin: String::new(),
@@ -67,11 +67,13 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
         })
         .body(body())
         .unwrap();
-    assert_eq!(issue(&app, ingress).status(), StatusCode::FORBIDDEN);
+    assert_eq!(handle(State(app.clone()), ingress).await.status(), StatusCode::FORBIDDEN);
     for (header, value) in [("cookie", "__Host-codenomad_device=device"), ("x-codenomad-server-request", "1")] {
         let device = request_with_peer("127.0.0.1:1234").header(header, value).body(body()).unwrap();
-        assert_eq!(issue(&app, device).status(), StatusCode::FORBIDDEN);
+        assert_eq!(handle(State(app.clone()), device).await.status(), StatusCode::FORBIDDEN);
     }
+    let changed = request_with_peer("127.0.0.1:1234").body(r#"{"operation":"invites"}"#.into()).unwrap();
+    assert_eq!(handle(State(app.clone()), changed).await.status(), StatusCode::FORBIDDEN);
 
     #[cfg(unix)]
     {
@@ -83,6 +85,142 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
     app.remote_control.shutdown(&app).await;
     assert!(!dir.join(RECORD).exists());
     // Drop the fixture router's shared application state before removing its open directories.
+    app.remote_control.attach_router(Router::new());
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn invitations_survive_restart_and_redeem_once_through_tunnel() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    let dir = crate::shared::test_dir("rc-cli-invite");
+    let start = || async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let app = backend(&dir, listener.local_addr().unwrap().port());
+        let stop = CancellationToken::new();
+        let server =
+            tokio::spawn(crate::shared::serve_local(listener, routes().with_state(app.clone()), stop.clone(), || {}));
+        app.remote_control.start_at_launch(&app).await.unwrap();
+        let record = read_record(&dir).unwrap();
+        (app, stop, server, record)
+    };
+    let (app, stop, server, record) = start().await;
+    let invite = Operation::Invite { name: "Ada".into(), days: 7 };
+    let created = request(&record, &invite).await.unwrap();
+    let link = reqwest::Url::parse(created["url"].as_str().unwrap()).unwrap();
+    let code = link.fragment().unwrap();
+    assert_eq!(link.path(), "/remote-pair");
+    assert_eq!(link.query(), None);
+    assert_eq!(URL_SAFE_NO_PAD.decode(code).unwrap().len(), 24);
+    let disk = fs::read_to_string(dir.join("remote-control-devices.json")).unwrap();
+    assert!(!disk.contains(code));
+    let persisted: Value = serde_json::from_str(&disk).unwrap();
+    assert_eq!(persisted["invitations"][0]["codeHash"], format!("{:x}", Sha256::digest(code)));
+    let listed = request(&record, &Operation::Invites).await.unwrap();
+    assert_eq!(listed[0]["name"], "Ada");
+    assert_eq!(listed[0]["used"], false);
+    assert_eq!(listed[0]["useCount"], 0);
+    assert!(listed[0]["lastUsedAt"].is_null());
+    let date = |key| chrono::DateTime::parse_from_rfc3339(listed[0][key].as_str().unwrap()).unwrap();
+    assert_eq!((date("expiresAt") - date("createdAt")).num_days(), 7);
+    assert!(!listed.to_string().contains(code) && listed[0].get("codeHash").is_none());
+    assert!(request(&record, &invite).await.unwrap_err().contains("already exists"));
+
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    app.remote_control.shutdown(&app).await;
+    app.remote_control.attach_router(Router::new());
+    drop(app);
+    let (app, stop, server, record) = start().await;
+
+    let origin = link.origin().ascii_serialization();
+    let host = link.host_str().unwrap();
+    let base = format!("http://127.0.0.1:{}", app.remote_control.ingress_port().unwrap());
+    // Each paired phone has its own tunnel socket and principal.
+    let client = reqwest::Client::builder().no_proxy().pool_max_idle_per_host(0).build().unwrap();
+    let browser = |code: &str| {
+        client
+            .post(format!("{base}/api/remote-control/pair"))
+            .header(header::HOST, host)
+            .header(header::ORIGIN, &origin)
+            .json(&json!({"code": code}))
+            .send()
+    };
+    // Both protocols count against the same bucket, while a correct code still works.
+    let bad_server = client
+        .post(format!("{base}/api/remote-control/server-pair"))
+        .header(header::HOST, host)
+        .header("x-codenomad-server-pairing", "1")
+        .json(&json!({"code": "A".repeat(32), "hostName": "Fixture"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_server.status(), StatusCode::UNAUTHORIZED);
+    for _ in 0..9 {
+        assert_eq!(browser("wrong").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+    let limited = browser("wrong").await.unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers().contains_key(header::RETRY_AFTER));
+
+    let (first, second) = tokio::join!(browser(code), browser(code));
+    let (first, second) = (first.unwrap(), second.unwrap());
+    let (paired, rejected) = if first.status() == StatusCode::OK { (first, second) } else { (second, first) };
+    assert_eq!(paired.status(), StatusCode::OK);
+    assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+    let cookie = |response: &reqwest::Response| {
+        response.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned()
+    };
+    let ada_cookie = cookie(&paired);
+    let device: Value = paired.json().await.unwrap();
+    assert_eq!(device["device"]["invitationName"], "Ada");
+    let devices = auth::devices::list(State(app.clone())).await;
+    let inventory: Value =
+        serde_json::from_slice(&axum::body::to_bytes(devices.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(inventory["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(inventory["devices"][0]["invitationName"], "Ada");
+    let listed = request(&record, &Operation::Invites).await.unwrap();
+    assert_eq!(listed[0]["used"], true);
+    assert_eq!(listed[0]["useCount"], 1);
+    assert!(listed[0]["lastUsedAt"].is_string());
+
+    let revoke = |with_devices| Operation::RevokeInvite { name: "Ada".into(), with_devices };
+    let status = |cookie: &str| {
+        let response = client
+            .get(format!("{base}/api/auth/status"))
+            .header(header::HOST, host)
+            .header(header::COOKIE, cookie)
+            .send();
+        async {
+            let value: Value = response.await.unwrap().json().await.unwrap();
+            value["authenticated"].as_bool().unwrap_or_else(|| panic!("Unexpected auth status: {value}"))
+        }
+    };
+    assert_eq!(request(&record, &revoke(false)).await.unwrap()["revokedDevices"], 0);
+    assert_eq!(request(&record, &Operation::Invites).await.unwrap(), json!([]));
+    assert!(status(&ada_cookie).await);
+
+    // Reusing a label gives the next invitation a separate device-revocation scope.
+    let next = request(&record, &invite).await.unwrap();
+    let next_url = reqwest::Url::parse(next["url"].as_str().unwrap()).unwrap();
+    let next_device = browser(next_url.fragment().unwrap()).await.unwrap();
+    let next_cookie = cookie(&next_device);
+    assert!(status(&next_cookie).await);
+    assert_eq!(request(&record, &revoke(true)).await.unwrap()["revokedDevices"], 1);
+    assert!(!status(&next_cookie).await);
+    assert!(status(&ada_cookie).await);
+    assert_eq!(request(&record, &Operation::Invites).await.unwrap(), json!([]));
+
+    let unused = request(&record, &invite).await.unwrap();
+    let unused_url = reqwest::Url::parse(unused["url"].as_str().unwrap()).unwrap();
+    assert_eq!(request(&record, &revoke(false)).await.unwrap()["revokedDevices"], 0);
+    assert_eq!(browser(unused_url.fragment().unwrap()).await.unwrap().status(), StatusCode::TOO_MANY_REQUESTS);
+
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    app.remote_control.shutdown(&app).await;
     app.remote_control.attach_router(Router::new());
     drop(app);
     fs::remove_dir_all(dir).unwrap();

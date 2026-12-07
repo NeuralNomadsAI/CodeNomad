@@ -22,15 +22,30 @@ use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Shared, auth, host, settings::document::Location};
+use crate::{
+    Shared,
+    auth::{self, devices::invitations},
+    host,
+    settings::document::Location,
+};
 
 use super::{Manager, tunnel::START_TIMEOUT};
 
 const PATH: &str = "/api/remote-control/local-pair";
 const PROOF: &str = "x-codenomad-local-pair";
 const RECORD: &str = "remote-control-cli.json";
-const MAX_REPLY: usize = 4096;
+const MAX_REPLY: usize = 32 * 1024;
+const MAX_REQUEST: usize = 1024;
 const NO_SERVER: &str = "No running Remote Control tunnel for this configuration";
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Operation {
+    Pair,
+    Invite { name: String, days: u8 },
+    Invites,
+    RevokeInvite { name: String, with_devices: bool },
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Record {
@@ -87,10 +102,10 @@ fn decode(value: &str) -> Option<[u8; 32]> {
     (URL_SAFE_NO_PAD.decode_slice(value, &mut bytes).ok()? == bytes.len()).then_some(bytes)
 }
 
-fn authorized(record: &Record, req: &Request) -> Option<[u8; 32]> {
-    let headers = req.headers();
-    if !req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|peer| peer.0.ip().to_canonical().is_loopback())
-        || req.extensions().get::<auth::tls::Channel>().is_some()
+fn authorized(record: &Record, req: &axum::http::request::Parts, body: &[u8]) -> Option<[u8; 32]> {
+    let headers = &req.headers;
+    if !req.extensions.get::<ConnectInfo<SocketAddr>>().is_some_and(|peer| peer.0.ip().to_canonical().is_loopback())
+        || req.extensions.get::<auth::tls::Channel>().is_some()
         || headers.get_all(header::HOST).iter().count() != 1
         || headers.get(header::HOST).is_none_or(|host| host != record.host().as_str())
         || ["cookie", "x-codenomad-server-request", "origin", "referer", "sec-fetch-site"]
@@ -102,39 +117,90 @@ fn authorized(record: &Record, req: &Request) -> Option<[u8; 32]> {
     }
     let (nonce, proof) = headers.get(PROOF)?.to_str().ok()?.split_once('.')?;
     let (nonce, proof) = (decode(nonce)?, decode(proof)?);
-    bool::from(record.proof(b"request", &nonce, b"").as_ref().ct_eq(&proof)).then_some(nonce)
+    bool::from(record.proof(b"request", &nonce, body).as_ref().ct_eq(&proof)).then_some(nonce)
 }
 
 /// Mounted only on the local HTTP listener, outside the UI session gate.
 pub fn routes() -> Router<Shared> {
-    Router::new().route(PATH, post(|State(app): State<Shared>, req: Request| async move { issue(&app, req) }))
+    Router::new().route(PATH, post(handle))
 }
 
-fn issue(app: &Shared, req: Request) -> Response {
+async fn handle(State(app): State<Shared>, req: Request) -> Response {
     let private = [(header::CACHE_CONTROL, "no-store")];
-    let state = app.remote_control.state.lock().unwrap();
-    let Some(record) = state.cli_pairing.as_ref().map(|registration| &registration.record) else {
-        return (StatusCode::NOT_FOUND, private).into_response();
+    let (parts, body) = req.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, MAX_REQUEST).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, private).into_response();
     };
-    let Some(nonce) = authorized(record, &req) else {
-        return (StatusCode::FORBIDDEN, private).into_response();
+    let (record, nonce, operation, url) = {
+        let state = app.remote_control.state.lock().unwrap();
+        let Some(record) = state.cli_pairing.as_ref().map(|registration| &registration.record) else {
+            return (StatusCode::NOT_FOUND, private).into_response();
+        };
+        let Some(nonce) = authorized(record, &parts, &body) else {
+            return (StatusCode::FORBIDDEN, private).into_response();
+        };
+        let operation = if body.is_empty() { Ok(Operation::Pair) } else { serde_json::from_slice(&body) };
+        let Ok(operation) = operation else {
+            return signed_reply(record, &nonce, Err("Invalid local pair request".into()));
+        };
+        if matches!(operation, Operation::Pair) {
+            return signed_reply(record, &nonce, Manager::issue_cli_pairing(&app, &state).map_err(str::to_owned));
+        }
+        let url = match Manager::cli_tunnel_url(&state) {
+            Ok(url) => url.to_owned(),
+            Err(reason) => return signed_reply(record, &nonce, Err(reason.into())),
+        };
+        (record.clone(), nonce, operation, url)
     };
-    let result = Manager::issue_cli_pairing(app, &state);
-    let body = serde_json::to_vec(&result).expect("pairing reply serializes");
-    let proof = URL_SAFE_NO_PAD.encode(record.proof(b"reply", &nonce, &body).as_ref());
-    (private, [(header::CONTENT_TYPE, "application/json")], [(PROOF, proof)], body).into_response()
+    signed_reply(&record, &nonce, manage_invites(&app, operation, &url).await)
 }
 
-pub async fn command(location: &Location) -> Result<(), String> {
+fn signed_reply(record: &Record, nonce: &[u8; 32], result: Result<Value, String>) -> Response {
+    let body = serde_json::to_vec(&result).expect("pairing reply serializes");
+    let proof = URL_SAFE_NO_PAD.encode(record.proof(b"reply", nonce, &body).as_ref());
+    ([(header::CACHE_CONTROL, "no-store"), (header::CONTENT_TYPE, "application/json")], [(PROOF, proof)], body)
+        .into_response()
+}
+
+async fn manage_invites(app: &Shared, operation: Operation, url: &str) -> Result<Value, String> {
+    let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
+    if devices.lock().unwrap().disabled_by_admin {
+        return Err(super::REMOTE_CONTROL_DISABLED.into());
+    }
+    match operation {
+        Operation::Invite { name, days } => invitations::create(devices, url, name, days).await,
+        Operation::Invites => Ok(invitations::list(devices)),
+        Operation::RevokeInvite { name, with_devices } => invitations::revoke(app, name, with_devices).await,
+        Operation::Pair => unreachable!("ordinary pairing is issued under the tunnel state lock"),
+    }
+}
+
+pub async fn command(location: &Location, operation: Operation) -> Result<(), String> {
     let record = read_record(&location.base).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::InvalidData => NO_SERVER.to_owned(),
         _ => format!("Could not read the local pair registration: {err}"),
     })?;
-    if !io::stdout().is_terminal() {
-        return Err(terminal_hint(location));
+    let prints_link = matches!(operation, Operation::Pair | Operation::Invite { .. });
+    if prints_link && !io::stdout().is_terminal() {
+        return Err(if matches!(operation, Operation::Pair) {
+            terminal_hint(location)
+        } else {
+            "Run pair --invite in a terminal to see the invitation link.".into()
+        });
     }
-    let pairing = request(&record).await?;
-    print_pairing(&pairing)
+    let result = request(&record, &operation).await?;
+    match operation {
+        Operation::Pair | Operation::Invite { .. } => print_pairing(&result),
+        Operation::Invites => {
+            host::line(&serde_json::to_string_pretty(&result).expect("invitation list serializes"));
+            Ok(())
+        }
+        Operation::RevokeInvite { .. } => {
+            let count = result["revokedDevices"].as_u64().ok_or("Missing revoked device count")?;
+            host::line(&format!("Invitation revoked. Devices revoked: {count}."));
+            Ok(())
+        }
+    }
 }
 
 fn read_record(data: &Path) -> io::Result<Record> {
@@ -154,9 +220,14 @@ fn read_record(data: &Path) -> io::Result<Record> {
     serde_json::from_reader(File::open(path)?.take(1024)).map_err(io::Error::from)
 }
 
-async fn request(record: &Record) -> Result<Value, String> {
+async fn request(record: &Record, operation: &Operation) -> Result<Value, String> {
+    let body = if matches!(operation, Operation::Pair) {
+        Vec::new()
+    } else {
+        serde_json::to_vec(operation).expect("local pairing operation serializes")
+    };
     let nonce = random().map_err(|err| err.to_string())?;
-    let proof = URL_SAFE_NO_PAD.encode(record.proof(b"request", &nonce, b"").as_ref());
+    let proof = URL_SAFE_NO_PAD.encode(record.proof(b"request", &nonce, &body).as_ref());
     let mut credential = HeaderValue::from_str(&format!("{}.{proof}", URL_SAFE_NO_PAD.encode(nonce)))
         .expect("base64url is a valid header value");
     credential.set_sensitive(true);
@@ -171,6 +242,7 @@ async fn request(record: &Record) -> Result<Value, String> {
         .post(format!("http://{host}{PATH}"))
         .header(header::HOST, host)
         .header(PROOF, credential)
+        .body(body)
         .send()
         .await
         .map_err(|_| NO_SERVER)?;

@@ -14,6 +14,8 @@ use std::{
 use super::{Bind, Launch, log_file, ui};
 use crate::{
     auth,
+    auth::devices::invitations,
+    remote_control::cli_pair::Operation,
     settings::document::{self, Location, destination},
 };
 
@@ -58,7 +60,7 @@ const OPTIONS: [(&str, Kind, &str); 28] = [
 
 pub enum Command {
     Serve(Box<Launch>),
-    Pair(Location),
+    Pair(Location, Operation),
     /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
     Upgrade(super::upgrade::Options),
     /// `--version` or `--help`: printed, exit 0.
@@ -112,10 +114,17 @@ fn parse_with_env(
         let unknown = || format!("unknown option '{arg}'");
         let body = arg.strip_prefix("--").ok_or_else(unknown)?;
         let (name, inline) = body.split_once('=').map_or((body, None), |(n, v)| (n, Some(v.to_owned())));
-        let &(name, kind, _) = OPTIONS.iter().find(|o| o.0 == name).ok_or_else(unknown)?;
-        if pair && name != "config" {
-            return Err(unknown());
-        }
+        let pair_options = [
+            ("config", Value, "CLI_CONFIG"),
+            ("invite", Flag, ""),
+            ("name", Value, ""),
+            ("days", Value, ""),
+            ("invites", Flag, ""),
+            ("revoke-invite", Value, ""),
+            ("with-devices", Flag, ""),
+        ];
+        let options: &[_] = if pair { &pair_options } else { &OPTIONS };
+        let &(name, kind, _) = options.iter().find(|o| o.0 == name).ok_or_else(unknown)?;
         let value = match (kind, inline) {
             (Flag, Some(_)) => return Err(format!("option '--{name}' does not take an argument")),
             (Flag, None) => None,
@@ -139,7 +148,7 @@ fn parse_with_env(
         if crate::bench::native_endpoint_set() {
             return Err("The pair command is unavailable in a bench launch".into());
         }
-        return Ok(Command::Pair(settings()));
+        return Ok(Command::Pair(settings(), pair_operation(&given)?));
     }
     if let Some(raw_feed) = given.get("upgrade") {
         let feed = match raw_feed.as_deref() {
@@ -271,6 +280,37 @@ fn parse_with_env(
     })))
 }
 
+fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, String> {
+    let has = |name| given.contains_key(name);
+    let value = |name| given.get(name).and_then(Option::as_deref);
+    let label = |raw: &str| {
+        let name = raw.trim();
+        invitations::valid_name(name)
+            .then(|| name.to_owned())
+            .ok_or("Use an invitation name of 1–80 characters without control characters")
+    };
+    match (has("invite"), has("invites"), value("revoke-invite")) {
+        (true, false, None) if !has("with-devices") => {
+            let name = label(value("name").ok_or("--invite requires --name <label>")?)?;
+            let days = value("days").map_or(Ok(invitations::DEFAULT_DAYS), |raw| {
+                raw.parse::<u8>()
+                    .ok()
+                    .filter(|&days| invitations::valid_days(days))
+                    .ok_or("--days must be an integer between 1 and 30")
+            })?;
+            Ok(Operation::Invite { name, days })
+        }
+        (false, list, revoke) if !has("name") && !has("days") => match revoke {
+            Some(raw) if !list => Ok(Operation::RevokeInvite { name: label(raw)?, with_devices: has("with-devices") }),
+            None if !has("with-devices") => Ok(if list { Operation::Invites } else { Operation::Pair }),
+            _ => Err("Use --revoke-invite <name> with optional --with-devices".into()),
+        },
+        _ => {
+            Err("Use --invite --name <label> [--days N], --invites, or --revoke-invite <name> [--with-devices]".into())
+        }
+    }
+}
+
 fn saved_lan(config: &Path) -> bool {
     config.is_file()
         && document::read(config).is_ok_and(|doc| {
@@ -336,7 +376,7 @@ fn timeout(name: &str, default: u64) -> Result<Duration, String> {
 
 fn help() -> String {
     let mut text = String::from(
-        "Usage: codenomad-rs [serve] [options]\n       codenomad-rs pair [--config <path>]\n\nOptions:\n  -v, --version\n  -h, --help\n",
+        "Usage: codenomad-rs [serve] [options]\n       codenomad-rs pair [--config <path>]\n       codenomad-rs pair --invite --name <label> [--days N] [--config <path>]\n       codenomad-rs pair --invites [--config <path>]\n       codenomad-rs pair --revoke-invite <name> [--with-devices] [--config <path>]\n\nOptions:\n  -v, --version\n  -h, --help\n",
     );
     for (name, kind, variable) in OPTIONS {
         let value = match kind {
@@ -357,7 +397,7 @@ mod tests {
     fn launch(args: &[&str]) -> Result<Launch, String> {
         match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
             Command::Serve(launch) => Ok(*launch),
-            Command::Pair(_) => Err("pair".into()),
+            Command::Pair(..) => Err("pair".into()),
             Command::Upgrade(_) => Err("upgrade".into()),
             Command::Print(_) => Err("printed".into()),
         }

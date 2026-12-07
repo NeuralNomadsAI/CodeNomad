@@ -10,6 +10,14 @@ Remote Control lets a paired browser or desktop client use your running CodeNoma
 
 Open the printed link on one device. For each other device, run `./codenomad-rs pair` and open its new link.
 
+Run `./codenomad-rs pair --invite --name Ada` in a terminal to create a named invitation.
+
+### Invite someone {#invite-someone}
+
+An invitation pairs one device through the tunnel and lasts seven days by default (`--days N`: 1–30). Share the link privately, like a password. They can scan the QR code or paste the link into CodeNomad. If 32 devices are already paired, revoke one before using the invitation.
+
+Use `pair --invites` to see which invitations have been used and when. Use `pair --revoke-invite Ada` to revoke an invitation; add `--with-devices` to also revoke the device it paired.
+
 ## Start and pair {#start-and-pair}
 
 1. On the host, open **Settings → Remote Access**.

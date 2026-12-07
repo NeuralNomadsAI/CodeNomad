@@ -10,6 +10,14 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 
 Yazdırılan bağlantıyı bir cihazda açın. Diğer her cihaz için `./codenomad-rs pair` komutunu çalıştırıp yeni bağlantıyı o cihazda açın.
 
+Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
+
+### Birini davet edin {#invite-someone}
+
+Bir davet tünel üzerinden tek bir cihazı eşleştirir ve varsayılan olarak yedi gün geçerlidir (`--days N`: 1–30). Bağlantıyı parola gibi, özel olarak paylaşın. Davetli QR kodunu tarayabilir veya bağlantıyı CodeNomad’a yapıştırabilir. Zaten 32 cihaz eşleştirildiyse daveti kullanmadan önce birinin erişimini iptal edin.
+
+Hangi davetlerin ne zaman kullanıldığını görmek için `pair --invites` komutunu kullanın. Daveti iptal etmek için `pair --revoke-invite Ada` komutunu çalıştırın. Davetle eşleştirilen cihazın erişimini de iptal etmek için `--with-devices` ekleyin.
+
 ## Başlatın ve eşleştirin {#start-and-pair}
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın.
