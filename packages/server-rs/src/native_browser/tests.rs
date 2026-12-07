@@ -329,19 +329,26 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
     let channel_address = format!("{second}/channel");
     let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
     let view = async {
-        for (index, expected) in
-            ["browser.probe", "browser.execute", "browser.probe", "browser.probe", "browser.execute"]
-                .into_iter()
-                .enumerate()
+        for (index, expected) in [
+            "browser.probe",
+            "browser.execute",
+            "browser.probe",
+            "browser.probe",
+            "browser.execute",
+            "browser.probe",
+            "browser.probe",
+            "browser.probe",
+        ]
+        .into_iter()
+        .enumerate()
         {
             let request: Value = http.get(&channel_address).send().await.unwrap().json().await.unwrap();
             assert_eq!(request["method"], expected);
             assert_eq!(request["params"]["workspaceIDs"], json!(["second"]));
             let value = if expected == "browser.probe" {
                 let mut probe = ready.clone();
-                if index == 3 {
-                    probe["fileUpload"] = json!(true);
-                }
+                probe["fileUpload"] = json!(matches!(index, 3 | 5 | 6));
+                probe["proxied"] = json!(index == 6);
                 probe
             } else {
                 assert_eq!(request["params"]["target"], "secondary:1");
@@ -381,6 +388,16 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
         assert_eq!(tab.run(&command, &owners).await["code"], "unsupported");
         let upload = tab.run(&command, &owners).await;
         assert_eq!(upload["result"]["value"]["id"], tab_id);
+        for upload_hint in [true, false, false] {
+            let drop = tab
+                .run(&json!({"action":{"type":"files.drop","tabID":tab_id,"ref":"e1","paths":["CV.pdf"]}}), &owners)
+                .await;
+            assert_eq!(drop["code"], "unsupported");
+            let message = drop["message"].as_str().unwrap();
+            assert_eq!(message.contains("files.upload with that input's ref"), upload_hint);
+            assert_eq!(message.contains("<input type=file>"), upload_hint);
+            assert!(message.to_ascii_lowercase().contains("attach the file manually"));
+        }
     };
     tokio::join!(view, run);
     assert_eq!(http.delete(second).send().await.unwrap().status(), Status::NO_CONTENT);
@@ -419,6 +436,8 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
     let log = executed.clone();
     let checked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let checked_flag = checked.clone();
+    let webkit = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let webkit_flag = webkit.clone();
     let probe_url = Arc::new(Mutex::new(String::from("https://example.test/start")));
     let url_cell = probe_url.clone();
     let witness = Arc::new(Mutex::new(String::from("witness:1")));
@@ -441,7 +460,11 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             let cmd = params["command"].clone();
             log.lock().unwrap().push(cmd.clone());
             match cmd["action"].as_str().unwrap_or("") {
+                "press" | "screenshot" | "type" if webkit_flag.load(Ordering::Relaxed) => {
+                    Err("This browser action is not supported on this platform".into())
+                }
                 "click" if cmd["ref"] == "e_stale" => Err("Unknown or stale ref in this preview".into()),
+                "click" if cmd["ref"] == "e_file" => Err("e_file opens a native file picker, which agent actions cannot use".into()),
                 "click" if cmd["ref"] == "e_link" => {
                     *url_cell.lock().unwrap() = "https://example.test/next".into();
                     *witness_cell.lock().unwrap() = "witness:2".into();
@@ -527,11 +550,12 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert!(checked.load(Ordering::Relaxed));
 
             let form = tab.run(&json!({"action":{"type":"fill_form","fields":[
-                {"type":"text","ref":"e1","value":"Alice"},
+                {"type":"text","ref":"e1","value":"Élodie"},
                 {"type":"select","ref":"e2","values":["opt1"]},
                 {"type":"check","ref":"e_box","checked":true}
             ]}}), &owners).await;
             assert_eq!(form["type"], "success");
+            assert!(executed.lock().unwrap().iter().any(|cmd| cmd["action"] == "type" && cmd["text"] == "Élodie"));
 
             let evaluate = |script: &str| json!({"action":{
                 "type":"evaluate","tabID":tab.state()["focusedTabID"],"script":script,"ref":"@e4"
@@ -564,17 +588,57 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert_eq!(shot["type"], "success");
             assert_eq!(shot["result"]["files"][0]["mime"], "image/png");
 
+            webkit.store(true, Ordering::Relaxed);
+            for action in [json!({"type":"press","key":"Enter"}), json!({"type":"screenshot"})] {
+                let refused = tab.run(&json!({"action":action}), &owners).await;
+                assert_eq!(refused["code"], "unsupported");
+                let message = refused["message"].as_str().unwrap();
+                assert!(message.contains("not available in the CodeNomad browser"));
+                assert!(message.contains("Windows Rune") && message.contains("Use snapshot or find"));
+            }
+            for action in [
+                json!({"type":"fill","ref":"e1","text":"Grace"}),
+                json!({"type":"fill_form","fields":[{"type":"text","ref":"e1","value":"Grace"}]}),
+            ] {
+                let refused = tab.run(&json!({"action":action}), &owners).await;
+                assert_eq!(refused["code"], "unsupported");
+                assert!(refused["message"].as_str().unwrap().ends_with("Native text entry requires Windows Rune (WebView2)."));
+            }
+
             // Clipboard shortcut refusal
             let refused = tab.run(&json!({"action":{"type":"press","key":"Control+C"}}), &owners).await;
             assert_eq!(refused["code"], "operation_failed");
+            assert!(refused["message"].as_str().unwrap().contains("not available in the CodeNomad browser"));
+            assert!(refused["message"].as_str().unwrap().contains("fill or fill_form"));
 
             // Stale ref -> stale_ref
             let stale = tab.run(&json!({"action":{"type":"click","ref":"e_stale"}}), &owners).await;
             assert_eq!(stale["code"], "stale_ref");
+            let picker = tab.run(&json!({"action":{"type":"click","ref":"e_file"}}), &owners).await;
+            assert_eq!(picker["code"], "operation_failed");
+            assert_eq!(picker["message"], "The native file picker is not available in the CodeNomad browser. Attach the file manually in the preview.");
 
             // Unhonored option -> unsupported
             let right_click = tab.run(&json!({"action":{"type":"click","ref":"e1","button":"right"}}), &owners).await;
             assert_eq!(right_click["code"], "unsupported");
+            assert!(right_click["message"].as_str().unwrap().contains("click({tabID, ref})"));
+            let interactive = tab.run(&json!({"action":{"type":"snapshot","interactive":true}}), &owners).await;
+            assert_eq!(interactive["code"], "unsupported");
+            assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
+            let background = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/","focus":false}}), &owners).await;
+            assert_eq!(background["code"], "unsupported");
+            assert!(background["message"].as_str().unwrap().contains("Omit focus: false to open the preview in the foreground."));
+            for action in [
+                json!({"type":"preview","path":"index.html"}),
+                json!({"type":"navigate.path","tabID":"tab_fixture","path":"index.html"}),
+            ] {
+                let path = tab.run(&json!({"action":action}), &owners).await;
+                assert_eq!(path["code"], "preview_unavailable");
+                assert!(path["message"].as_str().unwrap().contains("Pass a credential-free HTTP(S) URL"));
+            }
+            let close = tab.run(&json!({"action":{"type":"tabs.close"}}), &owners).await;
+            assert_eq!(close["code"], "unsupported");
+            assert_eq!(close["message"], "browser.tabs.close is not available in the CodeNomad browser. Use the preview's own close control.");
 
             // Wait conditions: url, load, text, condition_unmet
             assert_eq!(tab.run(&json!({"action":{"type":"wait","condition":"load","timeoutMs":50}}), &owners).await["type"], "success");

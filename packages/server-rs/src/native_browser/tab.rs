@@ -16,6 +16,8 @@ const LOAD_POLL: Duration = Duration::from_millis(100);
 const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SCRIPT_UNITS: usize = 100_000;
 const MAX_EVALUATION_BYTES: usize = 100 * 1024;
+const PRESS_GUIDANCE: &str = "Use press for keys; use fill or fill_form to enter text.";
+const URL_GUIDANCE: &str = "Pass a credential-free HTTP(S) URL as url.";
 
 pub(super) struct Tab<'a> {
     session: &'a str,
@@ -119,10 +121,26 @@ impl<'a> Tab<'a> {
         }
         self.details["loading"] = json!(next["loading"] == true);
         self.details["fileUpload"] = json!(next["fileUpload"] == true);
+        self.details["proxied"] = next["proxied"].clone();
         for field in ["url", "title", "canGoBack", "canGoForward"] {
             if let Some(value) = next.get(field) {
                 self.details[field] = value.clone();
             }
+        }
+    }
+
+    fn supports_file_upload(&self) -> bool {
+        self.window.is_some() && self.details["fileUpload"] == true
+    }
+
+    fn file_attachment_hint(&self, action: &Value) -> &'static str {
+        if self.supports_file_upload()
+            && self.details["proxied"] == false
+            && action["tabID"].as_str().is_none_or(|id| id == self.id)
+        {
+            "If the page offers an <input type=file>, use files.upload with that input's ref. Otherwise attach the file manually."
+        } else {
+            "Attach the file manually in the preview."
         }
     }
 
@@ -370,7 +388,7 @@ impl<'a> Tab<'a> {
                     }
                 }
             }
-            _ => unsupported("wait"),
+            _ => unavailable("This wait condition", "Use load, url, text, textGone or delay."),
         }
     }
 
@@ -382,18 +400,40 @@ impl<'a> Tab<'a> {
         if input["inspect"] == true {
             return unsupported("target inspection");
         }
+        if matches!(kind, "preview" | "navigate.path") {
+            // OpenCode replaces `unsupported` for navigate.path with advice to retry by path.
+            return failure(
+                "preview_unavailable",
+                &format!("Opening workspace files is not available in the CodeNomad browser. {URL_GUIDANCE}"),
+            );
+        }
+        if kind == "files.drop" {
+            self.refresh(owners).await;
+            return unavailable("browser.files.drop", self.file_attachment_hint(action));
+        }
         let Some(fields) = fields(kind) else {
             return unsupported(kind);
         };
-        if action.as_object().is_some_and(|action| {
-            action.iter().any(|(key, value)| {
+        if let Some((key, _)) = action.as_object().and_then(|action| {
+            action.iter().find(|(key, value)| {
                 !matches!(key.as_str(), "type" | "tabID")
                     && !fields.contains(&key.as_str())
                     && !value.is_null()
                     && !default_option(key, value)
             })
         }) {
-            return unsupported(kind);
+            let hint = match (kind, key.as_str()) {
+                ("tabs.open", "focus") => "Omit focus: false to open the preview in the foreground.",
+                ("tabs.open" | "navigate", _) => URL_GUIDANCE,
+                ("click", _) => "Use click({tabID, ref}) for one left click.",
+                ("press", _) => PRESS_GUIDANCE,
+                ("snapshot", _) => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
+                ("screenshot", _) => {
+                    "On Windows Rune, use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page."
+                }
+                _ => "Omit this option; see the browser skill for the action's inputs.",
+            };
+            return unavailable(&format!("browser.{kind} with {key}"), hint);
         }
 
         self.refresh(owners).await;
@@ -425,7 +465,7 @@ impl<'a> Tab<'a> {
         }
         if kind == "press" {
             let Some(chord) = action["key"].as_str().filter(|k| !k.is_empty()) else {
-                return failure("operation_failed", "press requires key.");
+                return failure("operation_failed", &format!("press requires key. {PRESS_GUIDANCE}"));
             };
             if let Some(refusal) = key_refusal(chord) {
                 return failure("operation_failed", refusal);
@@ -485,7 +525,7 @@ impl<'a> Tab<'a> {
                             return outcome;
                         }
                     }
-                    _ => return unsupported("fill_form"),
+                    _ => return unavailable("This fill_form field type", "Use text, select or check."),
                 }
             }
             return success(self.tab());
@@ -556,7 +596,7 @@ impl<'a> Tab<'a> {
         }
 
         // Only the hold channel can carry a full upload; older previews cannot receive it.
-        if kind == "files.upload" && (self.window.is_none() || self.details["fileUpload"] != true) {
+        if kind == "files.upload" && !self.supports_file_upload() {
             return unsupported(kind);
         }
         let command = match command(kind, action, &input["files"]) {
@@ -567,6 +607,15 @@ impl<'a> Tab<'a> {
         let response = self.dispatch(command, owners).await;
         let mut done = match response {
             Ok(value) => value,
+            Err(message) if kind == "click" && message.contains("native file picker") => {
+                return failure(
+                    "operation_failed",
+                    &format!(
+                        "The native file picker is not available in the CodeNomad browser. {}",
+                        self.file_attachment_hint(action)
+                    ),
+                );
+            }
             Err(message) => return map_error(kind, &message),
         };
         if matches!(kind, "tabs.open" | "navigate" | "back" | "forward" | "reload") {
@@ -692,17 +741,14 @@ fn command(kind: &str, action: &Value, files: &Value) -> Result<Value, Value> {
     };
     Ok(match kind {
         "tabs.open" | "navigate" => {
-            let Some(url) = action["url"].as_str() else {
-                return Err(unsupported(kind));
-            };
-            let Ok(parsed) = reqwest::Url::parse(url) else {
-                return Err(unsupported(kind));
-            };
+            let bad_url = || unavailable(&format!("browser.{kind} without an allowed URL"), URL_GUIDANCE);
+            let url = action["url"].as_str().ok_or_else(bad_url)?;
+            let parsed = reqwest::Url::parse(url).map_err(|_| bad_url())?;
             if !matches!(parsed.scheme(), "http" | "https")
                 || !parsed.username().is_empty()
                 || parsed.password().is_some()
             {
-                return Err(unsupported(kind));
+                return Err(bad_url());
             }
             json!({"action": if kind == "tabs.open" { "open" } else { kind }, "url": url})
         }
@@ -821,9 +867,9 @@ fn evaluate_command(action: &Value) -> Result<Value, Value> {
         return Err(failure("operation_failed", "The JavaScript script exceeds 100,000 UTF-16 code units."));
     }
     if !action["frameID"].is_null() {
-        return Err(failure(
-            "unsupported",
-            "The CodeNomad preview does not support frameID. Omit it to evaluate in the main page or on a ref.",
+        return Err(unavailable(
+            "browser.evaluate with frameID",
+            "In a direct Windows Rune (WebView2) preview, omit frameID to evaluate in the main page or on a ref. Use snapshot or find to inspect the page.",
         ));
     }
     let mut command = json!({ "action": "evaluate", "script": script });
@@ -859,7 +905,7 @@ fn map_error(kind: &str, message: &str) -> Value {
         return failure("operation_failed", message);
     }
     if message.contains("Unknown or stale ref") {
-        return failure("stale_ref", message);
+        return failure("stale_ref", &format!("{message}. Take a new snapshot."));
     }
     if message.contains("not implemented")
         || message.contains("not supported")
@@ -867,7 +913,7 @@ fn map_error(kind: &str, message: &str) -> Value {
         || message.contains("diagnostics are unavailable")
         || message.contains("does not support diagnostics")
     {
-        return if kind == "evaluate" { failure("unsupported", message) } else { unsupported(kind) };
+        return unsupported(kind);
     }
     if is_page_moved(message) {
         return failure("document_changed", message);
@@ -939,7 +985,7 @@ pub(super) fn key_refusal(chord: &str) -> Option<&'static str> {
         || (shift && matches!(main.as_str(), "delete" | "del" | "f10"))
         || main == "contextmenu";
     refused.then_some(
-        "Agent input cannot use clipboard or context-menu shortcuts. Use fill to enter text and snapshot to read page text.",
+        "Using clipboard or context-menu shortcuts is not available in the CodeNomad browser. Use fill or fill_form to enter text and snapshot to read page text.",
     )
 }
 
@@ -980,7 +1026,26 @@ pub(super) fn matches_url(url: &str, pattern: &str) -> bool {
 }
 
 fn unsupported(action: &str) -> Value {
-    failure("unsupported", &format!("{action} is not available in the CodeNomad browser."))
+    let hint = match action {
+        "target inspection" => return unavailable(action, "Use snapshot or find to inspect the visible preview."),
+        "evaluate" => {
+            "Use snapshot or find to inspect the page. Evaluation requires a direct Windows Rune (WebView2) preview."
+        }
+        "files.upload" => "File upload requires Windows Rune (WebView2); use the file input ref.",
+        "press" => "Native keyboard input requires Windows Rune (WebView2). Use snapshot or find to inspect the page.",
+        "screenshot" => "PNG screenshots require Windows Rune (WebView2). Use snapshot or find to inspect the page.",
+        "fill" | "fill_form" => "Native text entry requires Windows Rune (WebView2).",
+        "tabs.close" => "Use the preview's own close control.",
+        _ => {
+            "Use tabs.list/open/focus, navigate, back, forward, reload, snapshot, find, screenshot, click, hover, drag, \
+             fill, fill_form, select, check, press, scroll, wait, console or network (where supported)."
+        }
+    };
+    unavailable(&format!("browser.{action}"), hint)
+}
+
+fn unavailable(action: &str, hint: &str) -> Value {
+    failure("unsupported", &format!("{action} is not available in the CodeNomad browser. {hint}"))
 }
 
 fn success(value: Value) -> Value {
@@ -1044,14 +1109,25 @@ mod tests {
         assert!(command("evaluate", &json!({"script":"😀".repeat(50_000)}), &Value::Null).is_ok());
         let frame = command("evaluate", &json!({"script":"x","frameID":"frame-1"}), &Value::Null).unwrap_err();
         assert_eq!(frame["code"], "unsupported");
-        assert!(frame["message"].as_str().unwrap().contains("frameID"));
+        let message = frame["message"].as_str().unwrap();
+        assert!(message.contains("frameID is not available in the CodeNomad browser"));
+        assert!(message.contains("omit frameID") && message.contains("Use snapshot or find"));
     }
 
     #[test]
-    fn evaluate_exception_text_does_not_change_the_failure_code() {
-        assert_eq!(
-            map_error("evaluate", "Page JavaScript threw an exception. Error: not supported after a navigation")["code"],
-            "operation_failed"
-        );
+    fn evaluate_formats_platform_and_proxy_refusals_but_preserves_exceptions() {
+        for refusal in [
+            "JavaScript evaluation is not supported on this platform",
+            "This browser action is not supported on this platform",
+            "JavaScript evaluation is not supported in proxied previews",
+        ] {
+            let result = map_error("evaluate", refusal);
+            assert_eq!(result["code"], "unsupported");
+            let message = result["message"].as_str().unwrap();
+            assert!(message.contains("not available in the CodeNomad browser"));
+            assert!(message.contains("snapshot or find") && message.contains("direct Windows Rune (WebView2)"));
+        }
+        let exception = "Page JavaScript threw an exception. Error: not supported after a navigation";
+        assert_eq!(map_error("evaluate", exception), failure("operation_failed", exception));
     }
 }

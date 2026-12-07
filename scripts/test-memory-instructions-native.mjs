@@ -1,5 +1,5 @@
-// Private daemon and deterministic loopback provider: parent entry inheritance and
-// awaited native prompt-hook writes before a native child's very first model call.
+// Private daemon and deterministic loopback provider: native session instruction entries
+// and their delivery on the first model call, including native children and synthetic input.
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
@@ -11,6 +11,7 @@ import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
 import { nativePluginBuild } from "../packages/server/scripts/native-plugin-build.mjs"
 import { readMemoryInstructionsCapability } from "../packages/server/src/memory/instructions-capability.ts"
+import { installDesktopPluginPresence } from "../packages/server/src/opencode/desktop-plugin-installation.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 import { spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 
@@ -20,6 +21,7 @@ const root = await mkdtemp(path.join(await fixtureParent(), "memory-instructions
 const config = path.join(root, "config"), state = path.join(root, "state.json"), plugin = path.join(root, "memory-proof")
 await mkdir(config)
 await mkdir(plugin)
+const automation = await build({ ...nativePluginBuild, write: false, entryPoints: [fileURLToPath(new URL("../packages/server/src/opencode/automation/desktop-plugin.ts", import.meta.url))] })
 await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "codenomad-memory-proof", type: "module", exports: "./index.mjs" }))
 await writeFile(state, JSON.stringify({ enabled: false, revision: 0 }))
 await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/memory-instructions/plugin.mjs", import.meta.url))], outfile: path.join(plugin, "index.mjs") })
@@ -61,6 +63,8 @@ const env = await fixtureEnvironment(root, {
     } } }),
 })
 let output = "", spawnError
+const releaseAutomation = await installDesktopPluginPresence("automation", automation.outputFiles[0].contents,
+  { config, data: path.join(root, "plugin-data") })
 const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
@@ -96,14 +100,30 @@ try {
     await until(() => requests.slice(start).some(body => body.stream && JSON.stringify(body.messages.at(-1)).includes(`CHILD_${label}`)), "native child model request")
     await client.session.wait({ sessionID: descendant.id }, { signal: AbortSignal.timeout(30_000) })
     await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(30_000) })
-    const firstChildRequest = requests.slice(start).find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes(`CHILD_${label}`))
-    return { session, descendant, firstChildRequest }
+    const first = text => requests.slice(start).find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes(text))
+    return { session, descendant, firstRootRequest: first(`PARENT_${label}`), firstChildRequest: first(`CHILD_${label}`) }
   }
   const baseline = await run("BASELINE")
   const inherited = await ownEntry(baseline.descendant.id)
   console.log(`Baseline child instruction entry: ${inherited ? "inherited" : "absent"}`)
   assert.equal(inherited, undefined, "The qualified runtime gives native children their own instruction entries")
   assert.doesNotMatch(JSON.stringify(baseline.firstChildRequest.messages.filter(message => message.role === "system")), /PARENT_MEMORY_CANARY/)
+  const browserSystem = request => request.messages.filter(message => message.role === "system").map(message => message.content).join("\n")
+  const browserEntry = async sessionID => (await entries(sessionID)).find(entry => entry.key === "codenomad.browser")
+  const childGuide = await browserEntry(baseline.descendant.id)
+  assert.equal(typeof childGuide?.value, "string", "The child gets a native browser entry")
+  assert.equal((await browserEntry(baseline.session.id))?.value, childGuide.value, "The root gets its own browser entry")
+  assert(browserSystem(baseline.firstRootRequest).includes(childGuide.value), "The first root model request includes the browser guide")
+  assert(browserSystem(baseline.firstChildRequest).includes(childGuide.value), "The first child model request includes the browser guide")
+
+  const synthetic = await client.session.create({ location })
+  await until(async () => (await browserEntry(synthetic.id))?.value === childGuide.value, "browser entry seeded before any input")
+  await client.session.synthetic({ sessionID: synthetic.id, text: "BROWSER_SYNTHETIC_PROOF" })
+  await until(() => requests.some(body => body.stream && JSON.stringify(body.messages.at(-1)).includes("BROWSER_SYNTHETIC_PROOF")), "first synthetic model request")
+  const firstSyntheticRequest = requests.find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes("BROWSER_SYNTHETIC_PROOF"))
+  assert.equal((await browserEntry(synthetic.id))?.value, childGuide.value, "A synthetic first turn gets the same native browser entry")
+  assert(browserSystem(firstSyntheticRequest).includes(childGuide.value), "The first synthetic model request includes the browser guide")
+  console.log("PASS roots, native children and synthetic first turns get their own browser guide entry before the model request")
 
   await writeFile(state, JSON.stringify({ enabled: true, revision: 1 }))
   const hooked = await run("HOOK")
@@ -124,6 +144,8 @@ try {
   assert.match(JSON.stringify(await ownEntry(hooked.descendant.id)), /"revision":2/)
   const refreshed = JSON.stringify(requests.slice(start).find(body => body.stream).messages)
   assert.ok(/revision[^\d]*2/.test(refreshed), "A resumed request receives the fresh entry through the native context-update notice")
+  assert.equal(refreshed.match(/(?:<|&lt;)context key=\\"codenomad\.browser\\"/g)?.length, 1,
+    "The resumed request includes one copy of the browser guide, including notices lowered into user messages")
   console.log("PASS resumed native child refreshes the entry at its next admission through the native context-update notice")
 
   await client.session.instructions.entry.put({ sessionID: hooked.descendant.id, key: "other-owner", value: "OTHER_OWNER_CANARY" })
@@ -141,6 +163,7 @@ try {
   console.log("PASS an independent mandatory native admission gate still rejects input before any provider call or inbox entry")
 } finally {
   try { await stopFixtureChild(child, stopped) } finally {
+    await releaseAutomation()
     provider.closeAllConnections()
     await new Promise(resolve => provider.close(resolve))
     await writeFile(path.join(root, "daemon.log"), output)

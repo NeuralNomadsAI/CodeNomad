@@ -92,9 +92,9 @@ fn page_error(reference: &str, description: &str) -> String {
             "not-select" => format!(
                 "{reference} is not a native select; click it to open its menu, then click the option"
             ),
-            "is-select" => {
-                format!("{reference} is a native select; use select with its option labels")
-            }
+            "is-select" => format!(
+                "Clicking the native select {reference} is not available in the CodeNomad browser. Use select with the exact HTML option values."
+            ),
             "no-option" => {
                 format!("No option {quoted} in {reference}; inspect it to see its options")
             }
@@ -1222,6 +1222,13 @@ mod tests {
             );
             assert_eq!(webkit.ops, [PageOp::ReleaseHandles]);
         });
+    }
+
+    #[test]
+    fn clicking_native_select_points_to_exact_option_values() {
+        let error = page_error("e1", "Error: codenomad:is-select");
+        assert!(error.contains("not available in the CodeNomad browser"));
+        assert!(error.contains("select with the exact HTML option values"));
     }
 
     #[test]
