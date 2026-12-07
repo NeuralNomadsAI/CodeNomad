@@ -52,13 +52,18 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
     let config_dir = root.join("config");
     fs::create_dir_all(&config_dir).unwrap();
     let config = config_dir.join("config.yaml");
-    let legacy = concat!(
-        "preferences:\n  locale: fr\n  environmentVariables:\n    CN_MIGRATION_TEST: from-legacy\n",
-        "    hOmE: ignored\n    PATH: ignored\n    XDG_CONFIG_HOME: ignored\n    GIT_CONFIG_GLOBAL: ignored\n",
-        "    https_proxy: ignored\n    GH_TOKEN: ignored\n    CUSTOM_AUTH: ignored\n",
-        "server:\n  secureEnvVars: [CUSTOM_AUTH]\n",
+    let kubeconfig = root.with_extension("kubeconfig");
+    let kubeconfig_value = serde_json::to_string(kubeconfig.to_str().unwrap()).unwrap();
+    let legacy = format!(
+        concat!(
+            "preferences:\n  locale: fr\n  environmentVariables:\n    CN_MIGRATION_TEST: from-legacy\n",
+            "    hOmE: ignored\n    PATH: ignored\n    XDG_CONFIG_HOME: ignored\n    GIT_CONFIG_GLOBAL: ignored\n",
+            "    https_proxy: ignored\n    GH_TOKEN: ignored\n    CUSTOM_AUTH: ignored\n    KUBECONFIG: {}\n",
+            "server:\n  secureEnvVars: [CUSTOM_AUTH]\n",
+        ),
+        kubeconfig_value,
     );
-    fs::write(&config, legacy).unwrap();
+    fs::write(&config, &legacy).unwrap();
     // The positional test launch injects the recorder instead of making any calls to the native CLI.
     let identity = root.join("identity.json");
     let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
@@ -119,6 +124,11 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
         assert_eq!(pair[0].2, "environment");
         let vars = pair[0].3["variables"].as_object().unwrap();
         assert_eq!(vars["CN_MIGRATION_TEST"], "from-legacy");
+        assert!(!vars.contains_key("KUBECONFIG"));
+        assert_eq!(vars["GIT_ALLOW_PROTOCOL"], "file");
+        assert_eq!(vars["npm_config_offline"], "true");
+        assert_eq!(vars["npm_config_registry"], "http://127.0.0.1:0/");
+        assert_eq!(Path::new(vars["npm_config_cache"].as_str().unwrap()), root.join("npm-cache"));
         for key in ["HOME", "PATH", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"] {
             assert!(vars[key].as_str().is_some_and(|value| !value.is_empty()), "{key}");
         }
@@ -127,7 +137,7 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
         assert_eq!(pair[1], (Method::POST, id, (*kind).to_owned(), body.clone()));
     }
 
-    fs::write(&config, legacy).unwrap();
+    fs::write(&config, &legacy).unwrap();
     for (kind, body) in &sends {
         let rejected = send(kind, body).await.unwrap();
         assert_eq!(rejected.status(), StatusCode::BAD_GATEWAY);

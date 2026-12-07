@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "Die OpenCode-Programmdatei ist verfügbar.",
   "settings.opencode.setup.recommended": "Empfohlene Version",
   "settings.opencode.setup.reload": "OpenCode-Konfiguration neu laden",
-  "settings.opencode.setup.reloadDescription": "Das Neuladen kann aktive Arbeit in allen verbundenen Clients unterbrechen. Es bricht ausstehende Berechtigungsanfragen und Formulare ab und schließt Terminals und Hintergrundbefehle. Der Sitzungsverlauf bleibt erhalten.",
+  "settings.opencode.setup.reloadDescription": "Das Neuladen kann aktive Arbeit in allen verbundenen Clients unterbrechen. Es bricht ausstehende Berechtigungsanfragen und Formulare ab und schließt interaktive Terminals. Der Sitzungsverlauf bleibt erhalten.",
   "settings.opencode.setup.reloaded": "OpenCode-Konfiguration neu geladen.",
   "settings.opencode.setup.required": "OpenCode-Einrichtung erforderlich",
   "settings.opencode.setup.restart": "Gemeinsamen Dienst neu starten",

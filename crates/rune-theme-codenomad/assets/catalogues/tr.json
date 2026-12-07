@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "OpenCode çalıştırılabilir dosyası kullanılabilir.",
   "settings.opencode.setup.recommended": "Önerilen sürüm",
   "settings.opencode.setup.reload": "OpenCode yapılandırmasını yeniden yükle",
-  "settings.opencode.setup.reloadDescription": "Yeniden yükleme, bağlı tüm istemcilerdeki etkin çalışmayı kesintiye uğratabilir. Bekleyen izin isteklerini ve formları iptal eder, terminalleri ve arka plan komutlarını kapatır. Oturum geçmişi korunur.",
+  "settings.opencode.setup.reloadDescription": "Yeniden yükleme, bağlı tüm istemcilerdeki etkin çalışmayı kesintiye uğratabilir. Bekleyen izin isteklerini ve formları iptal eder, etkileşimli terminalleri kapatır. Oturum geçmişi korunur.",
   "settings.opencode.setup.reloaded": "OpenCode yapılandırması yeniden yüklendi.",
   "settings.opencode.setup.required": "OpenCode kurulumu gerekli",
   "settings.opencode.setup.restart": "Paylaşılan hizmeti yeniden başlat",
