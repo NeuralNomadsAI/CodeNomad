@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "OpenCode 可执行文件可用。",
   "settings.opencode.setup.recommended": "推荐版本",
   "settings.opencode.setup.reload": "重新加载 OpenCode 配置",
-  "settings.opencode.setup.reloadDescription": "重新加载可能中断所有已连接客户端的当前工作。这会取消待处理的权限请求和表单，并关闭终端和后台命令。会话历史将保留。",
+  "settings.opencode.setup.reloadDescription": "重新加载可能中断所有已连接客户端的当前工作。这会取消待处理的权限请求和表单，并关闭交互式终端。会话历史将保留。",
   "settings.opencode.setup.reloaded": "OpenCode 配置已重新加载。",
   "settings.opencode.setup.required": "需要设置 OpenCode",
   "settings.opencode.setup.restart": "重启共享服务",

@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "Исполняемый файл OpenCode доступен.",
   "settings.opencode.setup.recommended": "Рекомендуемая версия",
   "settings.opencode.setup.reload": "Перезагрузить конфигурацию OpenCode",
-  "settings.opencode.setup.reloadDescription": "Перезагрузка может прервать активную работу всех подключённых клиентов. Она отменяет ожидающие запросы разрешений и формы, закрывает терминалы и фоновые команды. История сессий сохраняется.",
+  "settings.opencode.setup.reloadDescription": "Перезагрузка может прервать активную работу всех подключённых клиентов. Она отменяет ожидающие запросы разрешений и формы и закрывает интерактивные терминалы. История сессий сохраняется.",
   "settings.opencode.setup.reloaded": "Конфигурация OpenCode перезагружена.",
   "settings.opencode.setup.required": "Требуется настройка OpenCode",
   "settings.opencode.setup.restart": "Перезапустить общую службу",
