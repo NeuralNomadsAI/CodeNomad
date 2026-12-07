@@ -83,16 +83,23 @@ The client uses the shared background lane and retains up to 128 receipts
 across at most eight pages per entry.
 Other Forms are presented through the request dock.
 
-`packages/server-rs/src/sessions/receipts.rs` stores snapshots and confirmed
-decisions in atomic per-request records under `permission-receipts`. The
+`packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
+in atomic per-request records under `permission-receipts`. The
 namespace binds execution host, native discovery root and authenticated service
 channel. The stored request is limited to request/session IDs, resources,
 optional action and message, and optional source message/tool-call IDs.
 Settlement adds decision, provenance, resolution time and an optional reason.
 Keep raw native metadata and permission diffs out of the durable record.
-Stored text is capped at 4,096
-UTF-16 units and resources at 64; session deletion retires its records. Reads
-are owned and scan up to 500 records to return up to 100 receipts per page;
+
+CodeNomad-confirmed replies retain their submitted reason when present.
+Settlement observed from native events can create a minimal record with
+`native` provenance even before a request snapshot is available. The reason
+field is reserved for confirmation. A late snapshot with an action can enrich
+that fallback record and anchor it to its source message when known.
+
+Stored text is capped at 4,096 UTF-16 units and resources at 64; session
+deletion retires its records. Owned reads scan up to 500 records to return
+up to 100 receipts per page;
 an empty page may carry a cursor. Reconnect enumerates loaded Locations and
 checks registered ownership before reading permission queues
 (`packages/server-rs/src/sessions/receipts/recovery.rs`).
@@ -137,9 +144,11 @@ clients can still write between the read and whole-array update
 CodeNomad refreshes known blocks before forwarding prompt, command or shell
 sends, and after native connection, configuration or permission events.
 Unchanged rules require no write. `ui.settings.newConversationPermissions`
-defaults to Autonomous and applies at eligible root creation, including the
-proxy, Mission creation and Images conversation. Forks keep native copied
-rules. The ownership, projection and event code is in
+defaults to Autonomous and applies at eligible root creation through the
+proxy, Mission creation and the Images broker. For Images Open/New, the
+fixed RPC helper supplies the Supervised rules when configured
+(`packages/server-rs/src/sessions/pruning.rs`). Forks keep native copied rules.
+The ownership, projection and event code is in
 `packages/server-rs/src/sessions/permission_mode/`.
 
 ## Agent conventions

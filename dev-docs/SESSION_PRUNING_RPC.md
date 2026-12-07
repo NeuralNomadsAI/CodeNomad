@@ -226,8 +226,10 @@ database can each create one, and the lookup then picks the newest.
 The panel script broker maps `conversation.status`, `conversation.open` and
 `conversation.startNew` to the fixed `imagesConversation` RPC. It uses the
 displayed session's owned directory, or the workspace's native directory for
-an empty selection. Open/New supplies the Design title and the configured
-new-conversation rules. The broker returns the resolved session identity for
+an empty selection. Open/New supplies the Design title. The fixed RPC helper
+uses `permission_mode::new_root` and adds its rule block to the outgoing RPC
+when the Supervised preference supplies one. The plugin passes that block to
+native creation and the broker returns the resolved session identity for
 navigation (`packages/server-rs/src/extensions/scripts.rs`,
 `packages/server-rs/src/sessions/pruning.rs`).
 

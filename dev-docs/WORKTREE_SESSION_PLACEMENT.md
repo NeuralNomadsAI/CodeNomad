@@ -17,10 +17,13 @@ existing unused branch starts at its own commit. The default parent is
 worktrees also appear in the inventory. Creation of a mirrored nested folder
 requires that folder to exist at the starting commit.
 
-`packages/server-rs/src/worktrees/linked/create.rs` calls native creation
-with the explicit source, commit and parent, then attaches the named branch
-with Git. It uses the repository-local `info/exclude` for the default
-worktree parent and preserves Git's refusal for a branch checked out elsewhere.
+`packages/server-rs/src/worktrees/linked/create.rs` takes shared deletion
+permits for the registered checkouts and the creation parent. Under those
+permits it rereads the inventory and refuses a changed or unavailable source.
+It calls native creation with the explicit source, commit and parent, then
+attaches the named branch with Git while the permits remain held. It uses the
+repository-local `info/exclude` for the default worktree parent and preserves
+Git's refusal for a branch checked out elsewhere.
 If branch attachment fails, the server requests non-forced native deletion of
 the new checkout. Cleanup uses the native acknowledgement: HTTP 204 or a
 successful status with parseable JSON (`packages/server-rs/src/worktrees/linked.rs`).

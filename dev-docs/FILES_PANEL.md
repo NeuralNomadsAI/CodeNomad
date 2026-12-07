@@ -64,6 +64,9 @@ external edits. Conflicts and uncertain writes preserve the draft. The next
 explicit **Save** rereads the target before deciding whether the requested
 content is already on disk, a conditional write can proceed, or an overwrite
 needs confirmation (`packages/rune-app/src/files/document/editor/save.rs`).
+Explicit **Refresh** of a dirty file asks for discard confirmation. Acceptance
+clears the draft and rereads the file; cancellation keeps the edits
+(`packages/rune-app/src/files/document/editor.rs`).
 The separate draft store retains up to 32 entries within 256 KiB of
 encoded data, keyed by server, project, native project identity when known,
 checkout and path. Source selections and scroll positions have a separate

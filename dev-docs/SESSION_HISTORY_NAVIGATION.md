@@ -38,8 +38,9 @@ The bundled plugin implements these operations in
   `around`, `before`, `after`, `oldest` or `latest`. An around window can
   contain 80 predecessors and 120 rows starting at the target. Neighbor
   windows overlap by 16. Staged undo excludes the boundary and everything
-  after it in sequence; a missing target returns `anchor_missing`. Native
-  media reconstruction applies 16 MiB/message and 24 MiB/window bounds.
+  after it in sequence. A missing boundary row leaves the full sequence
+  visible; a missing or hidden navigation target returns `anchor_missing`.
+  Native media reconstruction applies 16 MiB/message and 24 MiB/window bounds.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
   SHA-256 references with a 64 MiB input budget. `/api/events?userFiles=reference-v1`
   selects references for queued input. The relay projects queued frames over
@@ -53,7 +54,11 @@ The bundled plugin implements these operations in
   fetches up to 8 MiB by message, ordinal and digest, with a current-digest
   confirmation before returning bytes. Queued references are downloadable
   once the message is stored.
-- `X-CodeNomad-Window-Filter` selects `windowFilteredV1`. It scans batches of
+- `X-CodeNomad-Window-Filter` selects `windowFilteredV1` with semicolon-separated
+  selectors such as `tools=all;reasoning=1;system=1`. `tools` also accepts a
+  comma-separated list of supported tool names. Each selector may appear once,
+  within 256 bytes and with no whitespace. An invalid value selects the
+  unfiltered window. The filtered RPC scans batches of
   256, up to 16,384 rows per scan, preserving anchors, errors and active tools.
   Kept parts carry native ordinals; deferred tool-media references use the
   original `partIndex` rather than the filtered array offset
