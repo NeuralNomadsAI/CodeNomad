@@ -1,6 +1,9 @@
 //! Direct local binary loopback stream for native integration viewports (zero HTTP, zero unsafe).
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use codenomad_panel_script::ViewportBuffer;
 use serde_json::Value;
@@ -58,12 +61,29 @@ impl DirectEndpoint {
 
 pub(super) struct DirectStream {
     endpoint: DirectEndpoint,
+    /// Conversation whose viewport state offered this stream; inputs from another one never use it.
+    session: Option<String>,
     tx: mpsc::UnboundedSender<String>,
+    /// Cleared when the stream is replaced or closed, so a late packet never lands in the panel.
+    live: Arc<AtomicBool>,
+    /// The connection task; dropping the stream aborts it with its queued inputs.
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for DirectStream {
+    fn drop(&mut self) {
+        self.live.store(false, Ordering::SeqCst);
+        self.task.abort();
+    }
 }
 
 impl DirectStream {
-    pub(super) fn matches(&self, endpoint: &DirectEndpoint) -> bool {
-        &self.endpoint == endpoint && !self.tx.is_closed()
+    pub(super) fn matches(&self, endpoint: &DirectEndpoint, session: Option<&str>) -> bool {
+        &self.endpoint == endpoint && self.session.as_deref() == session && !self.tx.is_closed()
+    }
+
+    pub(super) fn serves(&self, session: Option<&str>) -> bool {
+        self.session.as_deref() == session
     }
 
     /// Queues `payload` on the stream, or returns false so the caller routes it through the integration.
@@ -82,47 +102,98 @@ impl DirectStream {
     }
 }
 
+/// Drops `integration`'s stream and the pictures and state it pushed, so the panel falls back to its
+/// integration (and shows its own content instead of a frozen frame).
+pub(super) fn close(shared: &Shared, integration: &str) {
+    let Some(stream) = shared.direct_streams.lock().unwrap().remove(integration) else {
+        return;
+    };
+    drop(stream);
+    forget_pictures(shared, integration);
+}
+
+fn forget_pictures(shared: &Shared, integration: &str) {
+    shared.viewport_rgba.lock().unwrap().remove(integration);
+    shared.viewport_frames.lock().unwrap().remove(integration);
+    // Same lock order as the stream's state packets: pushed states, then the cached state.
+    let mut pushed = shared.pushed_states.lock().unwrap();
+    pushed.retain(|(key, _)| key != integration);
+    shared.viewport_states.lock().unwrap().remove(integration);
+    drop(pushed);
+    *shared.arrived.lock().unwrap() = true;
+}
+
 pub(super) fn ensure_connected(
     shared: &Arc<Shared>,
     integration: &str,
     endpoint: DirectEndpoint,
+    session: Option<String>,
     wake: codenomad_client::Wake,
 ) {
     let mut map = shared.direct_streams.lock().unwrap();
     if let Some(existing) = map.get(integration)
-        && existing.matches(&endpoint)
+        && existing.matches(&endpoint, session.as_deref())
     {
         return;
     }
 
     let (tx, rx) = mpsc::unbounded_channel::<String>();
-    map.insert(
+    let live = Arc::new(AtomicBool::new(true));
+    let task = tokio::spawn(run_stream(
+        shared.clone(),
+        integration.to_owned(),
+        endpoint.clone(),
+        live.clone(),
+        rx,
+        wake,
+    ));
+    let replaced = map.insert(
         integration.to_owned(),
         DirectStream {
-            endpoint: endpoint.clone(),
+            endpoint,
+            session,
             tx,
+            live: live.clone(),
+            task: task.abort_handle(),
         },
     );
     drop(map);
+    if let Some(previous) = replaced {
+        drop(previous);
+        forget_pictures(shared, integration);
+    }
 
     let shared_ref = shared.clone();
     let key = integration.to_owned();
     platform::spawn(async move {
-        let _ = run_stream(shared_ref.clone(), key.clone(), endpoint.clone(), rx, wake).await;
+        let _ = task.await;
         let mut map = shared_ref.direct_streams.lock().unwrap();
-        if map.get(&key).is_some_and(|s| s.endpoint == endpoint) {
+        if map.get(&key).is_some_and(|s| Arc::ptr_eq(&s.live, &live)) {
             map.remove(&key);
+            drop(map);
+            forget_pictures(&shared_ref, &key);
         }
     });
+}
+
+/// Aborts the writer task with its queued inputs when the stream ends or is cancelled.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 async fn run_stream(
     shared: Arc<Shared>,
     integration: String,
     endpoint: DirectEndpoint,
+    live: Arc<AtomicBool>,
     mut rx: mpsc::UnboundedReceiver<String>,
     wake: codenomad_client::Wake,
 ) -> std::io::Result<()> {
+    let integration = integration.as_str();
     let stream = TcpStream::connect(("127.0.0.1", endpoint.port)).await?;
     let _ = stream.set_nodelay(true);
     let (mut reader, mut writer) = stream.into_split();
@@ -132,7 +203,7 @@ async fn run_stream(
     writer.write_all(hs.as_bytes()).await?;
     writer.flush().await?;
 
-    let writer_task = tokio::spawn(async move {
+    let _writer = AbortOnDrop(tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
             if writer.write_all(line.as_bytes()).await.is_err() {
                 break;
@@ -146,7 +217,7 @@ async fn run_stream(
                 break;
             }
         }
-    });
+    }));
 
     let mut header = [0u8; 5];
     loop {
@@ -184,9 +255,13 @@ async fn run_stream(
                     break;
                 }
                 {
+                    // Checked under the lock `forget_pictures` takes after clearing `live`.
                     let mut frames = shared.viewport_rgba.lock().unwrap();
+                    if !live.load(Ordering::SeqCst) {
+                        break;
+                    }
                     let entry = frames
-                        .entry(integration.clone())
+                        .entry(integration.to_owned())
                         .or_insert_with(|| (ViewportBuffer::new(), [width, height], 0));
                     entry.0.set_rgba(width, height, rgba);
                     entry.1 = [width, height];
@@ -195,7 +270,7 @@ async fn run_stream(
                 let render_ms = f64::from(render_ms_x100) / 100.0;
                 {
                     let mut states = shared.viewport_states.lock().unwrap();
-                    if let Some(cached) = states.get_mut(&integration)
+                    if let Some(cached) = states.get_mut(integration)
                         && let Some(obj) = cached.as_object_mut()
                     {
                         obj.insert("last_render_ms".into(), Value::from(render_ms));
@@ -215,16 +290,17 @@ async fn run_stream(
                     break;
                 }
                 if let Ok(state) = serde_json::from_slice::<Value>(&buf) {
+                    let mut pushed = shared.pushed_states.lock().unwrap();
+                    if !live.load(Ordering::SeqCst) {
+                        break;
+                    }
                     shared
                         .viewport_states
                         .lock()
                         .unwrap()
-                        .insert(integration.clone(), state.clone());
-                    shared
-                        .pushed_states
-                        .lock()
-                        .unwrap()
-                        .push((integration.clone(), state));
+                        .insert(integration.to_owned(), state.clone());
+                    pushed.push((integration.to_owned(), state));
+                    drop(pushed);
                     *shared.arrived.lock().unwrap() = true;
                     wake();
                 }
@@ -233,6 +309,36 @@ async fn run_stream(
         }
     }
 
-    writer_task.abort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sends_only_advertised_inputs_for_its_conversation() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let endpoint = DirectEndpoint::from_state(
+            &json!({ "direct_stream": { "port": 1, "token": "t", "inputs": ["orbit"] } }),
+        )
+        .unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let stream = DirectStream {
+            endpoint,
+            session: Some("a".into()),
+            tx,
+            live: Arc::new(AtomicBool::new(true)),
+            task: tokio::spawn(async {}).abort_handle(),
+        };
+        assert!(stream.send_input(&json!({ "kind": "orbit" })));
+        assert!(!stream.send_input(&json!({ "kind": "stop" })));
+        assert!(stream.serves(Some("a")) && !stream.serves(Some("b")));
+        assert_eq!(rx.try_recv().unwrap(), "{\"kind\":\"orbit\"}\n");
+        assert!(rx.try_recv().is_err());
+    }
 }

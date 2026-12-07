@@ -58,11 +58,13 @@ pub(super) struct Shared {
     /// Persistent streaming RGBA surfaces for integration viewports (zero decode, atlas reuse).
     pub(super) viewport_rgba: Mutex<HashMap<String, (ViewportBuffer, [u32; 2], u64)>>,
     /// Fallback encoded frame bytes for integration viewports when raw RGBA is unavailable.
-    viewport_frames: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
+    pub(super) viewport_frames: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
     /// Active direct local binary loopback TCP streams keyed by integration name (zero HTTP on desktop).
     pub(super) direct_streams: Mutex<HashMap<String, super::viewport_stream::DirectStream>>,
     /// Latest state snapshots pushed directly by local streams.
     pub(super) viewport_states: Mutex<HashMap<String, serde_json::Value>>,
+    /// Newest `viewport.state` request per integration.
+    pub(super) viewport_epochs: Mutex<HashMap<String, u64>>,
     /// State updates waiting to be delivered to the panel script via `viewport.changed`.
     pub(super) pushed_states: Mutex<Vec<(String, serde_json::Value)>>,
     requests: Mutex<Vec<Request>>,
@@ -168,6 +170,7 @@ impl Services for Lent {
                 .lock()
                 .unwrap()
                 .get(&key)
+                .filter(|stream| stream.serves(session.as_deref()))
                 .is_some_and(|stream| stream.send_input(&payload));
             if sent_direct {
                 done.complete(data(&serde_json::json!({ "status": "ok", "direct": true })));
@@ -180,7 +183,12 @@ impl Services for Lent {
                 .as_str()
                 .unwrap_or("default")
                 .to_owned();
-            let has_direct = shared.direct_streams.lock().unwrap().contains_key(&key);
+            let has_direct = shared
+                .direct_streams
+                .lock()
+                .unwrap()
+                .get(&key)
+                .is_some_and(|stream| stream.serves(session.as_deref()));
             if has_direct {
                 let (width, height, seq) = shared
                     .viewport_rgba
@@ -265,17 +273,20 @@ impl Services for Lent {
             Method::ConversationOpen | Method::ConversationStartNew | Method::NotesOpen
         );
         let is_viewport_state = method == Method::ViewportState;
-        let integration_key = if is_viewport_state {
-            Some(
-                input
-                    .get("integration")
-                    .as_str()
-                    .unwrap_or("default")
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
+        // Only the newest state request per integration may (re)open or close its stream: an answer that
+        // arrives after a conversation switch is ignored.
+        let integration_key = is_viewport_state.then(|| {
+            let key = input
+                .get("integration")
+                .as_str()
+                .unwrap_or("default")
+                .to_owned();
+            let mut epochs = shared.viewport_epochs.lock().unwrap();
+            let epoch = epochs.entry(key.clone()).or_default();
+            *epoch += 1;
+            (key, *epoch)
+        });
+        let stream_session = session.clone();
         platform::spawn(async move {
             let answer = backend
                 .call_panel_script(
@@ -287,17 +298,20 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
-            if let (Some(key), Some(ans)) = (integration_key, answer.as_ref()) {
+            if let (Some((key, epoch)), Some(ans)) = (integration_key, answer.as_ref())
+                && shared.viewport_epochs.lock().unwrap().get(&key) == Some(&epoch)
+            {
                 match super::viewport_stream::DirectEndpoint::from_state(ans) {
                     Some(endpoint) => super::viewport_stream::ensure_connected(
                         &shared,
                         &key,
                         endpoint,
+                        stream_session,
                         wake.clone(),
                     ),
                     // The integration no longer offers this conversation a stream: close the previous one so
                     // inputs go through the integration's checks instead of a host it may have detached.
-                    None => drop(shared.direct_streams.lock().unwrap().remove(&key)),
+                    None => super::viewport_stream::close(&shared, &key),
                 }
             }
             if shows
