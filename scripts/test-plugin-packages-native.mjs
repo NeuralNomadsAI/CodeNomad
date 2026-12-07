@@ -20,6 +20,12 @@ const registrySource = 'export default { id: "fixture.package", setup() {} }\n'
 const controls = "plugin-controls", sources = "plugin-sources"
 let globalFile, repository, gitTarget, gitEnv
 
+function nativePackages(fixture, workspace, location) {
+  const query = new URLSearchParams({ "location[directory]": location.directory })
+  return (action = "", body) => fixture.fetch(`${workspace.proxyPath}/api/plugin${action}?${query}`,
+    body ? { ...jsonRequest("POST", body), signal: AbortSignal.timeout(60_000) } : undefined)
+}
+
 async function git(...args) {
   const { stdout } = await exec("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
     { cwd: repository, env: gitEnv, windowsHide: true, timeout: 10_000 })
@@ -55,9 +61,7 @@ try {
   }, async fixture => {
     const workspace = await fixture.openWorkspace()
     const { read, send, location } = workspaceApi(fixture, workspace)
-    const query = new URLSearchParams({ "location[directory]": location.directory })
-    const native = (action = "", body) => fixture.fetch(`${workspace.proxyPath}/api/plugin${action}?${query}`,
-      body ? jsonRequest("POST", body) : undefined)
+    const native = nativePackages(fixture, workspace, location)
     const find = (entries, target) => entries.find(entry =>
       entry.source.type === "package" && entry.source.target === target)
     const settle = (test, label) => until(async () => {
@@ -125,9 +129,8 @@ try {
   }, async fixture => {
     const workspace = await fixture.openWorkspace()
     const { read, location } = workspaceApi(fixture, workspace)
-    const query = new URLSearchParams({ "location[directory]": location.directory })
-    const native = (action = "", body) => fixture.fetch(`${workspace.proxyPath}/api/plugin${action}?${query}`,
-      body ? jsonRequest("POST", body) : undefined).then(response => jsonResponse(response, action === "/update" ? 204 : 200))
+    const packages = nativePackages(fixture, workspace, location)
+    const native = (action, body) => packages(action, body).then(response => jsonResponse(response, action === "/update" ? 204 : 200))
     const from = entries => entries.find(entry => entry.id === "fixture.git")
     const verify = async version => {
       const expected = { type: "package", target: gitTarget, version, revision }
