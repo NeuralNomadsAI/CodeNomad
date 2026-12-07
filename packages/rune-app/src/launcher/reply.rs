@@ -25,6 +25,8 @@ pub(super) struct ReplyContext {
     pub(super) protected_ids: HashSet<String>,
     pub(super) temporary_cleanup: Option<(Backend, String, Option<String>)>,
     pub(super) stale_connection: bool,
+    /// The job restored a saved tab rather than opening a folder.
+    pub(super) restoring: bool,
     pub(super) pending_stream_generation: u64,
     pub(super) stopped_during_pending: HashMap<String, (bool, bool)>,
     pub(super) stopped_during_pending_overflow: bool,
@@ -46,6 +48,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         protected_ids,
         temporary_cleanup,
         stale_connection,
+        restoring,
         pending_stream_generation,
         stopped_during_pending,
         stopped_during_pending_overflow,
@@ -121,6 +124,14 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 }
                 tx.instant();
                 return true;
+            }
+            // Only an explicit open records recent history; restoring a saved tab does not.
+            if !project.temporary
+                && !restoring
+                && !stale_connection
+                && !stopped_during_pending.contains_key(&project.id)
+            {
+                super::menus::remember_recent(s, &project.path, super::recent::now_epoch_ms());
             }
             finish_opened(
                 s,
@@ -630,6 +641,7 @@ fn finish_opened(
     connection::watch_catalogue(l);
     l.apply_listing(rows, false, None);
     l.search = TextEdit::new("");
+    l.recent_query = TextEdit::new("");
     let auth_required = l.authentication_required;
     crate::workspace::opened(s, &project);
     match restored {

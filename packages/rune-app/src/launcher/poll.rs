@@ -176,7 +176,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     l.pending = false;
     l.listing = false;
     l.saved_server_connecting = false;
-    l.pending_restore_intent = None;
+    let restoring = l.pending_restore_intent.take().is_some();
     let temporary_cleanup = l.pending_temporary_cleanup.take();
     let stale_connection = l.pending_connection_generation != l.connection_generation;
     let pending_stream_generation = l.pending_stream_generation;
@@ -214,6 +214,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         protected_ids,
         temporary_cleanup,
         stale_connection,
+        restoring,
         pending_stream_generation,
         stopped_during_pending,
         stopped_during_pending_overflow,

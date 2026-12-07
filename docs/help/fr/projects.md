@@ -16,7 +16,7 @@ Parcourir un serveur distant signifie parcourir son système de fichiers, pas vo
 
 Le clonage écrit un dépôt dans la destination. **Supprimer d'abord le dossier de destination s'il existe deja.** est destructeur : n’activez cette option que si tout ce qui s’y trouve peut être supprimé. Dans le doute, utilisez une nouvelle destination. Un échec de clonage n’est pas une raison de supprimer un projet existant ; vérifiez la destination et l’erreur signalées avant de réessayer.
 
-Les récents sont des raccourcis. Le menu d’actions de l’onglet vide propose **Renommer l'espace de travail** et **Retirer des récents** selon l'entrée ; retirer conserve fichiers et conversations. Dans l’onglet vide et le lanceur rapide, cliquer sur un projet local, distant ou un SideCar crée une nouvelle occurrence, même déjà ouvert. L'action séparée **Ouvert** (**Basculer vers le projet ouvert**) rejoint l'occurrence existante.
+Les récents sont des raccourcis. Le menu d’actions de l’onglet vide propose **Renommer l'espace de travail** et **Retirer des récents** selon l'entrée ; retirer conserve fichiers et conversations. Dans l’onglet vide et le lanceur rapide, cliquer sur un projet local, distant ou un SideCar crée une nouvelle occurrence, même déjà ouvert. L'action séparée **Ouvert** (**Basculer vers le projet ouvert**) rejoint l'occurrence existante. Le champ **Rechercher dans les onglets récents** filtre les **Onglets récents** par nom ou par chemin. **Onglets récents** garde les 200 derniers ouverts.
 
 L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et ferme l’onglet vide de départ.
 
@@ -62,7 +62,7 @@ Au rechargement, si la restauration est activée, les onglets distants retrouven
 
 | Choix | Effet | Récupération |
 | --- | --- | --- |
-| Garder | Ferme le projet dans CodeNomad, conserve le dossier et les conversations, retire son statut temporaire et ajoute un projet récent | Rouvrir depuis les dossiers récents ; le dossier n’est pas déplacé |
+| Garder | Ferme le projet dans CodeNomad, conserve le dossier et les conversations, retire son statut temporaire et l'ajoute aux **Onglets récents** | Rouvrir depuis les **Onglets récents** ; le dossier n’est pas déplacé |
 | Jeter | Supprime les conversations, fichiers et brouillons non envoyés de l’espace de travail temporaire | Aucune annulation ; enregistrez d’abord ailleurs ce dont vous avez besoin |
 | Annuler | Laisse l’espace de travail temporaire ouvert | Continuer à travailler ou décider plus tard |
 

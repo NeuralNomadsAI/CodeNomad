@@ -472,15 +472,17 @@ pub fn card(
         header = header.child(right);
     }
     let body_wrap = if scrollable {
-        col()
-            .key(format!("{key}-scroll"))
-            .full_width()
-            .remaining()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(col().key(format!("{key}-content")).full_width().child(body))
+        crate::layout::thin_scroll_bar(
+            col()
+                .key(format!("{key}-scroll"))
+                .full_width()
+                .remaining()
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(col().key(format!("{key}-content")).full_width().child(body)),
+        )
     } else {
         col().full_width().min_h(0.0).child(body)
     };

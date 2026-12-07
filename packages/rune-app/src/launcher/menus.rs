@@ -221,6 +221,38 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
     }
 }
 
+/// Recent projects kept in the server's history; the launcher filter finds older ones.
+const MAX_RECENT_FOLDERS: usize = 200;
+
+/// Moves a folder opened on this connection to the front of its recent history, keeping its
+/// saved name. Saved-server opens are not recorded: their saves hold tab input while in flight.
+pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
+    if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
+        return;
+    }
+    let Some(mut rows) = current_recent_rows(s) else {
+        return;
+    };
+    let existing = rows.iter().position(|row| {
+        row.get("path")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|path| codenomad_client::same_server_path(path, folder))
+    });
+    let mut row = existing
+        .map(|index| rows.remove(index))
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    row["path"] = folder.into();
+    row["lastAccessed"] = now_ms.into();
+    rows.insert(0, row);
+    if rows.len() > MAX_RECENT_FOLDERS {
+        // Stored order may differ from access order: drop the least recently opened.
+        rows.sort_by_key(|row| std::cmp::Reverse(row["lastAccessed"].as_u64().unwrap_or(0)));
+        rows.truncate(MAX_RECENT_FOLDERS);
+    }
+    queue_recent_folders_patch(s, rows);
+}
+
 pub(crate) fn persist_recent_name(s: &mut State, folder: &str, custom_name: Option<&str>) {
     let trimmed = custom_name.map(str::trim).filter(|n| !n.is_empty());
     if folder.trim().is_empty()

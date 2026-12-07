@@ -173,6 +173,8 @@ pub struct Launcher {
     pub(crate) qr_scan_enabled_for_test: bool,
     pub(crate) custom_names: Vec<(String, String)>,
     pub(crate) removed_recents: Vec<String>,
+    /// Filters the Recent tabs card by name or path.
+    pub(crate) recent_query: TextEdit,
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
     pending_recent_save: Option<Vec<serde_json::Value>>,
     last_patched_recents: Option<Vec<serde_json::Value>>,
@@ -472,6 +474,7 @@ impl Launcher {
             qr_scan_enabled_for_test: false,
             custom_names: Vec::new(),
             removed_recents: Vec::new(),
+            recent_query: TextEdit::new(""),
             recent_save_job: None,
             pending_recent_save: None,
             last_patched_recents: None,

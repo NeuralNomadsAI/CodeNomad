@@ -16,7 +16,7 @@ Explorar un servidor remoto significa explorar el sistema de archivos de ese ser
 
 La clonación escribe un repositorio en el destino. **Eliminar primero la carpeta de destino si ya existe.** es destructivo: actívalo solo si se puede borrar todo lo que ya haya allí. Usa un destino nuevo si tienes dudas. Una clonación fallida no es motivo para eliminar un proyecto existente; inspecciona el destino y el error indicados antes de reintentar.
 
-Los recientes son accesos directos. El menú de acciones de la pestaña vacía ofrece **Renombrar workspace** y **Eliminar de recientes** cuando corresponde; conserva archivos y conversaciones. En la pestaña vacía y el lanzador rápido, pulsar un proyecto local, remoto o SideCar crea una nueva instancia aunque ya esté abierto. La acción separada **Abierta** (**Cambiar al proyecto abierto**) selecciona la existente.
+Los recientes son accesos directos. El menú de acciones de la pestaña vacía ofrece **Renombrar workspace** y **Eliminar de recientes** cuando corresponde; conserva archivos y conversaciones. En la pestaña vacía y el lanzador rápido, pulsar un proyecto local, remoto o SideCar crea una nueva instancia aunque ya esté abierto. La acción separada **Abierta** (**Cambiar al proyecto abierto**) selecciona la existente. El campo **Buscar pestañas recientes** filtra **Pestañas recientes** por nombre o ruta. **Pestañas recientes** conserva las 200 últimas abiertas.
 
 La acción para cambiar de pestaña también selecciona una pestaña que espera a su servidor y cierra la pestaña vacía de origen.
 
@@ -62,7 +62,7 @@ Al recargar con la restauración activada, las pestañas remotas conservan su or
 
 | Opción | Efecto | Recuperación |
 | --- | --- | --- |
-| Conservar | Cierra el proyecto en CodeNomad, conserva la carpeta y las conversaciones, retira su condición temporal y añade un proyecto reciente | Vuelve a abrirlo desde Carpetas recientes; la carpeta no se mueve |
+| Conservar | Cierra el proyecto en CodeNomad, conserva la carpeta y las conversaciones, retira su condición temporal y lo añade a **Pestañas recientes** | Vuelve a abrirlo desde **Pestañas recientes**; la carpeta no se mueve |
 | Descartar | Elimina las conversaciones, los archivos y los borradores sin enviar del espacio de trabajo temporal | No se puede deshacer; guarda primero en otro lugar lo que necesites |
 | Cancelar | Deja abierto el espacio de trabajo temporal | Continúa trabajando o decide más tarde |
 
