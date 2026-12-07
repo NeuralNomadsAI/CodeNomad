@@ -32,7 +32,7 @@ Browse [open issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) and loo
 | Label | Meaning |
 |---|---|
 | `ready-to-work` | Clear scope, ready for anyone to pick up |
-| `good-first-issue` | Good for first-time contributors |
+| `good first issue` | Good for first-time contributors |
 | `enhancement` | New feature requests |
 | `bug` | Bug reports |
 

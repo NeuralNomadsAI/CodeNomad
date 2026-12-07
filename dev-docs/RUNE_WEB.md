@@ -50,13 +50,13 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-client
 cargo +1.99.1 check --locked --target wasm32-unknown-unknown -p codenomad-rune-app
 ```
 
-Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#core-toolchain) and make it available on `PATH` or set `RUNE_WASM_BINDGEN` to its executable. Build a production bundle in the launcher fixtures' default directory (`target/rune-web-connected`). For another output directory, set `RUNE_WEB_DIR` when running the fixtures.
+Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#core-toolchain) and make it available on `PATH` or set `RUNE_WASM_BINDGEN` to its executable. Build a production bundle in the launcher fixture's default directory (`target/rune-web-connected`), keeping raw `app_bg.wasm` for the Providers and Stats fixture. For another output directory, set `RUNE_WEB_DIR` for the launcher and pass the directory to the Providers fixture.
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
 npm ci --ignore-scripts --no-audit --no-fund
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm --out target/rune-web-connected
+node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
 ```
 
 `node scripts/rune/web-loopback-links.mjs <bundle>` verifies loopback conversation link behavior in mobile Chromium using the `transcript-loopback` scene from a bundle built and packaged with `test-support`.

@@ -249,11 +249,11 @@ and completed **Release Binaries** (`release.yml`, pushes to `main`) and
 `scripts/fixtures/help-*.json` fixtures, manifests and lockfile, `.node-version`,
 and the Pages workflow itself are in the push and pull-request path filters.
 
-- A release event is accepted only when that run succeeded in this repository and
-  either ran **Release Binaries** on a `push` to `main` or ran **Rune Stable Release**
-  on `rust`, `dev` or `main` (`workflow_dispatch` or `push`); the job gate is checked before checkout. Accepted
-  events check out the trusted `main` sources; never use the release run's commit
-  (`head_sha`) or artifacts.
+- **Rune Stable Release** starts by manual dispatch. The separate Pages gate admits
+  successful runs in this repository: **Release Binaries** on a push to `main`,
+  or **Rune Stable Release** on `rust`, `dev` or `main` with event type
+  `workflow_dispatch` or `push`. Accepted events check out the trusted `main`
+  sources; never use the release run's commit (`head_sha`) or artifacts.
 - The build job has `contents: read` and a checkout without persisted credentials;
   only the resolver step receives `GH_TOKEN: ${{ github.token }}`. Deployment alone
   has `pages: write` and `id-token: write`.
@@ -265,9 +265,9 @@ and the Pages workflow itself are in the push and pull-request path filters.
   resolution and deployment.
 
 Every other admitted run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`
-after the tests, then `node scripts/build-help.mjs --release` on that file. The resolver runs only
-when `GITHUB_ACTIONS` is `true` and `GH_TOKEN` is set, so a local build cannot reach
-the API; locally, omit `--release` or pass the fixture. It lists every release page
+after the tests, then `node scripts/build-help.mjs --release` on that file.
+Release resolution requires `GITHUB_ACTIONS=true` and `GH_TOKEN`. For local builds,
+omit `--release` or pass the fixture. The resolver lists every release page
 (`per_page=100`, at most 10 pages, 20-second timeout per request, no redirects) and
 follows a `Link` `rel="next"` only to `https://api.github.com` release listings of
 this repository. `selectRelease` chooses one stable release across

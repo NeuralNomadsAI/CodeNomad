@@ -11,7 +11,7 @@ Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses a
 | Events | `/api/event` | `packages/server-rs/src/events/bridge/mod.rs` |
 | Session and input | `/api/session` and its `prompt`, `command`, `shell`, `interrupt`, `inbox` and related routes | `crates/codenomad-client/src/backend.rs`, `agent_api/`, `packages/server-rs/src/opencode/proxy/` |
 | Session environment | Native `/api/session/{id}/environment` with the admitted complete variable snapshot | `packages/server-rs/src/opencode/session_environment.rs`, `opencode/proxy/dispatch.rs` |
-| Instructions | `/api/experimental/session/{id}/instructions/entries` | `crates/codenomad-client/src/agent_api/` |
+| Instructions | `GET /api/experimental/session/{id}/instructions/entries`; `PUT`/`DELETE /api/experimental/session/{id}/instructions/entries/{key}` | `crates/codenomad-client/src/session_instructions.rs` |
 | Permissions and Forms | `POST /api/session/{id}/permission/{request}/reply`, `POST /api/session/{id}/form/{form}/reply`, `DELETE /api/session/{id}/form/{form}` | `crates/codenomad-client/src/agent_api/`, `packages/server-rs/src/opencode/controls.rs` |
 
 Read ordinary pending Forms from the session or scoped `GET /api/form`; the transcript's question tool output stays independent. Global Form settlement uses `global` as session ID and an encoded `x-opencode-directory` when locating a directory-owned global Form. Preserve native cursor continuation and response envelopes; session-list, active-session and pending-request adapters have dedicated validation.

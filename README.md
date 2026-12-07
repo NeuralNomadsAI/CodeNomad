@@ -96,7 +96,7 @@ For a manual CLI installation, follow the [OpenCode V2 installation guide](https
 
 SideCars let you open trusted web tools running on the CodeNomad server host inside CodeNomad as tabs. Start the service separately, then add it in **Preferences → SideCars**.
 
-A SideCar runs inside CodeNomad with the same access as the application, so only add services you trust, and avoid ones that display content you do not control.
+Local SideCars run with the application's access. Add only services and content you trust. SideCars from saved servers open as isolated previews.
 
 Session web previews are also available from the conversation toolbar. Agent-driven native browser automation runs on Windows, macOS, and Linux desktop via `crates/codenomad-desktop-webview`; browsers use a sandboxed iframe preview. See [Browser Automation](dev-docs/BROWSER_AUTOMATION.md) for platform details.
 
