@@ -79,7 +79,7 @@ The root [`Cargo.toml`](Cargo.toml) defines the client and shared-crate workspac
 
 ## Generated sources and bundled OpenCode plugins
 
-Install locked Node.js dependencies first (required by the generators, `bundle-web.mjs`, and the plugin builds):
+Install locked Node.js dependencies first (required by `bundle-web.mjs` and the plugin builds):
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund

@@ -1,6 +1,6 @@
 # Qualification Rune sans fenêtre
 
-Le workflow `.github/workflows/rune-native.yml` utilise les dépendances Git Rune épinglées par Cargo, contrôle les sources générées, puis exécute les tests Rust et le contrôle de styles sous Windows, macOS et Linux. `CARGO_TARGET_DIR` désigne explicitement le cache Cargo ; les captures et arbres restent sous `target/rune-evidence/<OS>`. Chaque artefact est nommé `rune-native-<OS>-<architecture>`. Les journaux d'exécution restent dans ces sorties ignorées ou les artefacts CI.
+Le workflow `.github/workflows/rune-native.yml` utilise les dépendances Git Rune épinglées par Cargo, exécute les tests des scripts, puis les tests Rust et le contrôle de styles sous Windows, macOS et Linux. `CARGO_TARGET_DIR` désigne explicitement le cache Cargo ; les captures et arbres restent sous `target/rune-evidence/<OS>`. Chaque artefact est nommé `rune-native-<OS>-<architecture>`. Les journaux d'exécution restent dans ces sorties ignorées ou les artefacts CI.
 
 Pour inspecter et agir sur le vrai runtime sans fenêtre, après compilation :
 

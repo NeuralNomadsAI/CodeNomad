@@ -182,7 +182,7 @@ jobs:
         if: always()
         run: |
           echo '### Rune qualification' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Runtime tests, generated-source checks and offscreen accessibility/interaction/capture checks run on this OS. Read individual step outcomes and uploaded evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Runtime tests, script tests and offscreen accessibility/interaction/capture checks run on this OS. Read individual step outcomes and uploaded evidence.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Rune/TUI latency collection remains to qualify. Headless virtual-clock frame timing is separate from measured interactive latency.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload native evidence
         if: always()
