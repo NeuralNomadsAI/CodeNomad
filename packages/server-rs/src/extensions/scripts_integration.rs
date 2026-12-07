@@ -399,12 +399,13 @@ async fn integration_bundles(
     let ws_id = workspace.id.to_string();
     let location =
         location.unwrap_or_else(|| ControlLocation::new(workspace.path.to_string_lossy().into_owned(), None));
-    let dir = location.directory.clone();
     let Ok((snapshot, _ws, endpoint, _pin)) =
         engine::read_bound(app, &ws_id, &location, Some(&principal.0), None).await
     else {
         return Vec::new();
     };
+    // The location as the read validated and normalized it, so bundles come from the instance it read.
+    let dir = snapshot.location.directory.clone();
     let mut seen = HashSet::new();
     let integration_ids: Vec<String> = snapshot
         .runtime
