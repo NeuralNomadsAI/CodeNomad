@@ -31,8 +31,9 @@ to leave the dock's controls reachable.
   uses the admitted pending snapshot and pins its original storage namespace.
   After a successful native reply, durable confirmation can fill an empty
   receipt slot or upgrade a `native` receipt with the same decision, even
-  if the workspace closes. The snapshot must still exist. An existing
-  `codenomad` receipt or a conflicting native decision stays as written.
+  if the workspace closes. The snapshot must still exist. All other
+  receipts stay as written, including `codenomad` and `yolo` receipts
+  and conflicting native decisions.
   Only event emission requires the workspace record to remain current
   (`packages/server-rs/src/opencode/proxy/mutation.rs`,
   `packages/server-rs/src/sessions/receipts.rs`). Use native pending queues to
@@ -102,9 +103,11 @@ A durable decision requires an observed native settlement event or a
 CodeNomad-confirmed reply. A native event can create a minimal record with
 `native` provenance before a request snapshot is available; a late snapshot
 with an action can enrich it and anchor it to its source message when known.
-Confirmed replies retain the submitted reason when present. Saved Always
-Allow rules record policy; receipts identify the decision that settled a
-particular request.
+Confirmed replies retain the submitted reason when present. Rune labels
+`yolo` receipts **Automatic decision**
+(`packages/rune-app/src/chat/receipts/view.rs`). Saved Always Allow rules
+record policy; receipts identify the decision that settled a particular
+request.
 
 Stored text is capped at 4,096 UTF-16 units and resources at 64. Owned reads
 scan up to 500 records to return up to 100 receipts per page; an empty page
@@ -163,7 +166,12 @@ clients can still write between the read and whole-array update
 
 CodeNomad refreshes known blocks before forwarding prompt, command or shell
 sends, and after native connection, configuration or permission events.
-Unchanged rules require no write. `ui.settings.newConversationPermissions`
+If it cannot identify an owned Supervised span, the send can proceed under
+the existing native rules. A failed additive refresh on a fork also allows
+the send to proceed if a fresh target read succeeds. Unchanged rules require
+no write (`packages/server-rs/src/sessions/permission_mode/mod.rs`).
+
+`ui.settings.newConversationPermissions`
 defaults to Autonomous and applies at eligible root creation through the
 proxy, Mission creation and the Images broker. For Images Open/New, the
 fixed RPC helper supplies the Supervised rules when configured

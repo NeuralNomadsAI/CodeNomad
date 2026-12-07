@@ -82,9 +82,15 @@ need checkout inventory to prove ownership, they try a scoped registered
 snapshot first and fall back to validated discovery if the registrations
 alone cannot prove the target. Event routing stays registered-only on its
 own flight. Physical checkout/Git identity and workspace generation fence
-late results. Strict session-media reads keep their private directory proof
+late results
 (`packages/server-rs/src/worktrees/ownership/`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).
+
+Non-root strict media reads that reach inventory admission scan fresh
+against the captured native endpoint. The server checks that endpoint and
+workspace before and after the private directory proof. An inventory
+revision change forces a retry; four invalidated attempts fail the read
+(`packages/server-rs/src/worktrees/ownership/media_path.rs`).
 
 Addressed session mutations require `exact_root_supported` before admission.
 For Git workspaces the proof checks the native Location and project against
@@ -109,13 +115,15 @@ family. A partial page keeps known worktree rows; an authoritative departure
 clears its display projection and preserves drafts. See `crates/codenomad-client/src/catalog/` and
 `packages/rune-app/src/workspace/state/catalogue/`.
 
-The relay resolves a move's event location from the envelope or, when no
-location is available, a native point read of the session. It checks that
-location and the payload destination independently. It sends to a workspace
-that owns either location or is a remembered recipient. The relay remembers
-verified destination owners for the next move and forgets recipients when
-delivering a move whose destination they do not own. Moves and deletes retain
-per-session order; stream generation fences ownership checks
+For a move with a payload destination directory and no `workspaceID` in
+that Location, the relay sends to owners of the resolved local event location,
+verified destination owners, and remembered recipients. It resolves the event
+location from the envelope or, when unresolved, a native point read of the
+session. The relay remembers verified destination owners for the next move
+and forgets recipients when delivering a move whose destination they do not
+own. Outside this move path, a foreign native workspace scope can trigger
+a resync for remembered recipients in place of move delivery. Moves and
+deletes retain per-session order; stream generation fences ownership checks
 (`packages/server-rs/src/events/bridge/delivery.rs`).
 
 ### Family transactions
@@ -150,6 +158,12 @@ holds the removal target against overlapping opens. An admitted proxy write
 holds its permit while draining the native response, up to 60 seconds after
 the observer detaches (`packages/server-rs/src/worktrees/fence.rs`,
 `packages/server-rs/src/opencode/proxy_write.rs`).
+
+On observing a move away from the session's bound directory, the client
+cancels the old transport and rejects queued commands. Rune suspends the
+old reader, revokes its prefetch and schedules a rebind if the conversation
+is still selected (`crates/codenomad-client/src/recovery/transport.rs`,
+`packages/rune-app/src/chat/events/workspace.rs`).
 
 Rune retains the draft and reading anchor when rebinding a verified move.
 After an acknowledged move response, releasing the UI hold requires a
