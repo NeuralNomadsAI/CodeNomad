@@ -209,8 +209,10 @@ Never embed YouTube or other remote media; link to it.
 The named pure `detectDownloadPlatform(navigator)` checks phones and tablets first
 (client-hint `mobile`, Android, iPhone/iPad/iPod, and iPadOS's Mac platform with more
 than one touch point), then `navigator.userAgentData.platform`, then the user agent and
-`navigator.platform`; Windows on ARM gets the x64 build, while ChromeOS, ARM Linux and
-unknown systems get nothing. The script reveals the matching block and its container only
+`navigator.platform`. Windows on ARM gets the x64 build. On Linux, an ARM marker in
+`navigator.platform` or the user agent suppresses the x64 button; a browser reporting
+only Linux still gets it. Recognized ChromeOS and unknown systems get no button.
+The script reveals the matching block and its container only
 when that link has an href and a label, so without JavaScript, on failure or for an
 unknown system the button stays hidden and the always-rendered table is the download
 path. Print hides the button; under 720px it spans the article. The detector and reveal

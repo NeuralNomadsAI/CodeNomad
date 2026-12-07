@@ -78,7 +78,7 @@ codenomad-rs serve --generate-token
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים לצורך תאימות CLI; `codenomad-rs` מגיש ישירות את הממשק המצורף שלו או את `--ui-dir`. |
 
-`--launch` (`CLI_LAUNCH`) אינו נתמך על ידי `codenomad-rs` ויוצא עם שגיאה אם מעבירים אותו. השתמשו ב־`--upgrade [stable|preview|alpha]` (או `codenomad-rs upgrade [stable|preview|alpha] [--check]`) כדי לעדכן התקנה עצמאית של `codenomad-rs` במקום מתוך `latest-rune.json` חתום. העדכון וגם `--check` דורשים מפתח עדכון ציבורי שמוטמע בזמן הבנייה (`TAURI_UPDATER_PUBKEY`). בנייה מקוד המקור או גרסת Preview לא חתומה ללא המפתח תסתיים לפני הבדיקה. לאחר העדכון הפעילו מחדש כל שירות `codenomad-rs` פועל כדי להשתמש בגרסה החדשה.
+`--launch` (`CLI_LAUNCH`) אינו נתמך על ידי `codenomad-rs`; העברת הדגל גורמת לסיום עם שגיאה. השתמשו ב־`--upgrade [stable|preview|alpha]` (או `codenomad-rs upgrade [stable|preview|alpha] [--check]`) לעדכון שרת עצמאי. אפשר להריץ `--check` בזמן שהשרת פועל. עצרו את השרת לפני החלת העדכון והפעילו אותו שוב לאחר מכן. שני המצבים דורשים מפתח עדכון ציבורי שמוטמע בזמן הבנייה (`TAURI_UPDATER_PUBKEY`); בנייה מקוד המקור או גרסת Preview לא חתומה ללא המפתח תסתיים לפני הבדיקה. גרסאות יציבות דורשות את חתימת המניפסט הנפרדת `latest-rune.json.sig`; בגרסאות מוקדמות היא נבדקת אם היא קיימת. חתימת הארכיון נבדקת לפני ההתקנה בכל הערוצים.
 
 ### משתני פריסה נוספים {#deployment-environment}
 

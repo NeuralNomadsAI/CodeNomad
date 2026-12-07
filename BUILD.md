@@ -46,7 +46,7 @@ sudo apt-get install -y \
 - **Android (`arm64`)**:
   - Java 21 (Temurin), Gradle `9.9.2`.
   - Android SDK 36 (`platforms;android-36`, `build-tools;36.0.0`) and Android NDK `30.0.16248370`.
-  - Configure `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`, and the NDK toolchain environment variables:
+  - Configure `ANDROID_HOME`/`ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME`. For the variables below, use absolute tool paths under `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/<host>/bin`, where `<host>` is the installed NDK's host tag (for example, `linux-x86_64`):
     - `CC_aarch64_linux_android` → `aarch64-linux-android26-clang`
     - `CXX_aarch64_linux_android` → `aarch64-linux-android26-clang++`
     - `AR_aarch64_linux_android` → `llvm-ar`

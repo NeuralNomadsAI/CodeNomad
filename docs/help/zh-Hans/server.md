@@ -78,7 +78,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |
 
-`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）按已签名的 `latest-rune.json` 原地更新独立 `codenomad-rs` 安装。更新和 `--check` 均要求在编译时嵌入更新公钥（`TAURI_UPDATER_PUBKEY`）。缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。更新后，请重启所有正在运行的 `codenomad-rs` 服务以使用新版本。
+`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）更新独立服务器。服务器运行时可以执行 `--check`。应用更新前先停止服务器，更新后再启动。两种模式都需要编译时嵌入的更新公钥（`TAURI_UPDATER_PUBKEY`）；缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。稳定版本必须提供分离的清单签名 `latest-rune.json.sig`；预发行版本若提供该签名也会验证。所有更新通道都在安装前验证归档包签名。
 
 ### 其他部署环境 {#deployment-environment}
 
