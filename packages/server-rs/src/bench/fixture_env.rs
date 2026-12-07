@@ -97,6 +97,59 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
     command
 }
 
+// Apply the policy at process creation, after command-specific cleanup and overrides.
+fn prepare_child(command: &mut tokio::process::Command) -> std::io::Result<()> {
+    let Some(environment) = CHILD_ENVIRONMENT.get() else { return Ok(()) };
+    let mut overrides = Vec::new();
+    for (key, value) in command.as_std().get_envs() {
+        let Some(value) = value else { continue };
+        match key.to_str().unwrap_or("").to_ascii_uppercase().as_str() {
+            "GIT_INDEX_FILE" => {
+                crate::bench::checked_fixture_path(Path::new(value))?;
+            }
+            "LC_ALL" | "LANGUAGE" if value == "C" => {}
+            "GIT_AUTHOR_NAME"
+            | "GIT_AUTHOR_EMAIL"
+            | "GIT_COMMITTER_NAME"
+            | "GIT_COMMITTER_EMAIL"
+            | "GIT_OPTIONAL_LOCKS"
+            | "GIT_NO_REPLACE_OBJECTS"
+            | "GIT_NO_LAZY_FETCH"
+            | "GIT_LITERAL_PATHSPECS"
+            | "GCM_INTERACTIVE"
+            | "GH_PROMPT_DISABLED"
+            | "GH_NO_UPDATE_NOTIFIER"
+            | "GH_TELEMETRY"
+            | "GH_PAGER"
+            | "GLAB_NO_PROMPT"
+            | "GLAB_CHECK_UPDATE"
+            | "GLAB_SEND_TELEMETRY"
+            | "GLAB_NOTIFY_SKILL_UPDATES"
+            | "GLAB_PAGER"
+            | "NO_COLOR" => {}
+            _ => continue,
+        }
+        overrides.push((key.to_owned(), value.to_owned()));
+    }
+    command.env_clear().envs(environment.iter().map(|(key, value)| (key, value))).envs(overrides);
+    Ok(())
+}
+
+pub(crate) fn spawn(command: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
+    prepare_child(command)?;
+    command.spawn()
+}
+
+pub(crate) async fn output(command: &mut tokio::process::Command) -> std::io::Result<std::process::Output> {
+    prepare_child(command)?;
+    command.output().await
+}
+
+pub(crate) async fn status(command: &mut tokio::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    prepare_child(command)?;
+    command.status().await
+}
+
 pub(super) fn confined(root: &Path, path: &Path) -> Option<PathBuf> {
     if !paths::under(root, path) {
         return None;
@@ -164,6 +217,9 @@ pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
     for (name, value) in env::vars_os() {
         let name = name.to_string_lossy();
         let upper = name.to_ascii_uppercase();
+        if matches!(upper.as_str(), "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY") {
+            return Err(format!("Fixture must not inherit proxy variable {name}"));
+        }
         let credentials = !matches!(upper.as_str(), "CNRS_FIXTURE_PASSWORD" | "CNRS_SERVER_PASSWORD")
             && (["_API_KEY", "_ACCESS_KEY", "_ACCESS_KEY_ID", "_TOKEN", "_SECRET", "_PASSWORD", "_COOKIE"]
                 .iter()

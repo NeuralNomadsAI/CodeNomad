@@ -92,7 +92,7 @@ async fn execute_inner(mut command: Command, input: Option<Vec<u8>>, timeout: Du
         command.stdin(Stdio::piped());
     }
     crate::shared::process_group::prepare(&mut command);
-    let mut child = command.spawn().map_err(|err| {
+    let mut child = crate::bench::spawn(&mut command).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound { missing_git() } else { conflict("Git could not start") }
     })?;
     let Some(group) = crate::shared::process_group::Group::adopt(&mut child) else {

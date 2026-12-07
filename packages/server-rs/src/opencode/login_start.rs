@@ -137,7 +137,7 @@ async fn command(mut cmd: tokio::process::Command, seconds: u64) -> Result<Strin
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd.spawn().map_err(|_| Failure::Failed)?;
+    let mut child = crate::bench::spawn(&mut cmd).map_err(|_| Failure::Failed)?;
     let out = child.stdout.take().ok_or(Failure::Failed)?;
     let (bytes, status) = tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
         tokio::try_join!(crate::shared::read_capped(out, 64 * 1024), child.wait())

@@ -26,13 +26,14 @@ before preparing a launch. Both the launcher and Rust require its `.codenomad-fi
 marker before writing anything. Ordinary Rune and Chromium test profile directories can use
 `privateEnvironment` without a marker. Positional launch preparation builds an allowlisted child
 environment. Rust validates private paths, PATH and the Git discovery ceiling, and refuses
-inherited credentials. Its fixture subprocesses start from a private environment allowlist
-captured after validation.
+inherited credentials and HTTP proxy variables. The fixture environment allowlist captured
+after validation is applied immediately before subprocess launch.
 Fixture subprocesses use the system shell and a private Git config with an empty credential
 helper and system config disabled. Git discovery stops at the private root's parent. Git SSH
-transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes
-and installation stay inside the fixture root. Login-start and CLI pairing are unavailable under
-an injected daemon. Positional launches ignore `CLI_REMOTE_CONTROL`.
+transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes,
+installation, and filesystem access to reported configuration and plugin paths stay inside the
+fixture root. Fixture OpenCode selection skips PATH lookup. Login-start and CLI pairing are
+unavailable under an injected daemon. Positional launches ignore `CLI_REMOTE_CONTROL`.
 The optional fifth positional argument sets the private root when it differs from the workspace
 root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
 Resuming a saved Rune live profile adds the fixture marker under its lease after checking

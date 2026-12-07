@@ -94,8 +94,10 @@ enum GitRead {
 }
 
 async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
+    let directory = crate::bench::checked_fixture_path(directory)
+        .map_err(|_| fail(Code::Unreadable, "Cannot resolve memory project"))?;
     let mut cmd = crate::bench::command("git");
-    cmd.arg("-C").arg(directory).args(args);
+    cmd.arg("-C").arg(directory.as_ref()).args(args);
     super::git::clean(&mut cmd);
     cmd.env("LC_ALL", "C").env("LANGUAGE", "C");
     match super::git::execute(cmd, Duration::from_secs(10)).await {
@@ -118,7 +120,9 @@ async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
 }
 
 fn local(value: &Path) -> Result<String> {
-    let resolved = dunce::canonicalize(value).map_err(|_| fail(Code::Unreadable, "Cannot resolve memory project"))?;
+    let resolved = crate::bench::checked_fixture_path(value)
+        .and_then(dunce::canonicalize)
+        .map_err(|_| fail(Code::Unreadable, "Cannot resolve memory project"))?;
     let text = resolved.to_string_lossy().into_owned();
     if !resolved.is_absolute() || text.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
         return Err(fail(Code::Unreadable, "Invalid memory project path"));
@@ -144,6 +148,8 @@ pub async fn resolve(directory: &str) -> Result<String> {
     if !Path::new(&common).is_absolute() || common.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
         return Err(fail(Code::Unreadable, "Invalid memory repository path"));
     }
+    let common_path = Path::new(&common);
+    crate::bench::checked_fixture_path(common_path).map_err(|_| unreadable())?;
     let GitRead::Ok(listed) = git(dir, &["remote"]).await? else { return Err(unreadable()) };
     let mut names: Vec<&str> =
         listed.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).filter(|l| !l.is_empty()).collect();
@@ -156,7 +162,6 @@ pub async fn resolve(directory: &str) -> Result<String> {
         }
     }
     // The shared repository, whichever linked checkout is active.
-    let common_path = Path::new(&common);
     let base = common.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or_default();
     let root = if base == ".git" { common_path.parent().unwrap_or(common_path) } else { common_path };
     local(root)

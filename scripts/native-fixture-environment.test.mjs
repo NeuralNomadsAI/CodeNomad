@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -52,6 +52,31 @@ test("positional launch drops ambient credentials and stops Git discovery at the
     assert.equal(git(root, withoutCeiling, "rev-parse", "--show-toplevel").status, 0)
     assert.match(git(root, env, "rev-parse", "--show-toplevel").stderr, /not a git repository/)
   } finally {
+    await new Promise(resolve => endpoint.close(resolve))
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test("positional launch accepts a tool directory that also contains OpenCode", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-tool-path-"))
+  const endpoint = fixtureEndpoint((_req, res) => res.end())
+  const original = process.env.PATH
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const tools = path.join(root, "tools")
+    await mkdir(tools)
+    const suffix = process.platform === "win32" ? ".exe" : ""
+    for (const name of ["git", "opencode"]) await writeFile(path.join(tools, name + suffix), "", { mode: 0o700 })
+    process.env.PATH = tools
+    await new Promise(resolve => endpoint.listen(0, "127.0.0.1", resolve))
+    const { env } = prepareRustFixtureLaunch([root, path.join(root, "identity.json"), "0", "synthetic"], {
+      CNRS_FIXTURE_URL: `http://127.0.0.1:${endpoint.address().port}/`,
+    })
+    assert(env.CNRS_FIXTURE_TOOL_DIRS.split(path.delimiter).includes(tools))
+    assert(env.PATH.split(path.delimiter).includes(tools))
+  } finally {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
     await new Promise(resolve => endpoint.close(resolve))
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }

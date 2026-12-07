@@ -384,7 +384,7 @@ pub async fn register_path(bin: &Path) -> Result<(), String> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let status = tokio::time::timeout(std::time::Duration::from_secs(15), command.status()).await;
+        let status = tokio::time::timeout(std::time::Duration::from_secs(15), crate::bench::status(&mut command)).await;
         if !matches!(status, Ok(Ok(s)) if s.success()) {
             return Err("Could not register the user terminal PATH".into());
         }

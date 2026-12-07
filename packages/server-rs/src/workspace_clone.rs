@@ -630,7 +630,7 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     crate::shared::process_group::prepare(&mut cmd);
 
-    let mut child = cmd.spawn().map_err(|e| internal(format!("Failed to start git clone: {e}")))?;
+    let mut child = crate::bench::spawn(&mut cmd).map_err(|e| internal(format!("Failed to start git clone: {e}")))?;
     let Some(group) = crate::shared::process_group::Group::adopt(&mut child) else {
         return Err(internal("Failed to start git clone"));
     };

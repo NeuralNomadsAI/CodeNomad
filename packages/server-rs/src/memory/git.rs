@@ -46,8 +46,7 @@ pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd
-        .spawn()
+    let mut child = crate::bench::spawn(&mut cmd)
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { GitError::Missing } else { GitError::Failed })?;
     let (out, err) = (child.stdout.take().expect("stdout"), child.stderr.take().expect("stderr"));
     let finished = tokio::time::timeout(timeout, async {

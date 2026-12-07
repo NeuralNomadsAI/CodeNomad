@@ -281,9 +281,15 @@ async fn owns_project_without_git(
         return Ok(false);
     };
     let expected = workspace.path.clone();
-    Ok(tokio::task::spawn_blocking(move || dunce::canonicalize(&canonical_raw).ok().as_ref() == Some(&expected))
-        .await
-        .unwrap_or(false))
+    Ok(tokio::task::spawn_blocking(move || {
+        crate::bench::checked_fixture_path(std::path::Path::new(&canonical_raw))
+            .and_then(dunce::canonicalize)
+            .ok()
+            .as_ref()
+            == Some(&expected)
+    })
+    .await
+    .unwrap_or(false))
 }
 
 #[cfg(test)]
@@ -326,7 +332,7 @@ pub(super) async fn host_git_available(
                 .kill_on_drop(true);
             #[cfg(windows)]
             cmd.creation_flags(0x0800_0000);
-            (cmd.spawn(), permit)
+            (crate::bench::spawn(&mut cmd), permit)
         })
         .await
         .map_err(|_| unavailable())?;

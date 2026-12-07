@@ -168,8 +168,7 @@ pub async fn run(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error>
     let _slot = SLOTS.acquire().await.unwrap();
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("git semaphore");
-    let mut child = command(dir, args)
-        .spawn()
+    let mut child = crate::bench::spawn(&mut command(dir, args))
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") })?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
@@ -185,8 +184,7 @@ pub async fn run_with_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], max: 
     let _slot = SLOTS.acquire().await.unwrap();
     let mut cmd = command(dir, args);
     cmd.stdin(Stdio::piped());
-    let mut child = cmd
-        .spawn()
+    let mut child = crate::bench::spawn(&mut cmd)
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") })?;
     let mut stdin = child.stdin.take().unwrap();
     let out = child.stdout.take().unwrap();
@@ -225,8 +223,7 @@ pub async fn run_prefix(dir: &Path, args: &[&str], max: usize) -> Result<PrefixO
     let _slot = SLOTS.acquire().await.unwrap();
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("git semaphore");
-    let mut child = command(dir, args)
-        .spawn()
+    let mut child = crate::bench::spawn(&mut command(dir, args))
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") })?;
     let mut out = child.stdout.take().unwrap();
     let mut err = child.stderr.take().unwrap();

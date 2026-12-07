@@ -29,7 +29,6 @@ fn fixture_command(root: &Path) -> Command {
     command
 }
 
-#[cfg(unix)]
 async fn fixture_login(client: &reqwest::Client, url: &str) -> String {
     let response = client
         .post(format!("{url}/api/auth/login"))
@@ -44,7 +43,7 @@ async fn fixture_login(client: &reqwest::Client, url: &str) -> String {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn fixture_clone_child_does_not_inherit_tls_keys_or_proxies() {
+async fn fixture_clone_child_does_not_inherit_tls_keys() {
     use std::os::unix::fs::PermissionsExt;
 
     let scratch = Scratch(scratch("fixture-clone-environment"));
@@ -72,7 +71,6 @@ async fn fixture_clone_child_does_not_inherit_tls_keys_or_proxies() {
         .env("PATH", search)
         .env("GIT_SSL_KEY", "/nonexistent-fixture-key")
         .env("GIT_SSL_CERT", "/nonexistent-fixture-cert")
-        .env("HTTPS_PROXY", "http://dummy:dummy@127.0.0.1:9")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -92,6 +90,203 @@ async fn fixture_clone_child_does_not_inherit_tls_keys_or_proxies() {
         .unwrap();
     assert_eq!(response.status(), 409);
     assert_eq!(fs::read_to_string(root.join("profile/clone-environment")).unwrap(), "unset\nunset\nunset\n1\n");
+    server.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.wait()).await.unwrap().unwrap().success());
+}
+
+#[tokio::test]
+async fn fixture_refuses_proxy_variables_before_startup() {
+    let scratch = Scratch(scratch("fixture-proxy"));
+    let root = &scratch.0;
+    for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
+        let output = timeout(
+            Duration::from_secs(10),
+            fixture_command(root)
+                .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
+                .env(key, "http://dummy:fixture-secret@127.0.0.1:9")
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && output.stdout.is_empty(), "{key}: {stderr}");
+        assert!(stderr.contains("Fixture must not inherit proxy variable"), "{key}: {stderr}");
+        assert!(!stderr.contains("fixture-secret"));
+        assert!(!root.join("identity.data").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fixture_project_memory_keeps_its_git_environment_beneath_another_repository() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch(scratch("fixture-memory-git"));
+    let parent = &scratch.0;
+    let root = parent.join("fixture");
+    let tools = root.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    assert!(
+        std::process::Command::new("/usr/bin/git")
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(parent)
+            .args(["init", "--quiet", "--template="])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let git = tools.join("git");
+    fs::write(
+        &git,
+        concat!(
+            "#!/bin/sh\ncase \" $* \" in\n",
+            "*' --git-common-dir '*) printf '%s\\n' \"${GIT_CEILING_DIRECTORIES-unset}\" ",
+            "\"${GIT_CONFIG_GLOBAL-unset}\" \"${GIT_CONFIG_NOSYSTEM-unset}\" > \"$HOME/memory-git-env\" ;;\n",
+            "*' remote '*) touch \"$HOME/read-ancestor-remote\" ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    let project = root.clone();
+    let stub = axum::Router::new()
+        .route("/api/location", axum::routing::get(move || async move { axum::Json(json!({"directory":project})) }));
+    let (native, proof) = owned_mock(&root, stub).await;
+    let search = std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let mut server = fixture_command(&root)
+        .env("CNRS_FIXTURE_URL", native)
+        .env("CNRS_FIXTURE_PROOF", proof)
+        .env("CNRS_FIXTURE_STDIN_STOP", "1")
+        .env("CNRS_FIXTURE_TOOL_DIRS", &tools)
+        .env("PATH", search)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let url = timeout(Duration::from_secs(10), lines.next_line()).await.unwrap().unwrap().unwrap();
+    let client = client();
+    let cookie = fixture_login(&client, &url).await;
+    let workspace: Value = client
+        .post(format!("{url}/api/workspaces"))
+        .header("cookie", &cookie)
+        .json(&json!({"path":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let response: Value = client
+        .post(format!("{url}/api/memory"))
+        .header("cookie", cookie)
+        .json(&json!({
+            "operation":{"action":"list","scope":"project"},
+            "context":{"workspaceId":workspace["id"], "directory":root}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(response["scopeKey"].is_string(), "{response}");
+    let home = root.join("profile");
+    assert_eq!(
+        fs::read_to_string(home.join("memory-git-env")).unwrap(),
+        format!("{}\n{}\n1\n", parent.display(), root.join(".fixture-gitconfig").display())
+    );
+    assert!(!home.join("read-ancestor-remote").exists());
+    server.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.wait()).await.unwrap().unwrap().success());
+}
+
+#[tokio::test]
+async fn fixture_config_routes_refuse_a_daemon_directory_outside_the_private_root() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let scratch = Scratch(scratch("fixture-reported-config"));
+    let parent = &scratch.0;
+    let root = parent.join("fixture");
+    let foreign = parent.join("foreign");
+    let private = root.join("native-config");
+    for directory in [&foreign, &private] {
+        fs::create_dir_all(directory).unwrap();
+        fs::write(directory.join("opencode.json"), "{}\n").unwrap();
+    }
+    let switched = Arc::new(AtomicBool::new(false));
+    let report = switched.clone();
+    let project = root.clone();
+    let foreign_dir = foreign.clone();
+    let private_dir = private.clone();
+    let stub = axum::Router::new()
+        .route("/api/location", axum::routing::get(move || async move { axum::Json(json!({"directory":project})) }))
+        .route("/api/plugin", axum::routing::get(|| async { axum::Json(json!({"data":[]})) }))
+        .route(
+            "/api/config",
+            axum::routing::get(move || async move {
+                let directory = if report.load(Ordering::Relaxed) { private_dir } else { foreign_dir };
+                axum::Json(json!([{"type":"directory","path":directory}]))
+            }),
+        );
+    let (native, proof) = owned_mock(&root, stub).await;
+    let mut server = fixture_command(&root)
+        .env("CNRS_FIXTURE_URL", native)
+        .env("CNRS_FIXTURE_PROOF", proof)
+        .env("CNRS_FIXTURE_STDIN_STOP", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let url = timeout(Duration::from_secs(10), lines.next_line()).await.unwrap().unwrap().unwrap();
+    let client = client();
+    let cookie = fixture_login(&client, &url).await;
+    let workspace: Value = client
+        .post(format!("{url}/api/workspaces"))
+        .header("cookie", &cookie)
+        .json(&json!({"path":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let base = format!("{url}/api/workspaces/{}", workspace["id"].as_str().unwrap());
+    for route in ["plugin-controls", "subagent-depth", "websearch-settings", "image-settings"] {
+        let denied = client
+            .get(format!("{base}/{route}"))
+            .query(&[("directory", &root)])
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 503, "{route}: {}", denied.text().await.unwrap());
+    }
+    let save = || {
+        client
+            .put(format!("{base}/websearch-settings"))
+            .header("cookie", &cookie)
+            .json(&json!({"location":{"directory":root},"scope":"global","provider":false}))
+    };
+    let denied = save().send().await.unwrap();
+    assert_eq!(denied.status(), 503);
+    assert!(denied.text().await.unwrap().contains("private fixture root"));
+    assert_eq!(fs::read_to_string(foreign.join("opencode.json")).unwrap(), "{}\n");
+    switched.store(true, Ordering::Relaxed);
+    assert_eq!(save().send().await.unwrap().status(), 204);
+    let value: Value = serde_json::from_slice(&fs::read(private.join("opencode.json")).unwrap()).unwrap();
+    assert_eq!(value["websearch"], false);
     server.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     assert!(timeout(Duration::from_secs(30), server.wait()).await.unwrap().unwrap().success());
 }

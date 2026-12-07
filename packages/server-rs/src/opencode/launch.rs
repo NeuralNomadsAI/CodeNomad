@@ -137,7 +137,9 @@ pub fn retired(binary: &str) -> bool {
     };
     lexical(binary)
         || !binary.replace('\\', "/").starts_with("//")
-            && dunce::canonicalize(binary).is_ok_and(|p| lexical(&p.to_string_lossy()))
+            && crate::bench::checked_fixture_path(Path::new(binary))
+                .and_then(dunce::canonicalize)
+                .is_ok_and(|p| lexical(&p.to_string_lossy()))
 }
 
 fn current(binary: &str) -> Result<(), String> {
@@ -236,7 +238,7 @@ pub async fn resolve(identifier: &str) -> String {
     locator.arg(identifier).stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     locator.creation_flags(0x0800_0000);
-    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), locator.output()).await else {
+    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), crate::bench::output(&mut locator)).await else {
         return identifier.into();
     };
     let stdout = String::from_utf8_lossy(&output.stdout);

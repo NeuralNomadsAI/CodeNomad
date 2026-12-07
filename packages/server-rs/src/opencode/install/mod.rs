@@ -125,7 +125,7 @@ async fn probe_version_until<F: std::future::Future<Output = ()>>(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = match command.kill_on_drop(true).spawn() {
+    let mut child = match crate::bench::spawn(command.kill_on_drop(true)) {
         Ok(child) => child,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Probed::Missing,
         Err(_) => return Probed::Failed,

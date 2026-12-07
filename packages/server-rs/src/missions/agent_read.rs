@@ -216,7 +216,7 @@ async fn probe_cli(program: &str, args: &[&str], capture: bool) -> Option<Vec<u8
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd.spawn().ok()?;
+    let mut child = crate::bench::spawn(&mut cmd).ok()?;
     let pipe = child.stdout.take();
     let (status, output) = tokio::try_join!(child.wait(), async {
         match pipe {

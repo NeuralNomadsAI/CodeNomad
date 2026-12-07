@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { accessSync, constants, mkdirSync, readdirSync, realpathSync } from "node:fs"
+import { accessSync, constants, mkdirSync, realpathSync } from "node:fs"
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
@@ -36,10 +36,6 @@ export function setFixtureToolPath(env) {
   assert(git, "An absolute local Git executable must be on PATH")
   const tools = [...new Set([path.dirname(git), path.dirname(process.execPath)].map(dir => realpathSync.native(dir)))]
   const search = [...new Set([...system.map(dir => realpathSync.native(dir)), ...tools])]
-  for (const dir of search) {
-    assert(!readdirSync(dir).some(name => /^opencode2?(?:\..*)?$/i.test(name)),
-      `Fixture tool directory also exposes OpenCode: ${dir}`)
-  }
   for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
   env.PATH = search.join(path.delimiter)
   env.CNRS_FIXTURE_TOOL_DIRS = tools.join(path.delimiter)

@@ -305,7 +305,7 @@ async fn musl() -> bool {
     };
     let mut cmd = crate::bench::command(ldd);
     cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), crate::bench::output(&mut cmd)).await;
     matches!(output, Ok(Ok(o)) if format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
         .to_lowercase()
         .contains("musl"))

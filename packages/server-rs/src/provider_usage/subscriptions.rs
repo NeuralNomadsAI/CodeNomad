@@ -322,7 +322,7 @@ pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
         command
             .args(["find-generic-password", "-s", &format!("Claude Code-credentials{suffix}"), "-w"])
             .kill_on_drop(true);
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(10), command.output()).await
+        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(10), crate::bench::output(&mut command)).await
             && output.status.success()
             && let Some(entry) = parse(&output.stdout)
         {
