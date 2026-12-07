@@ -323,13 +323,17 @@ counts exclusions and the instructions direct the agent to `list` for all titles
 The native plugin awaits `memory-context` through the authenticated bridge before
 every prompt admission, including children outside the proxy. A single registered
 backend checks ownership in that call; multiple registrations use `memory-probe`
-to select a unique owner first. The context call reuses its initial authorized
-directory for the scope reads and rechecks session ownership, project identity
-and enablement before returning titles. The bridge uses the same capability and
-scope projection as direct sends.
+and require one owner and explicit refusals from all peers. The context call
+reuses its initial authorized directory for the scope reads and rechecks session
+ownership, project identity and enablement before returning titles. A session
+move during capability discovery can invalidate that directory; the hook clears
+the entry and the next admission resolves the new location. The bridge uses the
+same capability and scope projection as direct sends.
 The hook shares the two-second memory budget across discovery, publication and
-cleanup. Tool cancellation propagates through ownership discovery and is checked
-again immediately before dispatch; admitted writes retain transaction recovery.
+cleanup. Content-free plugin warnings distinguish retrieval timeout from
+instruction publication timeout or failure. Tool cancellation propagates through
+ownership discovery and is checked again immediately before dispatch; admitted
+writes retain transaction recovery.
 Each activation owns and disposes its prompt hook with its tool registration.
 An explicit ownership refusal from every live backend clears the named entry and
 leaves unrelated native Locations usable. Missing/ambiguous backends and transport

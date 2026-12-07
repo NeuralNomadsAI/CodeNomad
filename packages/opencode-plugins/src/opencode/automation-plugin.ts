@@ -746,17 +746,18 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
       try {
         const response = await callBridge(registration, { mode: "memory-probe", sessionID }, MISSION_PROBE_TIMEOUT_MS, signal)
         if (response.status === 400 && response.body.code === "invalid") unowned++
-        return response.status === 200 ? registration : undefined
+        return response.status === 200 && (response.body.result as { available?: unknown } | undefined)?.available === true
+          ? registration : undefined
       } catch { return undefined }
     }))
     targets.push(...batch.filter((value): value is DiscoveredBridgeRegistration => Boolean(value)))
   }
   signal?.throwIfAborted()
-  // Global plugin activation also covers Locations outside CodeNomad. Only an
-  // explicit ownership refusal clears stale context there. Context callers also
-  // attempt cleanup on transport failures; memory mutations retain strict ownership.
+  // Global plugin activation also covers Locations outside CodeNomad.
   if (mode === "memory-context" && active.length > 0 && unowned === active.length) return { supported: true, value: null }
-  if (targets.length !== 1) throw new MemoryError(targets.length ? "conflict" : "unreadable", "Memory requires exactly one owning CodeNomad backend")
+  if (targets.length !== 1 || unowned !== active.length - 1) {
+    throw new MemoryError(targets.length > 1 ? "conflict" : "unreadable", "Memory requires exactly one owning CodeNomad backend")
+  }
   return callMemoryBridge(targets[0]!, sessionID, mode, command, signal)
 }
 

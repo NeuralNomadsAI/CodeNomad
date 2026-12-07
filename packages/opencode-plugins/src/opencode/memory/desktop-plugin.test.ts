@@ -44,16 +44,22 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   const instructions: unknown[] = [], contexts: string[] = []
   let hookDisposed = 0
   let owned = true
+  let peerProbe: 400 | 503 | "lost" | undefined
   let instructionStatus = 204
   let beforeProbe = async () => {}, beforeContext = async () => {}
   let beforeInstruction = async (_kind: string) => {}
   const registrations = Array.from({ length: backendCount }, () => createAutomationBridgeRegistration("http://127.0.0.1"))
   app.post(AUTOMATION_BRIDGE_PATH, async (request, reply) => {
-    assert(registrations.some(registration => registration.token === request.headers["x-codenomad-automation-token"]))
+    const backend = registrations.findIndex(registration => registration.token === request.headers["x-codenomad-automation-token"])
+    assert(backend >= 0)
     const body = request.body as { mode: string; sessionID: string; command: unknown }
     if (body.mode === "memory-probe") {
       probes++
       await beforeProbe()
+      if (backend === 1) {
+        if (peerProbe === "lost") { reply.hijack(); reply.raw.destroy(); return }
+        if (peerProbe) return reply.code(peerProbe).send({ code: peerProbe === 400 ? "invalid" : "unreadable" })
+      }
       return owned ? { result: { available: true } } : reply.code(400).send({ code: "invalid" })
     }
     if (body.mode === "memory-context") {
@@ -107,6 +113,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
     definitions, reloads: () => reloads, request: (value: boolean) => writeFile(lease, memoryLeaseContent(value)),
     instructions, contexts, setContext(value: unknown) { context = value }, prompt: (sessionID: string) => hook!({ sessionID }), hookDisposed: () => hookDisposed,
     setOwned(value: boolean) { owned = value },
+    setPeerProbe(value: typeof peerProbe) { peerProbe = value },
     setInstructionStatus(value: number) { instructionStatus = value },
     beforeProbe(value: typeof beforeProbe) { beforeProbe = value },
     beforeContext(value: typeof beforeContext) { beforeContext = value },
@@ -183,6 +190,7 @@ test("awaited prompt hook resolves each native child's own context, removes only
 
 test("native prompt hooks tolerate failed memory puts and removals without replaying a put", async t => {
   const f = await fixture(t)
+  const warn = t.mock.method(console, "warn", () => {})
   f.setInstructionStatus(503)
   await f.prompt("ses_native_child")
   assert.deepEqual(f.instructions, [
@@ -192,6 +200,11 @@ test("native prompt hooks tolerate failed memory puts and removals without repla
   f.setContext({ supported: true, value: null })
   await f.prompt("ses_native_child")
   assert.equal(f.instructions.length, 3, "disabled cleanup is attempted once even when it fails")
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ["codenomad.memory: instruction publication failed"],
+    ["codenomad.memory: instruction cleanup failed"],
+    ["codenomad.memory: instruction publication failed"],
+  ])
 })
 
 test("native prompt hooks refuse ambiguous ownership before requesting memory", async t => {
@@ -200,6 +213,21 @@ test("native prompt hooks refuse ambiguous ownership before requesting memory", 
   assert.equal(f.probes(), 2)
   assert.deepEqual(f.contexts, [])
   assert.deepEqual(f.instructions, [{ sessionID: "ses_child", key: "codenomad.memory" }])
+})
+
+test("one owner and an unknown peer cannot receive memory context or mutations", async t => {
+  const f = await fixture(t, { backendCount: 2 })
+  for (const failure of [503, "lost"] as const) {
+    f.setPeerProbe(failure)
+    await f.prompt("ses_child")
+    await assert.rejects(f.execute({ action: "save", title: "Test", type: "fact", text: "Verify ownership." }), /Do not replay/)
+  }
+  assert.deepEqual(f.contexts, [])
+  assert.deepEqual(f.calls, [])
+  assert.deepEqual(f.instructions, Array(2).fill({ sessionID: "ses_child", key: "codenomad.memory" }))
+  f.setPeerProbe(400)
+  await f.prompt("ses_child")
+  assert.deepEqual(f.contexts, ["ses_child"], "an explicit refusal permits the sole owner")
 })
 
 test("agent-facing errors preserve capacity titles and never replay uncertain writes", async t => {
@@ -238,6 +266,7 @@ test("cancelling the tool during ownership discovery sends zero memory-input mut
 for (const stage of ["probe", "context", "put", "remove", "cleanup"] as const) {
   test(`native prompt admission bounds a hanging ${stage} with the same memory budget`, async t => {
     const f = await fixture(t, { backendCount: stage === "probe" ? 2 : 1 })
+    const warn = t.mock.method(console, "warn", () => {})
     let reached!: () => void, release!: () => void
     const started = new Promise<void>(resolve => { reached = resolve })
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -260,6 +289,10 @@ for (const stage of ["probe", "context", "put", "remove", "cleanup"] as const) {
       await new Promise<void>(resolve => setImmediate(resolve))
       assert.equal(f.instructions.length, count, "expired hooks never issue a late put/cleanup")
       assert.equal(count, stage === "probe" || stage === "context" ? 0 : stage === "cleanup" ? 2 : 1)
+      const message = stage === "probe" || stage === "context"
+        ? "codenomad.memory: context retrieval timed out"
+        : "codenomad.memory: instruction publication timed out"
+      assert.deepEqual(warn.mock.calls.at(-1)?.arguments, [message])
     } finally { release(); t.mock.timers.reset() }
   })
 }
