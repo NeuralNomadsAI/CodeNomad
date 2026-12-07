@@ -118,28 +118,35 @@ pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
     }
     for (name, value) in env::vars_os() {
         let name = name.to_string_lossy();
-        if [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_INDEX_FILE",
-            "GIT_CONFIG",
-            "GIT_CONFIG_COUNT",
-            "GIT_CONFIG_PARAMETERS",
-            "GIT_EXEC_PATH",
-            "GIT_SSH",
-            "GIT_SSH_COMMAND",
-            "GIT_ASKPASS",
-            "SSH_ASKPASS",
-            "SSH_AUTH_SOCK",
-            "NODE_OPTIONS",
-            "LD_PRELOAD",
-            "DYLD_INSERT_LIBRARIES",
-        ]
-        .iter()
-        .any(|key| name.eq_ignore_ascii_case(key))
+        let upper = name.to_ascii_uppercase();
+        let credentials = !matches!(upper.as_str(), "CNRS_FIXTURE_PASSWORD" | "CNRS_SERVER_PASSWORD")
+            && (["_API_KEY", "_ACCESS_KEY", "_ACCESS_KEY_ID", "_TOKEN", "_SECRET", "_PASSWORD", "_COOKIE"]
+                .iter()
+                .any(|suffix| upper.ends_with(suffix))
+                || upper == "OPENCODE_GO_WORKSPACE_ID");
+        if credentials
+            || [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_INDEX_FILE",
+                "GIT_CONFIG",
+                "GIT_CONFIG_COUNT",
+                "GIT_CONFIG_PARAMETERS",
+                "GIT_EXEC_PATH",
+                "GIT_SSH",
+                "GIT_SSH_COMMAND",
+                "GIT_ASKPASS",
+                "SSH_ASKPASS",
+                "SSH_AUTH_SOCK",
+                "NODE_OPTIONS",
+                "LD_PRELOAD",
+                "DYLD_INSERT_LIBRARIES",
+            ]
+            .iter()
+            .any(|key| name.eq_ignore_ascii_case(key))
         {
             return Err(format!("Fixture must not inherit {name}"));
         }
@@ -160,6 +167,13 @@ pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
     }
     if !matches!(env::var("GIT_ALLOW_PROTOCOL").as_deref(), Ok("file:http:https:git")) {
         return Err("Fixture requires GIT_ALLOW_PROTOCOL=file:http:https:git".into());
+    }
+    if !env::var_os("GIT_CEILING_DIRECTORIES").is_some_and(|ceiling| {
+        let mut entries = env::split_paths(&ceiling);
+        entries.next().and_then(|path| paths::canonical(Path::new(""), path)).as_deref() == root.parent()
+            && entries.next().is_none()
+    }) {
+        return Err("Fixture requires GIT_CEILING_DIRECTORIES to name its private root's parent".into());
     }
     let private_git = within("GIT_CONFIG_GLOBAL", &root.join(".fixture-gitconfig"))?;
     let global = env::var_os("GIT_CONFIG_GLOBAL").ok_or("Fixture requires its private GIT_CONFIG_GLOBAL")?;

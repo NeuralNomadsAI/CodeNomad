@@ -161,8 +161,8 @@ export async function runAndroidNativeServe({
   try{
     const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
       CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
-    const args=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
-    server=spawnChild(serverBinary,args,{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
+    const launch=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
+    server=spawnChild(serverBinary,launch.args,{cwd:profile,env:launch.env,windowsHide:true,stdio:['pipe','pipe','pipe']})
   }catch(error){
     await upstream.close()
     throw error

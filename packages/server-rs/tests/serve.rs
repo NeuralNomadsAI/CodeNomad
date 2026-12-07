@@ -166,6 +166,7 @@ fn private_fixture_environment(command: &mut Command, root: &Path) {
     command
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", git_config)
+        .env("GIT_CEILING_DIRECTORIES", root.parent().unwrap())
         .env("GIT_ALLOW_PROTOCOL", "file:http:https:git");
     for key in [
         "HOME",
@@ -262,6 +263,10 @@ impl Server {
                 command.env_remove(name);
             }
         }
+        let positional = args.first().is_some_and(|first| Path::new(first).is_absolute());
+        if positional {
+            command.env_clear();
+        }
         configure(&mut command);
         command
             .env("CLI_CONFIG", &config)
@@ -273,7 +278,7 @@ impl Server {
             .env("XDG_DATA_HOME", home.join(".local/share"))
             .env("XDG_STATE_HOME", home.join(".local/state"))
             .env("XDG_CACHE_HOME", home.join(".cache"));
-        if args.first().is_some_and(|first| Path::new(first).is_absolute()) {
+        if positional {
             let private = Path::new(args.get(4).unwrap_or(&args[0]));
             private_fixture_environment(&mut command, private);
             command.env("CLI_CONFIG", private.join("config"));

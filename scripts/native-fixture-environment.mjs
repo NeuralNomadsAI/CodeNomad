@@ -3,7 +3,21 @@ import { accessSync, constants, mkdirSync, readdirSync, realpathSync } from "nod
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
-import { requireFixtureRoot, setFixtureSubprocessEnvironment } from "./native-fixture-root.mjs"
+import { fixtureSystemEnvironment, requireFixtureRoot, setFixtureSubprocessEnvironment } from "./native-fixture-root.mjs"
+
+const serverEnvironment = [
+  "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+  "CLI_CONFIG", "CLI_LOG_DESTINATION", "CLI_LOG_LEVEL", "RUST_BACKTRACE",
+  "CNRS_FIXTURE_URL", "CNRS_FIXTURE_PASSWORD", "CNRS_SERVER_PASSWORD", "CNRS_FIXTURE_STDIN_STOP",
+  "CNRS_FIXTURE_UI_DIR", "CNRS_FIXTURE_INGRESS", "CNRS_FIXTURE_PROVIDERS", "CNRS_FIXTURE_RELEASES",
+  "CNRS_FIXTURE_PANIC", "CNRS_FIXTURE_MISSIONS_READ", "CNRS_FIXTURE_MISSIONS_RUN",
+  "CNRS_PROVISION_PLUGINS", "CNRS_PLUGIN_ASSETS", "CNRS_PLUGIN_PROFILE_ROOT",
+  "CNRS_HTTPS_BIND", "CNRS_HTTPS_NAME", "CNRS_TLS_CA", "CNRS_TLS_CERT", "CNRS_TLS_KEY", "CNRS_TLS_SANS",
+  "CODENOMAD_PROFILE", "CODENOMAD_REMOTE_CONTROL", "CODENOMAD_NATIVE_PARENT",
+  "OPENCODE_TEST_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB",
+  "npm_config_prefix", "npm_config_cache", "npm_config_registry", "npm_config_userconfig", "npm_config_globalconfig",
+]
 
 export function setFixtureToolPath(env) {
   const windows = process.platform === "win32"
@@ -58,7 +72,8 @@ export function setFixtureLocations(env, root) {
   }
 }
 
-export function prepareRustFixtureLaunch(args, env) {
+export function prepareRustFixtureLaunch(args, suppliedEnv) {
+  assert(args.length === 4 || args.length === 5, "Expected four positional fixture arguments and an optional private root")
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
   const root = requireFixtureRoot(supplied)
   // Preserve the supplied relative spelling inside the canonical root; the server
@@ -69,12 +84,11 @@ export function prepareRustFixtureLaunch(args, env) {
     if (path.isAbsolute(relative) || relative.split(path.sep)[0] === "..") return value
     return path.join(root, relative)
   }
-  for (const [key, value] of Object.entries(env)) {
-    if (!/^(PATH|HOMEPATH)$/i.test(key)) env[key] = rebase(value)
-  }
+  const env = fixtureSystemEnvironment()
+  for (const key of serverEnvironment) if (suppliedEnv?.[key] !== undefined) env[key] = rebase(suppliedEnv[key])
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
   authorizeFixtureEndpoint(env, root)
-  return [rebase(args[0]), rebase(args[1]), args[2], args[3], root]
+  return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
 }

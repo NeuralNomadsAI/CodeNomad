@@ -140,25 +140,34 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   let root, preparation, removal, unblock
   const startup = new AbortController()
   const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
-  const discard = () => {
-    if (!removal) {
-      // Occupy the old path until the writer settles or the process exits.
-      const abandoned = `${root}.abandoned-${randomUUID()}`
-      renameSync(root, abandoned)
-      writeFileSync(root, "", { flag: "wx" })
-      unblock = () => {
-        process.off("exit", unblock)
-        rmSync(root, { force: true })
+  const discard = () => removal ??= (async () => {
+    const abandoned = `${root}.abandoned-${randomUUID()}`
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(root, abandoned)
+        break
+      } catch (error) {
+        if (error.code === "ENOENT") return
+        if (attempt === 5 || !["EACCES", "EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code)) {
+          throw Error(`Unable to discard fixture profile ${root}: ${error.message}`, { cause: error })
+        }
+        await delay(100 * (attempt + 1))
       }
-      process.once("exit", unblock)
-      removal = rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
     }
-    return removal
-  }
+    // Occupy the old path until the writer settles or the process exits.
+    writeFileSync(root, "", { flag: "wx" })
+    unblock = () => {
+      process.off("exit", unblock)
+      rmSync(root, { force: true })
+    }
+    process.once("exit", unblock)
+    await rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
+  })()
   const untrack = cleanup ? onFixtureSignal(async () => {
     const finished = await settledWithin(Promise.allSettled([preparation, profileWork?.()]), 12_000)
     if (finished || !root) return remove()
-    try { await discard() } finally { return unblock }
+    await discard()
+    return unblock
   }, () => startup.abort(), { untilSettled: true }) : undefined
   try {
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
@@ -199,11 +208,7 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
     setFixtureToolPath(env)
   }
   await mkdir(env.OPENCODE_CONFIG_DIR)
-  const daemonEnv = {
-    ...env,
-    GIT_TEMPLATE_DIR: "",
-    GIT_CEILING_DIRECTORIES: path.dirname(root),
-  }
+  const daemonEnv = { ...env }
   signal.throwIfAborted()
   const configuration = await prepare({ root, configDirectory: env.OPENCODE_CONFIG_DIR, signal })
   signal.throwIfAborted()

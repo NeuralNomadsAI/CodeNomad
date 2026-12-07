@@ -505,6 +505,8 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   await mkdir(path.join(neighbor,'workspace'),{recursive:true})
   const dummyScript=path.join(tmpRoot,'dummy-server.mjs')
   await writeFile(dummyScript,'console.log("READY"); setInterval(() => {}, 1000)\n')
+  // Node's entry operand occupies the workspace slot in these synthetic process rows.
+  await writeFile(path.join(profile,'projects'),'console.log("READY"); setInterval(() => {}, 1000)\n')
   const httpModUrl=new URL('../../../scripts/native-fixture-http.mjs',import.meta.url).href
   const launcherScript=path.join(tmpRoot,'private-launcher.mjs')
   const spoofLauncherScript=path.join(tmpRoot,'other-launcher.mjs')
@@ -525,8 +527,8 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   const launcherBody=`
     import {spawn} from 'node:child_process'
     const [mode, dummyScript, runnerScript, profile, neighbor, allowedLauncher] = process.argv.slice(2)
-    const spawnDummy = args => new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [dummyScript, ...args], {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true})
+    const spawnDummy = (args, entry = dummyScript) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [entry, ...args], {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true})
       child.once('error', reject)
       child.stdout.once('data', () => resolve(child))
     })
@@ -554,10 +556,17 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
         const badDupConfig = await spawnDummy(['--config', profile + '/config.yaml', '--config', neighbor + '/config.yaml', '--workspace-root', profile + '/workspace'])
         const badNeighbor = await spawnDummy(['--config', neighbor + '/config.yaml', '--workspace-root', neighbor + '/workspace'])
         const badUnrelated = await spawnDummy(['--note', profile])
-        children.push(badDupConfig, badNeighbor, badUnrelated)
+        const positional = [profile + '/identity.json', '0', profile + '/disabled-opencode-cli.exe']
+        const legacyPositional = await spawnDummy(positional, profile + '/projects')
+        const rootedPositional = await spawnDummy([...positional, profile], profile + '/projects')
+        const wrongRoot = await spawnDummy([...positional, neighbor], profile + '/projects')
+        children.push(badDupConfig, badNeighbor, badUnrelated, legacyPositional, rootedPositional, wrongRoot)
         const base = {launcherPid: process.pid, profile, root: process.cwd(), allowedLaunchers: [allowedLauncher], allowedServerExecutables: [process.execPath]}
         const res = await runProbes({
           good: {...base, targetPid: good.pid},
+          legacyPositional: {...base, targetPid: legacyPositional.pid},
+          rootedPositional: {...base, targetPid: rootedPositional.pid},
+          wrongRoot: {...base, targetPid: wrongRoot.pid},
           badDupConfig: {...base, targetPid: badDupConfig.pid},
           badNeighbor: {...base, targetPid: badNeighbor.pid},
           badUnrelated: {...base, targetPid: badUnrelated.pid},
@@ -591,6 +600,10 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   const mainRes=JSON.parse(mainRun.stdout.trim())
   assert.equal(mainRes.good.ok,true,`good probe failed: ${mainRes.good.error}`)
   assert(mainRes.good.value.targetStartId)
+  assert(mainRes.legacyPositional.ok, mainRes.legacyPositional.error)
+  assert(mainRes.rootedPositional.ok, mainRes.rootedPositional.error)
+  assert.equal(mainRes.wrongRoot.ok,false)
+  assert.match(mainRes.wrongRoot.error,/canonically confined/i)
   assert.equal(mainRes.badDupConfig.ok,false)
   assert.match(mainRes.badDupConfig.error,/canonically confined/i)
   assert.equal(mainRes.badNeighbor.ok,false)

@@ -52,6 +52,7 @@ async fn injected_opencode_requires_private_git_before_startup() {
         ("GIT_CONFIG_NOSYSTEM", "Fixture requires GIT_CONFIG_NOSYSTEM=1"),
         ("GIT_CONFIG_GLOBAL", "Fixture requires its private GIT_CONFIG_GLOBAL"),
         ("GIT_ALLOW_PROTOCOL", "Fixture requires GIT_ALLOW_PROTOCOL=file:http:https:git"),
+        ("GIT_CEILING_DIRECTORIES", "Fixture requires GIT_CEILING_DIRECTORIES"),
     ] {
         let result = timeout(
             Duration::from_secs(10),
@@ -63,6 +64,29 @@ async fn injected_opencode_requires_private_git_before_startup() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(!result.status.success() && result.stdout.is_empty(), "{variable}: {stderr}");
         assert!(stderr.contains(message), "{variable}: {stderr}");
+        assert!(!root.join("identity.data").exists());
+    }
+}
+
+#[tokio::test]
+async fn injected_opencode_refuses_parent_credentials_before_startup() {
+    let scratch = Scratch(scratch("fixture-credentials"));
+    let root = &scratch.0;
+    for variable in ["CURSOR_ACCESS_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "OPENCODE_GO_AUTH_COOKIE"] {
+        let output = timeout(
+            Duration::from_secs(10),
+            fixture_command(root)
+                .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
+                .env(variable, "fixture-only-secret")
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && output.stdout.is_empty(), "{variable}: {stderr}");
+        assert!(stderr.contains(&format!("Fixture must not inherit {variable}")), "{stderr}");
+        assert!(!stderr.contains("fixture-only-secret"));
         assert!(!root.join("identity.data").exists());
     }
 }

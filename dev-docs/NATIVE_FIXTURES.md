@@ -23,11 +23,13 @@ this guarantee.
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
 with a synthetic provider. Allocate the root with `createFixtureRoot` or `temporaryFixtureRoot`
 before preparing a launch. Both the launcher and Rust require its `.codenomad-fixture-root`
-marker before writing anything. Rust validates private home, application data, temp, XDG and
-config paths, and checks PATH against system and explicitly supplied tool directories.
+marker before writing anything. Ordinary Rune and Chromium test profile directories can use
+`privateEnvironment` without a marker. Positional launch preparation builds an allowlisted child
+environment. Rust validates private paths, PATH and the Git discovery ceiling, and refuses
+inherited credentials.
 Fixture subprocesses use the system shell and a private Git config with an empty credential
-helper and system config disabled. Git SSH transports and saved-server SSH previews are
-unavailable in fixtures. OpenCode executable probes and installation stay inside the fixture
+helper and system config disabled. Git discovery stops at the private root's parent. Git SSH
+transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes and installation stay inside the fixture
 root. Login-start is unavailable under an injected daemon.
 The optional fifth positional argument sets the private root when it differs from the workspace
 root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
@@ -45,7 +47,8 @@ discarding the profile and exiting.
   Promise client, and `fixture.requests` records synthetic provider requests.
   `fixture.signal` cancels waits and native requests when teardown starts. The callback and any
   in-flight event handlers get a bounded wait before the profile is discarded. An empty guard
-  file blocks late writes until that work settles or the process exits.
+  file blocks late writes until that work settles or the process exits. Cleanup retries transient
+  locks and reports any profile it cannot remove.
 - `prepare({ root, configDirectory, signal })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`

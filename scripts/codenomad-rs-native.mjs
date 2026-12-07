@@ -82,8 +82,6 @@ export async function withCodenomadRs({
         cwd: root,
         env: {
           ...stripFixtureServerSecrets(env),
-          GIT_TEMPLATE_DIR: "",
-          GIT_CEILING_DIRECTORIES: path.dirname(root),
           CODENOMAD_REMOTE_CONTROL: "disabled",
           CNRS_FIXTURE_URL: relay.origin,
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,

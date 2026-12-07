@@ -30,8 +30,12 @@ export function requireFixtureRoot(directory) {
   return root
 }
 
-export function setFixtureSubprocessEnvironment(env, directory) {
-  const root = requireFixtureRoot(directory)
+export function fixtureSystemEnvironment(source = process.env) {
+  return Object.fromEntries(Object.entries(source).filter(([key]) =>
+    /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|SYSTEMDRIVE|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432)$/i.test(key)))
+}
+
+export function setFixtureSubprocessEnvironment(env, root) {
   const system32 = process.platform === "win32" && path.join(process.env.SystemRoot, "System32")
   if (system32) {
     for (const key of Object.keys(env)) if (key.toUpperCase() === "COMSPEC") delete env[key]
@@ -43,6 +47,8 @@ export function setFixtureSubprocessEnvironment(env, directory) {
     GIT_CONFIG_GLOBAL: path.join(root, gitConfig),
     GIT_ALLOW_PROTOCOL: "file:http:https:git",
     GIT_TERMINAL_PROMPT: "0",
+    GIT_CEILING_DIRECTORIES: path.dirname(root),
+    GIT_TEMPLATE_DIR: "",
   })
   return env
 }

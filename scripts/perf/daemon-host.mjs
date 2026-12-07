@@ -32,11 +32,7 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
     OPENCODE_DISABLE_AUTOUPDATE: "true",
   })
   await mkdir(env.OPENCODE_CONFIG_DIR)
-  const gitEnv = {
-    ...env,
-    GIT_TEMPLATE_DIR: "", GIT_CEILING_DIRECTORIES: root,
-  }
-  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=", ...args], { cwd: project, env: gitEnv, windowsHide: true, timeout: 30_000 })
+  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=", ...args], { cwd: project, env, windowsHide: true, timeout: 30_000 })
   git("init", "-q", "--template=")
   git("add", ".")
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "fixture")
@@ -104,12 +100,11 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
   } } })
   let pruning
   try {
-    if(pruningEnabled){const {preparePruning}=await import('./pruning.mjs');pruning=await preparePruning(root,env.OPENCODE_CONFIG_DIR,gitEnv)}
+    if(pruningEnabled){const {preparePruning}=await import('./pruning.mjs');pruning=await preparePruning(root,env.OPENCODE_CONFIG_DIR,env)}
   } catch(error){provider.closeAllConnections();await new Promise(resolve=>provider.close(resolve));throw error}
   let daemon, attested, nativeRelay
   try {
-    const childEnv = { ...env, ...gitEnv }
-    const daemonEnv = { ...childEnv, OPENCODE_SERVER_PASSWORD: password }
+    const daemonEnv = { ...env, OPENCODE_SERVER_PASSWORD: password }
     daemon = launchFixture(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {cwd: project, env: daemonEnv, redact: [password]})
     const url = await daemon.ready(stdout => stdout.match(/^server listening on (http:\/\/127\.0\.0\.1:\d+)\/?\r?\n/m)?.[1], 60_000)
     const pid = await daemon.pid()
@@ -118,7 +113,7 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
     const {send} = attested
     const call = (method, route, body) => json(send, route, {method, body})
     await pruning?.activate({project,url,authorization,send},()=>assert.equal(daemon.child.exitCode,null,'Owned pruning daemon exited'))
-    await run({ project, env: childEnv, url, relayUrl: nativeRelay.origin, relayPassword: RELAY_PLACEHOLDER_PASSWORD, allowRelayClient: nativeRelay.allowClientPid, password, authorization, call, send, markers, pid, cli, pruning,
+    await run({ project, env, url, relayUrl: nativeRelay.origin, relayPassword: RELAY_PLACEHOLDER_PASSWORD, allowRelayClient: nativeRelay.allowClientPid, password, authorization, call, send, markers, pid, cli, pruning,
       arm(pass, size) {
         const { promise: start, resolve: release } = Promise.withResolvers()
         batch = { pass, size, start, release, ready: new Set() }

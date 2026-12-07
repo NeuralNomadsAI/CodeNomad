@@ -118,8 +118,8 @@ export function spawnFixtureChild(command, args, options) {
 }
 
 export function spawnRustFixtureChild(command, args, options) {
-  const env = { ...options.env }
-  return spawnFixtureChild(command, prepareRustFixtureLaunch(args, env), { ...options, env })
+  const launch = prepareRustFixtureLaunch(args, options.env)
+  return spawnFixtureChild(command, launch.args, { ...options, env: launch.env })
 }
 
 export async function fixtureChildPid(child, timeoutMs = 10_000) {
