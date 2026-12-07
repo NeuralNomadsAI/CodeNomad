@@ -5,7 +5,7 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { request } from "./fixtures/workspaces-native.mjs"
 
-const variable = "CODENOMAD_ENV_FIXTURE_VALUE"
+const variable = "CN_MIGRATION_TEST"
 await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetch, openWorkspace, signal }) => {
   const project = path.join(root, "project")
   await mkdir(project)
@@ -44,7 +44,7 @@ await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetc
     await client.session.wait({ sessionID: session.id }, { signal })
     assert.deepEqual(output, { value: expected, tmpdir: env.TEMP, path: true }, label)
   }
-  // The fixture owns TEMP/TMP/TMPDIR. Use an ordinary profile variable to exercise replacement.
+  // The fixture owns TEMP/TMP/TMPDIR and admits this profile variable for replacement checks.
   await update("first")
   await view(a)
   await probe(a, "read-only-baseline", null, false)
