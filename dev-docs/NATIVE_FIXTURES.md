@@ -70,7 +70,7 @@ discarding the profile and exiting.
   The synthetic `fixture` provider accepts additional models from
   `prepare`'s `providers.fixture.models`. `respond(request, response)` can
   observe the private provider request headers and hold a turn until the
-  response closes.
+  response closes. The provider accepts at most 2 MiB per request body.
   `missions: true` enables the positional server's Mission reads and mutations.
   Use `fixture.fetch(path, { authenticated: false, ...init })` for cookie-free requests
   to the same attested server.

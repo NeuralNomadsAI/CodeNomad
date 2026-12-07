@@ -5,6 +5,8 @@ import { call, missionRpc, providerDelta, withMissions, writeProviderHook } from
 const markers = ["FAMILY_A", "FAMILY_B", "FAMILY_LEAF", "FAMILY_DEEP"]
 const turns = []
 const held = new Map()
+let parkedCancellationPath
+let cancelledParkedInput = false
 const launch = marker => call("subagent", { agent: "family_child", description: `Family ${marker}`,
   prompt: `${marker}: hold until mission control.` }, `launch_${marker}`)
 const respond = async (request, response) => {
@@ -34,6 +36,9 @@ const respond = async (request, response) => {
 
 await withMissions({
   respond,
+  observeNativeRequest(method, pathname) {
+    if (method === "DELETE" && pathname === parkedCancellationPath) cancelledParkedInput = true
+  },
   prepare: async ({ root }) => {
     await writeProviderHook(root, { id: "missions.family.fixture" })
     return {
@@ -140,9 +145,17 @@ await withMissions({
   await assertQuiet("Play leaves interrupted descendants stopped", descendants, playMark)
 
   const stopping = await runningFamily("stop")
+  const deep = stopping.family.deep
+  const parkedDeep = await client.session.synthetic({
+    sessionID: deep, text: "Parked work on the deepest child", delivery: "queue", resume: false,
+  }, { signal })
+  assert((await inbox(deep)).some(item => item.id === parkedDeep.id), "The descendant input is queued before Stop")
+  parkedCancellationPath = `/api/session/${deep}/inbox/${parkedDeep.id}`
   mission = await control(stopping.mission, "stop", "family-stop")
   assert.equal(mission.status, "stopped")
-  assertReceipt(mission, stopping.family, "stop")
+  const stop = assertReceipt(mission, stopping.family, "stop")
+  assert(stop.descendants.cancelled > 0, "Recursive Stop records descendant cancellations")
+  assert(cancelledParkedInput, "Recursive Stop issues cancellation for the exact parked descendant input")
   await assertQuiet("stop", stopping.family)
   for (const id of Object.values(stopping.family)) {
     assert.deepEqual((await inbox(id)).filter(item => item.type === "user" || item.type === "synthetic"), [],

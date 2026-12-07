@@ -16,6 +16,7 @@ import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRo
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const execFileAsync = promisify(execFile)
+const MAX_PROVIDER_BODY_BYTES = 2 * 1024 * 1024
 const { OpenCode } = await import(resolveWorktreePackage("@opencode/client"))
 const { Service } = await import(resolveWorktreePackage("@opencode/client/service"))
 
@@ -204,9 +205,19 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
   let providerError
   const provider = createServer(async (req, res) => {
     try {
-      let raw = ""
-      for await (const chunk of req) raw += chunk
-      const request = JSON.parse(raw)
+      const chunks = []
+      let bytes = 0
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        bytes += chunk.length
+        if (bytes > MAX_PROVIDER_BODY_BYTES) {
+          providerError ??= Error("Fixture provider request body exceeds 2 MiB")
+          res.writeHead(413, { connection: "close" }).end()
+          req.resume()
+          return
+        }
+        chunks.push(chunk)
+      }
+      const request = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"))
       requests.push(request)
       res.setHeader("Content-Type", "text/event-stream")
       const scripted = await respond?.(request, res)
@@ -217,7 +228,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
       }
       res.end("data: [DONE]\n\n")
-    } catch (error) { providerError = error; res.destroy(error) }
+    } catch (error) { providerError ??= error; res.destroy(error) }
   })
   const outRedactor = createStreamRedactor([password])
   const errRedactor = createStreamRedactor([password])
