@@ -1,0 +1,190 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFile, stat } from "node:fs/promises"
+import path from "node:path"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { resolveLocalExecutable } from "./native-fixture-http.mjs"
+import { disposableAccount, reservePort, serviceInfo, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+
+assert.equal(process.platform, "win32")
+const account = await disposableAccount()
+const args = process.argv.slice(2)
+const distro = args[0] === "--wsl" ? args[1] : undefined
+assert.equal(args.length, distro ? 3 : 1, "<absolute OpenCode CLI> or --wsl CodeNomad-Native-Fixture <Linux CLI>")
+const system = path.join(account.env.SystemRoot, "System32")
+const ps = script => account.run(path.join(system, "WindowsPowerShell/v1.0/powershell.exe"), [
+  "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(
+    `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; ${script}`, "utf16le").toString("base64"),
+])
+const task = "-TaskPath '\\' -TaskName 'CodeNomad-OpenCode-Login'"
+const readTask = async () => JSON.parse(await ps(`
+  try { $t=Get-ScheduledTask ${task} } catch {
+    if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; 'null'; exit 0
+  }
+  $x=[xml](Export-ScheduledTask ${task})
+  $trigger=[string]$x.Task.Triggers.LogonTrigger.UserId
+  if ($trigger -notmatch '^S-1-') {
+    $trigger=[Security.Principal.NTAccount]::new($trigger).Translate([Security.Principal.SecurityIdentifier]).Value
+  }
+  $i=Get-ScheduledTaskInfo ${task}
+  @{
+    sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; trigger=$trigger
+    triggers=@($x.Task.Triggers.ChildNodes | ForEach-Object {$_.LocalName})
+    logon=[string]$x.Task.Principals.Principal.LogonType; level=[string]$t.Principal.RunLevel
+    execute=$t.Actions[0].Execute; arguments=$t.Actions[0].Arguments
+    state=[string]$t.State; result=[int64]$i.LastTaskResult
+  } | ConvertTo-Json -Compress
+`))
+const visibleWindows = async () => JSON.parse(await ps(`
+  Add-Type -TypeDefinition 'using System;using System.Collections.Generic;using System.Runtime.InteropServices;
+  public static class Windows {
+    public delegate bool Visit(IntPtr handle,IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit,IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr handle,out uint pid);
+    public static List<string> Visible() {
+      var result=new List<string>();
+      EnumWindows((handle,data)=>{if(IsWindowVisible(handle)){uint pid; GetWindowThreadProcessId(handle,out pid); result.Add(handle.ToInt64()+":"+pid);} return true;},IntPtr.Zero);
+      return result;
+    }
+  }'
+  ConvertTo-Json -Compress -InputObject @([Windows]::Visible())
+`))
+// The registered task name is machine-wide. Even a fresh account needs a fresh VM.
+assert.equal(await readTask(), null, "Refusing to touch an existing login task")
+const wsl = path.join(system, "wsl.exe")
+const linux = passed => account.run(wsl, ["--distribution", distro, "--exec", ...passed])
+const hostRegistration = path.join(account.home, ".local/state/opencode/service.json")
+const fingerprint = async () => {
+  try {
+    return { mtime: (await stat(hostRegistration)).mtimeMs, sha256: createHash("sha256").update(await readFile(hostRegistration)).digest("hex") }
+  } catch (error) {
+    if (error.code === "ENOENT") return null
+    throw error
+  }
+}
+const shared = await fingerprint()
+assert.equal(shared, null, "The disposable Windows profile must start without a service registration")
+
+let cli, selected, runCli, readRegistration, listenerProof, terminate
+try {
+  if (distro) {
+    assert.match(distro, /^CodeNomad-Native-Fixture(?:-[a-z\d]+)?$/)
+    cli = args[2]
+    assert.match(cli, /^\/home\/cn-native-fixture(?:-[a-z\d]+)?\/[a-zA-Z0-9._/-]+$/)
+    const distros = (await account.run(wsl, ["--list", "--running", "--quiet"])).replaceAll("\0", "").split(/\r?\n/).map(s => s.trim())
+    assert.ok(!distros.includes(distro), "The test owns the full lifetime of its disposable distro")
+    terminate = () => account.run(wsl, ["--terminate", distro])
+    const user = await linux(["/usr/bin/id", "-un"])
+    assert.match(user, /^cn-native-fixture(?:-[a-z\d]+)?$/)
+    const home = `/home/${user}`
+    assert.ok(cli.startsWith(`${home}/`) && !cli.split("/").includes(".."))
+    assert.equal(await linux(["/bin/cat", `${home}/.codenomad-login-fixture`]), user)
+    selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
+    runCli = passed => linux([cli, ...passed])
+    readRegistration = async state => {
+      assert.ok(state.startsWith(`${home}/`) && !state.split("/").includes(".."))
+      return linux(["/bin/cat", `${state}/opencode/service.json`])
+    }
+    listenerProof = async pid => {
+      assert.equal(await linux(["/usr/bin/readlink", `/proc/${pid}/exe`]), cli)
+      const argv = await linux(["/bin/cat", `/proc/${pid}/cmdline`])
+      assert.deepEqual(argv.split("\0").filter(Boolean), [cli, "serve", "--service"])
+      const listeners = await linux(["/usr/bin/ss", "-Hltnp", `sport = :${port}`])
+      assert.match(listeners, new RegExp(`pid=${pid}\\b`))
+    }
+  } else {
+    cli = resolveLocalExecutable(args[0], "disposable Windows OpenCode executable")
+    selected = cli
+    runCli = passed => account.run(cli, passed)
+    readRegistration = state => {
+      const relative = path.relative(account.home, state)
+      assert.ok(relative && !path.isAbsolute(relative) && !relative.split(path.sep).includes(".."))
+      return readFile(path.join(state, "opencode", "service.json"), "utf8")
+    }
+  }
+  const service = (...passed) => runCli(["service", ...passed])
+  assert.equal(await service("status"), "stopped")
+  const reservation = await reservePort()
+  await reservation.close()
+  const port = reservation.port
+  await service("set", "port", String(port))
+  const proof = () => serviceInfo(runCli, readRegistration, port, { listenerProof, anonymous: !!distro })
+  const launcher = path.join(account.env.LOCALAPPDATA, "CodeNomadOpenCodeLogin", "opencode-login-launcher.exe")
+
+  await withLoginStartRoutes(account, selected, async route => {
+    let started = false
+    try {
+      assert.equal(await route(), "off")
+      assert.equal(await route(true), "on")
+      assert.equal(await route(true), "on")
+      const registered = await readTask()
+      assert.deepEqual(registered.triggers, ["LogonTrigger"])
+      assert.equal(registered.trigger, registered.sid)
+      assert.equal(registered.logon, "InteractiveToken")
+      assert.equal(registered.level, "Limited")
+      assert.equal(registered.execute, launcher)
+      const quote = value => value.includes(" ") ? `"${value}"` : value
+      assert.equal(registered.arguments, (distro
+        ? ["--", wsl, "--distribution", distro, "--exec", cli, "serve", "--service"]
+        : ["--", cli, "serve", "--service"]).map(quote).join(" "))
+      const bytes = await readFile(launcher)
+      const pe = bytes.readUInt32LE(0x3c)
+      assert.equal(bytes.readUInt16LE(pe + 0x5c), 2, "the copied launcher is a GUI-subsystem image")
+      assert.equal(await service("status"), "stopped", "enable waits for a logon trigger")
+
+      const visibleBefore = new Set(await visibleWindows())
+      started = true
+      await ps(`Start-ScheduledTask ${task}`)
+      const info = await proof()
+      assert.equal(info.version, (await runCli(["--version"])).split(/\s+/).at(-1).replace(/^v/, ""))
+      await until(async () => {
+        const row = await readTask()
+        return row?.state === "Ready" && row.result === 0
+      }, "hidden launcher exits with success while the service stays live", 30_000)
+
+      const processes = JSON.parse(await ps(`
+        @(
+          Get-CimInstance Win32_Process | Where-Object {
+            $_.ProcessId -eq ${distro ? 0 : info.pid} -or $_.Name -eq 'wsl.exe' -or
+            $_.Name -in @('opencode-login-launcher.exe','conhost.exe','OpenConsole.exe','WindowsTerminal.exe','wslhost.exe')
+          } | ForEach-Object {
+            $p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+            @{ name=$_.Name; id=$_.ProcessId; line=$_.CommandLine; image=$_.ExecutablePath; window=[int64]$p.MainWindowHandle }
+          }
+        ) | ConvertTo-Json -Compress
+      `) || "[]")
+      const rows = Array.isArray(processes) ? processes : [processes]
+      assert.ok(!rows.some(process => process.image === launcher), "Task Scheduler no longer owns a launcher process")
+      const running = distro
+        ? rows.filter(process => process.name === "wsl.exe" && process.line?.includes(distro) && process.line.endsWith("serve --service"))
+        : rows.filter(process => process.image === cli)
+      assert.equal(running.length, 1)
+      assert.match(running[0].line, /serve --service$/)
+      assert.equal(running[0].window, 0)
+      const testedWindows = new Set(rows.filter(process => !["wsl.exe", "opencode-login-launcher.exe"].includes(process.name))
+        .concat(running).map(process => String(process.id)))
+      assert.deepEqual((await visibleWindows()).filter(window =>
+        !visibleBefore.has(window) && testedWindows.has(window.split(":")[1])), [],
+      "the launch creates no visible daemon, WSL or console window")
+
+      assert.equal(await route(false), "off")
+      assert.equal(await route(false), "off")
+      assert.equal(await readTask(), null)
+      assert.deepEqual(await proof(), info, "disabling login start does not stop or replace the daemon")
+    } finally {
+      try { assert.equal(await route(false), "off") } finally {
+        if (started && await service("status") === `http://127.0.0.1:${port}`) {
+          await proof()
+          await service("stop")
+        }
+      }
+    }
+  })
+  assert.equal(await service("status"), "stopped")
+} finally {
+  await terminate?.()
+  assert.deepEqual(await fingerprint(), shared, "the fixture leaves the Windows profile without a service registration")
+}
+
+console.log(`PASS ${distro ? "Windows-to-WSL" : "Windows"} login-start task and hidden detached service`)

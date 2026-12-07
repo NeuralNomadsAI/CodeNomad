@@ -87,27 +87,19 @@ command. On Windows, that alias is skipped only when the npm `.cmd` script
 positively invokes the package's `.cjs` target; a customized `.cmd` wrapper
 keeps PATH priority and the automatic npm updater never overwrites it.
 
-Default host installation uses the npm installed beside the backend's Node for a global
-`@opencode/cli` installation. npm blocks dependency install
-scripts unless its `allow-scripts` policy lists them (the default from npm 12), and the
-package's postinstall links the platform executable. CodeNomad's global installation
-therefore allows exactly the `@opencode/cli@<version>` it installs:
-`--allow-scripts` on direct npm, `npm_config_allow_scripts` (with inherited values
-removed) for the npm a native upgrade runs. The platform packages have no install
-scripts. Never enable all scripts or write an npmrc for this. Existing writable npm installations on PATH are
-reused after verifying their manifest and launcher identity; standalone/curl,
-Homebrew and custom installations remain user-managed. With no PATH installation,
-the user prefix is `%APPDATA%/npm` on Windows and `~/.local` on POSIX, or an explicit
-absolute `NPM_CONFIG_PREFIX`. Existing npm prefixes on PATH are retained. npm
-publishes the normal terminal commands; CodeNomad verifies the executable version
-and launcher before registering the command directory. Windows registration preserves
+The Rust installer in `packages/server-rs/src/opencode/install/` downloads the published
+`@opencode/cli` package and its platform package. It verifies registry integrity,
+probes the staged executable, and installs the manifest and terminal commands using
+the global npm layout. Existing writable npm installations on PATH are reused
+after verifying their manifest and launcher identity; standalone/curl, Homebrew
+and custom installations remain user-managed. The fallback user prefix is
+`%APPDATA%/npm` on Windows and `~/.local` on POSIX, or an explicit absolute
+`NPM_CONFIG_PREFIX`. Windows PATH registration preserves
 the HKCU Path value's type and unexpanded variables and broadcasts the environment
-change. Bash, zsh, sh and fish profiles receive idempotent entries. A new terminal
-is needed; the backend's own PATH is updated immediately. Remote installation and
-PATH changes apply on the server host. No system Node or administrator rights are
-needed for the conventional user prefix. Direct npm execution is bounded to five
-minutes and 1 MiB output; the native supervisor gets six minutes so native npm's
-own five-minute deadline can finish cleanup before outer cancellation.
+change. Bash, zsh, sh and fish profiles receive idempotent entries. The backend
+finds a fresh installation through the fallback prefix until its process PATH
+includes the command directory. Remote installation and PATH changes apply
+on the server host.
 
 PATH registration failure leaves the installed package discoverable; retry repairs
 PATH without reinstalling or downgrading a newer shared version. Native data under
@@ -116,24 +108,20 @@ PATH without reinstalling or downgrading a newer shared version. Native data und
 ### Older OpenCode installations
 
 OpenCode 1.x (`opencode-ai`) and 2.x (`@opencode/cli`) both declare an `opencode`
-bin, and npm refuses (EEXIST) to link one over the other without `--force`, so
-2.x cannot install beside a 1.x shim in the same prefix. The panel offers
+bin. The panel offers
 "Replace OpenCode 1.x with OpenCode 2", also when 1.x cannot run (e.g. a
 placeholder left by a skipped postinstall); confirmation sends the shown command
 path and package version, the server refuses a mismatch under the prefix lock,
-the backend's npm uninstalls `opencode-ai`, then the ordinary path installs and
-verifies `@opencode/cli`.
+the Rust installer removes the verified `opencode-ai` package and its shims, then
+installs and verifies `@opencode/cli`.
 
 The Windows running-image preflight covers every native file of the package:
 `bin/` and the nested `node_modules/opencode-<os>-<arch>[-variant]/bin/`. 1.0.0-1.15.0
 declare a Node launcher bin (`bin/opencode`) that runs the nested platform
 package's executable (or a `bin/.opencode` copy); 1.15.1+ declare `bin/opencode.exe`,
-which postinstall links or copies from the nested package. If npm's uninstall
-fails anyway, its symbolic error code (only) classifies the outcome: with the
-package still intact, EPERM/EBUSY/EACCES report `installation_in_use`, other
-codes a generic failure stating 1.x is still installed; a package npm already
-changed reports `legacy_partially_removed` with manual `npm uninstall -g
-opencode-ai` guidance. A failure after complete removal is reported as
+which postinstall links or copies from the nested package. An in-use image
+returns `installation_in_use` before removal. An incomplete removal reports
+`legacy_partially_removed`. A failure after complete removal is reported as
 `legacy_removed_install_failed`; the next attempt is an ordinary installation,
 never an automatic replay. CodeNomad leaves the data directory untouched: the
 OpenCode 2 server imports 1.x sessions from the same `opencode.db` at startup
@@ -167,45 +155,18 @@ that delay; automatic reads never do. Synchronous resolution (workspace launch,
 binary validation) only reads the cache and starts a background probe on a miss or an expired unknown; status reads and
 installation await the bounded probe first, and the backend warms it at startup.
 
-`node --import tsx scripts/test-opencode-legacy-replacement-native.mjs` installs the
-published `opencode-ai` (default 1.18.10, `CODENOMAD_FIXTURE_LEGACY_VERSION`) into
-an isolated prefix/cache/home, checks that plain npm installation of
-`@opencode/cli` fails with EEXIST and leaves 1.x in place, checks that a stale
-consent is refused and that the native images are found, then performs the
-confirmed replacement and verifies the installed 2.x command. It never runs a service.
-
 An exclusive `.codenomad-opencode-install.lock` in the npm prefix serializes
 CodeNomad backends; the version is re-probed under that lock. A competing backend
 gets a retryable conflict. A lock left after a crash is never stolen through
-time/PID heuristics: npm may outlive its backend. The server log gives the lock
-path; remove it only after confirming the installer has exited. The lock covers
-CodeNomad backends only. Verified npm installations at 2.0.15 or
-later use the installed CLI's `upgrade <exact-version> --method npm` for version
-changes. OpenCode retains Windows running images itself, so this path skips the
-write preflight, which would reject a supported live upgrade. A private,
-temporary npm command adapter supplies the backend's npm (beside the server's own Node)
-and pins the verified prefix
-and registry, including when the desktop runtime has no npm launcher on PATH. It is
-also the command's working directory, preventing cwd from shadowing npm on Windows.
-Installer commands live in directories beside the lock inside the npm prefix:
-`.codenomad-upgrade-*` for native upgrade and `.codenomad-npm-*` for direct npm.
-Both supply `npm`/`npx` bound to the selected package and runtime. The prefix must allow execution for its
-installed commands, unlike a temporary directory that may be mounted noexec, and
-npm and the OpenCode command lookup ignore these dot directories.
-If the outer supervisor is terminated by timeout, signal or output limit, descendant
-exit cannot be established: retain the prefix lock and these installer directories
-rather than allowing a competing installation. The server error includes the lock
-path; manual recovery must first verify installer processes have exited. The next
-backend that acquires a fresh lock removes retained installer directories. Cleanup
-never masks the execution error. Native upgrade and direct npm both verify version
-and launcher after installation.
+time/PID heuristics. The server error gives the lock path; remove it only after
+confirming the installer has exited. Version changes in an admitted published
+installation swap complete package directories and retain the previous package
+for rollback. A running daemon retains its executable image. Same-version repair
+checks the image for write access before republishing missing commands.
 
-`node --import tsx scripts/test-opencode-upgrade-native.mjs` runs the real
-installer against an isolated prefix/home/service: the installed CLI upgrades
-while the running daemon keeps its PID and version. `CODENOMAD_FIXTURE_NODE`
-selects a Node executable with npm beside it; cleanup
-uses the isolated CLI only. The install, upgrade and legacy replacement fixtures
-set `ELECTRON_RUN_AS_NODE=1`.
+The [native runtime fixtures](NATIVE_FIXTURES.md#opencode-runtime) exercise package
+installation, repair, consent, live upgrade and explicit reload. The legacy package
+seed defaults to 1.18.10 (`CODENOMAD_FIXTURE_LEGACY_VERSION`).
 
 Explicit custom binaries stay selected. WSL and custom installations receive
 execution-host instructions.
@@ -234,11 +195,8 @@ window focus. They exclude concurrent mutations and pending confirmations, retai
 failed-check and executable-selection fences, and use the setup action's fresh
 pre-mutation status read before dispatching the explicit restart.
 
-Mounted Windows discovery directories and Linux aliases are canonicalized through
-the selected distro, then translated for host filesystem access. Native import
-URLs and lease paths stay Linux-native; canonical outside-root storage is kept.
-Native watchers can miss changes through mounts and symlinks, so the setup card
-offers explicit **Reload OpenCode configuration** recovery. The shared setup panel
+The setup card offers explicit **Reload OpenCode configuration** recovery for a
+local OpenCode daemon. The shared setup panel
 confirms it before dispatch from Settings or startup recovery. Its dialog names every
 effect (all loaded locations rebuilt, pending permissions/Forms cancelled,
 terminals/background commands closed for all clients), warns that active work can
@@ -248,15 +206,14 @@ while an explicit action runs.
 
 ## Start OpenCode at login
 
-`host-lifetime/opencode-login-start.ts` backs Settings → OpenCode **Launch at startup** (started at login):
+`packages/server-rs/src/opencode/login_start.rs` backs Settings → OpenCode **Launch at startup** (started at login):
 a voluntary preference, off by default, whose only state is one OS artifact per account.
 Missions never read or change it. `GET|POST /api/opencode/login-start`
-(`server/routes/opencode-login-start.ts`) returns `{ state: "on" | "off" | "unavailable" }`
-and accepts `{ enabled }`; POST requires the live human session of `recurrenceHumanSession`.
-A GET also reconciles stored ON supervision records as described below, which can install the artifact.
+returns `{ state: "on" | "off" | "unavailable" }` and accepts `{ enabled }`;
+POST requires a live human session.
 Failures cross the boundary only as `login-start-unavailable` (503),
-`login-start-unsupported-binary` (422) and `login-start-failed` (500). `OpenCodeLoginStart`
-runs reads, changes and supervision-record reconciliation one at a time; they only
+`login-start-unsupported-binary` (422) and `login-start-failed` (500). The server
+runs reads and changes one at a time; mutations only
 write or remove the artifact. OpenCode then runs on its own: on Windows a crashed OpenCode
 stays stopped until the next login.
 
@@ -271,7 +228,7 @@ a minimal one, so the plist (`EnvironmentVariables`) and the unit (`Environment=
 server's `PATH` as it is at the last ON or refresh, and nothing else
 (`loginStartEnvironment`). Profile overrides are never persisted in the artifact. Explicit
 executable changes (both Settings patch routes) and verified installations
-(`opencode-update/service.ts`) call `refresh()`, which rewrites an installed artifact; its
+(`opencode/install/mod.rs`) call `refresh()`, which rewrites an installed artifact; its
 failure never refuses the save or the update and leaves the artifact starting the previous
 executable.
 
@@ -299,56 +256,31 @@ executable.
   set it. A server running inside WSL, or a host without `/usr/bin/systemctl`, reports
   `unavailable`.
 
-`npm run build:host-helpers --workspace @neuralnomads/codenomad` compiles the launcher with
-the Windows .NET Framework compiler and, on macOS, the universal `process-identity-macos`
-helper of `process-identity.ts`. It lands as `dist/host-lifetime/process-identity-macos`, beside
-the module of the same name, so the server's import loader (`src/loader.ts`) resolves
-extensionless relative imports to their compiled `.js` file before the bare path.
+`cargo build --manifest-path packages/server-rs/Cargo.toml` compiles and embeds the
+Windows GUI launcher in the server binary. Enabling login-start publishes the
+embedded launcher to its stable per-user path.
 
-<a id="replacing-the-former-supervision"></a>
+#### Native login-start qualification
 
-### Supervision-record reconciliation
+Run only in a disposable VM, as a fresh `cn-native-fixture` account (an optional
+`-<suffix>` is allowed), with the account name in `~/.codenomad-login-fixture`.
+Build `codenomad-rs` and the fixture launcher as described in
+[Native fixtures](NATIVE_FIXTURES.md#rust-server-fixtures). The scripts use the
+account's real scheduler and a private service port. Start with an absent task/unit
+and a stopped service:
 
-At server startup and before every read or change, `opencode-login-start-legacy.ts` reads
-the supervision root (`%LOCALAPPDATA%\CodeNomadServiceSupervision` on Windows,
-`~/.codenomad-service-supervision` on macOS and Linux). For an ON service key, the
-login artifact is installed first; if that fails, the stored installation stays untouched for
-the next pass and reads report `on`, since it still starts OpenCode. An explicit OFF retires it
-without installing anything and fails while a stored ON cannot be released. Each guard is then released by rewriting its manifest to OFF, and only its exact
-resources are removed:
+```sh
+npm run test:native:login-start-windows -- <absolute-cli>
+npm run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
+npm run test:native:login-start-linux -- install <absolute-cli>
+npm run test:native:login-start-linux -- run <absolute-cli>
+```
 
-- Windows disables `CodeNomad-OpenCode-<key>-Main` and `-Recovery` (their description marker
-  matched exactly, directory included), waits for Main to stop running and unregisters both;
-  Main is never ended, because its job still holds the released OpenCode. A same-key task naming
-  another directory keeps the step pending.
-- macOS boots out `org.codenomad.opencode.<key>` (its `AbandonProcessGroup` keeps OpenCode) and
-  deletes the plist once launchd no longer lists the job.
-- Linux stops `codenomad-opencode-<key>.service` only when `systemctl show` reports that exact
-  file loaded with `KillMode=process` and no drop-in (otherwise the step waits), then disables,
-  unlinks and reloads.
-
-Linger recorded in `linux-linger.json` as owned, with an unchanged
-`/var/lib/systemd/linger/<user>` fingerprint, is disabled only while an active or online session
-exists, so the user manager and OpenCode survive. Personal, external, uncertain or altered linger
-is left as it is. Incomplete steps remain for the next pass; the root disappears once empty.
-
-Native qualification also covers a Windows-to-WSL selection
-(`scripts/test-opencode-login-start-wsl-native.mjs DISTRO LINUX_CLI LINUX_ROOT`: isolated
-roots passed through `WSLENV`, port and unique task; the service runs in the distribution,
-reachable from Windows, with no visible window) and Linux
-(`scripts/test-opencode-login-start-linux-native.mjs`, run on a disposable host with an esbuild
-ESM bundle of `opencode-login-start-posix.ts`: a real logout and login starts the unit,
-`opencode service stop` and SIGKILL stay stopped, SIGSEGV is relaunched, OFF keeps the process
-running, no linger).
-
-Checks: `node --import tsx --test packages/server/src/host-lifetime/opencode-login-start.test.ts
-packages/server/src/host-lifetime/opencode-login-start-legacy.test.ts`. Windows native
-qualification: `node --import tsx scripts/test-opencode-login-start-windows-native.mjs
-ABSOLUTE_CLI [EVIDENCE_DIRECTORY]` registers a uniquely named task for an isolated service (own
-HOME/XDG roots and port), runs it on demand, checks the hidden `serve --service` process and
-that removal keeps it running, then stops the service, removes the task and compares the shared
-service registration. macOS is covered by artifact and adapter tests; a real login there is a
-separate qualification gate.
+On Windows, run from the disposable account's interactive session. For WSL,
+prepare the dedicated stopped distro with the same marked default user and the
+native CLI under that user's home. On Linux, disable linger before the test and
+end the account's last login session between `install` and `run`. If interrupted
+between phases, use `cleanup` in place of `run` to remove the test unit.
 
 ## Stored-history migration
 
@@ -391,22 +323,16 @@ Checks include server typechecks, server regressions, isolated bundled-Node inst
 migration, native locations/worktrees, automation heartbeat/provisioning and
 pruning acceptance.
 
-### Reproduce desktop and WSL acceptance
+### Reproduce host configuration acceptance
 
-```text
-node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI native
-node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI mounted
-node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI aliased reload-safety
-```
-
-Each fixture emits `results.json`, artifact/resource hashes, per-host
-logs/API responses and screenshots in its isolated output directory. Retain those
-artifacts with the qualification PR/CI; never document machine-local paths.
+`npm run test:native:opencode-reload -- <absolute-private-cli>` checks late
+plugin activation, lease heartbeat isolation and the effect of explicit reload
+on a held provider call, a pending Form, a Shell and a PTY.
 
 ## Agent conventions
 
 - OpenCode settings start with the OpenCode version card (runtime status, install/update and service actions directly inline), followed by the executable selection card, which has only the selector's own "OpenCode binary" heading and folds path entry/browsing under **Choose another binary…**. The runtime card shows the running version separately when different or unknown; version details shows the recommendation separately when different from the minimum. Version details and troubleshooting are collapsed disclosures at the bottom of the runtime panel; log levels remain the final settings card, with one label beside the selector and the logs action below. Troubleshooting always exposes an explicit, confirmed shared-service restart independently of updates; retain the inline activation shortcut after an update, and never downgrade a newer daemon through an older selected CLI. Configuration reload remains a separate process-preserving action. Share controls with the startup recovery dialog; never route settings through a separate management modal. The disclosures use the shared `.settings-disclosure` (`styles/components/settings-disclosure.css`).
 - Startup restoration remembers only definite `426 opencode_update_required` workspace refusals for the recovery dialog's successful action or explicit Continue. Keep this window-owned continuation separate from the latest manually requested folder: run the manual open first, then resume only still-unbound saved tabs under their original selection/order/removal guards. Read-only status refresh and settings maintenance do not replay restoration; disposal cancels it. Never replay uncertain creations, generic errors or session mutations.
-- Verified shared npm OpenCode installations at 2.0.15+ delegate version changes to native `upgrade` through `opencode-update/native-upgrade.ts`, with the backend's npm scoped to the verified prefix. Native Windows image retention replaces the write preflight only on that path; first install, older migration and same-version repair retain direct npm/preflight. Never retry a failed native mutation via npm or restart the daemon implicitly. Validate with the isolated `scripts/test-opencode-upgrade-native.mjs` fixture.
-- OpenCode minimum requirements must follow demonstrated technical dependencies, never the latest published or solely tested version. Keep required, recommended/tested and unverified versions distinct in `opencode/runtime-support.ts` and setup diagnostics. Validate authenticated daemon metadata/contract before client use/plugin provisioning. Setup runs the backend's npm (beside Tauri's bundled Node, or beside a standalone server's own Node) for a shared user npm installation and prefers PATH; only an executable not named `node` receives the scoped lifecycle `node` command. Only a verified `@opencode/cli` npm installation is updated via npm; an OpenCode 1.x `opencode-ai` npm shim (identified by its manifest and shim target, never a version string) is replaced in its prefix only after explicit UI confirmation naming that exact installation (rechecked under the installation lock), with every native image of the package preflighted, npm failure states reported truthfully and failure after removal retryable rather than replayed. Foreign `--version` probes are asynchronous, bounded and tree-killed (`opencode-update/foreign-probe.ts`; on Windows through `stopWindowsProcessTree`, which admits only descendants started no earlier than their parent); unknown keeps PATH precedence and synchronous resolution never spawns. Foreign installations (winget, Homebrew, curl, manual) are never modified: when below the minimum or unusable, OpenCode 2 is installed in the user npm prefix beside them and the verified managed installation wins over that PATH command; valid foreign V2 and explicit custom executables keep their precedence. Detection lives in `opencode-update/legacy-installation.ts`. The CodeNomad-private `~/.local/share/codenomad/opencode` tree (`opencode-update/retired-installation.ts`) must never be discovered or launched; ignore its receipts and saved selections without migrating or deleting it. Keep installer locking and Windows live-executable preflight in `opencode-update/installation-lock.ts`; register terminal PATH only on explicit installation. A running daemon restart is a separate explicit action. Configuration reload is also explicit: native `location.reload` rebuilds every loaded location and cancels pending Forms/permissions, so never use it as an automatic watcher fallback.
+- Keep installed package swaps, same-version repair and Windows native-image preflight in `opencode/install/`. Recheck 1.x consent under the prefix lock against the manifest and shim target, and preflight all package images. Register terminal PATH only upon installation. Disclose incomplete removal and report installation failure after removal without replay. Foreign installations and the CodeNomad-private `~/.local/share/codenomad/opencode` tree remain untouched.
+- OpenCode minimum requirements follow demonstrated technical dependencies. Keep required, recommended and unverified versions distinct in `opencode/admission.rs` and setup diagnostics. Verify authenticated daemon metadata and capabilities before client use or plugin provisioning. Keep service restart and configuration reload explicit; reload rebuilds Locations and cancels pending Forms and permissions.
 - A selected CLI's `service status` can report `stopped` for a live older daemon. Preserve the bounded, read-only registration fallback in `workspaces/native-service-registration.ts` and authenticate that daemon's metadata before allowing start; `ensure()` repeats discovery. Native service lookup is separate from plugin-root discovery, which must still use the connected daemon's `config.get`. Never write service registration/configuration files from the backend.

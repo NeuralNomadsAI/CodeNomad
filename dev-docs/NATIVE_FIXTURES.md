@@ -64,6 +64,11 @@ discarding the profile and exiting.
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+- `beforeServer({ client, root, signal })` establishes native baseline observations before
+  the Rust backend starts. `onNativeRequest(method, url)` can observe or hold an attested
+  Rust request before forwarding it to the private daemon. Keep each hold bounded and release
+  it in teardown. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
+  `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -97,3 +102,34 @@ allowlisted system variables and use a PATH restricted to system and Git/Node to
 Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
 and accepts only a loopback npm registry. A private PATH entry takes precedence over OpenCode
 names found beside the system or developer tools.
+
+### OpenCode runtime
+
+Run each case separately. Pass the approved private executable as `<cli>`:
+
+```sh
+npm run test:native:opencode-install
+npm run test:native:opencode-replacement -- <cli>
+npm run test:native:opencode-upgrade
+npm run test:native:opencode-reload -- <cli>
+npm run test:native:opencode-location -- <cli>
+npm run test:native:event-relay -- <cli>
+```
+
+The worktree and relay cases are also Cargo integration tests. Set
+`CODENOMAD_NATIVE_CLI` to `<cli>` and run
+`cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml --test real_opencode -- --ignored --test-threads=1`.
+
+The install fixtures download published tarballs from the public npm registry,
+verify their published SHA-512 digests and serve those bytes from a private loopback registry.
+The installer CLI uses an empty tools directory on PATH for a fresh install,
+then checks discovery with the installed command directory on PATH. The POSIX check
+sources its private shell profile. The Windows check skips writing the account's
+PATH and maps the actual installed executable for the repair preflight.
+Replacement seeds the OpenCode 1.x package using npm with scripts disabled;
+`CODENOMAD_FIXTURE_NPM_CLI` selects `npm-cli.js` if it is installed separately from Node.
+
+The injected daemon supports explicit in-process configuration reload through its attested
+connection. Testing service restart requires an owned CLI lifecycle and replacement process
+attestation. The login-start cases require a disposable host account and a native scheduler;
+see [OpenCode runtime setup](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login).
