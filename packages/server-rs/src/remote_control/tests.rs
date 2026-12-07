@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{App, Shared, auth, files, opencode, settings};
 
-struct FakeTunnel {
+pub(super) struct FakeTunnel {
     hostname: String,
     url: String,
     state: Mutex<TunnelState>,
@@ -37,7 +37,7 @@ struct FakeTunnel {
 }
 
 impl FakeTunnel {
-    fn live(route: &str) -> (Arc<Self>, Arc<AtomicBool>) {
+    pub(super) fn live(route: &str) -> (Arc<Self>, Arc<AtomicBool>) {
         let (tx, rx) = oneshot::channel();
         let closed_flag = Arc::new(AtomicBool::new(false));
         let hostname = format!("{route}.tunnel.example");
@@ -99,7 +99,7 @@ impl TunnelSession for FakeTunnel {
     }
 }
 
-fn build_test_app(dir: &PathBuf, origins: Vec<String>, disabled_by_admin: bool) -> Shared {
+pub(super) fn build_test_app(dir: &PathBuf, origins: Vec<String>, disabled_by_admin: bool) -> Shared {
     build_test_app_with_port(dir, 0, origins, disabled_by_admin)
 }
 
@@ -305,6 +305,7 @@ async fn start_pair_over_ingress_previews_and_stop_lifecycle() {
     // Host-only control routes are refused with 404 over ingress.
     for (method, path) in [
         (reqwest::Method::POST, "/api/remote-control/start"),
+        (reqwest::Method::POST, "/api/remote-control/local-pair"),
         (reqwest::Method::POST, "/api/remote-control/stop"),
         (reqwest::Method::DELETE, "/api/remote-control"),
         (reqwest::Method::GET, "/api/remote-control/devices"),
@@ -609,6 +610,9 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     }));
     app3.remote_control.resume(&app3).await;
     assert_eq!(calls3.load(Ordering::SeqCst), 0, "contending backend skips launch resume");
+    let refused = app3.remote_control.start_at_launch(&app3).await.unwrap_err();
+    assert!(refused.contains("another backend may own it"), "{refused}");
+    assert_eq!(calls3.load(Ordering::SeqCst), 0, "explicit CLI launch also respects the lease");
     assert_eq!(auth::devices::status(State(app3.clone()), None).await.0["state"], "stopped");
 
     // Shutdown preserves startsOnLaunch, releases lease, and blocks late resume/start calls.

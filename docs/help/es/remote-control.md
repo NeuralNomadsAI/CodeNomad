@@ -2,6 +2,14 @@
 
 Control remoto permite a un navegador o cliente de escritorio emparejado usar tu backend de CodeNomad en ejecución sin abrir un puerto de red entrante. No requiere contraseña de servidor, un `--host` distinto de loopback ni VPN. Es una vía de acceso independiente de las [conexiones directas](remote-access.md).
 
+## Servidor sin pantalla {#headless-server}
+
+```sh
+./codenomad-rs serve --remote-control
+```
+
+En cada dispositivo, abre el enlace que se muestra. Para añadir otro dispositivo: `./codenomad-rs pair`.
+
 ## Iniciar y emparejar {#start-and-pair}
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto**.
@@ -57,7 +65,7 @@ La recuperación conserva la página abierta y los borradores; no repite una acc
 | Cerrar el navegador remoto | No detiene el backend anfitrión ni revoca el dispositivo. |
 | Detener control remoto | Desconecta el acceso por el túnel y borra la reanudación automática al iniciar; conserva los registros de dispositivos. |
 | Apagado del backend / se cierra la última ventana de escritorio y la aplicación termina | Control remoto queda sin conexión. El servicio compartido de OpenCode puede seguir ejecutándose, pero no puede servir esta interfaz mediante un backend detenido. |
-| Iniciar después de dejar Control remoto activado | Reconecta en segundo plano sin emitir un enlace de emparejamiento nuevo. Las instalaciones donde nunca se inició no se activan solas. |
+| Iniciar después de dejar Control remoto activado | Reconecta en segundo plano; `serve --remote-control` en una terminal también muestra un nuevo enlace de emparejamiento. Las instalaciones donde nunca se inició no se activan solas. |
 
 La reanudación automática al iniciar se limita a un backend por directorio de configuración. No inicies anfitriones que compitan con la misma configuración para obtener más capacidad de túnel. Para un equipo que deba seguir accesible tras salir del escritorio, despliega un [servidor independiente](server.md) gestionado por separado; Control remoto no es un daemon independiente.
 

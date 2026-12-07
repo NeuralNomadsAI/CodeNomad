@@ -26,9 +26,9 @@ browser ─TLS─▶ OpenTunnel relay (forwards ciphertext) ─▶ OpenTunnel SD
   check `Origin` rather than rely on `SameSite`.
 - First use provisions the identity and its certificate (about 30 seconds);
   the start request waits up to five minutes.
-- Start records the choice in the registry file and only Stop clears it. A
-  launch after Start reconnects in the background (`manager.resume()`) and
-  issues no pairing code; shutdown, a fatal tunnel stop and a failed resume keep
+- Start records the choice in the registry file and only Stop clears it.
+  Automatic launch-resume (`manager.resume()`) reconnects in the background;
+  shutdown, a fatal tunnel stop and a failed resume keep
   the choice, so the next launch retries. Only one backend per config
   directory resumes (`remote-control.owner`, live-PID lease replaced after a
   crash): OpenTunnel gives a route to one bridge and a contender retries until
@@ -62,6 +62,12 @@ override them. An unknown value refuses startup.
   hosts still pass their own `--host`). `ServerMeta.listeningLocked` disables the
   switch in Remote Access settings. An intranet address keeps direct access for
   colleagues; `127.0.0.1` keeps it on this machine.
+
+## Rust server CLI
+
+- `codenomad-rs serve --remote-control` (`CLI_REMOTE_CONTROL`) opts into launch-resume under the existing owner lease. Startup continues serving locally if the lease is held or the tunnel fails to connect. Administrator-disabled policy refuses this switch. Without a password, the loopback UI accepts only a bootstrap token if one was requested.
+- `codenomad-rs pair [--config <path>]` (`CLI_CONFIG`) issues a fresh five-minute, single-use link on the running tunnel. Launch and `pair` print links and QR codes only to a terminal.
+- The local HTTP listener alone mounts `POST /api/remote-control/local-pair`. It requires a loopback socket and authenticates a nonce with a constant-time HMAC check; the CLI authenticates the reply with the same per-run secret. One server per config directory registers its listener port and secret in private `remote-control-cli.json` (0600 on Unix; inherited private ACL on Windows) and removes the record on shutdown. TLS listeners, tunnel ingress, device requests and browser requests cannot issue links through it.
 
 ## Admission
 

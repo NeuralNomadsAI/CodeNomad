@@ -2,6 +2,14 @@
 
 Le Contrôle à distance permet à un navigateur ou client de bureau appairé d’utiliser votre backend CodeNomad actif sans ouvrir de port réseau entrant. Il ne nécessite ni mot de passe serveur, ni `--host` hors boucle locale, ni VPN. C’est un chemin d’accès distinct des [connexions directes](remote-access.md).
 
+## Serveur sans écran {#headless-server}
+
+```sh
+./codenomad-rs serve --remote-control
+```
+
+Sur chaque appareil, ouvrez le lien affiché. Pour ajouter un autre appareil : `./codenomad-rs pair`.
+
 ## Démarrer et appairer {#start-and-pair}
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant**.
@@ -57,7 +65,7 @@ La récupération préserve la page ouverte et les brouillons ; elle ne rejoue p
 | Fermer le navigateur distant | N’arrête pas le backend hôte et ne révoque pas l’appareil. |
 | Arrêter le contrôle à distance | Déconnecte l’accès par le tunnel et efface la reprise automatique au lancement ; conserve les appareils enregistrés. |
 | Arrêt du backend / fermeture de la dernière fenêtre de bureau et sortie de l’application | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
-| Lancement après avoir laissé le Contrôle à distance démarré | Reconnecte en arrière-plan sans émettre de nouveau lien. Les installations jamais démarrées ne s’activent pas d’elles-mêmes. |
+| Lancement après avoir laissé le Contrôle à distance démarré | Reconnecte en arrière-plan ; `serve --remote-control` affiche aussi un nouveau lien d’appairage dans un terminal. Les installations où le Contrôle à distance n’a jamais été démarré ne l’activent pas d’elles-mêmes. |
 
 La reprise automatique au lancement se limite à un backend par répertoire de configuration. Ne démarrez pas d’hôtes concurrents avec la même configuration pour obtenir une capacité de tunnel supplémentaire. Pour un hôte devant rester accessible après la fermeture du bureau, déployez un [serveur autonome](server.md) géré séparément ; le Contrôle à distance n’est pas un démon indépendant.
 

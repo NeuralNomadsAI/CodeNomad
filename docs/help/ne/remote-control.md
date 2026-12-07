@@ -2,6 +2,14 @@
 
 Remote Control ले paired browser वा desktop client लाई inbound network port नखोली चलिरहेको CodeNomad backend प्रयोग गर्न दिन्छ। server password, non-loopback `--host` वा VPN चाहिँदैन। यो [प्रत्यक्ष जडान](remote-access.md) बाट अलग पहुँच मार्ग हो।
 
+## Headless सर्भर {#headless-server}
+
+```sh
+./codenomad-rs serve --remote-control
+```
+
+छापिएको लिंक प्रत्येक उपकरणमा खोल्नुहोस्। अर्को उपकरण थप्न: `./codenomad-rs pair`।
+
 ## सुरु र pair गर्नुहोस् {#start-and-pair}
 
 1. host मा **सेटिङहरू → रिमोट पहुँच** खोल्नुहोस्।
@@ -57,7 +65,7 @@ recovery ले खुला पृष्ठ र मस्यौदा जोग
 | remote browser बन्द | host backend रोक्दैन वा device revoke गर्दैन। |
 | Remote Control रोक्ने | tunnel पहुँच disconnect र automatic launch-resume हटाउँछ; device record राख्छ। |
 | backend shutdown / अन्तिम desktop window बन्द भई app quit | Remote Control offline हुन्छ। shared OpenCode सेवा चलिरहन सक्छ, तर रोकिएको backend बाट यो UI दिन सक्दैन। |
-| Remote Control started छोडेपछि launch | नयाँ pairing link नदिई background मा reconnect हुन्छ। कहिल्यै start नगरिएका installation आफैं enabled हुँदैनन्। |
+| Remote Control started छोडेपछि launch | पृष्ठभूमिमा फेरि जडान हुन्छ; टर्मिनलमा `serve --remote-control` चलाउँदा नयाँ pairing link पनि छापिन्छ। Remote Control कहिल्यै सुरु नगरिएका स्थापनामा यो आफैं सक्षम हुँदैन। |
 
 automatic launch-resume प्रति configuration directory एउटा backend मा सीमित छ। थप tunnel क्षमताका लागि उही configuration मा प्रतिस्पर्धी host नचलाउनुहोस्। desktop exit पछि पनि पुग्नुपर्ने host का लागि छुट्टै व्यवस्थापित [standalone server](server.md) राख्नुहोस्; Remote Control स्वतन्त्र daemon होइन।
 

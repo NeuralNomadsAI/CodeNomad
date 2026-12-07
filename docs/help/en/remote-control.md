@@ -2,6 +2,14 @@
 
 Remote Control lets a paired browser or desktop client use your running CodeNomad backend without opening an inbound network port. It does not require a server password, a non-loopback `--host`, or a VPN. It is a separate access path from [direct connections](remote-access.md).
 
+## Headless server {#headless-server}
+
+```sh
+./codenomad-rs serve --remote-control
+```
+
+Open the printed link on each device. For one more device: `./codenomad-rs pair`.
+
 ## Start and pair {#start-and-pair}
 
 1. On the host, open **Settings → Remote Access**.
@@ -57,7 +65,7 @@ Recovery preserves the open page and drafts; it does not replay a failed action.
 | Close the remote browser | Does not stop the host backend or revoke the device. |
 | Stop Remote Control | Disconnects tunnel access and clears automatic launch-resume; keeps device records. |
 | Backend shutdown / last desktop window closes and the app quits | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
-| Launch after leaving Remote Control started | Reconnects in the background without issuing a new pairing link. Installations never started do not enable themselves. |
+| Launch after leaving Remote Control started | Reconnects in the background; `serve --remote-control` in a terminal also prints a fresh link. Installations never started do not enable themselves. |
 
 Automatic launch-resume is limited to one backend per configuration directory. Do not start competing hosts with the same configuration to obtain extra tunnel capacity. For a host that must stay reachable after a desktop exit, deploy a separately managed [standalone server](server.md); Remote Control is not an independent daemon.
 
