@@ -22,7 +22,7 @@ Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (serv
 
 - **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): `dev-docs/RUNE.md`.
 - **Missions** (server `missions/`; plugins `missions/`, `opencode/missions/`, `opencode/missions-plugin.ts`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; launch criteria, documents and Wayfinder human gates (its "Wayfinder human decision mark" section) `dev-docs/MISSIONS_RECURRING.md`.
-- **Questions, permissions and pending-request recovery** (server `opencode/controls.rs`, `sessions/`; Rune `agent/`, `shell/status_permissions.rs` and `shell/status_permissions/`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
+- **Questions, permissions and pending-request recovery** (server `opencode/controls.rs`, `sessions/`; Rune `agent/`, `shell/status_permissions.rs` and `shell/status_permissions/`; theme `crates/rune-theme-codenomad/src/interruption.rs`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
 - **Long text**: display bounds `dev-docs/TEXT_DISPLAY_BOUNDS.md`.
 - **Timeline, transcript scrolling and history search** (Rune `timeline/`): `dev-docs/SESSION_HISTORY_NAVIGATION.md`, `dev-docs/SESSION_HISTORY_QUERIES.md`.
 - **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar.rs`, `platform/titlebar/`): `dev-docs/UI_SHELL.md`.

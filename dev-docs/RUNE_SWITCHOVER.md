@@ -19,7 +19,7 @@ The separate [**Rune Stable Release** workflow](../.github/workflows/rune-releas
 Before promoting changes to `main`:
 
 1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.
-2. Check the applicable desktop, server, version and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
+2. Verify workspace manifest and lockfile versions with `node scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
 3. Verify signed desktop Preview and Stable update offers. For standalone server offers, use `codenomad-rs upgrade preview --check` and `codenomad-rs upgrade stable --check`. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 
 ## Promote 2.0 to Stable

@@ -1,12 +1,14 @@
 # codenomad-rs
 
-Rust server for CodeNomad: it serves Rune's HTTP/SSE/WebSocket API and connects to the shared OpenCode daemon. Run `codenomad-rs serve [options]` for standalone use; the desktop host uses the same command.
+Rust server for CodeNomad: it serves Rune's HTTP/SSE/WebSocket API and connects to the shared OpenCode daemon. The desktop host starts the server automatically; for a standalone server, see [Launch](#launch).
 
 ## Desktop host
 
 Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with the launch contract below and owns its lifetime. `CNRS_FIXTURE_PANIC=1` (fixtures only) panics at startup to check the backtrace the host logs.
 
 ## Launch
+
+For a fresh standalone profile, run `codenomad-rs serve --generate-token` to set up a persistent password, or set `CODENOMAD_SERVER_PASSWORD` and run `codenomad-rs serve`. Once a password is saved, start with `codenomad-rs serve` using the same profile.
 
 `src/host/cli.rs` parses launch flags and their environment equivalents. `--config` selects a directory or YAML file (default `~/.config/codenomad/config.yaml`). `src/settings/` owns `config.yaml`, `state.yaml` and the stable server identity claim; owner patches preserve unrelated keys and refuse unreadable documents. The backend keeps instance records, auth/TLS data, paired devices, memory and permission receipts under the selected storage directory.
 
@@ -22,7 +24,7 @@ With HTTPS enabled, `--host 0.0.0.0` listens on all IPv4 interfaces; `--host ::`
 
 Use `--ui-dir` to supply a static UI bundle or place it in `public/` alongside the server (macOS bundles use `Contents/Resources/public`). The HTTPS listener recognizes Rune bundles by `index.html`, `boot.js` and the WASM asset, and supplied Solid bundles by `index.html` with both Rune boot assets absent (`src/host/ui.rs`). Eligible non-HTML Solid assets, including a PWA manifest, can load before pairing (`src/auth/remote.rs`); the application entry uses device admission. Static routes negotiate encodings, including unpacking a Brotli-only WASM asset for clients without Brotli.
 
-The positional launch `codenomad-rs <root> <identity.json> <port or 0> <opencode-binary-or-empty>` (`src/bench.rs`) stores data in the sibling `.data` path and defaults settings there unless `CLI_CONFIG` is set. It reads `CLI_UNRESTRICTED_ROOT`, `CNRS_SERVER_PASSWORD`, `CNRS_HTTPS_*` and `CNRS_TLS_*`.
+Set a nonempty `CNRS_SERVER_PASSWORD` before starting the positional form, `codenomad-rs <root> <identity.json> <port or 0> <opencode-binary-or-empty>` (`src/bench.rs`). This form stores data in the sibling `.data` path and defaults settings there unless `CLI_CONFIG` is set. It also reads `CLI_UNRESTRICTED_ROOT`, `CNRS_HTTPS_*` and `CNRS_TLS_*`.
 
 ## Architecture
 

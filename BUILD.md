@@ -108,6 +108,7 @@ Ensure `npm ci --ignore-scripts --no-audit --no-fund` has run (`bundle-web.mjs` 
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target"
+export CODENOMAD_RUNE_VERSION=2.0.0 # Set to the package version before bundling.
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
 node scripts/rune/bundle-web.mjs \
   --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" \
@@ -115,11 +116,11 @@ node scripts/rune/bundle-web.mjs \
   --out target/rune-web
 ```
 
-`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. Serve any bundle with `codenomad-rs serve --ui-dir target/rune-web`. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
+`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. On a fresh profile, serve the bundle with `codenomad-rs serve --ui-dir target/rune-web --generate-token`; omit the token flag after saving a password. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
 
 ### Windows installer (`x64`)
 
-`scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs `codenomad-rune.exe`, `codenomad-rs.exe`, bundled plugins, and `public/` into a deterministic `payload.zip`, and compiles `crates/codenomad-rune-setup` into a per-user self-extracting installer (`CodeNomad-Rune-windows-x64-<version>-setup.exe`):
+Build `target/rune-web` with the same `CODENOMAD_RUNE_VERSION` as the installer before packaging; `bundle-web.mjs` records it in `ui-version.json`. `scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs the desktop binaries, plugins and web bundle into `payload.zip`, and builds the per-user self-extracting installer:
 
 ```powershell
 $version = '2.0.0'

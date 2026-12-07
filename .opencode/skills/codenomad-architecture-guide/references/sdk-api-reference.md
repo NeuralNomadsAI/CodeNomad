@@ -10,7 +10,7 @@ Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses a
 | Location | `GET /api/location` validates the workspace directory and supplies native project metadata | `packages/server-rs/src/workspaces.rs`, `crates/codenomad-client/src/catalog/inventory.rs` |
 | Events | `/api/event` | `packages/server-rs/src/events/bridge/mod.rs` |
 | Session and input | `/api/session` and its `prompt`, `command`, `shell`, `interrupt`, `inbox` and related routes | `crates/codenomad-client/src/backend.rs`, `agent_api/`, `packages/server-rs/src/opencode/proxy/` |
-| Session environment | Native `/api/session/{id}/environment` with the admitted complete variable snapshot | `packages/server-rs/src/opencode/session_environment.rs`, `opencode/proxy/dispatch.rs` |
+| Session environment | Native `PUT /api/session/{id}/environment` with the admitted complete variable snapshot | `packages/server-rs/src/opencode/session_environment.rs` and `packages/server-rs/src/opencode/proxy/mutation.rs` |
 | Instructions | `GET /api/experimental/session/{id}/instructions/entries`; `PUT`/`DELETE /api/experimental/session/{id}/instructions/entries/{key}` | `crates/codenomad-client/src/session_instructions.rs` |
 | Permissions and Forms | `POST /api/session/{id}/permission/{request}/reply`, `POST /api/session/{id}/form/{form}/reply`, `DELETE /api/session/{id}/form/{form}` | `crates/codenomad-client/src/agent_api/`, `packages/server-rs/src/opencode/controls.rs` |
 
