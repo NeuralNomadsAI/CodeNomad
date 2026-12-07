@@ -28,6 +28,8 @@ Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet v
 
 Le Contrôle à distance exige un appairage ; les connexions directes nécessitent routage, écoute accessible et authentification. N’utilisez pas `localhost` sur le téléphone pour atteindre votre poste. Perdre les données de site ou changer de profil navigateur peut nécessiter une nouvelle connexion ou un appairage ; voir [Contrôle à distance](remote-control.md). Si le tunnel est bloqué, appairez plutôt l’appareil sur une adresse HTTPS de confiance ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
 
+Pour ajouter un autre appareil, vous pouvez [demander l’accès depuis un appareil appairé](remote-control.md#add-device-from-paired-one).
+
 ## Installer la PWA {#install-pwa}
 
 1. Ouvrez l’URL CodeNomad fonctionnelle en HTTPS de confiance dans un navigateur acceptant l’installation.

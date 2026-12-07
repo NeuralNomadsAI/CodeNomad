@@ -28,6 +28,8 @@
 
 Remote Control लाई device pairing चाहिन्छ; direct connection लाई routing, reachable listener र authentication चाहिन्छ। workstation पुग्न phone मा `localhost` प्रयोग नगर्नुहोस्। site data गुम्दा वा browser profile बदल्दा sign-in/pairing फेरि चाहिन सक्छ; [Remote Control](remote-control.md) हेर्नुहोस्। tunnel block भए, बरु विश्वसनीय HTTPS ठेगानामा pair गर्नुहोस्; [direct HTTPS मार्फत pair गर्नुहोस्](remote-control.md#direct-https) हेर्नुहोस्।
 
+अर्को उपकरण थप्न [जोडिएको उपकरणबाट पहुँच अनुरोध गर्नुहोस्](remote-control.md#add-device-from-paired-one)।
+
 ## PWA स्थापना {#install-pwa}
 
 1. installation समर्थन गर्ने browser मा trusted HTTPS बाट काम गर्ने CodeNomad URL खोल्नुहोस्।

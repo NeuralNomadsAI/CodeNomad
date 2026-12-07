@@ -12,6 +12,7 @@ use rune_theme_codenomad::{
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+pub(super) mod approval;
 mod direct;
 mod pairing_view;
 mod qr;
@@ -75,6 +76,7 @@ pub(super) struct Remote {
     suspended_unconfirmed: bool,
     disabled_info_open: bool,
     previews_info_open: bool,
+    approval_draft: approval::Draft,
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
 }
@@ -1108,6 +1110,12 @@ impl Remote {
                 .backend
                 .as_ref()
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
+        let approval_available = prefs.can_retry()
+            && !prefs.transport_lost()
+            && prefs.backend.as_ref().is_some_and(|b| {
+                b.client
+                    .supports(codenomad_client::device_approval::CAPABILITY)
+            });
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
@@ -1150,12 +1158,19 @@ impl Remote {
         let refresh_shared = shared.clone();
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
-            !available || busy,
+            !(available || approval_available) || busy,
             move |s: &mut S| {
                 let Some(state) = access(s) else {
                     return;
                 };
-                let prefs = refresh_shared.borrow();
+                let mut prefs = refresh_shared.borrow_mut();
+                prefs.device_approval.invalidate();
+                if let Some(wake) = &prefs.main_wake {
+                    wake();
+                }
+                if !host_ready {
+                    return;
+                }
                 let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
                     return;
                 };
@@ -1343,6 +1358,10 @@ impl Remote {
                             .replace("{time}", &pairing_view::last_seen(&device.last_seen_at))
                     };
                     let revoke = t("remoteControl.devices.revoke");
+                    let approved = device
+                        .approved_by
+                        .as_ref()
+                        .map(|name| approval::approved_by(name));
                     list = list.child(
                         col()
                             .full_width()
@@ -1359,6 +1378,9 @@ impl Remote {
                                     .key(&format!("remote-device-revoke-{}", device.id)),
                             ))
                             .child(text(&origin).text_role(TextRole::Small).wrap())
+                            .children(
+                                approved.map(|line| text(&line).text_role(TextRole::Small).wrap()),
+                            )
                             .child(
                                 text(&detail)
                                     .text_role(TextRole::Small)
@@ -1401,6 +1423,7 @@ impl Remote {
                 ))
             }))
             .children(devices_card)
+            .children(approval::view(self, shared, access, edit))
             .children(available.then(|| self.direct.view(shared, available, access, edit)))
     }
 }

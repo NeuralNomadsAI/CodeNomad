@@ -53,6 +53,12 @@ async fn read(
             meta["previewsUnavailable"] = json!(true);
         }
     }
+    if browser.is_some()
+        && channel.as_ref().is_some_and(|channel| crate::auth::devices::approval::enabled(&app, &channel.0))
+        && let Some(capabilities) = meta["capabilities"].as_array_mut()
+    {
+        capabilities.push(json!("device-approval"));
+    }
     Json(meta)
 }
 

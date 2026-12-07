@@ -28,6 +28,8 @@ Saved servers are available from **Browse** in an empty tab and **Settings → S
 
 Remote Control requires device pairing; direct connections require routing, a reachable listener and authentication. Do not use `localhost` on the phone to reach your workstation. Losing site data or switching browser profiles can require sign-in or pairing again; see [Remote Control](remote-control.md). Where the tunnel is blocked, pair over a trusted HTTPS address instead; see [Pair over direct HTTPS](remote-control.md#direct-https).
 
+For another device, you can [request access from a paired one](remote-control.md#add-device-from-paired-one).
+
 ## Install the PWA {#install-pwa}
 
 1. Open the working CodeNomad URL over trusted HTTPS in a browser that supports installation.

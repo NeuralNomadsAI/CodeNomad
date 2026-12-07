@@ -8,7 +8,7 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 ./codenomad-rs serve --remote-control
 ```
 
-Ouvrez le lien affiché sur un appareil. Pour chaque autre appareil, exécutez `./codenomad-rs pair` et ouvrez le nouveau lien sur cet appareil.
+Ouvrez le lien affiché sur un appareil. Exécutez `./codenomad-rs pair` pour obtenir un autre lien à usage unique.
 
 ## Démarrer et appairer {#start-and-pair}
 
@@ -22,6 +22,13 @@ Le lien est valable **cinq minutes** et réussit **une seule fois**. Traitez-le 
 Sur un autre CodeNomad de bureau, collez le lien d’appairage dans **Paramètres → Serveurs → Adresse ou lien du serveur**.
 
 Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexion du serveur ou du projet.
+
+## Ajouter un appareil depuis un appareil appairé {#add-device-from-paired-one}
+
+1. Ouvrez l’adresse de Contrôle à distance sur le nouvel appareil et choisissez **Demander l’accès**. Dans l’écran de connexion de l’application native, saisissez l’adresse dans **Adresse ou lien du serveur**. Sur ordinateur, lancez Rune avec l’adresse de Contrôle à distance dans `RUNE_BACKEND` pour ouvrir l’écran de connexion directe.
+2. Sur un appareil appairé et connecté à la même adresse, ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande.
+
+La demande expire après trois minutes. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
 
 ## Appairer en HTTPS direct {#direct-https}
 
@@ -43,7 +50,7 @@ Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS dire
 2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
-La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un nouvel appairage remplace l’appareil vu le moins récemment et ferme ses connexions.
+La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un appairage avec un nouveau lien remplace l’appareil vu le moins récemment et ferme ses connexions.
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 

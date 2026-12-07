@@ -28,6 +28,8 @@ Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen
 
 Fernsteuerung erfordert Gerätekopplung; Direktverbindungen benötigen Routing, erreichbaren Listener und Authentifizierung. Verwenden Sie auf dem Telefon nicht `localhost`, um Ihren Arbeitsplatzrechner zu erreichen. Verlust von Websitedaten oder Profilwechsel kann erneute Anmeldung/Kopplung erfordern; siehe [Fernsteuerung](remote-control.md). Ist der Tunnel blockiert, koppeln Sie stattdessen über eine vertrauenswürdige HTTPS-Adresse; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
 
+Für ein weiteres Gerät kannst du [von einem gekoppelten Gerät aus Zugriff anfragen](remote-control.md#add-device-from-paired-one).
+
 ## PWA installieren {#install-pwa}
 
 1. Öffnen Sie die funktionierende CodeNomad-URL über vertrauenswürdiges HTTPS in einem Browser mit Installationsunterstützung.

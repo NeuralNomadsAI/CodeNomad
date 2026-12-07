@@ -1,0 +1,301 @@
+use super::*;
+use reqwest::{Client, Method, RequestBuilder, Response};
+
+const ROOT: &str = "/api/remote-control/device-requests";
+const CLAIM: &str = "/api/remote-control/device-requests/claim";
+const DECISION: &str = "/api/remote-control/device-requests/decision";
+
+struct Fixture {
+    app: Shared,
+    client: Client,
+    requester: Client,
+    origin: String,
+    base: String,
+    first_link: String,
+}
+
+impl Fixture {
+    async fn new(enabled: bool) -> Self {
+        let dir = crate::shared::test_dir("rc-approval");
+        let app = build_app(&dir, 0, vec![], false, enabled);
+        app.remote_control.set_opener(Arc::new(|req| {
+            Box::pin(async move {
+                let (tunnel, _) = FakeTunnel::live(&req.route);
+                (req.on_origin)(tunnel.url.clone());
+                Ok(tunnel as Arc<dyn TunnelSession>)
+            })
+        }));
+        let (status, started) = response_json(start_route(State(app.clone())).await).await;
+        assert_eq!(status, Status::OK);
+        let origin = started["status"]["remoteUrl"].as_str().unwrap().to_owned();
+        let base = format!("http://127.0.0.1:{}", app.remote_control.ingress_port().unwrap());
+        let first_link = started["pairing"]["url"].as_str().unwrap().to_owned();
+        Self {
+            app,
+            origin,
+            base,
+            first_link,
+            client: Client::builder().no_proxy().build().unwrap(),
+            requester: Client::builder().no_proxy().build().unwrap(),
+        }
+    }
+
+    fn at(&self, method: Method, path: &str) -> RequestBuilder {
+        self.at_from(&self.client, method, path)
+    }
+
+    fn at_from(&self, client: &Client, method: Method, path: &str) -> RequestBuilder {
+        client
+            .request(method, format!("{}{path}", self.base))
+            .header(header::HOST, self.origin.strip_prefix("https://").unwrap())
+    }
+
+    fn post(&self, path: &str) -> RequestBuilder {
+        self.at(Method::POST, path).header(header::ORIGIN, &self.origin)
+    }
+
+    async fn pair(&self, link: &str) -> String {
+        let code = link.split_once('#').unwrap().1;
+        let response = self
+            .post("/api/remote-control/pair")
+            .header(header::USER_AGENT, "Linux Firefox/121")
+            .json(&json!({"code":code}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Status::OK);
+        Self::cookie(&response)
+    }
+
+    fn cookie(response: &Response) -> String {
+        response.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned()
+    }
+
+    async fn snapshot(&self, cookie: &str) -> Value {
+        self.at(Method::GET, ROOT)
+            .header(header::COOKIE, cookie)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    async fn create(&self) -> Value {
+        self.at_from(&self.requester, Method::POST, ROOT)
+            .header(header::ORIGIN, &self.origin)
+            .header(header::USER_AGENT, "Android Chrome/121")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    async fn claim(&self, proof: &Value) -> Response {
+        self.at_from(&self.requester, Method::POST, CLAIM)
+            .header(header::ORIGIN, &self.origin)
+            .json(&json!({"proof":proof}))
+            .send()
+            .await
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.app.data);
+    }
+}
+
+#[tokio::test]
+async fn device_approval_tunnel_lifecycle_keeps_secrets_with_the_requester() {
+    let fx = Fixture::new(true).await;
+    assert_eq!(fx.post(ROOT).send().await.unwrap().status(), Status::SERVICE_UNAVAILABLE, "first device needs a link");
+    let paired = fx.pair(&fx.first_link).await;
+    assert_eq!(fx.at(Method::POST, ROOT).send().await.unwrap().status(), Status::FORBIDDEN);
+    let auth: Value = fx.at(Method::GET, "/api/auth/status").send().await.unwrap().json().await.unwrap();
+    assert_eq!(auth["deviceApprovalAvailable"], true);
+    let ticket = fx.create().await;
+    let code = ticket["code"].as_str().unwrap();
+    assert_eq!(code.len(), 6);
+    assert_eq!(ticket["expiresIn"], 180);
+    assert_eq!(fx.post(ROOT).send().await.unwrap().json::<Value>().await.unwrap()["code"], "approval_pending");
+    let snapshot = fx.snapshot(&paired).await;
+    let pending = &snapshot["pending"];
+    let id = &pending["id"];
+    assert_eq!(pending["device"], "Android · Chrome");
+    assert!(pending["createdAt"].is_string());
+    assert!(pending.get("code").is_none() && pending.get("proof").is_none());
+    let claim = fx.claim(&ticket["proof"]).await;
+    assert!(claim.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(claim.json::<Value>().await.unwrap()["state"], "pending");
+    assert_eq!(fx.claim(&json!("X".repeat(43))).await.status(), Status::GONE);
+    let allow = json!({"action":"approve","id":id,"code":code});
+    assert_eq!(fx.post(DECISION).json(&allow).send().await.unwrap().status(), Status::UNAUTHORIZED);
+    let decide = |input: &Value| fx.post(DECISION).header(header::COOKIE, &paired).json(input);
+    assert_eq!(
+        decide(&json!({"action":"approve","id":id})).send().await.unwrap().status(),
+        Status::UNPROCESSABLE_ENTITY
+    );
+    let wrong = if code == "AAAAAA" { "BBBBBB" } else { "AAAAAA" };
+    assert_eq!(
+        decide(&json!({"action":"approve","id":id,"code":wrong})).send().await.unwrap().status(),
+        Status::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(decide(&allow).send().await.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(decide(&allow).send().await.unwrap().status(), Status::GONE);
+    let claim = fx.claim(&ticket["proof"]).await;
+    let new_device = Fixture::cookie(&claim);
+    assert_eq!(claim.headers()[header::CONNECTION], "close");
+    assert_eq!(claim.json::<Value>().await.unwrap()["state"], "approved");
+    assert_eq!(fx.claim(&ticket["proof"]).await.status(), Status::GONE);
+    let auth: Value = fx
+        .at_from(&fx.requester, Method::GET, "/api/auth/status")
+        .header(header::COOKIE, &new_device)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(auth["authenticated"], true);
+    let snapshot: Value = fx
+        .at_from(&fx.requester, Method::GET, ROOT)
+        .header(header::COOKIE, &new_device)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(snapshot["pending"].is_null());
+    assert_eq!(snapshot["devices"].as_array().unwrap().len(), 2);
+    assert_eq!(snapshot["devices"][1]["approvedBy"], "Linux · Firefox");
+    let refused = fx.post(ROOT).send().await.unwrap();
+    assert_eq!(refused.status(), Status::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key(header::RETRY_AFTER));
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_refusal_and_shared_failure_bucket() {
+    let fx = Fixture::new(true).await;
+    let paired = fx.pair(&fx.first_link).await;
+    let ticket = fx.create().await;
+    let snapshot = fx.snapshot(&paired).await;
+    let id = &snapshot["pending"]["id"];
+    for _ in 0..10 {
+        let failure = fx
+            .at(Method::POST, "/api/remote-control/server-pair")
+            .header("x-codenomad-server-pairing", "1")
+            .json(&json!({"code":"a".repeat(32),"hostName":"Fixture"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(failure.status(), Status::UNAUTHORIZED);
+    }
+    let response = fx
+        .post(DECISION)
+        .header(header::COOKIE, &paired)
+        .json(&json!({"action":"approve","id":id,"code":"wrong!"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::TOO_MANY_REQUESTS);
+    let response = fx
+        .post(DECISION)
+        .header(header::COOKIE, &paired)
+        .json(&json!({"action":"refuse","id":id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::NO_CONTENT);
+    let claim = fx.claim(&ticket["proof"]).await;
+    assert!(claim.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(claim.json::<Value>().await.unwrap()["state"], "refused");
+    assert_eq!(fx.snapshot(&paired).await["devices"].as_array().unwrap().len(), 1);
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_checks_disk_capacity_without_evicting_any_device() {
+    let fx = Fixture::new(true).await;
+    let paired = fx.pair(&fx.first_link).await;
+    let ticket = fx.create().await;
+    for _ in 1..32 {
+        let (status, link) = response_json(auth::devices::issue(State(fx.app.clone()), Bytes::new()).await).await;
+        assert_eq!(status, Status::OK);
+        fx.pair(link["url"].as_str().unwrap()).await;
+    }
+    let before = fx.snapshot(&paired).await;
+    let id = &before["pending"]["id"];
+    let response = fx
+        .post(DECISION)
+        .header(header::COOKIE, &paired)
+        .json(&json!({"action":"approve","id":id,"code":ticket["code"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(response.json::<Value>().await.unwrap()["code"], "approval_full");
+    assert_eq!(fx.post(ROOT).send().await.unwrap().json::<Value>().await.unwrap()["code"], "approval_full");
+    let after = fx.snapshot(&paired).await;
+    let ids = |snap: Value| snap["devices"].as_array().unwrap().iter().map(|d| d["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(before), ids(after));
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_refuses_authority_lost_while_waiting_for_registry() {
+    let fx = Fixture::new(true).await;
+    let paired = fx.pair(&fx.first_link).await;
+    let ticket = fx.create().await;
+    let snapshot = fx.snapshot(&paired).await;
+    let id = &snapshot["pending"]["id"];
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(fx.app.data.join("remote-control-devices.json.lock"))
+        .unwrap();
+    file.lock().unwrap();
+    let decision = fx
+        .post(DECISION)
+        .header(header::COOKIE, &paired)
+        .json(&json!({"action":"approve","id":id,"code":ticket["code"]}));
+    let decision = tokio::spawn(decision.send());
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !fx.snapshot(&paired).await["pending"].is_null() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let logout = fx.post("/api/auth/logout").header(header::COOKIE, &paired).send().await.unwrap();
+    assert_eq!(logout.status(), Status::OK);
+    drop(file);
+    assert_eq!(decision.await.unwrap().unwrap().status(), Status::UNAUTHORIZED);
+    assert_eq!(fx.claim(&ticket["proof"]).await.json::<Value>().await.unwrap()["state"], "pending");
+    assert_eq!(fx.snapshot(&paired).await["devices"].as_array().unwrap().len(), 1);
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_bench_refuses_even_on_an_active_tunnel() {
+    let fx = Fixture::new(false).await;
+    fx.pair(&fx.first_link).await;
+    let response = fx.post(ROOT).send().await.unwrap();
+    assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE);
+    assert_eq!(response.json::<Value>().await.unwrap()["code"], "approval_unavailable");
+    stop_route(State(fx.app.clone())).await;
+}

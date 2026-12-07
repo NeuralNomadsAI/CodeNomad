@@ -32,7 +32,7 @@ use serde_json::Value;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, Ordering::SeqCst},
+        atomic::{AtomicU16, Ordering::SeqCst},
     },
     time::Duration,
 };
@@ -305,7 +305,7 @@ fn preferences_watch_backoff(consecutive_failures: u32) -> Duration {
 pub struct PreferencesWatch {
     _cancel: crate::Sender<()>,
     closed: crate::Receiver<()>,
-    dirty: Arc<AtomicU8>,
+    dirty: Arc<AtomicU16>,
     connected: Arc<std::sync::atomic::AtomicBool>,
     missions: Arc<Mutex<Vec<crate::transport::WorkspaceEvent>>>,
     sidecars: Arc<Mutex<Vec<crate::transport::WorkspaceEvent>>>,
@@ -320,7 +320,7 @@ impl PreferencesWatch {
     ) -> (Self, impl std::future::Future<Output = ()> + 'static) {
         let (hold, cancel) = crate::bounded(1);
         let (close, closed) = crate::bounded(1);
-        let dirty = Arc::new(AtomicU8::new(0));
+        let dirty = Arc::new(AtomicU16::new(0));
         let notices = dirty.clone();
         let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let connected_state = connected.clone();
@@ -402,16 +402,17 @@ impl PreferencesWatch {
                                     Input::Opened(e) => {
                                         opened = true;
                                         connected_state.store(true, SeqCst);
-                                        if e > 1 { 11 | 16 | 32 | 128 } else { 11 | 32 }
+                                         if e > 1 { 11 | 16 | 32 | 128 | 256 } else { 11 | 32 | 256 }
                                     }
-                                    Input::Hint(_, _, _) => 11 | 16 | 32 | 128,
+                                     Input::Hint(_, _, _) => 11 | 16 | 32 | 128 | 256,
                                     Input::Preferences(Owner::Config) => 1,
                                     Input::Preferences(Owner::State) => 2,
                                     Input::Preferences(Owner::Server) => 32,
                                     Input::Workspace(
                                         _,
                                         crate::transport::WorkspaceEvent::MemoryChanged,
-                                    ) => 8,
+                                     ) => 8,
+                                     Input::Workspace(_, crate::transport::WorkspaceEvent::DeviceRequestsChanged) => 256,
                                     Input::Workspace(
                                         _,
                                         event @ (crate::transport::WorkspaceEvent::SidecarUpdated(_)
@@ -544,6 +545,10 @@ impl PreferencesWatch {
 
     pub fn take_memory_changed(&self) -> bool {
         self.dirty.fetch_and(!8, SeqCst) & 8 != 0
+    }
+
+    pub fn take_device_requests_changed(&self) -> bool {
+        self.dirty.fetch_and(!256, SeqCst) & 256 != 0
     }
 
     pub fn take_missions(&self) -> (bool, Vec<crate::transport::WorkspaceEvent>) {

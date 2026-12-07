@@ -29,6 +29,8 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub(crate) mod approval;
+
 pub const COOKIE: &str = "__Host-codenomad_device";
 pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
@@ -49,12 +51,17 @@ struct Device {
     push_epoch: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     server: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approved_by: Option<String>,
 }
 impl Device {
     fn public(&self) -> Value {
         let mut r = json!({"id":self.id,"name":self.name,"createdAt":self.created_at,"lastSeenAt":self.last_seen_at});
         if let Some(origin) = &self.origin {
             r["origin"] = json!(origin);
+        }
+        if let Some(name) = &self.approved_by {
+            r["approvedBy"] = json!(name);
         }
         r
     }
@@ -87,6 +94,7 @@ pub struct Devices {
     doc: Document,
     persisted: bool,
     pairing: Option<Pairing>,
+    approvals: approval::Requests,
     pub origin: String,
     pub origins: Vec<String>,
     pub ingress: bool,
@@ -165,7 +173,14 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
             _ = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
         if let Some(devices) = &app.devices {
-            devices.lock().unwrap().prune();
+            let expired = {
+                let mut d = devices.lock().unwrap();
+                d.prune();
+                d.approvals.prune(Instant::now())
+            };
+            if expired {
+                approval::changed(&app);
+            }
         }
     }
 }
@@ -207,6 +222,7 @@ impl Devices {
     }
     /// Cancels an unused tunnel code; a direct HTTPS code is independent of the tunnel.
     pub fn cancel_tunnel_pairing(&mut self) {
+        self.approvals.clear();
         if self.pairing.as_ref().is_some_and(|p| p.origin.is_none()) {
             self.pairing = None;
         }
@@ -281,6 +297,7 @@ impl Devices {
             doc,
             persisted,
             pairing: None,
+            approvals: approval::Requests::default(),
             origin,
             origins,
             ingress,
@@ -486,23 +503,11 @@ impl Devices {
         }
         self.pairing = None;
         self.prune();
-        let token = URL_SAFE_NO_PAD.encode(entropy::<32>()?);
-        let now = crate::now();
-        let visible: String = name.chars().filter(|c| !c.is_ascii_control()).collect();
-        let name = String::from_utf16_lossy(&visible.trim().encode_utf16().take(80).collect::<Vec<_>>());
-        let d = Device {
-            id: Uuid::new_v4(),
-            name: if name.is_empty() { "Device".into() } else { name },
-            token_hash: hex(&hash(&token)),
-            created_at: now.clone(),
-            last_seen_at: now,
-            origin: origin.map(str::to_owned),
-            push_epoch: None,
-            server,
-        };
-        let public = d.public();
-        Ok(Some((d, public, token)))
+        let (device, token) = make_device(name, origin, server, None)?;
+        let public = device.public();
+        Ok(Some((device, public, token)))
     }
+
     #[cfg(test)]
     fn exchange(
         &mut self,
@@ -542,6 +547,30 @@ impl Devices {
     }
 }
 
+fn make_device(
+    name: String,
+    origin: Option<&str>,
+    server: bool,
+    approved_by: Option<String>,
+) -> Result<(Device, String), Fail> {
+    let token = URL_SAFE_NO_PAD.encode(entropy::<32>()?);
+    let now = crate::now();
+    let visible: String = name.chars().filter(|c| !c.is_ascii_control()).collect();
+    let name = String::from_utf16_lossy(&visible.trim().encode_utf16().take(80).collect::<Vec<_>>());
+    let d = Device {
+        id: Uuid::new_v4(),
+        name: if name.is_empty() { "Device".into() } else { name },
+        token_hash: hex(&hash(&token)),
+        created_at: now.clone(),
+        last_seen_at: now,
+        origin: origin.map(str::to_owned),
+        push_epoch: None,
+        server,
+        approved_by,
+    };
+    Ok((d, token))
+}
+
 fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
     if let Some(parent) = file.parent()
         && !parent.as_os_str().is_empty()
@@ -573,6 +602,15 @@ where
     R: Send + 'static,
     F: FnOnce(&mut Document) -> R + Send + 'static,
 {
+    try_mutate_persisted_async(devices, move |doc| Ok(update(doc))).await?
+}
+
+async fn try_mutate_persisted_async<R, E, F>(devices: &Arc<Lock<Devices>>, update: F) -> Result<Result<R, E>, String>
+where
+    R: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&mut Document) -> Result<R, E> + Send + 'static,
+{
     let devices = devices.clone();
     tokio::spawn(async move {
         let gate = devices.lock().unwrap().persist_gate.clone();
@@ -583,7 +621,7 @@ where
         };
         let pending_for_task = pending_ids.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<(Document, R), String> {
+            let res = (|| -> Result<Result<(Document, R), E>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
@@ -592,21 +630,27 @@ where
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                let result = update(&mut doc);
+                let result = match update(&mut doc) {
+                    Ok(result) => result,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
                 persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                Ok((doc, result))
+                Ok(Ok((doc, result)))
             })();
             (io, res)
         })
         .await
         .map_err(|e| format!("Device registry task failed: {e}"))?;
-        let (doc, result) = outcome?;
+        let (doc, result) = match outcome? {
+            Ok(saved) => saved,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         {
             let mut d = devices.lock().unwrap();
             d.apply_persisted_doc(doc, &pending_ids, true);
         }
         drop(io);
-        Ok(result)
+        Ok(Ok(result))
     })
     .await
     .map_err(|e| format!("Device registry task failed: {e}"))?
@@ -956,7 +1000,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
                 if server {
                     return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
                 }
-                let cookie = format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000");
+                let cookie = device_cookie(&token);
                 return ([no_store, (header::SET_COOKIE, cookie)], Json(json!({"device": device}))).into_response();
             }
             Err(_) => return reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
@@ -983,6 +1027,9 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     }
     failure
 }
+fn device_cookie(token: &str) -> String {
+    format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000")
+}
 fn device_name(agent: &str) -> String {
     let os = [
         ("iPhone", "iPhone"),
@@ -1003,7 +1050,7 @@ fn device_name(agent: &str) -> String {
     format!("{os} · {browser}")
 }
 pub async fn page() -> Response {
-    pairing_page(Html(include_str!("pages/remote-pair.html")).into_response())
+    pairing_page(Html(include_str!(concat!(env!("OUT_DIR"), "/remote-pair.html"))).into_response())
 }
 pub(super) fn pairing_page(mut response: Response) -> Response {
     for (name, value) in [
@@ -1173,6 +1220,7 @@ mod tests {
                         origin: Some(origin.clone()),
                         push_epoch: None,
                         server: false,
+                        approved_by: None,
                     });
                 }
             })

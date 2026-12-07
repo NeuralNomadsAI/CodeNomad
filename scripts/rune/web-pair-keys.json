@@ -1,0 +1,18 @@
+{
+  "title": "window.title.main",
+  "heading": "authRecovery.pairingTitle",
+  "guidance": "rune.pairing_guide",
+  "loading": "rune.loading",
+  "failed": "rune.failed",
+  "expired": "remoteBrowse.pairingExpired",
+  "limited": "remoteBrowse.pairingRateLimited",
+  "request": "remoteControl.approval.request",
+  "code": "remoteControl.approval.code",
+  "help": "remoteControl.approval.help",
+  "waiting": "remoteControl.approval.waiting",
+  "requestExpired": "remoteControl.approval.expired",
+  "refused": "remoteControl.approval.refused",
+  "pending": "remoteControl.approval.pending",
+  "full": "remoteControl.approval.full",
+  "unavailable": "remoteBrowse.pairingUnavailable"
+}

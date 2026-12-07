@@ -8,7 +8,7 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 ./codenomad-rs serve --remote-control
 ```
 
-Öffnen Sie den ausgegebenen Link auf einem Gerät. Führen Sie für jedes weitere Gerät `./codenomad-rs pair` aus und öffnen Sie den neuen Link auf diesem Gerät.
+Öffnen Sie den ausgegebenen Link auf einem Gerät. Für einen weiteren Einmallink führen Sie `./codenomad-rs pair` aus.
 
 ## Starten und koppeln {#start-and-pair}
 
@@ -22,6 +22,13 @@ Der Link gilt **fünf Minuten** und funktioniert **einmal**. Behandeln Sie ihn a
 Fügen Sie auf dem anderen Computer den Kopplungslink in **Einstellungen → Server → Serveradresse oder -link** ein.
 
 Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Servers oder Projekts ein.
+
+## Ein Gerät von einem gekoppelten Gerät aus hinzufügen {#add-device-from-paired-one}
+
+1. Öffne die Fernsteuerungsadresse auf dem neuen Gerät und wähle **Zugriff anfragen**. Gib die Adresse im Verbindungsbildschirm der App unter **Serveradresse oder -link** ein. Starten Sie Rune auf dem Desktop mit der Fernsteuerungsadresse in `RUNE_BACKEND`, um den Bildschirm für die direkte Verbindung zu öffnen.
+2. Öffne auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist, **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff.
+
+Anfragen laufen nach drei Minuten ab. Lass CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
@@ -43,7 +50,7 @@ Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HT
 2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Jedes Gerät ist nach der Plattform und dem Browser benannt, die es gekoppelt haben, etwa `iPhone · Safari`.
 3. Wählen Sie **Widerrufen** für ein Gerät, das nicht länger zugreifen soll. Steht dort **Widerruf ausstehend**, wählen Sie vor dem Neustart des Hosts erneut **Widerrufen**.
 
-Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt eine neue Kopplung das am längsten nicht gesehene Gerät und schließt dessen Verbindungen.
+Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt eine Kopplung per neuem Link das am längsten nicht gesehene Gerät und schließt dessen Verbindungen.
 
 Websitedaten löschen, Browserprofile wechseln oder privates Surfen kann erneute Kopplung erfordern.
 

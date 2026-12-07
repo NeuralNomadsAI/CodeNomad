@@ -310,6 +310,28 @@ fn connect_form_uses_server_address_or_link_label_in_en_and_fr() {
 }
 
 #[test]
+fn device_approval_action_requires_a_plain_https_server_address() {
+    let mut s = crate::init();
+    let mut launcher = Launcher::fixture();
+    launcher.address = TextEdit::new("http://server.example");
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(rt.find("request-device-access").is_none());
+    rt.update(|s, _| {
+        s.screen.launcher_mut().unwrap().address = TextEdit::new("https://server.example");
+    });
+    rt.frame(0.02);
+    assert!(rt.find("request-device-access").is_some());
+    rt.update(|s, _| {
+        s.screen.launcher_mut().unwrap().address =
+            TextEdit::new("https://server.example/remote-pair#once");
+    });
+    rt.frame(0.02);
+    assert!(rt.find("request-device-access").is_none());
+}
+
+#[test]
 fn pairing_link_connects_without_password_persists_and_reauthenticates() {
     let store = TempStoreDir::new();
     let origin = "https://codenomad-demo.opentunnel.xyz";

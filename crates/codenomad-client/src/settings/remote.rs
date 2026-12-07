@@ -84,6 +84,7 @@ pub struct Device {
     pub name: String,
     pub origin: Option<String>,
     pub last_seen_at: String,
+    pub approved_by: Option<String>,
     #[serde(default)]
     pub revocation_pending: bool,
 }

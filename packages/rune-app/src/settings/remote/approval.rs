@@ -1,0 +1,289 @@
+use super::pairing_view::last_seen;
+use crate::{backend::Backend, strings::t};
+use codenomad_client::{
+    Receiver, bounded,
+    device_approval::{self, Error, Snapshot},
+};
+use rune::{El, Waker, col, edit::TextEdit, text};
+use rune_theme_codenomad::{
+    Space, TextRole, field_kit,
+    layout::{self, Layout, literal_field},
+    settings as chrome,
+};
+use std::{cell::RefCell, rc::Rc};
+
+use super::Preferences;
+
+#[derive(Default)]
+pub(in crate::settings) struct Approval {
+    owner: Option<(String, u64, u64)>,
+    snapshot: Option<Snapshot>,
+    dirty: bool,
+    read_failed: bool,
+    flight: Option<Receiver<(Option<Error>, Result<Snapshot, Error>)>>,
+    error: Option<Error>,
+    notified: Option<String>,
+}
+
+fn stamp(b: &Backend) -> (String, u64, u64) {
+    (
+        b.client_id.clone(),
+        b.client.drop_generation(),
+        b.client.stream_drop_epoch(),
+    )
+}
+
+impl Approval {
+    pub(in crate::settings) fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+
+    pub(in crate::settings) fn poll(
+        &mut self,
+        backend: Option<&Backend>,
+        online: bool,
+        wake: &Waker,
+    ) -> (bool, bool) {
+        let Some(backend) = backend.filter(|b| b.client.supports(device_approval::CAPABILITY))
+        else {
+            let changed = self.owner.is_some();
+            *self = Self::default();
+            return (changed, false);
+        };
+        let next = stamp(backend);
+        if self.owner.as_ref() != Some(&next) {
+            let notified = (self.owner.as_ref().is_some_and(|owner| owner.0 == next.0))
+                .then(|| self.notified.take())
+                .flatten();
+            *self = Self {
+                owner: Some(next),
+                notified,
+                dirty: true,
+                ..Default::default()
+            };
+        }
+        if !online {
+            let changed = self.flight.take().is_some() || !self.dirty;
+            self.dirty = true;
+            return (changed, false);
+        }
+        let mut changed = false;
+        let mut notice = false;
+        if let Some(result) = self
+            .flight
+            .as_ref()
+            .and_then(|flight| flight.try_recv().ok())
+        {
+            self.flight = None;
+            let (decision_error, read) = result;
+            match read {
+                Ok(snapshot) => {
+                    let current = snapshot.pending.as_ref().map(|pending| &pending.id);
+                    if let Some(id) =
+                        current.filter(|id| !self.dirty && self.notified.as_ref() != Some(*id))
+                    {
+                        self.notified = Some(id.clone());
+                        notice = true;
+                    }
+                    if decision_error.is_some() || self.read_failed {
+                        self.error = decision_error;
+                    }
+                    self.snapshot = Some(snapshot);
+                    self.read_failed = false;
+                }
+                Err(error) => {
+                    // An old snapshot cannot authorize another decision after a failed read.
+                    self.read_failed = true;
+                    self.error = decision_error.or(Some(error));
+                }
+            }
+            changed = true;
+        }
+        if self.dirty && self.flight.is_none() {
+            self.load(backend, wake, None);
+            changed = true;
+        }
+        (changed, notice)
+    }
+
+    fn load(
+        &mut self,
+        backend: &Backend,
+        wake: &Waker,
+        decision: Option<(String, Option<String>)>,
+    ) {
+        self.dirty = false;
+        let (out, input) = bounded(1);
+        self.flight = Some(input);
+        let (backend, wake) = (backend.clone(), wake.clone());
+        crate::platform::spawn(async move {
+            let error = if let Some((id, code)) = decision {
+                device_approval::decide(&backend, &id, code.as_deref())
+                    .await
+                    .err()
+            } else {
+                None
+            };
+            let snapshot = device_approval::snapshot(&backend).await;
+            let _ = out.send((error, snapshot)).await;
+            wake();
+        });
+    }
+
+    fn ready(&self, backend: &Backend, id: &str) -> bool {
+        self.owner.as_ref() == Some(&stamp(backend))
+            && !self.dirty
+            && !self.read_failed
+            && self.flight.is_none()
+            && self
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending.as_ref())
+                .is_some_and(|p| p.id == id)
+    }
+
+    fn decide(&mut self, backend: &Backend, wake: &Waker, id: &str, code: Option<String>) {
+        if self.ready(backend, id) {
+            self.error = None;
+            self.load(backend, wake, Some((id.to_owned(), code)));
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Draft {
+    id: String,
+    code: TextEdit,
+}
+
+pub(super) fn view<S: 'static>(
+    remote: &super::Remote,
+    shared: &Rc<RefCell<Preferences>>,
+    access: fn(&mut S) -> Option<&mut super::Remote>,
+    edit: fn(&mut S) -> &mut super::Remote,
+) -> Option<El> {
+    let prefs = shared.borrow();
+    let backend = prefs
+        .backend
+        .as_ref()
+        .filter(|b| b.client.supports(device_approval::CAPABILITY))?;
+    let state = &prefs.device_approval;
+    if state
+        .owner
+        .as_ref()
+        .is_some_and(|owner| owner.0 != backend.client_id)
+    {
+        return None;
+    }
+    let mut list = col()
+        .full_width()
+        .separate(Space::Sm)
+        .child(chrome::heading_with_icon(
+            "shield-check",
+            t("remoteControl.devices.title"),
+        ));
+    if let Some(snapshot) = &state.snapshot {
+        if let Some(pending) = &snapshot.pending {
+            let ready =
+                prefs.can_retry() && !prefs.transport_lost() && state.ready(backend, &pending.id);
+            let id = pending.id.clone();
+            let edit_id = id.clone();
+            let empty = TextEdit::default();
+            let code = if remote.approval_draft.id == id {
+                &remote.approval_draft.code
+            } else {
+                &empty
+            };
+            let field = literal_field(code)
+                .label(t("remoteControl.approval.code"))
+                .disabled(!ready)
+                .on_edit(move |s: &mut S| {
+                    let draft = &mut edit(s).approval_draft;
+                    if draft.id != edit_id {
+                        *draft = Draft {
+                            id: edit_id.clone(),
+                            ..Default::default()
+                        };
+                    }
+                    &mut draft.code
+                })
+                .build(&field_kit(layout::dark()))
+                .key(&format!("device-approval-code-{id}"));
+            let control = |approve, label, disabled| {
+                let shared = shared.clone();
+                let id = id.clone();
+                let click = move |s: &mut S| {
+                    let Some(remote) = access(s) else { return };
+                    let code = if approve {
+                        if remote.approval_draft.id != id
+                            || remote.approval_draft.code.text.trim().len() != 6
+                        {
+                            return;
+                        }
+                        Some(std::mem::take(&mut remote.approval_draft.code.text))
+                    } else {
+                        None
+                    };
+                    remote.approval_draft = Draft::default();
+                    let mut prefs = shared.borrow_mut();
+                    if prefs.can_retry()
+                        && !prefs.transport_lost()
+                        && let (Some(backend), Some(wake)) =
+                            (prefs.backend.clone(), prefs.main_wake.clone())
+                    {
+                        prefs.device_approval.decide(&backend, &wake, &id, code);
+                    }
+                };
+                if approve {
+                    chrome::primary_action(label, disabled, click)
+                } else {
+                    chrome::secondary_action(label, disabled, click)
+                }
+            };
+            list = list.child(
+                col()
+                    .full_width()
+                    .inset_surface()
+                    .pad(Space::Sm)
+                    .separate(Space::Xs)
+                    .child(
+                        text(t("remoteControl.approval.title"))
+                            .text_role(TextRole::Title)
+                            .role("heading"),
+                    )
+                    .child(text(&pending.device).literal_direction().wrap())
+                    .child(text(&last_seen(&pending.created_at)))
+                    .child(field)
+                    .child(
+                        layout::action_row()
+                            .child(control(
+                                true,
+                                t("remoteControl.approval.approve"),
+                                !ready || code.text.trim().len() != 6,
+                            ))
+                            .child(control(false, t("remoteControl.approval.refuse"), !ready)),
+                    ),
+            );
+        }
+        for device in &snapshot.devices {
+            let detail = device.approved_by.as_ref().map(|name| approved_by(name));
+            list = list.child(
+                col()
+                    .full_width()
+                    .inset_surface()
+                    .pad(Space::Sm)
+                    .separate(Space::Xs)
+                    .child(text(&device.name).literal_direction().wrap())
+                    .children(detail.map(|line| text(&line).text_role(TextRole::Small).wrap())),
+            );
+        }
+    }
+    if let Some(error) = state.error {
+        list = list.child(chrome::palette::save_error(t(error.message_key())));
+    }
+    Some(chrome::card(list))
+}
+
+pub(super) fn approved_by(name: &str) -> String {
+    t("remoteControl.approval.approvedBy").replace("{device}", name)
+}

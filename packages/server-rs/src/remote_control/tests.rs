@@ -27,6 +27,9 @@ use super::{
 };
 use crate::{App, Shared, auth, files, opencode, settings};
 
+#[path = "approval_tests.rs"]
+mod approval;
+
 pub(super) struct FakeTunnel {
     hostname: String,
     url: String,
@@ -109,6 +112,10 @@ pub(super) fn build_test_app_with_port(
     origins: Vec<String>,
     disabled_by_admin: bool,
 ) -> Shared {
+    build_app(dir, port, origins, disabled_by_admin, false)
+}
+
+fn build_app(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: bool, approval: bool) -> Shared {
     let origin = origins.first().cloned().unwrap_or_default();
     let devices = auth::devices::open_for_test_with_policy(dir, origin, origins, disabled_by_admin);
     let auth = auth::Auth::new(auth::Settings {
@@ -127,7 +134,7 @@ pub(super) fn build_test_app_with_port(
     let settings =
         settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
     let native = opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
-    let app = Arc::new(App::new(
+    let mut app = App::new(
         auth,
         port,
         dir.clone(),
@@ -139,7 +146,9 @@ pub(super) fn build_test_app_with_port(
         PathBuf::new(),
         Some(devices),
         files::watch::Watches::new(tx),
-    ));
+    );
+    app.device_approval_enabled = approval;
+    let app = Arc::new(app);
     let remote_router = Router::new()
         .merge(auth::routes())
         .merge(auth::remote_routes())

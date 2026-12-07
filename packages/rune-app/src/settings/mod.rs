@@ -601,6 +601,17 @@ pub(crate) fn message_usage_visibility(s: &State) -> &'static str {
     s.settings.shared.borrow().usage_visibility(false)
 }
 
+pub(crate) fn invalidate_device_requests(s: &State, backend: &Backend) {
+    let mut prefs = s.settings.shared.borrow_mut();
+    if prefs
+        .backend
+        .as_ref()
+        .is_some_and(|owner| owner.client.same_connection(&backend.client))
+    {
+        prefs.device_approval.invalidate();
+    }
+}
+
 pub(crate) fn match_shortcut<T>(
     s: &State,
     event: &rune::KeyEvent,
@@ -1084,6 +1095,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     } else {
         bound | home_reopen_changed | shared.poll()
     };
+    let approval_backend = shared.backend.clone();
+    let approval_online = shared.can_retry() && !shared.transport_lost();
+    let (approval_changed, notice) =
+        shared
+            .device_approval
+            .poll(approval_backend.as_ref(), approval_online, &s.wake);
+    let preferences_changed = preferences_changed | approval_changed;
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let settings_open = s.settings.window.is_some();
     #[cfg(any(target_arch = "wasm32", mobile))]
@@ -1198,6 +1216,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         startup_notice.or_else(|| s.settings.shared.borrow_mut().startup.take_notice());
     strings::with_locale(locale, || {
         use crate::shell::notifications::{Category, emit, emit_outcome};
+        if notice && let Some(backend) = approval_backend {
+            crate::shell::notifications::emit_from(
+                s,
+                backend,
+                Category::Settings,
+                strings::t("remoteControl.approval.title").to_owned(),
+                false,
+            );
+        }
         if notify_failure {
             emit_outcome(
                 s,

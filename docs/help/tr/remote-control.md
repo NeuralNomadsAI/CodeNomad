@@ -8,7 +8,7 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 ./codenomad-rs serve --remote-control
 ```
 
-Yazdırılan bağlantıyı bir cihazda açın. Diğer her cihaz için `./codenomad-rs pair` komutunu çalıştırıp yeni bağlantıyı o cihazda açın.
+Yazdırılan bağlantıyı bir cihazda açın. Başka bir tek kullanımlık bağlantı için `./codenomad-rs pair` komutunu çalıştırın.
 
 ## Başlatın ve eşleştirin {#start-and-pair}
 
@@ -22,6 +22,13 @@ Bağlantı **beş dakika** süreyle geçerlidir ve **bir kez** başarılı olur.
 Başka bir masaüstü CodeNomad uygulamasında eşleştirme bağlantısını şu alana yapıştırın: **Ayarlar → Sunucular → Sunucu adresi veya bağlantısı**.
 
 Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlantı formuna yapıştırın.
+
+## Eşleştirilmiş bir cihazdan yeni cihaz ekleyin {#add-device-from-paired-one}
+
+1. Yeni cihazda Uzaktan Kontrol adresini açıp **Erişim iste** seçeneğini kullanın. Yerel uygulamanın bağlantı ekranında **Sunucu adresi veya bağlantısı** alanına adresi girin. Masaüstünde doğrudan bağlantı ekranını açmak için `RUNE_BACKEND` değişkenini Uzaktan Kontrol adresine ayarlayıp Rune’u başlatın.
+2. Aynı adrese bağlı eşleştirilmiş cihazda **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin.
+
+İsteklerin süresi üç dakikada dolar. Uygulama içi bildirimi görmek için eşleştirilmiş cihazda CodeNomad’u açık tutun.
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
@@ -43,7 +50,7 @@ SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özellikl
 2. **Eşleştirilmiş cihazlar** ve **Son görülme** zamanlarını inceleyin. Her cihaz, onu eşleştiren platform ve tarayıcıya göre adlandırılır; örneğin `iPhone · Safari`.
 3. Artık bağlanmaması gereken cihaz için **İptal et** eylemini seçin. **İptal beklemede** görünüyorsa ana makineyi yeniden başlatmadan önce tekrar **İptal et** seçeneğini kullanın.
 
-İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, yeni eşleştirme en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır.
+İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, yeni bağlantıyla eşleştirme en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır.
 
 Site verilerini temizlemek, tarayıcı profillerini değiştirmek veya özel taramayı kullanmak yeniden eşleştirme gerektirebilir.
 

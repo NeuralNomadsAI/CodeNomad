@@ -28,6 +28,8 @@
 
 远程控制需要设备配对；直接连接需要路由、可达监听器和认证。不要在手机上使用 `localhost` 访问工作站。丢失站点数据或切换浏览器配置文件可能需要重新登录或配对；参阅[远程控制](remote-control.md)。隧道被阻断时，请改在可信 HTTPS 地址上配对；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
 
+添加其他设备时，可以[通过已配对设备请求访问](remote-control.md#add-device-from-paired-one)。
+
 ## 安装 PWA {#install-pwa}
 
 1. 在支持安装的浏览器中，通过受信任 HTTPS 打开可正常使用的 CodeNomad URL。

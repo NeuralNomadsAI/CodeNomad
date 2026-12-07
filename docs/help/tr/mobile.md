@@ -28,6 +28,8 @@ Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzer
 
 Uzaktan Kontrol, cihaz eşleştirmeyi gerektirir; doğrudan bağlantılar yönlendirme, ulaşılabilir bir dinleyici ve kimlik doğrulama gerektirir. İş istasyonunuza ulaşmak için telefonda `localhost`'yi kullanmayın. Site verilerini kaybetmek veya tarayıcı profillerini değiştirmek, yeniden oturum açmayı veya eşleştirmeyi gerektirebilir; bkz. [Uzaktan Kontrol](remote-control.md). Tünel engelliyse bunun yerine güvenilir bir HTTPS adresinde eşleştirin; bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
+Yeni bir cihaz eklemek için [eşleştirilmiş bir cihazdan erişim isteyin](remote-control.md#add-device-from-paired-one).
+
 ## PWA kurun {#install-pwa}
 
 1. Kurulumu destekleyen bir tarayıcıda güvenilir HTTPS üzerinden çalışan CodeNomad URL'sini açın.

@@ -8,7 +8,7 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 ./codenomad-rs serve --remote-control
 ```
 
-Abre el enlace que se muestra en un dispositivo. Para cada dispositivo adicional, ejecuta `./codenomad-rs pair` y abre el enlace nuevo en ese dispositivo.
+Abre el enlace que se muestra en un dispositivo. Ejecuta `./codenomad-rs pair` para generar otro enlace de un solo uso.
 
 ## Iniciar y emparejar {#start-and-pair}
 
@@ -22,6 +22,13 @@ El enlace es válido durante **cinco minutos** y funciona **una vez**. Trátalo 
 En otro CodeNomad de escritorio, pega el enlace de emparejamiento en **Configuración → Servidores → Dirección o enlace del servidor**.
 
 Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión del servidor o del proyecto.
+
+## Añadir un dispositivo desde otro emparejado {#add-device-from-paired-one}
+
+1. Abre la dirección de Control remoto en el dispositivo nuevo y selecciona **Solicitar acceso**. En la pantalla de conexión de la aplicación nativa, introduce la dirección en **Dirección o enlace del servidor**. En el escritorio, inicia Rune con la dirección de Control remoto en `RUNE_BACKEND` para abrir la pantalla de conexión directa.
+2. En un dispositivo emparejado y conectado a la misma dirección, abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** del dispositivo nuevo y elige **Aprobar**. Para denegar el acceso, elige **Rechazar**.
+
+Las solicitudes caducan a los tres minutos. Mantén CodeNomad abierto en un dispositivo emparejado para ver el aviso en la aplicación.
 
 ## Emparejar por HTTPS directo {#direct-https}
 
@@ -43,7 +50,7 @@ Consulta las [funciones disponibles](#remote-surface), incluida la excepción de
 2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Cada dispositivo recibe el nombre de la plataforma y el navegador que lo emparejaron, como `iPhone · Safari`.
 3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
 
-La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un emparejamiento nuevo reemplaza el dispositivo con actividad más antigua y cierra sus conexiones.
+La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un emparejamiento con un enlace nuevo reemplaza el dispositivo con actividad más antigua y cierra sus conexiones.
 
 Borrar los datos del sitio, cambiar de perfil de navegador o usar navegación privada puede exigir emparejarse de nuevo.
 

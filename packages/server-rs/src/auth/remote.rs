@@ -244,8 +244,9 @@ pub async fn admit(
 ) -> Response {
     let no_store_account = is_no_store_account_path(req.uri().path());
     let no_store_integrations = crate::integrations::is_integrations_path(req.uri().path());
+    let no_store_approval = devices::approval::route_path(req.uri().path());
     let mut response = admit_inner(state, req, next).await;
-    if no_store_integrations || (no_store_account && !response.status().is_success()) {
+    if no_store_integrations || no_store_approval || (no_store_account && !response.status().is_success()) {
         response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
@@ -377,6 +378,12 @@ async fn admit_inner(
         }
         return cors(next.run(req).await, supplied);
     }
+    if devices::approval::public(&path, &method) {
+        if !channel.ingress || !origin_ok || has_server_header || h.contains_key("x-codenomad-server-pairing") {
+            return cors(reply(Status::FORBIDDEN, "Device access request rejected"), None);
+        }
+        return cors(next.run(req).await, supplied);
+    }
     let Ok((_, token)) = crate::auth::cookies(h, app.auth.cookie_name()) else {
         return cors(reply(Status::BAD_REQUEST, "Invalid cookie"), supplied);
     };
@@ -411,7 +418,13 @@ async fn admit_inner(
         multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let catalog_ok = in_catalog(&method, &path);
-    if (is_host_only_path(&path, &method) && !preview_ui) || (memory_path && !memory_ui && !server_memory) {
+    let device_approval = channel.ingress
+        && !has_server_header
+        && !h.contains_key("x-codenomad-server-pairing")
+        && devices::approval::paired(&path, &method);
+    if (is_host_only_path(&path, &method) && !preview_ui && !device_approval)
+        || (memory_path && !memory_ui && !server_memory)
+    {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
@@ -420,7 +433,15 @@ async fn admit_inner(
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
-        let mut response = status(false);
+        let mut response = if devices::approval::enabled(&app, &channel) {
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(json!({"authenticated":false,"pairingRequired":true,"deviceApprovalAvailable":true})),
+            )
+                .into_response()
+        } else {
+            status(false)
+        };
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }

@@ -185,6 +185,8 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         cfg!(mobile),
     );
     let address_disabled = l.authentication_required && !l.is_paired_session();
+    #[cfg(not(target_arch = "wasm32"))]
+    let address_disabled = address_disabled || l.access_request.active();
     let address_label = t("folderSelection.browseMenu.addField");
     let action_busy = busy || l.is_qr_scan_pending();
 
@@ -236,6 +238,10 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         screen::action_tx(&scope, launcher::connect),
     ));
     form = form.child(actions);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        form = form.children(launcher::access_request::view(s, l, action_busy));
+    }
     theme::section_padding(form)
 }
 

@@ -28,6 +28,8 @@ Los servidores guardados están disponibles en **Explorar** en una pestaña vac�
 
 Control remoto requiere emparejar el dispositivo; las conexiones directas requieren enrutamiento, un listener accesible y autenticación. No uses `localhost` en el teléfono para llegar a tu equipo de trabajo. Perder los datos del sitio o cambiar de perfil de navegador puede exigir iniciar sesión o emparejarse de nuevo; consulta [Control remoto](remote-control.md). Si el túnel está bloqueado, empareja en una dirección HTTPS de confianza; consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
 
+Para añadir otro dispositivo, puedes [solicitar acceso desde uno emparejado](remote-control.md#add-device-from-paired-one).
+
 ## Instalar la PWA {#install-pwa}
 
 1. Abre la URL operativa de CodeNomad por HTTPS de confianza en un navegador que admita instalación.
