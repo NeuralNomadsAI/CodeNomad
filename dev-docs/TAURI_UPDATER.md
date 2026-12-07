@@ -61,9 +61,12 @@ checks its SHA-256 and verifies its Authenticode signature against the
 release-signing policy. Submission requires that verification job to succeed.
 See [WinGet release automation](../docs/guides/winget-release-automation.md).
 
-Android discovers `android-arm64` offers with a signed manifest and a
-release-signed APK. **Install and restart** is available for an installable
-offer in the update notification and in Preferences → Info
+The release pipeline signs eligible `android-arm64` APKs with the Android
+release keystore. Discovery checks for the expected APK asset name and
+`latest-rune.json.sig` (`crates/codenomad-desktop-updater/src/github.rs`). Rune
+verifies the manifest signature and requires its APK URL to match the selected
+release asset (`packages/rune-app/src/platform/updater.rs`). **Install and restart**
+is available for an installable offer in the update notification and in Preferences → Info
 (`packages/rune-app/src/shell/notifications/in_app.rs`, `packages/rune-app/src/settings/info.rs`).
 The app verifies the download into private cache.
 `packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/ApkInstaller.kt`

@@ -132,7 +132,11 @@ channel origin, accepting equivalent ASCII case and an explicit `:443` when
 that origin uses the default port (`packages/server-rs/src/auth/remote.rs`,
 `packages/server-rs/src/previews/remote.rs`).
 
-Content is cookie-free. `/previews/:token` routes and the preview upgrade handler
+Live capability URLs are secrets. The token in `contentUrl` grants cookie-free
+content access on its issuing HTTPS channel and origin; the remote gate handles
+these requests before authenticating device cookies
+(`packages/server-rs/src/previews/remote.rs`, `packages/server-rs/src/auth/remote.rs`).
+`/previews/:token` routes and the preview upgrade handler
 reuse the generation owner's pinned transport and the isolated listener's header
 filtering (`packages/server-rs/src/previews/proxy.rs`, `rewrite.rs`). Ordinary HTTP
 content requests accept an absent Origin or the literal `Origin: null`;
