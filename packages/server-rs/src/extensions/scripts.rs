@@ -624,19 +624,24 @@ async fn call(
         let plugin = |method: &'static str, session: Option<&str>, input: Value, limit: usize| {
             let (app, workspace, endpoint, session) =
                 (app.clone(), workspace.clone(), endpoint.clone(), session.map(str::to_owned));
+            let (id, digest, cancelled) = (&id, &p.digest, &principal.0);
             async move {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                crate::sessions::pruning::panel_method(
-                    &app,
-                    &workspace,
-                    &endpoint,
-                    session.as_deref(),
-                    method,
-                    &input,
-                    limit,
-                    remaining,
+                tokio::time::timeout_at(
+                    deadline,
+                    crate::sessions::pruning::panel_method(
+                        &app,
+                        &workspace,
+                        &endpoint,
+                        session.as_deref(),
+                        method,
+                        &input,
+                        limit,
+                        deadline,
+                        || !cancelled.is_cancelled() && granted(&app, id, digest).is_ok(),
+                    ),
                 )
                 .await
+                .map_err(|_| UNAVAILABLE)?
                 .map_err(|()| UNAVAILABLE)
             }
         };

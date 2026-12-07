@@ -195,8 +195,7 @@ async fn execute(
     displays.push(target_display);
     displays.push(fence::capture_display(&identity));
 
-    let ready_deadline = deadline.min(Instant::now() + READY_CAP);
-    if prepare_pruning(app, endpoint, &target.directory, ready_deadline, || is_current(&displays)).await.is_err() {
+    if prepare_pruning(app, endpoint, &target.directory, deadline, || is_current(&displays)).await.is_err() {
         return parsed.blocked_response();
     }
 
@@ -332,6 +331,7 @@ async fn prepare_pruning(
     deadline: Instant,
     still_valid: impl Fn() -> bool,
 ) -> Result<(), ()> {
+    let deadline = deadline.min(Instant::now() + READY_CAP);
     if !still_valid()
         || !crate::extensions::readiness::readiness_directory(directory)
         || !crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint)
@@ -544,27 +544,44 @@ async fn call_pruning_rpc(
 
 /// One fixed method of the bundled pruning plugin for a panel script: at the directory of a
 /// session this workspace owns when `session_id` names one, else at the workspace's own.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn panel_method(
-    app: &App,
+    app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
     session_id: Option<&str>,
     method: &str,
     input: &Value,
     limit: usize,
-    timeout: Duration,
+    deadline: Instant,
+    authorize_dispatch: impl FnOnce() -> bool,
 ) -> Result<Value, ()> {
-    let directory = match session_id {
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let target = match session_id {
         Some(id) => {
-            let session = fetch_session(app, endpoint, id, timeout).await?;
+            let session = fetch_session(app, endpoint, id, remaining()).await?;
             let directory = read_session_directory(&session, Action::Preview).map_err(|_| ())?;
-            prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?;
-            directory
+            Some(prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?)
         }
+        None => None,
+    };
+    let directory = match &target {
+        Some(target) => target.directory.clone(),
         None => workspace.location["directory"]
             .as_str()
             .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned),
     };
+    let displays = [fence::capture_display(&directory)];
+    let is_current = || {
+        app.native.current(endpoint)
+            && super::permission_mode::workspace_current(app, workspace)
+            && displays[0].load(Relaxed)
+    };
+    prepare_pruning(app, endpoint, &directory, deadline, is_current).await?;
+    if let (Some(session_id), Some(target)) = (session_id, &target) {
+        revalidate(app, workspace, endpoint, session_id, Action::Preview, target, &displays, remaining).await?;
+    }
+
     let mut payload = input.clone();
     if method == "imagesConversation" && matches!(payload.get("mode").and_then(Value::as_str), Some("open" | "new")) {
         let root_permissions =
@@ -576,6 +593,9 @@ pub(crate) async fn panel_method(
         }
     }
     let url = endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?;
+    if !authorize_dispatch() || !is_current() || remaining().is_zero() {
+        return Err(());
+    }
     let response = app
         .native
         .client
@@ -583,7 +603,7 @@ pub(crate) async fn panel_method(
         .basic_auth("opencode", Some(&endpoint.password))
         .query(&[("location[directory]", directory.as_str())])
         .json(&json!({ "input": payload }))
-        .timeout(timeout)
+        .timeout(remaining())
         .send()
         .await
         .map_err(|_| ())?;
@@ -591,6 +611,9 @@ pub(crate) async fn panel_method(
         return Err(());
     }
     let body: Value = serde_json::from_slice(&opencode::read_bytes(response, limit).await?).map_err(|_| ())?;
+    if !is_current() {
+        return Err(());
+    }
     body.get("output").cloned().ok_or(())
 }
 

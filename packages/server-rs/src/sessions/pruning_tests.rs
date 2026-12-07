@@ -65,6 +65,8 @@ struct NativeMock {
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
+    last_plugin_directory: Option<String>,
+    cold_images_acks: Option<Arc<AtomicUsize>>,
     rpc_status: Status,
     rpc_content_type: String,
     rpc_output: Option<Value>,
@@ -92,6 +94,8 @@ impl NativeMock {
             session_gets: 0,
             plugin_status: "active".into(),
             plugin_polls: 0,
+            last_plugin_directory: None,
+            cold_images_acks: None,
             rpc_status: Status::OK,
             rpc_content_type: "application/json".into(),
             rpc_output: None,
@@ -152,6 +156,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         let status = {
             let mut g = mock.lock().unwrap();
             g.plugin_polls += 1;
+            g.last_plugin_directory = Some(dir_param.clone());
             g.plugin_status.clone()
         };
         return Json(json!({
@@ -202,13 +207,17 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
         let (status, ct, out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
+            let cold = rpc_method == "imagesConversation"
+                && g.cold_images_acks.as_ref().is_some_and(|acks| {
+                    acks.load(Relaxed) == 0 || g.last_plugin_directory.as_deref() != Some(dir_param.as_str())
+                });
             g.calls.push(RpcCall {
                 method: rpc_method.to_owned(),
                 directory: dir_param,
                 input: parsed["input"].clone(),
             });
             (
-                g.rpc_status,
+                if cold { Status::BAD_REQUEST } else { g.rpc_status },
                 g.rpc_content_type.clone(),
                 g.rpc_output.clone(),
                 g.pause_rpc,
@@ -385,6 +394,7 @@ impl Harness {
 
         let router = Router::new()
             .merge(sessions::routes(CancellationToken::new()))
+            .merge(extensions::routes())
             .layer(from_fn_with_state(app.clone(), auth::admit))
             .with_state(app.clone());
         let server_task = tokio::spawn(async move {
@@ -429,6 +439,55 @@ impl Drop for Harness {
 
 fn rev(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
+}
+
+#[tokio::test]
+async fn images_lookup_waits_for_cold_location_readiness() {
+    let h = Harness::new(true).await;
+    let digest = rev('a');
+    fs::write(
+        h.app.data.join("panel-scripts.json"),
+        json!({
+            "version": 1,
+            "records": [{
+                "manifest": {
+                    "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
+                    "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
+                    "permissions": ["session.context", "images.conversation"]
+                },
+                "files": {"init.js": "module.exports = {};"},
+                "digest": digest,
+                "enabled": true
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    {
+        let mut mock = h.mock.lock().unwrap();
+        mock.rpc_output = Some(json!({"status": "absent"}));
+        mock.cold_images_acks = Some(h.readiness_acks.clone());
+    }
+
+    // The fixture has a workspace record but no Location-scoped calls before lookup.
+    let response = h
+        .client
+        .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+        .json(&json!({"instanceId": h.workspace_id, "digest": digest, "method": "conversation.status"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(body["lookup"], "absent");
+    let mock = h.mock.lock().unwrap();
+    assert_eq!(mock.plugin_polls, 1);
+    assert_eq!(h.readiness_acks.load(Relaxed), 1);
+    assert_eq!(mock.calls.len(), 1);
+    assert_eq!(mock.calls[0].method, "imagesConversation");
+    assert_eq!(mock.calls[0].directory, h.workspace_dir.to_string_lossy());
+    assert_eq!(mock.calls[0].input, json!({"mode": "lookup"}));
 }
 
 #[tokio::test]
