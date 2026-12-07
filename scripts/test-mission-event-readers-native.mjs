@@ -12,12 +12,14 @@ import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
 import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { fixtureChildPid, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { createFixtureRoot } from "./native-fixture-root.mjs"
 
 const [cli, root] = process.argv.slice(2), approved = path.resolve(process.env.LOCALAPPDATA, "codenomad-agent-scratch/issue-926/impl")
 assert(cli && root && path.isAbsolute(cli) && path.isAbsolute(root) && !existsSync(root))
 const relative = path.relative(approved, root)
 assert(relative && /^(logic|fix-logic)[\\/]/.test(relative) && !path.isAbsolute(relative), "Use a fresh approved reader scratch child")
-await mkdir(root, { recursive: true })
+await mkdir(path.dirname(root), { recursive: true })
+createFixtureRoot(root)
 const project = path.join(root, "project"), plugin = path.join(root, "plugin")
 await mkdir(project); await mkdir(plugin)
 await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/mission-event-readers-plugin.ts", import.meta.url))], outfile: path.join(plugin, "index.mjs") })

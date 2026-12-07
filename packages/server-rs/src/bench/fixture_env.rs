@@ -56,6 +56,37 @@ const PRIVATE_OVERRIDES: &[&str] = &[
 
 static CHILD_ENVIRONMENT: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
 
+fn credential_variable(upper: &str) -> bool {
+    ["_API_KEY", "_ACCESS_KEY", "_ACCESS_KEY_ID", "_TOKEN", "_SECRET", "_PASSWORD", "_COOKIE"]
+        .iter()
+        .any(|suffix| upper.ends_with(suffix))
+        || upper == "OPENCODE_GO_WORKSPACE_ID"
+}
+
+pub(crate) fn fixture_controls_session_variable(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    PRIVATE_DIRS.iter().chain(PRIVATE_OVERRIDES).any(|key| name.eq_ignore_ascii_case(key))
+        || ["XDG_", "GIT_", "SSH_", "NPM_CONFIG_"].iter().any(|prefix| upper.starts_with(prefix))
+        || upper.ends_with("_PROXY")
+        || upper.ends_with("_CREDENTIALS")
+        || credential_variable(&upper)
+        || matches!(
+            upper.as_str(),
+            "PATH"
+                | "PATHEXT"
+                | "HOMEDRIVE"
+                | "HOMEPATH"
+                | "COMSPEC"
+                | "SHELL"
+                | "SYSTEMROOT"
+                | "WINDIR"
+                | "SYSTEMDRIVE"
+                | "NODE_OPTIONS"
+                | "LD_PRELOAD"
+                | "DYLD_INSERT_LIBRARIES"
+        )
+}
+
 pub(super) fn capture_child_environment() {
     let _ = CHILD_ENVIRONMENT.set(
         env::vars_os()
@@ -101,6 +132,9 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
 fn prepare_child(command: &mut tokio::process::Command) -> std::io::Result<()> {
     let Some(environment) = CHILD_ENVIRONMENT.get() else { return Ok(()) };
     let spec = command.as_std();
+    if matches!(spec.get_program().to_str(), Some("gh" | "glab" | "tea")) {
+        return Err(std::io::Error::other("Forge CLI access is unavailable in private fixtures"));
+    }
     if let Some(directory) = spec.get_current_dir() {
         crate::bench::checked_fixture_path(directory)?;
     }
@@ -233,11 +267,8 @@ pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
         if matches!(upper.as_str(), "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY") {
             return Err(format!("Fixture must not inherit proxy variable {name}"));
         }
-        let credentials = !matches!(upper.as_str(), "CNRS_FIXTURE_PASSWORD" | "CNRS_SERVER_PASSWORD")
-            && (["_API_KEY", "_ACCESS_KEY", "_ACCESS_KEY_ID", "_TOKEN", "_SECRET", "_PASSWORD", "_COOKIE"]
-                .iter()
-                .any(|suffix| upper.ends_with(suffix))
-                || upper == "OPENCODE_GO_WORKSPACE_ID");
+        let credentials =
+            !matches!(upper.as_str(), "CNRS_FIXTURE_PASSWORD" | "CNRS_SERVER_PASSWORD") && credential_variable(&upper);
         if credentials
             || [
                 "GIT_DIR",

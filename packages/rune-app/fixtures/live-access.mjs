@@ -7,6 +7,7 @@ import {createServer} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {adoptLegacyFixtureRoot,createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
+import {assertNoSystemOpenCodeConfig} from '../../../scripts/native-fixture-environment.mjs'
 import {fixtureOpenCodeFetch} from '../../../scripts/native-fixture-location.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -15,7 +16,7 @@ import {privatePath, runDirectory} from '../../../scripts/perf/isolation.mjs'
 import {privateEnvironment} from './private-profile.mjs'
 import {launchFixture,onFixtureSignal} from './fixture-host.mjs'
 import {createAttestedFetch,createAttestedRelay,fixtureFetch,fixtureTarget,isLocalAbsolutePath,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable,verifyLoopbackListenerOwner} from '../../../scripts/native-fixture-http.mjs'
-export {fixtureTarget,isLocalAbsolutePath,verifyLoopbackListenerOwner}
+export {assertNoSystemOpenCodeConfig,fixtureTarget,isLocalAbsolutePath,verifyLoopbackListenerOwner}
 
 export const args=process.argv.slice(2).filter((arg,i,all)=>arg!=='--opencode'&&all[i-1]!=='--opencode')
 const marker='.rune-private-opencode'
@@ -35,25 +36,6 @@ export async function ensurePrivateGitRepo(project,profile,env){
     windowsHide:true,timeout:30000,
     env:{...env,GIT_CEILING_DIRECTORIES:profile},
   })
-}
-
-export async function assertNoSystemOpenCodeConfig(){
-  if(process.platform==='win32')return
-  const paths=process.platform==='darwin'
-    ? ['/Library/Application Support/opencode',
-       path.join('/Library/Managed Preferences',os.userInfo().username,'ai.opencode.managed.plist'),
-       '/Library/Managed Preferences/ai.opencode.managed.plist']
-    : ['/etc/opencode']
-  for(const candidate of paths){
-    let stat
-    try{stat=await lstat(candidate)}catch(error){if(error.code==='ENOENT')continue;throw error}
-    if(stat.isDirectory()){
-      const entries=await readdir(candidate)
-      assert.equal(entries.length,0,`Host system OpenCode config must be empty for private fixtures: ${candidate}`)
-    }else{
-      throw Error(`Host system OpenCode config must be absent for private fixtures: ${candidate}`)
-    }
-  }
 }
 
 export async function attestNative(origin,child,authorization,request=fixtureFetch,...rest){
@@ -388,7 +370,7 @@ async function purgeCrashResidues(profile){
 
 export async function withNative(run,{profile,pruning=true,denyAllTools=false}={}){
   const cli=resolveLocalExecutable(requirePrivateCli(),'OpenCode binary')
-  await assertNoSystemOpenCodeConfig()
+  assertNoSystemOpenCodeConfig()
   const fresh=!profile
   const supplied=profile
   profile=privatePath(profile??path.join(runDirectory,`trial-rune-live-${randomUUID()}`))

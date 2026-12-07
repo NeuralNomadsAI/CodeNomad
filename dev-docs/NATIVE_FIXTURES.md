@@ -22,7 +22,7 @@ this guarantee.
 `withCodenomadRs({ cli, ...options }, async fixture => { ... })` in
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
 with a synthetic provider. Allocate the root with `createFixtureRoot` or `temporaryFixtureRoot`
-before preparing a launch. Both the launcher and Rust require its `.codenomad-fixture-root`
+before preparing a launch. The daemon launcher takes the root explicitly; it and Rust require its `.codenomad-fixture-root`
 marker before writing anything. Ordinary Rune and Chromium test profile directories can use
 `privateEnvironment` without a marker. Positional launch preparation builds an allowlisted child
 environment. Rust validates private paths, PATH and the Git discovery ceiling, and refuses
@@ -30,7 +30,8 @@ inherited credentials and HTTP proxy variables. The fixture environment allowlis
 after validation is applied immediately before subprocess launch.
 Fixture subprocesses use the system shell and a private Git config with an empty credential
 helper and system config disabled. Git discovery stops at the private root's parent. Git SSH
-transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes,
+transports, forge CLIs and saved-server SSH previews are unavailable in fixtures. Profile
+environment overrides preserve fixture-controlled variables on session sends. OpenCode executable probes,
 installation, and filesystem access to reported configuration and plugin paths stay inside the
 fixture root. Fixture OpenCode selection skips PATH lookup. Login-start and CLI pairing are
 unavailable under an injected daemon. Positional launches ignore `CLI_REMOTE_CONTROL`.
@@ -93,5 +94,6 @@ or `CODENOMAD_NATIVE_CLI_ROOT`; the private npm prefix is separate from the user
 other per-user directories. A relative `cli` can select an executable
 prepared inside the fixture itself. Native fixture daemons and the Rust backend inherit only
 allowlisted system variables and use a PATH restricted to system and Git/Node tool directories.
-Daemon launch takes an absolute executable, and a private PATH entry takes precedence over
-OpenCode names found beside the system or developer tools.
+Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
+and accepts only a loopback npm registry. A private PATH entry takes precedence over OpenCode
+names found beside the system or developer tools.

@@ -127,11 +127,11 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
     const cli = path.join(root, `native${suffix}`)
     await writeFile(cli, "private executable", { mode: 0o700 })
     process.env.PATH = [tools, host].join(path.delimiter)
-    assert.throws(() => prepareFixtureDaemonEnvironment("opencode", root, {}), /absolute local OpenCode/)
+    assert.throws(() => prepareFixtureDaemonEnvironment("opencode", root, {}, root), /absolute local OpenCode/)
     const env = prepareFixtureDaemonEnvironment(cli, root, {
       ...process.env, HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
       CURSOR_ACCESS_TOKEN: "dummy", GIT_SSL_KEY: "dummy", HTTPS_PROXY: "dummy",
-    })
+    }, root)
     for (const key of ["CURSOR_ACCESS_TOKEN", "GIT_SSL_KEY", "HTTPS_PROXY"]) assert.equal(env[key], undefined)
     const [bin, ...search] = env.PATH.split(path.delimiter)
     assert(search.includes(tools))
@@ -143,4 +143,21 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
     else process.env.PATH = original
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }
+})
+
+test("daemon launch requires a marked root and accepts only a loopback npm registry", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-root-"))
+  try {
+    const env = { HOME: parent }
+    const cli = process.execPath
+    assert.throws(() => prepareFixtureDaemonEnvironment(cli, parent, env), /absolute private root/)
+    assert.throws(() => prepareFixtureDaemonEnvironment(cli, parent, env, parent), /previously allocated private root/)
+    assert.deepEqual(await readdir(parent), [])
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const prepare = registry => prepareFixtureDaemonEnvironment(cli, root, { npm_config_registry: registry }, root)
+    for (const registry of ["https://registry.npmjs.org/", "http://127.0.0.1:1234/packages", "http://127.0.0.1:1234@elsewhere/"]) {
+      assert.throws(() => prepare(registry), /registry must be loopback/)
+    }
+    assert.equal(prepare("http://127.0.0.1:1234/").npm_config_registry, "http://127.0.0.1:1234/")
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })

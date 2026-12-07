@@ -177,7 +177,7 @@ const env = await fixtureEnvironment(root, {
 })
 
 let output = ""
-const daemon = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const daemon = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const daemonStopped = new Promise(resolve => daemon.once("close", resolve))
 daemon.stdout.on("data", data => { output += data })
 daemon.stderr.on("data", data => { output += data })

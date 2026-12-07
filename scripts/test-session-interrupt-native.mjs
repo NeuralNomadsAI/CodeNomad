@@ -2,7 +2,8 @@
 import assert from "node:assert/strict"
 import { spawnFixtureChild as spawn } from "./native-fixture-guards.mjs"
 import { createServer } from "node:http"
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -12,7 +13,7 @@ const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute CLI path; shared service discovery is forbidden")
 const temporary = path.join(os.tmpdir(), "opencode")
 await mkdir(temporary, { recursive: true })
-const root = await mkdtemp(path.join(temporary, "interrupt-native-"))
+const root = temporaryFixtureRoot(path.join(temporary, "interrupt-native-"))
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/i.test(key)))
 for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 Object.assign(env, {
@@ -72,7 +73,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   }, models: { fixture: {} } } },
 })
 let output = ""
-const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.stdout.on("data", data => { output += data })
 child.stderr.on("data", data => { output += data })

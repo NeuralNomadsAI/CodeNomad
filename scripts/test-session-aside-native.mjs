@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
@@ -14,7 +15,7 @@ const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
 const parent = path.join(os.tmpdir(), "opencode")
 await mkdir(parent, { recursive: true })
-const root = await mkdtemp(path.join(parent, "aside-native-"))
+const root = temporaryFixtureRoot(path.join(parent, "aside-native-"))
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/i.test(key)))
 for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 const password = randomUUID()
@@ -54,7 +55,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ model: "fixture/fixture", provide
   package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
 } } })
 let output = "", spawnError
-const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
 child.stdout.on("data", data => { output += data })

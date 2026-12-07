@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
-import { setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
+import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
@@ -18,25 +18,6 @@ import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-f
 const execFileAsync = promisify(execFile)
 const { OpenCode } = await import(resolveWorktreePackage("@opencode/client"))
 const { Service } = await import(resolveWorktreePackage("@opencode/client/service"))
-
-async function assertNoSystemOpenCodeConfig() {
-  if (process.platform === "win32") return
-  const paths = process.platform === "darwin"
-    ? ["/Library/Application Support/opencode",
-       path.join("/Library/Managed Preferences", os.userInfo().username, "ai.opencode.managed.plist"),
-       "/Library/Managed Preferences/ai.opencode.managed.plist"]
-    : ["/etc/opencode"]
-  for (const candidate of paths) {
-    let stat
-    try { stat = await lstat(candidate) } catch (error) { if (error.code === "ENOENT") continue; throw error }
-    if (stat.isDirectory()) {
-      const entries = await readdir(candidate)
-      assert.equal(entries.length, 0, `Host system OpenCode config must be empty for private fixtures: ${candidate}`)
-    } else {
-      throw Error(`Host system OpenCode config must be absent for private fixtures: ${candidate}`)
-    }
-  }
-}
 
 function assertNoAncestorProjectConfig(directory) {
   let current = directory
@@ -135,8 +116,8 @@ async function settledWithin(work, timeout) {
 export async function withProductRuntime(cli, prepare, run, options = {}) {
   const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork } = options
   if (!resolveCli) assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
-  assert(!registry || /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry), "A fixture registry must be loopback")
-  await assertNoSystemOpenCodeConfig()
+  if (registry) assertFixtureRegistry(registry)
+  assertNoSystemOpenCodeConfig()
   const parent = await fixtureParent({ projectConfig })
   let root, preparation, removal, unblock
   const startup = new AbortController()
@@ -265,7 +246,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
         package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
       } },
     })
-    child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+    child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())
       appendErr(errRedactor.flush())

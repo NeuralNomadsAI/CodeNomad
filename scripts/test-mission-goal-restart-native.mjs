@@ -6,8 +6,6 @@
 //    a plugin RPC that reads `opencode.goal.get` and resumes the restart-paused `/goal`.
 // Usage: node --import tsx scripts/test-mission-goal-restart-native.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
-import { prepareFixtureDaemonEnvironment } from "./native-fixture-environment.mjs"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
@@ -18,7 +16,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/service"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
-import { stopFixtureChild } from "./native-fixture-guards.mjs"
+import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
@@ -214,7 +212,9 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
 
 async function startDaemon(label) {
   let output = "", spawnError
-  const child = spawn(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env: prepareFixtureDaemonEnvironment(cli, root, env), windowsHide: true })
+  const child = spawnFixtureChild(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {
+    cwd: root, fixtureRoot: root, env, windowsHide: true,
+  })
   const stopped = new Promise(resolve => child.once("close", resolve))
   child.on("error", err => { spawnError = err })
   child.stdout.on("data", d => { output += d })
@@ -226,12 +226,14 @@ async function startDaemon(label) {
     await delay(25)
   }
   const file = path.join(env.XDG_STATE_HOME, "opencode/service.json")
+  const pid = await fixtureChildPid(child)
+  assert(Number.isSafeInteger(pid), `${label} did not report its PID`)
   let endpoint
   while (!endpoint && Date.now() < deadline) {
     if (spawnError) throw spawnError
     if (child.exitCode !== null) throw new Error(`${label} exited before registration:\n${output.slice(-2000)}`)
     try {
-      if (JSON.parse(await readFile(file, "utf8")).pid === child.pid) endpoint = await Service.discover({ file })
+      if (JSON.parse(await readFile(file, "utf8")).pid === pid) endpoint = await Service.discover({ file })
     } catch {}
     if (!endpoint) await delay(25)
   }

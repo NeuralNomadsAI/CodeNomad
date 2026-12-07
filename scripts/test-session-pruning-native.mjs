@@ -127,7 +127,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   experimental: { media_blob: true, part_rows: splitParts, sqlite_fts: searchIndex },
 })
 function start() {
-  const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], { cwd: root, env, windowsHide: true })
+  const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
   const stopped = new Promise(resolve => child.once("close", resolve))
   child.stdout.on("data", data => { output += data })
   child.stderr.on("data", data => { output += data })

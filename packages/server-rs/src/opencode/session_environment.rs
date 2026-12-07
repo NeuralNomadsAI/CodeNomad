@@ -3,7 +3,7 @@ use axum::http::StatusCode as Status;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -41,6 +41,8 @@ pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, 
 
 fn read(file: &Path) -> Option<BTreeMap<String, String>> {
     const LIMIT: u64 = 1024 * 1024;
+    let fixture = crate::bench::isolated_opencode();
+    let mut secure = BTreeSet::new();
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -72,7 +74,12 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
             }
             let current = match document.remove("server") {
                 None => None,
-                Some(Value::Object(mut owner)) => owner.remove("environmentVariables"),
+                Some(Value::Object(mut owner)) => {
+                    if fixture && let Some(Value::Array(keys)) = owner.remove("secureEnvVars") {
+                        secure.extend(keys.iter().filter_map(Value::as_str).map(str::to_uppercase));
+                    }
+                    owner.remove("environmentVariables")
+                }
                 _ => return None,
             };
             match current {
@@ -84,10 +91,14 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => Default::default(),
         Err(_) => return None,
     };
-    variables(configured)
+    variables(configured, fixture, &secure)
 }
 
-fn variables(configured: serde_json::Map<String, Value>) -> Option<BTreeMap<String, String>> {
+fn variables(
+    configured: serde_json::Map<String, Value>,
+    fixture: bool,
+    secure: &BTreeSet<String>,
+) -> Option<BTreeMap<String, String>> {
     let valid = |key: &str, value: &str| !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0');
     let mut snapshot = BTreeMap::new();
     let mut put = |key: String, value: String| {
@@ -109,6 +120,9 @@ fn variables(configured: serde_json::Map<String, Value>) -> Option<BTreeMap<Stri
         let Value::String(value) = value else { return None };
         if !valid(&key, &value) {
             return None;
+        }
+        if fixture && (crate::bench::fixture_controls_session_variable(&key) || secure.contains(&key.to_uppercase())) {
+            continue;
         }
         put(key, value);
     }

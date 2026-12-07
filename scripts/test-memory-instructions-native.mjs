@@ -66,7 +66,7 @@ const env = await fixtureEnvironment(root, {
 let output = "", spawnError
 const releaseAutomation = await installDesktopPluginPresence("automation", automation.outputFiles[0].contents,
   { config, data: path.join(root, "plugin-data") })
-const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
 child.stdout.on("data", data => { output += data }); child.stderr.on("data", data => { output += data })

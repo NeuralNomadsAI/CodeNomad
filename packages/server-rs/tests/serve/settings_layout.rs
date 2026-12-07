@@ -52,7 +52,12 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
     let config_dir = root.join("config");
     fs::create_dir_all(&config_dir).unwrap();
     let config = config_dir.join("config.yaml");
-    let legacy = "preferences:\n  locale: fr\n  environmentVariables:\n    CN_MIGRATION_TEST: from-legacy\n";
+    let legacy = concat!(
+        "preferences:\n  locale: fr\n  environmentVariables:\n    CN_MIGRATION_TEST: from-legacy\n",
+        "    hOmE: ignored\n    PATH: ignored\n    XDG_CONFIG_HOME: ignored\n    GIT_CONFIG_GLOBAL: ignored\n",
+        "    https_proxy: ignored\n    GH_TOKEN: ignored\n    CUSTOM_AUTH: ignored\n",
+        "server:\n  secureEnvVars: [CUSTOM_AUTH]\n",
+    );
     fs::write(&config, legacy).unwrap();
     // The positional test launch injects the recorder instead of making any calls to the native CLI.
     let identity = root.join("identity.json");
@@ -112,7 +117,13 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
         assert_eq!(pair[0].0, Method::PUT);
         assert_eq!(pair[0].1, id);
         assert_eq!(pair[0].2, "environment");
-        assert_eq!(pair[0].3["variables"]["CN_MIGRATION_TEST"], "from-legacy");
+        let vars = pair[0].3["variables"].as_object().unwrap();
+        assert_eq!(vars["CN_MIGRATION_TEST"], "from-legacy");
+        for key in ["HOME", "PATH", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"] {
+            assert!(vars[key].as_str().is_some_and(|value| !value.is_empty()), "{key}");
+        }
+        let leaked: Vec<_> = vars.iter().filter_map(|(key, value)| (value == "ignored").then_some(key)).collect();
+        assert!(leaked.is_empty(), "fixture-protected overrides reached the daemon: {leaked:?}");
         assert_eq!(pair[1], (Method::POST, id, (*kind).to_owned(), body.clone()));
     }
 

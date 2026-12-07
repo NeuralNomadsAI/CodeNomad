@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { accessSync, constants, copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
+import { accessSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
@@ -99,10 +100,32 @@ const daemonVariables = [
   "npm_config_registry", "npm_config_audit", "npm_config_fund",
 ]
 
-export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory = cwd) {
+export function assertNoSystemOpenCodeConfig() {
+  if (process.platform === "win32") return
+  const paths = process.platform === "darwin"
+    ? ["/Library/Application Support/opencode",
+       path.join("/Library/Managed Preferences", os.userInfo().username, "ai.opencode.managed.plist"),
+       "/Library/Managed Preferences/ai.opencode.managed.plist"]
+    : ["/etc/opencode"]
+  for (const candidate of paths) {
+    const stat = lstatSync(candidate, { throwIfNoEntry: false })
+    if (!stat) continue
+    assert(stat.isDirectory(), `Host system OpenCode config must be absent for private fixtures: ${candidate}`)
+    assert.equal(readdirSync(candidate).length, 0, `Host system OpenCode config must be empty for private fixtures: ${candidate}`)
+  }
+}
+
+export function assertFixtureRegistry(registry) {
+  assert(typeof registry === "string" && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry),
+    "A fixture registry must be loopback")
+}
+
+export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory) {
   assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
   assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
-  const root = realpathSync.native(directory)
+  const root = requireFixtureRoot(directory)
+  if (supplied?.npm_config_registry !== undefined) assertFixtureRegistry(supplied.npm_config_registry)
+  assertNoSystemOpenCodeConfig()
   const rebase = value => {
     if (!isLocalAbsolutePath(value) || value.split(/[\\/]/).includes("..")) return value
     const relative = path.relative(directory, value)

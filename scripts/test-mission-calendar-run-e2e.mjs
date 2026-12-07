@@ -18,8 +18,8 @@
 //    is put on the coordinator's and coordinates the launch.
 // Usage: node --import tsx scripts/test-mission-calendar-run-e2e.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
-import { prepareFixtureDaemonEnvironment } from "./native-fixture-environment.mjs"
+import { execFileSync } from "node:child_process"
+import { setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
@@ -34,7 +34,7 @@ import { CODENOMAD_MISSIONS_RPC } from "../packages/opencode-plugins/src/mission
 import { MISSION_CALENDAR_CODE } from "../packages/opencode-plugins/src/missions/calendar-run.ts"
 import { missionCalendars } from "../packages/opencode-plugins/src/opencode/mission-calendars.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
-import { stopFixtureChild } from "./native-fixture-guards.mjs"
+import { fixtureChildPid, hardKillFixtureChild, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
@@ -44,9 +44,6 @@ const root = temporaryFixtureRoot(path.join(await fixtureParent(), "mission-cale
 // CodeNomad never runs here: the presence directory stays empty.
 const presenceDir = path.join(root, "presence")
 await mkdir(presenceDir, { recursive: true })
-const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: root, stdio: "pipe" })
-git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "first")
-
 const password = randomUUID()
 const env = await fixtureEnvironment(root, {
   OPENCODE_CONFIG_DIR: path.join(root, "config"),
@@ -56,6 +53,11 @@ const env = await fixtureEnvironment(root, {
   OPENCODE_DISABLE_FFF: "1",
   OPENCODE_SERVER_PASSWORD: password,
 })
+setFixtureToolPath(env)
+const git = (...args) => execFileSync("git", [
+  "-c", "core.hooksPath=", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
+], { cwd: root, env, stdio: "pipe", windowsHide: true })
+git("init", "-q", "-b", "main", "--template="); git("commit", "-q", "--allow-empty", "-m", "first")
 const pluginDir = path.join(env.OPENCODE_CONFIG_DIR, "plugins", "codenomad-missions")
 await mkdir(pluginDir, { recursive: true })
 await writeFile(path.join(pluginDir, "package.json"), JSON.stringify({
@@ -135,7 +137,9 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
 const location = { directory: root }, callOpts = { location, headers: { "x-opencode-directory": root } }
 async function startDaemon(label) {
   let output = "", spawnError
-  const child = spawn(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env: prepareFixtureDaemonEnvironment(cli, root, env), windowsHide: true })
+  const child = spawnFixtureChild(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {
+    cwd: root, fixtureRoot: root, env, windowsHide: true,
+  })
   const stopped = new Promise(resolve => child.once("close", resolve))
   child.on("error", error => { spawnError = error })
   child.stdout.on("data", data => { output += data })
@@ -147,9 +151,11 @@ async function startDaemon(label) {
     await delay(25)
   }
   const file = path.join(env.XDG_STATE_HOME, "opencode/service.json")
+  const pid = await fixtureChildPid(child)
+  assert(Number.isSafeInteger(pid), `${label} did not report its PID`)
   let endpoint
   while (!endpoint && Date.now() < deadline) {
-    try { if (JSON.parse(await readFile(file, "utf8")).pid === child.pid) endpoint = await Service.discover({ file }) } catch {}
+    try { if (JSON.parse(await readFile(file, "utf8")).pid === pid) endpoint = await Service.discover({ file }) } catch {}
     if (!endpoint) await delay(25)
   }
   assert(endpoint, `${label} did not register isolated service.json`)
@@ -157,7 +163,10 @@ async function startDaemon(label) {
   return { client,
     snapshot: () => client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, callOpts),
     goal: async sessionID => (await client.rpc.call({ rpcID: "opencode.goal", method: "get", input: { sessionID }, location }, { headers: callOpts.headers })).output,
-    stop: async () => { await stopFixtureChild(child, stopped); await writeFile(path.join(root, `daemon-${label}.log`), output) } }
+    stop: async ({ restart = false } = {}) => {
+      await (restart ? hardKillFixtureChild : stopFixtureChild)(child, stopped)
+      await writeFile(path.join(root, `daemon-${label}.log`), output)
+    } }
 }
 const until = async (label, read, done, ms = 60_000) => {
   const end = Date.now() + ms
@@ -225,10 +234,19 @@ try {
   assert.deepEqual(published[0].last.history.map(item => item.outcome), ["completed"])
   await until("held coordinator turn", async () => seen.heldTurns, count => count > 0, 120_000)
   await calendars().pause("cal_e2e")
-  await daemon.stop()
+  await daemon.stop({ restart: true })
   {
     // What the recurring engine stored for a schedule, beside this project's other Missions keys.
-    const db = new DatabaseSync(env.OPENCODE_DB)
+    const db = await until("the stopped fixture database becomes readable", () => {
+      const handle = new DatabaseSync(env.OPENCODE_DB)
+      try {
+        handle.prepare("SELECT 1 FROM kv LIMIT 1").get()
+        return handle
+      } catch (error) {
+        handle.close()
+        throw error
+      }
+    }, Boolean, 5_000)
     try {
       const slot = db.prepare("SELECT key FROM kv WHERE key LIKE '%codenomad-missions/calendar-v1/%/cal_e2e'").get().key
       const [, namespace, token] = /^(.*)codenomad-missions\/calendar-v1\/([a-f0-9]{24})\/cal_e2e$/.exec(slot)

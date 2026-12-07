@@ -3,7 +3,8 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID, createHash } from "node:crypto"
-import { mkdtemp, mkdir, readFile, writeFile, copyFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import os from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
@@ -18,7 +19,7 @@ const [oldCli, newCli] = process.argv.slice(2)
 if (![oldCli, newCli].every(value => value && path.isAbsolute(value))) throw new Error("Pass absolute old and target CLI paths")
 const parent = path.join(os.tmpdir(), "opencode")
 await mkdir(parent, { recursive: true })
-const root = await mkdtemp(path.join(parent, "codenomad-history-migration-"))
+const root = temporaryFixtureRoot(path.join(parent, "codenomad-history-migration-"))
 const repo = path.join(root, "repo"), worktree = path.join(root, "worktree")
 await mkdir(repo)
 const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe", timeout: 15_000 })
@@ -45,7 +46,7 @@ async function start(cli, database, name) {
   signal.throwIfAborted()
   let output = ""
   const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {
-    cwd: root, env: { ...env, OPENCODE_DB: database }, windowsHide: true,
+    cwd: root, fixtureRoot: root, env: { ...env, OPENCODE_DB: database }, windowsHide: true,
   })
   const stopped = new Promise(resolve => child.once("close", resolve))
   let spawnError
