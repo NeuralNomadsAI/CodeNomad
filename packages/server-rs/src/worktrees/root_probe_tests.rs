@@ -245,7 +245,13 @@ impl Harness {
     }
 }
 
-pub(super) async fn assert_warm_git_fallback(scope: &Path, opened: &Path, inside: &Path, linked: &Path) {
+pub(super) async fn assert_warm_git_fallback(
+    scope: &Path,
+    opened: &Path,
+    inside: &Path,
+    linked: &Path,
+    expected_event_ownership: EventOwnership,
+) {
     let h = Harness::attach(TempDir(scope.to_path_buf()), opened.to_path_buf(), Some(linked.to_path_buf())).await;
     let response = list(State(h.app.clone()), Path(h.id.to_string()), Ok(Query(Input { fresh: None }))).await.unwrap();
     assert_eq!(response.status(), Status::OK);
@@ -270,6 +276,12 @@ pub(super) async fn assert_warm_git_fallback(scope: &Path, opened: &Path, inside
         "display fallback must not confer cross-checkout ownership"
     );
     assert!(resolve(linked, true).await.is_err());
+    let endpoint = h.app.native.endpoint().unwrap();
+    assert_eq!(
+        event_ownership(&h.app, &h.ws, &endpoint, linked).await,
+        expected_event_ownership,
+        "the warm display fallback must not confer linked checkout ownership for events"
+    );
 }
 
 #[tokio::test]

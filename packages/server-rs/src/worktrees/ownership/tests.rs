@@ -192,7 +192,14 @@ async fn git_fallback_dubious_ownership_keeps_filesystem_linked_identity() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("dubious ownership"));
     assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
-    crate::worktrees::root_probe_tests::assert_warm_git_fallback(&root, &repo, &repo.join("nested"), &linked).await;
+    crate::worktrees::root_probe_tests::assert_warm_git_fallback(
+        &root,
+        &repo,
+        &repo.join("nested"),
+        &linked,
+        crate::worktrees::EventOwnership::Unavailable,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -215,7 +222,14 @@ async fn git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof() {
     assert_eq!(shares_common_directory_strict(&repo, &linked).await, Err(()));
     let inside = nested.join("child");
     std::fs::create_dir(&inside).unwrap();
-    crate::worktrees::root_probe_tests::assert_warm_git_fallback(&root, &nested, &inside, &linked).await;
+    crate::worktrees::root_probe_tests::assert_warm_git_fallback(
+        &root,
+        &nested,
+        &inside,
+        &linked,
+        crate::worktrees::EventOwnership::NotOwned,
+    )
+    .await;
 }
 
 #[tokio::test]

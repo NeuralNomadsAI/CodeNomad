@@ -126,15 +126,26 @@ await withCodenomadRs({
   assert.equal(await readFile(path.join(external, "uncommitted.txt"), "utf8"), "stay here")
   await assert.rejects(stat(path.join(directory, "uncommitted.txt")), { code: "ENOENT" })
   assert.ok(git(env, repo, "check-ignore", directory))
-  assert.ok((await list()).worktrees.some(entry => entry.slug === created.slug), "warm read sees the created checkout")
+  const cached = await list()
+  assert.ok(cached.worktrees.some(entry => entry.slug === created.slug), "warm read sees the created checkout")
 
   const beforeRename = events.length
-  git(env, directory, "branch", "-m", "feature/renamed")
-  // Discover the new detached checkouts to signal the external Git changes through native SSE.
+  const beforeDiscovery = refreshes
   const detachedDirectories = ["detached-one", "detached-two"].map(name => path.join(root, name))
-  for (const checkout of detachedDirectories) git(env, repo, "worktree", "add", "--detach", checkout, "HEAD")
-  await client.worktree.refresh({ projectID: repoLocation.project.id }, native)
-  await wait(() => nativeWorktreesChanged(beforeRename), "external checkout changes reach the event bridge")
+  hold = { arrived: Promise.withResolvers(), release: Promise.withResolvers() }
+  try {
+    git(env, directory, "branch", "-m", "feature/renamed")
+    // Discover the new detached checkouts to signal the external Git changes through native SSE.
+    for (const checkout of detachedDirectories) git(env, repo, "worktree", "add", "--detach", checkout, "HEAD")
+    await client.worktree.refresh({ projectID: repoLocation.project.id }, native)
+    await wait(() => nativeWorktreesChanged(beforeRename), "external checkout changes reach the event bridge")
+    assert.equal(refreshes, beforeDiscovery, "worktree.updated does not start discovery eagerly")
+    assert.deepEqual(await list(), cached, "the first ordinary read returns the cache while discovery is held")
+    await wait(() => refreshes > beforeDiscovery, "the ordinary read starts discovery")
+  } finally {
+    hold.release.resolve()
+    hold = undefined
+  }
   const updated = await until(async () => {
     const catalogue = await list()
     return inventoryChanged(beforeRename) && catalogue.worktrees.some(entry => entry.branch === "feature/renamed") && catalogue
