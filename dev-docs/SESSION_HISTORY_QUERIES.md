@@ -140,10 +140,13 @@ Rune's result excerpts, preview and destination use shared literal or ranked
 highlighting (`crates/rune-theme-codenomad/src/timeline/search.rs`). Keep
 preview and navigation reads scoped to the selected result.
 
-The first actual RPC response negotiates ranked capability for its authenticated
-connection. A declared `rpc.method_not_found` yields `status: "unsupported"`,
-retained for that connection; a replacement connection negotiates afresh. The
-window explicitly explains this state and leaves conversation scope available.
+On an initial ranked request, the broker continues checking selected
+directories after a successful ranked response. A declared
+`rpc.method_not_found` from any selected directory yields
+`status: "unsupported"` for that connection, even after earlier directories
+succeeded. A replacement connection checks again. The window explains this
+state and leaves conversation scope available
+(`packages/server-rs/src/sessions/history_search/ranked.rs`).
 Other failures use the shared blocked/error handling. Never fall back from ranked
 workspace search to literal traversal or expose a generic RPC proxy.
 

@@ -19,8 +19,11 @@ A non-null claim blocks pruning; a claim writer arriving after the lock waits
 for the transaction. The plugin also rechecks `time_compacting`, staged
 `revert`, directory, project and workspace under the same lock.
 
-Pre-commit readers and requests already assembled can finish with the snapshot
-they captured. Fresh native history observes the committed result. The isolated
+Pre-commit readers can finish with their captured snapshot. Read-only
+auxiliary [`Session.generate`](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/generate.ts)
+previews history and sends a model request outside the execution claim. A
+prune can commit while that request is still using its captured history.
+Fresh native history observes the committed result. The isolated
 `scripts/test-session-pruning-native.mjs` fixture exercises active-generation
 refusal, the next primary request, fork isolation, pre-compaction content and
 daemon restart.
