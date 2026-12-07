@@ -124,8 +124,11 @@ and generation (`packages/server-rs/src/auth/remote.rs`,
 
 Content is cookie-free. `/previews/:token` routes and the preview upgrade handler
 reuse the generation owner's pinned transport and the isolated listener's header
-filtering (`packages/server-rs/src/previews/proxy.rs`, `rewrite.rs`). They accept only absent or `null` Origin,
-the issuing channel and Host, and refuse service-worker script requests. Responses
+filtering (`packages/server-rs/src/previews/proxy.rs`, `rewrite.rs`). Ordinary HTTP
+content requests accept an absent Origin or the literal `Origin: null`;
+CORS preflights and WebSocket upgrades require `Origin: null`
+(`packages/server-rs/src/previews/remote.rs`). All require
+the issuing channel and Host, and the proxy refuses service-worker script requests. Responses
 carry `sandbox` without `allow-same-origin` plus `frame-ancestors 'self'`,
 `Referrer-Policy: no-referrer` and `Access-Control-Allow-Origin: null`; same-origin
 CORP is omitted because the opaque document's own no-CORS loads would fail it.

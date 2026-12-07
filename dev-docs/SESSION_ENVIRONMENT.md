@@ -6,7 +6,9 @@ The ordinary session mutation guard (`packages/server-rs/src/opencode/proxy/guar
 
 ## Fresh profile reads at admission
 
-`packages/server-rs/src/opencode/session_environment.rs` opens the selected `config.yaml` anew for each send. It rejects a document containing the top-level `preferences` key before looking for the server owner. A genuinely absent file or an accepted document with no server owner or environment map supplies empty overrides; the process environment supplies the base. Clearing an override restores its inherited value, when present. Windows matches names case-insensitively. The reader filters server authentication, internal `CNRS_` and OpenCode storage/configuration variables.
+`packages/server-rs/src/opencode/session_environment.rs` opens the selected `config.yaml` anew for each send. It rejects a document containing the top-level `preferences` key before looking for the server owner. A genuinely absent file or an accepted document with no server owner or environment map supplies empty overrides; the process environment supplies the base. Clearing an override restores its inherited value, when present. Windows matches names case-insensitively.
+
+The per-send filter omits names beginning with `CNRS_` and exactly these other names, using ASCII case-insensitive checks for both inherited variables and overrides: `OPENCODE_PASSWORD`, `OPENCODE_SERVER_PASSWORD`, `CODENOMAD_SERVER_PASSWORD`, `CODENOMAD_AUTOMATION_BRIDGE_TOKEN`, `CODENOMAD_BOOTSTRAP_TOKEN`, `OPENCODE_DB`, `XDG_STATE_HOME` and `OPENCODE_CONFIG_CONTENT`. Other valid names, including `OPENCODE_CONFIG_DIR`, pass through.
 
 A single blocking reader works within a two-second admission budget and a 1 MiB file limit, with a separate YAML expansion budget. Invalid UTF-8, duplicate keys, invalid shapes or environment entries, unreadable files and nonregular files fail closed. Values must be strings. Never fall back to cached settings, a different file or another profile.
 

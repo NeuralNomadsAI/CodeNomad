@@ -49,9 +49,12 @@ see [WinGet release automation](../docs/guides/winget-release-automation.md).
 Android discovers `android-arm64` offers with a signed manifest and a
 release-signed APK. The app verifies the download into private cache.
 `packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/ApkInstaller.kt`
-owns the process-wide `PackageInstaller` attempt. The foreground activity opens
-any required permission or confirmation UI. The installer compares the SHA-256
-of the bytes written to the session before commit and requests
+owns the process-wide `PackageInstaller` attempt. When Android requires permission,
+the foreground activity opens the app's install-unknown-apps settings. On resume,
+it rechecks permission, committing the staged APK if granted and ending the
+attempt otherwise. The foreground activity
+also opens any installer confirmation. The installer compares the SHA-256 of
+the bytes written to the session before commit and requests
 `USER_ACTION_NOT_REQUIRED` on Android 12 and later. Failures before commit
 abandon the partial session. The non-exported
 `ApkInstallReceiver` passes status to the installer, which accepts it only for the
