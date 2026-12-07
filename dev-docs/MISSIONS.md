@@ -449,8 +449,9 @@ open or outstanding withdrawn assignments and points to inspection for more.
   the human as described above.
 - **Product delivery** assigns the coordinator the Product Manager role:
   classify work by complexity and track, route it to specialists, sequence it
-  and close it. Developers implement the work. The recipe calls on the
-  business analyst and tech lead to draft the Spec Change Request. It covers
+  and close it. Developers implement the work; the tech lead may execute tiny
+  work when the assignment asks for it. The recipe calls on the business
+  analyst and tech lead to draft the Spec Change Request. It covers
   every behavioral or shared-spec change (including tiny changes), every
   standard or complex implementation, and all spec work. A precise objective
   that states what changes, for whom and how to verify it counts as approval;
@@ -485,13 +486,15 @@ open or outstanding withdrawn assignments and points to inspection for more.
   shows the verdict, model names and criterion scores in the current result
   and report history.
 
-The [backend](../packages/server-rs/src/missions/run.rs) exports exact
-instructions at `GET /api/missions/playbooks`. Omit `taskMode` for the native
-playbook or pass `taskMode=native` or `taskMode=independent`. The plugin builds
-runtime instructions with [`recipes.ts`](../packages/opencode-plugins/src/missions/recipes.ts)
-and uses [`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts)
-to validate role declarations and enforce Compare and Debugging completion
-evidence.
+The [backend](../packages/server-rs/src/missions/run.rs) serves bundled JSON at
+`GET /api/missions/playbooks`. Omit `taskMode` for the native bundle or pass
+`taskMode=native` or `taskMode=independent`. The agent playbook read uses the
+same bundles. Bundled instructions can differ from the plugin's runtime
+[`recipes.ts`](../packages/opencode-plugins/src/missions/recipes.ts): the native
+Debugging bundle omits the before-declaration `no-change` and
+`verified-completion` instructions in the runtime coordinator recipe.
+[`contracts.ts`](../packages/opencode-plugins/src/missions/contracts.ts)
+validates role declarations and enforces Compare and Debugging completion evidence.
 
 ### Playbook roles and report contracts
 
@@ -566,7 +569,9 @@ actor's terminal report. Terminal Stop is a lifecycle operation.
 An independent actor's saved report and its notification have separate
 acknowledgements. An admitted independent actor can save its report during
 Pause. A saved report succeeds even when notification delivery is deferred
-or fails; the returned map exposes the pending notification.
+or fails. Read `notificationStatus` on the report in the full Mission map.
+The compact task returned by `mission.report` summarizes the report as
+`reportOutcome`.
 [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
 retries only the notification with its original native input ID. Retry selection
 and the pre-send check require a running Mission with no pending lifecycle
@@ -610,9 +615,11 @@ and purge ordering intact so reads never mix pre- and post-purge pages.
 create/update/delete/control/recover operations. Play/Resume uses native Start.
 The plugin accepts a new Pause from `running` or `prepared`. From `paused`,
 it accepts only an immediate Pause following a recorded graceful Pause.
-Graceful Pause records paused state without native targets. The per-turn
-instruction bars new Mission work, subagents and replacement Missions. Actors
-and descendants finish only the current step and end their turn; descendants
+The control layer requires running state for new task declarations, dispatch,
+plan revisions and finalization. Graceful Pause records paused state without
+native targets. The per-turn instruction bars new Mission work, subagents and
+replacement Missions. Actors and descendants finish only the current step and
+end their turn; descendants
 return what they have to their parent, stating that the Mission was paused and
 where they stopped.
 Immediate Pause interrupts the family and parks queued inputs. Stop projects
@@ -647,8 +654,10 @@ when a paused Mission has a recorded graceful Pause and positive evidence that
 work is still in progress.
 
 [`lifecycle.ts`](../packages/opencode-plugins/src/missions/lifecycle.ts) reserves
-the desired state and exact root targets before side effects. It controls up to
-eight roots at a time and records each acknowledged target. Completed old
+the desired state, exact request and root targets before side effects. It
+controls up to eight roots at a time and records each acknowledged target.
+The HTTP lifecycle call can return 503 `control-pending` after saving the
+request and desired state, with native targets still pending. Completed old
 requests return the current map without applying their effects to newer state.
 The toolbar's Check reconciles the original request before an explicit retry.
 
