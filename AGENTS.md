@@ -55,7 +55,7 @@ Paths are under `packages/ui/src/` or `packages/server/src/` unless stated.
 Never hardcode user-visible strings.
 - Rune reads its strings with `strings::t("flat.dot.key")` (`catalogue::message`/`catalogue::format` in the theme crate) from the ten catalogues `crates/rune-theme-codenomad/assets/catalogues/<locale>.json`: flat JSON objects with sorted keys. Add a string to `en.json` and the same key to every other locale's file: a missing key falls back to English, then the key.
 - Placeholders are simple `{name}` replacements (word characters only; never `{file-name}`); plurals use separate keys such as `something.one`/`something.other`, chosen in code.
-- A new language needs its `<locale>.json`, an entry in `assets/catalogues.json` (`locales`, `directions`), in `src/catalogue_locales.rs` (`SUPPORTED_LOCALES`, `LANGUAGE_NAMES`, `SOURCES`) and in `assets/rune-panel-messages.json`, and the locale count checked by `src/catalogue.rs` tests and `scripts/rune/bundle-web.mjs`.
+- A new language needs its `<locale>.json` and an entry wherever an existing locale is listed or the ten locales are counted: `git grep -n 'zh-Hans'` under `crates/`, `packages/rune-app/` and `scripts/rune/` finds the lists (catalogue index, `src/catalogue_locales.rs`, the panel and SSH message files, per-locale formats and their tests); `src/catalogue.rs`, `src/shell.rs` and `scripts/rune/bundle-web.mjs` assert the count. Every key is translated: tests reject English fallbacks.
 - The Solid UI (`packages/ui`) keeps its own catalogues (`lib/i18n`); Rune never reads them.
 - The selected locale is the `locale` app preference, persisted via the server config (default `~/.config/codenomad/config.yaml`; `config.json` is migration input only).
 
