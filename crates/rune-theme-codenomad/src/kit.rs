@@ -352,6 +352,8 @@ pub(crate) fn build_from(
         c: palette,
         elevation,
         glyph: glyphs::DEFAULT,
+        // Text roles fall back to the palette (`Kit::c`).
+        roles: Default::default(),
         ty,
         radius,
         // Source durations are exact; CSS easing and spring curves require separate qualification.
