@@ -46,7 +46,8 @@ export async function lifecycle() {
       heldSessions.clear()
       const pausedRequests = requests.length
       controlled = (await invoke("report", { missionID: controlled.id, taskKey: "reporting-worker", outcome: "completed", summary: "Saved while paused", evidence: [], next: [] }, reportWorker, "paused-report")).mission
-      assert.equal(controlled.reports.at(-1).notificationStatus, "pending")
+      const pausedReport = controlled.reports.find(report => report.taskKey === "reporting-worker")
+      assert.equal(pausedReport?.notificationStatus, "pending")
       await delay(300)
       assert.equal(requests.length, pausedRequests, "Paused reports must not wake the coordinator")
       await runAction("start")
@@ -55,8 +56,8 @@ export async function lifecycle() {
       await Promise.all([runCoordinator, runWorker].map(sessionID => client.session.wait({ sessionID }, { signal: AbortSignal.timeout(20_000) })))
       await until(async () => {
         controlled = (await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })).missions.find(mission => mission.id === controlled.id)
-        return controlled.reports.every(report => report.notificationStatus === "admitted")
-      })
+        return controlled.reports.find(report => report.id === pausedReport.id)?.notificationStatus === "admitted"
+      }, "the exact parked report remains recorded and is admitted after Resume")
       const parked = await client.session.synthetic({ sessionID: runWorker, text: "Pending mission input", resume: false,
         metadata: { "codenomad.mission": { missionID: controlled.id, kind: "assignment" } } })
       await runAction("stop")

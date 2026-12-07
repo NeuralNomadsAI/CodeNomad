@@ -12,6 +12,7 @@ export const { compactMissionMap } = await tsImport(
 export const invocation = {
   id: "missions.fixture",
   methods: {
+    activation: { input: { type: "object" }, output: { type: "string" } },
     invoke: { input: { type: "object" }, output: { type: "string" } },
     panelShape: { input: { type: "object" }, output: CODENOMAD_MISSIONS_RPC.methods.panelPage.output },
   },
@@ -47,8 +48,11 @@ export function withMissionTools(run, options) {
       await writeFile(path.join(root, "config", "plugins", `${invocation.id}.ts`), `
         import { Plugin, Rpc } from "@opencode/plugin/effect"
         import { Cause, Effect } from "effect"
+        import { randomUUID } from "node:crypto"
         export default Plugin.define({ id: ${JSON.stringify(invocation.id)}, effect: Effect.fn(function*(ctx) {
+          const activation = randomUUID()
           yield* ctx.rpc.register(Rpc.define(${JSON.stringify(invocation)}), {
+            activation: () => Effect.succeed(activation),
             invoke: Effect.fn(function*(input) {
               const signal = yield* Effect.abortSignal
               const tool = (yield* ctx.tool.list()).find(tool => tool.id === "mission_" + input.tool)
@@ -68,7 +72,7 @@ export function withMissionTools(run, options) {
         providers: { fixture: { models: { selected: { variants: [{ id: "careful" }] } } } } }
     },
   }, async fixture => {
-    const { client, root, location, http, control, missionURL, signal, until } = fixture
+    const { client, root, location, http, control, assertPlayDenied, signal, until } = fixture
     const rpc = client.rpc(CODENOMAD_MISSIONS_RPC)
     const invokeRpc = client.rpc(invocation)
     await until(async () => (await rpc.snapshot({}, { location, signal })).missions, "Missions journal is available")
@@ -89,13 +93,12 @@ export function withMissionTools(run, options) {
       const sessionID = mission.coordinatorSessionId
       const turns = () => requests.filter(request => request.session === sessionID)
       const requestId = `play-${mission.id}`
-      const url = `${missionURL}/${mission.id}/control`
-      const payload = { requestId, action: "start", expectedRevision: mission.revision }
       assert.equal(turns().length, 0, "Prepared creation admits no provider turn")
-      const denied = await http({ method: "POST", url, payload, authenticated: false })
-      assert.equal(denied.statusCode, 401, denied.body)
+      await assertPlayDenied(mission, requestId)
+      assert.equal(turns().length, 0, "Unauthenticated Play admits no turn")
       const running = await control(mission, "start", requestId)
       assert.equal(running.runState, "running")
+      assert.equal(running.control.requestID, requestId)
       assert.deepEqual(running.control.pending, [])
       assert.equal(running.control.receipts.length, 1)
       const { nativeAcknowledgement: ack } = running.control.receipts[0]
@@ -157,7 +160,8 @@ export function withMissionTools(run, options) {
       return hideOwnedFile(JSON.parse(presence), ".lease")
     }
     try {
-      return await run({ ...fixture, rpc, invoke, createPrepared, play, setConfig, probeEnvironment, requests, blockSessions,
+      const activation = () => invokeRpc.activation({}, { location, signal })
+      return await run({ ...fixture, rpc, activation, invoke, createPrepared, play, setConfig, probeEnvironment, requests, blockSessions,
         heldSessions, blockNext, release, hideBridge, hidePresence })
     } finally {
       for (const id of heldSessions.keys()) release(id)

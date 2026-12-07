@@ -1356,7 +1356,8 @@ admission in the private relay. It verifies a saved pending report and an idle
 coordinator, then restores admission with and without reloading the plugin.
 The outbox must wake the coordinator exactly once without another report call
 or human prompt. Exact replay preserves one correlated native message. A
-separate check qualifies the native fallback with the bridge absent.
+separate check qualifies the native fallback with the bridge absent and exact
+replay after the bridge returns, with and without a fresh plugin activation.
 
 ## Native execution and new-mission policy
 

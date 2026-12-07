@@ -49,7 +49,18 @@ export function withMissions({ prepare, respond, ...options } = {}, run) {
       assert.equal(result.statusCode, 200, result.body)
       return result.json().mission
     }
-    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control })
+    const assertPlayDenied = async (mission, requestId) => {
+      const url = `${missionURL}/${mission.id}`
+      const denied = await http({ method: "POST", url: `${url}/control`, authenticated: false,
+        payload: { requestId: `${requestId}-unauthenticated`, action: "start", expectedRevision: mission.revision } })
+      assert.equal(denied.statusCode, 401, denied.body)
+      const read = await http({ url })
+      assert.equal(read.statusCode, 200, read.body)
+      const current = read.json().mission
+      assert.deepEqual([current.runState, current.revision], ["prepared", mission.revision],
+        "Unauthenticated Play leaves the original prepared Mission unchanged")
+    }
+    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control, assertPlayDenied })
   })
 }
 

@@ -11,7 +11,7 @@ await withMissions({
     await writeFile(path.join(configDirectory, "opencode.json"), config)
     return { update: "disable", snapshots: false }
   },
-}, async ({ create, http, missionURL, root, client, location, requests, signal, until }) => {
+}, async ({ create, http, missionURL, root, client, location, requests, signal, until, assertPlayDenied }) => {
   const native = client.rpc(missionRpc)
   const nativeOptions = { location, signal }
   const input = { requestId: "document-create-original", objective: "Perform the original mission", template: "custom" }
@@ -33,9 +33,8 @@ await withMissions({
     assert.equal(saved?.oneTime.creationRequestID, input.requestId)
     assert.equal(saved.state, "paused")
     assert.equal(saved.oneTime.firstPlay, null)
-    for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%schedule%'").all()) {
-      assert.equal(db.prepare(`SELECT count(*) AS count FROM "${name.replaceAll('"', '""')}"`).get().count, 0)
-    }
+    assert.equal(db.prepare("SELECT count(*) AS count FROM automation").get().count, 0,
+      "Immediate Mission creation installs no native Automation")
   } finally { db.close() }
   assert.deepEqual((await native.legacySchedules({}, nativeOptions)).schedules, [])
 
@@ -55,11 +54,10 @@ await withMissions({
   const { coordinatorSessionId: sessionID } = created
   const url = `${missionURL}/${created.id}/control`
   const command = { action: "start", requestId: "document-play-original", expectedRevision: created.revision }
-  const play = authenticated => http({ method: "POST", url, payload: command, authenticated })
-  const denied = await play(false)
-  assert.equal(denied.statusCode, 401, denied.body)
+  const play = () => http({ method: "POST", url, payload: command })
+  await assertPlayDenied(created, command.requestId)
   assert.equal(requests.length, 0, "Unauthenticated Play admits no turn")
-  const accepted = await play(true)
+  const accepted = await play()
   assert.equal(accepted.statusCode, 200, accepted.body)
   const played = accepted.json().mission
   assert.equal(played.runState, "running")
@@ -75,7 +73,7 @@ await withMissions({
     "the coordinator receives the first Play")
   await client.session.wait({ sessionID }, { signal })
   assert.equal(requests.length, 1, "Authenticated Play admits exactly one native turn")
-  const replay = await play(true)
+  const replay = await play()
   assert.equal(replay.statusCode, 200, replay.body)
   assert.deepEqual(replay.json().mission.control, played.control)
   await delay(250, undefined, { signal })

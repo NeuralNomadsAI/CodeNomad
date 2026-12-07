@@ -8,7 +8,7 @@ export async function presence() {
   let blockedSyntheticPath
   let refusedAdmissions = 0
   await withMissionTools(async fixture => {
-    const { client, location, play, requests, until, setConfig, probeEnvironment,
+    const { client, location, play, requests, until, setConfig, probeEnvironment, activation,
       blockNext, hideBridge, hidePresence, heldSessions, release } = fixture
     const coordinator = await client.session.create({ location, title: "Missions fixture coordinator" })
     const invoke = (tool, input, sessionID = coordinator.id, callID) =>
@@ -24,40 +24,81 @@ export async function presence() {
       await invoke("delegate", { ...task, targetSessionID: actorID })
       await client.session.wait({ sessionID: actorID })
       const coordinatorTurns = () => requests.filter(request => request.session === coordinator.id)
-      const savedReport = async taskKey => {
-        const { missions } = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
-        return missions.find(mission => mission.id === started.mission.id).tasks.find(task => task.key === taskKey).report
+      const readSnapshot = () => client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
+      const selectedModel = task.execution.model
+      const reloadWithoutPresence = async assertRetained => {
+        const previous = await activation()
+        const restorePresence = await hidePresence()
+        let reloaded
+        try {
+          await assertRetained()
+          await client.location.reload({ signal: AbortSignal.timeout(20_000) })
+          // The fixture RPC nonce belongs to its native Location's setup scope.
+          // The shipped Missions RPC must answer in the renewed scope too.
+          reloaded = await until(async () => {
+            const current = await activation().catch(() => undefined)
+            return current && current !== previous && await readSnapshot().catch(() => undefined)
+          }, "a fresh native plugin activation serves the Missions snapshot")
+        } finally { await restorePresence() }
+        await until(async () => {
+          const { catalog } = await invoke("inspect", { catalog: true })
+          return catalog.models.some(model => model.providerID === selectedModel.providerID
+            && model.id === selectedModel.id && model.variants.includes(selectedModel.variant))
+        }, "the fixture model and variant reappear in the native catalog after reload")
+        return reloaded
       }
+      const missionReport = (snapshot, taskKey) =>
+        snapshot.missions.find(mission => mission.id === started.mission.id).tasks.find(task => task.key === taskKey).report
+      const savedReport = async taskKey => missionReport(await readSnapshot(), taskKey)
       const prepareReport = async taskKey => {
         await invoke("delegate", { ...task, taskKey, targetSessionID: actorID })
         await client.session.wait({ sessionID: actorID }, { signal: AbortSignal.timeout(20_000) })
         return { taskKey, outcome: "completed", summary: `Recovered report ${taskKey}` }
       }
-      const assertDeliveredOnce = async (input, turnMark) => {
+      const correlatedMessage = async taskKey => {
+        const transcript = await client.message.list({ sessionID: coordinator.id, limit: { order: "asc", limit: 100 } })
+        const messages = transcript.data.filter(message => message.type === "synthetic"
+          && message.metadata?.["codenomad.mission"]?.taskKey === taskKey)
+        assert.equal(messages.length, 1, `${taskKey} has exactly one correlated native message`)
+        return messages[0].id
+      }
+      const awaitDelivery = async (input, turnMark) => {
         await until(() => coordinatorTurns().slice(turnMark).find(request => request.messages.includes(input.summary)),
           `a new coordinator turn consumes ${input.taskKey}`)
         await until(() => savedReport(input.taskKey).then(report => report.notificationStatus === "admitted", () => false),
           `the journal acknowledges ${input.taskKey}`)
         await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
         assert.equal(coordinatorTurns().length, turnMark + 1, "The report wakes the coordinator exactly once")
+        return correlatedMessage(input.taskKey)
+      }
+      const assertReplay = async (input, turnMark, messageID) => {
+        assert.equal((await savedReport(input.taskKey)).notificationStatus, "admitted")
+        assert.equal(await correlatedMessage(input.taskKey), messageID)
         assert.equal((await invoke("report", input, actorID)).disposition, "existing")
         await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
         assert.equal(coordinatorTurns().length, turnMark + 1, "Exact replay does not wake the coordinator again")
-        const transcript = await client.message.list({ sessionID: coordinator.id, limit: { order: "asc", limit: 100 } })
-        assert.equal(transcript.data.filter(message => message.type === "synthetic"
-          && message.metadata?.["codenomad.mission"]?.taskKey === input.taskKey).length, 1)
+        assert.equal(await correlatedMessage(input.taskKey), messageID)
       }
 
-      stage = "native report fallback without a bridge"
-      const fallback = await prepareReport("outbox-fallback")
-      const fallbackMark = coordinatorTurns().length
-      const restoreBridge = await hideBridge()
-      try {
-        assert.equal((await invoke("report", fallback, actorID)).disposition, "reported")
-        assert.equal((await savedReport(fallback.taskKey)).notificationStatus, "admitted")
-        await assertDeliveredOnce(fallback, fallbackMark)
-      } finally { await restoreBridge() }
-      gate("native synthetic report fallback delivers once without a backend bridge")
+      for (const restart of [false, true]) {
+        stage = `native report fallback and bridge return (plugin reload=${restart})`
+        const fallback = await prepareReport(restart ? "outbox-fallback-reload" : "outbox-fallback-live")
+        const turnMark = coordinatorTurns().length
+        const restoreBridge = await hideBridge()
+        let messageID
+        try {
+          assert.equal((await invoke("report", fallback, actorID)).disposition, "reported")
+          assert.equal((await savedReport(fallback.taskKey)).notificationStatus, "admitted")
+          messageID = await awaitDelivery(fallback, turnMark)
+          if (restart) {
+            const saved = await savedReport(fallback.taskKey)
+            const reloaded = await reloadWithoutPresence(async () => assert.deepEqual(await savedReport(fallback.taskKey), saved))
+            assert.deepEqual(missionReport(reloaded, fallback.taskKey), saved)
+          }
+        } finally { await restoreBridge() }
+        await assertReplay(fallback, turnMark, messageID)
+        gate(`native fallback retains one correlated message after bridge return (plugin reload=${restart})`)
+      }
 
       // The owning bridge answers normally, but its relay refuses the exact
       // coordinator synthetic route before forwarding it to the native daemon.
@@ -68,46 +109,33 @@ export async function presence() {
         const turnMark = coordinatorTurns().length
         const refusalMark = refusedAdmissions
         blockedSyntheticPath = `/api/session/${coordinator.id}/synthetic`
-        let restorePresence
-        try {
-          assert.equal((await invoke("report", input, actorID)).disposition, "reported")
-          assert.ok(refusedAdmissions > refusalMark, "The backend attempted native admission and the relay refused it")
-          const pending = await savedReport(taskKey)
-          assert.equal(pending.summary, input.summary)
-          assert.equal(pending.notificationStatus, "pending")
-          assert.equal(coordinatorTurns().length, turnMark, "A pending report does not wake the coordinator")
-          if (restart) {
-            restorePresence = await hidePresence()
+        assert.equal((await invoke("report", input, actorID)).disposition, "reported")
+        assert.ok(refusedAdmissions > refusalMark, "The backend attempted native admission and the relay refused it")
+        const pending = await savedReport(taskKey)
+        assert.equal(pending.summary, input.summary)
+        assert.equal(pending.notificationStatus, "pending")
+        assert.equal(coordinatorTurns().length, turnMark, "A pending report does not wake the coordinator")
+        if (restart) {
+          const reloaded = await reloadWithoutPresence(async () => {
             assert.deepEqual(await savedReport(taskKey), pending, "Presence loss retains the pending report")
-            await client.location.reload({ signal: AbortSignal.timeout(20_000) })
-            await until(async () => { try { await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location }); return false } catch { return true } })
-          }
-        } finally {
-          await restorePresence?.()
+          })
+          assert.deepEqual(missionReport(reloaded, taskKey), pending)
         }
         assert.equal(coordinatorTurns().length, turnMark, "The coordinator stays idle until admission is restored")
         blockedSyntheticPath = undefined
-        await assertDeliveredOnce(input, turnMark)
+        const messageID = await awaitDelivery(input, turnMark)
+        await assertReplay(input, turnMark, messageID)
         gate(`durable report outbox recovery and one-message replay (plugin restart=${restart})`)
       }
       stage = "presence restart and durable replay"
-      const beforeRestart = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
-      const restorePresence = await hidePresence()
-      try {
-        assert.deepEqual((await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })).missions, beforeRestart.missions,
+      const beforeRestart = await readSnapshot()
+      const reloaded = await reloadWithoutPresence(async () => {
+        assert.deepEqual((await readSnapshot()).missions, beforeRestart.missions,
           "Presence loss alone retains active Mission executors without changing the journal")
-        await client.location.reload({ signal: AbortSignal.timeout(20_000) })
-        await until(async () => { try { await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location }); return false } catch { return true } })
-      } finally { await restorePresence() }
-      await until(async () => { try { return Boolean(await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })) } catch { return false } })
-      const selectedModel = task.execution.model
-      await until(async () => {
-        const { catalog } = await invoke("inspect", { catalog: true })
-        return catalog.models.some(model => model.providerID === selectedModel.providerID
-          && model.id === selectedModel.id && model.variants.includes(selectedModel.variant))
-      }, "the fixture model and variant reappear in the native catalog after reload")
+      })
+      assert.deepEqual(reloaded.missions, beforeRestart.missions)
       assert.equal((await invoke("delegate", { ...task, targetSessionID: actorID })).disposition, "existing")
-      const afterRestart = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
+      const afterRestart = await readSnapshot()
       assert.deepEqual(afterRestart.missions, beforeRestart.missions)
       assert.equal((await client.server.info()).pid, info.pid)
       gate("presence retention, explicit private reload/re-registration, durable journal and idempotent root admission on the same daemon")
