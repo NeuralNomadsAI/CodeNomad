@@ -7,7 +7,7 @@ The toolbar uses a compact icon-plus-chevron combobox trigger (`web-preview-view
 Rune shares the six preset dimensions between desktop child WebViews (`fit_native_viewport` in `packages/rune-app/src/preview/native.rs`) and its sandboxed Web iframe (`packages/rune-app/src/preview/web.rs`). Both fit fixed dimensions into the available canvas without upscaling. The Web `Preset::fit` also computes clip insets in unscaled coordinates.
 
 - **Windows (WebView2)** (`crates/codenomad-desktop-webview/src/windows_impl/mobile.rs`): mobile presets (`390 × 844`, `844 × 390`) apply Chromium device emulation via DevTools protocol commands (`Emulation.setDeviceMetricsOverride`, `Emulation.setTouchEmulationEnabled` with `maxTouchPoints: 5`, `Emulation.setEmitTouchEventsForMouse`, and `Emulation.setUserAgentOverride` using `crates/codenomad-desktop-webview/assets/browser-emulation.json` and the installed WebView2 version). Switching between mobile and desktop profiles reloads the guest; resize-only updates (`same size`, changed scale) update metrics without reloading. Returning to any non-mobile preset clears all overrides and reloads.
-- **macOS (`WKWebView`) and Linux (`WebKitGTK`)** (`crates/codenomad-desktop-webview/src/macos_impl.rs`, `linux_impl.rs`): all six CSS viewports apply through native view geometry and fitted per-view page zoom. Mobile presets apply a generic WebKit mobile user agent (`Mozilla/5.0 (Mobile) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile Safari/605.1.15`); dimension presets restore the desktop identity. Profile changes reload the guest; an identical request is a no-op.
+- **macOS (`WKWebView`) and Linux X11/XWayland (`WebKitGTK`)** (`crates/codenomad-desktop-webview/src/macos_impl.rs`, `linux_impl.rs`): all six CSS viewports apply through native view geometry and fitted per-view page zoom. Linux WebView creation requires an X11 parent; a native Wayland parent returns `UnsupportedPlatform` (`crates/codenomad-desktop-webview/src/lib.rs`). Mobile presets apply a generic WebKit mobile user agent (`Mozilla/5.0 (Mobile) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile Safari/605.1.15`); dimension presets restore the desktop identity. Profile changes reload the guest; an identical request is a no-op.
 - **Web (WASM) iframe fallback** (`packages/rune-app/src/preview/web.rs`): changes dimensions and fitted scale only. Translated hints (`browser.viewport.emulationHint`, `browser.viewport.webkitEmulationHint`, `browser.viewport.dimensionsOnly`) distinguish Chromium emulation, native WebKit profiles and dimensions-only previews.
 - **Android app** (`packages/rune-app/src/preview/android.rs`, `packages/rune-app/src/preview/view.rs`): uses the responsive native canvas and omits the viewport picker.
 
@@ -17,7 +17,7 @@ Profiles exclude mobile OS text settings, keyboard occlusion and browser/system 
 
 Native child views receive fitted bounds and optional fixed viewport dimensions from `packages/rune-app/src/preview/native.rs`. Responsive uses the available canvas; fixed presets scale to fit within the canvas across application zoom, monitor DPI and clipped viewports.
 
-| Property | Windows WebView2 mobile | macOS WKWebView | Linux WebKitGTK |
+| Property | Windows WebView2 mobile | macOS WKWebView | Linux WebKitGTK (X11/XWayland) |
 | --- | --- | --- | --- |
 | Portrait / landscape CSS viewport | 390 × 844 / 844 × 390 | Same | Same |
 | HTTP / JS mobile identity | Android Chromium | Matching generic WebKit | Matching generic WebKit |

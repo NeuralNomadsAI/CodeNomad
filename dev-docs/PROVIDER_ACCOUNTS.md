@@ -10,7 +10,7 @@ Preferences → Providers uses a native picker for the active account and the or
 
 ## Supported integrations
 
-Selection adapters (`packages/server-rs/src/provider_usage/selection.rs`) read one explicit eligible credential without activating it. The display registry (`packages/server-rs/src/provider_usage/mod.rs`) is independent and also serves pay-as-you-go providers, environment-based readers and plugin usage.
+Selection adapters (`packages/server-rs/src/provider_usage/selection.rs`) read one explicit eligible credential without activating it or refreshing its token. The Anthropic reader skips a network read if a parseable expiry is within two minutes or has passed (`packages/server-rs/src/provider_usage/subscriptions.rs`). The independent display registry (`packages/server-rs/src/provider_usage/mod.rs`) also serves pay-as-you-go providers, environment-based readers and plugin usage. Google token refresh belongs to its separate [display reader](#google-usage).
 
 | Integration | Selection credential | Unknown candidate |
 |---|---|---|
@@ -40,7 +40,7 @@ Readers that use effective `baseURL` or `apiKey` consume location-scoped `provid
 
 The relative Rust filenames in this table are under `packages/server-rs/src/provider_usage/`.
 
-The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs`, `go_selection`) checks the projected server scope of both OAuth tokens and API keys before querying a public endpoint. A declared `server` must parse to the origin `https://opencode.ai`; a missing field is allowed. A failed scope check yields unknown quota for the selection policy.
+The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs`, `go_selection`) checks the projected server scope of both OAuth tokens and API keys before querying a public endpoint. A declared `server` must parse to the origin `https://opencode.ai`; a missing field is allowed. Console OAuth also requires a declared expiry more than two minutes ahead, and a numeric JWT expiry within that window or in the past blocks the read. A skipped read yields unknown quota for selection.
 
 ## Google usage
 

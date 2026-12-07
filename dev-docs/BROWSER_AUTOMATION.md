@@ -144,9 +144,13 @@ In `packages/rune-app/src/preview/web.rs`, opaque path documents keep the iframe
 history mapping stay as for isolated sources. Previews sharing the public hostname
 have distinct opaque origins. The iframe sandbox isolates each guest's script and
 storage, content stays within its capability, and the proxy refuses worker
-scripts. CodeNomad keeps remote-client bearer
-URLs out of its own logs and saved logical preview history. Treat these URLs as
-secrets and prefer HTTPS.
+scripts. Saved preview history stores logical site URLs. Refusal tracing on the
+tunnel and direct HTTPS logs the raw capability path when
+`CNRS_FIXTURE_ROUTE_TRACE=1`, including in standalone `serve` launches that
+inherit the setting (`packages/server-rs/src/main.rs`, `packages/server-rs/src/bench.rs`).
+Rune's embedded desktop launcher filters out inherited `CNRS_` variables
+(`packages/rune-app/src/platform/host/config.rs`). Treat those trace logs as
+containing bearer URLs.
 
 Remote project preview controls and preview links wait for metadata from both
 the host and the project's attached backend.
@@ -163,15 +167,15 @@ Native/HTTP deadlines bound developer automation tools, so dispatched work conti
 | --- | --- | --- | --- | --- |
 | Windows | WebView2 (`crates/codenomad-desktop-webview/src/windows_impl.rs`) | Supported | Chromium mobile (`windows_impl/mobile.rs`) | Supported (`windows_impl/comment.rs`) |
 | macOS 14+ | WKWebView (`crates/codenomad-desktop-webview/src/macos_impl.rs`) | Supported | Native WebKit mobile | Supported |
-| Linux | WebKitGTK (`crates/codenomad-desktop-webview/src/linux_impl.rs`) | Supported | Native WebKit mobile | Supported |
+| Linux (X11 or XWayland) | WebKitGTK (`crates/codenomad-desktop-webview/src/linux_impl.rs`) | Supported | Native WebKit mobile | Supported |
 | Android | `android.webkit.WebView` (`crates/codenomad-desktop-webview/src/android_impl.rs`, `packages/rune-app/src/preview/android.rs`) | Unavailable | Responsive canvas | Unavailable |
 | Web (WASM) | Sandboxed iframe (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) | Unavailable | Dimensions only | Supported |
 
-Browser automation uses the visible owned session target on every desktop Rune host (`packages/rune-app/src/preview/native.rs`). Driver/profile availability follows the compiled native adapter in `crates/codenomad-desktop-webview/`. Unsupported hosts and unknown semantic operations fail explicitly. Device emulation and compact viewport picker details are in [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
+Browser automation uses the visible owned session target on supported desktop hosts. Linux requires an X11 parent handle, including under XWayland. Rune passes a native Wayland parent through, and WebView creation returns `UnsupportedPlatform` (`packages/rune-app/src/preview/native.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). Device emulation and compact viewport picker details are in [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
 
 ### Rune embedded-view contract
 
-- `crates/codenomad-desktop-webview/` (`lib.rs`, `policy.rs`, `storage.rs`, `windows_impl.rs`, `macos_impl.rs`, `linux_impl.rs`, `android_impl.rs`) owns native child WebView creation, parent-window attachment (`Win32`, `AppKit`, `X11`/`Wayland`, Android JNI), geometry, visibility, closure, cookie seeding for SideCars, isolated storage and mandatory navigation/permission/download protections. WKWebView saves downloads (including `Content-Disposition: attachment` responses) in `~/Downloads` under `policy::download_destination`: one safe file name, a ` (n)` suffix instead of overwriting, never opened. WebView2 and WebKitGTK keep their own destinations; WebKitGTK refuses to overwrite.
+- `crates/codenomad-desktop-webview/` (`lib.rs`, `policy.rs`, `storage.rs`, `windows_impl.rs`, `macos_impl.rs`, `linux_impl.rs`, `android_impl.rs`) owns native child WebView creation, parent-window attachment (`Win32`, `AppKit`, `X11`, Android JNI), geometry, visibility, closure, cookie seeding for SideCars, isolated storage and mandatory navigation/permission/download protections. WKWebView saves downloads (including `Content-Disposition: attachment` responses) in `~/Downloads` under `policy::download_destination`: one safe file name, a ` (n)` suffix instead of overwriting, never opened. WebView2 and WebKitGTK keep their own destinations; WebKitGTK refuses to overwrite.
 - Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). Reshow applies the latest bounds before revealing the retained document.
 - The toolbar's **Floating window** toggle (`packages/rune-app/src/preview/detached.rs`) moves one session's preview into a shared-state window owned by the main window (Win32 owner, X11/Wayland `transient_for`; an independent window on macOS), leaving the conversation in the main window. The window stays bound to its session and to the tab connection it was detached from: its own native view and browser hold (the main window's hold skips that session, so the agent sees one target) keep that session the agent's target, and `native_browser_bridge.rs` routes the session's requests there first. Every operation, `open` included, requires the window shown and not minimized; hiding it retires the document's refs. Another tab takes the preview only through the revision-checked **Open here**, which closes the window; **Go to tab** raises it. The view is recreated on detach and re-dock, like a session switch. The pressed toggle or the session header's preview toggle docks it back into its tab; closing the window closes the preview. One window (`keep_running`) serves the run, so hiding it never reports a close. The floating toolbar omits Comment mode and the viewport picker.
 - Typed/restored URLs accept credential-free HTTP(S); file and application schemes remain blocked (`policy.rs`). Camera, microphone, geolocation and notifications remain denied on every host.
