@@ -14,6 +14,72 @@ pub(crate) enum TabHoldState {
     Closed,
 }
 
+/// Browser authority belongs to the connected project occurrence, independently of its selection.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend)> {
+    let launcher = s.screen.launcher();
+    s.workspace.iter().flat_map(move |ui| {
+        ui.entries
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, entry)| {
+                let Tab::Workspace(saved) = &entry.saved else {
+                    return None;
+                };
+                let project = entry.project.as_ref()?;
+                let binding = entry.binding.as_ref()?;
+                let same_server = launcher.is_some_and(|l| {
+                    l.connection.as_ref().is_some_and(|current| {
+                        current.base == binding.base
+                            && current.client.same_connection(&binding.client)
+                    }) || (saved.backend_id.is_none() && l.local_connection())
+                });
+                if same_server && launcher.is_some_and(|l| l.authentication_required)
+                    || !codenomad_client::http::is_loopback_http_url(&binding.base)
+                    || (saved.backend_id.is_some() && !binding.client.relayed())
+                {
+                    return None;
+                }
+                if index == ui.active {
+                    let l = launcher?;
+                    let current = l.connection.as_ref()?;
+                    if l.project.as_ref().map(|p| &p.id) != Some(&project.id)
+                        || l.authentication_required
+                        || s.stream_offline
+                        || !current.client.same_connection(&binding.client)
+                        || s.files.as_ref().is_some_and(|files| files.stopped)
+                    {
+                        return None;
+                    }
+                } else if inactive_tab_hold_state(s, &entry.key, Some(&project.id))
+                    != TabHoldState::Live
+                {
+                    return None;
+                }
+                Some((
+                    entry.key.as_str(),
+                    Backend {
+                        workspace: project.id.clone(),
+                        session: String::new(),
+                        session_directory: None,
+                        ..binding.clone()
+                    },
+                ))
+            })
+    })
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn browser_sessions<'a>(s: &'a State, tab: &str) -> impl Iterator<Item = &'a str> {
+    let entry = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.iter().find(|e| e.key == tab));
+    entry
+        .into_iter()
+        .flat_map(|entry| entry.idle_markers.live_sessions())
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) fn inactive_tab_hold_state(
     s: &State,

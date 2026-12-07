@@ -143,7 +143,7 @@ fn apply_bounds(inner: &Rc<RefCell<Inner>>, bounds: Bounds, scale: f64) {
         if guard.disposed || guard.last_bounds == Some(bounds) {
             return;
         }
-        match guard.controller.clone() {
+        match guard.controller.clone().filter(|_| guard.webview.is_some()) {
             Some(controller) => controller,
             None => {
                 guard.pending.set_bounds(bounds, scale);
@@ -173,10 +173,10 @@ fn apply_visible(inner: &Rc<RefCell<Inner>>, visible: bool) {
         if guard.disposed {
             return;
         }
-        if guard.last_visible == Some(visible) && guard.controller.is_some() {
+        if guard.last_visible == Some(visible) && guard.webview.is_some() {
             return;
         }
-        match guard.controller.clone() {
+        match guard.controller.clone().filter(|_| guard.webview.is_some()) {
             Some(controller) => controller,
             None => {
                 guard.pending.set_visible(visible);
@@ -397,7 +397,7 @@ impl PlatformWebView {
             events: VecDeque::new(),
             wake,
         }));
-        Self::start_environment(parent_hwnd, &storage_directory, inner)
+        Self::start_environment(parent_hwnd, &storage_directory, inner, None)
     }
 
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
@@ -442,13 +442,19 @@ impl PlatformWebView {
             events: VecDeque::new(),
             wake,
         }));
-        Self::start_environment(parent_hwnd, &config.storage_directory, inner)
+        Self::start_environment(
+            parent_hwnd,
+            &config.storage_directory,
+            inner,
+            config.initial_mobile,
+        )
     }
 
     fn start_environment(
         parent_hwnd: isize,
         storage_directory: &std::path::Path,
         inner: Rc<RefCell<Inner>>,
+        initial_mobile: Option<[u32; 2]>,
     ) -> Result<Self, WebViewError> {
         let parent = HWND(parent_hwnd as *mut c_void);
         let user_data = storage_directory.to_string_lossy().into_owned();
@@ -459,6 +465,8 @@ impl PlatformWebView {
             .is_ok_and(|g| g.kind == ViewKind::OfflineHtml);
 
         let env_inner = Rc::clone(&inner);
+        let mobile: Rc<RefCell<mobile::Mobile>> = Rc::default();
+        let env_mobile = mobile.clone();
         let env_handler =
             CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |hr, env| {
                 let disposed = env_inner.try_borrow().map(|g| g.disposed).unwrap_or(true);
@@ -479,9 +487,16 @@ impl PlatformWebView {
                 };
 
                 let ctrl_inner = Rc::clone(&env_inner);
+                let ctrl_mobile = env_mobile.clone();
                 let ctrl_handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
                     move |hr, controller| {
-                        on_controller_created(&ctrl_inner, hr, controller);
+                        on_controller_created(
+                            &ctrl_inner,
+                            hr,
+                            controller,
+                            &ctrl_mobile,
+                            initial_mobile,
+                        );
                         Ok(())
                     },
                 ));
@@ -525,7 +540,7 @@ impl PlatformWebView {
 
         Ok(Self {
             inner,
-            mobile: Rc::default(),
+            mobile,
             comment_world: Rc::default(),
         })
     }
@@ -713,6 +728,8 @@ fn on_controller_created(
     inner: &Rc<RefCell<Inner>>,
     hr: windows_core::Result<()>,
     controller: Option<ICoreWebView2Controller>,
+    mobile: &Rc<RefCell<mobile::Mobile>>,
+    initial_mobile: Option<[u32; 2]>,
 ) {
     let disposed = inner.try_borrow().map(|g| g.disposed).unwrap_or(true);
     if disposed {
@@ -767,12 +784,32 @@ fn on_controller_created(
         diagnostics::install(&webview, &diag_buffer);
     }
 
+    if let Ok(mut guard) = inner.try_borrow_mut() {
+        guard.controller = Some(controller);
+        guard.last_visible = Some(false);
+    } else {
+        return;
+    }
+    if let Some(size) = initial_mobile {
+        let inner = inner.clone();
+        let target = webview.clone();
+        mobile::Mobile::initialize(mobile, &webview, size, move |ready| {
+            if ready {
+                finish_start(&inner, target);
+            } else if let Ok(mut guard) = inner.try_borrow_mut() {
+                guard.push_event(WebViewEvent::InitFailed(WebViewError::RuntimeInitFailed));
+            }
+        });
+    } else {
+        finish_start(inner, webview);
+    }
+}
+
+fn finish_start(inner: &Rc<RefCell<Inner>>, webview: ICoreWebView2) {
     let (pending_url, pending_html, pending_bounds, pending_visible) = match inner.try_borrow_mut()
     {
-        Ok(mut guard) => {
-            guard.controller = Some(controller);
+        Ok(mut guard) if !guard.disposed => {
             guard.webview = Some(webview);
-            guard.last_visible = Some(false);
             (
                 guard.pending.navigate_url.take(),
                 guard.pending.load_html.take(),
@@ -780,7 +817,7 @@ fn on_controller_created(
                 guard.pending.visible,
             )
         }
-        Err(_) => return,
+        _ => return,
     };
 
     if let Some((bounds, scale)) = pending_bounds {

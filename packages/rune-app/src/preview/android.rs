@@ -122,6 +122,7 @@ impl PlatformHost {
             storage_directory: PathBuf::new(),
             data_store_identifier: [0u8; 16],
             initial_url: url.to_owned(),
+            initial_mobile: None,
             restricted,
             initial_cookies,
             allowed_path_prefix,
