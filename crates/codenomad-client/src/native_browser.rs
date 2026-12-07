@@ -74,7 +74,8 @@ pub async fn next_native_browser_request(
         return Ok(None);
     }
     Ok(Some(
-        crate::backend::read_json_limited(response, 128 * 1024).await?,
+        // Uploads carry up to 5 MiB of file bytes as base64 through the owned hold channel.
+        crate::backend::read_json_limited(response, 8 * 1024 * 1024).await?,
     ))
 }
 

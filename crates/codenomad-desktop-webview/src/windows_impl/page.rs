@@ -65,6 +65,14 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
             json!({ "backendNodeId": node }),
         )),
         PageOp::Geometry { node } => Ok(("DOM.getContentQuads", json!({ "backendNodeId": node }))),
+        PageOp::DescribeFileInput { node } => Ok((
+            "DOM.describeNode",
+            json!({ "backendNodeId": node, "depth": 0 }),
+        )),
+        PageOp::SetFileInputFiles { node, files } => Ok((
+            "DOM.setFileInputFiles",
+            json!({ "backendNodeId": node, "files": files }),
+        )),
         PageOp::Call {
             function,
             handle,
@@ -202,6 +210,26 @@ fn normalize_result(op: &PageOp, raw: Value) -> Value {
             Value::Object(result)
         }
         PageOp::HitTest { .. } => optional("node", raw.get("backendNodeId")),
+        PageOp::DescribeFileInput { .. } => {
+            let node = &raw["node"];
+            let attrs = node["attributes"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let (pairs, _) = attrs.as_chunks::<2>();
+            let attr = |name| {
+                pairs
+                    .iter()
+                    .find(|pair| pair[0] == name)
+                    .and_then(|pair| pair[1].as_str())
+            };
+            json!({
+                "fileInput": node["localName"] == "input" && attr("type").is_some_and(|t| t.eq_ignore_ascii_case("file")),
+                "multiple": attr("multiple").is_some(),
+                "directory": attr("webkitdirectory").is_some(),
+                "disabled": attr("disabled").is_some(),
+            })
+        }
         PageOp::History => {
             let entries = raw["entries"]
                 .as_array()
@@ -394,6 +422,29 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_input_operations_use_the_exact_backend_node_and_paths() {
+        let (method, params) = cdp_call(&PageOp::DescribeFileInput { node: 42 }).unwrap();
+        assert_eq!(method, "DOM.describeNode");
+        assert_eq!(params["backendNodeId"], 42);
+        let input = normalize_result(
+            &PageOp::DescribeFileInput { node: 42 },
+            json!({
+                "node": {"localName":"input","attributes":["type","FILE","multiple",""]}
+            }),
+        );
+        assert_eq!(input["fileInput"], true);
+        assert_eq!(input["multiple"], true);
+        let paths = vec![r"C:\temp\CV résumé.pdf".to_owned()];
+        let (method, params) = cdp_call(&PageOp::SetFileInputFiles {
+            node: 42,
+            files: paths.clone(),
+        })
+        .unwrap();
+        assert_eq!(method, "DOM.setFileInputFiles");
+        assert_eq!(params, json!({"backendNodeId":42,"files":paths}));
+    }
 
     #[test]
     fn hit_test_adds_layout_viewport_scroll_offset() {

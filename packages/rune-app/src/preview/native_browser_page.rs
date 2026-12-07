@@ -22,6 +22,8 @@ pub(super) trait PageRunner {
     fn resolve_ref(&mut self, reference: &str) -> impl Future<Output = Result<u64, String>>;
     fn check(&mut self) -> impl Future<Output = Result<String, String>>;
     fn op(&mut self, op: PageOp) -> impl Future<Output = Result<Value, String>>;
+    fn set_files(&mut self, node: u64, files: Value)
+    -> impl Future<Output = Result<Value, String>>;
     fn snapshot(&mut self, command: Value) -> impl Future<Output = Result<Value, String>>;
     fn diagnostics(&mut self, after: u64) -> impl Future<Output = Result<Value, String>>;
     fn end(&mut self) -> impl Future<Output = ()>;
@@ -33,6 +35,7 @@ pub(super) fn is_page_action(action: &str) -> bool {
         "snapshot"
             | "screenshot"
             | "click"
+            | "upload"
             | "hover"
             | "drag"
             | "type"
@@ -145,6 +148,46 @@ struct Session<'a, R: PageRunner> {
 }
 
 impl<R: PageRunner> Session<'_, R> {
+    async fn upload(&mut self, command: &Value) -> Result<Value, String> {
+        if !self.is_cdp {
+            return Err("File uploads are not supported on this platform".into());
+        }
+        let reference = req_ref(command, "ref")?;
+        let files = command["files"]
+            .as_array()
+            .filter(|files| (1..=8).contains(&files.len()))
+            .ok_or("Upload requires one to eight files")?;
+        let node = self.runner.resolve_ref(reference).await?;
+        let input = self.runner.op(PageOp::DescribeFileInput { node }).await?;
+        if input["fileInput"] != true {
+            return Err(format!(
+                "{reference} is not a file input. Take a new snapshot and use the file input ref."
+            ));
+        }
+        if input["directory"] == true {
+            return Err(format!(
+                "{reference} requires a folder. Use a file input that accepts files."
+            ));
+        }
+        if input["disabled"] == true {
+            return Err(format!("{reference} is disabled."));
+        }
+        if files.len() > 1 && input["multiple"] != true {
+            return Err(format!("{reference} only accepts one file."));
+        }
+        let sent = self.runner.set_files(node, command["files"].clone()).await;
+        // A form can submit or navigate on `change` before CDP acknowledges the files.
+        if sent.as_ref().is_err_and(|err| page_moved(err)) {
+            return Err(format!(
+                "The page changed during the upload to {reference}; the files may already be set or submitted. Take a new snapshot before uploading again."
+            ));
+        }
+        sent?;
+        self.input_delivered = true;
+        self.checkpoint().await?;
+        Ok(json!({ "url": self.url }))
+    }
+
     async fn checkpoint(&mut self) -> Result<(), String> {
         self.url = self.runner.check().await?;
         Ok(())
@@ -908,6 +951,7 @@ pub(super) async fn execute<R: PageRunner>(
                 .await
         }
         "click" => session.click(command).await,
+        "upload" => session.upload(command).await,
         "hover" => session.hover_target(command).await,
         "drag" => session.drag(command).await,
         "type" => session.type_text(command).await,
@@ -928,7 +972,9 @@ pub(super) async fn execute<R: PageRunner>(
     match result {
         Ok(value) => Ok(value),
         // Input that moved the page on (followed link, submitted form) succeeded.
-        Err(err) if matches!(action, "click" | "press") && delivered && page_moved(&err) => {
+        Err(err)
+            if matches!(action, "click" | "press" | "upload") && delivered && page_moved(&err) =>
+        {
             Ok(json!({ "url": url, "pageChanged": true }))
         }
         Err(err) => Err(err),
@@ -946,6 +992,7 @@ mod tests {
         refs: HashMap<String, u64>,
         ops: Vec<PageOp>,
         responses: VecDeque<Result<Value, String>>,
+        upload: Option<(u64, Value)>,
         check_errors: VecDeque<Result<String, String>>,
         ended: bool,
     }
@@ -958,6 +1005,7 @@ mod tests {
                 refs: HashMap::from([("e1".into(), 10), ("e2".into(), 20)]),
                 ops: Vec::new(),
                 responses: VecDeque::new(),
+                upload: None,
                 check_errors: VecDeque::new(),
                 ended: false,
             }
@@ -998,6 +1046,11 @@ mod tests {
             self.responses.pop_front().unwrap_or_else(|| Ok(json!({})))
         }
 
+        async fn set_files(&mut self, node: u64, files: Value) -> Result<Value, String> {
+            self.upload = Some((node, files));
+            Ok(json!({}))
+        }
+
         async fn snapshot(&mut self, _command: Value) -> Result<Value, String> {
             Ok(json!({ "snapshot": "- button \"Go\" [e1]", "collapsed": false, "url": self.url }))
         }
@@ -1011,6 +1064,49 @@ mod tests {
         async fn end(&mut self) {
             self.ended = true;
         }
+    }
+
+    #[test]
+    fn upload_targets_the_snapshotted_file_input_and_refuses_other_controls() {
+        crate::platform::block_on(async {
+            let files = json!([{"name":"CV.pdf","data":"YWJj"},{"name":"note.txt","data":""}]);
+            let command = json!({"action":"upload","ref":"e1","files":files});
+            let expires = Instant::now() + Duration::from_secs(5);
+            let mut mock = MockRunner::new(true);
+            mock.push_ok(json!({"fileInput":true,"multiple":true}));
+            execute(&mut mock, &command, expires).await.unwrap();
+            assert!(matches!(
+                mock.ops.first(),
+                Some(PageOp::DescribeFileInput { node: 10 })
+            ));
+            assert_eq!(mock.upload, Some((10, files)));
+
+            for (supported, input, reason) in [
+                (true, json!({"fileInput":false}), "not a file input"),
+                (true, json!({"fileInput":true}), "only accepts one file"),
+                (
+                    true,
+                    json!({"fileInput":true,"directory":true}),
+                    "requires a folder",
+                ),
+                (
+                    true,
+                    json!({"fileInput":true,"disabled":true}),
+                    "is disabled",
+                ),
+                (false, json!({}), "not supported"),
+            ] {
+                let mut mock = MockRunner::new(supported);
+                mock.push_ok(input);
+                assert!(
+                    execute(&mut mock, &command, expires)
+                        .await
+                        .unwrap_err()
+                        .contains(reason)
+                );
+                assert!(mock.upload.is_none());
+            }
+        });
     }
 
     #[test]

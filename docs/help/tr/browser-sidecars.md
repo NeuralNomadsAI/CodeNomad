@@ -40,6 +40,8 @@ Bir masaüstü penceresi bir konuşmayı gösterdiği sürece, konuşmanın ajan
 
 Ajan önizlemede işlem yapmadan veya ekran görüntüsü almadan önce bir anlık görüntü alır. Önizleme değişirse komut başka bir önizlemeyi kullanmak yerine durur.
 
+Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Rune önizlemesindeki bir forma dosya ekleyebilir. Araç, OpenCode'un çalıştığı bilgisayardan en fazla sekiz dosya (toplam 5 MiB) kabul eder ve bu dosyaları okuma izni gerektirir.
+
 | İstemci | Önizleme uygulaması | Ajan tarayıcı otomasyonu | Mobil ön ayarlar |
 | --- | --- | --- | --- |
 | Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |

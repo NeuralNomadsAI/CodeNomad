@@ -40,6 +40,8 @@ Mientras una ventana de escritorio muestra una conversación, sus agentes pueden
 
 El agente toma una instantánea antes de interactuar con la vista previa o capturarla. Si la vista previa cambia, el comando se detiene en lugar de usar otra.
 
+En Windows, un agente puede adjuntar archivos a un formulario en la vista previa de Rune con `browser.files.upload`, sin abrir el selector de archivos. La herramienta admite hasta ocho archivos del equipo donde se ejecuta OpenCode (5 MiB en total) y requiere permiso para leerlos.
+
 | Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
 | --- | --- | --- | --- |
 | Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |

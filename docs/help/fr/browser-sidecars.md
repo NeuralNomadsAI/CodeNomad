@@ -40,6 +40,8 @@ Tant qu’une fenêtre de bureau affiche une conversation, ses agents peuvent ou
 
 L’agent prend un instantané avant d’agir sur l’aperçu ou de le capturer. Si l’aperçu change, la commande s’arrête au lieu de viser un autre aperçu.
 
+Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aperçu Rune avec `browser.files.upload`, sans ouvrir le sélecteur de fichiers. L’outil accepte jusqu’à huit fichiers de la machine où tourne OpenCode (5 Mio au total) et nécessite l’autorisation de les lire.
+
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
 | Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité de pixels |

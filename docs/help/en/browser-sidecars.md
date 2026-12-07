@@ -40,6 +40,8 @@ While a desktop window shows a conversation, its agents can open, navigate and s
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 
+On Windows, an agent can attach files to a form in the Rune preview with `browser.files.upload` without opening a file picker. It takes up to eight files from the machine running OpenCode (5 MiB total) and requires permission to read them.
+
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
 | Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate and snapshot for the visible owned session preview | Android/Chromium identity, touch and pixel-density emulation |

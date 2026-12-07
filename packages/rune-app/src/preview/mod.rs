@@ -31,6 +31,8 @@ mod native_browser_keys;
 mod native_browser_page;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native_browser_snapshot;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod native_browser_upload;
 pub(crate) mod owners;
 pub(crate) mod state;
 #[cfg(all(
