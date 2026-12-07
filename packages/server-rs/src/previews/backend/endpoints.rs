@@ -502,6 +502,14 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     let code = match response.status() {
                         Status::NOT_FOUND | Status::METHOD_NOT_ALLOWED => "pairing_unavailable",
                         Status::TOO_MANY_REQUESTS => "pairing_rate_limited",
+                        Status::CONFLICT => {
+                            let body = crate::opencode::read_json(response, 4096).await.ok();
+                            if body.is_some_and(|body| body["code"] == "approval_full") {
+                                "approval_full"
+                            } else {
+                                "pairing_expired"
+                            }
+                        }
                         _ => "pairing_expired",
                     };
                     return Some(endpoint_error(Status::CONFLICT, code));

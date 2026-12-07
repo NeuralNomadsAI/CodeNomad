@@ -1,6 +1,6 @@
 use super::{Launcher, Reply, State, TextEdit, Tx};
 use crate::{components::button_tx, screen, strings::t};
-use codenomad_client::{Receiver, bounded, device_approval};
+use codenomad_client::{Receiver, Sender, bounded, device_approval};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, launcher as theme,
@@ -16,9 +16,85 @@ pub(super) struct AccessRequest {
 }
 
 impl AccessRequest {
+    #[cfg(all(test, feature = "test-support"))]
+    pub(super) fn has_code_for_test(&self) -> bool {
+        self.code.is_some()
+    }
+
     pub(super) fn active(&self) -> bool {
         self.incoming.is_some()
     }
+
+    pub(super) fn begin(&mut self) -> Sender<String> {
+        let (out, incoming) = bounded(1);
+        *self = Self {
+            incoming: Some(incoming),
+            ..Default::default()
+        };
+        out
+    }
+
+    pub(super) fn poll(&mut self) -> bool {
+        let Some(code) = self.incoming.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            return false;
+        };
+        self.code = Some(code);
+        true
+    }
+
+    pub(super) fn toggle_info(&mut self) {
+        self.info = !self.info;
+    }
+
+    pub(super) fn waiting_view(&self, toggle: impl Fn(&mut State) + 'static) -> Option<El> {
+        if !self.active() {
+            return None;
+        }
+        let Some(code) = &self.code else {
+            return Some(theme::status_text(t("rune.loading")));
+        };
+        let label = t("remoteControl.approval.code");
+        Some(
+            col()
+                .separate(Space::Xs)
+                .child(text(label))
+                .child(
+                    text(code)
+                        .literal_direction()
+                        .label(&format!("{label}: {code}")),
+                )
+                .child(
+                    layout::action_row()
+                        .child(theme::status_text(t("remoteControl.approval.waiting")))
+                        .child(info_tip(
+                            t("remoteControl.approval.waiting"),
+                            t("remoteControl.approval.help"),
+                            self.info,
+                            toggle,
+                        )),
+                ),
+        )
+    }
+}
+
+pub(super) async fn saved_link(
+    origin: &str,
+    code: Sender<String>,
+    wake: &rune::Waker,
+    #[cfg(all(test, feature = "test-support"))] loopback: Option<&str>,
+) -> Result<String, device_approval::Error> {
+    #[cfg(all(test, feature = "test-support"))]
+    let request = match loopback {
+        Some(base) => device_approval::Request::create_saved_loopback(origin, base).await?,
+        None => device_approval::Request::create_saved(origin).await?,
+    };
+    #[cfg(not(all(test, feature = "test-support")))]
+    let request = device_approval::Request::create_saved(origin).await?;
+    code.send(request.code().to_owned())
+        .await
+        .map_err(|_| device_approval::Error::Unavailable)?;
+    wake();
+    request.wait_saved().await
 }
 
 pub(super) fn available(l: &Launcher) -> bool {
@@ -51,11 +127,7 @@ fn request(s: &mut State, _: &mut Tx) {
     l.password_required = false;
     let expected_server = l.connection.as_ref().and(l.server_id.clone());
     let store_dir = l.pairing_store_dir();
-    let (out, incoming) = bounded(1);
-    l.access_request = AccessRequest {
-        incoming: Some(incoming),
-        ..Default::default()
-    };
+    let out = l.access_request.begin();
     let wake = l.wake.clone();
     l.launch_job("remoteBrowse.pairingUnavailable", true, async move {
         let result = async {
@@ -93,17 +165,7 @@ fn cancel(s: &mut State, _: &mut Tx) {
 }
 
 pub(super) fn poll(l: &mut Launcher) -> bool {
-    if let Some(code) = l
-        .access_request
-        .incoming
-        .as_ref()
-        .and_then(|rx| rx.try_recv().ok())
-    {
-        l.access_request.code = Some(code);
-        true
-    } else {
-        false
-    }
+    l.access_request.poll()
 }
 
 pub(super) fn view(s: &State, l: &Launcher, busy: bool) -> Option<El> {
@@ -118,35 +180,19 @@ pub(super) fn view(s: &State, l: &Launcher, busy: bool) -> Option<El> {
             )
         });
     }
-    let mut card = col().separate(Space::Xs);
-    if let Some(code) = &l.access_request.code {
-        let label = t("remoteControl.approval.code");
-        card = card
-            .child(text(label))
-            .child(
-                text(code)
-                    .literal_direction()
-                    .label(&format!("{label}: {code}")),
-            )
-            .child(
-                layout::action_row()
-                    .child(theme::status_text(t("remoteControl.approval.waiting")))
-                    .child(info_tip(
-                        t("remoteControl.approval.waiting"),
-                        t("remoteControl.approval.help"),
-                        l.access_request.info,
-                        |s: &mut State| {
-                            if let Some(l) = s.screen.launcher_mut() {
-                                l.access_request.info = !l.access_request.info;
-                            }
-                        },
-                    )),
-            );
-    }
-    Some(card.child(button_tx(
-        "cancel-device-access",
-        t("alertDialog.actions.cancel"),
-        false,
-        screen::action_tx(scope, cancel),
-    )))
+    Some(
+        col()
+            .separate(Space::Xs)
+            .children(l.access_request.waiting_view(|s| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.access_request.toggle_info();
+                }
+            }))
+            .child(button_tx(
+                "cancel-device-access",
+                t("alertDialog.actions.cancel"),
+                false,
+                screen::action_tx(scope, cancel),
+            )),
+    )
 }

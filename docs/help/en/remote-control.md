@@ -25,8 +25,8 @@ To pair again, paste the new link into the connection form on the server or proj
 
 ## Add a device from a paired one {#add-device-from-paired-one}
 
-1. Open the Remote Control address on the new device and choose **Request access**. In the native connection screen, enter the address in **Server address or link**. On desktop, launch Rune with `RUNE_BACKEND` set to the Remote Control address to open the direct connection screen.
-2. On a paired device connected to the same address, open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline.
+1. On the new device, open the Remote Control address in a browser, or enter it in Rune under **Browse → Server address or link**, then choose **Request access**. If Rune is at its initial connection screen, use **Server address or link**.
+2. On a paired device connected to the same address, open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
 
 Requests expire after three minutes. Keep CodeNomad open on a paired device to see the in-app notice.
 

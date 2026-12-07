@@ -419,7 +419,7 @@ async fn admit_inner(
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let catalog_ok = in_catalog(&method, &path);
     let device_approval = channel.ingress
-        && !has_server_header
+        && (!has_server_header || server_authenticated)
         && !h.contains_key("x-codenomad-server-pairing")
         && devices::approval::paired(&path, &method);
     if (is_host_only_path(&path, &method) && !preview_ui && !device_approval)
@@ -429,7 +429,7 @@ async fn admit_inner(
     }
     // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
     // paired browsers are filtered by `is_host_only_path` above and reach mounted non-host routes directly.
-    if server && !server_memory && !catalog_ok {
+    if server && !server_memory && !catalog_ok && !device_approval {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
@@ -491,7 +491,12 @@ async fn admit_inner(
     };
     let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
     // A paired server reaches live voice only as itself, relaying its own window's session.
-    if paired_server && ((!server_memory && !catalog_ok) || remote_logout || (live_voice_upgrade && !server)) {
+    if (device_approval && server != paired_server)
+        || (paired_server
+            && ((!server_memory && !catalog_ok && !device_approval)
+                || remote_logout
+                || (live_voice_upgrade && !server)))
+    {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if live_voice_upgrade && (!origin_ok || (server && !paired_server)) {

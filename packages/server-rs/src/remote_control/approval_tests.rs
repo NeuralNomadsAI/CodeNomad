@@ -115,6 +115,96 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn device_approval_saved_server_approves_and_redeems_only_on_the_server_pairing_channel() {
+    let fx = Fixture::new(true).await;
+    let server_pair = |code: &str| {
+        fx.at(Method::POST, "/api/remote-control/server-pair")
+            .header("x-codenomad-server-pairing", "1")
+            .json(&json!({"code":code,"hostName":"Family relay"}))
+    };
+    let first = server_pair(fx.first_link.split_once('#').unwrap().1)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let cookie = |receipt: &Value| format!("{}={}", auth::devices::COOKIE, receipt["credential"].as_str().unwrap());
+    let approver = cookie(&first);
+    let paired = |method: Method, path: &str| {
+        fx.at(method, path).header("x-codenomad-server-request", "1").header(header::COOKIE, &approver)
+    };
+    let meta = paired(Method::GET, "/api/meta")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(meta["capabilities"].as_array().unwrap().iter().any(|cap| cap == "device-approval"));
+
+    let request = fx
+        .at_from(&fx.requester, Method::POST, ROOT)
+        .header(header::ORIGIN, &fx.origin)
+        .header("x-codenomad-device-request", "saved-server")
+        .header(header::USER_AGENT, "CodeNomad (Android)")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let proof = request["proof"].as_str().unwrap();
+    assert_eq!(proof.len(), 32);
+    assert_eq!(server_pair(proof).send().await.unwrap().status(), Status::UNAUTHORIZED);
+    let snapshot =
+        paired(Method::GET, ROOT).send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    assert_eq!(snapshot["pending"]["device"], "Android · CodeNomad");
+    let decide = json!({"action":"approve","id":snapshot["pending"]["id"],"code":request["code"]});
+    assert_eq!(
+        fx.post(DECISION).header(header::COOKIE, &approver).json(&decide).send().await.unwrap().status(),
+        Status::NOT_FOUND,
+        "a relay credential uses the server-device protocol"
+    );
+    assert_eq!(paired(Method::POST, DECISION).json(&decide).send().await.unwrap().status(), Status::NO_CONTENT);
+    let claim = fx.claim(&request["proof"]).await;
+    assert!(claim.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(claim.json::<Value>().await.unwrap()["state"], "approvedForServer");
+    let snapshot = paired(Method::GET, ROOT).send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(snapshot["devices"].as_array().unwrap().len(), 1, "the relay has not redeemed the grant");
+    assert_eq!(
+        fx.post("/api/remote-control/pair").json(&json!({"code":proof})).send().await.unwrap().status(),
+        Status::UNAUTHORIZED
+    );
+    let receipt = server_pair(proof).send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    assert_eq!(receipt["device"]["approvedBy"], "CodeNomad · Family relay");
+    assert_eq!(server_pair(proof).send().await.unwrap().status(), Status::UNAUTHORIZED);
+    assert_eq!(fx.claim(&request["proof"]).await.status(), Status::GONE);
+    let new_device = Client::builder().no_proxy().build().unwrap();
+    let auth = fx
+        .at_from(&new_device, Method::GET, "/api/auth/status")
+        .header(header::COOKIE, cookie(&receipt))
+        .header("x-codenomad-server-request", "1")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(auth["authenticated"], true);
+    assert_eq!(paired(Method::DELETE, ROOT).send().await.unwrap().status(), Status::NOT_FOUND);
+    stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
 async fn device_approval_tunnel_lifecycle_keeps_secrets_with_the_requester() {
     let fx = Fixture::new(true).await;
     assert_eq!(fx.post(ROOT).send().await.unwrap().status(), Status::SERVICE_UNAVAILABLE, "first device needs a link");

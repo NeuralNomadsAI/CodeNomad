@@ -108,8 +108,15 @@ pub async fn decide(backend: &Backend, id: &str, code: Option<&str>) -> Result<(
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Request {
     origin: String,
+    base: String,
     client: reqwest::Client,
     ticket: Ticket,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum Approved {
+    Device(String),
+    SavedServer,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -137,7 +144,26 @@ pub fn https_origin(address: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 impl Request {
     pub async fn create(address: &str) -> Result<Self, Error> {
+        Self::create_request(address, false, None).await
+    }
+
+    pub async fn create_saved(address: &str) -> Result<Self, Error> {
+        Self::create_request(address, true, None).await
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn create_saved_loopback(address: &str, base: &str) -> Result<Self, Error> {
+        let base = crate::http::loopback_endpoint(base).map_err(|_| Error::Unavailable)?;
+        Self::create_request(address, true, Some(base)).await
+    }
+
+    async fn create_request(
+        address: &str,
+        saved: bool,
+        base: Option<String>,
+    ) -> Result<Self, Error> {
         let origin = https_origin(address).ok_or(Error::Unavailable)?;
+        let base = base.unwrap_or_else(|| origin.clone());
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -145,25 +171,33 @@ impl Request {
             .timeout(crate::http::REQUEST_TIMEOUT)
             .build()
             .map_err(|_| Error::Unavailable)?;
-        let response = client
-            .post(format!("{origin}{ROOT}"))
-            .header(reqwest::header::ORIGIN, &origin)
-            .send()
-            .await
-            .map_err(|_| Error::Unavailable)?;
+        let request = client
+            .post(format!("{}{ROOT}", base.trim_end_matches('/')))
+            .header(reqwest::header::ORIGIN, &origin);
+        let request = if saved {
+            request.header("x-codenomad-device-request", "saved-server")
+        } else {
+            request
+        };
+        let response = request.send().await.map_err(|_| Error::Unavailable)?;
         let ticket: Ticket = decode(checked(response).await?).await?;
         if ticket.code.len() != 6
             || !ticket
                 .code
                 .bytes()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-            || !crate::pairing::is_valid_device_credential(&ticket.proof)
+            || ticket.proof.len() != if saved { 32 } else { 43 }
+            || !ticket
+                .proof
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
             || !(1..=300).contains(&ticket.expires_in)
         {
             return Err(Error::Unavailable);
         }
         Ok(Self {
             origin,
+            base,
             client,
             ticket,
         })
@@ -174,46 +208,58 @@ impl Request {
     }
 
     pub async fn wait(self) -> Result<crate::pairing::PairedConnection, Error> {
-        using_poll(self).await
+        let Approved::Device(token) = self.poll().await? else {
+            return Err(Error::Unavailable);
+        };
+        let backend = Backend::connect_with_device_cookie(&self.origin, &token)
+            .map_err(|_| Error::Unavailable)?;
+        Ok(crate::pairing::PairedConnection::new(
+            backend,
+            self.origin,
+            token,
+        ))
     }
-}
 
-#[cfg(not(target_arch = "wasm32"))]
-async fn using_poll(request: Request) -> Result<crate::pairing::PairedConnection, Error> {
-    use std::time::{Duration, Instant};
-    let until = Instant::now() + Duration::from_secs(request.ticket.expires_in);
-    loop {
-        let remaining = until.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(Error::Expired);
-        }
-        let response = request
-            .client
-            .post(format!("{}{ROOT}/claim", request.origin))
-            .header(reqwest::header::ORIGIN, &request.origin)
-            .timeout(remaining.min(crate::http::REQUEST_TIMEOUT))
-            .json(&json!({"proof":request.ticket.proof}))
-            .send()
-            .await;
-        if let Ok(response) = response {
-            let response = checked(response).await?;
-            let token = crate::pairing::extract_device_cookie(response.headers());
-            match decode::<Value>(response).await?["state"].as_str() {
-                Some("pending") => {}
-                Some("refused") => return Err(Error::Refused),
-                Some("approved") => {
-                    let token = token.ok_or(Error::Unavailable)?;
-                    let backend = Backend::connect_with_device_cookie(&request.origin, &token)
-                        .map_err(|_| Error::Unavailable)?;
-                    return Ok(crate::pairing::PairedConnection::new(
-                        backend,
-                        request.origin,
-                        token,
-                    ));
-                }
-                _ => return Err(Error::Unavailable),
+    /// The home server redeems this link using its usual saved-server pairing exchange.
+    pub async fn wait_saved(self) -> Result<String, Error> {
+        let Approved::SavedServer = self.poll().await? else {
+            return Err(Error::Unavailable);
+        };
+        Ok(format!("{}/remote-pair#{}", self.origin, self.ticket.proof))
+    }
+
+    async fn poll(&self) -> Result<Approved, Error> {
+        use std::time::{Duration, Instant};
+        let until = Instant::now() + Duration::from_secs(self.ticket.expires_in);
+        loop {
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::Expired);
             }
+            let response = self
+                .client
+                .post(format!("{}{ROOT}/claim", self.base.trim_end_matches('/')))
+                .header(reqwest::header::ORIGIN, &self.origin)
+                .timeout(remaining.min(crate::http::REQUEST_TIMEOUT))
+                .json(&json!({"proof":self.ticket.proof}))
+                .send()
+                .await;
+            if let Ok(response) = response {
+                let response = checked(response).await?;
+                let token = crate::pairing::extract_device_cookie(response.headers());
+                match decode::<Value>(response).await?["state"].as_str() {
+                    Some("pending") => {}
+                    Some("refused") => return Err(Error::Refused),
+                    Some("approved") => {
+                        return token.map(Approved::Device).ok_or(Error::Unavailable);
+                    }
+                    Some("approvedForServer") if token.is_none() => {
+                        return Ok(Approved::SavedServer);
+                    }
+                    _ => return Err(Error::Unavailable),
+                }
+            }
+            crate::runtime::sleep(Duration::from_secs(2)).await;
         }
-        crate::runtime::sleep(Duration::from_secs(2)).await;
     }
 }

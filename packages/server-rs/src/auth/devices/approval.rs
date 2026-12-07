@@ -5,11 +5,7 @@ use super::{
 };
 use crate::{
     Shared,
-    auth::{
-        Principal,
-        remote::{BrowserDevice, DeviceAdmission},
-        tls::Channel,
-    },
+    auth::{Principal, remote::DeviceAdmission, tls::Channel},
 };
 use axum::{
     Extension, Json, Router,
@@ -23,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use subtle::ConstantTimeEq;
+
+mod saved;
+pub(super) use saved::exchange as exchange_saved_grant;
 
 const ROOT: &str = "/api/remote-control/device-requests";
 const CLAIM: &str = "/api/remote-control/device-requests/claim";
@@ -43,7 +42,7 @@ pub(in crate::auth) fn public(path: &str, method: &Method) -> bool {
     *method == Method::POST && matches!(path, ROOT | CLAIM)
 }
 
-pub(in crate::auth) fn paired(path: &str, method: &Method) -> bool {
+pub(crate) fn paired(path: &str, method: &Method) -> bool {
     (path == ROOT && matches!(*method, Method::GET | Method::HEAD)) || (path == DECISION && *method == Method::POST)
 }
 
@@ -63,6 +62,7 @@ struct Ticket {
     proof: [u8; 32],
     until: Instant,
     origin: String,
+    saved_server: bool,
 }
 
 impl Ticket {
@@ -81,7 +81,13 @@ struct Pending {
 
 struct Receipt {
     ticket: Ticket,
-    approved: Option<(Uuid, String)>,
+    approved: Option<Approved>,
+}
+
+#[derive(Clone)]
+enum Approved {
+    Device(Uuid, String),
+    SavedServer { approver: DeviceAdmission, name: String },
 }
 
 #[derive(Default)]
@@ -106,7 +112,7 @@ impl Requests {
         expired
     }
 
-    fn create(&mut self, origin: String, device: String, now: Instant) -> Result<Value, Refusal> {
+    fn create(&mut self, origin: String, device: String, saved_server: bool, now: Instant) -> Result<Value, Refusal> {
         self.prune(now);
         if self.pending.is_some() {
             return Err(Refusal::Pending);
@@ -114,7 +120,9 @@ impl Requests {
         if let Some(wait) = self.next_creation.and_then(|t| t.checked_duration_since(now)).filter(|d| !d.is_zero()) {
             return Err(Refusal::Limited(wait.as_secs().max(1)));
         }
-        let proof = URL_SAFE_NO_PAD.encode(entropy::<32>().map_err(|_| Refusal::Unavailable)?);
+        let secret = entropy::<32>().map_err(|_| Refusal::Unavailable)?;
+        // The relay redeems the 192-bit form through the existing server-pair exchange.
+        let proof = URL_SAFE_NO_PAD.encode(if saved_server { &secret[..24] } else { &secret[..] });
         let code: String = entropy::<6>()
             .map_err(|_| Refusal::Unavailable)?
             .into_iter()
@@ -122,7 +130,7 @@ impl Requests {
             .collect();
         self.pending = Some(Pending {
             details: Details { id: Uuid::new_v4(), device, created_at: crate::now() },
-            ticket: Ticket { proof: hash(&proof), until: now + LIFETIME, origin },
+            ticket: Ticket { proof: hash(&proof), until: now + LIFETIME, origin, saved_server },
             code: hash(&code),
             failures: 0,
             saving: false,
@@ -131,7 +139,7 @@ impl Requests {
         Ok(json!({"proof":proof, "code":code, "expiresIn":LIFETIME.as_secs()}))
     }
 
-    fn finish(&mut self, id: Uuid, approved: Option<(Uuid, String)>) {
+    fn finish(&mut self, id: Uuid, approved: Option<Approved>) {
         if self.pending.as_ref().is_some_and(|p| p.details.id == id) {
             let pending = self.pending.take().unwrap();
             if pending.ticket.until > Instant::now() {
@@ -201,7 +209,7 @@ async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel
     let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let result = {
         let mut d = devices.lock().unwrap();
-        if !available(&d) || !d.doc.devices.iter().any(|d| d.origin.is_none() && d.live() && !d.server) {
+        if !available(&d) || !d.doc.devices.iter().any(|d| d.origin.is_none() && d.live()) {
             Err(Refusal::Unavailable)
         } else if d.paired_count() >= 32 {
             Err(Refusal::Full)
@@ -212,7 +220,8 @@ async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel
             } else {
                 name
             };
-            d.approvals.create(channel.origin, name, Instant::now())
+            let saved_server = headers.get("x-codenomad-device-request").is_some_and(|v| v == "saved-server");
+            d.approvals.create(channel.origin, name, saved_server, Instant::now())
         }
     };
     match result {
@@ -238,7 +247,7 @@ async fn claim(
     let Some(devices) = app.devices.as_ref().filter(|_| enabled(&app, &channel)) else {
         return Refusal::Unavailable.into_response();
     };
-    if input.proof.len() != 43 {
+    if !matches!(input.proof.len(), 32 | 43) {
         return Refusal::Expired.into_response();
     }
     let proof = hash(&input.proof);
@@ -253,9 +262,18 @@ async fn claim(
     let Some(index) = d.approvals.receipts.iter().position(|r| r.ticket.matches(&proof, &channel, now)) else {
         return Refusal::Expired.into_response();
     };
-    match d.approvals.receipts[index].approved.take() {
-        Some((id, token)) if d.is_paired(id, None) => {
-            d.approvals.receipts.remove(index);
+    if let Some(Approved::SavedServer { approver, .. }) = &d.approvals.receipts[index].approved {
+        return json_response(if current_approver(&app, &d, *approver) {
+            json!({"state":"approvedForServer"})
+        } else {
+            json!({"state":"refused"})
+        });
+    }
+    if d.approvals.receipts[index].approved.is_none() {
+        return json_response(json!({"state":"refused"}));
+    }
+    match d.approvals.receipts.remove(index).and_then(|r| r.approved) {
+        Some(Approved::Device(id, token)) if d.is_paired(id, None) => {
             // The browser may have used this socket before signing out of a different device.
             (
                 [
@@ -271,17 +289,13 @@ async fn claim(
     }
 }
 
-fn fresh(app: &Shared, d: &Devices, principal: &Principal, admission: DeviceAdmission) -> bool {
-    principal.live().is_ok()
-        && d.is_paired(admission.id, None)
-        && !d.is_server_device(admission.id)
-        && app.previews.logout_epoch(admission.id) == admission.logout_epoch
+fn current_approver(app: &Shared, d: &Devices, admission: DeviceAdmission) -> bool {
+    d.is_paired(admission.id, None) && app.previews.logout_epoch(admission.id) == admission.logout_epoch
 }
 
 async fn snapshot(
     State(app): State<Shared>,
     Extension(channel): Extension<Channel>,
-    Extension(BrowserDevice(id)): Extension<BrowserDevice>,
     Extension(admission): Extension<DeviceAdmission>,
     Extension(principal): Extension<Principal>,
 ) -> Response {
@@ -289,7 +303,7 @@ async fn snapshot(
         return Refusal::Unavailable.into_response();
     };
     let d = devices.lock().unwrap();
-    if id != admission.id || !fresh(&app, &d, &principal, admission) {
+    if principal.live().is_err() || !current_approver(&app, &d, admission) {
         return Refusal::Unauthorized.into_response();
     }
     let pending = d
@@ -336,7 +350,6 @@ fn pending_for(p: &Pending, id: Uuid, channel: &Channel) -> bool {
 async fn decide(
     State(app): State<Shared>,
     Extension(channel): Extension<Channel>,
-    Extension(BrowserDevice(actor)): Extension<BrowserDevice>,
     Extension(admission): Extension<DeviceAdmission>,
     Extension(principal): Extension<Principal>,
     Json(input): Json<Decision>,
@@ -350,14 +363,25 @@ async fn decide(
     };
     let checked = {
         let mut d = devices.lock().unwrap();
-        if actor != admission.id || !fresh(&app, &d, &principal, admission) {
+        if principal.live().is_err() || !current_approver(&app, &d, admission) {
             return Refusal::Unauthorized.into_response();
         }
         if !d.approvals.pending.as_ref().is_some_and(|p| pending_for(p, id, &channel) && !p.saving) {
             return Refusal::Expired.into_response();
         }
         if let Some(code) = code {
-            check_code(&mut d, id, &code).map(Some)
+            match check_code(&mut d, id, &code) {
+                Ok(name) if d.approvals.pending.as_ref().is_some_and(|p| p.ticket.saved_server) => {
+                    if d.paired_count() >= 32 {
+                        d.approvals.finish(id, None);
+                        Err(Refusal::Full)
+                    } else {
+                        d.approvals.finish(id, Some(Approved::SavedServer { approver: admission, name }));
+                        Ok(None)
+                    }
+                }
+                checked => checked.map(Some),
+            }
         } else {
             d.approvals.finish(id, None);
             Ok(None)
@@ -370,7 +394,7 @@ async fn decide(
             return Status::NO_CONTENT.into_response();
         }
         Err(error) => {
-            if matches!(error, Refusal::Limited(_)) {
+            if matches!(error, Refusal::Limited(_) | Refusal::Full) {
                 changed(&app);
             }
             return error.into_response();
@@ -385,7 +409,7 @@ async fn decide(
                 return Err(Refusal::Unauthorized);
             }
             let d = app_at_write.devices.as_ref().unwrap().lock().unwrap();
-            if !fresh(&app_at_write, &d, &principal, admission) {
+            if principal.live().is_err() || !current_approver(&app_at_write, &d, admission) {
                 return Err(Refusal::Unauthorized);
             }
             if !d.approvals.pending.as_ref().is_some_and(|p| pending_for(p, id, &channel) && p.saving) {
@@ -394,7 +418,7 @@ async fn decide(
             let approver = doc
                 .devices
                 .iter()
-                .find(|d| d.id == actor && d.origin.is_none() && !d.server && d.live())
+                .find(|d| d.id == admission.id && d.origin.is_none() && d.live())
                 .ok_or(Refusal::Unauthorized)?;
             let (device, token) =
                 make_device(name, None, false, Some(approver.name.clone())).map_err(|_| Refusal::Unavailable)?;
@@ -411,7 +435,7 @@ async fn decide(
         {
             let mut d = devices.lock().unwrap();
             match &result {
-                Ok(approved) => d.approvals.finish(id, Some(approved.clone())),
+                Ok((device, token)) => d.approvals.finish(id, Some(Approved::Device(*device, token.clone()))),
                 Err(Refusal::Full) => d.approvals.finish(id, None),
                 Err(_) => {
                     if let Some(p) = d.approvals.pending.as_mut().filter(|p| p.details.id == id) {
@@ -437,7 +461,7 @@ fn device_approval_ticket_expires_on_its_own_channel() {
     let mut requests = Requests::default();
     let origin = "https://tunnel.example";
     let now = Instant::now();
-    let reply = requests.create(origin.into(), "Test device".into(), now).unwrap();
+    let reply = requests.create(origin.into(), "Test device".into(), false, now).unwrap();
     let proof = hash(reply["proof"].as_str().unwrap());
     let channel = Channel {
         origin: origin.into(),
@@ -452,5 +476,5 @@ fn device_approval_ticket_expires_on_its_own_channel() {
     assert!(!ticket.matches(&proof, &foreign, now));
     assert!(!ticket.matches(&proof, &channel, now + LIFETIME));
     assert!(requests.prune(now + LIFETIME));
-    assert!(requests.create(origin.into(), "Other device".into(), now + LIFETIME).is_ok());
+    assert!(requests.create(origin.into(), "Other device".into(), false, now + LIFETIME).is_ok());
 }

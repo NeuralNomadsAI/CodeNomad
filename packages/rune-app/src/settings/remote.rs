@@ -1110,12 +1110,8 @@ impl Remote {
                 .backend
                 .as_ref()
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
-        let approval_available = prefs.can_retry()
-            && !prefs.transport_lost()
-            && prefs.backend.as_ref().is_some_and(|b| {
-                b.client
-                    .supports(codenomad_client::device_approval::CAPABILITY)
-            });
+        let approval_available =
+            prefs.can_retry() && !prefs.transport_lost() && prefs.device_approval.available();
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);

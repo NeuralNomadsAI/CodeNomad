@@ -983,6 +983,9 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let devices = app.devices.as_ref().unwrap();
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
     if let Some(code) = code {
+        if server && let Some(response) = approval::exchange_saved_grant(&app, &channel, code).await {
+            return response;
+        }
         let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
         match exchange_async(
             &app,

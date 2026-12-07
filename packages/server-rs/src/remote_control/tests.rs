@@ -141,7 +141,7 @@ fn build_app(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: 
         dir.clone(),
         false,
         settings,
-        Value::Null,
+        if approval { json!({"capabilities":["remote-control"],"serverId":Uuid::new_v4()}) } else { Value::Null },
         native,
         PathBuf::new(),
         Some(devices),
@@ -152,6 +152,7 @@ fn build_app(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: 
     let remote_router = Router::new()
         .merge(auth::routes())
         .merge(auth::remote_routes())
+        .merge(if approval { crate::meta::routes() } else { Router::new() })
         .merge(crate::previews::routes())
         .layer(from_fn_with_state((app.clone(), None), auth::remote::admit))
         .with_state(app.clone());

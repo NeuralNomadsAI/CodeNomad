@@ -20,6 +20,7 @@ async fn read(
     State(app): State<Shared>,
     channel: Option<Extension<tls::Channel>>,
     browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
+    device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
@@ -53,7 +54,7 @@ async fn read(
             meta["previewsUnavailable"] = json!(true);
         }
     }
-    if browser.is_some()
+    if device.is_some()
         && channel.as_ref().is_some_and(|channel| crate::auth::devices::approval::enabled(&app, &channel.0))
         && let Some(capabilities) = meta["capabilities"].as_array_mut()
     {

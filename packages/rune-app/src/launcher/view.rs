@@ -147,6 +147,23 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
                 );
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            content =
+                content.children(l.access_request.waiting_view(screen::action(&scope, |s| {
+                    if let Some(l) = s.screen.launcher_mut() {
+                        l.access_request.toggle_info();
+                    }
+                })));
+            if !l.access_request.active() && launcher::saved_server::can_request_access(l) {
+                content = content.child(button_tx(
+                    "saved-server-request-device-access",
+                    t("remoteControl.approval.request"),
+                    busy,
+                    screen::action_tx(&scope, launcher::saved_server::request_access),
+                ));
+            }
+        }
         return theme::section_padding(
             content.child(
                 layout::action_row()

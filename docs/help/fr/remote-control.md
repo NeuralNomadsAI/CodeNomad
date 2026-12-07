@@ -25,8 +25,8 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 
 ## Ajouter un appareil depuis un appareil appairé {#add-device-from-paired-one}
 
-1. Ouvrez l’adresse de Contrôle à distance sur le nouvel appareil et choisissez **Demander l’accès**. Dans l’écran de connexion de l’application native, saisissez l’adresse dans **Adresse ou lien du serveur**. Sur ordinateur, lancez Rune avec l’adresse de Contrôle à distance dans `RUNE_BACKEND` pour ouvrir l’écran de connexion directe.
-2. Sur un appareil appairé et connecté à la même adresse, ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande.
+1. Sur le nouvel appareil, ouvrez l’adresse de Contrôle à distance dans le navigateur ou saisissez-la dans Rune sous **Parcourir → Adresse ou lien du serveur**, puis choisissez **Demander l’accès**. Si Rune affiche son écran de première connexion, utilisez **Adresse ou lien du serveur**.
+2. Sur un appareil appairé et connecté à la même adresse, ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande. Pour un serveur enregistré, sélectionnez-le dans **Parcourir** avant d’ouvrir les paramètres.
 
 La demande expire après trois minutes. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
 

@@ -25,8 +25,8 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Eşleştirilmiş bir cihazdan yeni cihaz ekleyin {#add-device-from-paired-one}
 
-1. Yeni cihazda Uzaktan Kontrol adresini açıp **Erişim iste** seçeneğini kullanın. Yerel uygulamanın bağlantı ekranında **Sunucu adresi veya bağlantısı** alanına adresi girin. Masaüstünde doğrudan bağlantı ekranını açmak için `RUNE_BACKEND` değişkenini Uzaktan Kontrol adresine ayarlayıp Rune’u başlatın.
-2. Aynı adrese bağlı eşleştirilmiş cihazda **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin.
+1. Yeni cihazda Uzaktan Kontrol adresini tarayıcıda açın veya Rune’da **Gözat → Sunucu adresi veya bağlantısı** alanına girin ve **Erişim iste** seçeneğini kullanın. Rune’un ilk bağlantı ekranında **Sunucu adresi veya bağlantısı** alanını kullanın.
+2. Aynı adrese bağlı eşleştirilmiş cihazda **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin. Kayıtlı sunucuyu ayarları açmadan önce **Gözat** bölümünden seçin.
 
 İsteklerin süresi üç dakikada dolar. Uygulama içi bildirimi görmek için eşleştirilmiş cihazda CodeNomad’u açık tutun.
 

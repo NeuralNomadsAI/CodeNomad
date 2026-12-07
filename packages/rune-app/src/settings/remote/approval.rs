@@ -17,6 +17,9 @@ use super::Preferences;
 #[derive(Default)]
 pub(in crate::settings) struct Approval {
     owner: Option<(String, u64, u64)>,
+    backend: Option<Backend>,
+    saved_name: Option<String>,
+    online: bool,
     snapshot: Option<Snapshot>,
     dirty: bool,
     read_failed: bool,
@@ -34,6 +37,16 @@ fn stamp(b: &Backend) -> (String, u64, u64) {
 }
 
 impl Approval {
+    pub(in crate::settings) fn watches(&self, backend: &Backend) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(|target| target.client.same_connection(&backend.client))
+    }
+
+    pub(super) fn available(&self) -> bool {
+        self.backend.is_some() && self.online
+    }
+
     pub(in crate::settings) fn invalidate(&mut self) {
         self.dirty = true;
     }
@@ -41,6 +54,7 @@ impl Approval {
     pub(in crate::settings) fn poll(
         &mut self,
         backend: Option<&Backend>,
+        saved_name: Option<&str>,
         online: bool,
         wake: &Waker,
     ) -> (bool, bool) {
@@ -51,23 +65,31 @@ impl Approval {
             return (changed, false);
         };
         let next = stamp(backend);
-        if self.owner.as_ref() != Some(&next) {
+        let target_changed = self.owner.as_ref() != Some(&next);
+        if target_changed {
             let notified = (self.owner.as_ref().is_some_and(|owner| owner.0 == next.0))
                 .then(|| self.notified.take())
                 .flatten();
             *self = Self {
                 owner: Some(next),
+                backend: Some(backend.clone()),
                 notified,
                 dirty: true,
                 ..Default::default()
             };
         }
+        let changed =
+            self.online != online || self.saved_name.as_deref() != saved_name || target_changed;
+        self.online = online;
+        if self.saved_name.as_deref() != saved_name {
+            self.saved_name = saved_name.map(str::to_owned);
+        }
         if !online {
-            let changed = self.flight.take().is_some() || !self.dirty;
+            let changed = self.flight.take().is_some() || !self.dirty || changed;
             self.dirty = true;
             return (changed, false);
         }
-        let mut changed = false;
+        let mut changed = changed;
         let mut notice = false;
         if let Some(result) = self
             .flight
@@ -135,6 +157,7 @@ impl Approval {
             && !self.dirty
             && !self.read_failed
             && self.flight.is_none()
+            && self.online
             && self
                 .snapshot
                 .as_ref()
@@ -163,21 +186,17 @@ pub(super) fn view<S: 'static>(
     edit: fn(&mut S) -> &mut super::Remote,
 ) -> Option<El> {
     let prefs = shared.borrow();
-    let backend = prefs
-        .backend
-        .as_ref()
-        .filter(|b| b.client.supports(device_approval::CAPABILITY))?;
     let state = &prefs.device_approval;
-    if state
-        .owner
-        .as_ref()
-        .is_some_and(|owner| owner.0 != backend.client_id)
-    {
-        return None;
-    }
+    let backend = state.backend.as_ref()?;
     let mut list = col()
         .full_width()
         .separate(Space::Sm)
+        .children(
+            state
+                .saved_name
+                .as_deref()
+                .map(|name| text(name).literal_direction().text_role(TextRole::Title)),
+        )
         .child(chrome::heading_with_icon(
             "shield-check",
             t("remoteControl.devices.title"),
@@ -187,6 +206,7 @@ pub(super) fn view<S: 'static>(
             let ready =
                 prefs.can_retry() && !prefs.transport_lost() && state.ready(backend, &pending.id);
             let id = pending.id.clone();
+            let owner = stamp(backend);
             let edit_id = id.clone();
             let empty = TextEdit::default();
             let code = if remote.approval_draft.id == id {
@@ -212,6 +232,7 @@ pub(super) fn view<S: 'static>(
             let control = |approve, label, disabled| {
                 let shared = shared.clone();
                 let id = id.clone();
+                let owner = owner.clone();
                 let click = move |s: &mut S| {
                     let Some(remote) = access(s) else { return };
                     let code = if approve {
@@ -228,16 +249,19 @@ pub(super) fn view<S: 'static>(
                     let mut prefs = shared.borrow_mut();
                     if prefs.can_retry()
                         && !prefs.transport_lost()
-                        && let (Some(backend), Some(wake)) =
-                            (prefs.backend.clone(), prefs.main_wake.clone())
+                        && let (Some(backend), Some(wake)) = (
+                            prefs.device_approval.backend.clone(),
+                            prefs.main_wake.clone(),
+                        )
+                        && stamp(&backend) == owner
                     {
                         prefs.device_approval.decide(&backend, &wake, &id, code);
                     }
                 };
                 if approve {
-                    chrome::primary_action(label, disabled, click)
+                    chrome::primary_action(label, disabled, click).key("device-approve")
                 } else {
-                    chrome::secondary_action(label, disabled, click)
+                    chrome::secondary_action(label, disabled, click).key("device-refuse")
                 }
             };
             list = list.child(

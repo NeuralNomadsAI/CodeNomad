@@ -76,6 +76,16 @@ impl MockServer {
     where
         F: std::future::Future<Output = (u16, &'static str, String)> + Send + 'static,
     {
+        Self::start_with_headers("", handler).await
+    }
+
+    async fn start_with_headers<F>(
+        extra_headers: &'static str,
+        handler: impl Fn(String, String, String) -> F + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: std::future::Future<Output = (u16, &'static str, String)> + Send + 'static,
+    {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -143,7 +153,7 @@ impl MockServer {
                         _ => "Error",
                     };
                     let response = format!(
-                        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
                         reply_body.len()
                     );
                     let _ = stream.write_all(response.as_bytes()).await;
@@ -1332,5 +1342,95 @@ fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
         assert_eq!(remote.consecutive_poll_errors, 0);
         assert!(remote.recheck.is_some());
         remote.close();
+    });
+}
+
+#[test]
+fn saved_device_approval_requires_a_code_and_dispatches_to_the_saved_profile() {
+    platform::block_on(async {
+        let target_path = "/api/backends/family/api/remote-control/device-requests";
+        let decision_path = format!("{target_path}/decision");
+        let pending = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let pending_at_server = pending.clone();
+        let server = MockServer::start_with_headers(
+            "X-CodeNomad-Backend-Authority: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\r\n",
+            move |method, path, _| {
+                let result = if path == "/api/backends/family/api/meta" {
+                    (200, "application/json", json!({
+                        "serverId":"family-host","apiContract":1,"capabilities":["device-approval"]
+                    }).to_string())
+                } else if path == target_path {
+                    let pending = pending_at_server.load(std::sync::atomic::Ordering::Acquire).then(|| json!({
+                        "id":"req-1","device":"Android · CodeNomad","createdAt":"2026-12-07T03:04:05Z"
+                    }));
+                    (200, "application/json", json!({"pending":pending,"devices":[]}).to_string())
+                } else if method == "POST" && path == decision_path {
+                    pending_at_server.store(false, std::sync::atomic::Ordering::Release);
+                    (204, "application/json", String::new())
+                } else {
+                    (404, "application/json", "{}".into())
+                };
+                std::future::ready(result)
+            },
+        ).await;
+        let mut rt = new_runtime(&server.base);
+        let home = rt.state.shared.borrow().backend.clone().unwrap();
+        let profile = codenomad_client::settings::servers::RemoteServerProfile {
+            id: "family".into(),
+            name: "Family".into(),
+            base_url: "https://family.opentunnel.xyz".into(),
+            skip_tls_verify: false,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let backend = codenomad_client::settings::servers::admit_profile(&home, &profile)
+            .await
+            .unwrap();
+        rt.state.shared.borrow_mut().main_wake = Some(rt.state.wake.clone());
+        let tick = |rt: &mut Runtime<Harness>| {
+            rt.update(|s, _| {
+                s.shared.borrow_mut().device_approval.poll(
+                    Some(&backend),
+                    Some("Family"),
+                    true,
+                    &s.wake,
+                );
+            });
+            rt.frame(0.02);
+        };
+        for _ in 0..100 {
+            tick(&mut rt);
+            if rt.find("device-approval-code-req-1").is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(rt.a11y_json().contains("Family"));
+        click(&mut rt, "device-approve");
+        assert!(pending.load(std::sync::atomic::Ordering::Acquire));
+        click(&mut rt, "device-approval-code-req-1");
+        rt.paste("H6P3WD");
+        rt.frame(0.02);
+        click(&mut rt, "device-approve");
+        for _ in 0..100 {
+            tick(&mut rt);
+            if rt.find("device-approval-code-req-1").is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let requests = server.log.lock().unwrap();
+        let decisions: Vec<_> = requests
+            .iter()
+            .filter(|(method, path, _)| {
+                method == "POST" && path.ends_with("/device-requests/decision")
+            })
+            .collect();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].1, format!("{target_path}/decision"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&decisions[0].2).unwrap(),
+            json!({"action":"approve","id":"req-1","code":"H6P3WD"})
+        );
     });
 }

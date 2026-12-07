@@ -603,11 +603,7 @@ pub(crate) fn message_usage_visibility(s: &State) -> &'static str {
 
 pub(crate) fn invalidate_device_requests(s: &State, backend: &Backend) {
     let mut prefs = s.settings.shared.borrow_mut();
-    if prefs
-        .backend
-        .as_ref()
-        .is_some_and(|owner| owner.client.same_connection(&backend.client))
-    {
+    if prefs.device_approval.watches(backend) {
         prefs.device_approval.invalidate();
     }
 }
@@ -1095,12 +1091,30 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     } else {
         bound | home_reopen_changed | shared.poll()
     };
-    let approval_backend = shared.backend.clone();
-    let approval_online = shared.can_retry() && !shared.transport_lost();
+    let saved_approval = s.screen.launcher().and_then(|launcher| {
+        launcher.saved_server.as_ref().map(|selected| {
+            (
+                selected.profile.name.as_str(),
+                launcher.connection.as_ref(),
+                !launcher.authentication_required,
+            )
+        })
+    });
+    let home = shared.backend.clone();
+    let (approval_name, approval_backend, target_online) =
+        saved_approval.map_or((None, home.as_ref(), true), |(name, backend, online)| {
+            (
+                Some(name),
+                backend,
+                online && backend.is_some_and(ServerOwner::backend_verified),
+            )
+        });
+    let approval_online = target_online && shared.can_retry() && !shared.transport_lost();
     let (approval_changed, notice) =
         shared
             .device_approval
-            .poll(approval_backend.as_ref(), approval_online, &s.wake);
+            .poll(approval_backend, approval_name, approval_online, &s.wake);
+    let approval_name = notice.then(|| approval_name.map(str::to_owned)).flatten();
     let preferences_changed = preferences_changed | approval_changed;
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let settings_open = s.settings.window.is_some();
@@ -1216,12 +1230,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         startup_notice.or_else(|| s.settings.shared.borrow_mut().startup.take_notice());
     strings::with_locale(locale, || {
         use crate::shell::notifications::{Category, emit, emit_outcome};
-        if notice && let Some(backend) = approval_backend {
+        if notice && let Some(backend) = home {
+            let label = strings::t("remoteControl.approval.title");
             crate::shell::notifications::emit_from(
                 s,
                 backend,
                 Category::Settings,
-                strings::t("remoteControl.approval.title").to_owned(),
+                approval_name
+                    .as_ref()
+                    .map_or_else(|| label.to_owned(), |name| format!("{label} · {name}")),
                 false,
             );
         }
