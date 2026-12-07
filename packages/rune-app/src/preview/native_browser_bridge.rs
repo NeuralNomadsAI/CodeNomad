@@ -907,17 +907,15 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
             let is_screenshot = matches!(op, PageOp::Screenshot);
             let expected_doc =
                 platform(s, lease.view).and_then(|p| p.document().read_token.clone());
-            if let Some(directory) = upload {
-                let Some(host) = platform_mut(s, lease.view) else {
+            if upload.is_some() {
+                let Some(host) = platform(s, lease.view) else {
                     let _ = reply.try_send(Err("Browser preview target changed".into()));
                     return;
                 };
-                let uploads = &mut host.document_mut().uploads;
-                if uploads.len() >= 16 {
+                if host.document().uploads.len() >= 16 {
                     let _ = reply.try_send(Err("This preview has reached its temporary upload limit. Close and reopen the preview to upload more files.".into()));
                     return;
                 }
-                uploads.push(directory);
             }
             let (sender, content) = bounded(1);
             let wake = s.wake.clone();
@@ -931,6 +929,12 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 });
             match started {
                 Some(Ok(())) => {
+                    // Only a dispatched batch can back the input's files; a refused one is dropped here.
+                    if let Some(directory) = upload
+                        && let Some(host) = platform_mut(s, lease.view)
+                    {
+                        host.document_mut().uploads.push(directory);
+                    }
                     tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
                     lease.inflight = Some(InFlight {
                         kind: if is_screenshot {
