@@ -610,13 +610,16 @@ pub(crate) async fn panel_images_lookup(
     if first.status() != Status::BAD_REQUEST {
         return panel_output(first, LIMIT).await;
     }
+    if !crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint) {
+        return Err(());
+    }
+    let body_deadline = deadline.min(Instant::now() + Duration::from_millis(250));
+    let body = tokio::time::timeout_at(body_deadline, opencode::read_json(first, 8 * 1024)).await.map_err(|_| ())??;
+    if !opencode::native_rpc_absent(&body, Status::BAD_REQUEST) || body["type"] != "rpc.unavailable" {
+        return Err(());
+    }
 
     tokio::time::timeout_at(deadline, async {
-        let body = opencode::read_json(first, 8 * 1024).await?;
-        if !opencode::native_rpc_absent(&body, Status::BAD_REQUEST) || body["type"] != "rpc.unavailable" {
-            return Err(());
-        }
-
         let mut displays = vec![fence::capture_display(&fence::identity(&workspace.path))];
         let is_current = |displays: &[Arc<AtomicBool>]| {
             app.native.current(endpoint)

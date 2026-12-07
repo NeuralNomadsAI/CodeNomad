@@ -12,6 +12,7 @@ use std::{
 
 use axum::{
     Extension, Json, Router,
+    body::{Body, Bytes},
     extract::{Request, State},
     http::{Method, StatusCode as Status, header},
     middleware::from_fn_with_state,
@@ -70,6 +71,7 @@ struct NativeMock {
     last_plugin_directory: Option<String>,
     cold_images_acks: Option<Arc<AtomicUsize>>,
     rpc_status: Status,
+    stall_rpc_error_body: bool,
     rpc_content_type: String,
     rpc_output: Option<Value>,
     pause_rpc: bool,
@@ -101,6 +103,7 @@ impl NativeMock {
             last_plugin_directory: None,
             cold_images_acks: None,
             rpc_status: Status::OK,
+            stall_rpc_error_body: false,
             rpc_content_type: "application/json".into(),
             rpc_output: None,
             pause_rpc: false,
@@ -227,6 +230,10 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
                 directory: dir_param,
                 input: parsed["input"].clone(),
             });
+            if g.stall_rpc_error_body {
+                let body = Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
+                return (g.rpc_status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
+            }
             (
                 cold,
                 g.rpc_status,
@@ -635,6 +642,40 @@ async fn images_lookup_retry_respects_placement_and_grant() {
         let mock = h.mock.lock().unwrap();
         assert_eq!(mock.plugin_polls, usize::from(revoke_grant));
         assert_eq!(h.readiness_acks.load(Relaxed), usize::from(revoke_grant));
+        assert_eq!(mock.calls.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn images_lookup_skips_retry_when_error_body_stalls_or_lease_is_absent() {
+    for stall_error_body in [true, false] {
+        let mut h = Harness::new(true).await;
+        if !stall_error_body {
+            h._readiness = None;
+        }
+        let digest = rev('a');
+        fs::write(h.app.data.join("panel-scripts.json"), images_panel(&digest).to_string()).unwrap();
+        {
+            let mut mock = h.mock.lock().unwrap();
+            mock.rpc_status = Status::BAD_REQUEST;
+            mock.stall_rpc_error_body = stall_error_body;
+            mock.cold_images_acks = Some(h.readiness_acks.clone());
+        }
+        let response = h
+            .client
+            .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+            .json(&json!({
+                "instanceId": h.workspace_id, "digest": digest, "method": "conversation.status", "sessionID": "ses_image"
+            }))
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .expect("lookup must not wait for a stalled error body");
+        assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE);
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-unavailable"}));
+        let mock = h.mock.lock().unwrap();
+        assert_eq!(mock.session_gets, 1);
+        assert_eq!(mock.plugin_polls, 0);
         assert_eq!(mock.calls.len(), 1);
     }
 }
