@@ -17,6 +17,7 @@ mod tests {
                 storage_directory: PathBuf::from("."),
                 data_store_identifier: [0u8; 16],
                 initial_url: "http://localhost:3000/".into(),
+                initial_mobile: None,
                 restricted: false,
                 initial_cookies: Vec::new(),
                 allowed_path_prefix: None,

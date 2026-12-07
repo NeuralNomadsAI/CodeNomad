@@ -354,6 +354,18 @@ pub(super) fn apply_hints(
                     }
                 }
                 SessionActivityKind::Deleted => {
+                    if let Some(source) = s.screen.launcher().and_then(|l| l.connection.clone())
+                        && entry.binding.as_ref().is_some_and(|b| {
+                            b.base == source.base && b.client.same_connection(&source.client)
+                        })
+                    {
+                        crate::preview::on_catalogue_session_deleted(
+                            s,
+                            &hint.session,
+                            &entry.key,
+                            &source,
+                        );
+                    }
                     entry.idle_markers.remove(&hint.session);
                     if let Tab::Workspace(w) = &mut entry.saved
                         && w.view.seen_interruptions.remove(&hint.session).is_some()

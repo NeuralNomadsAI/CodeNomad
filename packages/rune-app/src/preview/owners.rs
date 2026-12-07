@@ -20,6 +20,14 @@ impl BrowserPreviewOwners {
         self.owners.get(session_id)
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) fn sessions_in<'a>(&'a self, tab: &'a str) -> impl Iterator<Item = &'a str> {
+        self.owners.iter().filter_map(move |(session, owner)| {
+            (owner.window == super::MAIN_WINDOW_ID && owner.instance_id == tab)
+                .then_some(session.as_str())
+        })
+    }
+
     pub(crate) fn used(&mut self, session_id: String, window: &str, instance_id: String) {
         self.recent.retain(|(session, owner, id)| {
             session != &session_id || owner != window || id != &instance_id

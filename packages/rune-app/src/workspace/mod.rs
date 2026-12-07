@@ -76,7 +76,7 @@ pub(crate) use state::{
     session_children_ids, session_parent_id, session_parent_version, viewed_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use state::{TabHoldState, inactive_tab_hold_state};
+pub(crate) use state::{TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state};
 pub(crate) use state::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
     open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, server_browse_slot,
