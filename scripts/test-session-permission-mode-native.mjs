@@ -12,7 +12,7 @@ const config = [rule("read", "*", "allow"), rule("shell", "*", "allow"), rule("s
 const expected = [rule("edit", "*", "ask"), rule("shell", "*", "ask"), rule("shell", "*", "ask"), config[2]]
 const initial = rule("external_directory", "*", "deny")
 const appended = rule("read", "other.txt", "deny")
-let configPath, gate
+let configPath, gate, staleObservation
 
 await withCodenomadRs({
   cli: process.argv[2],
@@ -21,6 +21,10 @@ await withCodenomadRs({
     await writeFile(configPath, JSON.stringify({ permissions: config }))
   },
   async onNativeRequest(req, res, url) {
+    if (staleObservation && req.method === "GET" && url.pathname === `/api/session/${staleObservation.childID}`) {
+      const observation = staleObservation
+      if (++observation.reads === 1) await observation.release.promise
+    }
     if (!gate || url.pathname !== `/api/session/${gate.sessionID}`) return
     if (req.method === "GET" && gate.waitingForAdmission) {
       gate.waitingForAdmission = false
@@ -245,13 +249,50 @@ await withCodenomadRs({
   assert.deepEqual(await perms(nativeFork), copiedRules)
   await refuseRemoval(nativeFork)
 
-  const copyDeny = rule("shell", "echo independent deny", "deny")
-  await setMode(a, created, "supervised")
-  const distinct = await childOf(created, [...await perms(created), copyDeny])
-  await client.session.update({ sessionID: created.id, title: "Renamed after explicit array" }, native)
-  assert.equal(await setMode(b, distinct, "autonomous"), "autonomous")
-  assert.deepEqual(await perms(distinct), distinct.permissions)
-  await assertEffect(distinct, "shell", copyDeny.resource, "deny")
+  const untrackedSource = await client.session.create({ location, permissions: managed }, native)
+  await addHistory(untrackedSource, "msg_untracked_fork_fixture")
+  assert.ok(!await recorded(untrackedSource))
+  start = events.length
+  const untracked = await client.session.fork({ sessionID: untrackedSource.id }, native)
+  await observed("session.forked", untracked.id, start)
+  assert.deepEqual(untracked.permissions, managed)
+  assert.ok(!await recorded(untracked))
+  await send(untracked)
+  const { data: messages } = await client.message.list({ sessionID: untracked.id, limit: 10 }, native)
+  assert.ok(messages.some(message => message.type === "assistant" &&
+    message.content.some(part => part.type === "text" && part.text.includes("FIXTURE_ANSWER"))))
+  await refuseRemoval(untracked)
+  assert.deepEqual(await perms(untracked), managed)
+  assert.ok(!await recorded(untracked), "sending must not claim the fork's copied rules")
+
+  const staleSource = await create()
+  assert.ok(await recorded(staleSource))
+  const matchingRules = staleSource.permissions
+  const observation = { childID: "ses_stale_source_child", reads: 0, release: Promise.withResolvers() }
+  staleObservation = observation
+  try {
+    const staleChild = await client.session.create({
+      id: observation.childID, location, parentID: staleSource.id, permissions: matchingRules,
+    }, native)
+    assert.equal(staleChild.id, observation.childID)
+    await wait(() => observation.reads === 1, "the permission observer is held at its initial child read")
+    assert.ok((await load(staleSource)).time.updated <= staleChild.time.created)
+    await wait(() => Date.now() > staleChild.time.created, "the rename will have a later timestamp")
+    await client.session.update({ sessionID: staleSource.id, title: "Renamed after child creation" }, native)
+    const renamed = await load(staleSource)
+    assert.ok(renamed.time.updated > staleChild.time.created)
+    assert.deepEqual(renamed.permissions, matchingRules)
+    assert.deepEqual((await load(staleChild)).permissions, matchingRules)
+    observation.release.resolve()
+    // The observer's second child read happens under both session locks. Reading
+    // the parent's mode takes the same lock, so the provenance check has settled.
+    await wait(() => observation.reads >= 2, "the permission observer rereads the matching child under lock")
+    assert.equal((await getMode(a, staleSource)).mode, "supervised")
+    assert.ok(!await recorded(staleChild), "the later source timestamp invalidates the otherwise matching copy")
+  } finally {
+    observation.release.resolve()
+    staleObservation = undefined
+  }
 
   // Both inserted denies stay in the base and are projected into the managed block.
   await configEdit(config)

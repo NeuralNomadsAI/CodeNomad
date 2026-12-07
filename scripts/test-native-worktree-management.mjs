@@ -40,8 +40,8 @@ await withCodenomadRs({
     method: "POST", body: { slug, fromSlug }, status,
   })
   const remove = (slug, status) => request(fetch, `${base}/${slug}?force=false`, { method: "DELETE", status })
-  const members = async catalogue => new Set(await Promise.all(catalogue.worktrees.map(tree => realpath(tree.registeredDirectory))))
-  const expected = new Set(await Promise.all([repo, external].map(directory => realpath(directory))))
+  const members = async catalogue => (await Promise.all(catalogue.worktrees.map(tree => realpath(tree.registeredDirectory)))).sort()
+  const expected = (await Promise.all([repo, external].map(directory => realpath(directory)))).sort()
   assert.deepEqual(await members(await list()), expected)
   const initial = await list("?fresh=true")
   assert.deepEqual(await members(initial), expected)
