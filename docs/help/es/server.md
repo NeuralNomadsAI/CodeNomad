@@ -15,6 +15,8 @@ Sin Git, las conversaciones siguen disponibles solo en la carpeta física abiert
 
 ## Ejecutar o instalar {#run}
 
+Para usar un servidor sin pantalla con dispositivos emparejados, consulta [Control remoto](remote-control.md#headless-server).
+
 Inicia `codenomad-rs` en primer plano con un token local de inicialización de un solo uso en lugar de escribir una contraseña en el historial del shell:
 
 ```sh
@@ -45,9 +47,9 @@ Para exposición de listeners, certificados, VPN/SSH y proxies inversos, usa [Ac
 
 Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con valor aceptan `--flag <value>` o `--flag=<value>`; los interruptores no toman valor. Los valores HTTPS/HTTP reconocen `1`, `true`, `yes`, `y` y `on` como activados, sin distinguir mayúsculas; usa `true`/`false` explícitos para mayor claridad.
 
-**Las variables de entorno booleanas estrictas** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` y `CODENOMAD_SKIP_AUTH`) activan sus interruptores con `1`, `true`, `yes` u `on`, sin distinguir mayúsculas y minúsculas e ignorando los espacios alrededor. `0`, `false`, `no`, `off`, los valores vacíos o solo con espacios y las variables sin definir dejan los interruptores desactivados. Cualquier otro valor impide que el servidor arranque, incluso con la opción CLI correspondiente. Una opción CLI activa su interruptor aunque haya un valor válido de desactivación; en caso contrario, se aplican los valores predeterminados `false` de abajo.
+**Las variables de entorno booleanas estrictas** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` y `CODENOMAD_SKIP_AUTH`) activan sus interruptores con `1`, `true`, `yes` u `on`, sin distinguir mayúsculas y minúsculas e ignorando los espacios alrededor. `0`, `false`, `no`, `off`, los valores vacíos o solo con espacios y las variables sin definir dejan los interruptores desactivados. Cualquier otro valor impide que el servidor arranque, incluso con la opción CLI correspondiente. Una opción CLI activa su interruptor aunque haya un valor válido de desactivación; en caso contrario, se aplican los valores predeterminados `false` de abajo.
 
-| Opción | Entorno | Valor predeterminado y efecto |
+| Opción o comando | Entorno | Valor predeterminado y efecto |
 | --- | --- | --- |
 | `-h, --help` | — | Mostrar la ayuda y salir. |
 | `-v, --version` | — | Mostrar la versión del servidor y salir. |
@@ -69,6 +71,8 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Sin definir; contraseña solo de ejecución, prevalece sobre el archivo de autenticación gestionado. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; los caracteres distintos de letras, dígitos, `_` y `-` se convierten en `_`. |
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; muestra un token de inicialización local de un uso y 60 segundos. |
+| `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; inicia Control remoto sin necesidad de contraseña. Muestra un enlace de emparejamiento de un solo uso y un código QR cuando la salida estándar está conectada a una terminal. |
+| `pair [--config <path>]` | `CLI_CONFIG` | Muestra un nuevo enlace de emparejamiento de Control remoto y un código QR. Ejecuta el comando en una terminal del equipo donde se ejecuta el servidor, con la misma cuenta de usuario y la misma configuración que `serve`. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; desactiva la autenticación del listener directo. Peligroso: consulta [Seguridad](security.md). Control remoto sigue requiriendo emparejar el dispositivo. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` junto al binario (o `Contents/Resources/public` en un paquete `.app` de macOS); un valor explícito sirve ese paquete de interfaz WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |

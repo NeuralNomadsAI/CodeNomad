@@ -71,6 +71,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
             _ => host::ui::Source::Absent,
         },
         serve: false,
+        remote_control: false,
     })
 }
 
