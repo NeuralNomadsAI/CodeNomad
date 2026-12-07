@@ -357,6 +357,9 @@ pub(super) fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Re
     Ok(json!({"installed":true}))
 }
 
+/// The store lock is held by another write: worth another try, unlike any other failure.
+pub(super) const BUSY: Failure = (axum::http::StatusCode::SERVICE_UNAVAILABLE, "busy");
+
 /// The installed packages this version runs.
 pub(super) fn installed(app: &App) -> Result<Vec<Record>, Failure> {
     read(app)
@@ -370,7 +373,7 @@ pub(super) fn runnable(record: &Record) -> bool {
 /// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
 /// state and preferences: an update the user already consented to (see `follow_integration_panels`).
 pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failure> {
-    let _locked = lock_store(app)?;
+    let _locked = lock_store(app).map_err(|_| BUSY)?;
     let mut data = read(app)?;
     let position =
         data.iter().position(|row| row.manifest.id == record.manifest.id && row.digest == seen).ok_or(CONFLICT)?;

@@ -362,9 +362,9 @@ pub(super) async fn follow_integration_panels(app: Shared, principal: Principal,
             let write = move || {
                 if session.is_cancelled() { Ok(()) } else { super::scripts::follow(&store, update, &seen) }
             };
-            // Only a busy store (`unavailable`) is worth another try; a conflict or anything else ends it.
+            // Only a store lock held by another write is worth another try; anything else ends it.
             match tokio::task::spawn_blocking(write).await {
-                Ok(Err(failure)) if failure == super::UNAVAILABLE => {}
+                Ok(Err(failure)) if failure == super::scripts::BUSY => {}
                 _ => break,
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
