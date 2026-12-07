@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { DatabaseSync } from "node:sqlite"
 import { build } from "esbuild"
 import { withProductRuntime } from "./native-product-fixture.mjs"
-import { nativePluginBuild } from "../packages/server/scripts/native-plugin-build.mjs"
+import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 
 const method = { input: { type: "object" }, output: { type: "object" } }
 const rpc = { id: "fixture.mission-head", methods: { read: method }, events: {} }
@@ -16,7 +16,7 @@ await withProductRuntime(process.argv[2], async ({ root }) => {
   const directory = join(root, "journal-head")
   await mkdir(directory)
   const plugin = join(directory, "server.mjs")
-  await build({ ...nativePluginBuild, stdin: { resolveDir: resolve("packages/server/src"), loader: "ts",
+  await build({ ...nativePluginBuild, stdin: { resolveDir: resolve("packages/opencode-plugins/src"), loader: "ts",
     contents: `
 import { Plugin, Rpc } from "@opencode/plugin/effect"
 import { Effect } from "effect"

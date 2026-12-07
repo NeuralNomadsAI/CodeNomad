@@ -7,10 +7,10 @@ import { setTimeout as delay } from "node:timers/promises"
 import { tsImport } from "tsx/esm/api"
 import { withProductRuntime } from "./native-product-fixture.mjs"
 
-const bundle = process.argv[3] ?? fileURLToPath(new URL("../packages/server/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
+const bundle = process.argv[3] ?? fileURLToPath(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
 assert(path.isAbsolute(bundle), "Pass an absolute private bundle path")
-const { installPruningPresence } = await tsImport("../packages/server/src/opencode/pruning-installation.ts", import.meta.url)
-const { readManagedDesktopPlugins, managedDesktopPluginForSource } = await tsImport("../packages/server/src/opencode/desktop-plugin-managed.ts", import.meta.url)
+const { installPruningPresence } = await tsImport("../packages/opencode-plugins/src/opencode/pruning-installation.ts", import.meta.url)
+const { readManagedDesktopPlugins, managedDesktopPluginForSource } = await tsImport("../packages/opencode-plugins/src/opencode/desktop-plugin-managed.ts", import.meta.url)
 let closePresence
 try {
   await withProductRuntime(process.argv[2], async ({ root, configDirectory }) => {

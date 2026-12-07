@@ -37,7 +37,7 @@ pub(super) fn spec() -> &'static Spec {
     static SPEC: OnceLock<Spec> = OnceLock::new();
     SPEC.get_or_init(|| {
         let value: Value = serde_json::from_str(include_str!(
-            "../../../../packages/server/src/automation/page/diagnostic-events.generated.json"
+            "../../../../packages/opencode-plugins/src/automation/page/diagnostic-events.generated.json"
         ))
         .expect("generated diagnostic event specification");
         let number = |key: &str| value[key].as_u64().expect("diagnostic limit") as usize;

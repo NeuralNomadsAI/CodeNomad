@@ -1,5 +1,5 @@
 import { Context, Effect } from "effect"
-import { acquireNativePassageObservation } from "../../packages/server/src/opencode/missions/native-passage-observation"
+import { acquireNativePassageObservation } from "../../packages/opencode-plugins/src/opencode/missions/native-passage-observation"
 import { definition } from "./definition.mjs"
 
 export default { id: "missions.terminal.fixture", effect: Effect.fn(function* (ctx: any) {

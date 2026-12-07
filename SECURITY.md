@@ -5,7 +5,7 @@
 | Version | Supported |
 |---|---|
 | The [latest stable release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Yes |
-| The latest dev preview: [prerelease builds](https://github.com/NeuralNomadsAI/CodeNomad/releases) from `dev` and the `@neuralnomads/codenomad-dev` npm package | Yes |
+| The latest dev preview: [prerelease builds](https://github.com/NeuralNomadsAI/CodeNomad/releases) from `dev` | Yes |
 | Older releases and previews | No: update to a supported version |
 
 OpenCode is separate software. Report vulnerabilities in OpenCode itself to the [OpenCode project](https://github.com/anomalyco/opencode).

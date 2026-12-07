@@ -28,16 +28,16 @@ import { pathToFileURL } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/service"
-import { CODENOMAD_MISSIONS_RPC } from "../packages/server/src/missions/rpc.ts"
-import { MISSION_CALENDAR_CODE } from "../packages/server/src/missions/calendar-run.ts"
-import { missionCalendars } from "../packages/server/src/opencode/mission-calendars.ts"
+import { CODENOMAD_MISSIONS_RPC } from "../packages/opencode-plugins/src/missions/rpc.ts"
+import { MISSION_CALENDAR_CODE } from "../packages/opencode-plugins/src/missions/calendar-run.ts"
+import { missionCalendars } from "../packages/opencode-plugins/src/opencode/mission-calendars.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 import { stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
-const bundlePath = path.resolve("packages/server/dist/plugins/missions/plugin.mjs")
+const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/missions/plugin.mjs")
 const root = await mkdtemp(path.join(await fixtureParent(), "mission-calendar-run-e2e-"))
 // CodeNomad never runs here: the presence directory stays empty.
 const presenceDir = path.join(root, "presence")

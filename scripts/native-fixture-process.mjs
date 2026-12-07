@@ -569,7 +569,6 @@ export async function verifyPrivateFixtureServer({targetPid,launcherPid,profile,
   }else{
     const exeName=path.basename(targetExeReal).toLowerCase()
     const rustNameMatch=/^codenomad-(?:rs|server)(?:\.exe)?$/.test(exeName)
-    const isNodeTsServer=normPath(targetExeReal)===normPath(nodeExecReal)
     if(rustNameMatch){
       const trustedRoots=[]
       if(rootReal)trustedRoots.push(rootReal)
@@ -585,13 +584,6 @@ export async function verifyPrivateFixtureServer({targetPid,launcherPid,profile,
       assert(inTrustedRoot||matchesExplicit,
         `Rust server PID ${targetPid} executable (${targetExeReal}) is outside trusted build roots`)
       isRustServer=true
-    }else if(isNodeTsServer&&rootReal){
-      const tsEntry=extractNodeEntryScript(targetArgs)
-      const tsBaseDir=targetDetails.cwd??rootReal
-      const tsEntryReal=tsEntry?await resolveCanonicalMaybeMissing(tsEntry,tsBaseDir):null
-      const expectedTs=await resolveCanonicalMaybeMissing(path.join(rootReal,'packages/server-rs/bench/ts-server.mjs'))
-      assert(tsEntryReal&&expectedTs&&normPath(tsEntryReal)===normPath(expectedTs),
-        `Node target server PID ${targetPid} is not running packages/server-rs/bench/ts-server.mjs`)
     }else{
       assert.fail(`Target server PID ${targetPid} executable (${targetExeReal}) is not an authorized CodeNomad server`)
     }

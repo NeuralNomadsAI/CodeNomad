@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
-import { nativePluginBuild } from "../packages/server/scripts/native-plugin-build.mjs"
-import { readMemoryInstructionsCapability } from "../packages/server/src/memory/instructions-capability.ts"
-import { installDesktopPluginPresence } from "../packages/server/src/opencode/desktop-plugin-installation.ts"
+import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
+import { readMemoryInstructionsCapability } from "../packages/opencode-plugins/src/memory/instructions-capability.ts"
+import { installDesktopPluginPresence } from "../packages/opencode-plugins/src/opencode/desktop-plugin-installation.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 import { spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 
@@ -21,7 +21,7 @@ const root = await mkdtemp(path.join(await fixtureParent(), "memory-instructions
 const config = path.join(root, "config"), state = path.join(root, "state.json"), plugin = path.join(root, "memory-proof")
 await mkdir(config)
 await mkdir(plugin)
-const automation = await build({ ...nativePluginBuild, write: false, entryPoints: [fileURLToPath(new URL("../packages/server/src/opencode/automation/desktop-plugin.ts", import.meta.url))] })
+const automation = await build({ ...nativePluginBuild, write: false, entryPoints: [fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/automation/desktop-plugin.ts", import.meta.url))] })
 await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "codenomad-memory-proof", type: "module", exports: "./index.mjs" }))
 await writeFile(state, JSON.stringify({ enabled: false, revision: 0 }))
 await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/memory-instructions/plugin.mjs", import.meta.url))], outfile: path.join(plugin, "index.mjs") })

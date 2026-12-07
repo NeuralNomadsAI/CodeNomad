@@ -33,7 +33,7 @@ for (const entry of sourceReceipt.published) {
 }
 const bundle = path.join(output, "plugin.mjs")
 await build({
-  entryPoints: [path.join(repository, "packages/server/src/opencode/session-pruning/desktop-plugin.ts")],
+  entryPoints: [path.join(repository, "packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts")],
   outfile: bundle, bundle: true, platform: "node", format: "esm", target: "node22",
   // The entry embeds the Design content files as text, like the shared native plugin build.
   loader: { ".md": "text" },
@@ -187,7 +187,7 @@ const receipt = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   assert.deepEqual(yield* keys(), before)
   return { status: "passed", pid: process.pid, bun: Bun.version, nativePackages: packages, publishedIntegrity: setupReceipt, publishedSources: sourceReceipt.published,
     transport: "authenticated unmodified published production HTTP router, in-process, no listener", database: ":memory:",
-    productionEntry: "packages/server/src/opencode/session-pruning/desktop-plugin.ts", bundleSha256: createHash("sha256").update(yield* Effect.promise(() => fs.readFile(bundle))).digest("hex"),
+    productionEntry: "packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts", bundleSha256: createHash("sha256").update(yield* Effect.promise(() => fs.readFile(bundle))).digest("hex"),
     before, after: yield* keys(), coldCount: 100, coldWorktrees, coldConstructed: 0, startsBefore, startsAfter: booted.length,
     memory: { before: memoryBefore, after: process.memoryUsage(), scope: "short isolated fixture, not a memory profile or deployment soak" },
     seeded, snapshots, promise, nonAuthoritative,

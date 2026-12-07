@@ -132,12 +132,12 @@ Then open a pull request on GitHub targeting `dev`.
 | `crates/codenomad-windows-install` | Per-user Windows install registration, Start menu shortcut, and uninstall support |
 | `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
 | `crates/rune-style-policy` | AST checker rejecting style literals outside `crates/rune-theme-codenomad` |
-| `packages/server` | Bundled OpenCode plugin sources |
+| `packages/opencode-plugins` | Bundled OpenCode plugin sources and Rune's page automation scripts |
 | `docs/help` | Multilingual static user help (ten locales) |
 
 ### OpenCode V2 Boundaries
 
-- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.4.5`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/server/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
+- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.4.5`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
 - Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
 - `packages/server-rs/src/opencode/` uses the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. CodeNomad owns no private daemon port, database, registration, or PID and leaves the daemon running on backend shutdown.
 - WSL requires Windows localhost forwarding and runs the Linux CLI lifecycle inside the distribution; never inspect or signal Linux PIDs from Windows.

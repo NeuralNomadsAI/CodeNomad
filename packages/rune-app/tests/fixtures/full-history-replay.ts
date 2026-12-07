@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto"
 import { createServer, type ServerResponse } from "node:http"
 import { DatabaseSync } from "node:sqlite"
-import { readNavigationWindow, readSessionOutline } from "../../../server/src/opencode/session-pruning/navigation-store"
+import { readNavigationWindow, readSessionOutline } from "../../../opencode-plugins/src/opencode/session-pruning/navigation-store"
 
 const [filename, ...ids] = process.argv.slice(2)
 if (!filename || !ids.length) throw new Error("Provide a native database and session IDs")

@@ -21,7 +21,7 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   process.env.ESBUILD_BINARY_PATH = esbuildBinaryPath
   const openCodeUrl = resolveWorktreePackage('@opencode/client')
   const tsxUrl = resolveWorktreePackage('tsx/esm/api')
-  const navigationContractPath = fileURLToPath(new URL('../../packages/server/src/opencode/session-pruning/navigation-contract.ts', import.meta.url))
+  const navigationContractPath = fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts', import.meta.url))
   // Verify the actual transitive dependency resolved from navigation-contract.ts stays inside the worktree boundary.
   assertWorktreeModuleResolution('zod', navigationContractPath)
   const [{OpenCode},{tsImport}]=await Promise.all([
@@ -32,8 +32,8 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   const folder=privatePath(path.join(root,'pruning-build'))
   await mkdir(folder,{recursive:true})
   const outfile=path.join(folder,'plugin.mjs')
-  const entryPoint=fileURLToPath(new URL('../../packages/server/src/opencode/session-pruning/desktop-plugin.ts',import.meta.url))
-  const pluginBuildUrl=new URL('../../packages/server/scripts/native-plugin-build.mjs',import.meta.url).href
+  const entryPoint=fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts',import.meta.url))
+  const pluginBuildUrl=new URL('../../packages/opencode-plugins/scripts/native-plugin-build.mjs',import.meta.url).href
   const buildScript=`
     import { realpathSync } from 'node:fs'
     import path from 'node:path'
@@ -95,9 +95,9 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   if (buildCode === 124) await stopFixtureChild(builder, buildClosed, 1000, 2000, { group, startedBy })
   assert.equal(buildCode, 0, `Isolated pruning plugin build failed (${buildCode}): ${buildStderr}`)
   const [{installPruningPresence},{awaitNativePlugin},{navigationWindowResultSchema}]=await Promise.all([
-    tsImport('../../packages/server/src/opencode/pruning-installation.ts',import.meta.url),
-    tsImport('../../packages/server/src/opencode/plugin-activation.ts',import.meta.url),
-    tsImport('../../packages/server/src/opencode/session-pruning/navigation-contract.ts',import.meta.url),
+    tsImport('../../packages/opencode-plugins/src/opencode/pruning-installation.ts',import.meta.url),
+    tsImport('../../packages/opencode-plugins/src/opencode/plugin-activation.ts',import.meta.url),
+    tsImport('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts',import.meta.url),
   ])
   const bundle=await readFile(outfile)
   const presence=await installPruningPresence(bundle,{config,data:privatePath(path.join(root,'pruning-data'))})

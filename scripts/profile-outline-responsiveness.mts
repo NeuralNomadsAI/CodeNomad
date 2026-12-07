@@ -4,13 +4,13 @@ import { setImmediate as turn } from "node:timers/promises"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { buildSync } from "esbuild"
-import { readSessionOutline as currentOutline } from "../packages/server/src/opencode/session-pruning/outline-index"
+import { readSessionOutline as currentOutline } from "../packages/opencode-plugins/src/opencode/session-pruning/outline-index"
 
 const baseline = process.argv.includes("--baseline")
 let readSessionOutline = currentOutline
 if (baseline) {
   // Compile the immutable pre-mission source without changing the working tree.
-  const directory = fileURLToPath(new URL("../packages/server/src/opencode/session-pruning/", import.meta.url))
+  const directory = fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/", import.meta.url))
   const source = execFileSync("git", ["show", "366830f6:packages/server/src/opencode/session-pruning/outline-index.ts"],
     { cwd: directory, encoding: "utf8" })
   const built = buildSync({ stdin: { contents: source, loader: "ts", resolveDir: directory }, bundle: true,

@@ -285,9 +285,9 @@ async fn admit_inner(
     // The live voice upgrade, directly or for a saved server's session through this host's relay.
     let live_voice_upgrade = *req.method() == Method::GET
         && (path == "/api/speech/conversation/live"
-            || path.strip_prefix("/api/backends/").and_then(|tail| tail.split_once('/')).is_some_and(
-                |(id, rest)| !id.is_empty() && !id.contains('/') && rest == "api/speech/conversation/live",
-            ));
+            || path.strip_prefix("/api/backends/").and_then(|tail| tail.split_once('/')).is_some_and(|(id, rest)| {
+                !id.is_empty() && !id.contains('/') && rest == "api/speech/conversation/live"
+            }));
     if !only(header::ORIGIN)
         || !only(header::REFERER)
         || !only(header::CONTENT_TYPE)

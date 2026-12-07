@@ -6,16 +6,14 @@
   "license": "MIT",
   "workspaces": {
     "packages": [
-      "packages/server",
-      "packages/remote-tunnel"
+      "packages/opencode-plugins"
     ]
   },
   "scripts": {
-    "typecheck": "npm run typecheck --workspace @codenomad/remote-tunnel",
+    "typecheck": "npm run typecheck --workspace @codenomad/opencode-plugins",
     "bumpVersion": "node ./scripts/bump-version.js",
     "build:help": "node scripts/build-help.mjs",
-    "test:help": "node scripts/test-help.mjs",
-    "test:long-mission-journal": "node --import tsx --expose-gc scripts/benchmark-mission-journal.mts --accept"
+    "test:help": "node scripts/test-help.mjs"
   },
   "dependencies": {
     "7zip-bin": "^5.2.0",
@@ -24,9 +22,11 @@
   "devDependencies": {
     "baseline-browser-mapping": "^2.11.35",
     "marked": "^12.0.2",
+    "node-forge": "^1.4.4",
     "playwright": "1.65.0",
     "sharp": "^0.35.5",
-    "source-map-js": "^1.2.2"
+    "source-map-js": "^1.2.2",
+    "yaml": "^2.9.1"
   },
   "overrides": {
     "@opencode/util": {

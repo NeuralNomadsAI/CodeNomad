@@ -165,7 +165,7 @@ async function stopOwnedTree(child, stopped, graceMs, { close, group, startedBy 
     return Number.isFinite(started) ? [{ pid: Number(match[1]), parentPid: Number(match[2]), startedAt: BigInt(started) }] : []
   })
   const rows = await list()
-  const { processTreeRows } = await import("../packages/server/src/process-tree.ts")
+  const { processTreeRows } = await import("../packages/opencode-plugins/src/process-tree.ts")
   const root = rows.find(row => row.pid === child.pid && row.parentPid === process.pid)
   const targets = root && root.startedAt <= BigInt(observed.getTime()) ? processTreeRows(child.pid, rows) : []
   if (!targets.length && child.exitCode === null && child.signalCode === null) {

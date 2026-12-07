@@ -62,7 +62,7 @@ function packageNameOf(specifier){
 
 export function sameWorktreeRepoAndManifests(dirA,dirB){
   const hash=file=>createHash('sha256').update(readFileSync(file)).digest('hex')
-  for(const rel of ['package-lock.json','package.json',path.join('packages','server','package.json')]){
+  for(const rel of ['package-lock.json','package.json',path.join('packages','opencode-plugins','package.json')]){
     const fileA=path.join(dirA,rel),fileB=path.join(dirB,rel)
     if(!existsSync(fileA)||!existsSync(fileB)||hash(fileA)!==hash(fileB))return false
   }

@@ -87,11 +87,11 @@ npm ci --ignore-scripts --no-audit --no-fund
 
 Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
 
-Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/server/dist/plugins`:
+Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/opencode-plugins/dist/plugins`:
 
 ```bash
 for script in pruning automation missions memory; do
-  npm run "build:$script" --workspace @neuralnomads/codenomad
+  npm run "build:$script" --workspace @codenomad/opencode-plugins
 done
 ```
 
@@ -138,7 +138,7 @@ node scripts/rune/bundle-web.mjs \
 node scripts/rune/package-windows-installer.mjs `
   --rune-exe target/dist/codenomad-rune.exe `
   --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
-  --plugins-dir packages/server/dist/plugins `
+  --plugins-dir packages/opencode-plugins/dist/plugins `
   --public-dir target/rune-web `
   --build-setup `
   --profile dist `

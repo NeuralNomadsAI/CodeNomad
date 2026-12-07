@@ -1045,7 +1045,7 @@ jobs:
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           npm ci --ignore-scripts --no-audit --no-fund
           for script in pruning automation missions memory; do
-            npm run "build:$script" --workspace @neuralnomads/codenomad
+            npm run "build:$script" --workspace @codenomad/opencode-plugins
           done
 
       - name: Build Rune Web/WASM bundle
@@ -1064,7 +1064,7 @@ jobs:
           node scripts/rune/bundle-web.mjs \
             --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
-          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/server/dist/plugins
+          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/opencode-plugins/dist/plugins
           read -r WEB_SHA256 _ < <(sha256sum "$RUNNER_TEMP/rune-web.tar")
           echo "sha256=${WEB_SHA256}" >> "$GITHUB_OUTPUT"
 
@@ -1243,7 +1243,7 @@ jobs:
           node scripts/rune/package-windows-installer.mjs `
             --rune-exe target/dist/codenomad-rune.exe `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
-            --plugins-dir packages/server/dist/plugins `
+            --plugins-dir packages/opencode-plugins/dist/plugins `
             --public-dir target/rune-web `
             --build-setup `
             --profile dist `
@@ -1272,7 +1272,7 @@ jobs:
           node scripts/rune/package-server.mjs `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
             --public-dir target/rune-web `
-            --plugins-dir packages/server/dist/plugins `
+            --plugins-dir packages/opencode-plugins/dist/plugins `
             --out $out
           if ($LASTEXITCODE -ne 0) { throw "Windows standalone server packaging failed" }
           $sha256 = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -1677,7 +1677,7 @@ jobs:
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          cp -R packages/opencode-plugins/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
           cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
@@ -1887,7 +1887,7 @@ jobs:
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          cp -R packages/opencode-plugins/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
           cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
@@ -2358,7 +2358,7 @@ jobs:
           cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
           cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
           chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
+          cp -R packages/opencode-plugins/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
           cp images/CodeNomad-Icon.png "${APPDIR}/codenomad-rune.png"
           cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
@@ -2406,7 +2406,7 @@ jobs:
           node scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
-            --plugins-dir packages/server/dist/plugins \
+            --plugins-dir packages/opencode-plugins/dist/plugins \
             --out "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
           echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
@@ -2641,7 +2641,7 @@ jobs:
           cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
           cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
           chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
+          cp -R packages/opencode-plugins/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
           cp images/CodeNomad-Icon.png "${APPDIR}/codenomad-rune.png"
           cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
@@ -2689,7 +2689,7 @@ jobs:
           node scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
-            --plugins-dir packages/server/dist/plugins \
+            --plugins-dir packages/opencode-plugins/dist/plugins \
             --out "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
           echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"

@@ -789,8 +789,7 @@ pub async fn login_page(State(app): State<Shared>, Extension(principal): Extensi
     }
     let name =
         app.auth.identity().0.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let page =
-        include_str!("../../../server/src/server/routes/auth-pages/login.html").replace("{{DEFAULT_USERNAME}}", &name);
+    let page = include_str!("pages/login.html").replace("{{DEFAULT_USERNAME}}", &name);
     (NO_STORE, [(header::CONTENT_TYPE, "text/html")], page).into_response()
 }
 
@@ -798,6 +797,6 @@ pub async fn token_page(State(app): State<Shared>) -> Response {
     if !app.auth.settings.token || app.auth.settings.skip {
         return error(Status::NOT_FOUND, "Not found").into_response();
     }
-    let page = include_str!("../../../server/src/server/routes/auth-pages/token.html");
+    let page = include_str!("pages/token.html");
     (NO_STORE, [(header::CONTENT_TYPE, "text/html")], page).into_response()
 }

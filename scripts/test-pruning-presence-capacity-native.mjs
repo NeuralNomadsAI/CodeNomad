@@ -7,10 +7,10 @@ import path from "node:path"
 import { tsImport } from "tsx/esm/api"
 import { withProductRuntime } from "./native-product-fixture.mjs"
 
-const { installPruningPresence } = await tsImport("../packages/server/src/opencode/pruning-installation.ts", import.meta.url)
-const { awaitNativePlugin } = await tsImport("../packages/server/src/opencode/plugin-activation.ts", import.meta.url)
-const { locationRequestOptions } = await tsImport("../packages/server/src/opencode/compatibility/location.ts", import.meta.url)
-const bundle = await readFile(new URL("../packages/server/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
+const { installPruningPresence } = await tsImport("../packages/opencode-plugins/src/opencode/pruning-installation.ts", import.meta.url)
+const { awaitNativePlugin } = await tsImport("../packages/opencode-plugins/src/opencode/plugin-activation.ts", import.meta.url)
+const { locationRequestOptions } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/location.ts", import.meta.url)
+const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
 let presence, directory, sentinel
 try {
   await withProductRuntime(process.argv[2], async ({ root, configDirectory }) => {

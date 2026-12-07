@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
-const source = "packages/server/src/opencode/session-pruning/history-store.ts"
+const source = "packages/opencode-plugins/src/opencode/session-pruning/history-store.ts"
 const baseline = process.argv[2] ?? "HEAD"
+// A revision older than the plugin workspace keeps the file under packages/server.
+const showAt = (revision, file) => { try { return execFileSync("git", ["show", `${revision}:${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) } catch { return execFileSync("git", ["show", `${revision}:${file.replace("packages/opencode-plugins/", "packages/server/")}`], { cwd: root, encoding: "utf8" }) } }
 const implementations = []
 for (const [name, contents] of [
-  [baseline, execFileSync("git", ["show", `${baseline}:${source}`], { cwd: root, encoding: "utf8" })],
+  [baseline, showAt(baseline, source)],
   ["working tree", readFileSync(resolve(root, source), "utf8")],
 ]) {
   const result = await build({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" },
