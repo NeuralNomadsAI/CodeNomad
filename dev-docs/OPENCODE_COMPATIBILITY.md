@@ -22,7 +22,7 @@ Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text 
 
 ### Session automations (`/automation`)
 
-`packages/server-rs/src/sessions/automations.rs` serves the session list and pause/resume/run/delete controls, including **Clear done**. It filters the 4 MiB native list by session, project and saved-directory ownership, including a moved session's automation in an owned checkout. Mutations check the exact automation and current session authority before dispatch in the automation's verified directory; reserved Mission carriers use their own controls. Rune's Status section is in `packages/rune-app/src/shell/status_automations.rs`.
+`packages/server-rs/src/sessions/automations.rs` serves the session list and pause/resume/run/delete controls, including **Clear done**. It filters the 4 MiB native list by session, project and saved-directory ownership, including a moved session's automation in an owned checkout. Upstream list responses with HTTP 404, 405 or 501 report `unsupported`; transport or decode failures report `unavailable`. Mutations check the exact automation and current session authority before dispatch in the automation's verified directory; reserved Mission carriers use their own controls. Rune's Status section is in `packages/rune-app/src/shell/status_automations.rs`.
 
 ### Contract notes
 
@@ -38,6 +38,8 @@ Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text 
 The ordered-content SQL in `packages/opencode-plugins/src/opencode/session-pruning/message-storage.ts` reads split `session_part` rows in ordinal order, then inline content, including mixed messages. History/search, navigation, gallery, pruning and Mission assistant projections share the storage contract. `planner.ts` in the same directory hashes the `SessionLegacy` projection and preserves surviving stored parts on write. See [stored-part coverage](SESSION_HISTORY_QUERIES.md#stored-part-coverage).
 
 The canonical assistant text carries `native`; completed compaction carries `metadata`. Replay uses the native schema's `metadata.keepID` and `metadata.recent` for kept content, and `native.messages` for provider compaction. `packages/server-rs/src/opencode/admission.rs` checks the declared canonical fields, while the plugin reads stored data through `SessionLegacy`. Preserve original cursor bytes and directory-based placement checks at the server boundary.
+
+Session archive and restore send the native patch `{ "archived": true|false }` through the workspace proxy (`crates/codenomad-client/src/session_actions.rs`). OpenCode sets `time.archived` on archive and clears it on restore; the catalogue consumes `session.archived` and `session.unarchived` (`crates/codenomad-client/src/stream/catalogue.rs`). `scripts/test-session-archive-native.mjs` checks idempotence, filtered pagination, and preservation of the transcript and child.
 
 ### Capability-checked loaded-only pending recovery
 
