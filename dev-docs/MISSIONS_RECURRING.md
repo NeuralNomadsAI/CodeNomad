@@ -20,9 +20,11 @@ The Rust [configuration parser](../packages/server-rs/src/missions/configuration
 and [Automation mapping](../packages/server-rs/src/missions/calendars_native.rs)
 validate the criteria and the Location. `calendar-unsupported` identifies a
 fallback schedule after events, an end date or count, followed conversations,
-or an unsupported event (including Mission and conversation events). Calendar
-Save with empty criteria or a sole `now` returns `calendar-unsupported` with
-reason `one-time`. The
+or an unsupported event (including Mission and conversation events). For empty
+criteria or a sole `now`, calendar Save returns `calendar-unsupported` with
+reason `one-time` when `coordinatorSessionID` is omitted. With a coordinator ID,
+configuration normalization returns `calendar-input-invalid` before the
+Automation mapper. The
 [Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
 uses its retained-policy view for saved criteria outside the editable card
 format. In the stored `{ timing, condition, ends }` format, a supported `every`
@@ -129,8 +131,8 @@ metadata includes configuration and time generations and the first-Play
 input digest. Journal-only one-time maps continue through their journal controls
 with the same stored representation.
 
-Ordinary calendar Save returns `calendar-unsupported` before preparing a Mission
-if the criteria are unsupported. When replacing rules, it creates the new
+Ordinary calendar Save normalizes the configuration and checks Automation
+support before preparing a Mission. When replacing rules, it creates the new
 Automations before deleting the previous ones.
 
 During [stored-schedule takeover](../packages/server-rs/src/missions/calendars.rs),

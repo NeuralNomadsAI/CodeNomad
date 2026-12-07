@@ -303,9 +303,12 @@ nested-task chains before interrupting a matched conversation's family.
 It also returns `task-reused` if any matched conversation is the recorded
 actor of a non-withdrawn task in that Mission, even without such a chain.
 Allowed interruptions walk the family deepest first and cancel its queued
-inputs. An empty receipt can still have
-`complete: true`: the plugin attaches a warning that discovery covers only
-children with the canonical assignment header. The coordinator and plan stay
+inputs. The [task key schema](../packages/opencode-plugins/src/missions/task-contract.ts)
+accepts keys ending in `.`, `_` or `-`, but the Rust header matcher requires a
+final lowercase ASCII letter or digit. Even a canonical child for a key such as
+`review-` is skipped. When the scan otherwise succeeds, interruption can return
+an empty `complete: true` receipt while that child is still running; the plugin
+reports that no canonical assignment was found. The coordinator and plan stay
 intact, and retirement preserves admitted work and late results.
 
 OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs/src/subagent_depth/)
@@ -333,10 +336,10 @@ and [`tool-result.ts`](../packages/opencode-plugins/src/missions/tool-result.ts)
 bound indented tool output to 100,000 UTF-16 code units. Follow
 `taskPage.nextTaskOffset` or `listPage.nextListOffset`; values omitted as
 `{ omittedCharacters, read }` are read via the exact `mission.inspect(read)`
-and its `next` values. Content cursors pin the SHA-256 digest of UTF-16LE text;
-map-scoped reads also pin revision. Join the entire assignment prompt before
-passing it to a subagent. Bounded results share a compact Mission: ID,
-revision, status, run state when present and frontier. Declaration, independent
+and its `next` values. Content cursors pin the base64url-encoded SHA-256 digest
+of UTF-16LE text; map-scoped reads also pin revision. Join the entire assignment
+prompt before passing it to a subagent. Bounded results share a compact Mission:
+ID, revision, status, run state when present and frontier. Declaration, independent
 delegation and report results add the disposition and applicable task summary;
 native declaration also adds its contract and prompt. A briefing returns just
 the compact Mission. A revision returns the compact Mission plus affected
@@ -426,11 +429,14 @@ open or outstanding withdrawn assignments and points to inspection for more.
   plots newly visible decisions through revisions. Research and prototype
   work serve a bounded decision; the coordinator settles, defers or asks
   the human as described above.
-- **Product delivery** instructs the coordinator to classify complexity and
-  track. A Spec Change Request covers every behavioral or shared-spec change
-  (including tiny changes), every standard or complex implementation, and all
-  spec work. A precise objective that states what changes, for whom and how to
-  verify it counts as approval; otherwise the coordinator batches approval
+- **Product delivery** assigns the coordinator the Product Manager role:
+  classify work by complexity and track, route it to specialists, sequence it
+  and close it. Developers implement the work. The recipe calls on the
+  business analyst and tech lead to draft the Spec Change Request. It covers
+  every behavioral or shared-spec change (including tiny changes), every
+  standard or complex implementation, and all spec work. A precise objective
+  that states what changes, for whom and how to verify it counts as approval;
+  otherwise the coordinator batches approval
   questions for the human. The recipe calls for read-only readiness reviews,
   at most one implementation writer in a shared checkout, and QA, tech-lead
   evidence and resolved documentation impact before reporting completion.
