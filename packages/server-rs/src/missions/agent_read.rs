@@ -11,7 +11,7 @@ use axum::http::Method;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
 use std::{path::Path, process::Stdio, sync::LazyLock, time::Duration};
-use tokio::{process::Command, sync::Semaphore};
+use tokio::sync::Semaphore;
 
 const MAX_PLAYBOOK_CHARS: usize = 100_000;
 static REPO_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
@@ -207,7 +207,7 @@ fn parse_remote_url(raw: &str) -> Option<(String, String)> {
 }
 
 async fn probe_cli(program: &str, args: &[&str], capture: bool) -> Option<Vec<u8>> {
-    let mut cmd = Command::new(program);
+    let mut cmd = crate::bench::command(program);
     cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())

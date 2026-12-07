@@ -108,18 +108,46 @@ export async function withCodenomadRs({
       const subscribeEvents = async onEvent => {
         const ids = { clientId: randomUUID(), connectionId: randomUUID() }
         const route = `/api/events?${new URLSearchParams(ids)}`
+        const subscription = new AbortController()
+        const signal = AbortSignal.any([lifetime.signal, subscription.signal])
+        const queue = []
+        let handling, queuedCharacters = 0
         const stop = await sseReader(http.fetch, async (data, _at, event) => {
           if (event === "codenomad.client.ping") {
             const pong = await fetch("/api/client-connections/pong", postJson(ids))
             assert.equal(pong.status, 204, "CodeNomad rejected the SSE pong")
-          } else {
-            const handling = Promise.resolve().then(() => onEvent(JSON.parse(data)))
-            handlers.add(handling)
-            try { await handling } finally { handlers.delete(handling) }
+            return
           }
-        }, 20_000, { route, signal: lifetime.signal, onFailure: rejectEvents })
+          assert(queue.length < 256 && queuedCharacters + data.length <= 4 * 1024 * 1024,
+            "Fixture SSE handler is falling behind")
+          queue.push(data)
+          queuedCharacters += data.length
+          if (handling) return
+          // Keep callbacks serial without making a slow callback delay protocol pongs.
+          const work = Promise.resolve().then(async () => {
+            try {
+              while (!signal.aborted && queue.length) {
+                const next = queue.shift()
+                queuedCharacters -= next.length
+                await onEvent(JSON.parse(next))
+              }
+            } catch (error) {
+              if (!signal.aborted) {
+                subscription.abort()
+                rejectEvents(error)
+              }
+            } finally {
+              handling = undefined
+              handlers.delete(work)
+            }
+          })
+          handling = work
+          handlers.add(work)
+        }, 20_000, { route, signal, onFailure: rejectEvents })
         const close = async () => {
           subscriptions.delete(close)
+          subscription.abort()
+          queue.length = 0
           await stop()
         }
         subscriptions.add(close)

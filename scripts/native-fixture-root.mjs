@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 const marker = ".codenomad-fixture-root"
 const version = "codenomad-native-fixture-v1\n"
 const gitConfig = ".fixture-gitconfig"
+const gitSettings = "[credential]\n\thelper =\n"
 
 function initialize(root) {
-  writeFileSync(path.join(root, gitConfig), "[credential]\n\thelper =\n", { flag: "wx" })
+  writeFileSync(path.join(root, gitConfig), gitSettings, { flag: "wx" })
   writeFileSync(path.join(root, marker), version, { flag: "wx" })
   return realpathSync.native(root)
 }
@@ -19,6 +20,19 @@ export function createFixtureRoot(directory) {
 
 export function temporaryFixtureRoot(prefix) {
   return initialize(mkdtempSync(prefix))
+}
+
+// Only the live profile owner calls this after validating the existing tree
+// and its Rune ownership marker, while holding the profile lease.
+export function adoptLegacyFixtureRoot(root) {
+  const markerPath = path.join(root, marker)
+  if (!existsSync(markerPath)) {
+    const configPath = path.join(root, gitConfig)
+    if (existsSync(configPath)) assert.equal(readFileSync(configPath, "utf8"), gitSettings)
+    else writeFileSync(configPath, gitSettings, { flag: "wx" })
+    writeFileSync(markerPath, version, { flag: "wx" })
+  }
+  return requireFixtureRoot(root)
 }
 
 export function requireFixtureRoot(directory) {

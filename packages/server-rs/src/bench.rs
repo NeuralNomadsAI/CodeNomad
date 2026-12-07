@@ -24,6 +24,7 @@ fn on(name: &str) -> bool {
 
 static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static FIXTURE_ENDPOINT: OnceLock<(reqwest::Url, String)> = OnceLock::new();
+pub(crate) use fixture_env::command;
 
 /// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
@@ -49,6 +50,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
             .ok_or("Fixture workspace root must resolve inside its private root")?;
         fixture_env::validate(&private, &identity)?;
         FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
+        fixture_env::capture_child_environment();
         workspace
     } else if !tail.is_empty() {
         return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());

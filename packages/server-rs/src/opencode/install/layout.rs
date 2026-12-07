@@ -120,7 +120,9 @@ pub fn rename_install(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub fn unlink_install(path: &Path) -> std::io::Result<()> {
-    check_opencode_path(path).map_err(std::io::Error::other)?;
+    // Unlink only the directory entry. An npm shim can be dangling after its
+    // already-validated package was parked for removal.
+    check_opencode_path(path.parent().unwrap_or(path)).map_err(std::io::Error::other)?;
     fs::remove_file(path)
 }
 
@@ -368,7 +370,7 @@ pub async fn register_path(bin: &Path) -> Result<(), String> {
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         let mut command =
-            tokio::process::Command::new(Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
+            crate::bench::command(Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
         command.args([
             "-NoProfile",
             "-NonInteractive",

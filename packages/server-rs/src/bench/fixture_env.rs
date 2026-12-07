@@ -1,6 +1,8 @@
 use std::{
     env,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use crate::files::paths;
@@ -51,6 +53,49 @@ const PRIVATE_OVERRIDES: &[&str] = &[
     "AWS_SHARED_CREDENTIALS_FILE",
     "AWS_CONFIG_FILE",
 ];
+
+static CHILD_ENVIRONMENT: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
+
+pub(super) fn capture_child_environment() {
+    let _ = CHILD_ENVIRONMENT.set(
+        env::vars_os()
+            .filter(|(name, _)| {
+                let name = name.to_string_lossy().to_ascii_uppercase();
+                name.starts_with("LC_")
+                    || PRIVATE_DIRS.iter().any(|key| name.eq_ignore_ascii_case(key))
+                    || matches!(
+                        name.as_str(),
+                        "PATH"
+                            | "PATHEXT"
+                            | "SYSTEMROOT"
+                            | "WINDIR"
+                            | "SYSTEMDRIVE"
+                            | "COMSPEC"
+                            | "HOMEDRIVE"
+                            | "HOMEPATH"
+                            | "SHELL"
+                            | "LANG"
+                            | "LANGUAGE"
+                            | "TZ"
+                            | "GIT_CONFIG_NOSYSTEM"
+                            | "GIT_CONFIG_GLOBAL"
+                            | "GIT_CEILING_DIRECTORIES"
+                            | "GIT_ALLOW_PROTOCOL"
+                            | "GIT_TEMPLATE_DIR"
+                            | "GIT_TERMINAL_PROMPT"
+                    )
+            })
+            .collect(),
+    );
+}
+
+pub(crate) fn command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    if let Some(environment) = CHILD_ENVIRONMENT.get() {
+        command.env_clear().envs(environment.iter().map(|(key, value)| (key, value)));
+    }
+    command
+}
 
 pub(super) fn confined(root: &Path, path: &Path) -> Option<PathBuf> {
     if !paths::under(root, path) {

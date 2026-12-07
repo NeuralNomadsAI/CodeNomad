@@ -138,7 +138,7 @@ pub async fn execute(
     timeout: Duration,
 ) -> Result<Output, ExecError> {
     let empty = || Output { stdout: String::new(), stderr: String::new() };
-    let mut command = tokio::process::Command::new(&spec.command);
+    let mut command = crate::bench::command(&spec.command);
     #[cfg(windows)]
     {
         command.creation_flags(0x0800_0000);
@@ -152,7 +152,7 @@ pub async fn execute(
     }
     #[cfg(not(windows))]
     command.args(&spec.args);
-    if let Some(env) = env {
+    if let Some(env) = env.filter(|_| !crate::bench::isolated_opencode()) {
         command.env_clear().envs(env.iter().cloned());
     }
     command

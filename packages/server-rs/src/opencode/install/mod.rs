@@ -109,7 +109,7 @@ async fn probe_version_until<F: std::future::Future<Output = ()>>(
         }
     }
     let Ok(spec) = launch::spec(binary, &["--version"]) else { return Probed::Failed };
-    let mut command = tokio::process::Command::new(&spec.command);
+    let mut command = crate::bench::command(&spec.command);
     #[cfg(windows)]
     for arg in &spec.args {
         if spec.verbatim {

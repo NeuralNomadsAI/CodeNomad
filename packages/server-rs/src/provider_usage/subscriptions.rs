@@ -318,7 +318,7 @@ pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
         } else {
             format!("-{}", &format!("{:x}", Sha256::digest(dir.to_string_lossy().as_bytes()))[..8])
         };
-        let mut command = tokio::process::Command::new("/usr/bin/security");
+        let mut command = crate::bench::command("/usr/bin/security");
         command
             .args(["find-generic-password", "-s", &format!("Claude Code-credentials{suffix}"), "-w"])
             .kill_on_drop(true);

@@ -108,7 +108,7 @@ pub(crate) fn hooks() -> &'static str {
 pub fn command(dir: &Path, args: &[&str]) -> Command {
     #[cfg(test)]
     crate::worktrees::fence_test_trace::record("git command", args.first().copied().unwrap_or(""));
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::bench::command("git");
     cmd.arg("-C")
         .arg(dir)
         .args([

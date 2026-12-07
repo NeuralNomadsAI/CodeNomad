@@ -14,7 +14,7 @@ use reqwest::Url;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{path::Path as DiskPath, process::Stdio, sync::LazyLock, time::Duration};
-use tokio::{process::Command, sync::Semaphore};
+use tokio::sync::Semaphore;
 
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 
@@ -197,7 +197,7 @@ pub(super) async fn tea_login(host: &str) -> Option<String> {
 }
 
 async fn probe(program: &str, args: &[&str], capture: bool) -> Option<Vec<u8>> {
-    let mut cmd = Command::new(program);
+    let mut cmd = crate::bench::command(program);
     cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())

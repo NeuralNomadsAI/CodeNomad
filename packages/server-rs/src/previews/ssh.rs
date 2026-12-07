@@ -199,7 +199,7 @@ impl Tunnel {
                 .map(|dir| dir.join(binary))
                 .find(|path| path.is_file());
             let Some(binary) = binary else { return Err(Error::Unavailable) };
-            let mut command = Command::new(binary);
+            let mut command = crate::bench::command(binary);
             command.args(argv);
             Ok(command)
         })

@@ -1,7 +1,6 @@
 use crate::shared::read_capped;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::{process::Stdio, sync::LazyLock, time::Duration};
-use tokio::process::Command;
 
 use super::super::repository_source::{Provider, Repository, tea_login};
 
@@ -22,7 +21,7 @@ pub(super) struct Reply {
 }
 
 async fn cli(program: &str, args: &[&str]) -> Option<(Vec<u8>, Vec<u8>)> {
-    let mut command = Command::new(program);
+    let mut command = crate::bench::command(program);
     command
         .args(args)
         .envs([

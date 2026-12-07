@@ -6,7 +6,7 @@ import {copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rename,
 import {createServer} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import {createFixtureRoot,requireFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
+import {adoptLegacyFixtureRoot,createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
@@ -389,7 +389,10 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
   const fresh=!profile
   const supplied=profile
   profile=privatePath(profile??path.join(runDirectory,`trial-rune-live-${randomUUID()}`))
-  if(supplied)assert.equal(profile,supplied,'Expected an unlinked private fixture profile')
+  if(supplied){
+    assert.equal(profile,supplied,'Expected an unlinked private fixture profile')
+    assert(/^trial-rune-live-/.test(path.basename(profile)),'Expected a private Rune fixture profile')
+  }
   if(fresh){
     await mkdir(path.dirname(profile),{recursive:true});createFixtureRoot(profile)
     await writeFile(path.join(profile,marker),'Rune private OpenCode v1\n',{flag:'wx'})
@@ -398,7 +401,6 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
     assert(profileStat.isDirectory()&&!profileStat.isSymbolicLink(),'Resumed fixture profile must be a real directory')
     await validatePrivateTree(profile)
   }
-  requireFixtureRoot(profile)
   const lease=path.join(profile,'running.lock')
   const lock=await acquireProfileLock(lease)
   let daemon,model,plugin,password,executable,config,runtime,attested,nativeRelay,trackedSupervisorPid=null,trackedDaemonPid=null,aborted=false,executionFinished=false,pruningActive=false
@@ -464,6 +466,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
         await validatePrivateTree(profile)
       }
       assert.equal(await readFile(path.join(profile,marker),'utf8'),'Rune private OpenCode v1\n')
+      if(!fresh)adoptLegacyFixtureRoot(profile)
       checkActive()
       const project=owned('project')
       config=owned(`native-config-${randomUUID()}`)

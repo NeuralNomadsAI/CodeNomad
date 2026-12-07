@@ -15,10 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -592,7 +589,7 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
         return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
     }
     let parent = destination.parent().ok_or_else(|| bad("Destination path cannot be a filesystem root"))?;
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::bench::command("git");
     if crate::bench::isolated_opencode() {
         cmd.args(["-c", "credential.helper=", "-c", "core.askPass="]);
     }

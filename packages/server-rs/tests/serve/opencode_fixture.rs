@@ -29,6 +29,176 @@ fn fixture_command(root: &Path) -> Command {
     command
 }
 
+#[cfg(unix)]
+async fn fixture_login(client: &reqwest::Client, url: &str) -> String {
+    let response = client
+        .post(format!("{url}/api/auth/login"))
+        .json(&json!({"username":"codenomad","password":"fixture-only"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    response.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fixture_clone_child_does_not_inherit_tls_keys_or_proxies() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch(scratch("fixture-clone-environment"));
+    let root = &scratch.0;
+    let tools = root.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let git = tools.join("git");
+    fs::write(
+        &git,
+        concat!(
+            "#!/bin/sh\ncase \" $* \" in *' clone '*)\n",
+            "printf '%s\\n' \"${GIT_SSL_KEY-unset}\" \"${GIT_SSL_CERT-unset}\" \"${HTTPS_PROXY-unset}\" ",
+            "\"$GIT_CONFIG_NOSYSTEM\" > \"$HOME/clone-environment\" ;;\nesac\nexit 1\n",
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    let (native, proof) = owned_mock(root, axum::Router::new()).await;
+    let search = std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let mut server = fixture_command(root)
+        .env("CNRS_FIXTURE_URL", native)
+        .env("CNRS_FIXTURE_PROOF", proof)
+        .env("CNRS_FIXTURE_STDIN_STOP", "1")
+        .env("CNRS_FIXTURE_TOOL_DIRS", &tools)
+        .env("PATH", search)
+        .env("GIT_SSL_KEY", "/nonexistent-fixture-key")
+        .env("GIT_SSL_CERT", "/nonexistent-fixture-cert")
+        .env("HTTPS_PROXY", "http://dummy:dummy@127.0.0.1:9")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let url = timeout(Duration::from_secs(10), lines.next_line()).await.unwrap().unwrap().unwrap();
+    let client = client();
+    let cookie = fixture_login(&client, &url).await;
+    let response = client
+        .post(format!("{url}/api/workspaces/clone"))
+        .header("cookie", cookie)
+        .json(&json!({
+            "repositoryUrl":"https://127.0.0.1:9/repository","destinationPath":root.join("clone"),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(fs::read_to_string(root.join("profile/clone-environment")).unwrap(), "unset\nunset\nunset\n1\n");
+    server.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.wait()).await.unwrap().unwrap().success());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn fixture_replaces_a_legacy_unix_npm_installation() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha512};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let scratch = Scratch(scratch("fixture-legacy-upgrade"));
+    let root = &scratch.0;
+    let prefix = root.join("npm-prefix");
+    let previous = prefix.join("lib/node_modules/opencode-ai");
+    fs::create_dir_all(previous.join("bin")).unwrap();
+    fs::create_dir_all(prefix.join("bin")).unwrap();
+    let shim = prefix.join("bin/opencode");
+    let previous_bin = previous.join("bin/opencode");
+    fs::write(&previous_bin, "#!/bin/sh\nprintf '1.15.1\\n'\n").unwrap();
+    fs::set_permissions(&previous_bin, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        previous.join("package.json"),
+        r#"{"name":"opencode-ai","version":"1.15.1","bin":{"opencode":"./bin/opencode"}}"#,
+    )
+    .unwrap();
+    symlink("../lib/node_modules/opencode-ai/bin/opencode", &shim).unwrap();
+
+    let registry = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let registry_url = format!("http://{}/", registry.local_addr().unwrap());
+    let platform = if cfg!(target_os = "macos") { "darwin" } else { "linux" };
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let platform_name = format!("@opencode/cli-{platform}-{arch}");
+    let dependencies = std::collections::BTreeMap::from([(platform_name.clone(), "2.4.99")]);
+    let manifests = [
+        (
+            "@opencode/cli",
+            json!({"name":"@opencode/cli","version":"2.4.99",
+            "bin":{"opencode":"./bin/opencode.exe"},"optionalDependencies":dependencies}),
+        ),
+        (platform_name.as_str(), json!({"name":platform_name,"version":"2.4.99"})),
+    ];
+    let mut routes = axum::Router::new();
+    for (index, (name, manifest)) in manifests.into_iter().enumerate() {
+        let directory = root.join(format!("pack-{index}"));
+        let package = directory.join("package");
+        fs::create_dir_all(package.join("bin")).unwrap();
+        fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+        fs::write(package.join("bin/opencode"), "#!/bin/sh\nprintf '2.4.99\\n'\n").unwrap();
+        fs::set_permissions(package.join("bin/opencode"), fs::Permissions::from_mode(0o700)).unwrap();
+        let file = directory.join("package.tgz");
+        assert!(
+            std::process::Command::new("tar")
+                .current_dir(&directory)
+                .args(["-czf", "package.tgz", "package"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = fs::read(file).unwrap();
+        let integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&bytes)));
+        let package_route = format!("/{}", name.replace('/', "%2f"));
+        let archive = format!("{index}.tgz");
+        let packument = json!({"dist-tags":{"latest":"2.4.99"}, "versions":{"2.4.99":{
+            "name":name,"version":"2.4.99","dist":{"tarball":format!("{registry_url}{archive}"),"integrity":integrity}
+        }}});
+        routes = routes
+            .route(&package_route, axum::routing::get(move || async move { axum::Json(packument) }))
+            .route(&format!("/{archive}"), axum::routing::get(move || async move { bytes }));
+    }
+    tokio::spawn(async move { axum::serve(registry, routes).await.unwrap() });
+
+    let (native, proof) = owned_mock(root, axum::Router::new()).await;
+    let identity = root.join("identity.json");
+    let mut server = Server::start_with(
+        root.clone(),
+        Path::new(env!("CARGO_BIN_EXE_codenomad-rs")),
+        &[root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"],
+        |cmd| {
+            cmd.env("CNRS_FIXTURE_URL", native)
+                .env("CNRS_FIXTURE_PROOF", proof)
+                .env("CNRS_FIXTURE_PASSWORD", "private-password")
+                .env("CNRS_SERVER_PASSWORD", "fixture-only")
+                .env("CNRS_FIXTURE_STDIN_STOP", "1")
+                .env("npm_config_registry", &registry_url);
+        },
+    );
+    let url = server.line().await;
+    let client = client();
+    let cookie = fixture_login(&client, &url).await;
+    let response: Value = client
+        .post(format!("{url}/api/opencode/update"))
+        .header("cookie", cookie)
+        .json(&json!({"replaceLegacy":{"path":shim,"version":"1.15.1"}}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["success"], true, "{response}");
+    assert!(!previous.exists());
+    assert_eq!(fs::read_to_string(shim).unwrap(), "#!/bin/sh\nprintf '2.4.99\\n'\n");
+    server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
+    assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
+}
+
 #[tokio::test]
 async fn injected_opencode_refuses_an_unmarked_root_before_writing() {
     let scratch = Scratch(scratch("unmarked-root"));

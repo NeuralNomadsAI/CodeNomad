@@ -232,7 +232,7 @@ pub async fn resolve(identifier: &str) -> String {
     if identifier.is_empty() || path_like || crate::bench::isolated_opencode() {
         return identifier.into();
     }
-    let mut locator = tokio::process::Command::new(if cfg!(windows) { "where" } else { "which" });
+    let mut locator = crate::bench::command(if cfg!(windows) { "where" } else { "which" });
     locator.arg(identifier).stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     locator.creation_flags(0x0800_0000);

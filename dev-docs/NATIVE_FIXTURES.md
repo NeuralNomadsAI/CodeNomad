@@ -26,7 +26,8 @@ before preparing a launch. Both the launcher and Rust require its `.codenomad-fi
 marker before writing anything. Ordinary Rune and Chromium test profile directories can use
 `privateEnvironment` without a marker. Positional launch preparation builds an allowlisted child
 environment. Rust validates private paths, PATH and the Git discovery ceiling, and refuses
-inherited credentials.
+inherited credentials. Its fixture subprocesses start from a private environment allowlist
+captured after validation.
 Fixture subprocesses use the system shell and a private Git config with an empty credential
 helper and system config disabled. Git discovery stops at the private root's parent. Git SSH
 transports and saved-server SSH previews are unavailable in fixtures. OpenCode executable probes
@@ -34,6 +35,8 @@ and installation stay inside the fixture root. Login-start and CLI pairing are u
 an injected daemon. Positional launches ignore `CLI_REMOTE_CONTROL`.
 The optional fifth positional argument sets the private root when it differs from the workspace
 root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
+Resuming a saved Rune live profile adds the fixture marker under its lease after checking
+the profile tree and its Rune ownership marker.
 Positional launchers use the shared preparation to issue a private, one-use daemon challenge.
 The server proves ownership through the fixture mock or PID-attested relay before sending credentials.
 The fixture stops both processes and removes the private profile when the callback settles or
@@ -44,7 +47,8 @@ discarding the profile and exiting.
   opens one through HTTP and returns the workspace record.
 - `fixture.fetch(path, init)` returns an authenticated HTTP response.
   `subscribeEvents(onEvent)` opens the CodeNomad SSE stream, handles pings and
-  returns an async unsubscribe function. `fixture.client` is the direct OpenCode
+  returns an async unsubscribe function. Event callbacks run in order, independently of
+  heartbeat replies. `fixture.client` is the direct OpenCode
   Promise client, and `fixture.requests` records synthetic provider requests.
   `fixture.signal` cancels waits and native requests when teardown starts. The callback and any
   in-flight event handlers get a bounded wait before the profile is discarded. An empty guard

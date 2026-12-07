@@ -7,7 +7,6 @@ use super::model::{Code, Result, fail};
 use crate::shared::js_trim;
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::LazyLock, time::Duration};
-use tokio::process::Command;
 
 fn identity(source: &str, value: &str) -> String {
     Sha256::digest(format!("{source}:{value}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
@@ -95,7 +94,7 @@ enum GitRead {
 }
 
 async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::bench::command("git");
     cmd.arg("-C").arg(directory).args(args);
     super::git::clean(&mut cmd);
     cmd.env("LC_ALL", "C").env("LANGUAGE", "C");
