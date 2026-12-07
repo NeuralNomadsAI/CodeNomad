@@ -164,8 +164,7 @@ impl OneTimeController {
         }
     }
 
-    /// Sends a confirmed deletion once preferences settle, and resends a stale-revision refusal
-    /// at the newer `revision` known once the directory settles.
+    /// Resends a stale-revision refusal at the newer `revision` known once the directory settles.
     pub(in crate::missions) fn advance_delete(
         &mut self,
         backend: &Backend,
