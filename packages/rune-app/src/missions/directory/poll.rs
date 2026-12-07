@@ -1,4 +1,4 @@
-use super::{KINDS, Kind, Panel, Read, SelectedTask, row_activity::RowObservation};
+use super::{KINDS, Kind, Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
 use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
@@ -177,14 +177,19 @@ impl Panel {
                 self.refresh();
             }
         }
-        let settled = !self.busy(Kind::Summaries) && !self.lanes[Kind::Summaries as usize].owed;
-        let summaries = &self.summaries;
+        // The detail of the Mission being deleted may hold a newer revision than its row; a
+        // hidden panel does not poll it, so only a visible one waits for it.
+        let settled = !self.busy(Kind::Summaries)
+            && !self.lanes[Kind::Summaries as usize].owed
+            && !(self.visible
+                && self
+                    .one_time
+                    .deleting()
+                    .is_some_and(|id| self.detail.loading(id)));
+        let (summaries, detail) = (&self.summaries, &self.detail);
         self.one_time
             .advance_delete(&self.backend, &self.wake, settled, |id| {
-                summaries
-                    .iter()
-                    .find(|row| row.id == id)
-                    .map(|row| row.revision)
+                delete_target(summaries, detail, id)
             });
         changed |= self.poll_row_activities();
         changed | self.poll_control_fields()

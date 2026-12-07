@@ -1,4 +1,4 @@
-use super::{Panel, title};
+use super::{Panel, delete_target, title};
 use crate::missions::{calendars, one_time};
 use codenomad_client::missions::{Cleanup, TaskMode, Template};
 
@@ -213,18 +213,12 @@ impl Panel {
 
     pub(in crate::missions) fn open_delete_mission(&mut self, id: &str) {
         self.overflow_menu_open = false;
-        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+        // A restored selection beyond the loaded rows deletes from its loaded detail alone.
+        let Some((revision, mission_title)) = delete_target(&self.summaries, &self.detail, id)
+        else {
             return;
         };
-        let mission_title = title(summary).to_owned();
-        let revision = self
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| s.header.root.revision)
-            .unwrap_or(summary.revision)
-            .max(1);
+        let revision = revision.max(1);
         self.one_time.open_delete(
             &self.backend,
             &self.reads,
@@ -239,18 +233,26 @@ impl Panel {
                 .delete_dialog()
                 .is_some_and(|draft| draft.mission_id == id)
         {
-            self.submit_one_time();
+            self.one_time.submit(&self.backend, &self.wake);
         }
         (self.wake)();
     }
 
-    /// The delete confirmation's answer; `false` closes it.
+    /// The delete confirmation's answer; `false` closes it. A retry after a failure deletes
+    /// the newest revision the directory shows.
     pub(crate) fn decide_delete(&mut self, accept: bool) {
-        if self.one_time.delete_dialog().is_none() {
+        let Some(mission_id) = self
+            .one_time
+            .delete_dialog()
+            .map(|draft| draft.mission_id.clone())
+        else {
             return;
-        }
+        };
         if accept {
-            self.submit_one_time();
+            let current = delete_target(&self.summaries, &self.detail, &mission_id);
+            if self.one_time.reconfirm_delete(current) {
+                self.one_time.submit(&self.backend, &self.wake);
+            }
         } else if !self.one_time.busy {
             self.one_time.close();
         }

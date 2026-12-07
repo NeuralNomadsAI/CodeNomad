@@ -213,6 +213,8 @@ impl DeleteMissionRequest {
 pub enum DeleteMissionOutcome {
     Deleted,
     PendingCleanup,
+    /// `cleanup-pending` before the deletion is confirmed: retry the same request.
+    RetryPending,
     RevisionConflict,
     RequestConflict,
     ControlPending,
@@ -417,18 +419,23 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
     }
     match status {
         StatusCode::FORBIDDEN => DeleteMissionOutcome::Forbidden,
-        StatusCode::NOT_FOUND => DeleteMissionOutcome::Missing,
+        // A 404 without these codes (an unavailable workspace) proves nothing about the Mission.
+        StatusCode::NOT_FOUND => match error_code(body).as_deref() {
+            Some("mission-not-found" | "mission-deleted") => DeleteMissionOutcome::Missing,
+            _ => DeleteMissionOutcome::Unconfirmed,
+        },
         StatusCode::CONFLICT => match error_code(body).as_deref() {
             Some("request-conflict") => DeleteMissionOutcome::RequestConflict,
             Some("control-pending") => DeleteMissionOutcome::ControlPending,
             Some("revision-conflict") => DeleteMissionOutcome::RevisionConflict,
             _ => DeleteMissionOutcome::Unconfirmed,
         },
-        StatusCode::SERVICE_UNAVAILABLE
-            if error_code(body).as_deref() == Some("control-pending") =>
-        {
-            DeleteMissionOutcome::ControlPending
-        }
+        StatusCode::SERVICE_UNAVAILABLE => match error_code(body).as_deref() {
+            Some("control-pending") => DeleteMissionOutcome::ControlPending,
+            // `cleanup-pending` can precede the deletion itself: retry the same request.
+            Some("cleanup-pending") => DeleteMissionOutcome::RetryPending,
+            _ => DeleteMissionOutcome::Unconfirmed,
+        },
         _ => DeleteMissionOutcome::Unconfirmed,
     }
 }
@@ -549,8 +556,19 @@ impl Backend {
             .json(request)
             .send()
             .await;
-        let Ok(response) = response else {
-            return Ok(DeleteMissionOutcome::Unconfirmed);
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                // No connection was made: the server never received the request (`never_sent`).
+                #[cfg(not(target_arch = "wasm32"))]
+                let unsent = error.is_connect();
+                #[cfg(target_arch = "wasm32")]
+                let unsent = false;
+                if unsent {
+                    return Err(error.into());
+                }
+                return Ok(DeleteMissionOutcome::Unconfirmed);
+            }
         };
         let status = response.status();
         let body = read_json_limited(response, MAX_RESPONSE_BYTES)
@@ -567,7 +585,14 @@ impl Backend {
 
     pub async fn read_mission_ui_config(&self) -> Result<Value> {
         let url = format!("{}api/storage/config/ui", self.base);
-        let response = self.client.get(url).timeout(READ_TIMEOUT).send().await?;
+        // `error_for_status` keeps the status, so callers can recognise a 401.
+        let response = self
+            .client
+            .get(url)
+            .timeout(READ_TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()?;
         if !response.status().is_success() {
             return Err(format!("UI config HTTP {}", response.status()).into());
         }

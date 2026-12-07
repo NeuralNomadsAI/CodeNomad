@@ -8,7 +8,8 @@ use codenomad_client::{
     backend::Backend,
     missions::{
         Cleanup, CreateMissionOutcome, CreatedMission, CreationReceipt, DeleteMissionOutcome,
-        DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome, request_id,
+        DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome,
+        is_auth_expired, never_sent, request_id,
     },
     settings::missions::mission_defaults_for,
 };
@@ -102,18 +103,15 @@ impl OneTimeController {
                 });
             }
             Some(Mode::Delete(draft)) => {
-                // `advance_delete` sends it once preferences settle.
                 draft.confirmed = true;
-                if self.prefs_loading && !draft.attempted {
-                    return;
-                }
                 draft.attempted = true;
-                let request = DeleteMissionRequest {
+                let mut request = DeleteMissionRequest {
                     request_id: draft.request_id.clone(),
                     expected_revision: draft.expected_revision,
                     delete_managed_sessions: draft.delete_managed_sessions,
                 };
                 let mission_id = draft.mission_id.clone();
+                let already_sent = draft.sent_sessions;
                 self.serial = self.serial.wrapping_add(1);
                 let serial = self.serial;
                 self.active_mutation = Some(serial);
@@ -123,14 +121,42 @@ impl OneTimeController {
                 let out = self.out.clone();
                 let wake = wake.clone();
                 platform::spawn(async move {
-                    let outcome = backend
-                        .delete_mission(&mission_id, &request)
-                        .await
-                        .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+                    // A new request reads `missionDeleteSessions` right before it (nothing is
+                    // sent without it); a retry of the same request resends its value.
+                    let sessions = match already_sent {
+                        Some(sent) => Ok(sent),
+                        None => backend
+                            .read_mission_preferences_snapshot()
+                            .await
+                            .map(|prefs| prefs.delete_managed_sessions)
+                            .map_err(|error| {
+                                if is_auth_expired(&error) {
+                                    DeleteMissionOutcome::AuthExpired
+                                } else {
+                                    DeleteMissionOutcome::Unconfirmed
+                                }
+                            }),
+                    };
+                    let (outcome, sent) = match sessions {
+                        Ok(sessions) => {
+                            request.delete_managed_sessions = sessions;
+                            match backend.delete_mission(&mission_id, &request).await {
+                                Ok(outcome) => (outcome, Some(sessions)),
+                                // Never received: a retry reads the preference again.
+                                Err(error) if never_sent(&error) => {
+                                    (DeleteMissionOutcome::Unconfirmed, None)
+                                }
+                                Err(_) => (DeleteMissionOutcome::Unconfirmed, Some(sessions)),
+                            }
+                        }
+                        Err(outcome) => (outcome, None),
+                    };
                     let _ = out
                         .send(Event::DeleteDone {
                             serial,
                             mission_id,
+                            request_id: request.request_id,
+                            sent,
                             outcome,
                         })
                         .await;
@@ -141,16 +167,15 @@ impl OneTimeController {
         }
     }
 
-    /// Sends a confirmed deletion once preferences settle, and resends a stale-revision refusal
-    /// at the `revision` the settled directory shows (`None`: the Mission is gone).
+    /// Resends a stale-revision refusal at the newer `revision` known once the directory settles.
     pub(in crate::missions) fn advance_delete(
         &mut self,
         backend: &Backend,
         wake: &Wake,
         directory_settled: bool,
-        revision: impl Fn(&str) -> Option<u64>,
+        revision: impl Fn(&str) -> Option<(u64, String)>,
     ) {
-        if self.busy || self.prefs_loading {
+        if self.busy {
             return;
         }
         let Some(Mode::Delete(draft)) = &mut self.mode else {
@@ -165,16 +190,19 @@ impl OneTimeController {
             }
             draft.awaiting_revision = false;
             match revision(&draft.mission_id) {
-                None => {
-                    self.mode = None;
-                    return;
+                Some(current) if current.0 > draft.expected_revision => {
+                    // Renamed meanwhile: show the new name and wait for a confirmation.
+                    if self.adopt_delete_revision(Some(current)) {
+                        if let Some(Mode::Delete(draft)) = &mut self.mode {
+                            draft.confirmed = false;
+                        }
+                        return;
+                    }
                 }
-                Some(current) if current > draft.expected_revision => {
-                    draft.expected_revision = current;
-                    draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
-                    draft.attempted = false;
-                }
-                Some(_) => {
+                // No newer revision known (or no row nor detail left): the server's refusal
+                // stands, and confirming again retries; a Mission that is gone then reads as
+                // deleted.
+                _ => {
                     draft.confirmed = false;
                     self.error = Some(delete_error_key(DeleteMissionOutcome::RevisionConflict));
                     return;
@@ -456,6 +484,8 @@ impl OneTimeController {
                 Event::DeleteDone {
                     serial,
                     mission_id,
+                    request_id: sent_request,
+                    sent,
                     outcome,
                 } => {
                     if self.active_mutation != Some(serial) {
@@ -469,8 +499,14 @@ impl OneTimeController {
                         Some(Mode::Delete(draft)) => Some(draft),
                         _ => None,
                     };
+                    if let Some(draft) = draft.as_deref_mut()
+                        && draft.request_id == sent_request
+                        && sent.is_some()
+                    {
+                        draft.sent_sessions = sent;
+                    }
                     match outcome {
-                        // Already gone counts as done.
+                        // `Missing` is the server's `mission-not-found`: already gone.
                         DeleteMissionOutcome::Deleted
                         | DeleteMissionOutcome::PendingCleanup
                         | DeleteMissionOutcome::Missing => {

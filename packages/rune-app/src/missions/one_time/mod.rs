@@ -50,6 +50,9 @@ enum Event {
     DeleteDone {
         serial: u64,
         mission_id: String,
+        request_id: String,
+        /// `deleteManagedSessions` sent under `request_id`; `None` when nothing was sent.
+        sent: Option<bool>,
         outcome: DeleteMissionOutcome,
     },
     CleanupRetryDone {
@@ -470,6 +473,7 @@ impl OneTimeController {
             attempted: false,
             confirmed: false,
             dont_ask_again: false,
+            sent_sessions: None,
             awaiting_revision: false,
             rebased: false,
         };
@@ -477,6 +481,46 @@ impl OneTimeController {
         if !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
         }
+    }
+
+    /// The Mission of the open deletion.
+    pub(in crate::missions) fn deleting(&self) -> Option<&str> {
+        match &self.mode {
+            Some(Mode::Delete(draft)) => Some(&draft.mission_id),
+            _ => None,
+        }
+    }
+
+    /// A confirmation by the user: deletes the newest revision known, with its own automatic
+    /// stale-revision resend. Returns `false` when that revision renamed the Mission: the
+    /// dialog shows the new name and waits for another confirmation.
+    pub(in crate::missions) fn reconfirm_delete(&mut self, current: Option<(u64, String)>) -> bool {
+        let renamed = self.adopt_delete_revision(current);
+        if let Some(Mode::Delete(draft)) = &mut self.mode {
+            draft.rebased = false;
+        }
+        !renamed
+    }
+
+    /// Adopts a newer revision known for the pending deletion, with the title it shows;
+    /// returns whether that title differs from the one shown.
+    pub(in crate::missions) fn adopt_delete_revision(
+        &mut self,
+        current: Option<(u64, String)>,
+    ) -> bool {
+        if let Some(Mode::Delete(draft)) = &mut self.mode
+            && let Some((current, title)) = current
+            && current > draft.expected_revision
+        {
+            draft.expected_revision = current;
+            let renamed = draft.title != title;
+            draft.title = title;
+            draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
+            draft.sent_sessions = None;
+            draft.attempted = false;
+            return renamed;
+        }
+        false
     }
 
     pub(super) fn ensure_catalog(&mut self, backend: &Backend, _reads: &Reads, wake: &Wake) {

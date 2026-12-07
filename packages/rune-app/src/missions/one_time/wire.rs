@@ -116,7 +116,9 @@ pub(super) fn create_error_key(code: Option<&str>) -> &'static str {
 
 pub(super) fn delete_error_key(outcome: DeleteMissionOutcome) -> &'static str {
     match outcome {
-        DeleteMissionOutcome::PendingCleanup => "missions.cleanup.error.pending",
+        DeleteMissionOutcome::PendingCleanup | DeleteMissionOutcome::RetryPending => {
+            "missions.cleanup.error.pending"
+        }
         DeleteMissionOutcome::RevisionConflict => "missions.cleanup.error.revisionConflict",
         DeleteMissionOutcome::RequestConflict => "missions.cleanup.error.requestConflict",
         DeleteMissionOutcome::ControlPending => "missions.cleanup.error.controlPending",

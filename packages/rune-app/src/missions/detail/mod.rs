@@ -307,6 +307,10 @@ impl Detail {
     pub fn take_auth_expired(&mut self) -> Option<Backend> {
         self.auth_expired.take()
     }
+    /// Mission `id` is the one shown and its read is still in flight.
+    pub(in crate::missions) fn loading(&self, id: &str) -> bool {
+        self.id == id && self.busy()
+    }
     #[cfg(test)]
     pub fn fixture_snapshot_and_lookup(
         &mut self,
