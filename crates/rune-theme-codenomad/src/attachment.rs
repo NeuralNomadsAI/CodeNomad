@@ -113,7 +113,6 @@ pub fn picture_preview<S: 'static>(
             .absolute(0.0, 0.0)
             .full_width()
             .full_height()
-            .center()
             .pad(Space::Md)
             .fill(theme.color("surface-overlay"))
             .role("dialog")
@@ -134,7 +133,8 @@ pub fn picture_preview<S: 'static>(
                         .autofocus(),
                     ),
             )
-            .child(preview)
+            // The header stays at the top; only the image centers in the space below.
+            .child(rune::col().full_width().remaining().center().child(preview))
             .focus_return(return_focus)
             .modal(true, close),
     )
