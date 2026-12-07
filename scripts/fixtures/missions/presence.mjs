@@ -7,6 +7,8 @@ import { readFile, writeFile } from "node:fs/promises"
 const gate = label => console.log(`PASS ${label}`)
 
 export async function presence() {
+  let blockedSyntheticPath
+  let refusedAdmissions = 0
   await withMissionTools(async fixture => {
     const { client, root, location, play, requests, until, setConfig,
       blockNext, hideBridge, hidePresence, heldSessions, release } = fixture
@@ -29,48 +31,71 @@ export async function presence() {
         await client.session.shell({ sessionID, command: "node probe.cjs" })
         assert.equal(JSON.parse(await readFile(file, "utf8")), expected)
       }
-      // Without a CodeNomad bridge the plugin delivers a report through its own session API. It must wake its
-      // coordinator once, whatever returns afterwards: the bridge, or the plugin after a reload.
+      const coordinatorTurns = () => requests.filter(request => request.session === coordinator.id)
+      const savedReport = async taskKey => {
+        const { missions } = await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })
+        return missions.find(mission => mission.id === started.mission.id).tasks.find(task => task.key === taskKey).report
+      }
+      const prepareReport = async taskKey => {
+        await invoke("delegate", { ...task, taskKey, targetSessionID: actorID })
+        await client.session.wait({ sessionID: actorID }, { signal: AbortSignal.timeout(20_000) })
+        return { taskKey, outcome: "completed", summary: `Recovered report ${taskKey}` }
+      }
+      const assertDeliveredOnce = async (input, turnMark) => {
+        await until(() => coordinatorTurns().slice(turnMark).find(request => request.messages.includes(input.summary)),
+          `a new coordinator turn consumes ${input.taskKey}`)
+        await until(() => savedReport(input.taskKey).then(report => report.notificationStatus === "admitted", () => false),
+          `the journal acknowledges ${input.taskKey}`)
+        await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
+        assert.equal(coordinatorTurns().length, turnMark + 1, "The report wakes the coordinator exactly once")
+        assert.equal((await invoke("report", input, actorID)).disposition, "existing")
+        await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
+        assert.equal(coordinatorTurns().length, turnMark + 1, "Exact replay does not wake the coordinator again")
+        const transcript = await client.message.list({ sessionID: coordinator.id, limit: { order: "asc", limit: 100 } })
+        assert.equal(transcript.data.filter(message => message.type === "synthetic"
+          && message.metadata?.["codenomad.mission"]?.taskKey === input.taskKey).length, 1)
+      }
+
+      stage = "native report fallback without a bridge"
+      const fallback = await prepareReport("outbox-fallback")
+      const fallbackMark = coordinatorTurns().length
+      const restoreBridge = await hideBridge()
+      try {
+        assert.equal((await invoke("report", fallback, actorID)).disposition, "reported")
+        assert.equal((await savedReport(fallback.taskKey)).notificationStatus, "admitted")
+        await assertDeliveredOnce(fallback, fallbackMark)
+      } finally { await restoreBridge() }
+      gate("native synthetic report fallback delivers once without a backend bridge")
+
+      // The owning bridge answers normally, but its relay refuses the exact
+      // coordinator synthetic route before forwarding it to the native daemon.
       for (const restart of [false, true]) {
         stage = `report outbox recovery (restart=${restart})`
         const taskKey = restart ? "outbox-restart" : "outbox-live"
-        const summary = `Recovered report ${taskKey}`
-        await invoke("delegate", { ...task, taskKey, targetSessionID: actorID })
-        await client.session.wait({ sessionID: actorID }, { signal: AbortSignal.timeout(20_000) })
-        const restoreBridge = await hideBridge()
+        const input = await prepareReport(taskKey)
+        const turnMark = coordinatorTurns().length
+        const refusalMark = refusedAdmissions
+        blockedSyntheticPath = `/api/session/${coordinator.id}/synthetic`
         let restorePresence
         try {
-          const savedReport = await invoke("report", { taskKey, outcome: "completed", summary }, actorID)
-          assert.equal(savedReport.disposition, "reported", "A missing bridge does not negate a saved durable report")
-          assert.equal(savedReport.mission.reports.find(report => report.taskKey === taskKey)?.notificationStatus, "admitted")
-          const delivered = (await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })).missions[0]
-          assert.equal(delivered.tasks.find(task => task.key === taskKey).report.summary, summary)
-          assert.equal(delivered.tasks.find(task => task.key === taskKey).report.notificationStatus, "admitted")
-          await until(() => requests.some(request => request.session === coordinator.id && request.messages.includes(summary)))
+          assert.equal((await invoke("report", input, actorID)).disposition, "reported")
+          assert.ok(refusedAdmissions > refusalMark, "The backend attempted native admission and the relay refused it")
+          const pending = await savedReport(taskKey)
+          assert.equal(pending.summary, input.summary)
+          assert.equal(pending.notificationStatus, "pending")
+          assert.equal(coordinatorTurns().length, turnMark, "A pending report does not wake the coordinator")
           if (restart) {
             restorePresence = await hidePresence()
-            assert.equal((await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location })).missions[0]
-              .reports.find(report => report.taskKey === taskKey)?.notificationStatus, "admitted",
-            "Presence loss retains active Mission executors and the delivered report")
+            assert.deepEqual(await savedReport(taskKey), pending, "Presence loss retains the pending report")
             await client.location.reload({ signal: AbortSignal.timeout(20_000) })
             await until(async () => { try { await client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location }); return false } catch { return true } })
           }
         } finally {
-          await restoreBridge()
           await restorePresence?.()
         }
-        await until(() => requests.some(request => request.session === coordinator.id && request.messages.includes(summary)))
-        // After a reload Missions registers again with the returning plugin: until then its RPC is unavailable.
-        await until(() => client.rpc(CODENOMAD_MISSIONS_RPC).snapshot({}, { location }).then(snapshot => snapshot.missions[0]
-          .reports.find(report => report.taskKey === taskKey)?.notificationStatus === "admitted", () => false))
-        await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
-        const count = requests.filter(request => request.session === coordinator.id).length
-        assert.equal((await invoke("report", { taskKey, outcome: "completed", summary }, actorID)).disposition, "existing")
-        await client.session.wait({ sessionID: coordinator.id }, { signal: AbortSignal.timeout(20_000) })
-        assert.equal(requests.filter(request => request.session === coordinator.id).length, count, "Acknowledged report replay does not wake the coordinator again")
-        const transcript = await client.message.list({ sessionID: coordinator.id, limit: { order: "asc", limit: 100 } })
-        assert.equal(transcript.data.filter(message => message.type === "synthetic"
-          && message.metadata?.["codenomad.mission"]?.taskKey === taskKey).length, 1, "One correlated native report survives recovery and replay")
+        assert.equal(coordinatorTurns().length, turnMark, "The coordinator stays idle until admission is restored")
+        blockedSyntheticPath = undefined
+        await assertDeliveredOnce(input, turnMark)
         gate(`durable report outbox recovery and one-message replay (plugin restart=${restart})`)
       }
       stage = "presence restart and durable replay"
@@ -121,5 +146,11 @@ export async function presence() {
     } catch (error) {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
     }
+  }, {
+    rejectNativeRequest(method, pathname) {
+      if (method !== "POST" || pathname !== blockedSyntheticPath) return false
+      refusedAdmissions++
+      return true
+    },
   })
 }

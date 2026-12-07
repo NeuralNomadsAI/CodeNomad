@@ -22,7 +22,8 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, missions = false, ...runtimeOptions
+  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, missions = false,
+  routeTrace = false, rejectNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -72,6 +73,13 @@ export async function withCodenomadRs({
     const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
       requireClientAttestation: true,
       injectAuthorization: authorization,
+      onRequest(req, res, url) {
+        if (!rejectNativeRequest?.(req.method, url.pathname)) return
+        req.resume()
+        res.writeHead(503, { "content-type": "application/json", connection: "close" })
+        res.end('{"error":"Fixture refused this native request"}')
+        return false
+      },
     })
     const password = randomUUID()
     let host, http
@@ -88,6 +96,7 @@ export async function withCodenomadRs({
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
           CNRS_FIXTURE_STDIN_STOP: "1",
           CNRS_SERVER_PASSWORD: password,
+          ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
           ...(missions ? { CNRS_FIXTURE_MISSIONS_READ: "1", CNRS_FIXTURE_MISSIONS_RUN: "1" } : {}),
           ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
         },
@@ -158,6 +167,7 @@ export async function withCodenomadRs({
       }
       callback = Promise.resolve().then(() => run({
         root, fetch, openWorkspace, subscribeEvents, client, requests, signal: lifetime.signal,
+        countRouteTrace: label => host.stdout().split(/\r?\n/).filter(line => line === `route-trace ${label}`).length,
       }))
       return await Promise.race([eventsFailed, callback])
     } finally {

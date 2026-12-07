@@ -71,6 +71,9 @@ discarding the profile and exiting.
   `missions: true` enables the positional server's Mission reads and mutations.
   Use `fixture.fetch(path, { authenticated: false, ...init })` for cookie-free requests
   to the same attested server.
+  `rejectNativeRequest(method, pathname)` can return true to refuse a Rust-to-daemon
+  request before forwarding it. `routeTrace: true` enables named Rust fixture
+  traces; `fixture.countRouteTrace(label)` counts exact lines on the owned server's stdout.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,

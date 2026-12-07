@@ -30,6 +30,7 @@ pub(super) fn defaults(app: &App, input: Value) -> Result<Value, Error> {
             Json(json!({"code":"invalid-execution","error":"Correct the mission command, profiles or taskMode"})),
         )
     };
+    crate::bench::route_trace(format_args!("mission-profile-defaults read"));
     let owner = app.settings.raw_config_owner("ui").map_err(|_| {
         (
             Status::SERVICE_UNAVAILABLE,

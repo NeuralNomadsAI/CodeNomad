@@ -23,10 +23,11 @@ export const task = {
   execution: { agent: "reviewer", model: { providerID: "fixture", id: "selected", variant: "careful" } },
 }
 
-export function withMissionTools(run) {
+export function withMissionTools(run, options) {
   const requests = [], heldSessions = new Map(), blockSessions = new Set()
   let holdNext = false
   return withMissions({
+    ...options,
     async respond(request, response) {
       const session = response.req.headers["x-fixture-session"]
       if (response.req.headers["x-fixture-kind"] !== "primary") return
@@ -66,7 +67,7 @@ export function withMissionTools(run) {
         providers: { fixture: { models: { selected: { variants: [{ id: "careful" }] } } } } }
     },
   }, async fixture => {
-    const { client, root, location, http, control, signal, until } = fixture
+    const { client, root, location, http, control, missionURL, signal, until } = fixture
     const rpc = client.rpc(CODENOMAD_MISSIONS_RPC)
     const invokeRpc = client.rpc(invocation)
     await until(async () => (await rpc.snapshot({}, { location, signal })).missions, "Missions journal is available")
@@ -84,9 +85,31 @@ export function withMissionTools(run) {
     const createPrepared = input => rpc.create({ ...input, prepared: true }, { location, signal })
     const play = async mission => {
       assert.equal(mission.runState, "prepared")
-      const running = await control(mission, "start", `play-${mission.id}`)
+      const sessionID = mission.coordinatorSessionId
+      const turns = () => requests.filter(request => request.session === sessionID)
+      const requestId = `play-${mission.id}`
+      const url = `${missionURL}/${mission.id}/control`
+      const payload = { requestId, action: "start", expectedRevision: mission.revision }
+      assert.equal(turns().length, 0, "Prepared creation admits no provider turn")
+      const denied = await http({ method: "POST", url, payload, authenticated: false })
+      assert.equal(denied.statusCode, 401, denied.body)
+      const running = await control(mission, "start", requestId)
       assert.equal(running.runState, "running")
-      await client.session.wait({ sessionID: mission.coordinatorSessionId }, { signal })
+      assert.deepEqual(running.control.pending, [])
+      assert.equal(running.control.receipts.length, 1)
+      const { nativeAcknowledgement: ack } = running.control.receipts[0]
+      assert.equal(ack.disposition, "start-admitted")
+      assert.equal(ack.missionID, mission.id)
+      assert.equal(ack.sessionID, sessionID)
+      assert.equal(ack.operationID, running.control.id)
+      await until(() => turns().find(request => request.messages.includes(`Start or resume existing mission ${mission.id}`)),
+        "first Play reaches the coordinator")
+      await client.session.wait({ sessionID }, { signal })
+      assert.equal(turns().length, 1, "Play admits exactly one native provider turn")
+      const replay = await control(mission, "start", requestId)
+      assert.deepEqual(replay.control, running.control, "Play replay retains the exact admission")
+      await client.session.wait({ sessionID }, { signal })
+      assert.equal(turns().length, 1, "Exact Play replay adds no native turn")
       return running
     }
     const setConfig = async (owner, payload) => {

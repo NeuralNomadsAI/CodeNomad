@@ -1343,15 +1343,20 @@ Mission snapshots expose the latest 50 plan changes (`history`, with `historyTru
 
 `npm run test:missions-native -- <absolute-isolated-cli>` qualifies the bundled
 plugin through `codenomad-rs`, typed RPC and a private deterministic provider.
-The cases cover owner profiles, busy and reused roots, fresh actor environments,
-report delivery and recovery, exact CRUD/cleanup receipts, and lifecycle and
-presence changes. Panel cases cover 12 actors and 107 tasks, including bounded
-task and activity pages. The history case reads 100 finished Missions alongside
+The cases cover owner profiles and replay without preference reads, busy and reused
+roots, fresh actor environments, exact CRUD/cleanup receipts, and lifecycle and
+presence changes. Panel cases cover 12 actors and 107 tasks, including bounded task
+and activity pages. The history case reads 100 finished Missions alongside
 a range of over 10,000 events, checks native purge after deletion, and verifies
 how indexed reads and authoritative writes handle damaged native storage.
 See [Native fixtures](NATIVE_FIXTURES.md#missions) for setup and case selection.
 
-The notification recovery regression removes the private bridge before a report, proves the report was durably saved despite admission failure, restores the bridge with and without a plugin restart, and requires a provider turn containing that report without another report call or human prompt. It also checks that an explicit replay after acknowledgement retains a single correlated native message and causes no further wake-up.
+The notification recovery regression refuses the coordinator's native synthetic
+admission in the private relay. It verifies a saved pending report and an idle
+coordinator, then restores admission with and without reloading the plugin.
+The outbox must wake the coordinator exactly once without another report call
+or human prompt. Exact replay preserves one correlated native message. A
+separate check qualifies the native fallback with the bridge absent.
 
 ## Native execution and new-mission policy
 

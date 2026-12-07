@@ -9,7 +9,9 @@ const gate = label => console.log(`PASS ${label}`)
 
 export async function admissions() {
   await withMissionTools(async fixture => {
-    const { client, root, location, play, requests, until, setConfig, blockNext, heldSessions, release } = fixture
+    const { client, root, location, play, requests, until, setConfig, blockNext, heldSessions, release, countRouteTrace } = fixture
+    const preferenceReads = () => countRouteTrace("mission-profile-defaults read")
+    let readsBeforeReplay
     const coordinator = await client.session.create({ location, title: "Missions fixture coordinator" })
     const invoke = (tool, input, sessionID = coordinator.id, callID) =>
       fixture.invoke(tool, input, sessionID, callID)
@@ -59,6 +61,8 @@ export async function admissions() {
             mission.creationDefaults.origins.taskMode].filter(origin => origin === "preference").length, 3)
         }
         await setConfig("ui", { settings: { missionProfileDefaults: [] } })
+        await until(() => preferenceReads() >= 3, "the fresh inspect and prepare calls read owner preferences")
+        readsBeforeReplay = preferenceReads()
         assert.deepEqual((await invoke("inspect", { start }, caller.id, "preferences-create")).selection, selection)
         const recovered = await invoke("prepare", { requestID: "preferences-handoff", objective: "Preferred hand-off", template: "custom" },
           caller.id, "preferences-prepare")
@@ -66,6 +70,7 @@ export async function admissions() {
         assert.equal(recovered.acknowledgement, "recovered")
         assert.equal(recovered.target.kind, "one-time")
         assert.deepEqual(recovered.target.mission.selection, selection)
+        assert.equal(preferenceReads(), readsBeforeReplay, "Exact replay does not read current preferences")
         const finished = await invoke("report", { missionID: selected.mission.id, outcome: "completed", summary: "Preferences verified", final: true },
           caller.id, "preferences-finish")
         assert.equal(finished.mission.status, "completed")
@@ -77,12 +82,17 @@ export async function admissions() {
         gate("nonempty owner preferences: a conversation on another agent takes the coordinator's, both creation paths persist profiles/policy/provenance and replay frozen choices")
       }
       const inspected = await invoke("inspect", { catalog: true, start: { objective: "Native integration", template: "custom" } })
+      // This fresh read follows both retries in the same trace stream.
+      await until(() => preferenceReads() > readsBeforeReplay, "the fresh inspect reads owner preferences")
+      assert.equal(preferenceReads(), readsBeforeReplay + 1, "Only the fresh inspect reads the updated preferences")
       assert.equal(inspected.selection.preferences, undefined, "The owning fixture backend supplied readable preferences")
       assert.equal(inspected.selection.origins.coordinator, "opencode-default")
       assert(inspected.catalog.agents.some(agent => agent.id === "reviewer"))
       assert(inspected.catalog.models.some(model => model.id === "selected" && model.variants.includes("careful")))
       gate("native catalog and configured variant discovery")
+      assert.equal(inspected.mission.coordinatorSessionId, coordinator.id)
       await play(inspected.mission)
+      gate("authenticated first Play of the attached conversation admits one native turn and replays its exact receipt")
       await setConfig("server", { environmentVariables: { MISSION_FIXTURE: "first" } })
       stage = "explicit independent root assignment"
       const existingActor = await client.session.create({ location, title: "Existing durable fixture actor", ...task.execution })
@@ -246,5 +256,5 @@ export async function admissions() {
     } catch (error) {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
     }
-  })
+  }, { routeTrace: true })
 }
