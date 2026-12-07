@@ -100,15 +100,15 @@ function prependFixtureForgeStubs(env, temp) {
       writeFileSync(path.join(bin, name), `#!/bin/sh\nprintf '%s\\n' '${message}' >&2\nexit 1\n`, { flag: "wx", mode: 0o700 })
     }
   }
-  if (windows) {
-    // Older launchers do not recognize their forge aliases; probe without passing a command.
-    const probe = spawnSync(path.join(bin, "gh.exe"), ["--probe-pid", "0"], {
-      cwd: temp, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
-    })
-    assert(probe.status === 1 && probe.stderr?.trim() === message,
-      `Rebuild the fixture launcher for private forge CLI stubs: \`${fixtureJobBuildCommand}\``)
-    env.NoDefaultCurrentDirectoryInExePath = "1"
-  }
+  // Probe by absolute path: PATH lookup can skip a stub on a noexec mount.
+  // The Windows probe is also safe with launchers that do not recognize their forge aliases.
+  const probe = spawnSync(path.join(bin, windows ? "gh.exe" : "gh"), windows ? ["--probe-pid", "0"] : [], {
+    cwd: temp, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
+  })
+  assert(probe.status === 1 && probe.stderr?.trim() === message, windows
+    ? `Rebuild the fixture launcher for private forge CLI stubs: \`${fixtureJobBuildCommand}\``
+    : `The fixture temporary directory must allow execution of private forge CLI stubs: ${temp}`)
+  if (windows) env.NoDefaultCurrentDirectoryInExePath = "1"
   env.PATH = bin + path.delimiter + env.PATH
   env.CNRS_FIXTURE_TOOL_DIRS = bin + path.delimiter + env.CNRS_FIXTURE_TOOL_DIRS
 }

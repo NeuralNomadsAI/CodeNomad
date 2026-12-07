@@ -243,6 +243,21 @@ test("daemon Git permits local repositories and refuses network transports", asy
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })
 
+test("daemon launch refuses a noexec directory for forge stubs", { skip: process.platform !== "linux" }, async t => {
+  const parent = await mkdtemp("/dev/shm/cn-fixture-noexec-").catch(error => {
+    if (!["ENOENT", "EACCES", "EROFS"].includes(error.code)) throw error
+  })
+  if (!parent) return t.skip("No writable /dev/shm")
+  try {
+    const probe = path.join(parent, "probe")
+    await writeFile(probe, "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+    if (spawnSync(probe, []).error?.code !== "EACCES") return t.skip("/dev/shm permits execution")
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    assert.throws(() => prepareFixtureDaemonEnvironment(process.execPath, root, {}, root),
+      /temporary directory must allow execution of private forge CLI stubs/)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
+})
+
 test("daemon launch defaults to offline npm and accepts only a loopback registry in a marked root", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-root-"))
   try {

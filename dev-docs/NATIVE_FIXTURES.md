@@ -101,5 +101,5 @@ Daemon launch takes an absolute executable, checks the host's system OpenCode co
 and accepts only a loopback npm registry. Private PATH stubs for `gh`, `glab` and `tea` refuse
 execution and keep co-located tools available. A private PATH entry takes precedence over
 OpenCode names found beside the system or developer tools. These executables live under the
-fixture's temporary directory, which the Rune live launcher discards after each run. PATH
-entries must be free of the platform's PATH delimiter.
+fixture's temporary directory, which must allow execution and which the Rune live launcher
+discards after each run. PATH entries must be free of the platform's PATH delimiter.
