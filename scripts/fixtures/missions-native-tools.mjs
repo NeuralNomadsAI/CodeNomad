@@ -99,7 +99,7 @@ export function withMissionTools(run, options) {
         providers: { fixture: { models: { selected: { variants: [{ id: "careful" }] } } } } }
     },
   }, async fixture => {
-    const { client, root, location, http, missionURL, assertPlayDenied, signal, until } = fixture
+    const { client, root, location, http, missionURL, assertPlayDenied, assertOnlyPlayMessage, signal, until } = fixture
     const rpc = client.rpc(CODENOMAD_MISSIONS_RPC)
     const invokeRpc = client.rpc(invocation)
     await until(async () => (await rpc.snapshot({}, { location, signal })).missions, "Missions journal is available")
@@ -150,6 +150,7 @@ export function withMissionTools(run, options) {
       assert.deepEqual(replay.json().mission.control, running.control, "Play replay retains the exact admission")
       await client.session.wait({ sessionID }, { signal })
       assert.equal(turns().length, 1, "Exact Play replay adds no native turn")
+      await assertOnlyPlayMessage(ack)
       return running
     }
     const setConfig = async (owner, payload) => {

@@ -98,7 +98,14 @@ export async function history() {
       assert.deepEqual(nativeSessionReads, [], "Inventory reads do not observe native sessions, including omitted finished Missions")
       const liveActivity = await http({ method: "POST", url: `${missionURL}/panel-page`,
         payload: { source: "activity", missionID: live.id } })
-      const actorReads = nativeSessionReads.flatMap(path => path.match(/^\/api\/session\/(ses_[^/]+)$/)?.[1] ?? [])
+      const actorReads = nativeSessionReads.flatMap(({ pathname, search }) => {
+        if (pathname === "/api/session") {
+          const parents = new URLSearchParams(search).getAll("parentID")
+          assert.equal(parents.length, 1, "A native family read selects exactly one parent")
+          return parents
+        }
+        return pathname.match(/^\/api\/session\/(ses_[^/]+)(?:\/inbox)?$/)?.[1] ?? []
+      })
       nativeSessionReads = undefined
       assert.equal(liveActivity.statusCode, 200, liveActivity.body)
       const observation = liveActivity.json()
@@ -202,8 +209,8 @@ export async function history() {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
     }
   }, {
-    observeNativeRequest(method, pathname) {
-      if (method === "GET" && /^\/api\/session(?:\/|$)/.test(pathname)) nativeSessionReads?.push(pathname)
+    observeNativeRequest(method, pathname, search) {
+      if (method === "GET" && /^\/api\/session(?:\/|$)/.test(pathname)) nativeSessionReads?.push({ pathname, search })
     },
   })
 }

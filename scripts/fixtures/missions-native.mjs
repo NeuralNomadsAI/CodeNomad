@@ -4,6 +4,7 @@ import path from "node:path"
 import { tsImport } from "tsx/esm/api"
 import { until as waitFor } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "../codenomad-rs-native.mjs"
+import { fixturePaginationGuard } from "../native-fixture-guards.mjs"
 
 export const missionsPlugin = "codenomad.missions"
 export const missionToolsFixture = "missions.fixture"
@@ -72,7 +73,26 @@ export function withMissions({ prepare, respond, ...options } = {}, run) {
       assert.deepEqual([current.runState, current.revision], ["prepared", mission.revision],
         "Unauthenticated Play leaves the original prepared Mission unchanged")
     }
-    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control, assertPlayDenied })
+    const assertOnlyPlayMessage = async ({ sessionID, missionID, operationID, admission }) => {
+      const matches = metadata => {
+        const tag = metadata?.["codenomad.mission"]
+        return tag?.kind === "lifecycle" && tag.missionID === missionID && tag.operationID === operationID
+      }
+      const inbox = await client.session.inbox.list({ sessionID }, { signal })
+      const ids = inbox.filter(item => item.type === "synthetic" && matches(item.payload.metadata)).map(item => item.id)
+      const acceptCursor = fixturePaginationGuard()
+      let cursor
+      do {
+        const input = cursor ? { sessionID, cursor } : { sessionID, type: "synthetic", order: "asc", limit: 100 }
+        const page = await client.message.list(input, { signal })
+        ids.push(...page.data.filter(message => message.type === "synthetic" && matches(message.metadata)).map(message => message.id))
+        cursor = page.cursor.next
+        if (cursor) acceptCursor(cursor)
+      } while (cursor)
+      assert.deepEqual(ids, [admission.id], "The Play receipt names the sole matching native message across transcript and inbox")
+    }
+    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control,
+      assertPlayDenied, assertOnlyPlayMessage })
   })
 }
 

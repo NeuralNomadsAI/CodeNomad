@@ -11,7 +11,7 @@ await withMissions({
     await writeFile(path.join(configDirectory, "opencode.json"), config)
     return { update: "disable", snapshots: false }
   },
-}, async ({ create, http, missionURL, root, client, location, requests, signal, until, assertPlayDenied }) => {
+}, async ({ create, http, missionURL, root, client, location, requests, signal, until, assertPlayDenied, assertOnlyPlayMessage }) => {
   const native = client.rpc(missionRpc)
   const nativeOptions = { location, signal }
   const input = { requestId: "document-create-original", objective: "Perform the original mission", template: "custom" }
@@ -78,6 +78,7 @@ await withMissions({
   assert.deepEqual(replay.json().mission.control, played.control)
   await delay(250, undefined, { signal })
   assert.equal(requests.length, 1, "Exact Play replay adds no native turn")
+  await assertOnlyPlayMessage(ack)
 
   const read = await http({ url: `${missionURL}/${created.id}` })
   assert.equal(read.statusCode, 200, read.body)

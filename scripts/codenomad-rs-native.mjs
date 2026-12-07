@@ -74,7 +74,7 @@ export async function withCodenomadRs({
       requireClientAttestation: true,
       injectAuthorization: authorization,
       onRequest(req, res, url) {
-        observeNativeRequest?.(req.method, url.pathname)
+        observeNativeRequest?.(req.method, url.pathname, url.search)
         if (!rejectNativeRequest?.(req.method, url.pathname)) return
         req.resume()
         res.writeHead(503, { "content-type": "application/json", connection: "close" })

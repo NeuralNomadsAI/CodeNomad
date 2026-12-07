@@ -74,7 +74,7 @@ discarding the profile and exiting.
   `missions: true` enables the positional server's Mission reads and mutations.
   Use `fixture.fetch(path, { authenticated: false, ...init })` for cookie-free requests
   to the same attested server.
-  `observeNativeRequest(method, pathname)` observes attested Rust-to-daemon request paths.
+  `observeNativeRequest(method, pathname, search)` observes attested Rust-to-daemon paths and query strings.
   `rejectNativeRequest(method, pathname)` can return true to refuse a request before
   forwarding it. `routeTrace: true` enables named Rust fixture
   traces; `fixture.countRouteTrace(label)` counts exact lines on the owned server's stdout.
