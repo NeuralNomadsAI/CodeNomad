@@ -624,24 +624,19 @@ async fn call(
         let plugin = |method: &'static str, session: Option<&str>, input: Value, limit: usize| {
             let (app, workspace, endpoint, session) =
                 (app.clone(), workspace.clone(), endpoint.clone(), session.map(str::to_owned));
-            let (id, digest, cancelled) = (&id, &p.digest, &principal.0);
             async move {
-                tokio::time::timeout_at(
-                    deadline,
-                    crate::sessions::pruning::panel_method(
-                        &app,
-                        &workspace,
-                        &endpoint,
-                        session.as_deref(),
-                        method,
-                        &input,
-                        limit,
-                        deadline,
-                        || !cancelled.is_cancelled() && granted(&app, id, digest).is_ok(),
-                    ),
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                crate::sessions::pruning::panel_method(
+                    &app,
+                    &workspace,
+                    &endpoint,
+                    session.as_deref(),
+                    method,
+                    &input,
+                    limit,
+                    remaining,
                 )
                 .await
-                .map_err(|_| UNAVAILABLE)?
                 .map_err(|()| UNAVAILABLE)
             }
         };
@@ -694,7 +689,19 @@ async fn call(
                 json!({"paths": paths})
             }
             "conversation.status" => {
-                let found = plugin("imagesConversation", session, json!({"mode":"lookup"}), 64 * 1024).await?;
+                let grant = || granted(&app, &id, &p.digest).map(drop);
+                let found = tokio::time::timeout_at(
+                    deadline,
+                    crate::sessions::pruning::panel_images_lookup(
+                        &app, &workspace, &endpoint, session, deadline, grant,
+                    ),
+                )
+                .await
+                .unwrap_or(Err(UNAVAILABLE))
+                .or_else(|failure| {
+                    grant()?;
+                    Err(failure)
+                })?;
                 json!({
                     "lookup": found["status"].as_str().filter(|status| matches!(*status, "found" | "absent")).unwrap_or("unknown"),
                     "imageCount": null,

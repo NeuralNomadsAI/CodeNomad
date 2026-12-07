@@ -62,6 +62,7 @@ struct NativeMock {
     last_session_path: Option<String>,
     /// When set, switches `session_dir` on the N-th `GET /api/session/:id` call (1-based).
     move_on_get: Option<(usize, String)>,
+    on_session_get: Option<Box<dyn FnOnce() + Send>>,
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
@@ -91,6 +92,7 @@ impl NativeMock {
             session_title: "Ordinary".into(),
             last_session_path: None,
             move_on_get: None,
+            on_session_get: None,
             session_gets: 0,
             plugin_status: "active".into(),
             plugin_polls: 0,
@@ -173,6 +175,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let mut g = mock.lock().unwrap();
             g.last_session_path = Some(path.clone());
             g.session_gets += 1;
+            if let Some(action) = g.on_session_get.take() {
+                action();
+            }
             if let Some((at, next_dir)) = g.move_on_get.clone()
                 && g.session_gets >= at
             {
@@ -208,6 +213,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         let (status, ct, out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
             let cold = rpc_method == "imagesConversation"
+                && parsed["input"]["mode"] == "lookup"
                 && g.cold_images_acks.as_ref().is_some_and(|acks| {
                     acks.load(Relaxed) == 0 || g.last_plugin_directory.as_deref() != Some(dir_param.as_str())
                 });
@@ -442,52 +448,83 @@ fn rev(ch: char) -> String {
 }
 
 #[tokio::test]
-async fn images_lookup_waits_for_cold_location_readiness() {
+async fn only_images_lookup_waits_for_cold_location_readiness() {
     let h = Harness::new(true).await;
     let digest = rev('a');
-    fs::write(
-        h.app.data.join("panel-scripts.json"),
-        json!({
-            "version": 1,
-            "records": [{
-                "manifest": {
-                    "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
-                    "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
-                    "permissions": ["session.context", "images.conversation"]
-                },
-                "files": {"init.js": "module.exports = {};"},
-                "digest": digest,
-                "enabled": true
-            }]
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let store = h.app.data.join("panel-scripts.json");
+    let mut panel = json!({
+        "version": 1,
+        "records": [{
+            "manifest": {
+                "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
+                "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
+                "permissions": ["session.context", "images.conversation", "composer.prefill"]
+            },
+            "files": {"init.js": "module.exports = {};"},
+            "digest": digest,
+            "enabled": true
+        }]
+    });
+    fs::write(&store, panel.to_string()).unwrap();
     {
         let mut mock = h.mock.lock().unwrap();
         mock.rpc_output = Some(json!({"status": "absent"}));
         mock.cold_images_acks = Some(h.readiness_acks.clone());
     }
 
+    let call = |method, session, input| {
+        h.client.post(format!("{}/api/panel-scripts/fixture.images/call", h.base)).json(&json!({
+            "instanceId": h.workspace_id, "digest": digest, "method": method, "sessionID": session, "input": input
+        }))
+    };
     // The fixture has a workspace record but no Location-scoped calls before lookup.
-    let response = h
-        .client
-        .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
-        .json(&json!({"instanceId": h.workspace_id, "digest": digest, "method": "conversation.status"}))
-        .send()
-        .await
-        .unwrap();
+    let response = call("conversation.status", None, Value::Null).send().await.unwrap();
     let status = response.status();
     let body: Value = response.json().await.unwrap();
     assert_eq!(status, Status::OK, "{body}");
     assert_eq!(body["lookup"], "absent");
+    {
+        let mut mock = h.mock.lock().unwrap();
+        assert_eq!(mock.plugin_polls, 1);
+        assert_eq!(h.readiness_acks.load(Relaxed), 1);
+        assert_eq!(mock.calls.len(), 1);
+        assert_eq!(mock.calls[0].method, "imagesConversation");
+        assert_eq!(mock.calls[0].directory, h.workspace_dir.to_string_lossy());
+        assert_eq!(mock.calls[0].input, json!({"mode": "lookup"}));
+        mock.rpc_output = Some(json!({"status":"path", "path":"reference.png"}));
+    }
+
+    let targets = vec![json!({"messageID":"msg_image", "part":0}); 16];
+    let result: Value = call("composer.references", Some("ses_image"), json!(targets))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["paths"], json!(vec!["reference.png"; 16]));
+    for method in ["conversation.open", "conversation.startNew"] {
+        assert_eq!(call(method, None, Value::Null).send().await.unwrap().status(), Status::OK);
+    }
+    {
+        let mut mock = h.mock.lock().unwrap();
+        assert_eq!(mock.plugin_polls, 1);
+        assert_eq!(h.readiness_acks.load(Relaxed), 1);
+        assert_eq!(mock.calls.len(), 19);
+        mock.calls.clear();
+        mock.plugin_polls = 0;
+        panel["records"][0]["enabled"] = json!(false);
+        mock.on_session_get = Some(Box::new(move || fs::write(store, panel.to_string()).unwrap()));
+    }
+
+    let response = call("conversation.status", Some("ses_image"), Value::Null).send().await.unwrap();
+    assert_eq!(response.status(), Status::FORBIDDEN);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-disabled"}));
     let mock = h.mock.lock().unwrap();
-    assert_eq!(mock.plugin_polls, 1);
-    assert_eq!(h.readiness_acks.load(Relaxed), 1);
-    assert_eq!(mock.calls.len(), 1);
-    assert_eq!(mock.calls[0].method, "imagesConversation");
-    assert_eq!(mock.calls[0].directory, h.workspace_dir.to_string_lossy());
-    assert_eq!(mock.calls[0].input, json!({"mode": "lookup"}));
+    assert_eq!(mock.plugin_polls, 0);
+    assert!(mock.calls.is_empty());
 }
 
 #[tokio::test]
