@@ -11,9 +11,11 @@ async function* subscriber(body) {
 }
 let holding = false
 let entered = false
+let upstreamSubscriptions = 0
 await withCodenomadRs({
   cli: process.argv[2],
   async onNativeRequest(method, url) {
+    if (method === "GET" && url.pathname === "/api/event") upstreamSubscriptions++
     if (holding && method === "GET" && url.pathname === "/api/worktree") {
       entered = true
       await release.promise
@@ -53,6 +55,7 @@ await withCodenomadRs({
     await wait(() => received.some(event => event.instanceId === slow.id &&
       event.type === "instance.eventStatus" && event.status === "connected") &&
       native.some(event => event.type === "server.connected"), "Rust and native streams ready")
+    assert.equal(upstreamSubscriptions, 1, "Rust shares one upstream native subscription")
     const info = await client.server.info()
     // The fast workspace owns this exact directory. The slow workspace needs a
     // registered-only worktree read after the native topology invalidation.
@@ -108,6 +111,7 @@ await withCodenomadRs({
       await wait(() => routed(fast.id).includes(title) && renames(native).includes(title),
         `other subscribers continue after ${mode}`)
       assert.equal((await client.server.info()).pid, info.pid)
+      assert.equal(upstreamSubscriptions, 1, `${mode} does not reconnect Rust's upstream subscription`)
     }
 
     await unsubscribe()

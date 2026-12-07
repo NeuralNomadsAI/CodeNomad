@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, open, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises"
+import { lstat, open, readFile, readdir, readlink, rm } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { processIdentityOf, resolveLocalExecutable, verifyExecutableMatches, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
-import { disposableAccount, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, withLoginAccountLock, withLoginStartRoutes, writeLoginReceipt } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "linux")
 const [phase, executable] = process.argv.slice(2)
@@ -102,6 +102,7 @@ const unitProof = async () => {
     !row.DropInPaths && row.NeedDaemonReload === "no", "systemd must load the fixture unit without overrides")
   return fileProof()
 }
+await withLoginAccountLock(account, async assertLocked => {
 await verifyManagerEnvironment()
 await verifyLocalProfilePath(receipt, true)
 const profile = await verifyLocalServiceProfile(account.home, phase === "install" ? runCli : undefined, {
@@ -143,6 +144,7 @@ await withLoginStartRoutes(account, cli, async route => {
   const unitMutation = async args => {
     await verifyManagerEnvironment()
     await verifyOwnedUnit()
+    assertLocked()
     return systemctl(args)
   }
   const removeUnit = async () => {
@@ -153,6 +155,7 @@ await withLoginStartRoutes(account, cli, async route => {
     await verifyAbsentUnit(state.detached?.pid)
   }
   const armCleanup = () => serviceFixtureCleanup(async () => {
+    assertLocked()
     if (!portEdited) {
       await rm(receipt)
       return
@@ -187,6 +190,7 @@ await withLoginStartRoutes(account, cli, async route => {
     await rm(receipt)
   })
   if (phase === "install") {
+    await assert.rejects(lstat(receipt), { code: "ENOENT" }, "Recover the previous login fixture before installing")
     assert.equal(await route(), "off")
     await verifyAbsentUnit()
     assert.equal(await service("status"), "stopped")
@@ -194,7 +198,8 @@ await withLoginStartRoutes(account, cli, async route => {
     await port.close()
     state = { cli, port: port.port, plannedUnit, manager: await manager(), entries: await entries() }
     assert.match(state.manager, /^[1-9]\d*$/)
-    await writeFile(receipt, JSON.stringify(state), { flag: "wx" })
+    assertLocked()
+    await writeLoginReceipt(receipt, state)
     const cleanup = armCleanup()
     try {
       await cleanup.mutate(async () => {
@@ -211,7 +216,7 @@ await withLoginStartRoutes(account, cli, async route => {
         state.proof = await unitProof()
         assert.equal(state.proof?.digest, state.plannedUnit)
         await verifyLocalProfilePath(receipt, true)
-        await writeFile(receipt, JSON.stringify(state))
+        await writeLoginReceipt(receipt, state)
       })
       await cleanup.mutate(async () => {
         await verifyManagerEnvironment()
@@ -291,7 +296,8 @@ await withLoginStartRoutes(account, cli, async route => {
         const row = await show()
         return row.MainPID === "0" && ["inactive", "failed"].includes(row.ActiveState)
       }
-      await until(exited, "the attempted service exits on the occupied port", 15_000)
+      // OpenCode retries a failed bind for 15 seconds before exiting.
+      await until(exited, "the attempted service exits on the occupied port", 25_000)
       await delay(7_000)
       assert.equal((await show()).NRestarts, before.NRestarts, "the occupied port triggers no restart loop")
       assert.ok(await exited(), "the failed launch stays stopped")
@@ -315,7 +321,7 @@ await withLoginStartRoutes(account, cli, async route => {
     await cleanup.mutate(async () => {
       state.detached = { pid: daemon.pid, startId: daemon.startId }
       await verifyLocalProfilePath(receipt, true)
-      await writeFile(receipt, JSON.stringify(state))
+      await writeLoginReceipt(receipt, state)
       await removeUnit()
     })
     await cleanup.mutate(async () => {
@@ -330,3 +336,4 @@ await withLoginStartRoutes(account, cli, async route => {
 })
 
 console.log(`PASS Linux login-start ${phase}`)
+})

@@ -3,7 +3,7 @@ import { lstat, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes, withWindowsAccountLock } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginAccountLock, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -109,7 +109,7 @@ const verifyNewLauncher = async () => {
 const receipt = path.join(account.home, ".codenomad-login-windows-run.json")
 const taskIntent = `${receipt}.task`
 
-await withWindowsAccountLock(account, async assertLocked => {
+await withLoginAccountLock(account, async assertLocked => {
 // The registered task name is machine-wide. Refuse an existing task on a fresh run.
 await verifyTaskEnvironment({ fresh: !recovering })
 let journal

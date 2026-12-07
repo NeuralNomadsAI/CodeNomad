@@ -144,6 +144,8 @@ swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
 
 ### Login-start
 
+Run the login-start fixture from one disposable account at a time per machine.
+
 Run only in a disposable VM, as a fresh `cn-native-fixture` account (an optional
 `-<suffix>` is allowed), with the account name in `~/.codenomad-login-fixture`.
 Start with an absent task/unit and a pristine service profile: no service

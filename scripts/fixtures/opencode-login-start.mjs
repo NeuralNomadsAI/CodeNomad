@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync } from "node:fs"
-import { lstat, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { lstat, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -19,7 +19,7 @@ export async function loginCommand(exe, args, cwd, env) {
   return stdout.trim()
 }
 
-export async function withWindowsAccountLock(account, run) {
+export async function withLoginAccountLock(account, run) {
   const file = path.join(account.home, ".codenomad-login-fixture.lock")
   await verifyLocalProfilePath(file, true)
   // Use an OS handle, so a forced runner exit closes the pipe and releases the
@@ -30,8 +30,11 @@ export async function withWindowsAccountLock(account, run) {
     try { [Console]::WriteLine('owned'); $null=[Console]::In.ReadLine() }
     finally { $lock.Dispose() }
   `
-  const child = spawn(path.join(account.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+  const [executable, args] = windows
+    ? [path.join(account.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]]
+    : ["/usr/bin/flock", ["-n", "-F", "--", file, "/bin/sh", "-c", "printf 'owned\\n'; IFS= read -r line || :"]]
+  const child = spawn(executable, args,
     { cwd: account.home, env: { ...account.env, CODENOMAD_LOGIN_LOCK: file }, windowsHide: true })
   child.stdin.on("error", () => {})
   let exited = false
@@ -51,11 +54,19 @@ export async function withWindowsAccountLock(account, run) {
   try {
     const assertHeld = () => assert.ok(!exited && child.exitCode === null && child.signalCode === null,
       "Another login fixture holds this account's lock, or the lock process exited")
-    await until(() => { assertHeld(); return output.trim() === "owned" }, "acquire the Windows login fixture lock", 5_000)
+    await until(() => { assertHeld(); return output.trim() === "owned" }, "acquire the login fixture lock", 5_000)
     assert(!interrupted, "Login fixture is shutting down")
     work = Promise.resolve().then(() => run(assertHeld))
     return await work
   } finally { try { await unlock() } finally { untrack() } }
+}
+
+export async function writeLoginReceipt(file, value) {
+  const temporary = `${file}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, JSON.stringify(value), { flag: "wx", flush: true })
+    await rename(temporary, file)
+  } finally { await rm(temporary, { force: true }) }
 }
 
 export function serviceFixtureCleanup(dispose) {
