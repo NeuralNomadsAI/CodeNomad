@@ -2814,7 +2814,7 @@
   "settings.servers.dialog.url": "URL",
   "settings.servers.open": "Ouvrir",
   "settings.servers.remove.impact": "Supprimer {name} va {impact} : continuer ?",
-  "settings.servers.remove.recents.many": "retirer {count} projets récents",
+  "settings.servers.remove.recents.many": "retirer {count} onglets récents",
   "settings.servers.remove.recents.one": "retirer {count} onglet récent",
   "settings.servers.remove.recents.other": "retirer {count} onglets récents",
   "settings.servers.remove.tabs.many": "fermer {count} onglets ouverts",

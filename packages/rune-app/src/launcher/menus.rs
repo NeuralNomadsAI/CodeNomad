@@ -225,7 +225,7 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
 const MAX_RECENT_FOLDERS: usize = 200;
 
 /// Moves a folder opened on this connection to the front of its recent history, keeping its
-/// saved name. Saved servers keep their own history (the host's remote project history).
+/// saved name. Saved-server opens are not recorded: their saves hold tab input while in flight.
 pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
     if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
         return;

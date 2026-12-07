@@ -98,6 +98,15 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     }
     if l.saved_server.is_none() {
         l.home_server = Connection::capture(l);
+        // A recents write queued behind an in-flight one belongs to the server being left.
+        if let (Some(rows), Some(backend)) = (l.pending_recent_save.take(), l.connection.clone()) {
+            crate::platform::spawn(async move {
+                let patch = serde_json::json!({ "recentFolders": rows });
+                let _ = codenomad_client::settings::Owner::State
+                    .patch(&backend, &patch, false)
+                    .await;
+            });
+        }
     }
     let display = selected
         .as_ref()
