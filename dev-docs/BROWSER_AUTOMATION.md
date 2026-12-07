@@ -201,9 +201,9 @@ Browser automation uses the visible owned session target on supported desktop ho
 
 - **Windows WebView2:** `PermissionRequested` denies every request it receives in restricted previews, including automatic download batches. In ordinary previews it defers permission kinds 5–13 to WebView2 and denies all others, including camera, microphone, geolocation and notifications (`crates/codenomad-desktop-webview/src/windows_impl.rs`).
 - **Linux WebKitGTK:** `connect_permission_request` denies every request it receives in both ordinary and restricted previews, including user media, geolocation, notifications and device info (`crates/codenomad-desktop-webview/src/linux_impl.rs`).
-- **macOS WKWebView:** Restricted previews fall back to WebKit's default user prompt for camera and microphone. Rune's `WKUIDelegate` implements only `webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:`; it has no permission callbacks (`crates/codenomad-desktop-webview/src/macos_impl.rs`). [Apple documents the media-capture prompt default](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:requestmediacapturepermissionfor:initiatedbyframe:type:decisionhandler:)).
+- **macOS WKWebView:** Restricted previews fall back to WebKit's default user prompt for camera and microphone. Rune's `WKUIDelegate` implements only `webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:` (`crates/codenomad-desktop-webview/src/macos_impl.rs`). [Apple documents the media-capture prompt default](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:requestmediacapturepermissionfor:initiatedbyframe:type:decisionhandler:)).
 - **Android WebView:** `WebChromeClient.onPermissionRequest` denies all requests it receives; `onGeolocationPermissionsShowPrompt` denies geolocation without remembering the decision. Geolocation is also disabled in the view settings (`packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt`).
-- **Web (WASM):** Rune sets the iframe's `allow` attribute to `microphone 'none'; camera 'none'` and installs no native permission callback (`packages/rune-app/src/preview/web.rs`).
+- **Web (WASM):** Rune sets the iframe's `allow` attribute to `microphone 'none'; camera 'none'` (`packages/rune-app/src/preview/web.rs`).
 
 ## Focused Validation
 

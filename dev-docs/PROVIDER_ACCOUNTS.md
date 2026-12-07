@@ -2,7 +2,7 @@
 
 ## Visible accounts
 
-Preferences → Providers uses a native picker for the active account and the ordinary Connect flow for **Add** (`packages/rune-app/src/settings/providers/accounts.rs`, `packages/rune-app/src/settings/providers/manager/`). A connectable provider shows **Add** even with zero connections. The picker requires a saved credential and is disabled while busy. Selection activates the native credential service-wide. Environment connections are read-only; rename drafts follow credential identity, including through refresh and failed writes.
+Preferences → Providers uses a native picker for the active account and the ordinary Connect flow for **Add account** (`packages/rune-app/src/settings/providers/accounts.rs`, `packages/rune-app/src/settings/providers/manager/`). Connectable providers show the action even with zero connections. The picker requires a saved credential and is disabled while busy. Selection activates the native credential service-wide. Environment connections are read-only; rename drafts follow credential identity, including through refresh and failed writes.
 
 ## Login-derived names
 

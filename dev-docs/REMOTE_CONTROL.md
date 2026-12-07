@@ -39,6 +39,8 @@ Before dispatching a paired-device request to the application, the remote gate s
 
 The unpaired bundle path serves only assets classified public by `packages/server-rs/src/host/ui.rs`. On Rune, the pairing page is public and the app HTML and runtime assets require a paired device. Unpaired root HTML navigation redirects to `/remote-pair`; `/api/auth/status` reports `pairingRequired`.
 
+Static assets negotiate `Accept-Encoding`, preferring Brotli to gzip at equal weights. For an identity response, the server decodes packed Rune `app_bg.wasm.br` when the unpacked asset is unavailable (`packages/server-rs/src/host/ui.rs`).
+
 When a loaded Rune browser view confirms pairing is required, it shows the pairing overlay over the existing view. It rechecks on tab focus or visibility, on authenticated traffic, or when the user requests a check. After re-pairing, it reconnects the affected tab when ready (`packages/rune-app/src/platform/pairing_state.rs`, `packages/rune-app/src/platform/pairing.rs`).
 
 `packages/server-rs/src/auth/devices.rs` keeps one outstanding five-minute, single-use pairing code across the tunnel and all direct HTTPS origins. Issuing any new link replaces the prior code, even across channels. The link carries the code in its fragment; the code and resulting device credential are scoped to the requested channel. The private registry stores SHA-256 credential hashes. Browsers receive a `Secure; HttpOnly; SameSite=Lax` `__Host-codenomad_device` cookie. Idle devices expire after 30 days; revocation, least-recent eviction at the 32-device limit and expiry cancel the affected principal and its streams. Stopping the tunnel or losing an active tunnel cancels its pending pairing and device principals, revokes its preview capabilities and closes its ingress. Direct HTTPS devices retain their authority (`packages/server-rs/src/remote_control/mod.rs`).
@@ -123,7 +125,7 @@ The local SideCar proxy checks its loopback destination port against the host's 
 
 Local SideCars are trusted application-origin content. Rune's Web client allows both scripts and same-origin access for their frames (`packages/rune-app/src/preview/web.rs`). Cookie filtering protects the upstream exchange; served scripts retain application-origin access. Open only trusted local SideCars.
 
-The Rust backend mounts the SideCar proxy only on the local router and rejects `/sidecars/` on both remote channels regardless of `server.sidecarsOverDirectHttps` (`packages/server-rs/src/main.rs`, `packages/server-rs/src/auth/remote.rs`). The flag remains host-only: remote writes are checked against the authoritative before and after documents, including removal of an enabled flag in a whole-owner patch (`packages/server-rs/src/settings/mod.rs`, `packages/server-rs/src/settings/normalize.rs`).
+Both remote HTTPS channels admit authenticated paired callers to SideCar registration: `GET` and `POST /api/sidecars`, and `PUT` and `DELETE /api/sidecars/:id` (`packages/server-rs/src/sidecars/mod.rs`). The SideCar proxy serves `/sidecars/` content and WebSocket upgrades only on the local router, regardless of `server.sidecarsOverDirectHttps` (`packages/server-rs/src/main.rs`, `packages/server-rs/src/auth/remote.rs`). The flag remains host-only: remote writes are checked against the authoritative before and after documents, including removal of an enabled flag in a whole-owner patch (`packages/server-rs/src/settings/mod.rs`, `packages/server-rs/src/settings/normalize.rs`).
 
 ### Live voice upgrades
 
