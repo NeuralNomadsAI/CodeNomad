@@ -22,7 +22,7 @@ Remote project previews use the project’s server and show the application URL.
 
 Preview controls appear once the host and the remote project server confirm that previews are available.
 
-On desktop, remote previews behave like local ones: context menus, the clipboard, link dragging, printing, page dialogs, pop-ups and downloads work. An internal loading address copied from a link or printed with a page only opens on this computer while the preview is open. Camera, microphone, location and notifications stay denied. Save page work before closing.
+On desktop, remote previews behave like local ones: context menus, the clipboard, link dragging and downloads work, as do printing and page dialogs on Windows and Linux. An internal loading address copied from a link or printed with a page only opens on this computer while the preview is open. Camera, microphone, location and notifications stay denied. Save page work before closing.
 
 For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. Signing out or revoking a paired device ends that client's previews and their WebSockets.
 
@@ -42,16 +42,16 @@ The agent takes a snapshot before acting on or capturing the preview. If the pre
 
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
-| Windows desktop | Embedded WebView2 preview; OAuth pop-ups, downloads and dialogs | Open, navigate and snapshot for the visible owned session preview | Android/Chromium identity, touch and pixel-density emulation |
-| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; OAuth pop-ups, downloads and dialogs | Open, navigate and snapshot for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
+| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate and snapshot for the visible owned session preview | Android/Chromium identity, touch and pixel-density emulation |
+| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; downloads; dialogs and printing on Linux | Open, navigate and snapshot for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
 | Android app | Embedded Android WebView preview | No local desktop preview target | Fits available preview area |
 | Web browser / remote view | Iframe fallback | No local desktop preview target | Dimensions only |
 
 Turn on **Comment mode** in the preview toolbar (available on desktop and web previews), select an element on the page, enter your note, and choose **Add comment** to append it to the conversation draft. For sites blocking iframe embedding in a browser view, open them in an external browser.
 
-Native pop-ups share preview sign-ins, preserve `opener`/`postMessage` and close with their opener. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Desktop previews handle page `alert`, `confirm` and `prompt` dialogs.
+Links and scripts that open a new window open it in your system browser. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
 
-Sites can ask for confirmation when closing a native pop-up. Save page work before closing or reloading the owning CodeNomad window.
+Save page work before closing or reloading the owning CodeNomad window.
 
 ## Choose one of six viewport templates {#templates}
 

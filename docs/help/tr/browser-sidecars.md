@@ -20,7 +20,7 @@ Her sekme sohbet/önizleme seçimini kaydeder; oturum ortak URL'yi, görünüm �
 
 Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapatmak, sunucu bağlantısını kesmek ya da uygulamadan çıkmak canlı sayfayı sonlandırır. Yeniden açtığınızda adres ve geçmiş yüklenir, kaydedilmemiş çalışmalar yüklenmez. Dahili yükleme adreslerini gizli tutun.
 
-Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme, yazdırma, sayfa iletişim kutuları, açılır pencereler ve indirmeler çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
+Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme ve indirmeler çalışır; Windows ve Linux'ta yazdırma ve sayfa iletişim kutuları da çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
 
 Önizleme denetimleri, ana bilgisayar ve uzak proje sunucusu önizlemelerin kullanılabildiğini doğruladığında görünür.
 
@@ -42,16 +42,16 @@ Ajan önizlemede işlem yapmadan veya ekran görüntüsü almadan önce bir anl�
 
 | İstemci | Önizleme uygulaması | Ajan tarayıcı otomasyonu | Mobil ön ayarlar |
 | --- | --- | --- | --- |
-| Windows masaüstü | Gömülü WebView2 önizlemesi; OAuth pencereleri, indirmeler ve iletişim kutuları | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
-| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux) önizlemesi; OAuth pencereleri, indirmeler ve iletişim kutuları | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
+| Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
+| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
 | Android uygulaması | Gömülü Android WebView önizlemesi | Yerel masaüstü önizleme hedefi yok | Kullanılabilir önizleme alanına sığar |
 | Web tarayıcısı / uzak görünüm | Alternatif iframe görünümü | Yerel masaüstü önizleme hedefi yok | Yalnızca boyutlar |
 
 Önizleme araç çubuğunda **Yorum modu**nu açın (masaüstü ve web önizlemelerinde kullanılabilir), sayfada bir öğe seçin, notunuzu yazın ve konuşma taslağına eklemek için **Yorum ekle**yi seçin. Tarayıcı görünümünde iframe yerleştirmeyi engelleyen siteleri harici bir tarayıcıda açın.
 
-Yerel açılır pencereler önizleme oturumlarını paylaşır, `opener`/`postMessage` ilişkisini korur ve açan sayfayla kapanır. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler temizlenmiş benzersiz adlarla İndirilenler'e kaydedilir; üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Masaüstü önizlemeleri sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını destekler.
+Yeni pencere açan bağlantılar ve betikler onu sistem tarayıcısında açar. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler temizlenmiş benzersiz adlarla İndirilenler'e kaydedilir; üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
 
-Siteler yerel açılır pencere kapanırken onay isteyebilir. İlgili CodeNomad penceresini kapatmadan veya yeniden yüklemeden önce sayfadaki çalışmanızı kaydedin.
+İlgili CodeNomad penceresini kapatmadan veya yeniden yüklemeden önce sayfadaki çalışmanızı kaydedin.
 
 ## Altı görünüm alanı şablonundan birini seçin {#templates}
 
