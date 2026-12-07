@@ -2,7 +2,7 @@
 
 **Status → Plugins** in Rune shows activation by scope, package versions and updates, source add/remove and integration actions. The panel state and views live in `packages/rune-app/src/shell/status_services/`; `crates/codenomad-client/src/plugins/` owns HTTP and snapshot parsing. CodeNomad edits plugin declarations; OpenCode resolves, installs and loads them.
 
-Rune starts display reads while the panel is visible, expanded and connected. Session changes within the same checkout can reuse its plugin snapshot. Configuration/plugin events, reconnect and explicit refresh reconcile that snapshot. The panel fences reads and mutations by backend, Location and write generation; a durable write may still be waiting for native reload. Uncertain actions require reconciliation before a fresh action.
+Rune starts display reads while the panel is visible, expanded and connected. Session changes within the same checkout can reuse its plugin snapshot. Configuration/plugin events, reconnect and explicit refresh reconcile that snapshot. A native `plugin.updated` event for the workspace also notifies the composer's command and mention pickers of catalogue changes. The panel fences reads and mutations by backend, Location and write generation; a durable write may still be waiting for native reload. Uncertain actions require reconciliation before a fresh action.
 
 The client uses the owning backend's raw workspace ID. HTTP 501 and HTTP 404 with a recognized route-not-found body fall back to read-only native inventory; other 404s and other failed authoritative reads remain errors. Scoped plugin events invalidate the matching Location; config changes and reconnect invalidate the panel's snapshot. A hidden panel keeps its display state and pauses its read.
 
