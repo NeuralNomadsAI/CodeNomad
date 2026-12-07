@@ -273,7 +273,7 @@ impl Connection<'_> {
                     let Some(owners) = self.owners(holders).await else {
                         let failure = tab::failure(
                             "operation_failed",
-                            "No project shown on this computer owns this conversation's browser.",
+                            "No connected project on this computer owns this conversation's browser.",
                         );
                         let _ = self.rpc("result", json!({ "requestID": id, "outcome": failure })).await;
                         return false;
@@ -295,7 +295,7 @@ impl Connection<'_> {
                     keep = false;
                     tab::failure(
                         "operation_failed",
-                        "No project shown on this computer owns this conversation's browser.",
+                        "No connected project on this computer owns this conversation's browser.",
                     )
                 }
             }
