@@ -571,10 +571,14 @@ impl Backend {
 
     pub async fn read_mission_ui_config(&self) -> Result<Value> {
         let url = format!("{}api/storage/config/ui", self.base);
-        let response = self.client.get(url).timeout(READ_TIMEOUT).send().await?;
-        if !response.status().is_success() {
-            return Err(format!("UI config HTTP {}", response.status()).into());
-        }
+        // `error_for_status` keeps the status, so callers can recognise a 401.
+        let response = self
+            .client
+            .get(url)
+            .timeout(READ_TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()?;
         let body = read_json_limited(response, MAX_RESPONSE_BYTES).await?;
         if !body.is_object()
             || body

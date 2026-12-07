@@ -384,6 +384,8 @@ pub(in crate::missions) struct DeleteDraft {
     /// Confirmed, or confirmation turned off: the dialog hides unless the send fails.
     pub(in crate::missions) confirmed: bool,
     pub(in crate::missions) dont_ask_again: bool,
+    /// `deleteManagedSessions` already sent under `request_id`: a retry resends it unchanged.
+    pub(in crate::missions) sent_sessions: Option<bool>,
     /// Refused at a stale revision: sent once more when the directory shows a newer one.
     pub(in crate::missions) awaiting_revision: bool,
     pub(in crate::missions) rebased: bool,

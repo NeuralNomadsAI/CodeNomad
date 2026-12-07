@@ -50,6 +50,9 @@ enum Event {
     DeleteDone {
         serial: u64,
         mission_id: String,
+        request_id: String,
+        /// `deleteManagedSessions` sent under `request_id`; `None` when nothing was sent.
+        sent: Option<bool>,
         outcome: DeleteMissionOutcome,
     },
     CleanupRetryDone {
@@ -470,6 +473,7 @@ impl OneTimeController {
             attempted: false,
             confirmed: false,
             dont_ask_again: false,
+            sent_sessions: None,
             awaiting_revision: false,
             rebased: false,
         };
@@ -487,6 +491,7 @@ impl OneTimeController {
         {
             draft.expected_revision = current;
             draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
+            draft.sent_sessions = None;
             draft.attempted = false;
         }
     }

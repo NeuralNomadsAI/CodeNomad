@@ -8,7 +8,8 @@ use codenomad_client::{
     backend::Backend,
     missions::{
         Cleanup, CreateMissionOutcome, CreatedMission, CreationReceipt, DeleteMissionOutcome,
-        DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome, request_id,
+        DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome,
+        is_auth_expired, request_id,
     },
     settings::missions::mission_defaults_for,
 };
@@ -110,6 +111,7 @@ impl OneTimeController {
                     delete_managed_sessions: draft.delete_managed_sessions,
                 };
                 let mission_id = draft.mission_id.clone();
+                let already_sent = draft.sent_sessions;
                 self.serial = self.serial.wrapping_add(1);
                 let serial = self.serial;
                 self.active_mutation = Some(serial);
@@ -119,22 +121,39 @@ impl OneTimeController {
                 let out = self.out.clone();
                 let wake = wake.clone();
                 platform::spawn(async move {
-                    // Every send rereads `missionDeleteSessions` first; without it, nothing
-                    // is sent and the dialog reopens.
-                    let outcome = match backend.read_mission_preferences_snapshot().await {
-                        Ok(prefs) => {
-                            request.delete_managed_sessions = prefs.delete_managed_sessions;
-                            backend
+                    // A new request reads `missionDeleteSessions` right before it (nothing is
+                    // sent without it); a retry of the same request resends its value.
+                    let sessions = match already_sent {
+                        Some(sent) => Ok(sent),
+                        None => backend
+                            .read_mission_preferences_snapshot()
+                            .await
+                            .map(|prefs| prefs.delete_managed_sessions)
+                            .map_err(|error| {
+                                if is_auth_expired(&error) {
+                                    DeleteMissionOutcome::AuthExpired
+                                } else {
+                                    DeleteMissionOutcome::Unconfirmed
+                                }
+                            }),
+                    };
+                    let (outcome, sent) = match sessions {
+                        Ok(sessions) => {
+                            request.delete_managed_sessions = sessions;
+                            let outcome = backend
                                 .delete_mission(&mission_id, &request)
                                 .await
-                                .unwrap_or(DeleteMissionOutcome::Unconfirmed)
+                                .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+                            (outcome, Some(sessions))
                         }
-                        Err(_) => DeleteMissionOutcome::Unconfirmed,
+                        Err(outcome) => (outcome, None),
                     };
                     let _ = out
                         .send(Event::DeleteDone {
                             serial,
                             mission_id,
+                            request_id: request.request_id,
+                            sent,
                             outcome,
                         })
                         .await;
@@ -458,6 +477,8 @@ impl OneTimeController {
                 Event::DeleteDone {
                     serial,
                     mission_id,
+                    request_id: sent_request,
+                    sent,
                     outcome,
                 } => {
                     if self.active_mutation != Some(serial) {
@@ -471,6 +492,12 @@ impl OneTimeController {
                         Some(Mode::Delete(draft)) => Some(draft),
                         _ => None,
                     };
+                    if let Some(draft) = draft.as_deref_mut()
+                        && draft.request_id == sent_request
+                        && sent.is_some()
+                    {
+                        draft.sent_sessions = sent;
+                    }
                     match outcome {
                         // `Missing` is the server's `mission-not-found`: already gone.
                         DeleteMissionOutcome::Deleted
