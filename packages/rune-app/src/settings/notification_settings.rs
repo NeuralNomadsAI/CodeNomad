@@ -178,13 +178,16 @@ pub(super) fn view<S: 'static>(
                 ))
         }))
         .child(chrome::card(table))
-        .child(chrome::card(
-            col()
-                .full_width()
-                .separate(Space::Sm)
-                .child(heading(t("settings.notifications.icon.title")))
-                .child(icon_row),
-        ))
+        // Mobile apps publish no icon badge.
+        .children((!cfg!(mobile)).then(|| {
+            chrome::card(
+                col()
+                    .full_width()
+                    .separate(Space::Sm)
+                    .child(heading(t("settings.notifications.icon.title")))
+                    .child(icon_row),
+            )
+        }))
         .child(chrome::card(
             col()
                 .full_width()

@@ -61,21 +61,35 @@ impl Tracker {
         (last_deadline.is_some(), last_deadline)
     }
 
-    /// The app icon's session status: conversations waiting for an answer, top-level ones
-    /// finished and not yet viewed, and whether any works.
-    pub(in crate::workspace::state) fn icon_status(
-        &self,
+    /// The app icon's session status over every tab: conversations waiting for an answer,
+    /// top-level ones finished and not yet viewed, and whether any works. Tabs on the same
+    /// project share sessions, so each counts once, and finished only while no tab has seen it.
+    pub(in crate::workspace::state) fn icon_status<'a>(
+        trackers: impl Iterator<Item = &'a Tracker>,
     ) -> crate::shell::notifications::SessionStatus {
+        // (waiting in any tab, finished in every tab that tracks it)
+        let mut sessions = std::collections::HashMap::<&str, (bool, bool)>::new();
         let mut status = crate::shell::notifications::SessionStatus::default();
-        for marker in self.sessions.values() {
-            if !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty() {
+        for tracker in trackers {
+            for (id, marker) in &tracker.sessions {
+                let waiting =
+                    !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty();
+                status.busy |= !waiting && (marker.working || marker.retry.is_some());
+                let finished = !waiting
+                    && !marker.working
+                    && marker.retry.is_none()
+                    && marker.idle_since.is_some()
+                    && marker.parent_known
+                    && marker.parent_id.is_none();
+                let entry = sessions.entry(id).or_insert((false, true));
+                entry.0 |= waiting;
+                entry.1 &= finished;
+            }
+        }
+        for (waiting, finished) in sessions.into_values() {
+            if waiting {
                 status.waiting += 1;
-            } else if marker.working || marker.retry.is_some() {
-                status.busy = true;
-            } else if marker.idle_since.is_some()
-                && marker.parent_known
-                && marker.parent_id.is_none()
-            {
+            } else if finished {
                 status.finished += 1;
             }
         }

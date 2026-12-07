@@ -55,16 +55,6 @@ pub(crate) struct SessionStatus {
     pub busy: bool,
 }
 
-impl SessionStatus {
-    pub(crate) fn add(self, other: Self) -> Self {
-        Self {
-            waiting: self.waiting.saturating_add(other.waiting),
-            finished: self.finished.saturating_add(other.finished),
-            busy: self.busy || other.busy,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
     pub tab: Option<String>,
