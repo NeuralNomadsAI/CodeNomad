@@ -47,7 +47,9 @@ The bundled plugin implements these operations in
   Exceeding the 16 MiB per-message or 24 MiB per-window output bound returns
   `blocked: unsupported_storage`.
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
-  SHA-256 references. The 64 MiB raw-input budget can shorten the page before
+  SHA-256 references. A projected window includes `userFiles: "reference-v1"`,
+  which the client checks when decoding (`crates/codenomad-client/src/history.rs`).
+  The 64 MiB raw-input budget can shorten the page before
   projection; if the required rows cannot fit, the read returns
   `blocked: unsupported_storage`. With filtering active, assistant rows count
   as zero bytes toward that raw budget; their projected bytes count toward

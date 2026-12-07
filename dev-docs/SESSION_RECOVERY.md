@@ -61,8 +61,10 @@ Client disconnect cancels preflight; after dispatch the reservation outlives
 the observer. The native delete has a 60-second response deadline. HTTP
 200 or 204 confirms deletion; every other result, including an explicit
 upstream error or timeout, is uncertain unless absence was already observed.
-An uncertain hold blocks further cleanup and addressed mutations until exact
-native absence or a deletion event proves settlement. The native delete
+While the backend runs, its in-memory hold blocks further cleanup and
+addressed mutations until exact native absence or a deletion event proves
+settlement. A backend restart clears the hold; settling deletion still
+requires native evidence. The native delete
 accepts the session ID, so other native clients can still write between proof
 and removal.
 Keep explicit row deletion on its own confirmed mutation path.

@@ -66,7 +66,9 @@ Oversized or unsupported content is counted as skipped and reported to the UI.
 Never add an index, trigger, FTS table or persistent transcript copy.
 
 Cursors bind scope and query; the broker also binds the authorized directory
-inventory. A rowid horizon excludes new rows appended during each location scan.
+inventory. Each location scan uses a numeric rowid ceiling from its first
+page. SQLite can reuse a deleted maximum rowid in `session_message`, so a new
+message can appear on a later page if its rowid falls within the cursor range.
 Rune publishes incremental literal results and scanned counts for the current
 page, resetting on pagination or a new query. The technical switch changes the
 query; the UI admits search reads only for a valid query.

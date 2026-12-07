@@ -98,11 +98,14 @@ normalization during staging
 
 ## Backend boundaries
 
-- List, preview, search and Git requests use the occurrence's backend and
-  owned checkout. Local desktop Open/Reveal/Terminal actions first revalidate
-  the target and are offered only for a local backend
+- List, preview, search and Git requests use the occurrence's backend.
+  File requests validate the browsing root and keep request paths lexically
+  under it. Symlinks and junctions inside that root can resolve to targets
+  outside the checkout; paths into the browsing root's `.git` are refused
+  (`packages/server-rs/src/files/links.rs`). Local desktop Open/Reveal/Terminal
+  actions first revalidate the target and are offered only for a local backend
   (`packages/rune-app/src/files/view/actions.rs`).
-- Listings attempt a nonrecursive watch on the owned physical target before
+- Listings attempt a nonrecursive watch on the resolved physical target before
   reading. If registration fails, the server drops the attempted subscription
   and continues the listing. A later listing can retry. Logical aliases keep
   their listing subscriptions. One host watcher multiplexes up to 256 recent
@@ -110,14 +113,16 @@ normalization during staging
   and workspace/checkout removal retires its watches. `workspace.filesChanged`
   names the workspace and changed listing scope
   (`packages/server-rs/src/files/watch.rs`).
-- `/api/workspaces/:id/files/preview` reads up to 5 MiB as base64 and returns
+- `/api/workspaces/:id/files/preview` works in the exact opened folder without
+  Git or a worktree inventory. It reads up to 5 MiB as base64 and returns
   the quoted SHA-256 version as `version` and `ETag`. `PUT
   /api/workspaces/:id/files/content` accepts one version selector
   (`expectedVersion` or `If-Match`), or neither for an unconditional save.
   Both selectors, repeated `If-Match` headers, an empty body selector or a
-  blank header return 400. The route admits both the browsing checkout and
-  the resolved write target against deletion and holds that admission through
-  the blocking write. It serializes by resolved path and, for an existing
+  blank header return 400. A save fences both the browsing checkout and the
+  resolved target against deletion through the blocking write, including
+  when a link leads outside the checkout. It writes the resolved target
+  and serializes by resolved path and, for an existing
   file, by physical file identity. It rechecks both under the locks; a
   conditional save compares the supplied version with bytes from the current
   handle, so hard-link aliases share the version check. A conditional save
