@@ -224,13 +224,17 @@ async fn run_stream(
     writer.write_all(hs.as_bytes()).await?;
     writer.flush().await?;
 
+    // A closed stream (panel gone, conversation switched) sends nothing it still had queued.
+    let writing = live.clone();
     let _writer = AbortOnDrop(tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
-            if writer.write_all(line.as_bytes()).await.is_err() {
+            if !writing.load(Ordering::SeqCst) || writer.write_all(line.as_bytes()).await.is_err() {
                 break;
             }
             while let Ok(next) = rx.try_recv() {
-                if writer.write_all(next.as_bytes()).await.is_err() {
+                if !writing.load(Ordering::SeqCst)
+                    || writer.write_all(next.as_bytes()).await.is_err()
+                {
                     return;
                 }
             }
