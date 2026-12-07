@@ -165,7 +165,7 @@ impl OneTimeController {
     }
 
     /// Sends a confirmed deletion once preferences settle, and resends a stale-revision refusal
-    /// at the `revision` the settled directory shows (`None`: the Mission is gone).
+    /// at the newer `revision` known once the directory settles.
     pub(in crate::missions) fn advance_delete(
         &mut self,
         backend: &Backend,
@@ -188,14 +188,13 @@ impl OneTimeController {
             }
             draft.awaiting_revision = false;
             match revision(&draft.mission_id) {
-                None => {
-                    self.mode = None;
-                    return;
-                }
                 Some(current) if current > draft.expected_revision => {
                     self.adopt_delete_revision(Some(current));
                 }
-                Some(_) => {
+                // No newer revision known (or no row nor detail left): the server's refusal
+                // stands, and confirming again retries; a Mission that is gone then reads as
+                // deleted.
+                _ => {
                     draft.confirmed = false;
                     self.error = Some(delete_error_key(DeleteMissionOutcome::RevisionConflict));
                     return;

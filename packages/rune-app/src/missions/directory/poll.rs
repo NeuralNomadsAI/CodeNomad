@@ -177,13 +177,15 @@ impl Panel {
                 self.refresh();
             }
         }
-        // The detail of the Mission being deleted may hold a newer revision than its row.
+        // The detail of the Mission being deleted may hold a newer revision than its row; a
+        // hidden panel does not poll it, so only a visible one waits for it.
         let settled = !self.busy(Kind::Summaries)
             && !self.lanes[Kind::Summaries as usize].owed
-            && !self
-                .one_time
-                .deleting()
-                .is_some_and(|id| self.detail.loading(id));
+            && !(self.visible
+                && self
+                    .one_time
+                    .deleting()
+                    .is_some_and(|id| self.detail.loading(id)));
         let (summaries, detail) = (&self.summaries, &self.detail);
         self.one_time
             .advance_delete(&self.backend, &self.wake, settled, |id| {
