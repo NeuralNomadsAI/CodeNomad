@@ -81,6 +81,14 @@ for other open tabs and running conversations, removes sessions deepest-first,
 and retains registry ownership if folder removal fails
 (`packages/server-rs/src/temporary_workspaces/`).
 
+If opening a new temporary project fails or is cancelled, Rune asks the
+owning backend to abandon the allocated folder. When the backend supports
+combined cancellation and abandonment, Rune includes the original creation
+request ID. The backend cancels that creation, fences overlapping opens and
+removes only an empty registered direct child with matching identity
+(`packages/rune-app/src/launcher/projects.rs`,
+`packages/server-rs/src/temporary_workspaces/handlers.rs`).
+
 Rune silently tries `onlyIfEmpty` for an untouched temporary tab. A refusal or
 nonempty tab offers Keep/Discard/Cancel. The closing tab yields to a neighbor
 while discard runs and returns to its slot on refusal. Confirmed discard

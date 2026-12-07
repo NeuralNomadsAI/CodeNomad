@@ -20,11 +20,14 @@ requires that folder to exist at the starting commit.
 `packages/server-rs/src/worktrees/linked/create.rs` calls native creation
 with the explicit source, commit and parent, then attaches the named branch
 with Git. It uses the repository-local `info/exclude` for the default
-worktree parent. It preserves Git's refusal for a branch checked out elsewhere and
-verifies cleanup of a newly created checkout after a branch-attachment
-failure. Removal uses the native worktree API, checks for other open
-workspaces and session-family blockers, and keeps the branch and conversation
-history. By default Rust checks Git cleanliness before and after evacuation.
+worktree parent and preserves Git's refusal for a branch checked out elsewhere.
+If branch attachment fails, the server requests non-forced native deletion of
+the new checkout. Cleanup uses the native acknowledgement: HTTP 204 or a
+successful status with parseable JSON (`packages/server-rs/src/worktrees/linked.rs`).
+
+Ordinary removal checks for other open workspaces and session-family blockers,
+keeps the branch and conversation history, and verifies absence from the
+filesystem and inventory. By default Rust checks Git cleanliness before and after evacuation.
 Rune offers an unchecked **Force** checkbox when the backend advertises
 `force-worktree-delete`. Checking it skips both cleanliness checks and
 forwards `force: true` to native deletion; ownership, session and running
@@ -57,6 +60,9 @@ Effective root overrides, conditional includes and applicable
 before publication; a changed configuration invalidates the scan
 (`packages/server-rs/src/worktrees/inventory.rs`,
 `packages/server-rs/src/worktrees/inventory/scan.rs`).
+During creation, each inventory read after native creation and after branch
+attachment retries once on `CONFIG_CHANGED_ERROR`. Only the read repeats
+(`packages/server-rs/src/worktrees/linked/create.rs`).
 
 The display inventory retains the last good snapshot and revalidates on
 demand or after invalidation. When ordinary prompts or transcript reads

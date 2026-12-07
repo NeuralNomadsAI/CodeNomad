@@ -298,8 +298,11 @@ Text and message/session metadata remain intact. A changed message is refused
 rather than silently expanding what the user confirmed. Pre-compaction messages
 are included; active/incomplete content is skipped. Whole-session cleanup commits
 per message: a later conflict leaves earlier successful messages pruned.
-Rune confirms the plan before sending it and reports how many messages
-were pruned or skipped. The confirmation stays busy during submission.
+Rune confirms the plan before sending it and keeps the confirmation busy
+during submission. Any successful item triggers a history refresh in the
+current view. The result reports the failure count, including skipped
+content, when it is nonzero
+(`packages/rune-app/src/shell/command_palette/actions.rs`).
 An ambiguous acknowledgement revalidates the active history; identical
 retries use the same durable receipts. The custom pruning event invalidates
 native history in other connected Rune views.
