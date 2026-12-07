@@ -1189,6 +1189,8 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
             .owners
             .get(session)
             .is_some_and(|owner| owner.instance_id == tab);
+        let active =
+            doc.visible && (view == View::Floating || s.notifications.main_window_focused());
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
         let result = if available {
             let title: String = platform(s, view, session)
@@ -1199,11 +1201,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
                 .take(2_048)
                 .collect();
             let url: String = doc.url.chars().take(16_384).collect();
-            json!({"owns":true,"hasPreview":true,"available":true, "target":doc.witness(), "registration":doc.registration,
+            json!({"owns":true,"hasPreview":true,"activePreview":active,"available":true, "target":doc.witness(), "registration":doc.registration,
                 "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward,
                 "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
         } else {
-            json!({"owns":true,"hasPreview":has_preview,"available":false})
+            json!({"owns":true,"hasPreview":has_preview,"activePreview":active,"available":false})
         };
         request.answer(Ok(result));
         return false;
@@ -1236,8 +1238,6 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         request.answer(Err("Browser preview target changed or is busy".into()));
         return false;
     }
-    s.preview.native_browser_hold.note_activity(&backend, tx);
-
     let old = (doc.registration.clone(), doc.navigation, doc.revision);
     if matches!(nav_kind, NavKind::Back | NavKind::Forward | NavKind::Reload) {
         if nav_kind == NavKind::Back && !doc.can_go_back {
@@ -1248,6 +1248,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
             request.answer(Err("No next page in browser history".into()));
             return false;
         }
+        s.preview.native_browser_hold.note_activity(&backend, tx);
         let Some(host) = platform_mut(s, view, session) else {
             request.answer(Err("Browser preview target changed".into()));
             return false;
@@ -1286,6 +1287,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
     }
     if current && !doc.off_site && doc.url == url {
         if doc.success {
+            s.preview.native_browser_hold.note_activity(&backend, tx);
             let Some(host) = platform_mut(s, view, session) else {
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
@@ -1303,6 +1305,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         }
         return false;
     }
+    s.preview.native_browser_hold.note_activity(&backend, tx);
     match view {
         View::Main => {
             super::open_docked_preview(

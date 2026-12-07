@@ -2,7 +2,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -25,6 +25,7 @@ use axum::http::StatusCode as Status;
 
 pub(super) const HEADER: &str = "x-codenomad-preview-channel";
 pub(super) const POLL: Duration = Duration::from_secs(10);
+static ACTIVITY: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
 pub(super) struct Window {
@@ -32,11 +33,13 @@ pub(super) struct Window {
     notify: Notify,
     ended: CancellationToken,
     has_preview: AtomicBool,
+    last_used: AtomicU64,
 }
 
 struct Pending {
     id: Uuid,
     probe: bool,
+    report_ownership: bool,
     open: bool,
     request: Option<Value>,
     reply: oneshot::Sender<Reply>,
@@ -52,6 +55,18 @@ enum Reply {
 impl Window {
     pub(super) fn can_preempt(&self) -> bool {
         self.pending.lock().unwrap().is_none() && !self.has_preview.load(Ordering::Acquire)
+    }
+
+    pub(super) fn renew_preview(&self, has_preview: bool) {
+        let mut pending = self.pending.lock().unwrap();
+        if let Some(probe) = pending.as_mut().filter(|request| request.probe) {
+            probe.report_ownership = false;
+        }
+        self.has_preview.store(has_preview, Ordering::Release);
+    }
+
+    pub(super) fn last_used(&self) -> u64 {
+        self.last_used.load(Ordering::Relaxed)
     }
 
     pub(super) fn retire(&self) {
@@ -70,6 +85,7 @@ impl Window {
             *slot = Some(Pending {
                 id,
                 probe: method == "browser.probe",
+                report_ownership: method == "browser.probe",
                 open: method == "browser.execute" && params["command"]["action"] == "open",
                 request: Some(json!({ "id": id, "method": method, "params": params, "deadline": deadline })),
                 reply,
@@ -120,9 +136,12 @@ impl Window {
         }
         let accepted = pending.take().unwrap();
         if let Reply::Ok { value } = &reply {
-            if accepted.open || accepted.probe && value["available"] == true {
+            if !accepted.probe {
+                self.last_used.store(ACTIVITY.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+            }
+            if accepted.open || accepted.report_ownership && value["available"] == true {
                 self.has_preview.store(true, Ordering::Release);
-            } else if accepted.probe
+            } else if accepted.report_ownership
                 && let Some(has_preview) = value["hasPreview"].as_bool()
             {
                 self.has_preview.store(has_preview, Ordering::Release);

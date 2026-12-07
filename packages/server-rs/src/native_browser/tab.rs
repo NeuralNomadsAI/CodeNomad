@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    cmp::Reverse,
+    time::{Duration, Instant},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -29,7 +32,6 @@ pub(super) struct Tab<'a> {
     window: Option<Uuid>,
     // Outer None refuses open; Some(None) names the native parent channel.
     open_window: Option<Option<Uuid>>,
-    ambiguous: bool,
     details: Value,
     diagnostics: Diagnostics,
     diagnostics_tab: String,
@@ -52,7 +54,6 @@ impl<'a> Tab<'a> {
             target: None,
             window: None,
             open_window: None,
-            ambiguous: false,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
             diagnostics_tab: String::new(),
@@ -68,60 +69,58 @@ impl<'a> Tab<'a> {
             .into_iter()
             .map(|(id, window)| (Some(id), Some(window)))
             .chain(parent.then_some((None, None)))
-            .map(|(id, window)| async move {
-                let result = if let Some(window) = window {
+            .enumerate()
+            .map(|(rank, (id, window))| async move {
+                let result = if let Some(window) = &window {
                     window.call("browser.probe", json!({"sessionID":session,"workspaceIDs":owners}), PROBE).await
                 } else {
                     native_preview("browser.probe", session, json!({"workspaceIDs":owners}), PROBE).await
                 };
-                (id, result)
+                (id, rank, window.map_or(0, |window| window.last_used()), result)
             })
             .collect();
         let mut next = None;
         let mut admitted = Vec::new();
-        let mut preview_owner = None;
         let mut missing_probe = false;
         let mut parent_admitted = false;
-        self.ambiguous = false;
-        while let Some((id, result)) = probes.next().await {
+        while let Some((id, rank, last_used, result)) = probes.next().await {
             let Ok(value) = result else {
                 missing_probe = true;
                 continue;
             };
-            if value["hasPreview"] == true || value["available"] == true {
-                if preview_owner.replace(id).is_some() {
-                    self.ambiguous = true;
-                    next = None;
-                    break;
-                }
-            }
             match id {
                 Some(id) if value["owns"] == true => admitted.push(id),
                 None if value["owns"] != false => parent_admitted = true,
                 _ => {}
             }
-            if value["available"] == true
-                && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512)
-            {
-                next = Some((id, value));
+            if value["hasPreview"] == true || value["available"] == true {
+                let available = value["available"] == true
+                    && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512);
+                let priority = (available, value["activePreview"] == true, last_used, Reverse(rank));
+                if next.as_ref().is_none_or(|(best, _, _)| priority > *best) {
+                    next = Some((priority, id, value));
+                }
             }
         }
         drop(probes);
-        self.open_window = preview_owner.or_else(|| {
+        self.open_window = next.as_ref().map(|(_, id, _)| *id).or_else(|| {
             if missing_probe {
                 return None;
             }
             order.into_iter().find(|id| admitted.contains(id)).map(Some).or_else(|| parent_admitted.then_some(None))
         });
-        let Some((window, next)) = next else {
+        let Some(((true, ..), window, next)) = next else {
             self.target = None;
             self.window = None;
             return;
         };
         let registration = next["registration"].as_str();
-        if self.registration.as_deref() != registration && self.registration.is_some() {
+        if self.registration.as_deref() != registration && self.registration.is_some()
+            || self.target.is_some() && self.window != window
+        {
             self.id = tab_id();
             self.details = Value::Null;
+            self.target = None;
         }
         self.registration = registration.map(str::to_owned);
         self.window = window;
@@ -159,9 +158,6 @@ impl<'a> Tab<'a> {
     async fn dispatch(&self, command: Value, owners: &[String]) -> Result<Value, String> {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let opening = command["action"] == "open";
-        if self.ambiguous {
-            return Err("Several previews match this session".into());
-        }
         let id = if opening {
             self.open_window.ok_or("Could not verify the session's preview owner. Reconnect its project and retry.")?
         } else {

@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use tokio::{net::TcpListener, sync::mpsc};
 
 fn target(workspace: &str, session: &str) -> Target {
-    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false }
+    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false, has_preview: None }
 }
 
 #[test]
@@ -57,6 +57,7 @@ fn active_work_can_displace_an_idle_session_from_another_window() {
     let idle_id = Uuid::new_v4();
     let mut idle = target("first-window", "idle");
     idle.idle = true;
+    idle.has_preview = Some(true);
     registry.put(idle_id, idle, now, true).unwrap();
     registry.sessions.insert("idle".into(), watch::channel(Vec::new()).0);
     for index in 1..MAX_SESSIONS {
@@ -67,6 +68,11 @@ fn active_work_can_displace_an_idle_session_from_another_window() {
     let mut other_idle = target("second-window", "new");
     other_idle.idle = true;
     assert!(registry.put(Uuid::new_v4(), other_idle, now, true).is_err());
+    assert!(registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).is_err());
+    let mut closed = target("first-window", "idle");
+    closed.idle = true;
+    closed.has_preview = Some(false);
+    registry.put(idle_id, closed, now, true).unwrap();
     registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).unwrap();
     assert!(!registry.views.contains_key(&idle_id));
     assert!(!registry.sessions.contains_key("idle"));
@@ -351,12 +357,12 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
     // must not receive the open, even though neither window exposes a readable page.
     let first_channel = format!("{first}/channel");
     let channel_address = format!("{second}/channel");
-    let answer_probe = |address: String, has_preview: bool| {
+    let answer_probe = |address: String, value: Value| {
         let http = http.clone();
         async move {
             let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
             assert_eq!(request["method"], "browser.probe");
-            let reply = json!({"type":"ok","value":{"owns":true,"available":false,"hasPreview":has_preview}});
+            let reply = json!({"type":"ok","value":value});
             assert_eq!(
                 http.post(&address).json(&json!({"id":request["id"], "reply":reply})).send().await.unwrap().status(),
                 Status::NO_CONTENT,
@@ -364,7 +370,7 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
         }
     };
     let owner = async {
-        answer_probe(first_channel.clone(), true).await;
+        answer_probe(first_channel.clone(), json!({"owns":true,"available":false,"hasPreview":true})).await;
         let request: Value = http.get(&first_channel).send().await.unwrap().json().await.unwrap();
         assert_eq!(request["params"]["command"]["action"], "open");
         assert_eq!(
@@ -387,7 +393,29 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
             .await;
         assert_eq!(result["message"], "fixture refused navigation");
     };
-    tokio::join!(owner, answer_probe(channel_address.clone(), false), open);
+    tokio::join!(
+        owner,
+        answer_probe(channel_address.clone(), json!({"owns":true,"available":false,"hasPreview":false})),
+        open
+    );
+    let list_duplicate = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let result = tab.run(&json!({"action":{"type":"tabs.list"}}), &["first".into(), "second".into()]).await;
+        assert_eq!(result["result"]["value"]["tabs"][0]["url"], "https://active.test/");
+    };
+    tokio::join!(
+        answer_probe(
+            first_channel,
+            json!({"owns":true,"hasPreview":true,"activePreview":true,"available":true,
+            "target":"first:1","registration":"first","url":"https://active.test/"})
+        ),
+        answer_probe(
+            channel_address.clone(),
+            json!({"owns":true,"hasPreview":true,"available":true,
+            "target":"second:1","registration":"second","url":"https://other.test/"})
+        ),
+        list_duplicate,
+    );
     assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
     let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
     let view = async {

@@ -133,6 +133,9 @@ impl Registry {
         {
             previous.expires = now + HOLD;
             previous.idle = body.idle;
+            if let (Some(channel), Some(has_preview)) = (&previous.channel, body.has_preview) {
+                channel.renew_preview(has_preview);
+            }
             return Ok(());
         }
         self.sequence += 1;
@@ -144,7 +147,11 @@ impl Registry {
                 expires: now + HOLD,
                 sequence: self.sequence,
                 idle: body.idle,
-                channel: rune.then(|| Arc::new(channel::Window::default())),
+                channel: rune.then(|| {
+                    let channel = Arc::new(channel::Window::default());
+                    channel.renew_preview(body.has_preview.unwrap_or(false));
+                    channel
+                }),
             },
         );
         Ok(())
@@ -233,6 +240,7 @@ struct Target {
     session_id: String,
     #[serde(default)]
     idle: bool,
+    has_preview: Option<bool>,
 }
 
 fn hold_id(raw: &str) -> Result<Uuid, Error> {

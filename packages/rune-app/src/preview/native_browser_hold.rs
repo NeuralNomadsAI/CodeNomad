@@ -37,7 +37,8 @@ pub(crate) struct ViewHold(Option<Active>);
 
 struct Active {
     backend: Backend,
-    idle: watch::Sender<bool>,
+    // (idle, owns preview)
+    status: watch::Sender<(bool, bool)>,
     recent_until: Option<Instant>,
     stop: Sender<()>,
     done: Receiver<()>,
@@ -51,18 +52,18 @@ pub(super) fn same_target(a: &Backend, b: &Backend) -> bool {
 }
 
 impl ViewHold {
-    fn sync(&mut self, desired: Option<Backend>, delivery: Option<Delivery>, idle: bool) {
+    fn sync(&mut self, desired: Option<Backend>, delivery: Option<Delivery>, status: (bool, bool)) {
         if let Some((active, _)) = self
             .0
             .as_ref()
             .zip(desired.as_ref())
             .filter(|(active, desired)| same_target(&active.backend, desired))
         {
-            active.idle.send_if_modified(|previous| {
-                if *previous == idle {
+            active.status.send_if_modified(|previous| {
+                if *previous == status {
                     return false;
                 }
-                *previous = idle;
+                *previous = status;
                 true
             });
             return;
@@ -73,7 +74,7 @@ impl ViewHold {
         {
             let (stop, stopped) = bounded(1);
             let (completed, done) = bounded(1);
-            let (priority, idle) = watch::channel(idle);
+            let (status, current) = watch::channel(status);
             let connection = backend.clone();
             platform::spawn(async move {
                 let channel = delivery.map(|delivery| {
@@ -83,7 +84,7 @@ impl ViewHold {
                         async move { serve(&connection, &id, stopped, Some(delivery)).await },
                     )
                 });
-                maintain(&connection, &id, stopped, RENEW, idle).await;
+                maintain(&connection, &id, stopped, RENEW, current).await;
                 if let Some(channel) = channel {
                     channel.abort();
                 }
@@ -91,7 +92,7 @@ impl ViewHold {
             });
             self.0 = Some(Active {
                 backend,
-                idle: priority,
+                status,
                 recent_until: None,
                 stop,
                 done,
@@ -134,15 +135,18 @@ async fn maintain(
     id: &str,
     stopped: Receiver<()>,
     renew: Duration,
-    mut idle: watch::Receiver<bool>,
+    mut status: watch::Receiver<(bool, bool)>,
 ) {
     if stopped.is_closed() {
         return;
     }
     let mut consecutive_errors: u32 = 0;
     loop {
-        let is_idle = *idle.borrow_and_update();
-        if hold_native_browser(backend, id, is_idle).await.is_ok() {
+        let (idle, has_preview) = *status.borrow_and_update();
+        if hold_native_browser(backend, id, idle, has_preview)
+            .await
+            .is_ok()
+        {
             consecutive_errors = 0;
         } else {
             consecutive_errors = consecutive_errors.saturating_add(1);
@@ -155,7 +159,7 @@ async fn maintain(
                 let _ = release_native_browser(backend, id).await;
                 return;
             }
-            changed = idle.changed() => {
+            changed = status.changed() => {
                 if changed.is_err() {
                     let _ = release_native_browser(backend, id).await;
                     return;
@@ -362,7 +366,14 @@ pub(crate) fn sync(s: &mut State) {
                     .is_some_and(|active| same_target(&active.backend, &backend))
             })
             .map_or_else(ViewHold::default, |(_, hold)| std::mem::take(hold));
-        hold.sync(Some(backend), delivery.clone(), idle);
+        let has_preview = s.preview.owners.get(&backend.session).is_some_and(|owner| {
+            owner.instance_id == tab
+                || projects.iter().any(|(key, project)| {
+                    *key == owner.instance_id
+                        && same_target(&scoped_backend(project, &backend.session), &backend)
+                })
+        });
+        hold.sync(Some(backend), delivery.clone(), (idle, has_preview));
         next.push((tab, hold));
     }
     s.preview.native_browser_hold.0 = next;
@@ -445,21 +456,21 @@ mod tests {
             let mut s = shown(&format!("http://{}/", listener.local_addr().unwrap()));
             let mut first = target(&s).unwrap();
             let mut hold = ViewHold::default();
-            hold.sync(Some(first.clone()), None, false);
+            hold.sync(Some(first.clone()), None, (false, false));
             let (put, body) = request(&listener).await;
             assert_eq!(body["sessionId"], "ses_first");
             let old = put.strip_prefix("PUT ").unwrap();
             s.stream_offline = true;
-            hold.sync(target(&s), None, false);
+            hold.sync(target(&s), None, (false, false));
             assert_eq!(request(&listener).await.0, format!("DELETE {old}"));
 
             s.stream_offline = false;
-            hold.sync(target(&s), None, false);
+            hold.sync(target(&s), None, (false, false));
             let (put, _) = request(&listener).await;
             first.session = "ses_second".into();
             crate::workspace::bound(&mut s, &first);
             s.composer.picker.bind(first);
-            hold.sync(target(&s), None, false);
+            hold.sync(target(&s), None, (false, false));
             let (a, b) = (request(&listener).await, request(&listener).await);
             assert!([&a.0, &b.0].contains(&&put.replacen("PUT ", "DELETE ", 1)));
             assert_eq!(
@@ -469,7 +480,7 @@ mod tests {
 
             s.screen.launcher_mut().unwrap().connection =
                 Some(Backend::unauthenticated("https://remote.invalid/").unwrap());
-            hold.sync(target(&s), None, false);
+            hold.sync(target(&s), None, (false, false));
             assert!(request(&listener).await.0.starts_with("DELETE "));
             s.screen.show_launcher();
             assert!(target(&s).is_none());
@@ -575,7 +586,7 @@ mod tests {
             s.composer.picker.bind(relayed);
 
             let mut hold = ViewHold::default();
-            hold.sync(target(&s), None, false);
+            hold.sync(target(&s), None, (false, false));
             let (put, body) = request(&listener).await;
             assert!(
                 put.starts_with("PUT /api/backends/a/api/native-browser/holds/"),
@@ -595,13 +606,20 @@ mod tests {
             )))
             .unwrap();
             let (tx, rx) = bounded(1);
-            let (_priority, idle) = watch::channel(false);
+            let (priority, status) = watch::channel((false, true));
             let id = random_uuid_v4().unwrap();
             let task = tokio::spawn(async move {
-                maintain(&backend, &id, rx, Duration::from_millis(50), idle).await
+                maintain(&backend, &id, rx, Duration::from_millis(50), status).await
             });
             let put = request(&listener).await;
             assert_eq!(request(&listener).await, put);
+            priority.send((true, false)).unwrap();
+            let (renew, body) = request(&listener).await;
+            assert_eq!(renew, put.0);
+            assert_eq!(
+                (body["idle"].as_bool(), body["hasPreview"].as_bool()),
+                (Some(true), Some(false))
+            );
             tx.close();
             assert_eq!(
                 request(&listener).await.0,
