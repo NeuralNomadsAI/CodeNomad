@@ -16,8 +16,12 @@ admitted Location (its active state, or its own status RPC) before their first R
 
 `withCodenomadRs({ cli, ...options }, async fixture => { ... })` in
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
-with a synthetic provider. The Rust positional fixture launch uses its explicit root for
-OpenCode executable probes and installation. Login-start is unavailable under an injected daemon.
+with a synthetic provider. The Rust positional fixture launch validates private home, application
+data, temp, XDG and config paths before startup, plus PATH against system and explicitly supplied
+tool directories. OpenCode executable probes and installation stay inside the fixture root.
+Login-start is unavailable under an injected daemon.
+The optional fifth positional argument sets the private root when it differs from the workspace
+root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
 The fixture stops both processes and removes the private profile when the callback settles or
 it receives SIGINT or SIGTERM.
 
@@ -27,6 +31,7 @@ it receives SIGINT or SIGTERM.
   `subscribeEvents(onEvent)` opens the CodeNomad SSE stream, handles pings and
   returns an async unsubscribe function. `fixture.client` is the direct OpenCode
   Promise client, and `fixture.requests` records synthetic provider requests.
+  `fixture.signal` cancels waits and native requests when teardown starts.
 - `prepare({ root, configDirectory, signal })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`

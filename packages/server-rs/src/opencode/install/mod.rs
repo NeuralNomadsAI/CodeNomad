@@ -337,11 +337,11 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
     let client = config.client()?;
     let cli = package::manifest(&package::packument(&client, &config, package::CLI).await?, package::CLI, version)?;
     let tarball = staging.join("cli.tgz");
-    package::download(&client, &config, &cli, &tarball).await?;
+    let verified = package::download(&client, &config, &cli, &tarball).await?;
     let root = staging.join("cli");
     let failed = |_| Error::failed("Cannot write the OpenCode package");
     layout::create_install_dirs(&root.join("bin")).map_err(failed)?;
-    package::extract(&tarball, &[("package.json", &root.join("package.json"))])?;
+    package::extract(verified, &[("package.json", &root.join("package.json"))])?;
     let manifest: Value = serde_json::from_slice(&std::fs::read(root.join("package.json")).map_err(failed)?)
         .map_err(|_| Error::failed("Invalid OpenCode package manifest"))?;
     if manifest["name"] != package::CLI || manifest["version"] != version {
@@ -361,12 +361,12 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
         let attempt = async {
             let manifest = package::manifest(&package::packument(&client, &config, &name).await?, &name, pinned)?;
             let file = staging.join(format!("{short}.tgz"));
-            package::download(&client, &config, &manifest, &file).await?;
+            let verified = package::download(&client, &config, &manifest, &file).await?;
             let folder = root.join("node_modules").join("@opencode").join(short);
             layout::create_install_dirs(&folder.join("bin"))
                 .map_err(|_| "Cannot write the OpenCode package".to_owned())?;
             let binary = folder.join(source);
-            package::extract(&file, &[("package.json", &folder.join("package.json")), (source, &binary)])?;
+            package::extract(verified, &[("package.json", &folder.join("package.json")), (source, &binary)])?;
             let _ = layout::unlink_install(&file);
             layout::link_or_copy(&binary, &root.join(layout::BIN))?;
             Ok::<_, String>(())

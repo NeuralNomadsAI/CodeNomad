@@ -42,10 +42,10 @@ async fn injected_opencode_cannot_use_host_setup() {
     let registry_url = format!("http://{}/", registry.local_addr().unwrap());
     let routes = axum::Router::new().fallback(|| async { axum::Json(json!({"dist-tags": {"latest": "2.4.99"}})) });
     tokio::spawn(async move { axum::serve(registry, routes).await.unwrap() });
-    let npmrc = foreign.join("user.npmrc");
+    let npmrc = fixture.join("user.npmrc");
     fs::write(&npmrc, "@opencode:registry=http://127.0.0.1:9/\n").unwrap();
 
-    let identity = root.join("identity.json");
+    let identity = fixture.join("identity.json");
     let args = [fixture.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
     let mut server = Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |cmd| {
         cmd.env_clear()
@@ -54,12 +54,8 @@ async fn injected_opencode_cannot_use_host_setup() {
             .env("CNRS_SERVER_PASSWORD", "fixture-only")
             .env("CNRS_FIXTURE_STDIN_STOP", "1")
             .env("npm_config_registry", &registry_url)
-            .env("npm_config_prefix", &foreign)
-            .env("npm_config_userconfig", &npmrc)
-            .env("TEMP", root.join("home"))
-            .env("TMP", root.join("home"))
-            .env("TMPDIR", root.join("home"))
-            .env("PATH", &foreign);
+            .env("npm_config_prefix", fixture.join("other-npm"))
+            .env("npm_config_userconfig", &npmrc);
         #[cfg(windows)]
         {
             let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
@@ -143,6 +139,38 @@ async fn injected_opencode_cannot_use_host_setup() {
 
     server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
+}
+
+#[tokio::test]
+async fn injected_opencode_refuses_host_locations_before_startup() {
+    let scratch = Scratch(scratch("fixture-env-refusal"));
+    let fixture = scratch.0.join("fixture");
+    let foreign = scratch.0.join("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    let identity = fixture.join("identity.json");
+    for (variable, message) in [
+        ("HOME", "Fixture HOME must resolve inside its private root"),
+        ("LOCALAPPDATA", "Fixture LOCALAPPDATA must resolve inside its private root"),
+        ("PATH", "Fixture PATH directory is not allowlisted"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
+        command.env_clear();
+        private_fixture_environment(&mut command, &fixture);
+        command
+            .args([fixture.as_os_str(), identity.as_os_str(), "0".as_ref(), "fixture".as_ref()])
+            .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
+            .env("CNRS_FIXTURE_PASSWORD", "placeholder")
+            .env("CNRS_SERVER_PASSWORD", "fixture-only")
+            .env(variable, &foreign)
+            .kill_on_drop(true);
+        let result = timeout(Duration::from_secs(10), command.output()).await.unwrap().unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success() && result.stdout.is_empty(), "{variable}: {stderr}");
+        assert!(stderr.contains(message), "{variable}: {stderr}");
+        assert!(!identity.with_extension("data").exists());
+    }
 }
 
 #[tokio::test]

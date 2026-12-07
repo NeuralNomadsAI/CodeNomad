@@ -19,6 +19,7 @@ import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
+import {prepareRustFixtureLaunch} from '../../../scripts/native-fixture-environment.mjs'
 import {
   attestPeerWithRetry,
   verifyLoopbackConnectionPeer,
@@ -157,7 +158,8 @@ export async function runAndroidNativeServe({
   const env={...await privateEnvironment(profile),CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_URL:upstream.origin,
     CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',...(values.ui?{CNRS_FIXTURE_UI_DIR:path.resolve(values.ui)}:{})}
   // The fourth argument names no executable: with the synthetic endpoint set, none is started.
-  const server=spawnChild(serverBinary,[path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],
+  const args=prepareRustFixtureLaunch([path.dirname(project),path.join(profile,'identity.json'),values.port,'synthetic-only'],env)
+  const server=spawnChild(serverBinary,args,
     {cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
   let spawnError=null
   server.once('error',error=>{spawnError=error})

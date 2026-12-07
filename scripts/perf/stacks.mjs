@@ -18,7 +18,7 @@ export async function withBackend(daemon, tree, root, followLongReplies, run, {r
   const config = path.join(root, "server.yaml")
   await writeFile(config, JSON.stringify({ server: { opencodeBinary: daemon.cli, updateFeed: "stable" } }))
   const resolvedRust = rustBinary ? resolveLocalExecutable(rustBinary, "Rust benchmark binary") : undefined
-  const command = resolvedRust ? [resolvedRust, [daemon.project, path.join(root, "identity.json"), "0", daemon.cli]] : [process.execPath, [
+  const command = resolvedRust ? [resolvedRust, [daemon.project, path.join(root, "identity.json"), "0", daemon.cli, path.dirname(root)]] : [process.execPath, [
     fileURLToPath(new URL("./ts-wrapper.mjs", import.meta.url)),
     "--http", "true", "--http-port", "0", "--https", "false", "--host", "127.0.0.1", "--ui-no-update",
     "--ui-dir", path.dirname(assetsDirectory(tree)), "--config", config, "--workspace-root", daemon.project,

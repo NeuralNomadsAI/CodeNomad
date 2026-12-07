@@ -2,15 +2,16 @@
 import assert from "node:assert/strict"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
-import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { until as waitFor } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 
 const objective = "Reach the fixture objective"
 const changedType = "rpc.opencode.goal.changed"
 
 const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
-  client, root, fetch, openWorkspace, subscribeEvents,
+  client, root, fetch, openWorkspace, subscribeEvents, signal,
 }) => {
+  const until = (check, label, timeout) => waitFor(check, label, timeout, signal)
   const workspace = await openWorkspace()
   const otherDirectory = path.join(root, "elsewhere")
   await mkdir(otherDirectory)
@@ -20,7 +21,7 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
   await until(() => events.some(event => event.type === "instance.eventStatus" &&
     event.instanceId === workspace.id && event.status === "connected"), "the Rust relay connects")
 
-  const session = await client.session.create({ location: workspace.location })
+  const session = await client.session.create({ location: workspace.location }, { signal })
   const read = id => fetch(`/api/workspaces/${id}/sessions/${session.id}/goal`)
   const readOwned = async () => {
     const response = await read(workspace.id)
@@ -77,7 +78,7 @@ const result = await withCodenomadRs({ cli: process.argv[2] }, async ({
 
   // The destination sees the move on the same per-workspace, per-session FIFO
   // queue as earlier goal changes. Wait for it before checking for leaked events.
-  await client.session.move({ sessionID: session.id, directory: other.location.directory })
+  await client.session.move({ sessionID: session.id, directory: other.location.directory }, { signal })
   await until(() => events.some(({ type, instanceId, event }) =>
     type === "instance.event" && instanceId === other.id &&
     event.type === "session.moved" && event.data.sessionID === session.id),

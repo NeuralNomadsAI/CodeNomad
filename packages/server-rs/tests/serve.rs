@@ -157,6 +157,42 @@ struct Server {
     pid: u32,
 }
 
+fn private_fixture_environment(command: &mut Command, root: &Path) {
+    let profile = root.join("profile");
+    fs::create_dir_all(&profile).unwrap();
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    ] {
+        command.env(key, &profile);
+    }
+    #[cfg(windows)]
+    {
+        let profile = profile.to_str().unwrap();
+        let (drive, tail) = profile.split_at(2);
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        command
+            .env("HOMEDRIVE", drive)
+            .env("HOMEPATH", tail)
+            .env("SystemRoot", &system)
+            .env("PATH", system.join("System32"))
+            .env("ComSpec", system.join(r"System32\cmd.exe"));
+    }
+    #[cfg(not(windows))]
+    command.env("PATH", "/usr/bin:/bin");
+}
+
 impl Server {
     /// `exe` with the hosts' variables in a private home; the daemon endpoint is a placeholder.
     fn start(root: PathBuf, exe: &Path, args: &[&str]) -> Self {
@@ -206,6 +242,11 @@ impl Server {
             .env("XDG_DATA_HOME", home.join(".local/share"))
             .env("XDG_STATE_HOME", home.join(".local/state"))
             .env("XDG_CACHE_HOME", home.join(".cache"));
+        if args.first().is_some_and(|first| Path::new(first).is_absolute()) {
+            let private = Path::new(args.get(4).unwrap_or(&args[0]));
+            private_fixture_environment(&mut command, private);
+            command.env("CLI_CONFIG", private.join("config"));
+        }
         if !ci_enabled() {
             assert_loopback_command(command.as_std());
         }
@@ -650,6 +691,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true);
+    private_fixture_environment(&mut command, &root);
     if !ci_enabled() {
         assert_loopback_command(command.as_std());
     }

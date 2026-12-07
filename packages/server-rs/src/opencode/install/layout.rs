@@ -93,11 +93,21 @@ pub fn create_install_dirs(path: &Path) -> std::io::Result<()> {
 }
 
 pub fn create_install_file(path: &Path) -> std::io::Result<fs::File> {
+    open_install_output(path, false)
+}
+
+pub fn create_install_archive(path: &Path) -> std::io::Result<fs::File> {
+    open_install_output(path, true)
+}
+
+fn open_install_output(path: &Path, read: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(read).write(true);
     if !isolated_opencode() {
-        return fs::File::create(path);
+        return options.create(true).truncate(true).open(path);
     }
     check_opencode_path(path).map_err(std::io::Error::other)?;
-    let file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    let file = options.create_new(true).open(path)?;
     check_opencode_path(path).map_err(std::io::Error::other)?;
     Ok(file)
 }

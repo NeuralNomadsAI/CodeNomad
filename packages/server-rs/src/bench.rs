@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{auth, host};
 
+mod fixture_env;
+
 fn on(name: &str) -> bool {
     env::var(name).as_deref() == Ok("1")
 }
@@ -25,11 +27,25 @@ static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
 /// `CNRS_TLS_KEY`/`CERT`/`CA` and `CNRS_TLS_SANS`, data beside the identity file.
 pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::Error>> {
-    let [root, identity, port, binary] = args else {
+    let [root, identity, port, binary, tail @ ..] = args else {
         return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
     };
     let identity = PathBuf::from(identity);
     let data = identity.with_extension("data");
+    if env::var_os("CNRS_FIXTURE_URL").is_some() {
+        let private = match tail {
+            [] => root,
+            [private] => private,
+            _ => return Err("Fixture takes at most one explicit private root".into()),
+        };
+        let private = crate::files::paths::canonical(Path::new(""), private)
+            .filter(|root| root.is_dir() && root.parent().is_some())
+            .ok_or("The fixture requires an existing absolute local private root")?;
+        fixture_env::validate(&private, &identity)?;
+        FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
+    } else if !tail.is_empty() {
+        return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
+    }
     let https = match env::var("CNRS_HTTPS_BIND").ok() {
         Some(bind) => {
             let bind: SocketAddr = bind.parse()?;
@@ -61,12 +77,6 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
     let log_destination =
         host::log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
     let log_level = host::log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
-    if env::var_os("CNRS_FIXTURE_URL").is_some() {
-        let private = crate::files::paths::canonical(Path::new(""), root)
-            .filter(|root| root.is_dir() && root.parent().is_some())
-            .ok_or("The fixture requires an existing absolute local private root")?;
-        FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
-    }
     Ok(host::Launch {
         root: root.into(),
         identity: Some(identity),
@@ -138,8 +148,11 @@ pub fn provider_fixture() -> Option<reqwest::Url> {
 /// Under the fixture daemon (tests and bench), the automation bridge registry must lie in the
 /// fixture's private home: never the user's real `automation-bridges/`, which their plugins probe.
 pub fn private_registry(dir: &std::path::Path) -> bool {
+    if isolated_opencode() {
+        return fixture_opencode_path(dir).is_some();
+    }
     let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    !native_endpoint_set() || home.is_some_and(|home| inside(dir, &home))
+    env::var_os("CNRS_FIXTURE_URL").is_none() || home.is_some_and(|home| inside(dir, &home))
 }
 fn inside(dir: &std::path::Path, home: &std::path::Path) -> bool {
     use std::path::Component::ParentDir;
@@ -170,18 +183,7 @@ pub fn isolated_opencode() -> bool {
 }
 
 pub fn fixture_opencode_path(path: &Path) -> Option<PathBuf> {
-    use crate::files::paths;
-    let root = FIXTURE_ROOT.get()?;
-    if !paths::under(root, path) {
-        return None;
-    }
-    let mut lexical = root.clone();
-    let mut resolved = paths::resolve_under(root, root)?;
-    for component in path.components().skip(root.components().count()) {
-        lexical.push(component);
-        resolved = paths::resolve_under(root, &lexical)?;
-    }
-    Some(resolved)
+    fixture_env::confined(FIXTURE_ROOT.get()?, path)
 }
 
 pub fn fixture_npm_prefix() -> Option<PathBuf> {

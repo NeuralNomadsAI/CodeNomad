@@ -92,7 +92,9 @@ export async function withCodenomadRs({
       relay.allowClientPid(host.pid(), host.closed)
       const origin = await host.ready(rustOrigin)
       http = await signInFixture(origin, password, await host.pid())
-      const fetch = http.fetch
+      const fetch = (route, init = {}) => http.fetch(route, {
+        ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
+      })
       const openWorkspace = async (directory = root) => {
         const reply = await fetch("/api/workspaces", postJson({ path: directory }))
         const body = await reply.text()
@@ -103,7 +105,7 @@ export async function withCodenomadRs({
       const subscribeEvents = async onEvent => {
         const ids = { clientId: randomUUID(), connectionId: randomUUID() }
         const route = `/api/events?${new URLSearchParams(ids)}`
-        const stop = await sseReader(fetch, async (data, _at, event) => {
+        const stop = await sseReader(http.fetch, async (data, _at, event) => {
           if (event === "codenomad.client.ping") {
             const pong = await fetch("/api/client-connections/pong", postJson(ids))
             assert.equal(pong.status, 204, "CodeNomad rejected the SSE pong")
@@ -118,7 +120,9 @@ export async function withCodenomadRs({
         subscriptions.add(close)
         return close
       }
-      return await Promise.race([eventsFailed, run({ root, fetch, openWorkspace, subscribeEvents, client, requests })])
+      return await Promise.race([eventsFailed, run({
+        root, fetch, openWorkspace, subscribeEvents, client, requests, signal: lifetime.signal,
+      })])
     } finally {
       lifetime.abort()
       try {

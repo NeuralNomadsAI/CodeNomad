@@ -8,9 +8,10 @@ const activeChildren=new Set()
 const signalAborts=new Set()
 const signalPreCleanups=new Set()
 const signalCleanups=new Set()
+const signalFinalizers=new Set()
 let cleaningSignals=false,signalHooked=false
 function updateSignalHooks(){
-  const active=activeChildren.size+signalAborts.size+signalPreCleanups.size+signalCleanups.size>0
+  const active=activeChildren.size+signalAborts.size+signalPreCleanups.size+signalCleanups.size+signalFinalizers.size>0
   if(active&&!signalHooked){signalHooked=true;process.on('SIGINT',onSignal);process.on('SIGTERM',onSignal)}
   else if(!active&&signalHooked){signalHooked=false;process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal)}
 }
@@ -18,6 +19,7 @@ function onSignal(signal){
   if(cleaningSignals)return
   cleaningSignals=true
   for(const abort of [...signalAborts])try{abort()}catch{}
+  const finalizers=[...signalFinalizers]
   const teardown=(async()=>{
     await Promise.allSettled([...signalPreCleanups].map(cleanup=>cleanup()))
     while(activeChildren.size>0){
@@ -28,6 +30,7 @@ function onSignal(signal){
     await Promise.allSettled([...signalCleanups].map(cleanup=>cleanup()))
   })()
   Promise.race([teardown,delay(10000,undefined,{ref:false})])
+    .finally(()=>Promise.allSettled(finalizers.map(cleanup=>Promise.resolve().then(cleanup))))
     .finally(()=>process.exit(signal==='SIGINT'?130:143))
 }
 export function fixtureShuttingDown(){return cleaningSignals}
@@ -40,20 +43,21 @@ export function registerFixtureChild(stop){
   updateSignalHooks()
   return ()=>{activeChildren.delete(stop);updateSignalHooks()}
 }
-export function onFixtureSignal(cleanup,abort,{beforeChildren=false}={}){
+export function onFixtureSignal(cleanup,abort,{beforeChildren=false,untilSettled=false}={}){
   if(abort)signalAborts.add(abort)
-  const target=beforeChildren?signalPreCleanups:signalCleanups
+  const target=untilSettled?signalFinalizers:beforeChildren?signalPreCleanups:signalCleanups
   target.add(cleanup)
   updateSignalHooks()
   return ()=>{if(abort)signalAborts.delete(abort);target.delete(cleanup);updateSignalHooks()}
 }
 
-export async function until(check,label,ms=20000){
+export async function until(check,label,ms=20000,signal){
   const end=Date.now()+ms
   do{
+    signal?.throwIfAborted()
     const value=await check()
     if(value)return value
-    await delay(50)
+    await delay(50,undefined,{signal})
   }while(Date.now()<end)
   throw Error(`Timed out: ${label}`)
 }

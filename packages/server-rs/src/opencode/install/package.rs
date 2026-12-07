@@ -3,7 +3,7 @@
 //! anything is read from them, and the extraction of named regular files only.
 use std::{
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::Path,
 };
 
@@ -71,7 +71,7 @@ fn integrity(manifest: &Value) -> Result<Vec<u8>, String> {
 
 /// Downloads `manifest`'s tarball into `file`, hashing it on the way; a hash other than
 /// `dist.integrity` removes the file before anything reads it.
-pub async fn download(client: &Client, config: &Config, manifest: &Value, file: &Path) -> Result<(), String> {
+pub async fn download(client: &Client, config: &Config, manifest: &Value, file: &Path) -> Result<fs::File, String> {
     let expected = integrity(manifest)?;
     let url = manifest["dist"]["tarball"].as_str().and_then(|u| Url::parse(u).ok());
     let url = url.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or_else(|| failed("tarball"))?;
@@ -85,7 +85,7 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
         return Err(format!("OpenCode registry responded with {} for a tarball", response.status().as_u16()));
     }
     let mut out =
-        super::layout::create_install_file(file).map_err(|_| "Cannot write the OpenCode download".to_owned())?;
+        super::layout::create_install_archive(file).map_err(|_| "Cannot write the OpenCode download".to_owned())?;
     let (mut hash, mut size) = (Sha512::new(), 0u64);
     while let Some(chunk) = response.chunk().await.map_err(|_| failed("tarball interrupted"))? {
         size += chunk.len() as u64;
@@ -102,16 +102,16 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
         let name = manifest["name"].as_str().unwrap_or("package");
         return Err(format!("integrity_mismatch: {name} does not match its registry integrity"));
     }
-    Ok(())
+    out.rewind().map_err(|_| "Cannot rewind the verified OpenCode download".to_owned())?;
+    Ok(out)
 }
 
 /// Copies the regular files of `tarball` whose path below its top folder is in `wanted` to the
 /// paired targets. Any link, device or unsafe path in the archive refuses the whole package; the
 /// targets come from the caller, never from entry names.
-pub fn extract(tarball: &Path, wanted: &[(&str, &Path)]) -> Result<(), String> {
+pub fn extract(tarball: impl Read, wanted: &[(&str, &Path)]) -> Result<(), String> {
     let invalid = |why: &str| format!("Unsafe OpenCode package ({why})");
-    let file = fs::File::open(tarball).map_err(|_| invalid("unreadable"))?;
-    let mut tar = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
+    let mut tar = flate2::read::GzDecoder::new(std::io::BufReader::new(tarball));
     let mut found = vec![false; wanted.len()];
     let mut long_name: Option<String> = None;
     let mut header = [0u8; 512];
@@ -256,7 +256,16 @@ async fn musl() -> bool {
     if tokio::fs::try_exists("/etc/alpine-release").await.unwrap_or(false) {
         return true;
     }
-    let mut cmd = tokio::process::Command::new("ldd");
+    let ldd = if crate::bench::isolated_opencode() {
+        let Some(ldd) = ["/usr/bin/ldd", "/bin/ldd"].into_iter().find(|candidate| Path::new(candidate).is_file())
+        else {
+            return cfg!(target_env = "musl");
+        };
+        ldd
+    } else {
+        "ldd"
+    };
+    let mut cmd = tokio::process::Command::new(ldd);
     cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await;
     matches!(output, Ok(Ok(o)) if format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
@@ -352,7 +361,10 @@ mod tests {
             ]),
         )
         .unwrap();
-        extract(&archive, &[("package.json", &manifest), ("bin/opencode", &binary)]).unwrap();
+        let admitted = fs::File::open(&archive).unwrap();
+        fs::rename(&archive, dir.join("original.tgz")).unwrap();
+        fs::write(&archive, tgz(&[("package/package.json", b'0', b"replacement")])).unwrap();
+        extract(admitted, &[("package.json", &manifest), ("bin/opencode", &binary)]).unwrap();
         assert_eq!((fs::read(&manifest).unwrap(), fs::read(&binary).unwrap()), (b"{}".to_vec(), b"BIN".to_vec()));
         assert!(!dir.join("README").exists());
         for (bad, why) in [
@@ -360,11 +372,14 @@ mod tests {
             (vec![("package/../../escape", b'0', &b"x"[..])], "path"),
         ] {
             fs::write(&archive, tgz(&bad)).unwrap();
-            assert!(extract(&archive, &[("package.json", &manifest)]).unwrap_err().contains(why), "{why}");
+            assert!(
+                extract(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)]).unwrap_err().contains(why),
+                "{why}"
+            );
         }
         fs::write(&archive, tgz(&[("package/other", b'0', b"x")])).unwrap();
         assert_eq!(
-            extract(&archive, &[("package.json", &manifest)]).unwrap_err(),
+            extract(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)]).unwrap_err(),
             "The OpenCode package has no package.json"
         );
         fs::remove_dir_all(dir).unwrap();

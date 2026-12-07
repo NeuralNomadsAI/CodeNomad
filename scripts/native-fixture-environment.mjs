@@ -1,0 +1,64 @@
+import assert from "node:assert/strict"
+import { accessSync, constants, mkdirSync, readdirSync, realpathSync } from "node:fs"
+import path from "node:path"
+import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
+
+export function setFixtureToolPath(env) {
+  const windows = process.platform === "win32"
+  const system = windows
+    ? [path.join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
+    : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+  let git
+  for (const raw of (process.env.PATH ?? "").split(path.delimiter)) {
+    const dir = raw.trim().replace(/^"|"$/g, "")
+    if (!isLocalAbsolutePath(dir)) continue
+    const candidate = path.join(dir, windows ? "git.exe" : "git")
+    try { accessSync(candidate, constants.X_OK) } catch { continue }
+    git = resolveLocalExecutable(candidate, "fixture Git")
+    break
+  }
+  assert(git, "An absolute local Git executable must be on PATH")
+  const tools = [...new Set([path.dirname(git), path.dirname(process.execPath)].map(dir => realpathSync.native(dir)))]
+  const search = [...new Set([...system.map(dir => realpathSync.native(dir)), ...tools])]
+  for (const dir of search) {
+    assert(!readdirSync(dir).some(name => /^opencode2?(?:\..*)?$/i.test(name)),
+      `Fixture tool directory also exposes OpenCode: ${dir}`)
+  }
+  for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
+  env.PATH = search.join(path.delimiter)
+  env.CNRS_FIXTURE_TOOL_DIRS = tools.join(path.delimiter)
+}
+
+export function setFixtureLocations(env, root) {
+  const home = env.HOME ?? path.join(root, "home")
+  const tmp = path.join(root, "tmp")
+  const defaults = {
+    HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: path.join(home, "AppData", "Local"), ProgramData: path.join(root, "ProgramData"),
+    TEMP: tmp, TMP: tmp, TMPDIR: tmp, XDG_CONFIG_HOME: path.join(home, ".config"),
+    XDG_DATA_HOME: path.join(home, ".local", "share"), XDG_STATE_HOME: path.join(home, ".local", "state"),
+    XDG_CACHE_HOME: path.join(home, ".cache"), XDG_RUNTIME_DIR: path.join(home, ".config"),
+  }
+  // Only create missing defaults; the Rust launch validates all supplied paths.
+  for (const [key, directory] of Object.entries(defaults)) {
+    if (env[key] !== undefined) continue
+    const relative = path.relative(root, directory)
+    assert(!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..",
+      `Fixture ${key} default is outside its private root`)
+    mkdirSync(directory, { recursive: true })
+    env[key] = directory
+  }
+  if (process.platform === "win32") {
+    // libuv supplies these from the parent when spawning on Windows unless explicitly set.
+    const drive = path.parse(env.USERPROFILE).root.slice(0, -1)
+    env.HOMEDRIVE ??= drive
+    env.HOMEPATH ??= env.USERPROFILE.slice(drive.length)
+  }
+}
+
+export function prepareRustFixtureLaunch(args, env) {
+  const root = realpathSync.native(args[4] ?? path.dirname(args[1]))
+  setFixtureLocations(env, root)
+  setFixtureToolPath(env)
+  return [...args.slice(0, 4), root]
+}

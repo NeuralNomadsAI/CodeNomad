@@ -1,15 +1,16 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { constants, existsSync, mkdtempSync } from "node:fs"
-import { access, lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { existsSync, mkdtempSync } from "node:fs"
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
-import { createAttestedFetch, createStreamRedactor, isLocalAbsolutePath, redactSecrets, resolveLocalExecutable, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
+import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
+import { setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const execFileAsync = promisify(execFile)
@@ -97,33 +98,6 @@ export function assertFixtureEnvironment(env) {
   assert(Object.keys(env).every(key => !/^(GIT_|CLOUDSDK_|GOOGLE_|AWS_|AZURE_)|_API_KEY$/i.test(key)), "No Git, cloud or provider credential variable reaches a fixture child")
 }
 
-/** Expose only system directories and the directories of the selected Git and Node executables. */
-async function fixtureToolPath() {
-  const windows = process.platform === "win32"
-  const system = windows
-    ? [path.join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
-    : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-  let git
-  for (const raw of (process.env.PATH ?? "").split(path.delimiter)) {
-    const dir = raw.trim().replace(/^"|"$/g, "")
-    if (!isLocalAbsolutePath(dir)) continue
-    const candidate = path.join(dir, windows ? "git.exe" : "git")
-    try { await access(candidate, constants.X_OK) } catch { continue }
-    git = resolveLocalExecutable(candidate, "fixture Git")
-    break
-  }
-  assert(git, "An absolute local Git executable must be on PATH")
-  const dirs = [...new Set(await Promise.all(
-    [...system, path.dirname(git), path.dirname(process.execPath)].map(dir => realpath(dir)),
-  ))]
-  for (const dir of dirs) {
-    const names = await readdir(dir)
-    assert(!names.some(name => /^opencode2?(?:\..*)?$/i.test(name)),
-      `Fixture tool directory also exposes OpenCode: ${dir}`)
-  }
-  return dirs.join(path.delimiter)
-}
-
 /** Registers the fixture daemon where host-side discovery looks (`$XDG_STATE_HOME/opencode/service[-<name>].json`
  * of the fixture `env`), so a fixture host child finds this daemon and never the user's shared service. */
 export async function writeFixtureServiceRegistration(env, { url, pid, version, password }, name) {
@@ -157,7 +131,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   const untrack = cleanup ? onFixtureSignal(async () => {
     await preparation?.catch(() => {})
     await remove()
-  }, () => startup.abort()) : undefined
+  }, () => startup.abort(), { untilSettled: true }) : undefined
   try {
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     // Install the signal hook before allocation, then publish the path in the same JS turn.
@@ -180,8 +154,11 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
     ...(projectConfig ? {} : { OPENCODE_CONFIG_PROJECT_DISABLE: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1" }), OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1",
     OPENCODE_SERVER_PASSWORD: password, ...(flags === undefined ? {} : { OPENCODE_FLAGS: flags }) })
   if (isolatedPath) {
-    for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
-    env.PATH = await fixtureToolPath()
+    for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) {
+      await mkdir(env[key], { recursive: true })
+    }
+    setFixtureLocations(env, root)
+    setFixtureToolPath(env)
   }
   await mkdir(env.OPENCODE_CONFIG_DIR)
   const daemonEnv = {

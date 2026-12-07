@@ -331,6 +331,13 @@ pub fn npm_executable(command: &str) -> Option<String> {
     if !matches!(extension(command).as_str(), ".cmd" | ".bat") {
         return None;
     }
+    let private;
+    let command = if crate::bench::isolated_opencode() {
+        private = crate::bench::fixture_opencode_path(Path::new(command))?;
+        private.to_str()?
+    } else {
+        command
+    };
     let script = std::fs::read(command).ok().filter(|s| s.len() <= 64 * 1024)?;
     let script = String::from_utf8(script).ok()?;
     static SHIM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -339,6 +346,8 @@ pub fn npm_executable(command: &str) -> Option<String> {
     let relative = SHIM.captures(&script)?.get(1)?.as_str().replace('/', "\\");
     let executable = Path::new(command).parent()?.join(relative);
     let executable = executable.components().collect::<PathBuf>();
+    let executable =
+        if crate::bench::isolated_opencode() { crate::bench::fixture_opencode_path(&executable)? } else { executable };
     executable.is_file().then(|| executable.to_string_lossy().into_owned())
 }
 

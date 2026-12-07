@@ -1,0 +1,167 @@
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+use crate::files::paths;
+
+const PRIVATE_DIRS: &[&str] = &[
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+];
+const PRIVATE_OVERRIDES: &[&str] = &[
+    "CLI_CONFIG",
+    "CLI_LOG_DESTINATION",
+    "CNRS_TLS_KEY",
+    "CNRS_TLS_CERT",
+    "CNRS_TLS_CA",
+    "CNRS_PLUGIN_PROFILE_ROOT",
+    "OPENCODE_TEST_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "OPENCODE_CONFIG",
+    "OPENCODE_DB",
+    "npm_config_prefix",
+    "npm_config_cache",
+    "npm_config_userconfig",
+    "npm_config_globalconfig",
+    "ZDOTDIR",
+    "NODE_EXTRA_CA_CERTS",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_TEMPLATE_DIR",
+    "BASH_ENV",
+    "ENV",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+    "CODEX_HOME",
+    "GEMINI_CLI_HOME",
+    "GNUPGHOME",
+    "CLOUDSDK_CONFIG",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+];
+
+pub(super) fn confined(root: &Path, path: &Path) -> Option<PathBuf> {
+    if !paths::under(root, path) {
+        return None;
+    }
+    let mut lexical = root.to_path_buf();
+    let mut resolved = paths::resolve_under(root, root)?;
+    for component in path.components().skip(root.components().count()) {
+        lexical.push(component);
+        resolved = paths::resolve_under(root, &lexical)?;
+    }
+    Some(resolved)
+}
+
+fn system_dirs() -> Result<Vec<PathBuf>, String> {
+    if cfg!(windows) {
+        let system = env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .and_then(|path| paths::canonical(Path::new(""), path))
+            .ok_or("Fixture requires a local SystemRoot")?;
+        if let Some(windir) = env::var_os("WINDIR")
+            && paths::canonical(Path::new(""), PathBuf::from(windir)).as_ref() != Some(&system)
+        {
+            return Err("Fixture WINDIR must match SystemRoot".into());
+        }
+        let system32 = system.join("System32");
+        if let Some(shell) = env::var_os("COMSPEC")
+            && paths::canonical(Path::new(""), PathBuf::from(shell))
+                != dunce::canonicalize(system32.join("cmd.exe")).ok()
+        {
+            return Err("Fixture COMSPEC must be the system cmd.exe".into());
+        }
+        Ok(vec![system32, system])
+    } else {
+        Ok(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].into_iter().map(PathBuf::from).collect())
+    }
+}
+
+pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
+    let within = |name: &str, path: &Path| {
+        confined(root, path).ok_or_else(|| format!("Fixture {name} must resolve inside its private root"))
+    };
+    for &name in PRIVATE_DIRS {
+        let value = env::var_os(name).ok_or_else(|| format!("Fixture requires {name} inside its private root"))?;
+        if !within(name, Path::new(&value))?.is_dir() {
+            return Err(format!("Fixture {name} must be an existing directory"));
+        }
+    }
+    let drive = env::var_os("HOMEDRIVE");
+    let tail = env::var_os("HOMEPATH");
+    if drive.is_some() || tail.is_some() {
+        let mut home = drive.ok_or("Fixture HOMEDRIVE and HOMEPATH must be supplied together")?;
+        home.push(tail.ok_or("Fixture HOMEDRIVE and HOMEPATH must be supplied together")?);
+        if !within("HOMEDRIVE/HOMEPATH", Path::new(&home))?.is_dir() {
+            return Err("Fixture HOMEDRIVE/HOMEPATH must name an existing directory".into());
+        }
+    }
+    for (name, value) in env::vars_os() {
+        let name = name.to_string_lossy();
+        if [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_EXEC_PATH",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "SSH_ASKPASS",
+            "SSH_AUTH_SOCK",
+            "NODE_OPTIONS",
+            "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES",
+        ]
+        .iter()
+        .any(|key| name.eq_ignore_ascii_case(key))
+        {
+            return Err(format!("Fixture must not inherit {name}"));
+        }
+        if PRIVATE_OVERRIDES.iter().any(|key| name.eq_ignore_ascii_case(key)) {
+            if (name.eq_ignore_ascii_case("GIT_TEMPLATE_DIR") && value.is_empty())
+                || (name.eq_ignore_ascii_case("CLI_LOG_DESTINATION") && value == "stdout")
+            {
+                continue;
+            }
+            within(&name, Path::new(&value))?;
+        }
+    }
+    within("identity", identity)?;
+    within("server data", &identity.with_extension("data"))?;
+
+    let mut allowed: Vec<_> = system_dirs()?.into_iter().filter_map(|dir| dunce::canonicalize(dir).ok()).collect();
+    if let Some(tools) = env::var_os("CNRS_FIXTURE_TOOL_DIRS") {
+        for dir in env::split_paths(&tools) {
+            let dir = paths::canonical(Path::new(""), dir)
+                .filter(|dir| dir.is_dir())
+                .ok_or("Fixture tool directories must be absolute local directories")?;
+            allowed.push(dir);
+        }
+    }
+    let search = env::var_os("PATH").ok_or("Fixture requires an allowlisted PATH")?;
+    for entry in env::split_paths(&search) {
+        let actual = paths::canonical(Path::new(""), &entry).filter(|dir| dir.is_dir());
+        if !actual.is_some_and(|dir| allowed.contains(&dir)) {
+            return Err(format!("Fixture PATH directory is not allowlisted: {}", entry.display()));
+        }
+    }
+    Ok(())
+}
