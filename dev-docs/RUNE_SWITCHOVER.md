@@ -12,7 +12,11 @@
 
 ## Pre-Release Gates
 
-Before promoting changes to `main`, check the corresponding `dev` preview and the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)). Check the preview includes the expected desktop and standalone server files and the mobile assets enabled for that build. Verify the signed updater manifest and the application's update and clean shutdown paths. For help changes use the [multilingual validation](USER_HELP.md#build-and-check); [Pages publication](USER_HELP.md#publish-on-github-pages) uses `main` sources.
+Before promoting changes to `main`:
+
+1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.
+2. Check the applicable desktop, server, version and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
+3. Verify signed desktop Preview and Stable update offers and `codenomad-rs --upgrade`. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 
 ## Promote 2.0 to Stable
 

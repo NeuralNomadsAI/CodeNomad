@@ -14,7 +14,9 @@ Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses a
 | Instructions | `/api/experimental/session/{id}/instructions/entries` | `crates/codenomad-client/src/agent_api/` |
 | Permissions and Forms | `POST /api/session/{id}/permission/{request}/reply`, `POST /api/session/{id}/form/{form}/reply`, `DELETE /api/session/{id}/form/{form}` | `crates/codenomad-client/src/agent_api/`, `packages/server-rs/src/opencode/controls.rs` |
 
-Global Form settlement uses `global` as session ID and an encoded `x-opencode-directory` when locating a directory-owned global Form. Preserve native cursor continuation and response envelopes; session-list, active-session and pending-request adapters have dedicated validation.
+Read ordinary pending Forms from the session or scoped `GET /api/form`; the transcript's question tool output stays independent. Global Form settlement uses `global` as session ID and an encoded `x-opencode-directory` when locating a directory-owned global Form. Preserve native cursor continuation and response envelopes; session-list, active-session and pending-request adapters have dedicated validation.
+
+Use the native payload fields: permission `decision`, command `name`, interruption `resume`, fork `before` and inbox update `delivery`. Classify declared failures by the native tag and data, and unexpected responses by status; message text is for display.
 
 ## Routing
 

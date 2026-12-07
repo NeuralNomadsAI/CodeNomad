@@ -274,9 +274,10 @@ this repository. `selectRelease` chooses one stable release across
 `vMAJOR.MINOR.PATCH` and `rune-vMAJOR.MINOR.PATCH` tags, newest publication first.
 It requires exactly one uploaded, positive-size asset at the expected repository
 URL for each `downloads.json` entry. Incomplete newer candidates produce a notice
-with their missing files. Malformed metadata, request failures or absence of a
-complete release fail publishing. The resolver revalidates the output and reads
-only release metadata.
+with their missing files. Malformed metadata (including duplicate candidate tags
+or asset names), request failures or absence of a complete release fail publishing
+and leave the deployed site live. The resolver revalidates the output and reads
+only release metadata; keep binaries out of this job.
 
 Tests run the resolver offline against trimmed recordings of the release listing,
 `scripts/fixtures/help-release-api-page1.json` and `help-release-api-page2.json`,

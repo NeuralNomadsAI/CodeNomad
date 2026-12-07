@@ -15,8 +15,8 @@ Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust serve
 | Rune | App state, rendering and user interaction; platform adapters for windows, files, notifications and previews |
 | Bundled OpenCode plugins | Session pruning and history contracts, Missions, memory and automation |
 
-Native background Shells are independent of session Shell and interactive PTY. Forms supply native pending question state. Preview iframes use opaque sandboxed origins; SideCars are trusted local tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
+Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Preview iframes use opaque sandboxed origins; native browser guests share a profile separate from application state. SideCars are trusted local tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
 
 ## Persistence
 
-`packages/server-rs/src/settings/document.rs` resolves `config.yaml`, `state.yaml` and `instances/`; `settings/migrate.rs` reads `config.json` for migration. OpenCode owns its own service database and state. The desktop host starts a missing daemon with the admitted startup environment; session input additionally synchronizes the profile environment through the native proxy.
+`packages/server-rs/src/settings/document.rs` resolves `config.yaml`, `state.yaml` and `instances/`; `settings/migrate.rs` reads `config.json` for migration. OpenCode owns its own service database and state. The Rust backend discovers the daemon and starts it when missing with the admitted startup environment (`packages/server-rs/src/opencode/mod.rs`), in both desktop-managed and standalone launches. Session input additionally synchronizes the profile environment through the native proxy.

@@ -122,7 +122,14 @@ node scripts/rune/bundle-web.mjs \
 `scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs `codenomad-rune.exe`, `codenomad-rs.exe`, bundled plugins, and `public/` into a deterministic `payload.zip`, and compiles `crates/codenomad-rune-setup` into a per-user self-extracting installer (`CodeNomad-Rune-windows-x64-<version>-setup.exe`):
 
 ```powershell
-$version = '2.0.0' # Match the packaged binaries.
+$version = '2.0.0'
+$env:CNRS_BUILD_VERSION = $version
+$env:CODENOMAD_RUNE_VERSION = $version
+cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+if ($LASTEXITCODE -ne 0) { throw 'codenomad-rs build failed' }
+cargo +1.99.1 --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app
+if ($LASTEXITCODE -ne 0) { throw 'codenomad-rune build failed' }
+
 rustup run 1.99.1 node scripts/rune/package-windows-installer.mjs `
   --rune-exe target/dist/codenomad-rune.exe `
   --server-exe packages/server-rs/target/dist/codenomad-rs.exe `

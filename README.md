@@ -135,10 +135,10 @@ Add SideCar as:
 <details>
 <summary><strong>Terminal (ttyd)</strong></summary>
 
-Run with:
+Start a writable terminal on the backend host, bound to loopback:
 
 ```bash
-ttyd --writable zsh
+ttyd --interface 127.0.0.1 --writable zsh
 ```
 
 Add SideCar as:

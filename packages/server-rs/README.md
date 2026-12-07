@@ -12,6 +12,8 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 `serve` prints its local and remote addresses and, with `--generate-token`, a bootstrap token. With `CODENOMAD_NATIVE_PARENT=1`, `src/host/native_parent.rs` exchanges native requests with the desktop parent; `codenomad:shutdown` drains the server and returns `CODENOMAD_SHUTDOWN_STATUS:complete|incomplete`. `--log-level` and `--log-destination` control the Rust log file (`src/host/log_file.rs`). Use `codenomad-rs upgrade [stable|preview|alpha]` for signed standalone updates.
 
+Use an IP literal or `localhost` for `--host`. `--launch` is rejected; start the client separately.
+
 With HTTPS enabled, `--host 0.0.0.0` listens on all IPv4 interfaces; `--host ::` listens on all IPv6 interfaces and enables IPv4 on the same socket when the OS permits dual stack (`src/host/mod.rs`). `CODENOMAD_LOCKED_HOST` takes precedence over `--host` and `CLI_HOST`. With `--host-from-config` and no address override, a native desktop launch uses `0.0.0.0` for `server.listeningMode: all` in the selected configuration, and `127.0.0.1` otherwise. Only local requests may change the saved listening mode. The HTTPS listener admits paired devices only; `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing. The local URL always points to the HTTP listener on `127.0.0.1`.
 
 `serve` reads `server.opencodeBinary` from the selected profile at startup. A saved custom executable takes precedence over automatic discovery; an empty selection, `opencode` or `opencode2` uses discovery.
@@ -63,7 +65,7 @@ cargo +1.99.1 fmt --manifest-path packages/server-rs/Cargo.toml -- --check
 cargo +1.99.1 build --release --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Workspace agent controls (`src/opencode/controls.rs`) relay native model changes, permission replies, Form replies and cancellation, and interruption. Exact pending-request reads fence settlement; native confirmation supplies durable CodeNomad permission receipts and reasons (`src/sessions/receipts.rs`). Malformed decisions, oversized reasons, invalid interruption options and stale requests are refused. The ownership proof checks the opened checkout and common Git identity.
+Workspace agent controls (`src/opencode/controls.rs`) relay native model changes, permission replies, Form replies and cancellation, and interruption. Exact pending-request reads fence settlement; native confirmation supplies durable CodeNomad permission receipts and reasons (`src/sessions/receipts.rs`). Malformed decisions, oversized reasons, invalid interruption options and stale requests are refused. Before forwarding, the bounded root proof checks the opened checkout and common Git identity without enumerating sibling worktrees.
 
 `src/sessions/permission_mode/` owns conversation permission mode records in private `sessionPermissionBlocks` state. Creation and fork evidence can record copied rules. An owned root block is rewritable; verified copied deny rules can refresh additively. Sends, native events and reconnects refresh known targets; exact native deletion clears their records.
 
