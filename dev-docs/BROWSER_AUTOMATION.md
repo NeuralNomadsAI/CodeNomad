@@ -113,9 +113,11 @@ same creation route issues them a host path capability instead:
 remote token accompanies the creation result as source metadata; content uses
 the host capability prefix. Creation binds it to the destination generation
 and the paired device's exact public HTTPS origin and channel (ingress or direct
-listener). Paired-browser logout, device revocation or expiry, disabling
-**Web previews**, and tunnel Stop for ingress devices revoke it and close its
-transfers. Destination retirement revokes all capabilities in that generation.
+listener). Paired-browser logout, device revocation or expiry, and disabling
+**Web previews** revoke the capability and close its transfers. Tunnel Stop or
+active tunnel failure revokes only ingress-device capabilities and their transfers;
+direct HTTPS capabilities keep their authority (`packages/server-rs/src/remote_control/mod.rs`).
+Destination retirement revokes all capabilities in that generation.
 The paired-device registry governs this lifetime separately from local password
 sessions. Creation checks the device's logout epoch before publishing; content
 checks current device authority without extending its lifetime. Paired browsers
@@ -187,7 +189,7 @@ Browser automation uses the visible owned session target on supported desktop ho
 - Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). Reshow applies the latest bounds before revealing the retained document.
 - The toolbar's **Floating window** toggle (`packages/rune-app/src/preview/detached.rs`) moves one session's preview into a shared-state window owned by the main window (Win32 owner, X11/Wayland `transient_for`; an independent window on macOS), leaving the conversation in the main window. The window stays bound to its session and to the tab connection it was detached from: its own native view and browser hold (the main window's hold skips that session, so the agent sees one target) keep that session the agent's target, and `native_browser_bridge.rs` routes the session's requests there first. Every operation, `open` included, requires the window shown and not minimized; hiding it retires the document's refs. Another tab takes the preview only through the revision-checked **Open here**, which closes the window; **Go to tab** raises it. The view is recreated on detach and re-dock, like a session switch. The pressed toggle or the session header's preview toggle docks it back into its tab; closing the window closes the preview. One window (`keep_running`) serves the run, so hiding it never reports a close. The floating toolbar omits Comment mode and the viewport picker.
 - Typed/restored URLs accept credential-free HTTP(S); file and application schemes remain blocked (`policy.rs`). Camera, microphone, geolocation and notifications remain denied on every host.
-- Persistent preview storage (`crates/codenomad-desktop-webview/src/storage.rs` `resolve_storage`) isolates `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) per `(profile, configIdentity)` pair: scoped directories on Windows/Linux and 16-byte SHA-256 WebKit identified stores on macOS 14+. Never share preview storage with the application or across profiles.
+- `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) use separate stores scoped to the `(profile, configIdentity)` pair on Windows/Linux and on macOS with WebKit's identified-store API (`crates/codenomad-desktop-webview/src/storage.rs`). With the macOS fallback, previews use WebKit's default persistent store and SideCars use a nonpersistent store (`crates/codenomad-desktop-webview/src/macos_impl.rs`).
 - Rune's Web preview (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) accepts messages only from the exact active guest's window proxy, opaque origin and issued proxy path, restricting guest navigation with `frame-src`. Address and history retain logical site URLs.
 - Element comment mode (`packages/rune-app/src/preview/comment.rs`, `windows_impl/comment.rs`) reads element selections with a fixed main-frame program in an isolated world while Comment mode is active and inserts the confirmed comment into the current conversation's draft.
 - `packages/rune-app/src/preview/owners.rs` coordinates preview ownership across tabs and sessions so one session owns one visible preview target at a time; closing the tab or window releases ownership.
@@ -203,5 +205,5 @@ Browser automation uses the visible owned session target on supported desktop ho
 
 - Live open/restore/navigation resolves the owning backend before HTTP. Follow the [remote preview transport contract](#remote-preview-content-transport) for capability cleanup and revocation.
 - Hide native child WebViews whenever a modal, floating drawer, or overlay occludes the preview slot (`occludes_preview` in `packages/rune-app/src/shell/shortcuts.rs`).
-- Native session previews behave as tabs in one browser: share the persistent preview profile's cookies and site storage (`browser/shared-v1`) across sessions and projects within a CodeNomad data profile/config pair, never across profiles or with SideCars (`sidecars/shared-v1`). Iframe fallbacks keep their sandbox; never grant guests native capabilities.
+- Native session previews share cookies and site storage across sessions and projects in their [platform preview store](#rune-embedded-view-contract). Iframe fallbacks keep their sandbox; never grant guests native capabilities.
 - Never accept caller-supplied protocol names in the preview or desktop automation channels. Admit caller-supplied JavaScript only through the session preview's typed `evaluate` action. Keep `codenomad.inspect` / `codenomad.act` confined to in-window controls and explicit receipts.

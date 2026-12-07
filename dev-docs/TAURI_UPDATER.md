@@ -53,8 +53,11 @@ page is available for unsupported desktop installs. WinGet handoff requires
 successful non-prerelease publication and a release-signed Windows installer
 (`.github/workflows/reusable-release.yml`). The direct Rune workflow limits
 its WinGet job to Stable and can reuse an already published, release-signed
-installer (`.github/workflows/reusable-rune-release.yml`). See
-[WinGet release automation](../docs/guides/winget-release-automation.md).
+installer (`.github/workflows/reusable-rune-release.yml`). Before submission,
+`.github/workflows/update-winget.yml` downloads the published Rune installer,
+checks its SHA-256 and verifies its Authenticode signature against the
+release-signing policy. Submission requires that verification job to succeed.
+See [WinGet release automation](../docs/guides/winget-release-automation.md).
 
 Android discovers `android-arm64` offers with a signed manifest and a
 release-signed APK. The app verifies the download into private cache.
