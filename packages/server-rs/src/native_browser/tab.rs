@@ -16,6 +16,7 @@ const LOAD_POLL: Duration = Duration::from_millis(100);
 const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SCRIPT_UNITS: usize = 100_000;
 const MAX_EVALUATION_BYTES: usize = 100 * 1024;
+const PRESS_GUIDANCE: &str = "Use press for keys; use fill or fill_form to enter text.";
 
 pub(super) struct Tab<'a> {
     session: &'a str,
@@ -370,7 +371,7 @@ impl<'a> Tab<'a> {
                     }
                 }
             }
-            _ => unsupported("wait"),
+            _ => unavailable("This wait condition", "Use load, url, text, textGone or delay."),
         }
     }
 
@@ -385,15 +386,23 @@ impl<'a> Tab<'a> {
         let Some(fields) = fields(kind) else {
             return unsupported(kind);
         };
-        if action.as_object().is_some_and(|action| {
-            action.iter().any(|(key, value)| {
+        if let Some((key, _)) = action.as_object().and_then(|action| {
+            action.iter().find(|(key, value)| {
                 !matches!(key.as_str(), "type" | "tabID")
                     && !fields.contains(&key.as_str())
                     && !value.is_null()
                     && !default_option(key, value)
             })
         }) {
-            return unsupported(kind);
+            let hint = match kind {
+                "tabs.open" | "navigate" => "Pass a credential-free HTTP(S) URL as url.",
+                "click" => "Use click({tabID, ref}) for one left click.",
+                "press" => PRESS_GUIDANCE,
+                "snapshot" => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
+                "screenshot" => "Use screenshot({tabID}) for a PNG of the visible preview.",
+                _ => "Omit this option; see the browser skill for the action's inputs.",
+            };
+            return unavailable(&format!("browser.{kind} with {key}"), hint);
         }
 
         self.refresh(owners).await;
@@ -425,7 +434,7 @@ impl<'a> Tab<'a> {
         }
         if kind == "press" {
             let Some(chord) = action["key"].as_str().filter(|k| !k.is_empty()) else {
-                return failure("operation_failed", "press requires key.");
+                return failure("operation_failed", &format!("press requires key. {PRESS_GUIDANCE}"));
             };
             if let Some(refusal) = key_refusal(chord) {
                 return failure("operation_failed", refusal);
@@ -485,7 +494,7 @@ impl<'a> Tab<'a> {
                             return outcome;
                         }
                     }
-                    _ => return unsupported("fill_form"),
+                    _ => return unavailable("This fill_form field type", "Use text, select or check."),
                 }
             }
             return success(self.tab());
@@ -692,17 +701,19 @@ fn command(kind: &str, action: &Value, files: &Value) -> Result<Value, Value> {
     };
     Ok(match kind {
         "tabs.open" | "navigate" => {
-            let Some(url) = action["url"].as_str() else {
-                return Err(unsupported(kind));
+            let bad_url = || {
+                unavailable(
+                    &format!("browser.{kind} without an allowed URL"),
+                    "Pass a credential-free HTTP(S) URL as url.",
+                )
             };
-            let Ok(parsed) = reqwest::Url::parse(url) else {
-                return Err(unsupported(kind));
-            };
+            let url = action["url"].as_str().ok_or_else(bad_url)?;
+            let parsed = reqwest::Url::parse(url).map_err(|_| bad_url())?;
             if !matches!(parsed.scheme(), "http" | "https")
                 || !parsed.username().is_empty()
                 || parsed.password().is_some()
             {
-                return Err(unsupported(kind));
+                return Err(bad_url());
             }
             json!({"action": if kind == "tabs.open" { "open" } else { kind }, "url": url})
         }
@@ -859,7 +870,13 @@ fn map_error(kind: &str, message: &str) -> Value {
         return failure("operation_failed", message);
     }
     if message.contains("Unknown or stale ref") {
-        return failure("stale_ref", message);
+        return failure("stale_ref", &format!("{message}. Take a new snapshot."));
+    }
+    if kind == "click" && message.contains("native file picker") {
+        return failure(
+            "operation_failed",
+            &format!("{message}. On Windows Rune, use files.upload with the file input ref."),
+        );
     }
     if message.contains("not implemented")
         || message.contains("not supported")
@@ -939,7 +956,7 @@ pub(super) fn key_refusal(chord: &str) -> Option<&'static str> {
         || (shift && matches!(main.as_str(), "delete" | "del" | "f10"))
         || main == "contextmenu";
     refused.then_some(
-        "Agent input cannot use clipboard or context-menu shortcuts. Use fill to enter text and snapshot to read page text.",
+        "Agent input cannot use clipboard or context-menu shortcuts. Use fill or fill_form to enter text and snapshot to read page text.",
     )
 }
 
@@ -980,7 +997,22 @@ pub(super) fn matches_url(url: &str, pattern: &str) -> bool {
 }
 
 fn unsupported(action: &str) -> Value {
-    failure("unsupported", &format!("{action} is not available in the CodeNomad browser."))
+    let hint = match action {
+        "target inspection" => return unavailable(action, "Use snapshot or find to inspect the visible preview."),
+        "evaluate" => "Use snapshot or find to read the page; evaluate requires Windows Rune (WebView2).",
+        "files.upload" => "File upload requires Windows Rune (WebView2); use the file input ref.",
+        "files.drop" => "Use files.upload on a file input in Windows Rune (WebView2).",
+        "press" => PRESS_GUIDANCE,
+        _ => {
+            "Use tabs.list/open/focus, navigate, back, forward, reload, snapshot, find, screenshot, click, hover, drag, \
+             fill, fill_form, select, check, press, scroll, wait, console or network (where supported)."
+        }
+    };
+    unavailable(&format!("browser.{action}"), hint)
+}
+
+fn unavailable(action: &str, hint: &str) -> Value {
+    failure("unsupported", &format!("{action} is not available in the CodeNomad browser. {hint}"))
 }
 
 fn success(value: Value) -> Value {

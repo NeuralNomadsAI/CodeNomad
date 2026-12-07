@@ -256,6 +256,9 @@ single-session native move outside CodeNomad's family transaction. An
 agent-vs-user movement policy needs a supported native runtime control; never
 block the proxy for it.
 
+The [browser guide](BROWSER_AUTOMATION.md#browser-session-instructions) uses its
+own `codenomad.browser` entry, maintained by the bundled automation plugin.
+
 ## Directory spelling
 
 Do not lowercase paths globally (including case-sensitive hosts) or broaden

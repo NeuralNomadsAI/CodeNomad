@@ -442,6 +442,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             log.lock().unwrap().push(cmd.clone());
             match cmd["action"].as_str().unwrap_or("") {
                 "click" if cmd["ref"] == "e_stale" => Err("Unknown or stale ref in this preview".into()),
+                "click" if cmd["ref"] == "e_file" => Err("e_file opens a native file picker, which agent actions cannot use".into()),
                 "click" if cmd["ref"] == "e_link" => {
                     *url_cell.lock().unwrap() = "https://example.test/next".into();
                     *witness_cell.lock().unwrap() = "witness:2".into();
@@ -527,11 +528,12 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert!(checked.load(Ordering::Relaxed));
 
             let form = tab.run(&json!({"action":{"type":"fill_form","fields":[
-                {"type":"text","ref":"e1","value":"Alice"},
+                {"type":"text","ref":"e1","value":"Élodie"},
                 {"type":"select","ref":"e2","values":["opt1"]},
                 {"type":"check","ref":"e_box","checked":true}
             ]}}), &owners).await;
             assert_eq!(form["type"], "success");
+            assert!(executed.lock().unwrap().iter().any(|cmd| cmd["action"] == "type" && cmd["text"] == "Élodie"));
 
             let evaluate = |script: &str| json!({"action":{
                 "type":"evaluate","tabID":tab.state()["focusedTabID"],"script":script,"ref":"@e4"
@@ -567,14 +569,29 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             // Clipboard shortcut refusal
             let refused = tab.run(&json!({"action":{"type":"press","key":"Control+C"}}), &owners).await;
             assert_eq!(refused["code"], "operation_failed");
+            assert!(refused["message"].as_str().unwrap().contains("fill or fill_form"));
 
             // Stale ref -> stale_ref
             let stale = tab.run(&json!({"action":{"type":"click","ref":"e_stale"}}), &owners).await;
             assert_eq!(stale["code"], "stale_ref");
+            let picker = tab.run(&json!({"action":{"type":"click","ref":"e_file"}}), &owners).await;
+            assert_eq!(picker["code"], "operation_failed");
+            assert!(picker["message"].as_str().unwrap().contains("use files.upload with the file input ref"));
 
             // Unhonored option -> unsupported
             let right_click = tab.run(&json!({"action":{"type":"click","ref":"e1","button":"right"}}), &owners).await;
             assert_eq!(right_click["code"], "unsupported");
+            assert!(right_click["message"].as_str().unwrap().contains("click({tabID, ref})"));
+            let interactive = tab.run(&json!({"action":{"type":"snapshot","interactive":true}}), &owners).await;
+            assert_eq!(interactive["code"], "unsupported");
+            assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
+            let open_path = tab.run(&json!({"action":{"type":"tabs.open","path":"index.html"}}), &owners).await;
+            assert_eq!(open_path["code"], "unsupported");
+            assert!(open_path["message"].as_str().unwrap().contains("Pass a credential-free HTTP(S) URL"));
+            let unsupported = tab.run(&json!({"action":{"type":"tabs.close"}}), &owners).await;
+            let message = unsupported["message"].as_str().unwrap();
+            assert!(message.contains("not available in the CodeNomad browser"));
+            assert!(message.contains("snapshot, find") && message.contains("fill, fill_form"));
 
             // Wait conditions: url, load, text, condition_unmet
             assert_eq!(tab.run(&json!({"action":{"type":"wait","condition":"load","timeoutMs":50}}), &owners).await["type"], "success");

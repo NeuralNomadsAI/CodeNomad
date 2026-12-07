@@ -1,5 +1,5 @@
-// Private daemon and deterministic loopback provider: parent entry inheritance and
-// awaited native prompt-hook writes before a native child's very first model call.
+// Private daemon and deterministic loopback provider: native session instruction entries
+// and their delivery on the first model call, including native children and synthetic input.
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
@@ -18,8 +18,13 @@ const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
 const root = await mkdtemp(path.join(await fixtureParent(), "memory-instructions-"))
 const config = path.join(root, "config"), state = path.join(root, "state.json"), plugin = path.join(root, "memory-proof")
+const automation = path.join(root, "automation-proof"), presence = path.join(automation, "presence")
 await mkdir(config)
 await mkdir(plugin)
+await mkdir(presence, { recursive: true })
+await writeFile(path.join(automation, "package.json"), JSON.stringify({ name: "codenomad-automation-proof", type: "module", exports: "./index.mjs" }))
+await writeFile(path.join(automation, "index.mjs"), `import { desktopPlugin } from "./plugin.mjs"; export default desktopPlugin(${JSON.stringify(presence)})`)
+await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("../packages/server/src/opencode/automation/desktop-plugin.ts", import.meta.url))], outfile: path.join(automation, "plugin.mjs") })
 await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "codenomad-memory-proof", type: "module", exports: "./index.mjs" }))
 await writeFile(state, JSON.stringify({ enabled: false, revision: 0 }))
 await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/memory-instructions/plugin.mjs", import.meta.url))], outfile: path.join(plugin, "index.mjs") })
@@ -56,11 +61,12 @@ const env = await fixtureEnvironment(root, {
   OPENCODE_CONFIG_DIR: config, OPENCODE_DB: path.join(root, "fixture.db"), OPENCODE_CONFIG_PROJECT_DISABLE: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1", OPENCODE_SERVER_PASSWORD: password,
   OPENCODE_CONFIG_CONTENT: JSON.stringify({ update: "disable", snapshots: false, model: "fixture/fixture",
-    plugins: [{ package: plugin, options: { state } }], providers: { fixture: {
+    plugins: [{ package: plugin, options: { state } }, automation], providers: { fixture: {
       package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
     } } }),
 })
 let output = "", spawnError
+await writeFile(path.join(presence, `${randomUUID()}.lease`), "")
 const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
@@ -96,14 +102,29 @@ try {
     await until(() => requests.slice(start).some(body => body.stream && JSON.stringify(body.messages.at(-1)).includes(`CHILD_${label}`)), "native child model request")
     await client.session.wait({ sessionID: descendant.id }, { signal: AbortSignal.timeout(30_000) })
     await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(30_000) })
-    const firstChildRequest = requests.slice(start).find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes(`CHILD_${label}`))
-    return { session, descendant, firstChildRequest }
+    const first = text => requests.slice(start).find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes(text))
+    return { session, descendant, firstRootRequest: first(`PARENT_${label}`), firstChildRequest: first(`CHILD_${label}`) }
   }
   const baseline = await run("BASELINE")
   const inherited = await ownEntry(baseline.descendant.id)
   console.log(`Baseline child instruction entry: ${inherited ? "inherited" : "absent"}`)
   assert.equal(inherited, undefined, "The qualified runtime gives native children their own instruction entries")
   assert.doesNotMatch(JSON.stringify(baseline.firstChildRequest.messages.filter(message => message.role === "system")), /PARENT_MEMORY_CANARY/)
+  const browserSystem = request => request.messages.filter(message => message.role === "system").map(message => message.content).join("\n")
+  const browserEntry = async sessionID => (await entries(sessionID)).find(entry => entry.key === "codenomad.browser")
+  const childGuide = await browserEntry(baseline.descendant.id)
+  assert.equal(typeof childGuide?.value, "string", "The child gets a native browser entry")
+  assert.equal((await browserEntry(baseline.session.id))?.value, childGuide.value, "The root gets its own browser entry")
+  assert(browserSystem(baseline.firstRootRequest).includes(childGuide.value), "The first root model request includes the browser guide")
+  assert(browserSystem(baseline.firstChildRequest).includes(childGuide.value), "The first child model request includes the browser guide")
+
+  const synthetic = await client.session.create({ location })
+  await client.session.synthetic({ sessionID: synthetic.id, text: "BROWSER_SYNTHETIC_PROOF" })
+  await until(() => requests.some(body => body.stream && JSON.stringify(body.messages.at(-1)).includes("BROWSER_SYNTHETIC_PROOF")), "first synthetic model request")
+  const firstSyntheticRequest = requests.find(body => body.stream && JSON.stringify(body.messages.at(-1)).includes("BROWSER_SYNTHETIC_PROOF"))
+  assert.equal((await browserEntry(synthetic.id))?.value, childGuide.value, "A synthetic first turn gets the same native browser entry")
+  assert(browserSystem(firstSyntheticRequest).includes(childGuide.value), "The first synthetic model request includes the browser guide")
+  console.log("PASS roots, native children and synthetic first turns get their own browser guide entry before the model request")
 
   await writeFile(state, JSON.stringify({ enabled: true, revision: 1 }))
   const hooked = await run("HOOK")
