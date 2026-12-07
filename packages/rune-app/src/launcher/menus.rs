@@ -222,7 +222,7 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
 }
 
 /// Recent projects kept in the server's history; the launcher filter finds older ones.
-const MAX_RECENT_FOLDERS: usize = 100;
+const MAX_RECENT_FOLDERS: usize = 200;
 
 /// Moves an opened folder to the front of the recent history, keeping its saved name.
 pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {

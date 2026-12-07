@@ -16,7 +16,7 @@ Browsing a remote server means browsing that server's filesystem, not your phone
 
 Cloning writes a repository to the destination. **Remove the destination folder first if it already exists.** is destructive: enable it only when everything already there can be deleted. Use a fresh destination if unsure. A failed clone is not a reason to delete an existing project; inspect the reported destination and error before retrying.
 
-Recent entries are shortcuts. The empty tab’s project-actions menu offers **Rename workspace** and **Remove from recent** where available; removal keeps files and conversations. In the empty tab and quick launcher, clicking a local project, remote project or SideCar creates a new occurrence, even when already open. Its separate **Open** action (**Switch to open project**) selects the existing occurrence instead. The **Search recent projects** field above the list filters them by name or path. Recents keep the 100 most recently opened projects.
+Recent entries are shortcuts. The empty tab’s project-actions menu offers **Rename workspace** and **Remove from recent** where available; removal keeps files and conversations. In the empty tab and quick launcher, clicking a local project, remote project or SideCar creates a new occurrence, even when already open. Its separate **Open** action (**Switch to open project**) selects the existing occurrence instead. The **Search recent projects** field above the list filters them by name or path. Recents keep the 200 most recently opened projects.
 
 The **Open** action also selects a tab waiting for its server and closes the originating empty tab.
 
