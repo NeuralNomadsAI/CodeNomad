@@ -36,7 +36,7 @@
 - The gateway translates event envelopes while leaving PCM samples unchanged: [Gemini Live](https://ai.google.dev/api/live) (`BidiGenerateContent`) uses 16 kHz PCM input and 24 kHz PCM output; [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-conversations/) (`/v1/realtime`) uses 24 kHz in both directions.
 - `packages/rune-app/src/platform/speech/live_audio.rs` handles desktop and Web live audio capture/playback (excluded on Android). Muting ends the current Gemini input stream to flush buffered audio; unmuting resumes PCM frames. Interruption stops queued playback and reports played duration for OpenAI truncation.
 - Four tools form the full provider interface: `get_session_status`, `get_last_reply`, `get_recent_errors`, and `send_to_agent`. Reads return bounded text (up to 2,000 characters of the latest visible reply and up to three recent errors of 500 characters each). `send_to_agent` submits a user message through the active session's normal delivery and permission rules without attachments.
-- Each backend admits one live conversation per identity and four in total, with 10-second setup, 2-minute inactivity, and 8-minute total conversation limits. Client messages are capped at 32 KiB and provider messages at 256 KiB; closing either side closes its peer.
+- Each backend admits four live conversations in total, with one slot per local username (the default username when authentication is skipped) or remote paired device ID (`packages/server-rs/src/speech/live/mod.rs`). Limits are 10 seconds for setup, 2 minutes of inactivity, and 8 minutes total. Client messages are capped at 32 KiB and provider messages at 256 KiB; closing either side closes its peer.
 
 ## Hex
 
