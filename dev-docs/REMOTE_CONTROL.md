@@ -10,7 +10,7 @@ Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay f
 
 ## Administrator policy
 
-`packages/server-rs/src/host/cli.rs` validates the inherited policy:
+`packages/server-rs/src/host/cli.rs` validates the inherited policy. An unrecognized nonempty `CODENOMAD_REMOTE_CONTROL` value or an invalid `CODENOMAD_LOCKED_HOST` stops startup.
 
 - `CODENOMAD_REMOTE_CONTROL=disabled` disables tunnel start/resume, pairing and device authorization. The host can still list and revoke devices. Settings follows `disabledByAdministrator`.
 - `CODENOMAD_LOCKED_HOST=<address>` overrides the launch address, `--host` and saved listening mode. `/api/meta` reports `listeningLocked`; Rune disables the listening switch.
@@ -106,6 +106,8 @@ The default server-side session expiry is 24 hours idle and seven days absolute;
 Ordinary session preview tokens admit `/previews/<token>/…` content without a device cookie on both HTTPS channels when **Web previews** is enabled and source checks pass. Established ingress transfers, including WebSockets, are tied to the preview's lifetime, the ingress socket and the remote-preview cutoff signal. Ordinary direct HTTPS transfers follow the preview's own lifetime (`packages/server-rs/src/previews/mod.rs`).
 
 The local `PUT /api/remote-control/previews` controls new admission on both channels. Disabling **Web previews** cuts ingress transfers and revokes device-owned preview capabilities on both channels. `/api/meta` reports `previewsUnavailable` to remote views.
+
+The preview asset fallback exists only on the local router. It requires a principal from local authentication and a same-origin `Referer` naming a live preview. `/` and the `/api`, `/workspaces`, `/sidecars`, `/auth`, `/login` and `/previews` route families are excluded (`packages/server-rs/src/main.rs`, `packages/server-rs/src/previews/mod.rs`).
 
 `packages/server-rs/src/previews/proxy.rs` rejects preview capability hosts and the isolated listener's port, and checks all resolved answers against local backend and ingress listeners before dialing. Eligible addresses are pinned for the HTTP or WebSocket connection. Saved-server relay previews use a separate content capability and the saved destination generation's pinned transport; private credentialed calls create and delete the remote token. See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport).
 
