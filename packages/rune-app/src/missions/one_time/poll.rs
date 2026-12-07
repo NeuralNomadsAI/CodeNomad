@@ -170,9 +170,7 @@ impl OneTimeController {
                     return;
                 }
                 Some(current) if current > draft.expected_revision => {
-                    draft.expected_revision = current;
-                    draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
-                    draft.attempted = false;
+                    self.adopt_delete_revision(Some(current));
                 }
                 Some(_) => {
                     draft.confirmed = false;
@@ -470,13 +468,17 @@ impl OneTimeController {
                         _ => None,
                     };
                     match outcome {
-                        // Already gone counts as done.
-                        DeleteMissionOutcome::Deleted
-                        | DeleteMissionOutcome::PendingCleanup
-                        | DeleteMissionOutcome::Missing => {
+                        DeleteMissionOutcome::Deleted | DeleteMissionOutcome::PendingCleanup => {
                             self.mode = None;
                             self.error = None;
                             effect = PollEffect::Deleted(mission_id);
+                        }
+                        // A 404 also answers an unavailable workspace: let the directory's
+                        // next read show whether the Mission is gone.
+                        DeleteMissionOutcome::Missing => {
+                            self.mode = None;
+                            self.error = None;
+                            effect = PollEffect::RefreshDirectory;
                         }
                         // The Mission moved on since the row was read (a status tick): delete
                         // what the directory shows next, once.

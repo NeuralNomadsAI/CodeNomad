@@ -239,18 +239,29 @@ impl Panel {
                 .delete_dialog()
                 .is_some_and(|draft| draft.mission_id == id)
         {
-            self.submit_one_time();
+            self.one_time.submit(&self.backend, &self.wake);
         }
         (self.wake)();
     }
 
-    /// The delete confirmation's answer; `false` closes it.
+    /// The delete confirmation's answer; `false` closes it. A retry after a failure deletes
+    /// the newest revision the directory shows.
     pub(crate) fn decide_delete(&mut self, accept: bool) {
-        if self.one_time.delete_dialog().is_none() {
+        let Some(mission_id) = self
+            .one_time
+            .delete_dialog()
+            .map(|draft| draft.mission_id.clone())
+        else {
             return;
-        }
+        };
         if accept {
-            self.submit_one_time();
+            let current = self
+                .summaries
+                .iter()
+                .find(|row| row.id == mission_id)
+                .map(|row| row.revision);
+            self.one_time.adopt_delete_revision(current);
+            self.one_time.submit(&self.backend, &self.wake);
         } else if !self.one_time.busy {
             self.one_time.close();
         }

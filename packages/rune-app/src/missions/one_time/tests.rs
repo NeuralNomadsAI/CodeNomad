@@ -51,6 +51,22 @@ async fn poll_until(panel: &mut Panel, predicate: impl Fn(&Panel) -> bool) {
     panic!("condition not reached within timeout");
 }
 
+/// Answers the preferences read every deletion starts with.
+async fn answer_prefs(http: &Http, panel: &mut Panel, delete_sessions: bool) {
+    let req = http.accept().await;
+    assert!(
+        req.header.starts_with("GET /api/storage/config/ui "),
+        "unexpected prefs req: {}",
+        req.header
+    );
+    req.reply(
+        200,
+        json!({ "settings": { "missionDeleteSessions": delete_sessions } }),
+    )
+    .await;
+    poll_until(panel, |p| !p.one_time.prefs_loading).await;
+}
+
 #[test]
 fn create_mission_starts_immediately_and_selects_created_mission() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -430,6 +446,7 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
             &panel.one_time.mode,
             Some(Mode::Delete(d)) if d.delete_managed_sessions
         ));
+        answer_prefs(&http, &mut panel, true).await;
         panel.submit_one_time();
         let del_req = http.accept().await;
         assert!(
@@ -624,16 +641,21 @@ fn delete_without_confirmation_sends_at_once() {
         let mut panel = make_panel(&http);
         panel.one_time.prefs_loaded = true;
         panel.confirm_delete = false;
+        // A stale cached preference: the deletion follows the one read now.
+        panel.one_time.prefs.delete_managed_sessions = true;
         panel.summaries = vec![summary("msn_1", "Alpha", 3)];
 
         panel.open_delete_mission("msn_1");
         assert!(panel.one_time.delete_dialog().is_none());
+        // Sent as soon as the current preferences arrive.
+        answer_prefs(&http, &mut panel, false).await;
         let req = http.accept().await;
         assert!(
             req.header
                 .starts_with("DELETE /api/workspaces/fixture/missions/msn_1 ")
         );
         assert_eq!(req.body["expectedRevision"], 3);
+        assert_eq!(req.body["deleteManagedSessions"], false);
         req.reply(200, json!({ "deleted": true })).await;
         poll_until(&mut panel, |p| {
             !p.one_time.is_open() && p.summaries.is_empty()
@@ -653,6 +675,7 @@ fn a_stale_revision_refusal_deletes_at_the_newer_revision() {
 
         panel.open_delete_mission("msn_1");
         panel.decide_delete(true);
+        answer_prefs(&http, &mut panel, false).await;
         let first = http.accept().await;
         assert_eq!(first.body["expectedRevision"], 4);
         let first_request = first.body["requestId"].clone();

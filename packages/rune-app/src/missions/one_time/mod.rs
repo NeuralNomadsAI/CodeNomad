@@ -474,8 +474,19 @@ impl OneTimeController {
             rebased: false,
         };
         self.mode = Some(Mode::Delete(draft));
-        if !self.prefs_loaded {
-            self.load_prefs(backend, reads, wake);
+        // Always reread: the deletion follows the current `missionDeleteSessions`.
+        self.load_prefs(backend, reads, wake);
+    }
+
+    /// Adopts a newer revision the directory shows for the pending deletion.
+    pub(in crate::missions) fn adopt_delete_revision(&mut self, current: Option<u64>) {
+        if let Some(Mode::Delete(draft)) = &mut self.mode
+            && let Some(current) = current
+            && current > draft.expected_revision
+        {
+            draft.expected_revision = current;
+            draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
+            draft.attempted = false;
         }
     }
 
