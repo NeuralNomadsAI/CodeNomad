@@ -322,6 +322,9 @@ pub(super) async fn discover_integration_panels(
 /// ask for no new permission. It replaces the installed one in place, enabled state and preferences kept;
 /// anything else waits for an explicit review in Extensions.
 pub(super) async fn follow_integration_panels(app: Shared, principal: Principal, target: (String, ControlLocation)) {
+    if principal.0.is_cancelled() {
+        return;
+    }
     // The store's reads and writes run off the server's single async thread.
     let store = app.clone();
     let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || super::scripts::installed(&store)).await else {
