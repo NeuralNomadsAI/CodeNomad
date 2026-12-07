@@ -1,6 +1,6 @@
 # Application Rune
 
-Le client natif et WebAssembly utilise le même état et les mêmes écrans. Le contrat HTTP/SSE, la pagination et la reprise sont dans `crates/codenomad-client`. Le thème et les dix catalogues sont générés depuis les sources Solid dans `crates/rune-theme-codenomad`.
+Le client natif et WebAssembly utilise le même état et les mêmes écrans. Le contrat HTTP/SSE, la pagination et la reprise sont dans `crates/codenomad-client`. Le thème est généré depuis les sources Solid dans `crates/rune-theme-codenomad`, dont les dix catalogues (`assets/catalogues/`) sont édités directement.
 
 Les conventions, correspondances et critères de qualification sont dans [RUNE.md](../../dev-docs/RUNE.md). Le contrat navigateur et les essais mobiles sont détaillés dans [RUNE_WEB.md](../../dev-docs/RUNE_WEB.md).
 

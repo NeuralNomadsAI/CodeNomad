@@ -74,7 +74,7 @@ Le build WASM inclut le repli WebGL2 de Rune ; WebGPU conserve la priorité. Pou
 
 Pour isoler le coût de la bascule avec le même WASM, la sonde du lanceur accepte `RUNE_ANDROID_BOOT_CONTROL=no-webgl` (refus du contexte WebGL2) ou `cpu-only` (aucune demande GPU). Elle relève la fin de la réponse WASM et les tâches longues avant le lanceur.
 
-Les libellés de démarrage et d'erreur proviennent des dix catalogues générés. `?locale=he` sélectionne par exemple l'hébreu et la direction RTL ; la valeur par défaut est `fr`. Les couleurs, dimensions et polices du démarrage consomment le thème généré et `crates/rune-theme-codenomad/assets/web-shell.css`. Le zoom du navigateur reste disponible.
+Les libellés de démarrage et d'erreur proviennent des dix catalogues. `?locale=he` sélectionne par exemple l'hébreu et la direction RTL ; la valeur par défaut est `fr`. Les couleurs, dimensions et polices du démarrage consomment le thème généré et `crates/rune-theme-codenomad/assets/web-shell.css`. Le zoom du navigateur reste disponible.
 
 ### Créer un lien sur l'hôte Rust
 

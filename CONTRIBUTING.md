@@ -82,11 +82,10 @@ cargo +1.99.1 test --locked --workspace --no-fail-fast
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
 
-# Generated design/i18n/hotkey sources and public help (install locked Node modules first)
+# Generated design/hotkey sources and public help (install locked Node modules first)
 npm ci --ignore-scripts --no-audit --no-fund
 node scripts/rune/generate-theme.mjs --check
 node scripts/rune/generate-palettes.mjs --check
-node scripts/rune/generate-catalogues.mjs --check
 node scripts/rune/generate-hotkeys.mjs --check
 npm run test:help
 ```
@@ -170,7 +169,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app/src/timeline/` | Conversation timeline rail and full-history search |
 | `packages/rune-app/src/platform/` | Native desktop, WebAssembly, and Android adapters (host launch, profiles, titlebar, wake lock, notifications, updater) |
 | `packages/server-rs/src/` | Axum/Tokio backend modules (`opencode/`, `git/`, `files/`, `missions/`, `remote_control/`, `auth/`, `speech/`, `sidecars/`, `previews/`, `worktrees/`, `search/`, `settings/`) |
-| `packages/ui/src/lib/i18n/messages/` | Ten-locale message catalogues (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `ru`, `tr`, `zh-Hans`) |
+| `crates/rune-theme-codenomad/assets/catalogues/` | Ten-locale message catalogues (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `ru`, `tr`, `zh-Hans`) |
 
 Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-docs/RUNE.md](dev-docs/RUNE.md) before changing code in a documented area.
 
@@ -183,7 +182,7 @@ Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-do
 ### Internationalization (i18n)
 
 - Never hardcode user-visible strings in Rust.
-- Add new keys to `packages/ui/src/lib/i18n/messages/en/<part>.ts` first, add the same key to all nine other locales, and regenerate the Rust catalogues with `node scripts/rune/generate-catalogues.mjs`.
+- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to the nine other locale files, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
 - Placeholders use `{name}` syntax (word characters only).
 
 ## Code Principles

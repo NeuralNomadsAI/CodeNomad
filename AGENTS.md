@@ -52,11 +52,11 @@ Paths are under `packages/ui/src/` or `packages/server/src/` unless stated.
 
 ## Multi-Language Support (i18n)
 
-Never hardcode user-visible strings. The UI uses a small custom i18n layer (`packages/ui/src/lib/i18n/index.tsx`).
-- Use `useI18n()` (`const { t } = useI18n();`) in components and `tGlobal(...)` in stores/non-component code; never import `enMessages` in feature code.
-- Messages are flat dot-key TypeScript objects (`"flat.dot.keys": "string"`) in `packages/ui/src/lib/i18n/messages/<locale>/`, merged by each locale's `index.ts` via `messages/merge.ts` (duplicate keys throw at build time). Add a string to the right `en/*.ts` part file and the same key to every other locale's matching file: missing keys silently fall back to English, then the key.
+Never hardcode user-visible strings.
+- Rune reads its strings with `strings::t("flat.dot.key")` (`catalogue::message`/`catalogue::format` in the theme crate) from the ten catalogues `crates/rune-theme-codenomad/assets/catalogues/<locale>.json`: flat JSON objects with sorted keys. Add a string to `en.json` and the same key to every other locale's file: a key missing from a locale falls back to English, and `strings::t` panics on a key missing from English. The overlays `assets/ssh-messages.json` and `assets/rune-panel-messages.json` hold keys per locale too: an SSH key lives only there (each locale needs it), and a panel key keeps the same text as the catalogues (a test compares them).
 - Placeholders are simple `{name}` replacements (word characters only; never `{file-name}`); plurals use separate keys such as `something.one`/`something.other`, chosen in code.
-- A new language needs a `messages/<locale>/` folder + `index.ts`, an entry in `SUPPORTED_LOCALES` (`lib/i18n/index.tsx`) and an option in `components/locale-selector.tsx`.
+- A new language needs its `<locale>.json` and an entry wherever an existing locale is listed or the ten locales are counted: `git grep -n 'zh-Hans' -- ':!packages/ui' ':!docs'` finds the lists (catalogue index, `src/catalogue_locales.rs`, the overlays, per-locale formats and their tests, the server's Missions language allowlist); `src/catalogue.rs`, `src/shell.rs` and `scripts/rune/bundle-web.mjs` assert the count. Translate every key (a test rejects an English Alpha feed label).
+- The Solid UI (`packages/ui`) keeps its own catalogues (`lib/i18n`); Rune never reads them.
 - The selected locale is the `locale` app preference, persisted via the server config (default `~/.config/codenomad/config.yaml`; `config.json` is migration input only).
 
 ## File Length Guidelines (Highlight Only)

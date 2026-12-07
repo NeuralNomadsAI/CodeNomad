@@ -1,6 +1,6 @@
 //! Shared UI messages, lazily decoded one locale at a time with Solid's English fallback.
-use crate::generated_catalogues::SOURCES;
-pub use crate::generated_catalogues::{LANGUAGE_NAMES, SUPPORTED_LOCALES};
+use crate::catalogue_locales::SOURCES;
+pub use crate::catalogue_locales::{LANGUAGE_NAMES, SUPPORTED_LOCALES};
 use serde_json::Value;
 use std::sync::OnceLock;
 include!(concat!(env!("OUT_DIR"), "/catalogue_keys.rs"));
