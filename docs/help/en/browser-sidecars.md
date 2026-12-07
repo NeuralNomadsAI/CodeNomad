@@ -36,7 +36,7 @@ Native previews share cookies, sign-ins and site storage across projects/session
 
 Each session has one native preview. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it within the same window. The previous tab then shows the same message. Closing the owning tab frees the preview for another tab.
 
-While a desktop window shows a conversation, its agents can open, navigate and snapshot the conversation's visible native preview with OpenCode's browser tools (OpenCode 2.4.2 or later). An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. Pages load over this computer's network, as in the preview you see, so `localhost` is this computer even when OpenCode runs in WSL.
+While a desktop window shows a conversation, its agents can open, navigate and snapshot the conversation's visible native preview with OpenCode's browser tools (OpenCode 2.4.2 or later). An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. In a local desktop preview, `localhost` means this computer, even if OpenCode runs in WSL. A saved remote project's preview runs through that project's server, so `localhost` means the remote server.
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 
@@ -51,7 +51,7 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 
 Turn on **Comment mode** in the preview toolbar (available on desktop and web previews), select an element on the page, enter your note, and choose **Add comment** to append it to the conversation draft. For sites blocking iframe embedding in a browser view, open them in an external browser.
 
-New windows allowed by the preview open in your system browser. On Windows, opening a new window requires a user gesture. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to your downloads folder, never overwrite a file and never open automatically. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
+New windows allowed by the preview open in your system browser. On Windows, opening a new window requires a user gesture. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Desktop preview downloads save to your downloads folder, keep existing files and require you to open the result yourself. On Android, remote previews suppress downloads; an unrestricted preview hands eligible download URLs to the system's external opener. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Windows and Linux previews handle page `alert`, `confirm` and `prompt` dialogs and printing.
 
 Save page work before closing or reloading the owning CodeNomad window.
 

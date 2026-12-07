@@ -19,7 +19,7 @@ Stable selects the latest final release carrying `latest-rune.json` and refuses 
 
 | Installation | In-app update behavior |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Downloads and verifies the signed release installer, then runs the staged setup to replace and relaunch the app. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Verifies the installer signature and checks SHA-256 when provided, then runs the staged setup to replace and relaunch the app. |
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
 | Linux x64 / arm64 AppImage | Requires a writable `$APPIMAGE` file and embedded updater key; downloads and verifies the signed `.AppImage`, swaps it atomically, and relaunches. |
 | Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
@@ -35,7 +35,7 @@ Desktop installation saves window state, closes all windows of the profile, and 
 
 1. Identify how you run `codenomad-rs` (release binary or source build) and save any work that depends on that backend.
 2. Stop the running `codenomad-rs` process using its normal process or service control.
-3. Replace the `codenomad-rs` binary and its sibling `public/` WebAssembly UI bundle (or rebuild them from source; see [Build from source](support.md#build-from-source)).
+3. Replace the `codenomad-rs` binary and both sibling directories, `public/` and `plugins/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
 4. Restart `codenomad-rs` with the same `--config` path, authentication and TLS flags; see [Standalone server](server.md).
 
 For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary, web bundle and bundled plugins in place. See [Standalone server](server.md) for upgrade options. **Update feed** in Settings only changes release offers.

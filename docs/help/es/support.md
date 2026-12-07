@@ -29,7 +29,7 @@ Para problemas de configuración nativa de OpenCode en lugar de controles de Cod
 
 ## Compilar desde el código fuente {#build-from-source}
 
-En Windows, instala Visual Studio Build Tools con la cadena de herramientas C++ de MSVC. Usa Rust `1.99.1` (`rustup`), Git, una CLI OpenCode compatible y la versión de Node.js fijada en `.node-version` (para scripts de empaquetado y ayuda). En equipos de escritorio x86_64 y en Linux, instala `nasm` para el ensamblado AVIF; Linux requiere además cabeceras de desarrollo de Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 y `pkg-config`. Ejecuta los comandos desde una copia de desarrollo:
+En Windows, instala Visual Studio Build Tools con la cadena de herramientas C++ de MSVC. En macOS, instala las herramientas de línea de comandos de Xcode (`xcode-select --install`). Usa Rust `1.99.1` (`rustup`), Git, una CLI OpenCode compatible y la versión de Node.js fijada en `.node-version` (para scripts de empaquetado y ayuda). En equipos de escritorio x86_64 y en Linux, instala `nasm` para el ensamblado AVIF; Linux requiere además cabeceras de desarrollo de Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 y `pkg-config`. Ejecuta los comandos desde una copia de desarrollo:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

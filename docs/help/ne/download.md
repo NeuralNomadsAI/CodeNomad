@@ -30,7 +30,7 @@ CodeNomad 2.0 हेडलेस चलाउन [उही पूर्वा�
 | macOS 14 वा पछिको | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-एउटै आदेशबाट स्थापना गर्न पूर्वावलोकन च्यानल छान्नुहोस्। यसले पछिल्लो मिल्दो रिलिज लिन्छ; यही 2.0 पूर्वावलोकन राख्न माथिको आर्काइभ प्रयोग गर्नुहोस्। `latest-rune.json` मा SHA-256 भए स्थापनाकर्ताले जाँच्छ:
+एउटै आदेशबाट स्थापना गर्न पूर्वावलोकन च्यानल छान्नुहोस्। यसले पछिल्लो मिल्दो रिलिज लिन्छ; यही 2.0 पूर्वावलोकन राख्न माथिको आर्काइभ प्रयोग गर्नुहोस्। macOS र Linux मा `PATH` मा `python3`, `curl` र `tar` चाहिन्छ। `latest-rune.json` मा SHA-256 भए स्थापनाकर्ताले जाँच्छ:
 
 ```sh
 # Linux / macOS

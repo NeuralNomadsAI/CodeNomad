@@ -30,7 +30,7 @@
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Архив, Apple Silicon](release:server-macos-arm64) · [Архив, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Архив, x64](release:server-linux-x64) · [Архив, arm64](release:server-linux-arm64) |
 
-Для установки одной командой укажите канал предварительных версий. Он выбирает последний подходящий выпуск; для установки именно этой версии 2.0 используйте архив выше. Если `latest-rune.json` содержит SHA-256, установщик его проверяет:
+Для установки одной командой укажите канал предварительных версий. Он выбирает последний подходящий выпуск; для установки именно этой версии 2.0 используйте архив выше. В macOS и Linux в `PATH` должны быть доступны `python3`, `curl` и `tar`. Если `latest-rune.json` содержит SHA-256, установщик его проверяет:
 
 ```sh
 # Linux / macOS

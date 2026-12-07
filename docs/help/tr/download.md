@@ -30,7 +30,7 @@ Grafik arayüzü olmadan CodeNomad 2.0 kurmak için [aynı önizleme sürümünd
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
 
-Tek komutla kurulum için önizleme kanalını seçin. En son uygun sürümü izler; tam olarak bu 2.0 önizlemesini kurmak için yukarıdaki arşivi kullanın. `latest-rune.json` SHA-256 özetini içeriyorsa yükleyici doğrular:
+Tek komutla kurulum için önizleme kanalını seçin. En son uygun sürümü izler; tam olarak bu 2.0 önizlemesini kurmak için yukarıdaki arşivi kullanın. macOS ve Linux’ta `PATH` içinde `python3`, `curl` ve `tar` bulunmalıdır. `latest-rune.json` SHA-256 özetini içeriyorsa yükleyici doğrular:
 
 ```sh
 # Linux / macOS

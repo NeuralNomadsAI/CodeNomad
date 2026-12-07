@@ -30,7 +30,7 @@
 | macOS 14 ואילך | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
 
-להתקנה בפקודה אחת בחרו בערוץ התצוגה המקדימה. הוא בוחר בגרסה המתאימה האחרונה; להתקנת תצוגת 2.0 זו במדויק, השתמשו בארכיון שמעל. המתקין בודק SHA-256 אם הוא מופיע ב־`latest-rune.json`:
+להתקנה בפקודה אחת בחרו בערוץ התצוגה המקדימה. הוא בוחר בגרסה המתאימה האחרונה; להתקנת תצוגת 2.0 זו במדויק, השתמשו בארכיון שמעל. ב־macOS וב־Linux דרושים `python3`, ‏`curl` ו־`tar` ב־`PATH`. המתקין בודק SHA-256 אם הוא מופיע ב־`latest-rune.json`:
 
 ```sh
 # Linux / macOS

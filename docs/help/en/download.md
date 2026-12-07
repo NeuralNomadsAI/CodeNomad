@@ -30,7 +30,7 @@ For a headless CodeNomad 2.0 installation, select the matching archive in the [s
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` or `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` or `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-For a one-command install, select the preview channel explicitly. It tracks the newest eligible release; use the archive above to install that exact 2.0 preview. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
+For a one-command install, select the preview channel explicitly. It tracks the newest eligible release; use the archive above to install that exact 2.0 preview. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
 
 ```sh
 # Linux / macOS

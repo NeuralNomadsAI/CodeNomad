@@ -28,7 +28,7 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 Cihazı, sunucunun gösterdiği döngüsel olmayan HTTPS adreslerinden biriyle eşleştirin. Önce [sertifika güvenini](remote-access.md#tls) kurun. Tünel kapalı kalabilir.
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
-2. **Doğrudan HTTPS eşleştirme** altında, birden fazlaysa **HTTPS adresi** seçin, ardından **HTTPS eşleştirme bağlantısı oluştur** öğesini seçin.
+2. **Doğrudan HTTPS eşleştirme** altında kullanmak istediğiniz adresin satırında **HTTPS eşleştirme bağlantısı oluştur** seçin.
 3. Bağlantıyı, tünel bağlantısında olduğu gibi cihazda açın. Bağlantıya başka bir sayfadan tıklayabilirsiniz.
 
 Bağlantı beş dakika geçerlidir, bir kez kullanılır ve kullanılmamış bağlantının yerini alır. Tekrarlanan başarısız denemeler sınırlandırılır.
@@ -50,7 +50,7 @@ Doğrudan erişim parolasını değiştirmek cihazları **iptal etmez**. **Uzakt
 ### Yerinizi kaybetmeden yeniden eşleştirin {#re-pair}
 
 1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
-2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçeneğini kullanın. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** altında ilk **HTTPS adresi** seçeneğini, ardından **HTTPS eşleştirme bağlantısı oluştur** seçeneğini seçin.
+2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçin. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** bölümünü açıp ilk adresin satırında **HTTPS eşleştirme bağlantısı oluştur** seçin.
 3. Bağlantıyı aynı tarayıcı profilinde açın, bekleyen sayfaya dönüp **Bağlantıyı kontrol et** seçeneğini kullanın. Kayıtlı sunucu formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini seçin.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin. Doğrudan erişim parolası Uzaktan Kontrol eşleştirmesini kurtaramaz.
@@ -65,7 +65,7 @@ Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarla
 | Arka uç kapatma / son masaüstü penceresi kapatılır ve uygulama sonlandırılır | Uzaktan Kontrol çevrimdışı oluyor. OpenCode'un paylaşılan hizmeti çalışmaya devam edebilir ancak bu kullanıcı arayüzüne durdurulmuş bir arka uç aracılığıyla hizmet veremez. |
 | Uzaktan Denetim açık bırakıldıktan sonra başlatma | Arka planda yeniden bağlanır. Arayüzsüz sunucu için [terminal eşleştirme komutlarını](#headless-server) kullanın. |
 
-Başlangıçta otomatik sürdürme yapılandırma dizini başına tek arka uçla sınırlıdır. Ek tünel kapasitesi için aynı yapılandırmayla birbiriyle yarışan ana bilgisayar süreçleri başlatmayın. Masaüstünden çıktıktan sonra erişilebilir kalması gereken ana bilgisayar için ayrıca yönetilen [bağımsız sunucu](server.md) kurun; Uzaktan Kontrol bağımsız bir daemon değildir.
+Otomatik sürdürme için yapılandırma dizini başına bir sunucu kullanın. Masaüstü uygulaması kapandıktan sonra Uzaktan Denetimi kullanılabilir tutmak için [bağımsız bir sunucu](server.md) çalıştırıp açık bırakın.
 
 ## Mevcut ve mevcut olmayan yüzeyler {#remote-surface}
 

@@ -29,11 +29,11 @@ El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host`
 | Inicio/modo | HTTP escucha en | HTTPS escucha en |
 | --- | --- | --- |
 | Independiente, solo HTTPS (predeterminado) | Solo el listener privado de loopback | `--host` |
-| Autónomo, solo HTTP | `127.0.0.1` | — |
+| Autónomo, solo HTTP | `127.0.0.1` (valor predeterminado y única dirección admitida) | — |
 | Independiente, ambos listeners | `127.0.0.1` independientemente de `--host` | `--host` |
 | Backend nativo de escritorio | Su listener HTTP permanece en `127.0.0.1`, incluido su listener interno del anfitrión | `--host` cuando HTTPS está activado |
 
-`0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en IPv6 y también en IPv4 si el sistema admite doble pila. Usa la dirección accesible indicada.
+El listener HTTPS acepta el bucle local, IPv4 privadas, IPv6 locales únicas y enlaces comodín. Para `--host`, indica una IP o `localhost`. `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en IPv6 y también en IPv4 si el sistema admite doble pila. Usa la dirección accesible indicada.
 
 Para un despliegue HTTPS independiente, establece una contraseña mediante el [procedimiento de inicialización](security.md#bootstrap) y ejecuta:
 

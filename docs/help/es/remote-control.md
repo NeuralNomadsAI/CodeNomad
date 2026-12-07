@@ -28,7 +28,7 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 Empareja el dispositivo en una dirección HTTPS anunciada fuera del bucle local. Establece antes la [confianza del certificado](remote-access.md#tls). El túnel puede permanecer detenido.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
-2. En **Emparejamiento HTTPS directo**, elige la **Dirección HTTPS** si hay varias y luego **Crear enlace de emparejamiento HTTPS**.
+2. En **Emparejamiento HTTPS directo**, elige **Crear enlace de emparejamiento HTTPS** en la fila de la dirección que quieras usar.
 3. Abre el enlace en el dispositivo, como un enlace del túnel. Puedes pulsarlo desde otra página.
 
 El enlace dura cinco minutos, se usa una vez y sustituye al enlace sin usar. Se limitan los intentos fallidos repetidos.
@@ -50,7 +50,7 @@ Cambiar la contraseña de acceso directo **no** revoca dispositivos. **Detener c
 ### Volver a emparejar sin perder tu lugar {#re-pair}
 
 1. Si el navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta. En la aplicación, abre el formulario de conexión desde la fila del servidor guardado o del proyecto.
-2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
+2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, abre **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS** en la fila de la dirección original.
 3. Abre el enlace en el mismo perfil del navegador, vuelve a la página en espera y elige **Comprobar conexión**. En el formulario del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**.
 
 La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo. Una contraseña de acceso directo no puede recuperar el emparejamiento de Control remoto.
@@ -65,7 +65,7 @@ La recuperación conserva la página abierta y los borradores; no repite una acc
 | Apagado del backend / se cierra la última ventana de escritorio y la aplicación termina | Control remoto queda sin conexión. El servicio compartido de OpenCode puede seguir ejecutándose, pero no puede servir esta interfaz mediante un backend detenido. |
 | Inicio con el control remoto activado | Vuelve a conectar en segundo plano. En un servidor sin interfaz, usa los [comandos de emparejamiento en el terminal](#headless-server). |
 
-La reanudación automática al iniciar se limita a un backend por directorio de configuración. No inicies anfitriones que compitan con la misma configuración para obtener más capacidad de túnel. Para un equipo que deba seguir accesible tras salir del escritorio, despliega un [servidor independiente](server.md) gestionado por separado; Control remoto no es un daemon independiente.
+Usa un solo backend por directorio de configuración para la reanudación automática. Para mantener el control remoto disponible tras cerrar la aplicación de escritorio, ejecuta un [servidor autónomo](server.md) y déjalo activo.
 
 ## Superficies disponibles y no disponibles {#remote-surface}
 

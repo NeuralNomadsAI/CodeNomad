@@ -29,7 +29,7 @@ Pour les problèmes de configuration native OpenCode plutôt que de commandes Co
 
 ## Compiler depuis les sources {#build-from-source}
 
-Sous Windows, installez Visual Studio Build Tools et la chaîne C++ MSVC. Utilisez Rust `1.99.1` (`rustup`), Git, une CLI OpenCode compatible et la version de Node.js épinglée dans `.node-version` (pour les scripts d’empaquetage et d’aide). Sur les hôtes de bureau x86_64 et Linux, installez `nasm` pour l’assemblage AVIF ; Linux nécessite aussi les en-têtes de développement Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 et `pkg-config`. Exécutez les commandes depuis une copie de développement :
+Sous Windows, installez Visual Studio Build Tools et la chaîne C++ MSVC. Sur macOS, installez les outils de ligne de commande Xcode (`xcode-select --install`). Utilisez Rust `1.99.1` (`rustup`), Git, une CLI OpenCode compatible et la version de Node.js épinglée dans `.node-version` (pour les scripts d’empaquetage et d’aide). Sur les hôtes de bureau x86_64 et Linux, installez `nasm` pour l’assemblage AVIF ; Linux nécessite aussi les en-têtes de développement Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 et `pkg-config`. Exécutez les commandes depuis une copie de développement :
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

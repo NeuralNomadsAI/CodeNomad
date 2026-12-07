@@ -28,7 +28,7 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 Appairez l’appareil sur une adresse HTTPS hors bouclage annoncée par le serveur. Établissez d’abord la [confiance du certificat](remote-access.md#tls). Le tunnel peut rester arrêté.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
-2. Sous **Appairage HTTPS direct**, choisissez l’**Adresse HTTPS** si plusieurs sont proposées, puis **Créer un lien d’appairage HTTPS**.
+2. Sous **Appairage HTTPS direct**, choisissez **Créer un lien d’appairage HTTPS** sur la ligne de l’adresse à utiliser.
 3. Ouvrez le lien sur l’appareil, comme un lien de tunnel. Vous pouvez cliquer dessus depuis une autre page.
 
 Le lien est valable cinq minutes, utilisable une fois et remplace le lien inutilisé. Les essais erronés répétés sont limités.
@@ -50,7 +50,7 @@ Changer le mot de passe d’accès direct ne révoque **pas** les appareils. **A
 ### Réappairer sans perdre sa place {#re-pair}
 
 1. Si le navigateur affiche **Appairer à nouveau cet appareil**, gardez la page ouverte. Dans l’application, ouvrez le formulaire de connexion depuis la ligne du serveur enregistré ou du projet.
-2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. En HTTPS direct, sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis **Créer un lien d’appairage HTTPS**.
+2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. En HTTPS direct, ouvrez **Appairage HTTPS direct** et choisissez **Créer un lien d’appairage HTTPS** sur la ligne de l’adresse d’origine.
 3. Ouvrez le lien dans le même profil de navigateur, revenez à la page en attente, puis choisissez **Vérifier la connexion**. Dans le formulaire du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**.
 
 La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer. Un mot de passe d’accès direct ne peut pas récupérer un appairage de Contrôle à distance.
@@ -65,7 +65,7 @@ La récupération préserve la page ouverte et les brouillons ; elle ne rejoue p
 | Arrêt du backend / fermeture de la dernière fenêtre de bureau et sortie de l’application | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
 | Relance après activation du contrôle à distance | Reconnexion en arrière-plan. Pour un serveur sans interface, utilisez les [commandes d’appairage dans un terminal](#headless-server). |
 
-La reprise automatique au lancement se limite à un backend par répertoire de configuration. Ne démarrez pas d’hôtes concurrents avec la même configuration pour obtenir une capacité de tunnel supplémentaire. Pour un hôte devant rester accessible après la fermeture du bureau, déployez un [serveur autonome](server.md) géré séparément ; le Contrôle à distance n’est pas un démon indépendant.
+Utilisez un seul serveur par dossier de configuration pour la reprise automatique. Pour garder le contrôle à distance disponible après la fermeture de l’application, lancez un [serveur autonome](server.md) et laissez-le en fonctionnement.
 
 ## Surfaces disponibles et indisponibles {#remote-surface}
 

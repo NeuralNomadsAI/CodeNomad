@@ -28,7 +28,7 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 Koppeln Sie das Gerät über eine angezeigte HTTPS-Adresse außerhalb von Loopback. Richten Sie zuerst das [Zertifikatsvertrauen](remote-access.md#tls) ein. Der Tunnel kann ausgeschaltet bleiben.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
-2. Wählen Sie unter **Direkte HTTPS-Kopplung** bei mehreren Einträgen die **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
+2. Wählen Sie unter **Direkte HTTPS-Kopplung** in der Zeile der gewünschten Adresse **HTTPS-Kopplungslink erstellen**.
 3. Öffnen Sie den Link auf dem Gerät wie einen Tunnel-Link. Sie können ihn auf einer anderen Seite anklicken.
 
 Der Link gilt fünf Minuten, funktioniert einmal und ersetzt einen ungenutzten Link. Wiederholte Fehlversuche werden begrenzt.
@@ -50,7 +50,7 @@ Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernst
 ### Ohne Positionsverlust erneut koppeln {#re-pair}
 
 1. Zeigt der Browser **Dieses Gerät erneut koppeln**, lassen Sie die Seite offen. Öffnen Sie in der App das Verbindungsformular über die Zeile des gespeicherten Servers oder Projekts.
-2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
+2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** in der Zeile der ursprünglichen Adresse **HTTPS-Kopplungslink erstellen**.
 3. Öffnen Sie den Link im selben Browserprofil, kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**. Im Formular des gespeicherten Servers fügen Sie den Link in **Neuer Kopplungslink** ein und wählen **Verbinden**.
 
 Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war. Ein Direktzugriffspasswort kann die Fernsteuerungskopplung nicht wiederherstellen.
@@ -65,7 +65,7 @@ Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt
 | Backend-Ende / letztes Desktop-Fenster schließt und App endet | Fernsteuerung geht offline. OpenCodes gemeinsamer Dienst kann weiterlaufen, kann diese Oberfläche aber nicht durch ein gestopptes Backend bereitstellen. |
 | Start nach aktivierter Fernsteuerung | Verbindet sich im Hintergrund erneut. Verwenden Sie auf einem Server ohne Oberfläche die [Kopplungsbefehle im Terminal](#headless-server). |
 
-Automatisches Fortsetzen beim Start ist auf ein Backend pro Konfigurationsverzeichnis begrenzt. Starten Sie keine konkurrierenden Hosts mit gleicher Konfiguration für zusätzliche Tunnelkapazität. Soll ein Host nach Desktop-Ende erreichbar bleiben, betreiben Sie einen separat verwalteten [eigenständigen Server](server.md); Fernsteuerung ist kein unabhängiger Daemon.
+Verwenden Sie für die automatische Wiederaufnahme einen Server je Konfigurationsverzeichnis. Damit die Fernsteuerung nach dem Beenden der Desktop-App erreichbar bleibt, starten Sie einen [eigenständigen Server](server.md) und lassen Sie ihn laufen.
 
 ## Verfügbare und nicht verfügbare Oberflächen {#remote-surface}
 

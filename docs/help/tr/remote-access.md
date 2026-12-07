@@ -29,11 +29,11 @@ Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--h
 | Başlatma/mod | HTTP şuraya bağlanır: | HTTPS bağlanır |
 | --- | --- | --- |
 | Bağımsız, yalnızca HTTPS (varsayılan) | Yalnızca özel geri döngü dinleyicisi | `--host` |
-| Bağımsız, yalnızca HTTP | `127.0.0.1` | — |
+| Bağımsız, yalnızca HTTP | `127.0.0.1` (varsayılan ve izin verilen tek dinleme adresi) | — |
 | Bağımsız, her iki dinleyici | `127.0.0.1`, `--host`'den bağımsız olarak | `--host` |
 | Yerel masaüstü arka ucu | HTTP dinleyicisi, ana bilgisayar dahili dinleyicisi de dahil olmak üzere `127.0.0.1`'de kalır | HTTPS etkinleştirildiğinde `--host` |
 
-`0.0.0.0` tüm IPv4 arayüzlerini dinler; `::` IPv6’yı ve işletim sistemi çift yığını destekliyorsa IPv4’ü de dinler. Gösterilen erişilebilir adresi kullanın.
+HTTPS dinleyicisi geri döngü, özel IPv4, benzersiz yerel IPv6 ve joker adresleri kabul eder. `--host` için IP adresi veya `localhost` kullanın. `0.0.0.0` tüm IPv4 arayüzlerini dinler; `::` IPv6’yı ve işletim sistemi çift yığını destekliyorsa IPv4’ü de dinler. Gösterilen erişilebilir adresi kullanın.
 
 Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md#bootstrap) aracılığıyla bir parola ayarlayın ve ardından şunu çalıştırın:
 

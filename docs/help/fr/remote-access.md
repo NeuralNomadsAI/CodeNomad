@@ -29,11 +29,11 @@ Ce réglage concerne le serveur de l’application de bureau. Pour un serveur au
 | Lancement/mode | HTTP écoute sur | HTTPS écoute sur |
 | --- | --- | --- |
 | Autonome, HTTPS seul (défaut) | Écoute privée en boucle locale uniquement | `--host` |
-| Autonome, HTTP seul | `127.0.0.1` | — |
+| Autonome, HTTP seul | `127.0.0.1` (adresse par défaut et seule adresse d’écoute possible) | — |
 | Autonome, les deux écoutes | `127.0.0.1` quel que soit `--host` | `--host` |
 | Backend de bureau natif | Son écoute HTTP reste sur `127.0.0.1`, y compris son écoute interne à l’hôte | `--host` quand HTTPS est activé |
 
-`0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute en IPv6 et aussi en IPv4 si le système autorise la double pile. Utilisez l’adresse joignable affichée.
+L’écoute HTTPS accepte les adresses de bouclage, IPv4 privées, IPv6 locales uniques et génériques. Pour `--host`, indiquez une adresse IP ou `localhost`. `0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute en IPv6 et aussi en IPv4 si le système autorise la double pile. Utilisez l’adresse joignable affichée.
 
 Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procédure d’initialisation](security.md#bootstrap), puis exécutez :
 

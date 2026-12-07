@@ -30,7 +30,7 @@ CodeNomad 2.0 をヘッドレスで使うには、[同じプレビューリリ�
 | macOS 14 以降 | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [アーカイブ、Apple Silicon](release:server-macos-arm64) · [アーカイブ、Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [アーカイブ、x64](release:server-linux-x64) · [アーカイブ、arm64](release:server-linux-arm64) |
 
-1 コマンドでインストールするには、プレビューチャンネルを指定します。条件に合う最新リリースを選ぶため、この 2.0 プレビューを指定するには上のアーカイブを使います。`latest-rune.json` に SHA-256 があれば検証します。
+1 コマンドでインストールするには、プレビューチャンネルを指定します。条件に合う最新リリースを選ぶため、この 2.0 プレビューを指定するには上のアーカイブを使います。macOS と Linux では `PATH` 上に `python3`、`curl`、`tar` が必要です。`latest-rune.json` に SHA-256 があれば検証します。
 
 ```sh
 # Linux / macOS

@@ -30,7 +30,7 @@ Pour installer CodeNomad 2.0 sans interface graphique, prenez l’archive de la 
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-Pour l’installation en une commande, sélectionnez le canal de préversion. Il suit la dernière version admissible ; prenez l’archive ci-dessus pour obtenir cette préversion 2.0 précise. Le programme vérifie le SHA-256 si `latest-rune.json` le fournit :
+Pour l’installation en une commande, sélectionnez le canal de préversion. Il suit la dernière version admissible ; prenez l’archive ci-dessus pour obtenir cette préversion 2.0 précise. Sur macOS et Linux, `python3`, `curl` et `tar` doivent être disponibles dans le `PATH`. Le programme vérifie le SHA-256 si `latest-rune.json` le fournit :
 
 ```sh
 # Linux / macOS

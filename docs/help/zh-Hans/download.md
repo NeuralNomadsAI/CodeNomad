@@ -30,7 +30,7 @@
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用一条命令安装时，请明确选择预览渠道。它会跟踪最新符合条件的发布；若要安装上面这个确切的 2.0 预览版，请使用归档。安装脚本会校验 `latest-rune.json` 中提供的 SHA-256（若有）：
+使用一条命令安装时，请明确选择预览渠道。它会跟踪最新符合条件的发布；若要安装上面这个确切的 2.0 预览版，请使用归档。在 macOS 和 Linux 上，`PATH` 中须有 `python3`、`curl` 和 `tar`。安装脚本会校验 `latest-rune.json` 中提供的 SHA-256（若有）：
 
 ```sh
 # Linux / macOS

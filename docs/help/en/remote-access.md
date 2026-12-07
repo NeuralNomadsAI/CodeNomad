@@ -29,7 +29,7 @@ The switch applies to the desktop backend. For a standalone server, set `--host`
 | Launch/mode | HTTP binds to | HTTPS binds to |
 | --- | --- | --- |
 | Standalone, HTTPS only (default) | Private loopback listener only | `--host` |
-| Standalone, HTTP only | `127.0.0.1` (required `--host`) | — |
+| Standalone, HTTP only | `127.0.0.1` (the default and only allowed bind address) | — |
 | Standalone, both listeners | `127.0.0.1` regardless of `--host` | `--host` |
 | Native desktop backend | Its HTTP listener stays on `127.0.0.1`, including its host-internal listener | `--host` when HTTPS is enabled |
 

@@ -28,7 +28,7 @@ To pair again, paste the new link into the connection form on the server or proj
 Pair directly on one of the server's advertised non-loopback HTTPS addresses. Establish [certificate trust](remote-access.md#tls) on the other device first. You can create this link with the tunnel stopped.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
-2. Under **Direct HTTPS pairing**, pick the **HTTPS address** when several are listed, then choose **Create HTTPS pairing link**.
+2. Under **Direct HTTPS pairing**, choose **Create HTTPS pairing link** on the row for the address you want to use.
 3. Open the link on the device, as for a tunnel link. You can click it from another page.
 
 The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.
@@ -50,7 +50,7 @@ Changing the direct-access password does **not** revoke devices. **Stop Remote C
 ### Re-pair without losing your place {#re-pair}
 
 1. In a browser that shows **Pair this device again**, leave that page open. In a CodeNomad app, open the saved server's connection form from its server or project row.
-2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, select the original **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
+2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, go to **Direct HTTPS pairing** and choose **Create HTTPS pairing link** on the original address's row.
 3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server's connection form, paste the link in **New pairing link** and choose **Connect**.
 
 Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it. A direct-access password cannot recover Remote Control pairing.
@@ -65,7 +65,7 @@ Recovery preserves the open page and drafts; it does not replay a failed action.
 | Backend shutdown / last desktop window closes and the app quits | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
 | Launch after leaving Remote Control started | Reconnects in the background. For a headless server, use the [terminal pairing commands](#headless-server). |
 
-Automatic launch-resume is limited to one backend per configuration directory. Do not start competing hosts with the same configuration to obtain extra tunnel capacity. For a host that must stay reachable after a desktop exit, deploy a separately managed [standalone server](server.md); Remote Control is not an independent daemon.
+Use one backend per configuration directory for automatic launch-resume. To keep Remote Control available after the desktop app exits, run a separately managed [standalone server](server.md) and keep it running.
 
 ## Available and unavailable surfaces {#remote-surface}
 

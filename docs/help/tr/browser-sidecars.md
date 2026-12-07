@@ -36,7 +36,7 @@ Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındak
 
 Her oturumun tek bir yerel önizlemesi vardır. Yinelenen sekmede **Önizleme başka bir sekmede açık** görünürse **Sekmeye git** seçeneğini kullanın veya aynı pencere içinde taşımak için **Burada aç** seçeneğini seçin. Önceki sekme aynı mesajı gösterir. Önizlemenin bulunduğu sekmeyi kapattığınızda önizlemeyi başka bir sekmede açabilirsiniz.
 
-Bir masaüstü penceresi bir konuşmayı gösterdiği sürece, konuşmanın ajanları OpenCode'un tarayıcı araçlarıyla (OpenCode 2.4.2 veya üzeri) konuşmanın görünür yerel önizlemesini açabilir, önizlemede gezinebilir ve anlık görüntü alabilir. Ajan önizlemeyi bulunduğu sekmede, açık değilse oturum için en son kullanılan sekmede açar. Sayfa eylemleri görünür yerel önizlemeye uygulanır. Sayfalar, gördüğünüz önizlemede olduğu gibi bu bilgisayarın ağı üzerinden yüklenir; bu yüzden OpenCode WSL'de çalışsa bile `localhost` bu bilgisayardır.
+Bir masaüstü penceresi bir konuşmayı gösterdiği sürece, konuşmanın ajanları OpenCode'un tarayıcı araçlarıyla (OpenCode 2.4.2 veya üzeri) konuşmanın görünür yerel önizlemesini açabilir, önizlemede gezinebilir ve anlık görüntü alabilir. Ajan önizlemeyi bulunduğu sekmede, açık değilse oturum için en son kullanılan sekmede açar. Sayfa eylemleri görünür yerel önizlemeye uygulanır. Yerel masaüstü önizlemesinde, OpenCode WSL’de çalışsa bile `localhost` bu bilgisayarı ifade eder. Kayıtlı uzak projenin önizlemesi o projenin sunucusundan geçer; burada `localhost` uzak sunucudur.
 
 Ajan önizlemede işlem yapmadan veya ekran görüntüsü almadan önce bir anlık görüntü alır. Önizleme değişirse komut başka bir önizlemeyi kullanmak yerine durur.
 
@@ -51,7 +51,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 
 Önizleme araç çubuğunda **Yorum modu**nu açın (masaüstü ve web önizlemelerinde kullanılabilir), sayfada bir öğe seçin, notunuzu yazın ve konuşma taslağına eklemek için **Yorum ekle**yi seçin. Tarayıcı görünümünde iframe yerleştirmeyi engelleyen siteleri harici bir tarayıcıda açın.
 
-Önizlemenin izin verdiği yeni pencereler sistem tarayıcısında açılır. Windows’ta açmak için kullanıcı hareketi gerekir. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. İndirmeler indirme klasörünüze kaydedilir; hiçbir dosyanın üzerine yazılmaz ve otomatik açılmaz. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
+Önizlemenin izin verdiği yeni pencereler sistem tarayıcısında açılır. Windows’ta açmak için kullanıcı hareketi gerekir. Yazılan veya geri yüklenen adresler kimlik bilgisiz HTTP(S) ile sınırlıdır; siteler boş ve aynı kökenli blob belgeleri de açabilir. Dosya ve uygulama şemaları engellenir. Masaüstü önizleme indirmeleri, indirme klasörüne kaydedilir ve mevcut dosyalar korunur; sonucu elle açın. Android’de uzak önizlemeler indirmeleri engeller; kısıtlanmamış önizleme uygun indirme adreslerini sistemde açılmak üzere iletir. Kamera, mikrofon, konum ve bildirimler reddedilir; sınıflandırılmış izinler onay ister, bilinmeyen istekler hata gösterir. Windows ve Linux'ta önizlemeler sayfanın `alert`, `confirm` ve `prompt` iletişim kutularını ve yazdırmayı destekler.
 
 İlgili CodeNomad penceresini kapatmadan veya yeniden yüklemeden önce sayfadaki çalışmanızı kaydedin.
 

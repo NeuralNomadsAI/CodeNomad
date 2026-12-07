@@ -29,11 +29,11 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 | Launch/mode | HTTP bind | HTTPS bind |
 | --- | --- | --- |
 | Standalone, HTTPS मात्र (default) | निजी loopback listener मात्र | `--host` |
-| अलग सर्भर, HTTP मात्र | `127.0.0.1` | — |
+| अलग सर्भर, HTTP मात्र | `127.0.0.1` (पूर्वनिर्धारित र बाँध्न मिल्ने एकमात्र ठेगाना) | — |
 | Standalone, दुवै listener | `127.0.0.1`, `--host` जे भए पनि | `--host` |
 | नेटिभ desktop backend | host-internal listener समेत HTTP `127.0.0.1` मै रहन्छ | HTTPS enabled हुँदा `--host` |
 
-`0.0.0.0` ले सबै IPv4 इन्टरफेसमा सुन्छ; `::` ले IPv6 र प्रणालीले मिलाए IPv4 मा पनि सुन्छ। देखाइएको पुग्न सकिने ठेगाना प्रयोग गर्नुहोस्।
+HTTPS लिसनरले लुपब्याक, निजी IPv4, युनिक लोकल IPv6 र वाइल्डकार्ड बाइन्डिङ स्वीकार गर्छ। `--host` मा IP ठेगाना वा `localhost` दिनुहोस्। `0.0.0.0` ले सबै IPv4 इन्टरफेसमा सुन्छ; `::` ले IPv6 र प्रणालीले मिलाए IPv4 मा पनि सुन्छ। देखाइएको पुग्न सकिने ठेगाना प्रयोग गर्नुहोस्।
 
 standalone HTTPS deployment मा [bootstrap प्रक्रिया](security.md#bootstrap) बाट password सेट गरी चलाउनुहोस्:
 

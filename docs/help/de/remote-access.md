@@ -29,11 +29,11 @@ Dieser Schalter gilt für den Desktop-Server. Setzen Sie beim eigenständigen Se
 | Start/Modus | HTTP bindet an | HTTPS bindet an |
 | --- | --- | --- |
 | Eigenständig, nur HTTPS (Standard) | Nur privater Loopback-Listener | `--host` |
-| Eigenständig, nur HTTP | `127.0.0.1` | — |
+| Eigenständig, nur HTTP | `127.0.0.1` (Standard und einzige zulässige Bindung) | — |
 | Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
 | Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
 
-`0.0.0.0` bindet alle IPv4-Schnittstellen. `::` bindet IPv6 und, falls das System Dual Stack erlaubt, auch IPv4. Verwenden Sie die angezeigte erreichbare Adresse.
+Der HTTPS-Listener akzeptiert Loopback, private IPv4-Adressen, eindeutige lokale IPv6-Adressen und Wildcard-Bindungen. Geben Sie für `--host` eine IP-Adresse oder `localhost` an. `0.0.0.0` bindet alle IPv4-Schnittstellen. `::` bindet IPv6 und, falls das System Dual Stack erlaubt, auch IPv4. Verwenden Sie die angezeigte erreichbare Adresse.
 
 Setzen Sie für eine eigenständige HTTPS-Bereitstellung ein Passwort über die [Ersteinrichtung](security.md#bootstrap) und führen Sie dann aus:
 

@@ -19,7 +19,7 @@ Der stabile Kanal wählt das neueste finale Release mit `latest-rune.json` und l
 
 | Installation | In-App-Update-Verhalten |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Lädt das Release-Installationsprogramm herunter, prüft SHA-256 und seine Ed25519-Minisign-Signatur und führt das bereitgestellte Setup im stillen Modus (`--silent --launch`) aus, um die App zu ersetzen und neu zu starten. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Prüft die Installersignatur und, falls angegeben, SHA-256, dann ersetzt das vorbereitete Setup die App und startet sie neu. |
 | macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
 | Linux x64 / arm64 AppImage | Erfordert eine beschreibbare `$APPIMAGE`-Datei und einen eingebetteten Updater-Schlüssel; lädt das signierte `.AppImage` herunter, prüft es, tauscht es atomar aus und startet neu. |
 | Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **Installieren und neu starten** an: Die App lädt die APK herunter, prüft Signatur und SHA-256 und installiert sie über sich selbst. |
@@ -35,7 +35,7 @@ Die Desktop-Installation speichert den Fensterzustand, schließt alle Fenster de
 
 1. Ermitteln Sie, wie Sie `codenomad-rs` betreiben (Release-Programmdatei oder Quellcode-Build), und sichern Sie Arbeit, die von diesem Backend abhängt.
 2. Stoppen Sie den laufenden `codenomad-rs`-Prozess über seine normale Prozess- oder Dienststeuerung.
-3. Ersetzen Sie die `codenomad-rs`-Programmdatei und ihr zugehöriges `public/`-WebAssembly-UI-Bundle (oder bauen Sie beides aus dem Quellcode neu; siehe [Aus Quellcode bauen](support.md#build-from-source)).
+3. Ersetzen Sie die Programmdatei `codenomad-rs` und beide Nachbarverzeichnisse `public/` und `plugins/` aus demselben Serverarchiv. Siehe [Aus den Quellen bauen](support.md#build-from-source) für einen lokalen Build.
 4. Starten Sie `codenomad-rs` mit demselben `--config`-Pfad sowie denselben Authentifizierungs- und TLS-Flags neu; siehe [Eigenständiger Server](server.md).
 
 Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei, Weboberfläche und mitgelieferte Plugins. Siehe [Eigenständiger Server](server.md).

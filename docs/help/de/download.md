@@ -30,7 +30,7 @@ Für CodeNomad 2.0 ohne grafische Oberfläche wählen Sie das passende Archiv de
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archiv, Apple Silicon](release:server-macos-arm64) · [Archiv, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archiv, x64](release:server-linux-x64) · [Archiv, arm64](release:server-linux-arm64) |
 
-Wählen Sie für die Installation mit einem Befehl den Vorschaukanal. Er folgt dem neuesten passenden Release; für genau diese 2.0-Vorschau verwenden Sie das Archiv oben. Das Skript prüft SHA-256, wenn `latest-rune.json` eine Prüfsumme enthält:
+Wählen Sie für die Installation mit einem Befehl den Vorschaukanal. Er folgt dem neuesten passenden Release; für genau diese 2.0-Vorschau verwenden Sie das Archiv oben. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` verfügbar sein. Das Skript prüft SHA-256, wenn `latest-rune.json` eine Prüfsumme enthält:
 
 ```sh
 # Linux / macOS

@@ -19,7 +19,7 @@ Le canal stable sélectionne la dernière version finale avec `latest-rune.json`
 
 | Installation | Comportement de mise à jour dans l’application |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Télécharge l’installateur de la version, vérifie SHA-256 et sa signature Ed25519 minisign, puis exécute l’installateur préparé en mode silencieux (`--silent --launch`) pour remplacer et relancer l’application. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Vérifie la signature de l’installateur et le SHA-256 s’il est fourni, puis lance l’installation pour remplacer et relancer l’application. |
 | macOS Apple Silicon / Intel (paquet `.app`) | Télécharge et vérifie l’archive `.app.tar.gz` signée, remplace de manière atomique le paquet `.app` accessible en écriture et relance. |
 | AppImage Linux x64 / arm64 | Nécessite un fichier `$APPIMAGE` accessible en écriture et une clé de mise à jour intégrée ; télécharge et vérifie l’`.AppImage` signée, la remplace de manière atomique et relance. |
 | APK Android `arm64` | Vérifie `latest-rune.json` et sa signature Ed25519 minisign (`latest-rune.json.sig`), puis propose **Installer et redémarrer** : l’application télécharge l’APK, vérifie sa signature et son SHA-256, puis l’installe par-dessus elle-même. |
@@ -35,7 +35,7 @@ L’installation sur ordinateur enregistre l’état des fenêtres, ferme celles
 
 1. Identifiez comment vous exécutez `codenomad-rs` (binaire publié ou compilation depuis les sources) et enregistrez le travail dépendant de ce backend.
 2. Arrêtez le processus `codenomad-rs` en cours via sa commande normale de processus ou de service.
-3. Remplacez le binaire `codenomad-rs` et son paquet frère `public/` d’interface WebAssembly (ou recompilez-les depuis les sources ; voir [Compiler depuis les sources](support.md#build-from-source)).
+3. Remplacez le binaire `codenomad-rs` et les deux dossiers voisins, `public/` et `plugins/`, avec les fichiers de la même archive du serveur. Pour une compilation locale, voir [Compiler depuis les sources](support.md#build-from-source).
 4. Redémarrez `codenomad-rs` avec le même chemin `--config` et les mêmes options d’authentification et TLS ; voir [Serveur autonome](server.md).
 
 Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le binaire, l’interface web et les plugins fournis. Voir [Serveur autonome](server.md).

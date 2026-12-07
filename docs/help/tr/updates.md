@@ -19,7 +19,7 @@ Kararlı akış `latest-rune.json` içeren son nihai sürümü seçer ve daha d�
 
 | Kurulum | Uygulama içi güncelleme davranışı |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Sürüm yükleyicisini indirir, SHA-256 ve Ed25519 minisign imzasını doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan kurulumu sessizce (`--silent --launch`) çalıştırır. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Yükleyici imzasını ve verilmişse SHA-256 özetini doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan yükleyiciyi çalıştırır. |
 | macOS Apple Silicon / Intel (`.app` paketi) | İmzalı `.app.tar.gz` paketini indirip doğrular, yazılabilir `.app` paketini atomik olarak değiştirir ve yeniden başlatır. |
 | Linux x64 / arm64 AppImage | Yazılabilir bir `$APPIMAGE` dosyası ve gömülü güncelleyici anahtarı gerektirir; imzalı `.AppImage` dosyasını indirip doğrular, atomik olarak değiştirir ve yeniden başlatır. |
 | Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından **Yükle ve yeniden başlat** seçeneğini sunar: uygulama APK'yı indirir, imzasını ve SHA-256 değerini denetler ve kendi üzerine yükler. |
@@ -35,7 +35,7 @@ Masaüstü kurulumu pencere durumunu kaydeder, profil pencerelerini kapatır ve 
 
 1. `codenomad-rs`'yi nasıl çalıştırdığınızı (sürüm ikili dosyası veya kaynak derlemesi) belirleyin ve bu arka uca bağlı tüm çalışmaları kaydedin.
 2. Çalışan `codenomad-rs` işlemini normal işlem veya hizmet denetimiyle durdurun.
-3. `codenomad-rs` ikili dosyasını ve yanındaki `public/` WebAssembly arayüz paketini değiştirin (veya kaynaktan yeniden derleyin; bkz. [Kaynaktan derleyin](support.md#build-from-source)).
+3. `codenomad-rs` ikili dosyasını ve yanındaki `public/` ile `plugins/` dizinlerini aynı sunucu arşivinden değiştirin. Kaynak derleme için [Kaynaktan derleme](support.md#build-from-source) bölümüne bakın.
 4. `codenomad-rs`'yi aynı `--config` yolu, kimlik doğrulama ve TLS bayraklarıyla yeniden başlatın; bkz. [Bağımsız sunucu](server.md).
 
 Desteklenen bağımsız kurulumlarda `codenomad-rs --upgrade` çalıştırılabilir dosyayı, web arayüzünü ve paketli eklentileri değiştirir. Bkz. [Bağımsız sunucu](server.md).
