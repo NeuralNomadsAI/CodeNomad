@@ -244,7 +244,10 @@ lifecycle or cleanup receipt, retaining the action, revision and options
 (including graceful Pause). With no saved agent receipt, a read can reconstruct
 the current Rune-submitted lifecycle receipt for a matching request ID. For an
 exact retry, use the action in that receipt: native Start maps to `play`,
-graceful Pause to `pause`, and immediate Pause to `interrupt`. Never resend
+graceful Pause to `pause`, and immediate Pause to `interrupt`. A `mission.delete`
+read can likewise reconstruct a Rune deletion receipt from the original cleanup
+record, including its revision and `deleteManagedSessions` option. It is
+retryable while conversation or document cleanup is pending. Never resend
 from a passive read.
 
 ## Native execution and new-mission policy
@@ -656,8 +659,10 @@ interruption and a short settle loop catch new descendants and drain late
 deliveries. A full interruption needs a complete, quiet
 verification and successful applicable cancellations; `descendants.complete`
 carries that evidence with counts and up to 64 interrupted descendant IDs.
-The 32-descendant display reader is a different bound. Partial controls keep
-the original receipt and pending targets for explicit reconciliation.
+The 32-descendant display reader is a different bound. Rust can acknowledge a
+target with `descendants.complete: false`. Its receipt removes the target from
+pending; retrying the original lifecycle request acts only on targets still
+missing a receipt.
 
 Targeted recovery (`POST .../{mission}/recover`) nudges the coordinator or asks
 one admitted actor for its missing report. Admission requires a running Mission
@@ -671,9 +676,12 @@ inboxes, Forms, permissions and Shells
 readiness again after environment and memory preparation, so newly observed
 work, queued inputs or requests still block admission. Native admission
 acknowledges the nudge. The native input ID is derived from Mission,
-revision and target, and the prompt asks for existing evidence. Report recovery
-on the bridge targets an admitted independent root. An applicable global
-request, active descendant or running Shell with unknown owner blocks a nudge.
+revision and target, and the prompt asks for existing evidence. An agent
+recovery under a new `requestID` reuses a saved non-refused receipt for the
+same Mission, revision, recovery action and task key instead of sending another
+nudge. Report recovery on the bridge targets an admitted independent root. An
+applicable global request, active descendant or running Shell with unknown
+owner blocks a nudge.
 Recovery shares the display reader's 32-descendant limit. If inventory
 coverage fails, including for an oversized family, positive evidence of an
 active root or descendant returns `recovery-busy`; otherwise recovery returns
