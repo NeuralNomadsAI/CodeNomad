@@ -51,7 +51,7 @@ async fn poll_until(panel: &mut Panel, predicate: impl Fn(&Panel) -> bool) {
     panic!("condition not reached within timeout");
 }
 
-/// Answers the preferences read every deletion starts with.
+/// Answers the preferences read every deletion send starts with.
 async fn answer_prefs(http: &Http, panel: &mut Panel, delete_sessions: bool) {
     let req = http.accept().await;
     assert!(
@@ -446,8 +446,8 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
             &panel.one_time.mode,
             Some(Mode::Delete(d)) if d.delete_managed_sessions
         ));
-        answer_prefs(&http, &mut panel, true).await;
         panel.submit_one_time();
+        answer_prefs(&http, &mut panel, true).await;
         let del_req = http.accept().await;
         assert!(
             del_req
@@ -647,7 +647,7 @@ fn delete_without_confirmation_sends_at_once() {
 
         panel.open_delete_mission("msn_1");
         assert!(panel.one_time.delete_dialog().is_none());
-        // Sent as soon as the current preferences arrive.
+        // Sent once the current preferences are read.
         answer_prefs(&http, &mut panel, false).await;
         let req = http.accept().await;
         assert!(
@@ -718,6 +718,8 @@ fn a_stale_revision_refusal_deletes_at_the_newer_revision() {
         )
         .await;
 
+        // The resend rereads the preferences too.
+        answer_prefs(&http, &mut panel, false).await;
         let second = http.accept().await;
         assert_eq!(second.body["expectedRevision"], 5);
         assert_ne!(second.body["requestId"], first_request);

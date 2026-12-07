@@ -384,8 +384,6 @@ pub(in crate::missions) struct DeleteDraft {
     /// Confirmed, or confirmation turned off: the dialog hides unless the send fails.
     pub(in crate::missions) confirmed: bool,
     pub(in crate::missions) dont_ask_again: bool,
-    /// Preferences read since the deletion opened: nothing is sent before.
-    pub(in crate::missions) prefs_read: bool,
     /// Refused at a stale revision: sent once more when the directory shows a newer one.
     pub(in crate::missions) awaiting_revision: bool,
     pub(in crate::missions) rebased: bool,

@@ -103,13 +103,8 @@ impl OneTimeController {
             }
             Some(Mode::Delete(draft)) => {
                 draft.confirmed = true;
-                // Never sent with a cached `missionDeleteSessions`: `advance_delete` sends it
-                // once the fresh read arrives, and reopens the dialog if that read failed.
-                if !draft.prefs_read {
-                    return;
-                }
                 draft.attempted = true;
-                let request = DeleteMissionRequest {
+                let mut request = DeleteMissionRequest {
                     request_id: draft.request_id.clone(),
                     expected_revision: draft.expected_revision,
                     delete_managed_sessions: draft.delete_managed_sessions,
@@ -124,10 +119,18 @@ impl OneTimeController {
                 let out = self.out.clone();
                 let wake = wake.clone();
                 platform::spawn(async move {
-                    let outcome = backend
-                        .delete_mission(&mission_id, &request)
-                        .await
-                        .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+                    // Every send rereads `missionDeleteSessions` first; without it, nothing
+                    // is sent and the dialog reopens.
+                    let outcome = match backend.read_mission_preferences_snapshot().await {
+                        Ok(prefs) => {
+                            request.delete_managed_sessions = prefs.delete_managed_sessions;
+                            backend
+                                .delete_mission(&mission_id, &request)
+                                .await
+                                .unwrap_or(DeleteMissionOutcome::Unconfirmed)
+                        }
+                        Err(_) => DeleteMissionOutcome::Unconfirmed,
+                    };
                     let _ = out
                         .send(Event::DeleteDone {
                             serial,
@@ -151,19 +154,13 @@ impl OneTimeController {
         directory_settled: bool,
         revision: impl Fn(&str) -> Option<u64>,
     ) {
-        if self.busy || self.prefs_loading {
+        if self.busy {
             return;
         }
         let Some(Mode::Delete(draft)) = &mut self.mode else {
             return;
         };
         if !draft.confirmed {
-            return;
-        }
-        // The preferences read failed or was cancelled: never send a cached value.
-        if !draft.prefs_read && !draft.attempted {
-            draft.confirmed = false;
-            self.error = Some(delete_error_key(DeleteMissionOutcome::Unconfirmed));
             return;
         }
         if draft.awaiting_revision {
@@ -290,7 +287,6 @@ impl OneTimeController {
                             }
                             Some(Mode::Delete(d)) if !d.attempted => {
                                 d.delete_managed_sessions = self.prefs.delete_managed_sessions;
-                                d.prefs_read = true;
                             }
                             _ => {}
                         }

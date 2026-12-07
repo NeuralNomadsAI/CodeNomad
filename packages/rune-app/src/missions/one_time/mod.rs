@@ -181,7 +181,6 @@ impl OneTimeController {
         if !self.prefs_loaded && !self.prefs_loading {
             self.load_prefs(backend, reads, wake);
         }
-        self.reload_delete_prefs(backend, reads, wake);
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
                 if draft.uncertain_request.is_none()
@@ -471,25 +470,11 @@ impl OneTimeController {
             attempted: false,
             confirmed: false,
             dont_ask_again: false,
-            prefs_read: false,
             awaiting_revision: false,
             rebased: false,
         };
         self.mode = Some(Mode::Delete(draft));
-        // Always reread: the deletion follows the current `missionDeleteSessions`.
-        self.load_prefs(backend, reads, wake);
-    }
-
-    /// Rereads the preferences of a deletion whose read failed or was cancelled.
-    pub(in crate::missions) fn reload_delete_prefs(
-        &mut self,
-        backend: &Backend,
-        reads: &Reads,
-        wake: &Wake,
-    ) {
-        if !self.prefs_loading
-            && matches!(&self.mode, Some(Mode::Delete(draft)) if !draft.prefs_read)
-        {
+        if !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
         }
     }

@@ -261,8 +261,6 @@ impl Panel {
                 .find(|row| row.id == mission_id)
                 .map(|row| row.revision);
             self.one_time.adopt_delete_revision(current);
-            self.one_time
-                .reload_delete_prefs(&self.backend, &self.reads, &self.wake);
             self.one_time.submit(&self.backend, &self.wake);
         } else if !self.one_time.busy {
             self.one_time.close();
