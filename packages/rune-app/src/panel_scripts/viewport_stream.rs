@@ -23,6 +23,8 @@ const MAX_STATE_PAYLOAD: usize = 2 * 1024 * 1024;
 pub(super) struct DirectEndpoint {
     pub(super) port: u16,
     pub(super) token: String,
+    /// Input kinds the integration accepts over the stream; `None` sends every input directly.
+    pub(super) inputs: Option<Vec<String>>,
 }
 
 impl DirectEndpoint {
@@ -39,9 +41,17 @@ impl DirectEndpoint {
         if token.is_empty() || token.len() > 256 {
             return None;
         }
+        let inputs = obj.get("inputs").and_then(Value::as_array).map(|kinds| {
+            kinds
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        });
         Some(Self {
             port,
             token: token.to_owned(),
+            inputs,
         })
     }
 }
@@ -56,7 +66,14 @@ impl DirectStream {
         &self.endpoint == endpoint && !self.tx.is_closed()
     }
 
+    /// Queues `payload` on the stream, or returns false so the caller routes it through the integration.
     pub(super) fn send_input(&self, payload: &Value) -> bool {
+        if let Some(inputs) = &self.endpoint.inputs {
+            let kind = payload.get("kind").and_then(Value::as_str);
+            if !kind.is_some_and(|kind| inputs.iter().any(|allowed| allowed == kind)) {
+                return false;
+            }
+        }
         let Ok(mut line) = serde_json::to_string(payload) else {
             return false;
         };

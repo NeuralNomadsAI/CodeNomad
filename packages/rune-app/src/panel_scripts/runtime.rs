@@ -287,10 +287,18 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
-            if let (Some(key), Some(ans)) = (integration_key, answer.as_ref())
-                && let Some(endpoint) = super::viewport_stream::DirectEndpoint::from_state(ans)
-            {
-                super::viewport_stream::ensure_connected(&shared, &key, endpoint, wake.clone());
+            if let (Some(key), Some(ans)) = (integration_key, answer.as_ref()) {
+                match super::viewport_stream::DirectEndpoint::from_state(ans) {
+                    Some(endpoint) => super::viewport_stream::ensure_connected(
+                        &shared,
+                        &key,
+                        endpoint,
+                        wake.clone(),
+                    ),
+                    // The integration no longer offers this conversation a stream: close the previous one so
+                    // inputs go through the integration's checks instead of a host it may have detached.
+                    None => drop(shared.direct_streams.lock().unwrap().remove(&key)),
+                }
             }
             if shows
                 && let Some(session) = answer
