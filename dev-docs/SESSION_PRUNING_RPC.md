@@ -107,17 +107,19 @@ content revision. Rune invalidates affected history displays and fences
 stale window completions (`packages/rune-app/src/chat/message_actions.rs`,
 `packages/rune-app/src/chat/events/`).
 
-The receipt and content change commit together; an identical retry returns the same
-receipt and re-emits the event. Receipts contain no deleted content. Event delivery
-is best-effort: failure cannot roll back a committed prune. A timed-out caller must
-re-read or retry the **same** request, never assume no mutation occurred.
+The receipt and content change commit together. An identical retry returns the
+stored receipt and re-emits the event after it passes the current storage,
+ownership and claim checks. Execution, compaction or a staged revert can
+block receipt lookup. Receipts store hashes, counts and IDs. Event delivery
+is best-effort. After a timeout, re-read or retry the **same** request.
 
 ## Image gallery
 
 Fixed methods recompute every answer from one owned session's stored transcript
 within a read transaction, through `withHistoryDatabase` and `ownedSession`.
-They read the stored tool payloads and blob metadata under the revert boundary
-(`id < revert.messageID`).
+They read stored tool payloads and blob metadata before the staged revert
+message's `seq`. `navigation-scope.ts` resolves the boundary ID to its sequence;
+a missing boundary row leaves the full sequence visible.
 
 - `images({ sessionID, cursor?, prompts? })` lists, newest first, one `image` entry
   per image file (`image/png|jpeg|gif|webp|avif`) of a `read` tool part and one
@@ -150,16 +152,17 @@ decoded by SQLite only for rows of at most 64 KiB. A read of file `F` over
 `[time.ran, time.completed]` is proven when the notice scan is complete, no
 undecoded row is dated at or before the read's end, the scan covers the item's whole
 range (its message and the 31 before it, within 32 MiB, unless the session starts
-sooner; a range an oversized row or the scan budget cuts proves nothing), exactly one
-image tool call that may write `F` in that range started before that end
-(a call whose single decoded notice reports `error` before that call's start does not count:
-OpenCode delivers a failed job's notice once its run has settled, and the run's last step is the
-write, so a failed attempt followed by a retry under the same name stays provable; a cancelled
-call still counts, since its notice can precede the end of an interrupted write), it
-completed with a `jobID` before the read began, its single
-decoded notice names `F` between the call's start and the read's start, and no
-other completed notice names `F` from then until the read's end. Parents of a proven
-call follow the same rule over the generation's own interval. Only a `completed`
+sooner; an oversized row or scan cap can cut coverage). Candidates are calls
+that may write `F` and started by the read's end or at an unknown time. The
+proof requires one possible writer after excluding failed candidates whose
+unique decoded error notice predates the remaining writer's start. OpenCode
+delivers an error notice after the failed run settles. Cancelled calls remain
+possible writers because cancellation notices can precede the end of a write.
+The writer must have a completed tool state and a `jobID`. Its single completed
+notice must name `F` between the writer's start and the read's start; a notice
+from another job naming `F` in the interval from that notice through the read's
+end blocks proof. Parents of a proven call follow the same rule over the
+generation's own interval. Only a `completed`
 image tool part with `metadata.path` names the file it writes (that stem);
 every other image tool part (streaming, running, errored or completed without
 `metadata.path`) may write any file, so it leaves every proof and reference it could

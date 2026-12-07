@@ -40,7 +40,9 @@ budget in `packages/rune-app/src/chat/tools/apply_patch.rs`.
 
 ## Native-content readers
 
-Passive transcript raster previews admit up to 5 MiB, 8,192 pixels per side and
+Retained inline image sources share a 256 KiB encoded budget per message
+(`crates/codenomad-client/src/content/media.rs`). Passive transcript raster
+previews admit up to 5 MiB, 8,192 pixels per side and
 8 Mi pixels total. Admission checks dimensions before handing bytes to the
 decoder, including native AVIF still headers and Web AVIF sequence dimensions
 (`crates/codenomad-client/src/files/images/admission.rs`).

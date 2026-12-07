@@ -76,11 +76,18 @@ fenced by stream generation (`packages/server-rs/src/events/bridge/`).
 `packages/server-rs/src/worktrees/linked/placement.rs` checks the complete
 family and inactivity, then moves same-location subtrees as units. It
 verifies resulting locations and guards rollback against concurrent changes.
-Removal rechecks and evacuates affected sessions to the project root
-before deleting the checkout (`packages/server-rs/src/worktrees/linked/remove.rs`).
+Removal rechecks and evacuates affected sessions to the project root before
+deleting the checkout. An ambiguous deletion leaves evacuated sessions at that
+safe destination. A confirmed failure allows rollback only after revalidating
+the checkout and checking each session's project, placement and inactivity
+before moving it back. The server verifies each restored placement
+(`packages/server-rs/src/worktrees/linked/remove.rs`).
+
 The shared physical-checkout deletion fence drains admitted operations and
-holds the removal target against overlapping opens; dispatched native work
-keeps its permit through settlement (`packages/server-rs/src/worktrees/fence.rs`).
+holds the removal target against overlapping opens. An admitted proxy write
+holds its permit while draining the native response, up to 60 seconds after
+the observer detaches (`packages/server-rs/src/worktrees/fence.rs`,
+`packages/server-rs/src/opencode/proxy_write.rs`).
 
 Rune retains the draft and reading anchor when rebinding a verified move.
 A settled response still needs fresh placement/activity checks before

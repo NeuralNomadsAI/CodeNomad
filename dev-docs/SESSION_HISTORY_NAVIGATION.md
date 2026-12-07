@@ -36,9 +36,12 @@ The bundled plugin implements these operations in
   SHA-256 references with a 64 MiB input budget. `/api/events?userFiles=reference-v1`
   selects references for queued input. The relay projects queued frames over
   16 Mi UTF-16 units before routing, within the 32 MiB routing budget.
-  Streams without the opt-in resynchronize and reconnect for an authoritative
-  queue read (`packages/server-rs/src/events/bridge/mod.rs`,
-  `packages/server-rs/src/events/hub.rs`). The owned `session-attachment` read
+  For streams without the opt-in, the hub skips the projected frame and
+  queues a workspace error followed by the current workspace status when
+  known. The stream closes after draining that queue
+  (`packages/server-rs/src/events/bridge/mod.rs`,
+  `packages/server-rs/src/events/hub.rs`, `packages/server-rs/src/events/mod.rs`).
+  The owned `session-attachment` read
   fetches up to 8 MiB by message, ordinal and digest, with a current-digest
   confirmation before returning bytes. Queued references are downloadable
   once the message is stored.
@@ -70,9 +73,10 @@ current window when it already contains that endpoint.
 indexes with independently compressed and checked saved records
 (`crates/codenomad-client/src/timeline/saved.rs`). The reader checks the
 restored server, project, session, placement and undo identity before
-seeding, then revalidates checkpoints. The saved set admits up to 16 indexes,
-with 16 MiB decoded and 8 MiB native/4 MiB web encoded budgets. A bad record
-falls back to a live scan. The active scan waits for the first drawn
+seeding, then revalidates checkpoints. Saving and restoring admit up to 16
+indexes and 200,000 total entries, with a 16 MiB retained-index budget and
+encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
+live scan. The active scan waits for the first drawn
 conversation and uses its own request lane. Hiding cancels in-flight scans;
 history mutation or a move revokes the outline and excerpt scope.
 

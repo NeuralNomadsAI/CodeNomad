@@ -53,8 +53,11 @@ document; the harness suppresses network loads, forms and nested frames.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
 
 The source editor checks the on-disk version before saving and asks about
-external edits. Conflicts preserve the draft; an uncertain write rereads the
-target. The separate draft store retains up to 32 entries within 256 KiB of
+external edits. Conflicts and uncertain writes preserve the draft. The next
+explicit **Save** rereads the target before deciding whether the requested
+content is already on disk, a conditional write can proceed, or an overwrite
+needs confirmation (`packages/rune-app/src/files/document/editor/save.rs`).
+The separate draft store retains up to 32 entries within 256 KiB of
 encoded data, keyed by server, project, native project identity when known,
 checkout and path. Source selections and scroll positions have a separate
 five-entry in-memory cache (`packages/rune-app/src/files/document/editor/`,
@@ -90,8 +93,11 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   /api/workspaces/:id/files/content` accepts one version selector
   (`expectedVersion` or `If-Match`), or neither for an unconditional save.
   Both selectors, repeated `If-Match` headers, an empty body selector or a
-  blank header return 400. The route checks the resolved checkout and file
-  under deletion and identity fences, returns 409 on conflict, and returns
+  blank header return 400. The route holds the checkout deletion permit and
+  serializes writes by resolved path and, for an existing file, by physical
+  file identity. It rechecks both under the locks; a conditional save
+  compares the supplied version with bytes from the current file handle, so
+  hard-link aliases share the version check. It returns 409 on conflict and
   204 with the new `ETag` on success. Rune sends the exact directory, path
   and observed version
   (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).

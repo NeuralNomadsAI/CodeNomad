@@ -98,9 +98,11 @@ closed. Matching project Always Allow approvals can still settle an `ask`;
 other actions retain their native rules.
 
 The backend records an exact contiguous owned span and session identity.
-Returning to Autonomous removes only that span. A copied, unverified fork
-block stays in place; an explicit Supervised write may append a separately
-identifiable block. A verified root fork copy can be rewritten or removed.
+Returning to Autonomous removes only that span. For a fork with only an
+unverified copied Supervised block, the change to Autonomous returns HTTP 409
+`PERMISSION_BLOCK_UNVERIFIED` and preserves the native rules. An explicit
+Supervised write may append a separately identifiable block. A verified root
+fork copy can be rewritten or removed.
 Verified copies in children or unowned forks permit additive deny refreshes.
 Mode writes, refresh and proxy permission PATCH use a per-session lock and
 fresh reads. Independent native clients can still write between the read and

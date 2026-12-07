@@ -57,9 +57,11 @@ Confirmed deletion recovers unsent text and attachments together. An active
 editor can defer transfer until leaving the conversation. Recovery places
 the bundle in the new-conversation slot if free, otherwise in a separate
 recoverable local draft; it preserves sibling drafts and clear authority.
-Startup and reopening apply the same rule to an exact owned-session absence.
-Partial inventories, a verified move elsewhere and uncertain reads preserve
-the original draft association (`packages/rune-app/src/workspace/state/drafts/`).
+Startup and reopening transfer a draft on an exact owned-session NotFound
+only while its backend and connection generation are current. A current
+binding or presence evidence newer than the probe supersedes that result
+(`packages/rune-app/src/workspace/state/drafts/probes.rs`). Partial inventories,
+a verified move elsewhere and uncertain reads retain the original association.
 
 A closed occurrence stashes its draft bundles. Opening in the same project
 can claim eligible bundles after loading its own snapshot. An exact saved

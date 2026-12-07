@@ -41,8 +41,8 @@ Saved-server Browse reads that server's recent folders. Keep history and live
 tab bindings scoped to the selected backend
 (`packages/rune-app/src/launcher/recent.rs`, `packages/rune-app/src/launcher/menus.rs`).
 The clone dialog suggests the repository name under the chosen parent, else
-the saved `lastCloneParent` or the most recent folder. A typed destination is
-passed to the backend (`packages/rune-app/src/launcher/clone.rs`).
+the saved `lastCloneParent` or the parent of the most recent project folder.
+A typed destination is passed to the backend (`packages/rune-app/src/launcher/clone.rs`).
 
 ### Project occurrences
 
