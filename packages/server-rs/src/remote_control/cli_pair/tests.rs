@@ -91,22 +91,36 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
 }
 
 #[tokio::test]
-async fn invitations_survive_restart_and_redeem_once_through_tunnel() {
+async fn invitations_survive_lease_handoff_and_redeem_once_through_tunnel() {
     use serde_json::json;
     use sha2::{Digest, Sha256};
 
     let dir = crate::shared::test_dir("rc-cli-invite");
-    let start = || async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let app = backend(&dir, listener.local_addr().unwrap().port());
-        let stop = CancellationToken::new();
-        let server =
-            tokio::spawn(crate::shared::serve_local(listener, routes().with_state(app.clone()), stop.clone(), || {}));
-        app.remote_control.start_at_launch(&app).await.unwrap();
-        let record = read_record(&dir).unwrap();
-        (app, stop, server, record)
+    let listen = |pid| {
+        let dir = &dir;
+        async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let app = backend(dir, listener.local_addr().unwrap().port());
+            app.remote_control.set_lease(OwnerLease::with_hooks(
+                dir.join("remote-control.owner"),
+                pid,
+                Arc::new(|_| true),
+            ));
+            let stop = CancellationToken::new();
+            let server = tokio::spawn(crate::shared::serve_local(
+                listener,
+                routes().with_state(app.clone()),
+                stop.clone(),
+                || {},
+            ));
+            (app, stop, server)
+        }
     };
-    let (app, stop, server, record) = start().await;
+    let (app, stop, server) = listen(1).await;
+    app.remote_control.start_at_launch(&app).await.unwrap();
+    let record = read_record(&dir).unwrap();
+    // The successor opens the profile before the owner persists the invitation.
+    let successor = listen(2).await;
     let invite = Operation::Invite { name: "Ada".into(), days: 7 };
     let created = request(&record, &invite).await.unwrap();
     let link = reqwest::Url::parse(created["url"].as_str().unwrap()).unwrap();
@@ -133,7 +147,11 @@ async fn invitations_survive_restart_and_redeem_once_through_tunnel() {
     app.remote_control.shutdown(&app).await;
     app.remote_control.attach_router(Router::new());
     drop(app);
-    let (app, stop, server, record) = start().await;
+    let (app, stop, server) = successor;
+    app.remote_control.resume(&app).await;
+    let record = read_record(&dir).unwrap();
+    assert_eq!(record.port, app.port);
+    assert_eq!(request(&record, &Operation::Invites).await.unwrap(), listed);
 
     let origin = link.origin().ascii_serialization();
     let host = link.host_str().unwrap();

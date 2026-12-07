@@ -230,22 +230,44 @@ fn trace_route(req: &Request) -> &str {
 #[cfg(test)]
 mod trace_tests {
     use super::*;
-    use axum::{Router, routing::get};
+    use axum::{Router, http::StatusCode, middleware::from_fn, routing::get};
 
     #[tokio::test]
     async fn refusal_trace_uses_only_static_route_patterns() {
-        let label = |req: Request| async move { trace_route(&req).to_owned() };
-        let routes = Router::new().route("/api/workspaces/{id}/integrations", get(label)).fallback(label);
+        const CHILD: &str = "CODENOMAD_TEST_INVITATION_TRACE";
+        const SECRET: &str = "invitationSecretSentinel12345678";
+        if env::var_os(CHILD).is_none() {
+            let mut command = tokio::process::Command::new(env::current_exe().unwrap());
+            #[cfg(windows)]
+            command.creation_flags(0x0800_0000);
+            let output = command
+                .args(["--exact", "bench::trace_tests::refusal_trace_uses_only_static_route_patterns", "--nocapture"])
+                .env(CHILD, "1")
+                .env("CNRS_FIXTURE_ROUTE_TRACE", "1")
+                .output()
+                .await
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains("route-trace refusal 404 GET /remote-pair/{bad}"));
+            assert!(stdout.contains("route-trace refusal 404 GET <unmatched>"));
+            assert!(!stdout.contains(SECRET) && !stderr.contains(SECRET));
+            return;
+        }
+
+        let refuse = || async { (StatusCode::NOT_FOUND, SECRET) };
+        let routes =
+            Router::new().route("/remote-pair/{bad}", get(refuse)).fallback(refuse).layer(from_fn(refusal_trace));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let stop = CancellationToken::new();
         let server = tokio::spawn(crate::shared::serve_local(listener, routes, stop.clone(), || {}));
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        for (target, expected) in [
-            ("/remote-pair/secret?secret", "<unmatched>"),
-            ("/api/workspaces/secret/integrations", "/api/workspaces/{id}/integrations"),
-        ] {
-            assert_eq!(client.get(format!("{base}{target}")).send().await.unwrap().text().await.unwrap(), expected);
+        for target in [format!("/remote-pair/{SECRET}?{SECRET}"), format!("/{SECRET}?{SECRET}")] {
+            let response = client.get(format!("{base}{target}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.text().await.unwrap(), SECRET);
         }
         stop.cancel();
         server.await.unwrap().unwrap();

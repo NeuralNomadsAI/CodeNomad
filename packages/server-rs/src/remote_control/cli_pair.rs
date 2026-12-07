@@ -131,7 +131,7 @@ async fn handle(State(app): State<Shared>, req: Request) -> Response {
     let Ok(body) = axum::body::to_bytes(body, MAX_REQUEST).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, private).into_response();
     };
-    let (record, nonce, operation, url) = {
+    let (record, nonce, operation) = {
         let state = app.remote_control.state.lock().unwrap();
         let Some(record) = state.cli_pairing.as_ref().map(|registration| &registration.record) else {
             return (StatusCode::NOT_FOUND, private).into_response();
@@ -146,13 +146,10 @@ async fn handle(State(app): State<Shared>, req: Request) -> Response {
         if matches!(operation, Operation::Pair) {
             return signed_reply(record, &nonce, Manager::issue_cli_pairing(&app, &state).map_err(str::to_owned));
         }
-        let url = match Manager::cli_tunnel_url(&state) {
-            Ok(url) => url.to_owned(),
-            Err(reason) => return signed_reply(record, &nonce, Err(reason.into())),
-        };
-        (record.clone(), nonce, operation, url)
+        (record.clone(), nonce, operation)
     };
-    signed_reply(&record, &nonce, manage_invites(&app, operation, &url).await)
+    let result = manage_invites(app, operation, record.clone()).await;
+    signed_reply(&record, &nonce, result)
 }
 
 fn signed_reply(record: &Record, nonce: &[u8; 32], result: Result<Value, String>) -> Response {
@@ -162,17 +159,44 @@ fn signed_reply(record: &Record, nonce: &[u8; 32], result: Result<Value, String>
         .into_response()
 }
 
-async fn manage_invites(app: &Shared, operation: Operation, url: &str) -> Result<Value, String> {
-    let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
-    if devices.lock().unwrap().disabled_by_admin {
-        return Err(super::REMOTE_CONTROL_DISABLED.into());
-    }
-    match operation {
-        Operation::Invite { name, days } => invitations::create(devices, url, name, days).await,
-        Operation::Invites => Ok(invitations::list(devices)),
-        Operation::RevokeInvite { name, with_devices } => invitations::revoke(app, name, with_devices).await,
-        Operation::Pair => unreachable!("ordinary pairing is issued under the tunnel state lock"),
-    }
+async fn manage_invites(app: Shared, operation: Operation, record: Record) -> Result<Value, String> {
+    tokio::spawn(async move {
+        let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
+        if devices.lock().unwrap().disabled_by_admin {
+            return Err(super::REMOTE_CONTROL_DISABLED.into());
+        }
+        let lease = app.remote_control.lease.read().unwrap().clone();
+        let guard_lease = lease.clone();
+        // Keep ownership serialized with handoff until the registry operation settles,
+        // even if the CLI has disconnected.
+        let _guard = tokio::task::spawn_blocking(move || guard_lease.lock_mutex_file())
+            .await
+            .map_err(|_| "Could not check the Remote Control launch lease")?
+            .map_err(|_| "Could not lock the Remote Control launch lease")?;
+        let current_url = || {
+            let state = app.remote_control.state.lock().unwrap();
+            if !lease.is_owner()
+                || !state.cli_pairing.as_ref().is_some_and(|active| active.record.secret == record.secret)
+            {
+                return Err(NO_SERVER);
+            }
+            Manager::cli_tunnel_url(&state).map(str::to_owned)
+        };
+        let url = current_url()?;
+        let writes = !matches!(operation, Operation::Invites);
+        let result = match operation {
+            Operation::Invite { name, days } => invitations::create(devices, &url, name, days).await,
+            Operation::Invites => invitations::list(devices).await,
+            Operation::RevokeInvite { name, with_devices } => invitations::revoke(&app, name, with_devices).await,
+            Operation::Pair => unreachable!("ordinary pairing is issued under the tunnel state lock"),
+        };
+        if writes && result.is_ok() && current_url().is_err() {
+            return Err("Remote Control ownership changed; check the invitation list after reconnecting".into());
+        }
+        result
+    })
+    .await
+    .map_err(|_| "Local invitation task failed")?
 }
 
 pub async fn command(location: &Location, operation: Operation) -> Result<(), String> {

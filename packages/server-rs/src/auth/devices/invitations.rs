@@ -15,9 +15,9 @@ pub(crate) fn valid_name(name: &str) -> bool {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Invitation {
-    pub id: Uuid,
-    pub name: String,
-    pub code_hash: String,
+    id: Uuid,
+    name: String,
+    code_hash: String,
     created_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     use_count: u8,
@@ -104,9 +104,11 @@ pub(crate) async fn create(devices: &Arc<Lock<Devices>>, base: &str, name: Strin
     Ok(pairing_link(base, &code, expires_at.to_rfc3339_opts(SecondsFormat::Millis, true)))
 }
 
-pub(crate) fn list(devices: &Arc<Lock<Devices>>) -> Value {
-    let devices = devices.lock().unwrap();
-    Value::Array(devices.doc.invitations.iter().map(Invitation::public).collect())
+pub(crate) async fn list(devices: &Arc<Lock<Devices>>) -> Result<Value, String> {
+    Ok(access_persisted_async(devices, false, |doc| {
+        Ok(Value::Array(doc.invitations.iter().map(Invitation::public).collect()))
+    })
+    .await??)
 }
 
 pub(crate) async fn revoke(app: &Shared, name: String, with_devices: bool) -> Result<Value, String> {
@@ -154,7 +156,7 @@ mod tests {
         let mut d = devices.lock().unwrap();
         assert!(d.prepare_exchange(code, "Direct".into(), Some(origin), true, false).unwrap().is_none());
         let prepare = |d: &mut Devices| d.prepare_exchange(code, "Phone".into(), None, true, false).unwrap().unwrap();
-        let mut doc = d.doc.clone();
+        let mut doc = Devices::read_disk(&d.file).unwrap().unwrap();
         let mut oldest = Uuid::nil();
         for i in 0..MAX_DEVICES {
             let link = d.issue_tunnel(origin).unwrap();

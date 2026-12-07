@@ -98,7 +98,7 @@ struct Pairing {
 struct PreparedDevice {
     device: Device,
     token: String,
-    invitation: Option<(Uuid, String)>,
+    invitation_hash: Option<String>,
 }
 pub struct Devices {
     file: PathBuf,
@@ -130,6 +130,9 @@ fn hex(b: &[u8]) -> String {
 }
 fn pairing_link(base: &str, code: &str, expires_at: String) -> Value {
     json!({"url": format!("{base}/remote-pair#{code}"), "expiresAt": expires_at})
+}
+fn valid_code_format(code: &str) -> bool {
+    code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 pub fn direct_origin(origin: &str) -> bool {
     reqwest::Url::parse(origin).is_ok_and(|url|url.scheme()=="https" && url.host_str().is_some_and(|host| {
@@ -265,13 +268,15 @@ impl Devices {
     }
     fn new(
         file: PathBuf,
-        doc: Document,
+        mut doc: Document,
         persisted: bool,
         origin: String,
         origins: Vec<String>,
         ingress: bool,
         disabled_by_admin: bool,
     ) -> Self {
+        // Invitation decisions use the registry file, including after a lease handoff.
+        doc.invitations.clear();
         let (tokens, written, reset) = (HashMap::new(), HashMap::new(), Instant::now());
         Self {
             file,
@@ -344,6 +349,7 @@ impl Devices {
         for id in removed {
             self.drop_principal(id);
         }
+        doc.invitations.clear();
         self.doc = doc;
     }
     #[cfg(test)]
@@ -483,15 +489,13 @@ impl Devices {
             _ => {}
         }
         let hashed = hash(code);
-        let invitation = if self.pairing.as_ref().is_some_and(|p| {
+        let invitation_hash = if self.pairing.as_ref().is_some_and(|p| {
             p.origin.as_deref() == origin && p.until > Instant::now() && bool::from(p.hash.ct_eq(&hashed))
         }) {
             self.pairing = None;
             None
-        } else if origin.is_none() && code.len() == 32 {
-            let hashed = hex(&hashed);
-            let Some(invite) = self.doc.invitations.iter().find(|i| i.matches(&hashed)) else { return Ok(None) };
-            Some((invite.id, hashed))
+        } else if origin.is_none() && valid_code_format(code) {
+            Some(hex(&hashed))
         } else {
             return Ok(None);
         };
@@ -511,7 +515,7 @@ impl Devices {
             server,
             invitation: None,
         };
-        Ok(Some(PreparedDevice { device, token, invitation }))
+        Ok(Some(PreparedDevice { device, token, invitation_hash }))
     }
     #[cfg(test)]
     fn exchange(
@@ -544,13 +548,10 @@ impl Devices {
 }
 
 fn register_device(doc: &mut Document, prepared: PreparedDevice) -> Result<(Value, Option<Uuid>), &'static str> {
-    let PreparedDevice { mut device, invitation, .. } = prepared;
+    let PreparedDevice { mut device, invitation_hash, .. } = prepared;
     doc.devices.retain(Device::live);
-    if let Some((id, hashed)) = invitation {
-        let invite = doc.invitations.iter_mut().find(|i| i.id == id).ok_or(INVALID)?;
-        if !invite.matches(&hashed) {
-            return Err(INVALID);
-        }
+    if let Some(hashed) = invitation_hash {
+        let invite = doc.invitations.iter_mut().find(|i| i.matches(&hashed)).ok_or(INVALID)?;
         if doc.devices.len() >= MAX_DEVICES {
             return Err(INVITATION_FULL);
         }
@@ -606,6 +607,18 @@ where
     R: Send + 'static,
     F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
 {
+    access_persisted_async(devices, true, update).await
+}
+
+async fn access_persisted_async<R, F>(
+    devices: &Arc<Lock<Devices>>,
+    write: bool,
+    update: F,
+) -> Result<Result<R, &'static str>, String>
+where
+    R: Send + 'static,
+    F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
+{
     let devices = devices.clone();
     tokio::spawn(async move {
         let gate = devices.lock().unwrap().persist_gate.clone();
@@ -616,7 +629,7 @@ where
         };
         let pending_for_task = pending_ids.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<Result<(Document, R), &'static str>, String> {
+            let res = (|| -> Result<Result<(Option<Document>, R), &'static str>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
@@ -629,8 +642,10 @@ where
                     Ok(result) => result,
                     Err(reason) => return Ok(Err(reason)),
                 };
-                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                Ok(Ok((doc, result)))
+                if write {
+                    persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                }
+                Ok(Ok((write.then_some(doc), result)))
             })();
             (io, res)
         })
@@ -640,7 +655,7 @@ where
             Ok(saved) => saved,
             Err(reason) => return Ok(Err(reason)),
         };
-        {
+        if let Some(doc) = doc {
             let mut d = devices.lock().unwrap();
             d.apply_persisted_doc(doc, &pending_ids, true);
         }
@@ -970,9 +985,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let hostname =
         value["hostName"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255);
     let valid_server = !invalid_json
-        && code.is_some_and(|code| {
-            code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        })
+        && code.is_some_and(valid_code_format)
         && hostname.is_some()
         && value.as_object().is_some_and(|o| o.len() == 2);
     let tunnel_active = app.remote_control.is_tunnel_active();
