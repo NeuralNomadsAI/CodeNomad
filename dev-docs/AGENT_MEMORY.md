@@ -76,7 +76,7 @@ The Rust backend checks the authenticated `/openapi.json` for GET on `/api/exper
 
 ### Native child-session admission
 
-The presence-owned memory plugin registers a native prompt hook when `session.hook`, `session.instructions.entry.put` and `session.instructions.entry.remove` are callable. This registration check is separate from the backend's OpenAPI check. The hook covers children started outside the proxy, requests context for the event's own `sessionID` and awaits the named put/remove within its two-second budget. It stays registered while the backend is present so it can clear stale memory context on disablement. A transport or ownership failure can trigger best-effort cleanup while normal admission continues.
+The presence-owned memory plugin registers a native prompt hook when `session.hook`, `session.instructions.entry.put` and `session.instructions.entry.remove` are callable. This registration check is separate from the backend's OpenAPI check. The hook covers children started outside the proxy, requests context for the event's own `sessionID` and awaits the named put/remove within its two-second budget. An installed entry appears in the first model request's system instructions; a resumed request receives changes through a context-update notice. The hook stays registered while the backend is present so it can clear stale memory context on disablement. A transport or ownership failure can trigger best-effort cleanup while normal admission continues.
 
 ## Preferences review, editing and badges
 
