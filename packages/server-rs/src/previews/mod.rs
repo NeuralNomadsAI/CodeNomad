@@ -1,5 +1,7 @@
 //! Session preview registry and cookie-free capability proxy (`previews/manager.ts`).
 pub mod backend;
+#[cfg(test)]
+mod direct_tests;
 mod proxy;
 mod remote;
 mod rewrite;
@@ -426,12 +428,16 @@ pub async fn admit_remote(app: &Shared, req: Request) -> Response {
     let Some(preview) = lookup(app, token).filter(|p| !p.until.is_cancelled()) else {
         return not_found();
     };
-    if !channel.ingress || !device_allowed(app) || !safe_request(&req, Some(&channel.origin)) {
+    // The capability token admits its content on ingress and direct HTTPS listeners alike
+    // (TS `gateDirectHttpsDevice` passes `/previews/<token>` through), under the switch.
+    if !device_allowed(app) || !safe_request(&req, Some(&channel.origin)) {
         return not_found();
     }
     // Bind the remote relay (including upgraded WebSockets) to both the preview's own lifetime
-    // and the remote preview switch / ingress socket, without cancelling local viewers.
-    let socket = channel.socket.clone();
+    // and the remote preview switch / ingress socket, without cancelling local viewers. A direct
+    // listener ends its socket token once an upgrade hands the stream over, so direct content
+    // follows the preview and the switch only.
+    let socket = if channel.ingress { channel.socket.clone() } else { CancellationToken::new() };
     let preview_until = preview.until.clone();
     let combined = CancellationToken::new();
     let combined_link = combined.clone();
