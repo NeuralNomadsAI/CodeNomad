@@ -82,7 +82,10 @@ read-only URI grant to that explicit component. Android verifies package
 signing and version compatibility. A successful install ends the current app
 process; the user reopens CodeNomad (`packages/rune-app/src/platform/updater.rs`).
 A failed or cancelled attempt cleans the staged APK; the next process start
-clears staging left by an interrupted attempt.
+clears staging left by an interrupted attempt. After an install failure, the
+updater returns the release URL. Preferences → Info uses it for **Download**
+when the URL is available and the page has no other download action
+(`packages/rune-app/src/platform/updater.rs`, `packages/rune-app/src/settings/info.rs`).
 
 ## Agent conventions
 
