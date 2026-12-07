@@ -316,8 +316,10 @@ impl Services for Lent {
                 .ok();
             if let Some((key, epoch)) = integration_key {
                 // Held while the stream opens or closes, so a conversation switch cannot slip in between.
-                let epochs = shared.viewport_epochs.lock().unwrap();
+                let mut epochs = shared.viewport_epochs.lock().unwrap();
                 if epochs.get(&key) == Some(&epoch) {
+                    // Frames asked before this answer belong to what it may just have replaced: drop them.
+                    epochs.insert(key.clone(), epoch + 1);
                     match answer
                         .as_ref()
                         .and_then(super::viewport_stream::DirectEndpoint::from_state)
