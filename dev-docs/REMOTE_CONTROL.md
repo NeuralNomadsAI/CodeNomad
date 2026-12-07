@@ -31,9 +31,13 @@ The HTTPS gate routes `/previews/` to [capability admission](#isolated-remote-pr
 
 On ordinary routes, browser mutations require the exact channel `Origin`. A supplied `Origin` must match, including on `GET`/`HEAD` entry navigations to `/` and `/remote-pair`. Outside those entry navigations, a supplied `Referer` must also parse to the channel's exact origin, even when `Origin` already matches. The device principal and its cancellation signal guard dispatch and the response stream. Keep host-only APIs, `/sidecars/` and the private automation bridge on the local channel. `/api/meta` exposes the host's UI capabilities; local password administration and global OpenCode log snapshots stay local.
 
+For ordinary remote responses, the gate echoes a supplied matching `Origin` in `Access-Control-Allow-Origin` and adds `Access-Control-Allow-Credentials: true`. For originless requests the gate adds neither header (`packages/server-rs/src/auth/remote.rs`).
+
 Before dispatching a paired-device request to the application, the remote gate strips `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `X-CodeNomad-Remote-Control` and `X-CodeNomad-Backend-Authority`. It preserves the last header only for the reviewed paired-browser relay and preview control routes (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/mod.rs`).
 
 The unpaired bundle path serves only assets classified public by `packages/server-rs/src/host/ui.rs`. On Rune, the pairing page is public and the app HTML and runtime assets require a paired device. Unpaired root HTML navigation redirects to `/remote-pair`; `/api/auth/status` reports `pairingRequired`.
+
+When a loaded Rune browser view confirms pairing is required, it shows the pairing overlay over the existing view. It rechecks on tab focus or visibility, on authenticated traffic, or when the user requests a check. After re-pairing, it reconnects the affected tab when ready (`packages/rune-app/src/platform/pairing_state.rs`, `packages/rune-app/src/platform/pairing.rs`).
 
 `packages/server-rs/src/auth/devices.rs` keeps one outstanding five-minute, single-use pairing code across the tunnel and all direct HTTPS origins. Issuing any new link replaces the prior code, even across channels. The link carries the code in its fragment; the code and resulting device credential are scoped to the requested channel. The private registry stores SHA-256 credential hashes. Browsers receive a `Secure; HttpOnly; SameSite=Lax` `__Host-codenomad_device` cookie. Idle devices expire after 30 days; revocation, least-recent eviction at the 32-device limit and expiry cancel the affected principal and its streams. Stopping the tunnel or losing an active tunnel cancels its pending pairing and device principals, revokes its preview capabilities and closes its ingress. Direct HTTPS devices retain their authority (`packages/server-rs/src/remote_control/mod.rs`).
 
@@ -137,5 +141,5 @@ The relay tunnel ends when either side closes, the caller's principal is cancell
 
 ## Agent conventions
 
-- Keep Remote Control first in Remote Access. Direct listening, password and addresses live in the separate disclosure; direct HTTPS pairing stays in the Remote Control card.
+- Keep Remote Control first in Remote Access. Direct listening, password and addresses live in the separate **Direct access** disclosure; direct HTTPS pairing stays in the Remote Control card. The disclosure defaults to open in listening mode All and collapsed in Local. A manual toggle overrides that default (`packages/rune-app/src/settings/remote/direct.rs`).
 - Keep ingress membership authoritative. Never grant local authority from a forwarding header or substitute direct access for a stopped tunnel.
