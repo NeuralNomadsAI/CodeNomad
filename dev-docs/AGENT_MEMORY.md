@@ -82,7 +82,7 @@ The presence-owned memory plugin registers a native prompt hook when `session.ho
 
 ## Preferences review, editing and badges
 
-Rune's **General → Memory** (`packages/rune-app/src/settings/memory.rs` and `packages/rune-app/src/settings/memory/`) binds settings and review to the owning backend. With Memory enabled, **About you** selects global memory; an authorized project adds its scope. The Entries disclosure shows count and review badges. Save and Forget use the displayed revision; Forget requires confirmation. Authority changes fence late results, and conflicts preserve edits for review or reload.
+Rune's **General → Memory** (`packages/rune-app/src/settings/memory.rs` and `packages/rune-app/src/settings/memory/`) binds settings and review to the owning backend. With Memory enabled, **About you** selects global memory; an authorized project adds its scope. The **Entries** summary shows the count and scope limit as `{count}/{limit}`, alongside review badges. An empty scope shows **No memories yet** after a successful read. Save and Forget use the displayed revision; Forget requires confirmation. Authority changes fence late results, and conflicts preserve edits for review or reload.
 
 `packages/rune-app/src/settings/memory/seen.rs` records the successful read's `observedAt` while Entries is expanded, including when opening Entries displays a snapshot fetched while folded. The consultation mark is keyed by backend and namespace and advances monotonically in the native preference store or Web local storage. A visit keeps the prior mark as its baseline across refreshes, so an entry's **New** or **Modified** badge stays visible during that visit. Flagged entries retain **Needs review**.
 
