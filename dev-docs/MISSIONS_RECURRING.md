@@ -28,7 +28,9 @@ Automation mapper. The same normalization error applies when the coordinator
 is named as a followed conversation or a `conversation-message` event source.
 The [Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
 uses its retained-policy view for saved criteria outside the editable card
-format. In the stored `{ timing, condition, ends }` format, a supported `every`
+format and refuses Save while `retained_opaque` is set.
+**Replace with a new scheduling policy** clears that flag and starts a fresh
+cron card. In the stored `{ timing, condition, ends }` format, a supported `every`
 rule maps to a native interval Automation; cron rules map to native cron
 Automations. The [plugin launch model](../packages/opencode-plugins/src/missions/mission-launch-kind.ts)
 interprets both persisted policy shapes.

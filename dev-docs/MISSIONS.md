@@ -590,6 +590,8 @@ and purge ordering intact so reads never mix pre- and post-purge pages.
 
 [`run.rs`](../packages/server-rs/src/missions/run.rs) admits public
 create/update/delete/control/recover operations. Play/Resume uses native Start.
+The plugin accepts a new Pause from `running` or `prepared`. From `paused`,
+it accepts only an immediate Pause following a recorded graceful Pause.
 Graceful Pause records paused state without native targets. The per-turn
 instruction bars new Mission work, subagents and replacement Missions. Actors
 and descendants finish only the current step and end their turn; descendants
@@ -705,14 +707,18 @@ settlement, when beginning to wait on a human and before the final report.
 Use `auto:<revision>` or `auto` for a milestone and the exact request ID for a
 human request. If the latest automatic briefing is still the last journal event,
 `auto` without `basedOnRevision` resolves to its existing ID: exact content
-returns the saved result, and changed content is refused. A new briefing
+returns the current map, and changed content is refused. For an explicit
+request ID, the plugin checks the saved request before lifecycle and revision
+checks. Replaying the same content and `basedOnRevision` returns the current
+map without publishing again; changing either under the same ID returns
+`request-conflict`. A new briefing
 advances the journal and records narrative only; task results, observed activity
 and final outcomes have their own evidence. Each of achieved, ongoing, obstacles
 and next has at most three entries. The snapshot retains the 16 latest explicit
 responses. The [overview reader](../packages/rune-app/src/missions/reader/overview_view.rs)
 gives the final summary precedence, otherwise marks a briefing stale after
 later map changes.
-Each briefing item cites up to eight distinct task keys; publication requires
+Each briefing item cites up to eight distinct task keys; new publication requires
 live sources, an exact revision, coordinator ownership and a running Mission
 with no pending control.
 

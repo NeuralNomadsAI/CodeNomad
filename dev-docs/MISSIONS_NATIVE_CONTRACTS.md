@@ -64,10 +64,12 @@ keys with their checkpoints; a changed source can launch a Mission.
   paths and absence or SHA-256 of bytes, at most 128 paths, 1 MiB per file and
   16 MiB per snapshot. Unsafe paths and unreadable or concurrently changed data
   leave coverage unknown. The local reader compares two snapshots during
-  observation. The separate `revalidate()` reread for a fresh publication check
-  shares the observation's original ten-second deadline. Local Git
-  commands cap their output at 1 MiB and disable lazy fetch, optional locks
-  and prompts. Filesystem reads release an opened handle when the operation
+  observation. The calendar run calls only the I/O-free `current()` guard
+  after observation. The [document fixture](../scripts/fixtures/mission-event-readers-plugin.ts)
+  passes `revalidate()` into the write for a fresh reread under the original
+  ten-second deadline. External writers can still race that final reread.
+  Local Git commands cap output at 1 MiB and disable lazy fetch, optional
+  locks and prompts. Filesystem reads release an opened handle when the operation
   finally returns, even if its caller already timed out.
 - [`mission-repository-source.ts`](../packages/opencode-plugins/src/missions/mission-repository-source.ts)
   pins the detected forge repository and account for remote ref changes and
