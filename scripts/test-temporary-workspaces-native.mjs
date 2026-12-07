@@ -35,9 +35,11 @@ await withCodenomadRs({ cli: process.argv[2], git: false }, async ({ client, roo
 
   const kept = await allocate()
   const keptWorkspace = await openWorkspace(kept)
+  assert.equal(keptWorkspace.temporary, true)
   const keptBase = `/api/workspaces/${keptWorkspace.id}`
   const keptSession = await client.session.create({ location: keptWorkspace.location }, native)
   await request(fetch, `${keptBase}/keep`, { method: "POST", status: 204 })
+  assert.equal((await request(fetch, keptBase)).temporary, undefined)
   assert.ok(!(await registered()).includes(kept))
   assert.notEqual((await openWorkspace(kept)).temporary, true)
   const refusal = await request(fetch, `${keptBase}/discard`, { method: "POST", status: 400 })

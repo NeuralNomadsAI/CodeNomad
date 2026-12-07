@@ -26,7 +26,17 @@ async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_
     const CHILD: &str = "CNRS_TEST_SHELL_PROFILE_TEMP";
     const TEMP_KEYS: [&str; 3] = ["TEMP", "TMP", "TMPDIR"];
     if std::env::var_os(CHILD).is_none() {
-        let root = crate::shared::test_dir("shell-temp-environment");
+        struct CleanupDir(std::path::PathBuf);
+        impl Drop for CleanupDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("cnrs-shell-temp-environment-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let cleanup = CleanupDir(root);
+        let root = dunce::canonicalize(&cleanup.0).unwrap();
         let path = std::env::var_os("PATH").unwrap();
         let git = if cfg!(windows) { "git.exe" } else { "git" };
         let git_dir = std::env::split_paths(&path)
@@ -51,9 +61,7 @@ async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_
             std::fs::create_dir(&dir).unwrap();
             child.env(key, dir);
         }
-        let output = tokio::time::timeout(Duration::from_secs(30), child.output()).await;
-        std::fs::remove_dir_all(&root).unwrap();
-        let output = output.unwrap().unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(30), child.output()).await.unwrap().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && stdout.contains("1 passed"),

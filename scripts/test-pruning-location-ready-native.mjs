@@ -7,6 +7,7 @@ import { git, request } from "./fixtures/workspaces-native.mjs"
 
 const calls = []
 const imagesRequests = []
+const imagesStatuses = []
 let imagesDirectory, imagesRecoveryComplete = false
 await withCodenomadRs({
   cli: process.argv[2], git: false, plugins: "session-pruning",
@@ -37,6 +38,9 @@ await withCodenomadRs({
       imagesRequests.push(`${req.method} ${url.pathname}`)
       if (req.method === "GET" && url.pathname === "/api/permission/request") {
         res.once("finish", () => { if (res.statusCode === 200) imagesRecoveryComplete = true })
+      }
+      if (req.method === "POST" && url.pathname === `${prefix}imagesConversation`) {
+        res.once("finish", () => imagesStatuses.push(res.statusCode))
       }
     }
     if (req.method === "POST" && url.pathname.startsWith(prefix)) {
@@ -122,11 +126,14 @@ await withCodenomadRs({
     body: JSON.stringify({ instanceId: imagesWorkspace.id, digest, method: "conversation.status" }),
   })
   const scopedLookup = imagesRequests.slice(coldStart)
-  assert.equal(scopedLookup[0], "GET /api/plugin")
-  assert.ok(scopedLookup.slice(0, -1).every(request => request === "GET /api/plugin"))
-  assert.equal(scopedLookup.at(-1), "POST /api/rpc/codenomad.session-pruning/imagesConversation")
+  const lookup = "POST /api/rpc/codenomad.session-pruning/imagesConversation"
+  assert.equal(scopedLookup[0], lookup)
+  assert.equal(scopedLookup[1], "GET /api/plugin")
+  assert.ok(scopedLookup.slice(1, -1).every(request => request === "GET /api/plugin"))
+  assert.equal(scopedLookup.at(-1), lookup)
+  assert.deepEqual(imagesStatuses, [400, 200])
   assert.deepEqual(calls.filter(call => call.method === "imagesConversation"),
-    [{ method: "imagesConversation", directory: imagesWorkspace.location.directory }])
+    Array(2).fill({ method: "imagesConversation", directory: imagesWorkspace.location.directory }))
   const resultBody = await response.text()
   assert.equal(response.status, 200, `Cold Images lookup: ${resultBody}`)
   assert.deepEqual(JSON.parse(resultBody), {
