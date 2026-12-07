@@ -39,6 +39,8 @@ Reads require regular single-link artifacts. The payload can live in retained st
 
 Managed plugins stay out of ordinary rows and actions. Rune's attention card (`packages/rune-app/src/shell/status_services/plugins_cards.rs`) shows disabled, failed and loading-unconfirmed entries with scope, rule origin and native error/reference details on demand. Only a disabled entry offers **Re-enable**, in the deciding writable scope or via a writable Project override. Re-enable uses the ordinary scoped rule edit and waits for inventory reconciliation. The Missions toggle (`packages/rune-app/src/shell/right_panel_customize.rs`) requires managed identity and an exact Global rule; an intentional disable by that rule stays out of the attention card.
 
+For that toggle, the backend compares the selected Global configuration path before filesystem resolution with its resolved write path. A mismatch returns HTTP 503 before writing (`packages/server-rs/src/plugin_controls/engine/mutate.rs`).
+
 ## V2 contract
 
 OpenCode applies ordered activation rules and declarations: `-id` disables, `id` can re-enable, and `*` and `prefix.*` match multiple IDs. A bare positive string without a preceding definition can be a package to install. Reserved `opencode.*` IDs are selectors.
