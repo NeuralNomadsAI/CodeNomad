@@ -37,6 +37,27 @@ pub(super) struct Cache {
     /// answered in another's.
     panel_scripts: Box<crate::panel_scripts::Host>,
 }
+
+#[cfg(all(
+    test,
+    any(target_os = "windows", target_os = "macos", target_os = "linux")
+))]
+#[test]
+fn closing_the_conversations_files_panel_does_not_suspend_browser_holds() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws-1".into();
+    let mut files =
+        crate::files::Ui::new(backend, "/project".into(), s.reads.clone(), s.wake.clone());
+    files.online(false);
+    s.files = Some(files);
+    let mut cached = Cache::park(&mut s);
+    assert!(!cached.is_hold_suspended());
+    cached.disconnect_dead_workspace("ws-1");
+    assert!(cached.is_hold_suspended());
+    assert!(cached.workspace_stopped("ws-1"));
+}
+
 impl Cache {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_transcript_cache(&mut self) {
@@ -160,10 +181,6 @@ impl Cache {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn is_hold_suspended(&self) -> bool {
         self.stream_offline
-            || self.phase.reconnecting()
-            || self.phase == Phase::Failed
-            || self.launcher_visible
-            || self.files.as_ref().is_some_and(|files| !files.is_online())
     }
 
     fn is_detached(&self) -> bool {
