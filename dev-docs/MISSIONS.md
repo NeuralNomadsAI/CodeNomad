@@ -423,11 +423,14 @@ open or outstanding withdrawn assignments and points to inspection for more.
   questions for the human. The recipe calls for read-only readiness reviews,
   at most one implementation writer in a shared checkout, and QA, tech-lead
   evidence and resolved documentation impact before reporting completion.
-  The business analyst and tech lead prepare the request; complex work uses
-  the technical architect to map and slice the approved change, and user-facing
-  work includes the UI/UX designer. The coordinator retires and links a
-  replacement for same-scope rework; a follow-up that needs a specialist's
-  existing native context uses `reuseFromTaskKey`.
+  For readiness reviews, tiny work uses the developer and tech lead, adding
+  the business analyst when behavior, copy intent or requirements are affected.
+  Standard work uses the business analyst and technical architect, adding the
+  tech lead for elevated technical risk. Complex work uses the business analyst,
+  technical architect and tech lead; the architect maps and slices the approved
+  change. Any user-facing impact adds the UI/UX designer. The coordinator retires
+  and links a replacement for same-scope rework; a follow-up that needs a
+  specialist's existing native context uses `reuseFromTaskKey`.
 - **Compare two models** uses byte-identical input/criteria briefs and different
   provider/model pairs. Each model run uses its frozen role model and variant.
   Both runs and the judge require fresh conversations. The coordinator sets
@@ -519,10 +522,11 @@ edits by the user from coordinator revisions. Exact content reads can retrieve
 an older recorded change by revision.
 One-time completion requires the coordinator's final completed report, completed
 live tasks and applicable evidence checks, including Wayfinder's human-answer
-verification. Every tracked native call requires an observed invocation end,
-including calls on tasks with completed business readouts. Outstanding withdrawn
-work needs its actor's terminal report or an observed native end. Terminal Stop
-is a lifecycle operation.
+verification. A tracked native binding requires an unconflicted execution
+observation with an invocation end. Background or unknown launch modes remain
+unsettled even if the parent tool call returned or the task has a terminal
+business report. Withdrawn independent work with an admission still needs its
+actor's terminal report. Terminal Stop is a lifecycle operation.
 
 An independent actor's saved report and its notification have separate
 acknowledgements. An admitted independent actor can save its report during
@@ -711,7 +715,9 @@ a saved baseline is unavailable.
 fences only the selected window. Keep failed middle selectors available for retry.
 
 Directory `summaries` and `cleanups` windows have up to 50 rows. Windowed summaries
-carry `actorCount`; windowed cleanup includes all pending records, including
+carry `actorCount`. Rune's search filters loaded summary titles only and offers
+**Load more** to search further while pages remain. An empty result covers only
+the loaded summaries. Windowed cleanup includes all pending records, including
 document-only cleanup, plus the retained settled history. Each continuation
 reconstructs its selection and checks the digests. The original list read
 (`include` up to four IDs, optional `summaries` hash) projects compact open and
@@ -936,8 +942,9 @@ Use private fixtures:
   exercises unattended calendar launches, replacement, independent reports,
   branch-event admission and OpenCode restart.
 - [`scripts/rune/web-smoke.mjs`](../scripts/rune/web-smoke.mjs) `--missions`
-  uses the connected Rune browser fixture, including paged directory, task and
-  lifecycle responses. Attach it only to an explicitly attested isolated loopback
-  fixture with its private storage state.
+  covers paged directory, task and lifecycle responses. Pass `--connected`,
+  `--url http://127.0.0.1:<port>`, `--workspace`, `--project` and the fixture's
+  private `--storage-state`. Attestation requires `--target-pid` and
+  `--launcher-pid`; set `--out` inside the isolated fixture profile.
 
 Never point a native fixture at the shared daemon.

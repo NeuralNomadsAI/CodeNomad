@@ -55,8 +55,12 @@ the coordinator's readout.
 The Rust [Form reply bridge](../packages/server-rs/src/missions/human_answer.rs)
 can mark a session-bound reply when it receives the human-answer opt-in
 header and verifies a local login cookie or an authorized paired device, exact
-Form target, owned Mission-family session and current connection. A backend
-callback revalidates the principal and placement. Before Rust dispatches the
+Form target, owned Mission-family session and current connection. For a root
+without Mission metadata, including a coordinator attached with
+`mission.inspect({ start })`, Rust follows the bounded native parent chain and
+sends the exact root ID. The plugin checks that ancestry and verifies the root's
+coordinator membership in the project's Mission journal. A backend callback
+revalidates the principal and placement. Before Rust dispatches the
 marked-reply RPC, missing prerequisites, failed or timed-out binding, and failed
 Rust revalidation fall back to ordinary reply admission. After dispatch, Rust
 requires the plugin's positive answer acknowledgement; failures, including the
@@ -127,10 +131,11 @@ with the same stored representation.
 Stored schedule documents are read by the
 [calendar operation](../packages/server-rs/src/missions/calendars.rs). A native
 `SessionNotFoundError` with HTTP 404 drops the coordinator selection from the
-configuration used for preparation. Eligible configurations save under the
-same ID: the backend creates the native Automations and sends separate Pause
-requests. Unsupported
-criteria produce a new prepared one-time Mission. After processing the stored
-schedule's Automation IDs and tombstone, an eligible running schedule's
-calendar resumes. Busy schedules wait for a later operation. Native calendars
-own their own checkpoints and run history.
+configuration used for preparation. The backend creates native Automations
+from an eligible stored configuration under the same ID and sends separate
+Pause requests. Unsupported criteria produce a new prepared one-time Mission.
+The backend attempts to delete the stored schedule's Automations and tombstones
+the schedule, then resumes the calendar if the schedule was running. Busy
+schedules wait for a later operation. The runner reads checkpoints, run history
+and launch counts from its own calendar slot; a new slot starts with empty
+history and zero launches.
