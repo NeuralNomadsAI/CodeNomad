@@ -6,8 +6,12 @@ use super::store::{Mutation, Namespace, Store};
 use super::{identity, rules};
 use crate::{App, Shared};
 use serde_json::{Map, Value, json};
-use std::sync::LazyLock;
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock, Mutex, atomic::AtomicUsize},
+};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 /// The memory repository lives under the settings base, like the reference's.
 pub fn store(app: &App) -> Store {
@@ -130,7 +134,7 @@ pub fn parse_context(value: &Value) -> Option<(String, Option<String>)> {
 #[derive(Clone)]
 pub enum Target {
     Ui(Option<Value>),
-    Session(String),
+    Session(String, Arc<SessionLookup>),
 }
 
 /// `uiTarget`: the opened record, then its authorized execution-host directory.
@@ -148,13 +152,27 @@ pub async fn ui_target(app: &App, context: &Option<Value>) -> Result<String> {
     }
 }
 
+/// One memory request's inventory work, shared across its pre- and post-storage checks.
+pub struct SessionLookup {
+    inventories: AtomicUsize,
+    preferred: Mutex<Option<Uuid>>,
+}
+
+impl Default for SessionLookup {
+    fn default() -> Self {
+        // A project mutation can check ownership six times. Leave room to find
+        // the owner while capping inventory work across overlapping workspaces.
+        Self { inventories: AtomicUsize::new(12), preferred: Mutex::new(None) }
+    }
+}
+
 /// `sessionTarget`: the native session's location, owned by one opened workspace.
-pub async fn session_target(app: &App, session: &str) -> Result<String> {
-    session_owner(app, session).await?.ok_or_else(|| fail(Code::Invalid, "Session location is not owned"))
+pub async fn session_target(app: &App, session: &str, lookup: &SessionLookup) -> Result<String> {
+    session_owner(app, session, lookup).await?.ok_or_else(|| fail(Code::Invalid, "Session location is not owned"))
 }
 
 /// A negative verdict requires verified absence or a complete ownership check.
-pub async fn session_owner(app: &App, session: &str) -> Result<Option<String>> {
+pub async fn session_owner(app: &App, session: &str, lookup: &SessionLookup) -> Result<Option<String>> {
     if session.is_empty() || session.encode_utf16().count() > 200 {
         return Err(fail(Code::Invalid, "Invalid session"));
     }
@@ -188,15 +206,41 @@ pub async fn session_owner(app: &App, session: &str) -> Result<Option<String>> {
             .ok_or_else(unavailable)?;
         return Ok(None);
     }
+    let physical = crate::bench::checked_fixture_path(Path::new(directory))
+        .and_then(dunce::canonicalize)
+        .map_err(|_| unavailable())?;
+    if !physical.is_dir() || !app.native.current(&endpoint) {
+        return Err(unavailable());
+    }
+    if !crate::files::paths::under(&app.scope, &physical) {
+        return Ok(None);
+    }
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
+    let workspace_live = |w: &crate::Workspace| app.workspace(&w.id.to_string()).is_ok_and(|live| live.path == w.path);
+    // An opened root proves ownership without discovering any worktrees.
+    if let Some(root) = workspaces.iter().find(|w| w.path == physical && workspace_live(w)) {
+        if !app.native.current(&endpoint) {
+            return Err(unavailable());
+        }
+        *lookup.preferred.lock().unwrap() = Some(root.id);
+        return Ok(Some(root.path.to_string_lossy().into_owned()));
+    }
+    let preferred = *lookup.preferred.lock().unwrap();
+    let ordered = workspaces
+        .iter()
+        .filter(|w| Some(w.id) == preferred)
+        .chain(workspaces.iter().filter(|w| Some(w.id) != preferred));
     let mut unknown = false;
-    for w in &workspaces {
-        let owned = crate::worktrees::ownership::resolve_owned_directory(app, w, directory).await;
+    for w in ordered {
+        let owned = crate::worktrees::ownership::resolve_owned_directory(app, w, directory, &lookup.inventories).await;
         if !app.native.current(&endpoint) {
             return Err(unavailable());
         }
         match owned {
-            Ok(Some(owned)) if app.workspace(&w.id.to_string()).is_ok() => return Ok(Some(owned)),
+            Ok(Some(owned)) if workspace_live(w) => {
+                *lookup.preferred.lock().unwrap() = Some(w.id);
+                return Ok(Some(owned));
+            }
             Ok(None) => {}
             _ => unknown = true,
         }
@@ -204,7 +248,11 @@ pub async fn session_owner(app: &App, session: &str) -> Result<Option<String>> {
     let state = app.inner.lock().unwrap();
     if unknown
         || state.workspaces.len() != workspaces.len()
-        || !state.workspaces.iter().zip(workspaces).all(|(current, observed)| current.id == observed.id)
+        || !state
+            .workspaces
+            .iter()
+            .zip(workspaces)
+            .all(|(current, observed)| current.id == observed.id && current.path == observed.path)
     {
         return Err(unavailable());
     }
@@ -214,7 +262,7 @@ pub async fn session_owner(app: &App, session: &str) -> Result<Option<String>> {
 async fn target(app: &App, t: &Target) -> Result<String> {
     match t {
         Target::Ui(c) => ui_target(app, c).await,
-        Target::Session(s) => session_target(app, s).await,
+        Target::Session(s, lookup) => session_target(app, s, lookup).await,
     }
 }
 
@@ -266,7 +314,7 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
     check(cancel)?;
     let op = parse_operation(input).ok_or_else(|| fail(Code::Invalid, "Invalid memory operation"))?;
     let session = match &t {
-        Target::Session(s) => Some(s.clone()),
+        Target::Session(s, _) => Some(s.clone()),
         Target::Ui(_) => None,
     };
     let agent = session.is_some();
@@ -382,7 +430,7 @@ pub async fn execute_ui(
 pub type Titles = Vec<(Scope, Vec<(String, String)>)>;
 
 /// `sessionTitles`: both safe scope projections for the admitted directory, `None` while disabled.
-pub async fn session_titles(app: &App, session: &str, target: &str) -> Result<Option<Titles>> {
+pub async fn session_titles(app: &App, session: &str, target: &str, lookup: &SessionLookup) -> Result<Option<Titles>> {
     if !enabled(app)? {
         return Ok(None);
     }
@@ -406,7 +454,7 @@ pub async fn session_titles(app: &App, session: &str, target: &str) -> Result<Op
             scopes.push((scope, entries.into_iter().map(|e| (e.title, e.kind)).collect()));
         }
     }
-    let current = session_target(app, session).await?;
+    let current = session_target(app, session, lookup).await?;
     if current != target {
         return Err(fail(Code::Conflict, "Memory session moved"));
     }
@@ -415,7 +463,7 @@ pub async fn session_titles(app: &App, session: &str, target: &str) -> Result<Op
     {
         return Err(fail(Code::Conflict, "Memory project changed"));
     }
-    if session_target(app, session).await? != target {
+    if session_target(app, session, lookup).await? != target {
         return Err(fail(Code::Conflict, "Memory session moved"));
     }
     Ok(if enabled(app)? { Some(scopes) } else { None })

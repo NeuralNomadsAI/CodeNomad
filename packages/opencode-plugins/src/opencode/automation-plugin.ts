@@ -753,6 +753,14 @@ export async function requestMemoryContext(sessionID: string, signal?: AbortSign
   return sendMemoryBridge(sessionID, "memory-context", undefined, signal) as Promise<import("../memory/contract").MemoryInstructionContext>
 }
 
+function memoryOwnershipVerdict(status: number, body: BridgeResponse): boolean | undefined {
+  if (status !== 200 || !body || typeof body !== "object" || Object.keys(body).length !== 1 || !Object.hasOwn(body, "result")) return
+  const result = body.result
+  if (!result || typeof result !== "object" || Object.keys(result).length !== 1 || !Object.hasOwn(result, "available")) return
+  const { available } = result as { available: unknown }
+  if (typeof available === "boolean") return available
+}
+
 async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memory-context", command?: MemoryOperation, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted()
   const active = await registrations({ strict: "memory" }, signal)
@@ -768,8 +776,7 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
     const batch = await Promise.all(active.slice(index, index + PROBE_CONCURRENCY).map(async registration => {
       try {
         const response = await callBridge(registration, { mode: "memory-probe", sessionID }, MISSION_PROBE_TIMEOUT_MS, signal)
-        if (response.status !== 200) return undefined
-        const available = (response.body.result as { available?: unknown } | undefined)?.available
+        const available = memoryOwnershipVerdict(response.status, response.body)
         if (available === false) unowned++
         return available === true ? registration : undefined
       } catch { return undefined }

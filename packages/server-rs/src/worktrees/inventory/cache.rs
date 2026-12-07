@@ -67,7 +67,9 @@ impl HttpSnapshot {
 
     fn same_authority(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Git(a), Self::Git(b)) => a.project == b.project && a.main == b.main && a.trees == b.trees,
+            (Self::Git(a), Self::Git(b)) => {
+                a.project == b.project && a.main == b.main && a.trees == b.trees && a.complete == b.complete
+            }
             _ => self.same_snapshot(other),
         }
     }
@@ -75,7 +77,7 @@ impl HttpSnapshot {
     fn authority_fingerprint(&self) -> [u8; 32] {
         let mut hash = AuthorityHasher(Sha256::new());
         match self {
-            Self::Git(cat) => (0u8, &cat.project, &cat.main, &cat.trees).hash(&mut hash),
+            Self::Git(cat) => (0u8, &cat.project, &cat.main, &cat.trees, cat.complete).hash(&mut hash),
             Self::NonGit => 1u8.hash(&mut hash),
             Self::MissingGit => 2u8.hash(&mut hash),
         }

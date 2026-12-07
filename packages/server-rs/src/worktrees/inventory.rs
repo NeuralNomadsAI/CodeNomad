@@ -236,7 +236,7 @@ async fn catalogue_in_at(
         crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     let scope_for_resolve = app.scope.clone();
     let local_root = local.root.clone();
-    let (candidates, root_registered) = inventory_read(move || {
+    let (candidates, root_registered, mut complete) = inventory_read(move || {
         let snapshot: HashMap<PathBuf, String> = annotations
             .split("\0\0")
             .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
@@ -244,16 +244,23 @@ async fn catalogue_in_at(
         let mut seen = HashSet::new();
         let mut resolved = Vec::new();
         let mut root_registered = false;
+        let mut complete = true;
         for service_root in service_roots {
-            let Some(root) = physical(&service_root) else { continue };
+            let Some(root) = physical(&service_root) else {
+                complete = false;
+                continue;
+            };
             root_registered |= root == local_root;
             if scoped && !root.starts_with(&scope_for_resolve) || !seen.insert(root.clone()) {
                 continue;
             }
-            let Some(meta) = snapshot.get(&root).cloned() else { continue };
+            let Some(meta) = snapshot.get(&root).cloned() else {
+                complete = false;
+                continue;
+            };
             resolved.push((service_root, root, meta));
         }
-        (resolved, root_registered)
+        (resolved, root_registered, complete)
     })
     .await
     .map_err(|_| native_error())?;
@@ -262,6 +269,7 @@ async fn catalogue_in_at(
         body["reason"] = json!(ROOT_REGISTRATION_MISSING);
         return Err((status, body));
     }
+    let candidate_count = candidates.len();
     let verified_roots: Vec<_> =
         scan::bounded(candidates, |(service_root, root, meta)| {
             let (local, main) = (&local, &main);
@@ -284,6 +292,8 @@ async fn catalogue_in_at(
         .into_iter()
         .flatten()
         .collect();
+    complete &= verified_roots.len() == candidate_count;
+    let verified_count = verified_roots.len();
     let repo_layouts: Arc<Vec<Physical>> =
         Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
     let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
@@ -388,6 +398,7 @@ async fn catalogue_in_at(
     .into_iter()
     .flatten()
     .collect();
+    complete &= checked.len() == verified_count;
     app.workspace(&w.id.to_string())?;
     if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
         return Err(native_error());
@@ -410,7 +421,9 @@ async fn catalogue_in_at(
     })
     .await?;
     checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
-    Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
+    Ok(Catalogue::new(
+        project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation, complete,
+    ))
     })
     .await
     .map_err(|_| native_error())?

@@ -153,7 +153,7 @@ async fn no_blockers_handles_large_daemon_inventory_above_legacy_caps() {
         crate::files::watch::Watches::new(tx),
     ));
     let target = Tree::test_stub(target_dir.clone(), main_dir.join(".git"), "worktree-feature", Some("feature"));
-    let cat = Catalogue::new("prj_00".into(), vec![target.clone()], dir.clone(), main_dir, 0);
+    let cat = Catalogue::new("prj_00".into(), vec![target.clone()], dir.clone(), main_dir, 0, true);
 
     // 1. 110 locations, 40 projects, 560 sessions with no blockers -> Ok(())
     no_blockers(&app, &target, &cat, false).await.unwrap();

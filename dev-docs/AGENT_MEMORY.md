@@ -325,11 +325,14 @@ every prompt admission, including children outside the proxy. A single registere
 backend checks ownership in that call; multiple registrations use `memory-probe`
 and require one owner and verified non-ownership from all peers. A verified native
 session-not-found response or a confirmed, well-formed Location elsewhere
-establishes non-ownership. A worktree inventory miss needs a fresh read.
-Unreadable registries, redirects, unverified responses and discovery limits
-leave ownership unknown. The context call rechecks ownership before opening
-storage when capability discovery made a native request. A cached capability
-answer on the current connection lets it reuse the initial authorized directory.
+establishes non-ownership. A worktree inventory miss needs a fresh, complete
+inventory. An exact opened root is checked first and needs no inventory. The
+request shares a bounded inventory budget across ownership checks and prefers
+the last verified workspace on recheck. Unreadable registries, redirects,
+malformed probe envelopes and discovery limits leave ownership unknown.
+The context call rechecks ownership before opening storage when capability
+discovery made a native request. A cached capability answer belongs to its exact
+native endpoint and lets the call reuse the initial authorized directory.
 The call rechecks session ownership, project identity and enablement before
 returning titles. If a move invalidates the directory, the hook attempts removal
 within the shared budget; the next admission resolves the new Location.

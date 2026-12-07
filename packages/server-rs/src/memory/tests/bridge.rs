@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
@@ -13,6 +16,13 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 struct NativeFixture {
     app: Shared,
     server: JoinHandle<std::io::Result<()>>,
+}
+
+fn supported_instructions() -> Value {
+    json!({"openapi":"3.1.0", "paths": {
+        "/api/experimental/session/{sessionID}/instructions/entries": {"get": {}},
+        "/api/experimental/session/{sessionID}/instructions/entries/{key}": {"put": {}, "delete": {}}
+    }})
 }
 
 impl Drop for NativeFixture {
@@ -195,16 +205,11 @@ async fn context_bridge_leaves_storage_untouched_when_a_session_moves_out_during
                 get(move || async move {
                     started.notify_one();
                     released.notified().await;
-                    Json(json!({"openapi":"3.1.0", "paths": {
-                        "/api/experimental/session/{sessionID}/instructions/entries": {"get": {}},
-                        "/api/experimental/session/{sessionID}/instructions/entries/{key}": {"put": {}, "delete": {}}
-                    }}))
+                    Json(supported_instructions())
                 }),
             );
     let fixture = fixture(&base, router, &[&old]).await;
     let app = &fixture.app;
-    // Give this mock daemon its own generation for the capability memo.
-    app.inner.lock().unwrap().generation = u64::MAX;
     let ns = Namespace::Project(identity::resolve(old.to_str().unwrap()).await.unwrap());
     let store = service::store(app);
     store
@@ -240,6 +245,80 @@ async fn context_bridge_leaves_storage_untouched_when_a_session_moves_out_during
     let response = routes::bridge(app, "memory-context", "ses_child", None).await.unwrap().0;
     assert!(response["result"]["value"].as_str().unwrap().contains("Old location title"));
     assert!(!journal_path.exists() && pending_path.exists(), "an owned read completes the pending save");
+    drop(fixture);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn context_bridge_prefers_the_opened_root_to_an_earlier_nested_workspace() {
+    let _git = crate::git::test_git_serial().await;
+    let base = dunce::canonicalize(temp("bridge-exact-root")).unwrap();
+    let root = base.join("repo");
+    let nested = root.join("sub");
+    fs::create_dir_all(&nested).unwrap();
+    crate::git::run(&root, &["init", "--quiet", "--template="], 4096).await.unwrap().ok().unwrap();
+    let inventory_calls = Arc::new(AtomicUsize::new(0));
+    let unexpected = inventory_calls.clone();
+    let directory = root.clone();
+    let router = Router::new()
+        .route("/openapi.json", get(|| async { Json(supported_instructions()) }))
+        .route(
+            "/api/session/ses_child",
+            get(move || async move { Json(json!({"id": "ses_child", "location": {"directory": directory}})) }),
+        )
+        .fallback(move || async move {
+            unexpected.fetch_add(1, Ordering::SeqCst);
+            Status::SERVICE_UNAVAILABLE
+        });
+    let fixture = fixture(&base, router, &[&nested, &root]).await;
+    let context = routes::bridge(&fixture.app, "memory-context", "ses_child", None).await.unwrap().0;
+    assert!(context["result"]["value"].is_string());
+    assert_eq!(inventory_calls.load(Ordering::SeqCst), 0);
+    drop(fixture);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn context_bridge_probes_a_replacement_endpoint_before_the_event_generation_changes() {
+    let _git = crate::git::test_git_serial().await;
+    let base = dunce::canonicalize(temp("bridge-replacement")).unwrap();
+    let root = base.join("repo");
+    fs::create_dir(&root).unwrap();
+    let directory = root.clone();
+    let router = Router::new().route("/openapi.json", get(|| async { Json(supported_instructions()) })).route(
+        "/api/session/ses_child",
+        get(move || async move { Json(json!({"id": "ses_child", "location": {"directory": directory}})) }),
+    );
+    let fixture = fixture(&base, router, &[&root]).await;
+    let generation = fixture.app.inner.lock().unwrap().generation;
+    let initial = routes::bridge(&fixture.app, "memory-context", "ses_child", None).await.unwrap().0;
+    assert!(initial["result"]["value"].is_string());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let probes = Arc::new(AtomicUsize::new(0));
+    let observed = probes.clone();
+    let router = Router::new()
+        .route(
+            "/openapi.json",
+            get(move || async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"openapi": "3.1.0", "paths": {}}))
+            }),
+        )
+        .route(
+            "/api/session/ses_child",
+            get(move || async move { Json(json!({"id": "ses_child", "location": {"directory": root}})) }),
+        );
+    let replacement = tokio::spawn(async move { axum::serve(listener, router).await });
+    fixture.app.native.replace_test_endpoint(address);
+    assert_eq!(fixture.app.inner.lock().unwrap().generation, generation);
+    for _ in 0..2 {
+        let context = routes::bridge(&fixture.app, "memory-context", "ses_child", None).await.unwrap().0;
+        assert_eq!(context["result"], json!({"supported": false}));
+    }
+    assert_eq!(probes.load(Ordering::SeqCst), 1, "cache only the replacement's own capability");
+    replacement.abort();
     drop(fixture);
     let _ = fs::remove_dir_all(&base);
 }

@@ -44,7 +44,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   const instructions: unknown[] = [], contexts: string[] = []
   let hookDisposed = 0
   let owned = true
-  let peerProbe: 400 | 503 | "lost" | "absent" | undefined
+  let peerProbe: 400 | 503 | "lost" | "absent" | Record<string, unknown> | undefined
   let instructionStatus = 204
   let beforeProbe = async () => {}, beforeContext = async () => {}
   let beforeInstruction = async (_kind: string) => {}
@@ -59,6 +59,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
       if (backend === 1) {
         if (peerProbe === "lost") { reply.hijack(); reply.raw.destroy(); return }
         if (peerProbe === "absent") return { result: { available: false } }
+        if (typeof peerProbe === "object") return peerProbe
         if (peerProbe) return reply.code(peerProbe).send({ code: peerProbe === 400 ? "invalid" : "unreadable" })
       }
       return { result: { available: owned } }
@@ -230,6 +231,22 @@ test("one owner and an unknown peer cannot receive memory context or mutations",
   await f.prompt("ses_child")
   assert.deepEqual(f.contexts, ["ses_child"], "verified absence on a peer permits the sole owner")
   assert.deepEqual(f.instructions.at(-1), { sessionID: "ses_child", key: "codenomad.memory", value: "MEMORY TITLES" })
+})
+
+test("malformed success envelopes from a peer cannot establish non-ownership", async t => {
+  const f = await fixture(t, { backendCount: 2 })
+  for (const body of [
+    { error: "inventory unavailable", result: { available: false } },
+    { result: { available: false, extra: true } },
+    { result: { available: "false" } },
+    { result: null },
+  ]) {
+    f.setPeerProbe(body)
+    await f.prompt("ses_child")
+    await assert.rejects(f.execute({ action: "list" }), /unavailable/)
+  }
+  assert.deepEqual(f.contexts, [])
+  assert.deepEqual(f.calls, [])
 })
 
 for (const incomplete of ["unreadable", "over limit"] as const) {

@@ -24,7 +24,10 @@ pub(crate) use media_path::{
 };
 
 use crate::{App, Workspace};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
 pub struct Owned {
     /// The service directory (`location.directory`).
     pub directory: String,
@@ -496,10 +499,10 @@ impl HistoryInventory {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ResolveMode {
+#[derive(Clone, Copy)]
+enum ResolveMode<'a> {
     Validated,
-    FreshMiss,
+    FreshMiss(&'a AtomicUsize),
     RegisteredFirst,
     RegisteredOnly,
 }
@@ -509,8 +512,13 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
 }
 
 /// Checks Location ownership without looking up checkout metadata for the exact opened root.
-pub(crate) async fn resolve_owned_directory(app: &App, w: &Workspace, directory: &str) -> Result<Option<String>, ()> {
-    Ok(resolve_location(app, w, directory, true, ResolveMode::FreshMiss).await?.map(|owner| match owner {
+pub(crate) async fn resolve_owned_directory(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+    inventories: &AtomicUsize,
+) -> Result<Option<String>, ()> {
+    Ok(resolve_location(app, w, directory, true, ResolveMode::FreshMiss(inventories)).await?.map(|owner| match owner {
         LocationOwner::OpenedRoot => w.path.to_string_lossy().into_owned(),
         LocationOwner::Checkout(owned) => owned.directory,
     }))
@@ -574,7 +582,7 @@ async fn resolve_checked_in(
     w: &Workspace,
     directory: &str,
     strict: bool,
-    mode: ResolveMode,
+    mode: ResolveMode<'_>,
 ) -> Result<Option<Owned>, ()> {
     Ok(match resolve_location(app, w, directory, strict, mode).await? {
         Some(LocationOwner::OpenedRoot) => {
@@ -594,7 +602,10 @@ fn catalogue_checkout(cat: &super::inventory::Catalogue, path: &Path, strict: bo
     let owner = cat
         .deepest_containing(path, false, |tree| tree.contains_live(path))
         .map(|tree| tree.registered().to_path_buf());
-    if strict && owner.is_none() && cat.deepest_containing(path, false, |tree| path.starts_with(&tree.path)).is_some() {
+    if strict
+        && owner.is_none()
+        && (!cat.complete || cat.deepest_containing(path, false, |tree| path.starts_with(&tree.path)).is_some())
+    {
         return Err(());
     }
     Ok(owner)
@@ -605,7 +616,7 @@ async fn resolve_location(
     w: &Workspace,
     directory: &str,
     strict: bool,
-    mode: ResolveMode,
+    mode: ResolveMode<'_>,
 ) -> Result<Option<LocationOwner>, ()> {
     let root = &w.path;
     if !crate::files::paths::local_absolute(directory) {
@@ -663,7 +674,7 @@ async fn resolve_location(
                         checkout,
                     })));
                 }
-                if !registered_only || mode == ResolveMode::RegisteredOnly {
+                if !registered_only || matches!(mode, ResolveMode::RegisteredOnly) {
                     return Ok(None);
                 }
             }
@@ -671,6 +682,14 @@ async fn resolve_location(
             HttpSnapshot::MissingGit => return Ok(None),
         }
     }
+    let fresh_miss = if let ResolveMode::FreshMiss(inventories) = mode {
+        inventories
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| remaining.checked_sub(1))
+            .map_err(|_| ())?;
+        true
+    } else {
+        false
+    };
     let hit = crate::automation::diagnostics::suppress(http_read(app, w, ReadMode::Validated)).await.map_err(|_| ())?;
     let catalogue = match hit.snapshot {
         crate::worktrees::linked::HttpSnapshot::Git(catalogue) => catalogue,
@@ -688,7 +707,7 @@ async fn resolve_location(
         let opened = root.clone();
         let res_owned = resolved.clone();
         let check_root = hit.from_cache;
-        let verify_miss = strict && (!hit.from_cache || hit.refreshed_on_miss && mode != ResolveMode::FreshMiss);
+        let verify_miss = strict && (!hit.from_cache || hit.refreshed_on_miss && !fresh_miss);
         super::inventory::inventory_read(move || {
             let live = !check_root || cat.root_live_for(&opened);
             let owner = if live { catalogue_checkout(&cat, &res_owned, verify_miss)? } else { None };
@@ -703,12 +722,9 @@ async fn resolve_location(
             checkout,
         })));
     }
-    if hit.from_cache && (mode == ResolveMode::FreshMiss || !root_live || !hit.refreshed_on_miss) {
-        let retry_mode = if root_live && mode != ResolveMode::FreshMiss {
-            ReadMode::RefreshOnMiss(hit.generation)
-        } else {
-            ReadMode::Fresh
-        };
+    if hit.from_cache && (fresh_miss || !root_live || !hit.refreshed_on_miss) {
+        let retry_mode =
+            if root_live && !fresh_miss { ReadMode::RefreshOnMiss(hit.generation) } else { ReadMode::Fresh };
         let refreshed =
             crate::automation::diagnostics::suppress(crate::worktrees::linked::http_read(app, w, retry_mode))
                 .await
