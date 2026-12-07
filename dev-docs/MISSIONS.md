@@ -81,8 +81,11 @@ opening them; timeouts and unreadable local registrations it attempts to read
 leave ownership uncertain. WSL uses endpoint evidence for usable Windows
 registrations and skips malformed Windows advertisements. An unavailable interop
 executable (`ENOENT`/`ENOEXEC`) leaves Linux discovery usable; failed or
-uncertain path translation blocks strict discovery. Backends without the
-required ownership or preparation capabilities return an update-required refusal.
+uncertain path translation blocks strict discovery. The strict ownership probe
+returns `mission-preferences-update-required` for a 404 without a typed code or
+a positive preparation claim missing a required capability flag. A probe 405
+leaves ownership indeterminate and surfaces as `mission-preferences-unavailable`
+for preference reads or `prepare-refused` for preparation.
 
 ## Mission profile selection and creation recovery
 
@@ -193,8 +196,10 @@ actual native agent/model remains the authority for execution.
 `mission.inspect({ configurations: true })` lists IDs, names and templates.
 `mission.inspect({ configurations: "<id>" })` reads one record and its
 suggested Mission title. For an oversized record, follow the returned
-digest-pinned `configuration` content reads. Copy the chosen fields explicitly
-when creating a Mission.
+digest-pinned `configuration` content reads. All three reads work outside a
+Mission and require exactly one proven owning backend. Invalid stored data
+returns `mission-preferences-invalid`. Copy the chosen fields explicitly when
+creating a Mission.
 
 Configuration and preference mutations require the raw-field `expectation`
 returned by `mission.settings` with `action: "read"`, including resets that
@@ -326,10 +331,8 @@ directly by the coordinator (`parentTaskKey: null`), using the first native user
 message's assignment header, inspecting at most 200 children. Treat discovery
 as advisory. Before calling the backend, `mission.interrupt` requires the
 coordinator as caller and a direct native task (`parentTaskKey: null`) retired
-through `mission.revise`. The backend also requires the Mission's status to be
-`active`. It returns `task-not-retired` for any other status, even if the task
-is withdrawn. A stopped Mission with a partial interruption receipt cannot
-finish that interruption through `mission.interrupt`. The backend checks for
+through `mission.revise`. The backend requires an `active` Mission for each
+interruption attempt, including retries. It checks for
 live continuation and nested-task chains before interrupting a matched
 conversation's family.
 It also returns `task-reused` if any matched conversation is the recorded
@@ -430,9 +433,10 @@ resolves what it can, starts unrelated ready work, then batches irreducible
 questions about consent, credentials, choices expensive to reverse, and
 product decisions left open by the objective into a native question call.
 It waits when those block the remaining work. In native Wayfinder, the
-coordinator either records its own reversible decision with `decidedBy: "coordinator"`,
-defers it by retiring the task with `mission.revise` and keeping the question
-in the notes, or asks one tagged Form field per task.
+coordinator may decide for itself only when the evidence suffices and the
+choice is cheap to reverse, recording `decidedBy: "coordinator"`. It can defer
+by retiring the task with `mission.revise` and keeping the question in the notes,
+or ask one tagged Form field per task.
 A human claim must pass the [Wayfinder human decision mark](MISSIONS_RECURRING.md#wayfinder-human-decision-mark--both-execution-modes).
 In independent mode the worker reports its brief and the coordinator records the
 outcome and decision maker in the notes.
@@ -577,8 +581,10 @@ Each revision can add up to 24 and retire up to 24 tasks. Dependency updates
 may address every eligible dependent once, with at most 24 prerequisites per
 list.
 The map projects its last 50 plan changes, distinguishing objective and notes
-edits by the user from coordinator revisions. Exact content reads can retrieve
-an older recorded change by revision.
+edits by the user from coordinator revisions, and sets `historyTruncated` when
+older changes are trimmed. The Mission `/content` endpoint can retrieve older
+changes by revision from journal events. `mission.inspect` resolves change
+slices only within the retained map history.
 One-time Missions accept only `completed` as a final report outcome.
 Completion requires the coordinator's final report, completed live tasks and
 applicable evidence checks, including Wayfinder's human-answer verification.
@@ -743,11 +749,12 @@ the Mission, while conversation or document cleanup is still unconfirmed.
 Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
 keeps pending cleanup and the newest 20 settled entries, and records the
-original deletion before purging eligible ranges. Damage keeps the evidence
-in place; so do membership events referencing a live task root or a pending
-cleanup target. The point-read deletion record survives
-purge, refuses recreation and answers exact deletion replay; events encountered
-after removal of their creation event are absorbed by the record.
+original deletion before purging eligible ranges. When a durable deletion
+record covers events left after removal of their creation event, the journal
+removes those leftovers before checking for damage. Damage prevents planning
+additional purges. Membership events referencing a live task root or pending
+cleanup target keep their range in place. The point-read deletion record
+survives purge, refuses recreation and answers exact deletion replay.
 
 Rune's **Confirm before deleting a mission** preference controls first confirmation.
 A definite stale revision can be loaded and confirmed as a new deletion;
