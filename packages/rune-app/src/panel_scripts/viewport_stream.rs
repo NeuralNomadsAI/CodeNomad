@@ -160,6 +160,7 @@ pub(super) fn ensure_connected(
     forget_pictures(shared, integration);
     let (tx, rx) = mpsc::unbounded_channel::<String>();
     let live = Arc::new(AtomicBool::new(true));
+    let ended = wake.clone();
     let task = tokio::spawn(run_stream(
         shared.clone(),
         integration.to_owned(),
@@ -189,6 +190,9 @@ pub(super) fn ensure_connected(
         if map.get(&key).is_some_and(|s| Arc::ptr_eq(&s.live, &live)) {
             map.remove(&key);
             forget_pictures(&shared_ref, &key);
+            drop(map);
+            // The host went away on its own: redraw so the panel shows its own content again.
+            ended();
         }
     });
 }
