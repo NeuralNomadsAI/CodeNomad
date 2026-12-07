@@ -87,9 +87,10 @@ required ownership or preparation capabilities return an update-required refusal
   Preparation records the actual author session and walks its ancestry to
   find the nearest proven source Mission. Both tools accept objective, optional
   single-line title (1–60 characters), verbatim notes, playbook, profiles,
-  task mode and the one-time `coordinatorGoal` choice. `missionID` selects an
-  existing Mission and is exclusive with `start`. For repeating or event-driven
-  criteria, `mission.prepare` returns `use-mission-program` before creation;
+  task mode and the one-time `coordinatorGoal` choice. `coordinatorGoal`
+  defaults to `false` in both tools and in Rune's creation form. `missionID`
+  selects an existing Mission and is exclusive with `start`. For repeating or
+  event-driven criteria, `mission.prepare` returns `use-mission-program` before creation;
   save those with [`mission.program`](#mission-calendar-tool).
   `mission.prepare` accepts optional `watchedConversationIDs`: up to 64 unique
   conversation IDs passed into prepared creation as followed sources.
@@ -147,8 +148,11 @@ and Rune
 [`settings/missions/`](../packages/rune-app/src/settings/missions/) resolve
 omitted profile slots from playbook defaults, then the global scope (global
 `specialist` supplies task roles other than the Compare judge), then OpenCode
-defaults. Each supplied slot wins whole: `{}` chooses OpenCode defaults; an
-agent-only choice uses that agent's default model.
+defaults. Each supplied slot bypasses profile inheritance. On a new root, `{}`
+leaves the choice to OpenCode, and an agent-only choice uses that agent's
+default model. On an attached coordinator, omitted selectors are unconstrained:
+`{}` preserves the current selection, and the plugin requests switches only for
+explicitly selected agent or model fields.
 Compare fills a missing judge model from the known coordinator model. Saved
 selection records the requested profiles, task mode and origins (`explicit`,
 `preference` or `opencode-default`). Actual execution is established by native
@@ -558,9 +562,10 @@ list.
 The map projects its last 50 plan changes, distinguishing objective and notes
 edits by the user from coordinator revisions. Exact content reads can retrieve
 an older recorded change by revision.
-One-time completion requires the coordinator's final completed report, completed
-live tasks and applicable evidence checks, including Wayfinder's human-answer
-verification. A tracked native binding requires an unconflicted execution
+One-time Missions accept only `completed` as a final report outcome.
+Completion requires the coordinator's final report, completed live tasks and
+applicable evidence checks, including Wayfinder's human-answer verification.
+A tracked native binding requires an unconflicted execution
 observation with an invocation end. Background or unknown launch modes remain
 unsettled even if the parent tool call returned or the task has a terminal
 business report. Withdrawn independent work with an admission still needs its
@@ -673,7 +678,8 @@ carries that evidence with counts and up to 64 interrupted descendant IDs.
 The 32-descendant display reader is a different bound. Rust can acknowledge a
 target with `descendants.complete: false`. Its receipt removes the target from
 pending; retrying the original lifecycle request acts only on targets still
-missing a receipt.
+missing a receipt. Rune shows **Some sub-agents may still be running.** for
+partial descendant coverage when no higher-priority lifecycle status applies.
 
 Targeted recovery (`POST .../{mission}/recover`) nudges the coordinator or asks
 one admitted actor for its missing report. For an active Mission, Rune offers

@@ -16,10 +16,15 @@ criteria or a sole `now` use one-time Play. Calendars accept up to eight events:
   forge repository activity, or GitHub notifications, security alerts,
   pull requests and issues. The first observation establishes a checkpoint.
 
-The Rust [configuration parser](../packages/server-rs/src/missions/configuration.rs)
-and [Automation mapping](../packages/server-rs/src/missions/calendars_native.rs)
-validate the criteria and the Location. `calendar-unsupported` identifies a
-fallback schedule after events, an end date or count, followed conversations,
+The Rust [calendar routes](../packages/server-rs/src/missions/calendars.rs)
+check ownership of the calendar's own Location. The
+[configuration parser](../packages/server-rs/src/missions/configuration.rs)
+parses a `branch-commits` source directory as text. At run time the calendar
+passes that directory as the root to the local reader, which checks that it is
+an absolute checkout root and verifies its Git placement separately.
+The [Automation mapper](../packages/server-rs/src/missions/calendars_native.rs)
+returns `calendar-unsupported` for a fallback schedule after events, an end
+date or count, followed conversations,
 or an unsupported event (including Mission and conversation events). For empty
 criteria or a sole `now`, calendar Save returns `calendar-unsupported` with
 reason `one-time` when `coordinatorSessionID` is omitted. With a coordinator ID,
