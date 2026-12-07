@@ -16,7 +16,9 @@ The namespace is SHA-256 of `remote:<normalized-remote>` or `local:<canonical-pa
 
 `packages/server-rs/src/memory/store.rs` stores `<settings-base>/memory/global/<id>.md` and `memory/projects/<projectId>/<id>.md` in a private local Git repository. Empty reads leave pristine storage uncreated. Files and journals are capped at 16 KiB; validation rejects malformed frontmatter, duplicate keys, filename/header mismatch, symbolic links and case collisions. Missing folders read as empty; unreadable or malformed scopes remain explicit errors. Markdown bodies preserve literal content.
 
-The repository lock covers recovery, the fresh scope read and the write decision. A synced, same-directory temporary is atomically renamed to publish `.transaction.json`; its publication admits a transaction that finishes even if the caller loses its acknowledgement. File replacement or deletion is followed by a Git commit. A failed commit leaves the journal for a later access to finish; recovery uses the transaction ID and tree to avoid duplicate commits. `packages/server-rs/src/memory/git.rs` uses a private transaction index, exact-byte Git plumbing and a compare-and-swap branch update. Git history retains prior versions and deleted text; treat it as sensitive.
+The repository lock covers recovery, the fresh scope read and the write decision. A synced, same-directory temporary is atomically renamed to publish `.transaction.json`; execution continues if the caller loses its acknowledgement. An initial entry replacement or deletion failure discards the journal; a failed Git commit retains it for recovery on the next access. Recovery uses the transaction ID and tree to avoid duplicate commits.
+
+`packages/server-rs/src/memory/git.rs` initializes the repository without templates and bypasses hooks, signing, system/global Git configuration and content filters. It uses a private transaction index, exact-byte Git plumbing and a compare-and-swap branch update. Git history retains prior versions and deleted text; treat it as sensitive.
 
 `packages/server-rs/src/memory/lock.rs` publishes a populated `memory.lock/` beside the repository. The owner records host, platform, PID, start identity and nonce. Windows and Linux qualify process generations natively; where unavailable the current process uses a private lifetime nonce. Recover only after confirmed exit or a proven different process generation. A matching live owner has a 30-second wait budget; unknown or foreign ownership fails closed. Recovery rechecks the exact owner and retains fencing markers while earlier contenders may resume. Release verifies ownership before retiring the public name and cleaning the private directory.
 
@@ -30,7 +32,9 @@ The server recomputes injection flags from title and text, including external fi
 
 `POST /api/memory` takes `{ operation, context? }`. The strict operation in `packages/server-rs/src/memory/service.rs` names `scope` and one action: `list`, `read` with `query` (exact ID first, then exact title), `save` with `{ title, type, text }` in `content`, or `delete`. Explicit saves and deletes require the current ID and revision. Human saves edit existing entries and preserve their session provenance; native tool saves record the invoking session. Project UI calls use `{ workspaceId, directory? }`, resolving the owned workspace before deriving its namespace. Native calls require an owned session even for global memory.
 
-`GET`/`PUT /api/memory/settings` read and write `server.memoryEnabled` (`{ enabled }`), default off. The dedicated setting write holds the repository lock. Locked mutation decisions recheck target, revision and preference. Human review remains readable through the API while disabled; all mutations require enablement. Authenticated remote admission follows `packages/server-rs/src/auth/remote.rs`. Principal revocation fences work before journal publication and suppresses late replies. Successful commits and memory setting changes emit data-free `memory.changed`.
+`GET`/`PUT /api/memory/settings` read and write `server.memoryEnabled` (`{ enabled }`), default off. The dedicated setting write holds the repository lock. Locked mutation decisions recheck target, revision and preference. Human review remains readable through the API while disabled; entry mutations require enablement. Principal revocation fences work before journal publication and suppresses late replies. Successful commits and memory setting changes emit data-free `memory.changed`.
+
+The remote gate (`packages/server-rs/src/auth/remote.rs`) admits paired browsers to the memory routes only with explicit `ui.settings.multiBackend: true` (`packages/server-rs/src/previews/backend.rs`). Authenticated server-device requests use the direct HTTPS listener.
 
 ## Bundled native tool
 
@@ -62,7 +66,7 @@ Rune's **General → Memory** (`packages/rune-app/src/settings/memory.rs` and `p
 
 **Tidy up** captures the authorized project directory and selected scope, including for global memory, and asks for confirmation. It requires enabled memory, a safe entry and a fresh `cleanupWritable` probe. The probe checks the local Git branch and required storage paths without changing entries or history.
 
-`packages/rune-app/src/settings/memory/cleanup.rs` rechecks backend, project, preference and scope before one session-creation attempt. It verifies the returned Location before activating the conversation and sending the fixed prompt. The prompt asks the agent to verify claims and tidy the chosen scope, preserve external references and unverifiable claims, and report its changes. Uncertainty does not replay the action.
+`packages/rune-app/src/settings/memory/cleanup.rs` rechecks backend, project, preference and scope before one session-creation attempt. It verifies the returned Location before activating the conversation and sending the fixed prompt. The prompt asks the agent to verify claims and tidy the chosen scope, preserve external references and unverifiable claims, and report its changes. After an uncertain attempt, check the project's conversation list before starting another cleanup.
 
 ## Validation
 

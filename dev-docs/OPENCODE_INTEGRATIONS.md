@@ -6,7 +6,7 @@ An integration connects OpenCode to an application. The public [integration spec
 
 `packages/server-rs/src/integrations/contract.rs` parses native outputs for spec marker version 0 and RPC contract 1. The backend selects the RPC ID from the reviewed catalog and calls fixed methods. Validate each output before projection; unknown fields are dropped, except that `bindingRead` has a closed schema including its authority and binding objects. Status markers must match the catalog ID and family. Host labels, document names and application versions must also pass the path check.
 
-Integration routes in `packages/server-rs/src/integrations/mod.rs` use strict request selectors and `Cache-Control: no-store`. The backend exposes fixed error codes. Use fixed route templates for diagnostics (`packages/server-rs/src/bench.rs`); never log request parameters, native errors, host tokens, ports or script handles. The event bridge in `packages/server-rs/src/events/bridge/mod.rs` projects `rpc.neuralnomads.<app>.status_changed` and `.hosts_changed` as payload-free notifications with their Location.
+Integration routes in `packages/server-rs/src/integrations/mod.rs` use strict request selectors and `Cache-Control: no-store`. Inventory GET validation and read failures return `{ error }`; installation and attachment refusals use fixed business codes. Use fixed route templates for diagnostics (`packages/server-rs/src/bench.rs`); never log request parameters, native errors, host tokens, ports or script handles. The event bridge in `packages/server-rs/src/events/bridge/mod.rs` projects `rpc.neuralnomads.<app>.status_changed` and `.hosts_changed` as payload-free notifications with their Location.
 
 ## Catalog
 
@@ -61,5 +61,5 @@ Rune's **Status → Plugins** (`packages/rune-app/src/shell/status_services/plug
 
 ## Test fixtures
 
-- `cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml integrations` exercises the HTTP routes against a local native RPC fixture in `packages/server-rs/src/integrations/tests/`, covering recognition, output projection, consent boundaries, pinned Location/connection, WSL refusal and remote admission.
+- `cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml integrations` exercises the HTTP routes against the mock OpenCode server in `packages/server-rs/src/integrations/tests/mod.rs`, covering recognition, output projection, consent boundaries, pinned Location/connection, WSL refusal and remote admission.
 - `cargo +1.99.1 test --manifest-path packages/rune-app/Cargo.toml status_services` covers the Rune panel's row correlation, refresh, installation and consent.
