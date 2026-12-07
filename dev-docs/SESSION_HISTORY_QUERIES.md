@@ -47,12 +47,14 @@ rechecks the session's `location.directory` and `location.workspaceID` around
 the native call (`packages/server-rs/src/sessions/history_search.rs`).
 Workspace queries enumerate the validated local worktree inventory, preserving
 execution-host paths, and scan directory descendants without duplicate nested
-worktree scans. A directory boundary and native workspace identity are always
-required. Workspace scans include the current native project and migrated
-`global` history in that directory tree, excluding other projects/independent
-clones.
+worktree scans. They use directory-only Locations: for a non-root target,
+the native Location must echo the exact directory with `workspaceID` absent.
+The plugin binds an absent workspace ID to SQL `NULL` (`history-content.ts`).
+Workspace scans include the current native project and migrated `global`
+history in that directory tree, excluding other projects/independent clones.
 Each native page carries broker-only per-session location/count provenance. Before
-publishing counts or excerpts the broker validates every contributing location
+publishing counts or excerpts the broker excludes contributors with a
+`workspaceID` and validates the remaining locations
 against the local repository/worktree ownership rules, including independent
 clones that share a native project ID. This provenance is stripped from HTTP output.
 
@@ -238,9 +240,9 @@ An escaped `/giu` alternation scans decoded strings for overlapping substrings;
 complete-word boundaries belong to the body judge.
 
 The substring mask covers at most 64 KiB of projected readable text per message.
-Larger projections have unknown term presence. Unknown rows contribute to neither
-the IDF corpus size nor document frequencies and receive no candidate score.
-They are queued after known candidates within the existing judge/time budgets.
+Larger projections have unknown term presence. Known masks supply IDF corpus
+counts, document frequencies and candidate scores. Unknown projections enter
+the judge queue after known candidates, within the same judge and time budgets.
 Returned hits take each session's best hit first, known-source before
 unknown-source, then fill by the same order; an unknown-source hit from another
 session can therefore precede a second known-source hit of one session. `prefilterBypassed`

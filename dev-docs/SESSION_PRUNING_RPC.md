@@ -165,7 +165,8 @@ a missing boundary row leaves the full sequence visible.
   `part.state.metadata.toolCalls` on an `execute` part). The generation
   digest is SHA-256 of
   `partID + NUL + callIndex + NUL + jobID` for Code Mode or
-  `partID + NUL + jobID` for direct calls. The method returns
+  `partID + NUL + jobID` for direct calls, using an empty string if no job ID
+  resolves. The method returns
   `{ status: "path", path }` with a location-relative path for the exact target,
   `{ status: "refused", reason }` with `unverifiable`, `outside`, `changed`,
   `not-gallery` or `missing`, or `{ status: "blocked", reason }` for failures
@@ -237,7 +238,7 @@ unarchived sessions whose `metadata."codenomad.companion"` is `design`, newest b
 `time_created DESC, id DESC`, over at most 20,000 roots: `found`, `absent` only after
 a complete scan, else `unknown`. Every mode also answers `unknown` when the database
 or its storage challenge cannot be read or fails, and creates nothing; cancellation
-still rejects. `open` repeats the lookup under a process-wide lock
+still rejects. `open` performs one lookup under a process-wide lock
 (global symbol, keyed by database file, project, storage directory and workspace)
 and creates through `ctx.session.create` only when `absent`; `new` always creates.
 The lock serializes the callers of one OpenCode process; two processes sharing a

@@ -2,9 +2,12 @@
 
 Rune's non-modal dock is owned by `packages/rune-app/src/agent/`. It shows
 the selected permission or native Form with its source and uses previous/next
-controls only for multiple requests, clamped at either end. Request editors retain partial answers
-while collapsed. The composer keeps its draft; a short session stack scrolls
-to leave the dock's controls reachable.
+controls only for multiple requests, clamped at either end. Request editors
+retain partial answers while collapsed. Drafts for other conversations and
+global Forms survive rapid conversation switches within the workspace, even
+before fresh request snapshots arrive (`packages/rune-app/src/agent/drafts.rs`).
+The composer keeps its draft; a short session stack scrolls to leave the
+dock's controls reachable.
 
 ## Ownership and navigation
 

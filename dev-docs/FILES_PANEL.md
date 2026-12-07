@@ -56,6 +56,9 @@ in place; session previews stay open. Hiding the panel leaves the reader open.
 Local content refreshes with owned filesystem events, while a commit diff
 is bound to its commit and path (`packages/rune-app/src/files/reader.rs`,
 `packages/rune-app/src/files/ui.rs`, `packages/rune-app/src/git/preview.rs`).
+Stage, unstage and commit settlement invalidate shared Changes, History and
+Files data. A local Git preview refresh or action UI update requires the
+original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).
 
 Desktop and web HTML previews use a sandboxed inner document and an offline
 CSP inside a `frame-src 'none'` harness. Fragment links scroll within the
