@@ -353,9 +353,13 @@ pub(super) async fn follow_integration_panels(app: Shared, principal: Principal,
             if principal.0.is_cancelled() {
                 break;
             }
-            let (store, update, seen) = (app.clone(), record.clone(), current.digest.clone());
-            if let Ok(Ok(())) = tokio::task::spawn_blocking(move || super::scripts::follow(&store, update, &seen)).await
-            {
+            let (store, update, seen, session) =
+                (app.clone(), record.clone(), current.digest.clone(), principal.0.clone());
+            // The session is checked again where the write happens, after any wait for the blocking pool.
+            let write = move || {
+                if session.is_cancelled() { Ok(()) } else { super::scripts::follow(&store, update, &seen) }
+            };
+            if let Ok(Ok(())) = tokio::task::spawn_blocking(write).await {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
