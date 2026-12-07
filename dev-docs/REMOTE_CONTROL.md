@@ -271,7 +271,10 @@ The Rust saved-profile relay accepts `expected` (address, TLS and SSH policy) at
 
 The [Browser Automation contract](BROWSER_AUTOMATION.md#remote-preview-content-transport) defines capability APIs and lifetime.
 Local management requires the host's local-origin guard and current relay proof;
-ingress content follows Remote Control's **Web previews** switch. Remote clients
+ingress content follows Remote Control's **Web previews** switch. A session
+preview's `/previews/<token>/…` content is admitted by its token on direct HTTPS
+listeners too; the Rust server also checks the switch when admitting each direct
+request. Remote clients
 receive host path capabilities instead, bound to their principal, channel and
 Host ([Remote-client path capabilities](BROWSER_AUTOMATION.md#remote-client-path-capabilities)).
 The manager's `hasPreview` admits them beside local previews.
