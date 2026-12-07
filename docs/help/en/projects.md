@@ -25,7 +25,7 @@ The **Open** action also selects a tab waiting for its server and closes the ori
 Long-press or right-click `+`; with keyboard focus there, use **Alt+Down**, **Shift+F10** or the Menu key.
 Tab searches, arrows and Enter select, and Escape returns focus to `+`.
 
-Choose **Open SideCar**, then choose a running SideCar to open it in a new tab.
+Select a running SideCar by name in the launcher to open it in a new tab.
 
 ## Close a project tab {#close-stop}
 

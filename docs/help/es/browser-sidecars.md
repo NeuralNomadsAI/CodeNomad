@@ -6,13 +6,13 @@ Las vistas previas iframe y los SideCars rechazan conexiones a las direcciones y
 
 1. En la barra de herramientas de una conversación, elige **Abrir vista previa web**.
 2. Introduce una **URL de vista previa** `http://` o `https://` sin credenciales y elige **Abrir vista previa**. Usa la barra de herramientas para navegar, actualizar e ir Atrás/Adelante.
-3. Usa el botón de cierre de la vista previa para volver al chat. Ábrela de nuevo en la misma pestaña y conversación para continuar.
+3. Cierra la vista previa con su botón de cierre para volver a la conversación. Vuelve a abrirla en la misma pestaña y conversación para cargar la URL guardada.
 
 Los service workers permanecen desactivados en las vistas previas remotas.
 
 Pulsar un enlace `localhost` o `127.0.0.1` en una conversación lo abre en la vista previa web de esa sesión, en cualquier cliente donde las vistas previas estén disponibles. A través de Remote Control cuando el host mantiene las vistas previas web desactivadas, o en un cliente donde las vistas previas no están disponibles de otro modo, esos enlaces conservan su comportamiento normal del navegador. Ctrl+clic (⌘-clic en macOS) o clic central abre el enlace en tu navegador en su lugar.
 
-La vista previa nativa conserva la página al volver al chat o al moverla dentro de la misma ventana.
+Al cerrar la vista previa, se cierra la página activa. Guarda el trabajo de la página, incluidos los formularios sin enviar, antes de cerrarla.
 
 En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Vuelve a elegir **Ventana flotante** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. La automatización de navegador del agente permanece conectada mientras la ventana flotante esté visible y sin minimizar. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada.
 

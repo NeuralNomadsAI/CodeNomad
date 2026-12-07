@@ -6,13 +6,13 @@ Iframe-Vorschauen und SideCars verweigern Verbindungen zu den eigenen Listener-A
 
 1. Wählen Sie in der Symbolleiste einer Unterhaltung **Web-Vorschau öffnen**.
 2. Geben Sie eine `http://`- oder `https://`-**Vorschau-URL** ohne Zugangsdaten ein und wählen Sie dann **Vorschau öffnen**. Verwenden Sie die Symbolleiste für Navigation, Aktualisieren sowie Zurück/Vorwärts.
-3. Verwenden Sie die Schließen-Schaltfläche der Vorschau, um zum Chat zurückzukehren. Öffnen Sie sie zum Fortsetzen im selben Tab und in derselben Unterhaltung erneut.
+3. Schließen Sie die Vorschau über ihre Schaltfläche, um zur Unterhaltung zurückzukehren. Öffnen Sie sie im selben Tab und Gespräch erneut, um die gespeicherte URL zu laden.
 
 Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
 Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn in der Web-Vorschau dieser Sitzung, auf jedem Client mit verfügbarer Vorschau. Über Remote Control, wenn der Host Web-Vorschauen deaktiviert hält, oder auf einem Client ohne verfügbare Vorschau behalten solche Links ihr normales Browser-Verhalten. Strg+Klick (⌘-Klick auf macOS) oder Mittelklick öffnet den Link stattdessen im Browser.
 
-Die Seite der nativen Vorschau bleibt erhalten, wenn Sie zum Chat zurückkehren oder sie im selben Fenster verschieben.
+Beim Schließen der Vorschau endet die laufende Seite. Speichern Sie Ihre Arbeit auf der Seite, einschließlich ungesendeter Formulare, bevor Sie schließen.
 
 Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie erneut **Schwebendes Fenster** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Die Agenten-Browser-Automatisierung bleibt verbunden, solange das schwebende Fenster angezeigt wird und nicht minimiert ist. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar.
 

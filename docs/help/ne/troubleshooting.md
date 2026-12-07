@@ -45,13 +45,13 @@ owned worktree वा conversation placement verify गर्न नसके �
 
 ## OpenCode runtime र WSL {#opencode-runtime}
 
-सुरुवात त्रुटिको संवादमा executable र संस्करण जाँच्न **OpenCode सेटिङहरू खोल्नुहोस्** रोज्नुहोस्; वातावरणका अनुकूलित मानहरूका लागि **उन्नत → वातावरण चरहरू (Environment Variables)** मा जानुहोस्।
+वातावरण चर बदल्न **उन्नत → वातावरण चरहरू (Environment Variables)** प्रयोग गर्नुहोस्।
 
-1. **प्राथमिकताहरू → OpenCode** खोली **OpenCode संस्करण** card (installed version र running service status), त्यसपछि **OpenCode बाइनरी** अन्तर्गतको selected executable जाँच्नुहोस्।
+1. **प्राथमिकताहरू → OpenCode** खोल्नुहोस्। **OpenCode संस्करण** मा स्थापित संस्करण र सेवाको अवस्था जाँच्नुहोस्, त्यसपछि **OpenCode बाइनरी** मा छानिएको कार्यान्वयन फाइल जाँच्नुहोस्।
 2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.4.2**; recommended/qualified संस्करण: **2.4.5**।
 3. installed CLI running service भन्दा फरक भए shared service restart गर्ने कि स्पष्ट निर्णय गर्नुहोस्।
 
-**OpenCode सेवा पुनः सुरु गर्नुहोस्** **समस्या समाधान** अन्तर्गत उपलब्ध छ र पुष्टि चाहिन्छ। हरेक connected client को सक्रिय काम interrupt गर्छ, तर session history राख्छ। configuration reload छुट्टै हो: process राख्छ तर loaded Location पुनर्निर्माण र pending question/permission रद्द गर्छ। कुनै हानिरहित refresh होइन।
+**समस्या समाधान** अन्तर्गत **OpenCode सेवा पुनः सुरु गर्नुहोस्** चलाउन पुष्टि चाहिन्छ। यसले जडान भएका सबै क्लाइन्टको सक्रिय काम रोक्छ र सत्रको इतिहास राख्छ। कन्फिगरेसन फेरि लोड गर्दा प्रक्रिया चलिरहन्छ, लोड भएका स्थान फेरि बन्छन् र बाँकी प्रश्न र अनुमति रद्द हुन्छन्। यी काम गर्नुअघि काम रोकिने समय मिलाउनुहोस्।
 
 WSL executable मा अभिप्रेत वितरण र Windows localhost forwarding जाँच्नुहोस्। service lifecycle Linux भित्र चल्छ; CodeNomad ले Windows बाट loopback endpoint पुग्नुपर्छ। service registration/database सम्पादन वा अनुमानित Linux process ID लाई Windows बाट signal नगर्नुहोस्।
 

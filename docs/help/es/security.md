@@ -42,9 +42,9 @@ Si sospechas una intrusión:
 1. Restringe la exposición de red y establece una contraseña nueva en el anfitrión, o cambia el secreto de ejecución y reinicia.
 2. Reinicia el backend para invalidar sus sesiones directas existentes.
 3. En **Control remoto → Dispositivos emparejados**, usa **Revocar** por separado para los dispositivos desconocidos. Detén Control remoto si necesitas cortar inmediatamente toda su vía de acceso.
-4. Revisa los archivos afectados, las cuentas de proveedores y la actividad nativa de OpenCode. Detener el acceso no revierte el trabajo ya admitido.
+4. Revisa los archivos afectados, las cuentas de proveedores y la actividad de OpenCode. Comprueba los cambios del trabajo admitido antes de cortar el acceso.
 
-Consulta [Control remoto](remote-control.md) para su caducidad independiente de 30 días de inactividad y sus enlaces de emparejamiento de cinco minutos. Cambiar una contraseña no revoca dispositivos, y detener un túnel no elimina dispositivos.
+Consulta [Control remoto](remote-control.md) para el plazo de 30 días de inactividad y los enlaces de emparejamiento de cinco minutos. La lista de dispositivos emparejados se conserva al cambiar la contraseña o detener el túnel.
 
 ## Proteger el transporte y la exposición de listeners {#transport}
 

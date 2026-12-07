@@ -6,13 +6,13 @@ Iframe previews and SideCars refuse connections to CodeNomad's own listening add
 
 1. In a conversation's toolbar, choose **Open web preview**.
 2. Enter a credential-free `http://` or `https://` **Preview URL**, then **Open preview**. Use the toolbar to navigate, refresh and go Back/Forward.
-3. Use the preview's close button to return to chat. Reopen it in the same tab and conversation to continue.
+3. Use the preview's close button to return to chat. Reopen it in the same tab and conversation to load the saved URL.
 
 Service workers stay disabled in remote previews.
 
 Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in that session's web preview, on every client where previews are available. Through Remote Control when the host keeps web previews off, or on a client where previews are otherwise unavailable, such links keep their normal browser behavior. Ctrl+click (⌘-click on macOS) or middle-click opens the link in your browser instead.
 
-The native preview keeps its live page when you return to chat or move it to another tab in the same window.
+Closing the preview ends the live page. Save any in-page work, including unsent form entries, before closing it.
 
 On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Floating window** again or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agent browser automation stays attached while the floating window is shown and not minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked.
 

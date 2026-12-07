@@ -42,9 +42,9 @@ For suspected compromise:
 1. Restrict network exposure and set a new password on the host, or change your runtime secret and restart.
 2. Restart the backend to invalidate its existing direct sessions.
 3. Under **Remote Control → Paired devices**, **Revoke** unknown devices separately. Stop Remote Control if you need to cut off its entire access path immediately.
-4. Review affected files, provider accounts and native OpenCode activity. Stopping access is not a rollback of work already admitted.
+4. Review affected files, provider accounts and native OpenCode activity. Check for changes from work admitted before access was cut off.
 
-See [Remote Control](remote-control.md) for its distinct 30-day inactivity expiry and five-minute pairing links. A password change is not device revocation, and stopping a tunnel is not device deletion.
+See [Remote Control](remote-control.md) for its distinct 30-day inactivity expiry and five-minute pairing links. The paired-device list remains after a password change or tunnel stop.
 
 ## Protect transport and listener exposure {#transport}
 

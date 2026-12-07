@@ -45,13 +45,13 @@ Si no puede verificarse un worktree propio o la ubicación de una conversación,
 
 ## Entorno de ejecución OpenCode y WSL {#opencode-runtime}
 
-En el diálogo de error de inicio, elige **Abrir Configuración de OpenCode** para comprobar el ejecutable y la versión; para los valores de entorno personalizados, ve a **Avanzado → Variables de entorno**.
+Para ajustar las variables de entorno, usa **Avanzado → Variables de entorno**.
 
-1. Abre **Preferencias → OpenCode** y comprueba la tarjeta **Versión de OpenCode** (versión instalada y estado del servicio en ejecución) y después el ejecutable seleccionado en **Binario de OpenCode**.
+1. Abre **Preferencias → OpenCode**. Comprueba la versión instalada y el estado del servicio en **Versión de OpenCode** y el ejecutable seleccionado en **Binario de OpenCode**.
 2. Usa la acción compatible de instalación/actualización si falta el entorno requerido. Mínimo actual: **2.4.2**; versión recomendada/verificada: **2.4.5**.
 3. Si la CLI instalada difiere del servicio en ejecución, decide explícitamente si reiniciar el servicio compartido.
 
-**Reiniciar servicio OpenCode** está disponible en **Solución de problemas** y requiere confirmación. Interrumpe el trabajo activo de todos los clientes conectados, pero conserva el historial de sesiones. Recargar la configuración es una acción separada: mantiene el proceso, pero reconstruye las Locations cargadas y cancela preguntas/permisos pendientes. Ninguna es una actualización inofensiva.
+**Reiniciar servicio OpenCode**, en **Solución de problemas**, requiere confirmación. Interrumpe el trabajo de todos los clientes conectados y conserva el historial de las sesiones. Recargar la configuración mantiene el proceso, reconstruye las ubicaciones cargadas y cancela las preguntas y permisos pendientes. Planifica una interrupción del trabajo antes de usar cualquiera de estas acciones.
 
 Para un ejecutable WSL, confirma la distribución prevista y el reenvío de localhost de Windows. El ciclo de vida del servicio se ejecuta dentro de Linux; CodeNomad aún debe alcanzar su endpoint loopback desde Windows. Nunca edites el registro/base de datos del servicio ni envíes señales desde Windows a identificadores de proceso Linux adivinados.
 

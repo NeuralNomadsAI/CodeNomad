@@ -25,7 +25,7 @@ L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et fer
 Appuyez longuement ou faites un clic droit sur `+` ; lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
 Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend le focus à `+`.
 
-Choisissez **Ouvrir SideCar**, puis sélectionnez un SideCar en cours d’exécution pour l’ouvrir dans un nouvel onglet.
+Dans le lanceur, sélectionnez un SideCar en cours d’exécution par son nom pour l’ouvrir dans un nouvel onglet.
 
 ## Fermer un onglet de projet {#close-stop}
 

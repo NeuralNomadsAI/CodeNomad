@@ -62,6 +62,6 @@ CodeNomad, `PATH` üzerinde uyumlu yürütülebilir dosyaları tercih eder ve a�
 
 ## Bunun yerine bir tarayıcı kullanın {#browser-install}
 
-Git ve OpenCode’u ana makineye kurup [sunucu kılavuzunu](server.md) izleyin. Ana makinede gösterilen döngüsel HTTP adresini, başka cihazda tünel veya doğrudan HTTPS eşleştirme bağlantısını kullanın. Sunucu çalışır durumda kalmalıdır.
+Git ve OpenCode’u ana makineye kurun ve `codenomad-rs` yürütülebilir dosyasıyla `public/` WebAssembly arayüz paketine ilişkin [sunucu başlatma adımlarını](server.md) izleyin. Ana makinede gösterilen döngüsel HTTP adresini, başka cihazda tünel veya doğrudan HTTPS eşleştirme bağlantısını kullanın. Kullanım sırasında sunucuyu açık tutun.
 
 Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-access.md) sayfasını kullanın. Bir cihazı gelen bağlantı noktalarını açmadan eşleştirmek için [Uzaktan Kontrol](remote-control.md) sayfasını kullanın. Geliştirme ve paketleme komutları için bkz. [kaynak derlemeleri](support.md#build-from-source).

@@ -6,13 +6,13 @@ Iframe önizlemeleri ve SideCars, DNS takma adları dahil CodeNomad'ın kendi di
 
 1. Konuşmanın araç çubuğunda **Web önizlemesini aç** öğesini seçin.
 2. Kimlik bilgisi içermeyen bir `http://` veya `https://` **Önizleme URL'si** girin, ardından **Önizlemeyi aç** öğesini seçin. Gezinmek, yenilemek ve Geri/İleri gitmek için araç çubuğunu kullanın.
-3. Sohbete geri dönmek için önizlemenin kapat düğmesini kullanın. Devam etmek için aynı sekmede ve görüşmede tekrar açın.
+3. Konuşmaya dönmek için önizlemenin kapatma düğmesini kullanın. Kayıtlı URL’yi yüklemek için aynı sekme ve konuşmada önizlemeyi yeniden açın.
 
 Uzak önizlemelerde service worker devre dışıdır.
 
 Bir görüşmedeki `localhost` veya `127.0.0.1` bağlantısına tıklamak, önizlemelerin kullanılabildiği her istemcide o oturumun web önizlemesinde açar. Remote Control üzerinden host web önizlemelerini kapalı tuttuğunda veya önizlemelerin başka bir nedenle kullanılamadığı bir istemcide bu bağlantılar normal tarayıcı davranışını korur. Ctrl+tıklama (macOS'ta ⌘+tıklama) veya orta tıklama bağlantıyı bunun yerine tarayıcınızda açar.
 
-Sohbete döndüğünüzde veya yerel önizlemeyi aynı penceredeki başka bir sekmeye taşıdığınızda açık sayfa korunur.
+Önizlemeyi kapatmak açık sayfayı sonlandırır. Kapatmadan önce gönderilmemiş formlar dahil sayfadaki çalışmanızı kaydedin.
 
 Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Kayan pencere** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini tekrar seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Kayan pencere görünür ve simge durumuna küçültülmemiş olduğu sürece ajan tarayıcı otomasyonu bağlı kalır. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir.
 

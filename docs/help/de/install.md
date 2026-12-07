@@ -62,6 +62,6 @@ CodeNomad bevorzugt kompatible Programmdateien im `PATH` und unterstützt eine a
 
 ## Stattdessen einen Browser verwenden {#browser-install}
 
-Installieren Sie Git und OpenCode auf dem Host und folgen Sie der [Serveranleitung](server.md). Verwenden Sie am Host die angezeigte Loopback-HTTP-URL und auf anderen Geräten einen Tunnel- oder direkten HTTPS-Kopplungslink. Lassen Sie den Server laufen.
+Installieren Sie Git und OpenCode auf dem Host und folgen Sie der [Serveranleitung](server.md) für `codenomad-rs` und sein WebAssembly-Paket in `public/`. Verwenden Sie am Host die angezeigte Loopback-HTTP-URL und auf anderen Geräten einen Tunnel- oder direkten HTTPS-Kopplungslink. Lassen Sie den Server während der Nutzung laufen.
 
 Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum Koppeln eines Geräts ohne eingehende Ports verwenden Sie die [Fernsteuerung](remote-control.md). Entwicklungs- und Paketierungsbefehle finden Sie unter [Quellcode-Builds](support.md#build-from-source).

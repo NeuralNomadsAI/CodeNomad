@@ -42,9 +42,9 @@ Yetkisiz erişimden şüpheleniyorsanız:
 1. Ağ erişimini kısıtlayın ve ana bilgisayarda yeni bir parola belirleyin veya çalışma zamanı sırrınızı değiştirin ve yeniden başlatın.
 2. Mevcut doğrudan oturumlarını geçersiz kılmak için arka ucu yeniden başlatın.
 3. **Uzaktan Kontrol → Eşleştirilmiş cihazlar** altında tanımadığınız cihazları ayrı ayrı **İptal et** eylemiyle iptal edin. Erişim yolunun tamamını hemen kesmeniz gerekiyorsa Uzaktan Kontrolü durdurun.
-4. Etkilenen dosyaları, sağlayıcı hesaplarını ve OpenCode etkinliğini inceleyin. Erişimi durdurmak kabul edilmiş işleri geri almaz.
+4. Etkilenen dosyaları, sağlayıcı hesaplarını ve OpenCode etkinliğini inceleyin. Erişim kesilmeden önce kabul edilmiş işlemlerin yaptığı değişiklikleri kontrol edin.
 
-30 günlük etkinlik dışı kalma süresi ve beş dakikalık eşleştirme bağlantıları için [Uzaktan Kontrol](remote-control.md)'ye bakın. Parola değişikliği cihazın iptali değildir ve bir tünelin durdurulması cihazın silinmesi değildir.
+30 günlük etkinlik dışı kalma süresi ve beş dakikalık eşleştirme bağlantıları için [Uzaktan Denetim](remote-control.md) bölümüne bakın. Parola değiştiğinde veya tünel durduğunda eşleştirilmiş cihaz listesi korunur.
 
 ## Aktarımı ve dinleyicinin maruz kalmasını koruyun {#transport}
 

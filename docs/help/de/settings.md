@@ -38,7 +38,7 @@ Werden Farben schwer lesbar, wählen Sie **Kontrast → Ein**. Sie können auch 
 
 ## Computer wach halten {#keep-computer-awake}
 
-Unter **Einstellungen → Allgemein** ist **Computer wach halten, solange CodeNomad läuft** standardmäßig deaktiviert. Aktivieren Sie die Option, um den Ruhezustand zu verhindern, solange ein lokales CodeNomad-Fenster geöffnet ist (auch minimiert), auch wenn keine Sitzung arbeitet; der Bildschirm kann sich weiterhin ausschalten. Wenn deaktiviert, hält CodeNomad den Computer nur wach, während eine Sitzung arbeitet. Die Option erscheint nur in lokalen Desktop-App-Fenstern und im nativen Einstellungsfenster; in Browser-/Remote-Ansichten ist sie ausgeblendet.
+In der lokalen Desktop-App ist **Einstellungen → Allgemein → Computer wach halten, solange CodeNomad läuft** standardmäßig deaktiviert. Aktivieren Sie die Einstellung unter Windows, um den Ruhezustand bei einem geöffneten lokalen Fenster zu verhindern, auch wenn es minimiert ist. Bei deaktivierter Einstellung hält aktive Arbeit Windows weiterhin wach. Der Bildschirm kann sich in beiden Fällen abschalten. Unter macOS und Linux speichert die Einstellung den gewünschten Zustand; der Ruhezustand folgt den Systemeinstellungen.
 
 ## Autonome Berechtigungen für neue Unterhaltungen {#new-conversation-permissions}
 

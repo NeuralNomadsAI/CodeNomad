@@ -62,6 +62,6 @@ CodeNomad 优先使用 `PATH` 中兼容的可执行文件，也支持显式选�
 
 ## 改用浏览器 {#browser-install}
 
-在主机上安装 Git 和 OpenCode，并参阅[服务器指南](server.md)。在主机上使用打印的环回 HTTP 地址；在其他设备上使用隧道或直接 HTTPS 配对链接。使用时请保持服务器运行。
+在主机上安装 Git 和 OpenCode，然后按照[服务器启动流程](server.md)，使用 `codenomad-rs` 可执行文件及其 `public/` WebAssembly 界面包。在主机上使用打印的环回 HTTP 地址；在其他设备上使用隧道或直接 HTTPS 配对链接。使用时请保持后端运行。
 
 端口、绑定和 TLS 请参阅[直接访问](remote-access.md)。无需开放入站端口即可配对设备，请使用[远程控制](remote-control.md)。开发和打包命令请参阅[源码构建](support.md#build-from-source)。

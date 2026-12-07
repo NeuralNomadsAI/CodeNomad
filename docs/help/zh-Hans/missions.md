@@ -92,7 +92,7 @@
 
 选择**仓库活动 → 事件**，再在同一卡片中填写可选筛选条件。Git 提交与自动检测到的 GitHub、GitLab 或 Gitea 仓库事件共用一个菜单，检测方式与 Contribute 相同：先 `upstream`，再 `origin`。三者都支持新建 PR/MR、已合并 PR/MR 和新建 Issue，并可按**作者（可选）**筛选，包括 `dependabot[bot]`。选择事件会固定其仓库；已保存条件保留原目标。
 
-检查使用 OpenCode 主机上的 `gh`、`glab` 或 `tea`，CodeNomad 关闭后也能运行；公共仓库可以匿名读取。 自托管服务需要已登录该主机的 CLI。 **github.com** 还通过已登录的 `gh` 提供账号通知与 Dependabot 告警，需要[通知访问权](https://docs.github.com/en/rest/activity/notifications)或[告警读取权](https://docs.github.com/en/rest/dependabot/alerts)。 通知保留已读状态；告警包括已修复或忽略的项目。 已保存通知的 **GitHub 仓库**留空时覆盖整个账号。 首次启动建立基准。
+检查使用 OpenCode 主机上的 `gh`、`glab` 或 `tea`，CodeNomad 关闭后也能运行；公共仓库可以匿名读取。 自托管服务需要已登录该主机的 CLI。 **github.com** 还通过已登录的 `gh` 提供账号通知与 Dependabot 告警，需要[通知访问权](https://docs.github.com/en/rest/activity/notifications)或[告警读取权](https://docs.github.com/en/rest/dependabot/alerts)。 通知保留已读状态；告警包括已修复或忽略的项目。 已保存通知的 **GitHub 仓库（可选）**留空时覆盖整个账号。 首次启动建立基准。
 
 事件可跟随本地提交或明确列出的项目文件。 请在相应条件内选择来源。 搜索不区分大小写，包括带变音符号的字母。 搜索期间，无论当前页是否已有匹配项，都需在选择器中点击**加载更多来源**继续。 更改条件类型会清空其来源。
 

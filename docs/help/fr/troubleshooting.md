@@ -45,13 +45,13 @@ Si un worktree détenu ou l’emplacement d’une conversation ne peut être vé
 
 ## Environnement OpenCode et WSL {#opencode-runtime}
 
-Dans le dialogue d’erreur de lancement, choisissez **Ouvrir les paramètres OpenCode** pour vérifier l’exécutable et la version ; pour les variables d’environnement personnalisées, passez à **Avancé → Variables d'environnement**.
+Pour modifier les variables d’environnement, utilisez **Avancé → Variables d'environnement**.
 
-1. Ouvrez **Préférences → OpenCode** et vérifiez la carte **Version d’OpenCode** (version installée et état du service actif), puis l’exécutable sélectionné sous **Binaire OpenCode**.
+1. Ouvrez **Préférences → OpenCode**. Vérifiez la version installée et l’état du service dans **Version d’OpenCode**, puis l’exécutable sélectionné sous **Binaire OpenCode**.
 2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.4.2** ; version recommandée/qualifiée : **2.4.5**.
 3. Si la CLI installée diffère du service actif, décidez explicitement s’il faut redémarrer le service partagé.
 
-**Redémarrer le service OpenCode** est disponible sous **Dépannage** et exige confirmation. Cela interrompt le travail actif de tous les clients connectés mais conserve l’historique. Le rechargement de configuration est distinct : il garde le processus mais reconstruit les Locations chargées et annule les questions/autorisations en attente. Aucun n’est une actualisation anodine.
+**Redémarrer le service OpenCode**, sous **Dépannage**, demande confirmation. Cette action interrompt les travaux des clients connectés et conserve l’historique des sessions. Recharger la configuration conserve le processus, recrée les Locations chargées et annule les questions et permissions en attente. Prévoyez d’interrompre le travail avant d’utiliser l’une de ces commandes.
 
 Pour un exécutable WSL, confirmez la distribution voulue et le transfert localhost Windows. Le cycle de vie du service s’exécute dans Linux ; CodeNomad doit encore atteindre son point d’accès de boucle locale depuis Windows. Ne modifiez jamais l’enregistrement/la base du service et n’envoyez pas de signaux depuis Windows à des PID Linux supposés.
 

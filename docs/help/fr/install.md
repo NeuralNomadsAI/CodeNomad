@@ -62,6 +62,6 @@ CodeNomad privilégie les exécutables compatibles dans `PATH` et accepte un ex�
 
 ## Utiliser plutôt un navigateur {#browser-install}
 
-Installez Git et OpenCode sur l’hôte et suivez le [guide du serveur](server.md). Utilisez l’URL HTTP de bouclage affichée sur l’hôte, ou un lien d’appairage par tunnel ou HTTPS direct sur un autre appareil. Laissez le serveur en fonctionnement.
+Installez Git et OpenCode sur l’hôte, puis suivez les [étapes de lancement du serveur](server.md) avec le binaire `codenomad-rs` et son interface WebAssembly dans `public/`. Utilisez l’URL HTTP de bouclage affichée sur l’hôte, ou un lien d’appairage par tunnel ou HTTPS direct sur un autre appareil. Laissez le serveur fonctionner pendant l’utilisation.
 
 Pour les ports, les adresses d’écoute et TLS, consultez l’[accès direct](remote-access.md). Pour appairer un appareil sans ouvrir de ports entrants, utilisez le [Contrôle à distance](remote-control.md). Pour les commandes de développement et de création des paquets, consultez la [compilation depuis les sources](support.md#build-from-source).

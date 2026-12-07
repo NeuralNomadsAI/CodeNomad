@@ -26,7 +26,7 @@ Açık sekmeye geçme eylemi sunucusunu bekleyen sekmeyi de seçer ve başlangı
 `+`'ye uzun basın veya sağ tıklayın; Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
 Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine döndürür.
 
-**SideCar aç** seçeneğini, ardından yeni sekmede açmak istediğiniz çalışan SideCar'ı seçin.
+Çalışan bir SideCar’ı yeni sekmede açmak için başlatıcıda adını seçin.
 
 ## Bir projeyi kapatın {#close-stop}
 

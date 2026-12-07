@@ -63,7 +63,7 @@ Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etki
 | `repository.worktrees.write` (`repository.worktrees.read` gerektirir) | Bir issue veya pull request için dal ve worktree oluşturmayı (pull request depodan alınır) ve görüntülenen konuşmayı oraya taşımayı istemek. CodeNomad her seferinde size sorar. |
 | `integration.viewport` | Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar. |
 
-Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Eklentiler** altında görünür.
+Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 

@@ -62,6 +62,6 @@ CodeNomad prefiere ejecutables compatibles presentes en `PATH` y admite seleccio
 
 ## Usar un navegador en su lugar {#browser-install}
 
-Instala Git y OpenCode en el host y sigue la [guía del servidor](server.md). En el host usa la URL HTTP de bucle local indicada; en otro dispositivo, un enlace de emparejamiento por túnel o HTTPS directo. Deja el servidor en marcha.
+Instala Git y OpenCode en el host y sigue la [guía de inicio del servidor](server.md) para el ejecutable `codenomad-rs` y su interfaz WebAssembly en `public/`. En el host usa la URL HTTP de bucle local indicada; en otro dispositivo, un enlace de emparejamiento por túnel o HTTPS directo. Deja el servidor en marcha durante el uso.
 
 Para puertos, direcciones de escucha y TLS, consulta [acceso directo](remote-access.md). Para emparejar un dispositivo sin abrir puertos entrantes, usa [Control remoto](remote-control.md). Para los comandos de desarrollo y empaquetado, consulta [compilaciones desde el código fuente](support.md#build-from-source).

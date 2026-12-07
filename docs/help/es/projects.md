@@ -25,7 +25,7 @@ La acción para cambiar de pestaña también selecciona una pestaña que espera 
 Mantén pulsado `+` o haz clic derecho; con el foco del teclado allí, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
 Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.
 
-Elige **Abrir SideCar** y selecciona un SideCar en ejecución para abrirlo en una pestaña nueva.
+Selecciona por su nombre un SideCar en ejecución en el lanzador para abrirlo en una pestaña nueva.
 
 ## Cerrar una pestaña de proyecto {#close-stop}
 

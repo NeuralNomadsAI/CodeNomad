@@ -42,9 +42,9 @@ En cas de compromission suspectée :
 1. Restreignez l’exposition réseau et définissez un nouveau mot de passe sur l’hôte, ou changez votre secret d’exécution et redémarrez.
 2. Redémarrez le backend pour invalider ses sessions directes existantes.
 3. Sous **Contrôle à distance → Appareils appairés**, utilisez séparément **Révoquer** pour les appareils inconnus. Arrêtez le Contrôle à distance pour couper immédiatement tout ce chemin d’accès au besoin.
-4. Vérifiez les fichiers, comptes fournisseurs et l’activité native OpenCode concernés. Couper l’accès n’annule pas le travail déjà admis.
+4. Vérifiez les fichiers, comptes fournisseurs et activités OpenCode concernés. Recherchez les changements dus aux opérations admises avant la coupure de l’accès.
 
-Voir [Contrôle à distance](remote-control.md) pour son expiration distincte de 30 jours d’inactivité et ses liens d’appairage de cinq minutes. Changer le mot de passe ne révoque pas les appareils, et arrêter un tunnel ne supprime pas les appareils.
+Voir [Contrôle à distance](remote-control.md) pour le délai d’inactivité de 30 jours et les liens d’appairage valables cinq minutes. La liste des appareils appairés est conservée après un changement de mot de passe ou l’arrêt du tunnel.
 
 ## Protéger le transport et l’exposition des écoutes {#transport}
 

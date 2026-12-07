@@ -42,9 +42,9 @@ compromise शङ्का भए:
 1. network exposure सीमित गरी host मा नयाँ password सेट, वा runtime secret बदलेर restart गर्नुहोस्।
 2. विद्यमान direct session अमान्य गर्न backend restart गर्नुहोस्।
 3. **रिमोट कन्ट्रोल → जोडिएका उपकरणहरू** मा अज्ञात device छुट्टै **हटाउनुहोस्**। सम्पूर्ण मार्ग तुरुन्त काट्न Remote Control रोक्नुहोस्।
-4. प्रभावित file, provider account र native OpenCode गतिविधि समीक्षा गर्नुहोस्। पहुँच रोक्नु admitted काम rollback होइन।
+4. प्रभावित फाइल, प्रदायक खाता र OpenCode गतिविधि जाँच्नुहोस्। पहुँच काट्नुअघि स्वीकृत कामबाट भएका परिवर्तन हेर्नुहोस्।
 
-छुट्टै 30-दिन inactivity expiry र पाँच-मिनेट pairing link का लागि [Remote Control](remote-control.md) हेर्नुहोस्। password change device revocation होइन, tunnel stop device deletion होइन।
+३० दिन निष्क्रिय रहेपछि म्याद सकिने र पाँच मिनेटका जोडी लिङ्कबारे [रिमोट कन्ट्रोल](remote-control.md) हेर्नुहोस्। पासवर्ड बदलेपछि वा टनेल बन्द गरेपछि पनि जोडी भएका उपकरणको सूची रहन्छ।
 
 ## transport र listener exposure सुरक्षित {#transport}
 

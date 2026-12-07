@@ -42,9 +42,9 @@ Bei Kompromittierungsverdacht:
 1. Begrenzen Sie die Netzwerkfreigabe und setzen Sie auf dem Host ein neues Passwort oder ändern Sie Ihr Laufzeitgeheimnis und starten neu.
 2. Starten Sie das Backend neu, um vorhandene Direkt-Sitzungen ungültig zu machen.
 3. Verwenden Sie unter **Fernsteuerung → Gekoppelte Geräte** separat **Widerrufen** für unbekannte Geräte. Stoppen Sie Fernsteuerung, wenn Sie deren gesamten Zugriffsweg sofort abschneiden müssen.
-4. Prüfen Sie betroffene Dateien, Anbieterkonten und native OpenCode-Aktivität. Zugriff zu beenden macht bereits angenommene Arbeit nicht rückgängig.
+4. Prüfen Sie betroffene Dateien, Anbieterkonten und OpenCode-Aktivitäten. Suchen Sie nach Änderungen durch Arbeit, für die der Zugriff vor der Sperre zugelassen war.
 
-Die separate 30-Tage-Inaktivitätsgrenze und Fünf-Minuten-Kopplungslinks erläutert [Fernsteuerung](remote-control.md). Passwortwechsel ist kein Gerätewiderruf, Tunnelstopp keine Gerätelöschung.
+Siehe [Fernsteuerung](remote-control.md) für das Ablaufdatum nach 30 Tagen Inaktivität und die fünf Minuten gültigen Kopplungslinks. Die Liste gekoppelter Geräte bleibt nach einer Kennwortänderung oder dem Stoppen des Tunnels erhalten.
 
 ## Transport und Listenerfreigabe schützen {#transport}
 

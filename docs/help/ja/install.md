@@ -62,6 +62,6 @@ CodeNomad は、互換性のある `PATH` 上の実行ファイルを優先し�
 
 ## ブラウザーを使う {#browser-install}
 
-ホストに Git と OpenCode を入れ、[サーバーガイド](server.md)に従います。ホスト上では表示されたループバック HTTP URL、別の端末ではトンネルまたは直接 HTTPS のペアリングリンクを使います。利用中はサーバーを稼働させます。
+ホストに Git と OpenCode をインストールし、`codenomad-rs` と `public/` の WebAssembly UI バンドルを使う[サーバー起動手順](server.md)に従います。ホスト上では表示されたループバック HTTP URL、別の端末ではトンネルまたは直接 HTTPS のペアリングリンクを使います。利用中はバックエンドを稼働させます。
 
 ポート、バインド、TLS については、[直接アクセス](remote-access.md)を参照してください。受信ポートを開かずに端末をペアリングするには、[リモートコントロール](remote-control.md)を使用します。開発やパッケージ化のコマンドは、[ソースビルド](support.md#build-from-source)を参照してください。
