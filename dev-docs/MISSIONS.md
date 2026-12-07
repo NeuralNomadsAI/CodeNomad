@@ -187,7 +187,11 @@ objective and notes against the recorded revision, reading separate,
 digest-pinned body streams before enabling the edit. The
 [configuration saver](../packages/rune-app/src/missions/briefs.rs)
 checks the selected snapshot's descriptors before copying recorded instructions
-and selectors into a configuration for a separate run.
+and selectors into a configuration for a separate run. Replacing an existing
+named configuration requires confirmation for its exact ID. Saving under a
+loaded configuration's name compares the current record to the saved baseline;
+a rename, deletion or edit blocks the overwrite. The write also checks the
+library expectation.
 
 ### Agent one-time controls
 
@@ -526,8 +530,10 @@ late evidence; a moved actor must satisfy its original admitted Location to repo
 The SQLite [journal range and head](../packages/opencode-plugins/src/opencode/missions/native-journal-range.ts)
 qualify inside the native graph. Head stamps and bounded cached folds serve
 unchanged ranges without transferring event bodies; missing derived data uses
-range reconstruction. One range observation uses a transaction and batches of
-up to 128 rows and 1 MiB of bodies; an oversized row is read alone. The head
+range reconstruction. The fold cache retains up to 64 ranges, with a combined
+weight limit of 64 MiB of journal source bytes. One range observation uses a
+transaction and batches of up to 128 rows and 1 MiB of bodies; an oversized
+row is read alone. The head
 triggers publish same-size changes as well as additions. A changed schema cookie
 forces requalification of the head definition and its incarnation; unavailable
 heads use an exact byte digest. Derived header (48 KiB), task and pin records
@@ -607,8 +613,10 @@ acknowledges the nudge. The native input ID is derived from Mission,
 revision and target, and the prompt asks for existing evidence. Report recovery
 on the bridge targets an admitted independent root. An applicable global
 request, active descendant or running Shell with unknown owner blocks a nudge.
-An oversized inventory can establish busy from positive active ancestry;
-incomplete coverage otherwise remains unknown.
+Recovery shares the display reader's 32-descendant limit. If inventory
+coverage fails, including for an oversized family, positive evidence of an
+active root or descendant returns `recovery-busy`; otherwise recovery returns
+`recovery-unknown`. Both outcomes refuse the nudge.
 
 Deletion tombstones the map. A resolved `deleteManagedSessions: true` allows
 cleanup of eligible specialist conversations, including when the option
@@ -827,8 +835,10 @@ Mission. An event-conditioned run checks its sources before inspecting the
 prepared Mission and can return `idle` or `unread` at that point. Once the
 event check lets the run proceed, a Mission manually started or ended before
 its first scheduled launch counts as a previous launch; the runner waits if
-it is still active. For replacements, the runner tries the configured coordinator,
-then the previous launch's coordinator, then a new root. It retires the previous map
+it is still active. Counting a manually launched prepared Mission leaves the
+slot's coordinator field as it was. For replacements, the runner tries the
+configured coordinator, then the coordinator saved in the slot if present,
+then a new root. It retires the previous map
 with conversations retained. Its deletion retry list holds at most eight
 previous Mission IDs, so older failed deletions can fall out when newer
 ones are added. Each Automation exposes its latest answer in `state.last`.

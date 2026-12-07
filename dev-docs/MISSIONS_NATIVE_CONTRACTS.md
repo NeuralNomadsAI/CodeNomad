@@ -60,7 +60,7 @@ keys with their checkpoints; a changed source can launch a Mission.
   pins the physical checkout. Branch events also pin the Git common directory
   and use a full local ref, commit OIDs and ancestry. File events use explicit relative
   paths and absence or SHA-256 of bytes, at most 128 paths, 1 MiB per file and
-  16 MiB per check. Unsafe paths and unreadable or concurrently changed data
+  16 MiB per snapshot. Unsafe paths and unreadable or concurrently changed data
   leave coverage unknown. The local reader compares two snapshots during
   observation under one ten-second budget. Its separate `revalidate()` rereads
   the source for callers that require a fresh publication check. Local Git
