@@ -107,7 +107,7 @@ Standardmäßig gehen **Eine Sitzung wartet auf Ihre Antwort** und **Eine Sitzun
 
 Browser-/OS-Berechtigung gehört zum Gerät und zur Anwendungs-Origin; eine gespeicherte Einstellung kann Ablehnung nicht übersteuern. Aktivieren Sie bei Blockade Benachrichtigungen in Browser-/OS-Einstellungen und kehren Sie hierher zurück. Nicht unterstützte Umgebungen, einschließlich der Android-App, lassen die Spalte **System** und **Benachrichtigen, wenn die App im Fokus ist** deaktiviert (In-App-Benachrichtigungen und Verlauf funktionieren weiterhin).
 
-Die ungelesene Glocken-/Verlaufszahl, die nur an den Verlauf geleitete Benachrichtigungen zählt, steuert Browser-Favicon-Punkt und natives App-Abzeichen.
+Die ungelesene Glocken-/Verlaufszahl, die nur an den Verlauf geleitete Benachrichtigungen zählt, steuert Browser-Favicon-Punkt und natives App-Abzeichen. Das Anzeigen einer Unterhaltung markiert ihre Benachrichtigungen als gelesen.
 
 Wenn das System Benachrichtigungsaktionen unterstützt, zeigt ein Klick auf die Benachrichtigung die Unterhaltung an, sofern sie noch geöffnet ist. Ob das Fenster in den Vordergrund kommt, hängt von der Desktop-Umgebung ab.
 

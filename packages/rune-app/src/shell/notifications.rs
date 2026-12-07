@@ -225,6 +225,15 @@ impl Host {
         }
     }
 
+    /// Viewing a conversation reads its notifications, so the badge count drops without the bell.
+    pub(crate) fn read_session(&mut self, session: &str) -> bool {
+        let changed = self.in_app.read_session(session);
+        if changed {
+            self.sync_badge();
+        }
+        changed
+    }
+
     pub(crate) fn clear_badge(&mut self) {
         if self.badge.update(0) {
             self.publish_badge();
@@ -496,7 +505,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             deliver(s, notice);
         }
     }
-    let mut app_changed = s.notifications.in_app.take_change();
+    // Notifications about the conversation on screen are read on arrival, from live state.
+    let read = crate::workspace::viewed_session(s)
+        .is_some_and(|session| s.notifications.in_app.read_session(&session));
+    let mut app_changed = s.notifications.in_app.take_change() || read;
     s.notifications.sync_badge();
     if s.notifications.routes.is_empty()
         && s.notifications.activation.is_none()
