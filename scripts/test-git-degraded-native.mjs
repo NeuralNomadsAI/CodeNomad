@@ -6,6 +6,7 @@ import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
 let repo, linked
 const instruction = "Keep the chosen directory."
+const nativePrompts = []
 await withCodenomadRs({
   cli: process.argv[2], git: false, noGit: true,
   async prepare({ root, env }) {
@@ -13,6 +14,9 @@ await withCodenomadRs({
     linked = path.join(root, "linked")
     await initRepository(env, repo)
     git(env, repo, "worktree", "add", "-b", "linked-fixture", linked)
+  },
+  onNativeRequest(req, _res, url) {
+    if (req.method === "POST" && url.pathname.endsWith("/prompt")) nativePrompts.push(url.pathname)
   },
 }, async ({ root, client, openWorkspace, fetch, requests, signal }) => {
   const workspace = await openWorkspace(repo)
@@ -48,9 +52,11 @@ await withCodenomadRs({
   for (const directory of [linked, nested, stray]) {
     const foreign = await client.session.create({ location: { directory } }, { signal })
     await request(fetch, `${proxy}/api/session/${foreign.id}`, { status: 403 })
-    await request(fetch, `${proxy}/api/session/${foreign.id}/prompt`, {
-      method: "POST", body: { text: "Reject this out-of-scope prompt." }, status: 403,
+    const refused = await fetch(`${proxy}/api/session/${foreign.id}/prompt`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Reject this out-of-scope prompt." }),
     })
+    assert.ok([403, 502].includes(refused.status), await refused.text())
   }
   await request(fetch, `${proxy}/api/experimental/session/${session.id}/instructions/entries/codenomad.session-placement`, {
     method: "PUT", body: { value: instruction }, status: 204,
@@ -59,6 +65,7 @@ await withCodenomadRs({
     method: "POST", body: { text: "Reply in the explicitly opened folder.", model: { providerID: "fixture", id: "fixture" } },
   })
   assert.equal(prompt.data.sessionID, session.id)
+  assert.deepEqual(nativePrompts, [`/api/session/${session.id}/prompt`])
   await client.session.wait({ sessionID: session.id }, { signal })
   const messages = await request(fetch, `${proxy}/api/session/${session.id}/message?limit=100`)
   assert.match(JSON.stringify(messages), /FIXTURE_ANSWER/)
