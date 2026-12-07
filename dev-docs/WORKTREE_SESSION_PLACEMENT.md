@@ -82,10 +82,12 @@ The display inventory retains the last good snapshot and revalidates on
 demand or after invalidation. When ordinary prompts or transcript reads
 need checkout inventory to prove ownership, they try a scoped registered
 snapshot first and fall back to validated discovery if the registrations
-alone cannot prove the target. Event routing stays registered-only on its
-own flight. Physical checkout/Git identity and workspace generation fence
-late results
-(`packages/server-rs/src/worktrees/ownership/`,
+alone cannot prove the target. On an ownership miss against a cached
+validated inventory with a live root, eligible requests use
+`RefreshOnMiss(generation)`, sharing at most one refresh per observed
+generation. Event routing stays registered-only on its own flight.
+Physical checkout/Git identity and workspace generation fence late results
+(`packages/server-rs/src/worktrees/ownership/mod.rs`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).
 
 Non-root strict media reads that reach inventory admission scan fresh

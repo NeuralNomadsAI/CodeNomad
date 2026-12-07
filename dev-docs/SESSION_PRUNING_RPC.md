@@ -160,10 +160,11 @@ a missing boundary row leaves the full sequence visible.
   target `{ messageID, part, call?, digest }` (`call` indexes `metadata.toolCalls`
   on an `execute` part). The generation digest is SHA-256 of
   `partID + NUL + callIndex + NUL + jobID` for Code Mode or
-  `partID + NUL + jobID` for direct calls. The method returns `{ path }`
-  relative to the location, or `refused` with `unverifiable`, `outside`,
-  `changed`, `not-gallery` or `missing`. A returned path belongs to the exact
-  target.
+  `partID + NUL + jobID` for direct calls. The method returns
+  `{ status: "path", path }` with a location-relative path for the exact target,
+  `{ status: "refused", reason }` with `unverifiable`, `outside`, `changed`,
+  `not-gallery` or `missing`, or `{ status: "blocked", reason }` for failures
+  such as mismatched location or unsupported storage.
 
 Generation annotations (`generationKey`, `parentKeys`, `otherRefs`) appear only on
 proven images; other images are `origin: "unverifiable"` and keep their pixels.

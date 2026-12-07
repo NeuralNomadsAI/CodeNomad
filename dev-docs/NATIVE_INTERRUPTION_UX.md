@@ -55,10 +55,12 @@ on that path triggers one reactivation and retry before capability absence
 can be reported.
 It verifies registered-only checkout ownership, connection and deletion
 scope before and after native I/O. Only validated directory reads establish
-queue coverage for clearing pending requests. Fresh filesystem proof can mark
-an optional historical candidate `excluded`, leaving its queue uncovered.
-When every candidate is excluded, the broker still probes capability at the
-owned root.
+queue coverage for clearing pending requests. Fresh filesystem proof of a
+missing or outside path can mark an optional historical candidate `excluded`,
+leaving its queue uncovered. Indeterminate ownership is a directory error.
+The broker rechecks the exclusion proof after native I/O and reports a
+directory error if it changed. When every candidate is excluded, the broker
+still probes capability at the owned root.
 Missing required candidates and partial reads preserve uncertainty. A rejected
 returned placement fails its directory even when the response reports
 `supported: true`. The broker warms the bootstrap only after returned

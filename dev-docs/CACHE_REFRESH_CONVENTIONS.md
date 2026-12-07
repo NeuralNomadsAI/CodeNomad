@@ -20,6 +20,13 @@
   resets. Reads and edits wait for the barrier to settle, then a fresh read
   precedes queued edits. Reconcile uncertain choices against the admitted
   server and document (`packages/rune-app/src/settings/preferences/`).
+- Preferences and conditional Missions writes share the `config/ui` write
+  barrier. A Missions write waits while the Preferences document is busy;
+  while the Missions write is in flight, the document defers new operations.
+  When the Missions result invalidates the snapshot, an authoritative read
+  publishes before the next Preferences patch
+  (`packages/rune-app/src/settings/preferences/sync.rs`,
+  `packages/rune-app/src/settings/preferences/document/runtime.rs`).
 
 ## Implementations and limits
 
