@@ -31,15 +31,16 @@ const catalog = await startCatalog(ids)
 const audit = auditNative()
 const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
 
-async function snapshot(root) {
+async function snapshot(root, backendLogs) {
   const files = {}
   async function visit(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name)
       const relative = path.relative(root, file).split(path.sep).join("/")
-      if (/^(?:fixture\.db(?:-shm|-wal)?$|XDG_(?:CACHE|DATA|STATE)_HOME\/opencode\/(?:log|cache)(?:\/|$))/.test(relative)) continue
+      if (backendLogs.has(file) ||
+          /^(?:fixture\.db(?:-shm|-wal)?$|XDG_(?:CACHE|DATA|STATE)_HOME\/opencode\/(?:log|cache)(?:\/|$))/.test(relative)) continue
       if (entry.isDirectory()) await visit(file)
-      else if (entry.isFile() && !entry.name.endsWith(".log")) {
+      else if (entry.isFile()) {
         files[relative] = createHash("sha256").update(await readFile(file)).digest("hex")
       }
     }
@@ -103,6 +104,9 @@ export default { id: marker.plugin, async setup(ctx) {
     const earlyBackends = [selectedWsl, kernelWsl]
     if (process.platform === "linux") earlyBackends.push(await fixture.startBackend({ wslEnvironment: true }))
     const earlyWorkspaces = await Promise.all(earlyBackends.map(backend => backend.openWorkspace()))
+    const backendLogs = new Set([fixture, ...earlyBackends].flatMap(({ data }) =>
+      ["server.log", "server.previous.log"].map(name => path.join(data, "logs", name))))
+    const snapshotFiles = () => snapshot(root, backendLogs)
     await activePlugins(fixture, location, ids.map(id => `neuralnomads.${id}`))
     assert.equal((await read("integrations")).integrations.length, ids.length, "prime the reviewed catalogue")
     assert.equal(await catalogReads(fixture), 1, "the trace records the priming read")
@@ -150,7 +154,7 @@ export default { id: marker.plugin, async setup(ctx) {
           const before = await rpc(`${id}.audit`, "read")
           assert.equal(before.wsl, true)
           assert.equal(before.callbackCount, 0, "the WSL installer has never run")
-          const files = await snapshot(root)
+          const files = await snapshotFiles()
           if (offered) {
             const count = host.requests.length
             assert.equal((await rpc(id, "advertise", host.advertiseInput())).outcome, "accepted")
@@ -166,7 +170,7 @@ export default { id: marker.plugin, async setup(ctx) {
           }
           assert.deepEqual(rpcAudit(), [], "backend WSL policies refuse before native RPC")
           assert.equal(catalog.requests.length, catalogCount)
-          assert.deepEqual(await snapshot(root), files, "backend WSL policies refuse without writing")
+          assert.deepEqual(await snapshotFiles(), files, "backend WSL policies refuse without writing")
           const readsBefore = await catalogReads(fixture)
           if (offered) {
             const { outcome } = await rpc(id, "advertise", host.advertiseInput())
@@ -187,14 +191,14 @@ export default { id: marker.plugin, async setup(ctx) {
             ...before, installCalls: before.installCalls + Number(!offered || !backendWsl),
           })
           assert.equal(catalog.requests.length, catalogCount)
-          assert.deepEqual(await snapshot(root), files, "WSL offers, status and refusals write no protected file")
+          assert.deepEqual(await snapshotFiles(), files, "WSL offers, status and refusals write no protected file")
         }
       }
 
       const linux = "install-linux"
       const before = await rpc(`${linux}.audit`, "read")
       assert.deepEqual(before, { callbackCount: 0, installCalls: 0, wsl: false })
-      const files = await snapshot(root)
+      const files = await snapshotFiles()
       const positiveReads = await catalogReads(fixture)
       audit.calls.length = 0
       if (backendWsl) {
@@ -210,11 +214,11 @@ export default { id: marker.plugin, async setup(ctx) {
         assert.equal(await readFile(path.join(root, `installer-linux.sentinel`), "utf8"), "private installer callback\n")
       }
       assert.equal(await catalogReads(fixture) - positiveReads, backendWsl ? 0 : 1)
-      const saved = await snapshot(root)
+      const saved = await snapshotFiles()
       delete saved["installer-linux.sentinel"]
       assert.deepEqual(saved, files)
 
-      const beforeMalformed = await snapshot(root)
+      const beforeMalformed = await snapshotFiles()
       const malformedReads = await catalogReads(fixture)
       audit.calls.length = 0
       await request(linux, 400, { ...FAKE_INTEGRATION_SENTINELS, port: host.port })
@@ -222,7 +226,7 @@ export default { id: marker.plugin, async setup(ctx) {
       assert.equal(await catalogReads(fixture), malformedReads, "validation refuses malformed requests before a catalog read")
       assert.deepEqual(rpcAudit(), [])
       assert.equal(catalog.requests.length, catalogCount)
-      assert.deepEqual(await snapshot(root), beforeMalformed)
+      assert.deepEqual(await snapshotFiles(), beforeMalformed)
       const sentinels = (await readdir(root)).filter(name => /^installer-.*\.sentinel$/.test(name))
       assert.deepEqual(sentinels, backendWsl ? [] : ["installer-linux.sentinel"], "only the positive control creates an installer sentinel")
       await until(() => events.some(event => event.type.startsWith("rpc.neuralnomads.install-")) &&

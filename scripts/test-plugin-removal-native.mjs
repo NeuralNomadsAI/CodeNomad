@@ -38,10 +38,17 @@ try {
     const session = await fixture.client.session.create({ location }, { signal: fixture.signal })
     const metadata = { "codenomad.integrationAttachment": { integration: "fixture", label: "Fixture", attachedAt: 1 }, keep: "unchanged" }
     await fixture.client.session.update({ sessionID: session.id, location, metadata }, { signal: fixture.signal })
-    assert.equal((await rpc("advertise", host.advertiseInput())).outcome, "accepted")
-    const { offers: [offer] } = await rpc("hosts")
-    assert.equal((await rpc("attachHost", { offerID: offer.offerID, sessionID: session.id })).outcome, "attached")
-    assert.equal((await rpc("status")).connection.attachedSessions, 1)
+    const attachLiveHost = async () => {
+      const { outcome } = await rpc("advertise", host.advertiseInput())
+      assert(outcome === "accepted" || outcome === "renewed", "the host offer is fresh")
+      const { offers: [offer] } = await rpc("hosts")
+      assert(offer, "the native registry lists the host")
+      assert.equal((await rpc("attachHost", { offerID: offer.offerID, sessionID: session.id })).outcome, "attached")
+      const binding = await rpc("bindingRead", { sessionID: session.id })
+      assert.equal(binding.state, "attached")
+      assert.equal(binding.binding.offerID, offer.offerID)
+    }
+    await attachLiveHost()
 
     const protectedFiles = ["scene.blend", "installed-host", "user-data"].map(name => path.join(fixture.root, name))
     for (const protectedFile of protectedFiles) await writeFile(protectedFile, "preserve")
@@ -71,6 +78,7 @@ try {
     const confirmed = await until(async () => (await read("plugin-controls")).targets
       .find(target => target.scope === "global")?.expectedRevision, "restore a confirmed source document", 30_000, fixture.signal)
     const readsBefore = await catalogReads(fixture)
+    await attachLiveHost()
     audit.calls.length = 0
     await remove({ ...body, expectedRevision: confirmed }, 200)
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { plugins: ["-kept.plugin"], keep: true })

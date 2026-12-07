@@ -9,6 +9,8 @@ import { workspaceApi } from "./fixtures/native-product-http.mjs"
 import { promptFixture } from "./fixtures/native-plugin-presence.mjs"
 
 const route = "subagent-depth"
+const nestingMarker = (family, depth) => `NEST_FAMILY_${family}_DEPTH_${depth}`
+const nestingAnswer = marker => `DONE ${marker}`
 let globalFile, project, settingsProject, foreign, calls = 0
 await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
   async prepare({ root, configDirectory }) {
@@ -27,13 +29,18 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
   },
   respond(body, kind) {
     assert(++calls < 100, "provider request budget")
+    if (kind !== "primary" || !body.stream) return { role: "assistant", content: "Fixture title" }
+    const input = body.messages?.find(message => message.role === "user")
+    const marker = /\bNEST_FAMILY_(\d+)_DEPTH_(\d+)\b/.exec(JSON.stringify(input ?? ""))
+    assert(marker, "each primary request carries its family and depth marker")
     const last = body.messages?.at(-1)
-    if (kind !== "primary" || !body.stream || last?.role === "tool" || /<subagent|<background-result/.test(JSON.stringify(last?.content ?? ""))
-        || !body.tools?.some(tool => tool.function?.name === "subagent")) {
-      return { role: "assistant", content: "DONE" }
+    if (last !== input || !body.tools?.some(tool => tool.function?.name === "subagent")) {
+      return { role: "assistant", content: nestingAnswer(marker[0]) }
     }
     return { role: "assistant", tool_calls: [{ index: 0, id: `call_${calls}`, type: "function", function: {
-      name: "subagent", arguments: JSON.stringify({ agent: "general", description: "Nest", prompt: "Nest once more" }),
+      name: "subagent", arguments: JSON.stringify({
+        agent: "general", description: "Nest", prompt: nestingMarker(marker[1], Number(marker[2]) + 1),
+      }),
     } }] }
   },
 }, async fixture => {
@@ -84,7 +91,9 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
   let family = 0
 
   async function nestedLevels() {
-    const { session } = await prompt(`Start nesting family ${++family}.`)
+    const currentFamily = ++family
+    const requestOffset = requests.length
+    const { session } = await prompt(nestingMarker(currentFamily, 0))
     let quiet = 0
     await wait(async () => {
       quiet = Object.keys(await client.session.active({}, { signal })).length ? 0 : quiet + 1
@@ -94,23 +103,30 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
     await delay(1_500, undefined, { signal })
     assert.deepEqual(Object.keys(await client.session.active({}, { signal })), [], "no late wake")
     assert.equal(requests.length, seen, "no provider request after the family went quiet")
-    const rootMessages = await messages(session.id)
-    assert(rootMessages.some(message => message.type === "assistant" &&
-      message.content.some(part => part.type === "text" && part.text === "DONE")), "the primary prompt gets its completed answer")
-    assert.equal(rootMessages.filter(message => message.type === "idle").at(-1)?.outcome, "succeeded", "the primary prompt finishes successfully")
-
-    async function depth(parentID) {
+    const primaryRequests = requests.slice(requestOffset).filter(body => body.stream && fixture.requestKind(body) === "primary")
+    async function depth(parentID, level) {
+      const marker = nestingMarker(currentFamily, level)
+      assert(primaryRequests.some(body => {
+        const last = body.messages.at(-1)
+        const content = last?.content
+        return last?.role === "user" && (content === marker ||
+          Array.isArray(content) && content.some(part => part.type === "text" && part.text === marker))
+      }), `${marker} reaches the primary provider`)
+      const history = await messages(parentID)
+      assert(history.some(message => message.type === "assistant" &&
+        message.content.some(part => part.type === "text" && part.text === nestingAnswer(marker))), `${marker} gets its completed answer`)
+      assert.equal(history.filter(message => message.type === "idle").at(-1)?.outcome, "succeeded", `${marker} finishes successfully`)
       const { data: children } = await client.session.list({ location, parentID, limit: 32 }, { signal })
       if (!children.length) return 0
       assert.equal(children.length, 1, "each parent launches exactly one General child")
-      const history = parentID === session.id ? rootMessages : await messages(parentID)
       const [child] = children
       assert(history.some(message => message.type === "synthetic" && message.metadata?.source === "subagent"
-        && message.metadata.childID === child.id && message.metadata.state === "completed" && message.text.includes("DONE")
+        && message.metadata.childID === child.id && message.metadata.state === "completed"
+        && message.text.includes(nestingAnswer(nestingMarker(currentFamily, level + 1)))
         && !message.text.includes('state="running"')), `${child.id} delivered its final result to its parent`)
-      return 1 + await depth(child.id)
+      return 1 + await depth(child.id, level + 1)
     }
-    return depth(session.id)
+    return depth(session.id, 0)
   }
 
   await depthLoaded(3)

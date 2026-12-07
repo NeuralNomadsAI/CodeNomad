@@ -145,10 +145,14 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
     const sample = admissions.length + 1
     const launch = await prompt(`LAUNCH_MEMORY_CHILD_${sample}.`, parent)
     assert(launch.tools.includes("subagent"))
-    const descendant = await wait(async () =>
-      (await client.session.list({ location, parentID: parent.id, limit: 20 }, { signal })).data[0], "native child creation")
+    const children = async () => (await client.session.list({ location, parentID: parent.id, limit: 20 }, { signal })).data
+    const [descendant] = await wait(async () => {
+      const list = await children()
+      return list.length > 0 && list
+    }, "native child creation")
     await client.session.wait({ sessionID: descendant.id }, { signal })
     await client.session.wait({ sessionID: parent.id }, { signal })
+    assert.equal((await children()).length, 1, "the parent launches exactly one native child")
     const childRequest = requests.slice(startRequests).find(body =>
       body.stream && requestKind(body) === "primary" && body.messages.at(-1)?.role === "user" &&
       JSON.stringify(body.messages.at(-1)).includes(`MEMORY_CHILD_FIRST_CALL_${sample}.`))
