@@ -7,7 +7,7 @@ import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-ht
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
 import { fixtureSystemEnvironment, requireFixtureRoot, setFixtureSubprocessEnvironment } from "./native-fixture-root.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
-import { fixtureJobExecutable } from "./native-fixture-job.mjs"
+import { fixtureJobBuildCommand, fixtureJobExecutable } from "./native-fixture-job.mjs"
 
 const privateLocations = [
   "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR",
@@ -93,7 +93,8 @@ function prependFixtureForgeStubs(env, root) {
     const probe = spawnSync(path.join(bin, "gh.exe"), ["--probe-pid", "0"], {
       cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
     })
-    assert(probe.status === 1 && probe.stderr?.trim() === message, "Rebuild codenomad-fixture-job for private forge CLI stubs")
+    assert(probe.status === 1 && probe.stderr?.trim() === message,
+      `Rebuild the fixture launcher for private forge CLI stubs: \`${fixtureJobBuildCommand}\``)
     env.NoDefaultCurrentDirectoryInExePath = "1"
   }
   env.PATH = bin + path.delimiter + env.PATH
@@ -146,9 +147,9 @@ export function assertNoSystemOpenCodeConfig() {
 }
 
 export function assertFixtureRegistry(registry) {
-  const [, port] = typeof registry === "string" && /^http:\/\/127\.0\.0\.1:(\d+)\/?$/.exec(registry) || []
-  assert(Number(port) > 0 && Number(port) <= 65535,
-    "A fixture registry must be loopback")
+  const match = typeof registry === "string" && /^http:\/\/127\.0\.0\.1(?::(\d+))?\/?$/.exec(registry)
+  const port = Number(match?.[1] ?? 80)
+  assert(match && port > 0 && port <= 65535, "A fixture registry must be loopback")
 }
 
 const offlineRegistry = "http://127.0.0.1:0/"

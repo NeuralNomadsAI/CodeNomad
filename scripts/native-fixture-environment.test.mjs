@@ -87,6 +87,21 @@ test("positional launch accepts a tool directory that also contains OpenCode", a
   }
 })
 
+test("Windows fixture launch reports how to build a missing launcher", { skip: process.platform !== "win32" }, async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-fixture-job-missing-"))
+  const original = process.env.CODENOMAD_FIXTURE_JOB_EXE
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    process.env.CODENOMAD_FIXTURE_JOB_EXE = path.join(parent, "missing.exe")
+    assert.throws(() => prepareRustFixtureLaunch([root, path.join(root, "identity.json"), "0", "synthetic"], {}),
+      /cargo \+1\.99\.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job/)
+  } finally {
+    if (original === undefined) delete process.env.CODENOMAD_FIXTURE_JOB_EXE
+    else process.env.CODENOMAD_FIXTURE_JOB_EXE = original
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
 test("the fixture SDK rejects foreign create, move, query, and terminal directories before sending", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "cn-fixture-sdk-"))
   try {
@@ -213,7 +228,7 @@ test("daemon launch defaults to offline npm and accepts only a loopback registry
     assert.deepEqual(await readdir(parent), [])
     const root = createFixtureRoot(path.join(parent, "fixture"))
     const prepare = registry => prepareFixtureDaemonEnvironment(cli, root, { npm_config_registry: registry }, root)
-    for (const registry of ["https://registry.npmjs.org/", "http://127.0.0.1:1234/packages", "http://127.0.0.1:1234@elsewhere/"]) {
+    for (const registry of ["https://registry.npmjs.org/", "http://127.0.0.1:0/", "http://127.0.0.1:1234/packages", "http://127.0.0.1:1234@elsewhere/"]) {
       assert.throws(() => prepare(registry), /registry must be loopback/)
     }
     const offline = prepare()
@@ -226,5 +241,10 @@ test("daemon launch defaults to offline npm and accepts only a loopback registry
     const online = prepare("http://127.0.0.1:1234/")
     assert.equal(online.npm_config_registry, "http://127.0.0.1:1234/")
     assert.equal(online.npm_config_offline, "false")
+    for (const defaultPort of ["http://127.0.0.1:80/", "http://127.0.0.1/"]) {
+      const env = prepare(defaultPort)
+      assert.equal(env.npm_config_registry, defaultPort)
+      assert.equal(env.npm_config_offline, "false")
+    }
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })

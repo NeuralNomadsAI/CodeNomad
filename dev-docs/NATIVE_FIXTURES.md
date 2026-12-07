@@ -9,9 +9,10 @@ synthetic provider.
 Plugin-dependent native checks establish the named plugin's readiness in each newly
 admitted Location (its active state, or its own status RPC) before their first RPC.
 
-- Daemon package installs default to offline mode with a loopback registry on port 0. Package fixtures pass the
-  `registry` option (`npm_config_registry`) from `scripts/fixtures/fake-npm-registry.mjs`; it serves what a test
-  publishes and answers 404 for every other name.
+- Daemon package installs default to offline mode with a loopback registry on port 0. Package fixtures pass a
+  loopback URL as the `registry` option (`npm_config_registry`). `scripts/fixtures/fake-npm-registry.mjs` serves
+  packages published by a fixture and answers 404 for other names. `scripts/test-plugin-packages-native.mjs`
+  serves its own versioned packages.
 
 ## Rust server fixtures
 
