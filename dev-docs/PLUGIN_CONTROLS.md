@@ -37,7 +37,7 @@ OpenCode applies ordered activation rules and declarations: `-id` disables, `id`
 
 `packages/server-rs/src/plugin_controls/order.rs` and `packages/server-rs/src/plugin_controls/snapshot.rs` model builtin, SDK and verified discovered IDs first, then daemon-reported document order and each document's array order. An exact native package target can identify its first source even when it failed before exporting an ID. Object-form entries remain declarations and can re-enable the ID they load. Disable rules act on IDs defined before their position.
 
-A positive bare write requires a verified preceding definition or a reserved OpenCode selector. Activation tries removing the scope's verified exact rules, removing and appending, then appending alone. Each candidate must reach the requested state through that scope; an uncertain watcher-lag projection or configuration placeholder permits append only. The Global switch uses the enabled baseline, and Project inherits the resolved Global switch when it has no rule of its own.
+A positive bare write requires a verified preceding definition or a reserved OpenCode selector. Activation tries removing the scope's verified exact rules, removing and appending, then appending alone. Each candidate must reach the requested state through that scope. When the scope's document prefix has no verified definition for the ID, state evaluation treats it as defined at the start so matching disables still count. An uncertain watcher-lag projection or configuration placeholder permits append only. The Global switch uses the enabled baseline, and Project inherits the resolved Global switch when it has no rule of its own.
 
 ## Authority and precedence
 

@@ -40,6 +40,8 @@ The remote gate (`packages/server-rs/src/auth/remote.rs`) admits paired browsers
 
 `packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts` supplies `codenomad_memory` (`list`, `read`, `save`, `delete`) while a live backend lease requests memory. `packages/server-rs/src/extensions/lifecycle.rs` publishes that request when the automation bridge is published and memory is enabled. The plugin reloads its tool registration on request changes; runtimes without tool reload keep the registration and let execution enforce enablement.
 
+Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. The tool nests the save fields in `content` when constructing the bridge operation.
+
 `packages/opencode-plugins/src/opencode/automation-plugin.ts` probes the authenticated loopback bridge for exactly one backend that owns the session. The Rust bridge in `packages/server-rs/src/memory/routes.rs` checks ownership for `memory-probe` and again for the actual operation. Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write.
 
 ## Session instruction synchronization
@@ -54,7 +56,7 @@ The Rust backend checks the authenticated `/openapi.json` for GET on `/api/exper
 
 ### Native child-session admission
 
-The presence-owned memory plugin also awaits a native prompt hook, including children started outside the proxy. The hook requests context for the event's own `sessionID` and awaits the named put/remove before returning, within its two-second budget. The hook remains registered while the backend is present so it can clear stale memory context on disablement. A transport or ownership failure can trigger best-effort cleanup while normal admission continues.
+The presence-owned memory plugin registers a native prompt hook when `session.hook`, `session.instructions.entry.put` and `session.instructions.entry.remove` are callable. This registration check is separate from the backend's OpenAPI check. The hook covers children started outside the proxy, requests context for the event's own `sessionID` and awaits the named put/remove within its two-second budget. It stays registered while the backend is present so it can clear stale memory context on disablement. A transport or ownership failure can trigger best-effort cleanup while normal admission continues.
 
 ## Preferences review, editing and badges
 
