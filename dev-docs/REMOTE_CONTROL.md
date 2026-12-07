@@ -53,6 +53,8 @@ Rune Preferences → Servers and the launcher use the host's `/api/remote-server
 
 `ui.settings.multiBackend` is enabled by default. It gates the reviewed relay operations for paired browsers on Remote Control or direct HTTPS, and also gates local Browse and Connect. Existing relay proofs are unusable while it is disabled. Writes to `ui.remoteServers` require a live principal; on either HTTPS channel they also require a paired browser and enabled `multiBackend`. The guard covers whole-owner writes that remove the list (`packages/server-rs/src/settings/mod.rs`). The browser-device admission for the memory routes additionally requires that flag to be explicitly `true`, independently of the direct HTTPS server-device rule above. See [Agent memory](AGENT_MEMORY.md).
 
+On both HTTPS channels, `/api/meta` sets `serversUsable`, `serversManageable` and `secretEntryAllowed` to true only for a paired browser with `multiBackend` enabled. Rune reads these flags for its server controls (`packages/server-rs/src/meta.rs`, `packages/rune-app/src/settings/host_support.rs`).
+
 Connect takes the destination from the saved profile. When the caller supplies `expected`, the host compares its normalized `baseUrl`, `skipTlsVerify` and optional `ssh.host` to that destination. A mismatch returns HTTP 404 `unknown_server` before sending credentials (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
 When adding a saved server from a pairing link, Rune clears the one-use link from the launcher field before dispatch. It probes and stores the normalized origin in the profile, then passes the link to Connect for the pairing exchange (`packages/rune-app/src/launcher/server_add.rs`).
@@ -101,9 +103,11 @@ The default server-side session expiry is 24 hours idle and seven days absolute;
 
 ### Isolated remote preview capabilities
 
-See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport). Content admission is capability-scoped and cookie-free; the local `PUT /api/remote-control/previews` controls admission on both remote HTTPS channels. Disabling **Web previews** cancels ingress preview streams and revokes device-owned capabilities on both channels (`packages/server-rs/src/previews/mod.rs`). `/api/meta` reports `previewsUnavailable` to remote views.
+Ordinary session preview tokens admit `/previews/<token>/…` content without a device cookie on both HTTPS channels when **Web previews** is enabled and source checks pass. Established ingress transfers, including WebSockets, are tied to the preview's lifetime, the ingress socket and the remote-preview cutoff signal. Ordinary direct HTTPS transfers follow the preview's own lifetime (`packages/server-rs/src/previews/mod.rs`).
 
-`packages/server-rs/src/previews/proxy.rs` rejects preview capability hosts and the isolated listener's port, and checks all resolved answers against local backend and ingress listeners before dialing. Eligible addresses are pinned for the HTTP or WebSocket connection. Saved-profile preview content uses its generation's pinned transport with a content capability; private credentialed calls create and delete the remote token.
+The local `PUT /api/remote-control/previews` controls new admission on both channels. Disabling **Web previews** cuts ingress transfers and revokes device-owned preview capabilities on both channels. `/api/meta` reports `previewsUnavailable` to remote views.
+
+`packages/server-rs/src/previews/proxy.rs` rejects preview capability hosts and the isolated listener's port, and checks all resolved answers against local backend and ingress listeners before dialing. Eligible addresses are pinned for the HTTP or WebSocket connection. Saved-server relay previews use a separate content capability and the saved destination generation's pinned transport; private credentialed calls create and delete the remote token. See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport).
 
 The local SideCar proxy checks its loopback destination port against the host's HTTP, HTTPS and ingress listeners before dialing. On HTTP requests and WebSocket handshakes it removes the configured session cookie, `codenomad_session`, the `codenomad_session_` namespace and `__Host-codenomad_device` from the upstream request, and filters those same names out of response `Set-Cookie` (`packages/server-rs/src/sidecars/proxy.rs`).
 

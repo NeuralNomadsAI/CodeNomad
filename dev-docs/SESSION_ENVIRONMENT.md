@@ -8,7 +8,7 @@ The ordinary session mutation guard (`packages/server-rs/src/opencode/proxy/guar
 
 ## Fresh profile reads at admission
 
-`packages/server-rs/src/opencode/session_environment.rs` opens the resolved configuration file anew for each send. The path can name a custom `.yaml` or `.yml` file (`packages/server-rs/src/settings/document.rs`). The reader rejects a document containing the top-level `preferences` key before looking for the server owner. A genuinely absent file or an accepted document with no server owner or environment map supplies empty overrides; the process environment supplies the base. Clearing an override restores its inherited value, when present. Windows matches names case-insensitively.
+`packages/server-rs/src/opencode/session_environment.rs` opens the resolved configuration file anew for each send. The path can name a custom `.yaml` or `.yml` file (`packages/server-rs/src/settings/document.rs`). The reader rejects a document containing the top-level `preferences` key before looking for the server owner. A genuinely absent file or an accepted document with no server owner or environment map supplies empty overrides; the process environment supplies the base. Clearing an override restores its inherited value, when present. On Windows, the reader matches names using ASCII case folding.
 
 The per-send filter omits names beginning with `CNRS_` and exactly these other names, using ASCII case-insensitive checks for both inherited variables and overrides: `OPENCODE_PASSWORD`, `OPENCODE_SERVER_PASSWORD`, `CODENOMAD_SERVER_PASSWORD`, `CODENOMAD_AUTOMATION_BRIDGE_TOKEN`, `CODENOMAD_BOOTSTRAP_TOKEN`, `OPENCODE_DB`, `XDG_STATE_HOME` and `OPENCODE_CONFIG_CONTENT`. Other valid names, including `OPENCODE_CONFIG_DIR`, pass through.
 

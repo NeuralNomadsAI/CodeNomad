@@ -14,7 +14,7 @@ Native regressions live under `scripts/`, including `test-codemode-jobs-native.m
 
 ### Side questions (`/btw`)
 
-Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text generation and displays the side answer in its own window. Closing the window cancels that request; the composer and transcript retain their ordinary send paths. `scripts/test-session-aside-native.mjs` covers the session generation contract.
+Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text generation and displays the side answer in its own window. Closing the window cancels that request; the composer and transcript retain their ordinary send paths. Side generation leaves the session environment untouched, refuses foreign sessions and schedule carriers, and returns HTTP 409 while the worktree is being removed (`packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs`). `scripts/test-session-aside-native.mjs` covers the session generation contract.
 
 ### Session goal (`/goal`)
 
