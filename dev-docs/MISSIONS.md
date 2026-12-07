@@ -190,6 +190,10 @@ while keeping its task mode uses that scope with `profiles: {}`. The suggested
 configuration title collapses whitespace and fits the 60-character Mission
 title bound.
 
+Rune applies each queued role or task-mode edit only if that setting still
+matches the value the edit was based on. It reloads the defaults after an
+unconfirmed save before allowing further defaults writes.
+
 Rune's [one-time editor](../packages/rune-app/src/missions/one_time/) edits
 objective and notes against the recorded revision, reading separate,
 digest-pinned body streams before enabling the edit. The
@@ -341,8 +345,9 @@ report outcome and outstanding execution. A final report has a disposition and
 compact Mission. Read briefs and complete reports through inspection.
 The catalog is Location-scoped and its slice reads repeat the ownership and live
 catalog checks without reading the journal. `inspect({ list: true })` returns
-newest-first project rows; an oversized task page preserves task and report
-identity while large fields move to content reads.
+newest-first project rows. Paged inspection maps omit `mission.reports`; read
+each task's `report` and `lateReports`. Large fields move to content reads
+while the page preserves task and report identity.
 
 An oversized interruption result keeps `complete`, aggregate totals and as many
 conversation outcomes and descendant counts as fit, omitting descendant session
@@ -405,7 +410,7 @@ open or outstanding withdrawn assignments and points to inspection for more.
   The recipe asks the implementer to observe a regression fail before the fix
   and pass afterward, or explain an absent test seam. A fresh read-only validator
   runs the focused regression separately from the configured checks.
-  For plans with explicit task modes, the final evidence connects diagnosis,
+  When any task has an `executionMode`, the final evidence connects diagnosis,
   independent Standards and Spec reviews, resolution and fresh validation to
   the latest live implementation through task dependencies. A final report
   before any task requires nonblank check evidence and exactly
@@ -585,12 +590,14 @@ preserves that root and its inbox.
 Rune's [Stop confirmation](../packages/rune-app/src/missions/lifecycle_view.rs)
 for a one-time Mission binds the selected target and revision; confirmation
 dispatches only while both still match and Stop remains eligible.
-Native resumption uses stored actor selection and exact receipts; it can tell the
-coordinator which descendants the preceding Pause interrupted and which of
-those are still natively interrupted. Play sends a lifecycle resume input. Its
-prompt asks the coordinator to resume existing queued assignments without
-duplicating them, and to re-delegate or continue interrupted descendants'
-unfinished tasks as needed. Any re-delegation is a separate coordinator action.
+Play uses the stored actor selection and sends a lifecycle resume input. It
+asks the coordinator to resume existing queued assignments without duplicating
+them. The graceful-Pause context uses only the recorded Pause and asks the
+coordinator to read the last results and pick up unfinished conversations
+where they stopped. After immediate Pause, the prompt can use interruption
+receipts and a fresh family read to name descendants that are still interrupted
+and ask the coordinator to re-delegate or continue their unfinished work as
+needed. Any re-delegation is a separate coordinator action.
 Graceful Pause persists without native targets and constrains future model
 turns in the owned family. Rune offers **Interrupt now** when a paused Mission
 has a recorded graceful Pause and positive evidence that work is still in

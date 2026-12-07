@@ -118,7 +118,10 @@ An inherited descendant with no expected passage input can qualify through an
 unchanged proof: the saved latest message ID and sequence and the exact durable
 `event_sequence` watermark must match. This still requires family quiescence.
 The live read fails when `Session.active` exceeds 4,096 entries or any Form,
-permission or Shell inventory exceeds 1,024 entries.
+permission or Shell inventory exceeds 1,024 entries. The
+[durable background job read](../packages/opencode-plugins/src/opencode/missions/native-source-fence.ts)
+also makes coverage unavailable if it finds more than 1,024 records or any
+malformed recovery record.
 Sessionless Forms and permission requests, and running Shells without a
 correlated owner, block a quiescence finding.
 An unresolved restart claim or a completed child's undelivered background

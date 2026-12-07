@@ -128,14 +128,14 @@ metadata includes configuration and time generations and the first-Play
 input digest. Journal-only one-time maps continue through their journal controls
 with the same stored representation.
 
-Stored schedule documents are read by the
-[calendar operation](../packages/server-rs/src/missions/calendars.rs). A native
-`SessionNotFoundError` with HTTP 404 drops the coordinator selection from the
-configuration used for preparation. The backend creates native Automations
-from an eligible stored configuration under the same ID and sends separate
-Pause requests. Unsupported criteria produce a new prepared one-time Mission.
-The backend attempts to delete the stored schedule's Automations and tombstones
-the schedule, then resumes the calendar if the schedule was running. Busy
-schedules wait for a later operation. The runner reads checkpoints, run history
-and launch counts from its own calendar slot; a new slot starts with empty
-history and zero launches.
+The [calendar operation](../packages/server-rs/src/missions/calendars.rs) keeps
+the rules of an existing calendar with the same ID. Otherwise the backend
+creates native Automations from an eligible stored configuration and pauses them
+with separate requests. A native `SessionNotFoundError` with HTTP 404 drops
+the coordinator selection from the configuration used for preparation.
+Unsupported criteria produce a new prepared one-time Mission. The backend
+attempts to delete the stored schedule's Automations and tombstones the
+schedule, then resumes an existing or newly created calendar only if the
+stored schedule was running and unblocked. Busy schedules wait for a later
+operation. The runner reads checkpoints, run history and launch counts from
+its own calendar slot; a new slot starts with empty history and zero launches.
