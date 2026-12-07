@@ -14,7 +14,7 @@ Bir görüşmedeki `localhost` veya `127.0.0.1` bağlantısına tıklamak, öniz
 
 Sohbete döndüğünüzde veya yerel önizlemeyi aynı penceredeki başka bir sekmeye taşıdığınızda açık sayfa korunur.
 
-Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Kayan pencere** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini tekrar seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Kayan pencere görünür ve simge durumuna küçültülmemiş olduğu sürece ajan tarayıcı otomasyonu bağlı kalır. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir.
+Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Kayan pencere** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini tekrar seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Ajanlar, kayan pencere simge durumuna küçültülse bile önizlemeyi kullanabilir. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir.
 
 Her sekme sohbet/önizleme seçimini kaydeder; oturum ortak URL'yi, görünüm şablonunu ve geçmişi kaydeder. Kaydedilen sayfalar yalnızca oturum tarayıcısını açıkça yeniden açtığınızda yüklenir. URL'ler ve imleç saklanır; canlı formlar, DOM, POST gövdeleri ve JavaScript belleği belgeyle birlikte sona erer. Geçmiş, oturum başına 32 URL ve ortak pencere bütçesiyle sınırlıdır; eski girişler kırpılabilir. URL geri yüklendiğinde sayfa yeniden yüklenebilir.
 
@@ -36,7 +36,7 @@ Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındak
 
 Her oturumun tek bir yerel önizlemesi vardır. Yinelenen sekmede **Önizleme başka bir sekmede açık** görünürse **Sekmeye git** seçeneğini kullanın veya aynı pencere içinde taşımak için **Burada aç** seçeneğini seçin. Önceki sekme aynı mesajı gösterir. Önizlemenin bulunduğu sekmeyi kapattığınızda önizlemeyi başka bir sekmede açabilirsiniz.
 
-Bir masaüstü penceresi bir konuşmayı gösterdiği sürece, konuşmanın ajanları OpenCode'un tarayıcı araçlarıyla (OpenCode 2.4 veya üzeri) konuşmanın görünür yerel önizlemesini açabilir, önizlemede gezinebilir ve anlık görüntü alabilir. Ajan önizlemeyi bulunduğu sekmede, açık değilse oturum için en son kullanılan sekmede açar. Sayfa eylemleri görünür yerel önizlemeye uygulanır. Sayfalar, gördüğünüz önizlemede olduğu gibi bu bilgisayarın ağı üzerinden yüklenir; bu yüzden OpenCode WSL'de çalışsa bile `localhost` bu bilgisayardır.
+Proje masaüstü uygulamasına bağlıyken ajanlar OpenCode'un tarayıcı araçlarıyla (2.4 veya üzeri) kendi oturumlarının önizlemesini açabilir, sayfalarda gezinebilir ve anlık görüntü alabilir. Proje veya konuşma değiştiğinde önizleme aynı sayfayı korur. Windows'ta giriş ve PNG yakalama arka planda da çalışır. WebView2, önizleme gizliyken bir işlemi reddederse tekrar denemeden önce önizlemeyi gösterip sayfayı inceleyin. Yerel bir önizlemede OpenCode WSL'de çalışsa bile `localhost` bu bilgisayarı ifade eder.
 
 Ajan önizlemede işlem yapmadan veya ekran görüntüsü almadan önce bir anlık görüntü alır. Önizleme değişirse komut başka bir önizlemeyi kullanmak yerine durur.
 
@@ -44,8 +44,8 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 
 | İstemci | Önizleme uygulaması | Ajan tarayıcı otomasyonu | Mobil ön ayarlar |
 | --- | --- | --- | --- |
-| Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Görünür oturum önizlemesini açma, gezinme ve anlık görüntü alma. Önizleme doğrudan yükleniyorsa ana sayfada veya referansla belirtilen öğe üzerinde JavaScript (`browser.evaluate`) çalıştırma. | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
-| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Görünür sahip olunan oturum önizlemesi için açma, gezinme ve anlık görüntü | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
+| Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü, yerel giriş, PNG yakalama ve dosya alanından yükleme. JavaScript (`browser.evaluate`) doğrudan önizlemelerde kullanılabilir. | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
+| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü ve betikle seçim. Yerel fare ve klavye girişi, PNG yakalama, dosya yükleme ve JavaScript değerlendirmesi desteklenmez. | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
 | Android uygulaması | Gömülü Android WebView önizlemesi | Yerel masaüstü önizleme hedefi yok | Kullanılabilir önizleme alanına sığar |
 | Web tarayıcısı / uzak görünüm | Alternatif iframe görünümü | Yerel masaüstü önizleme hedefi yok | Yalnızca boyutlar |
 

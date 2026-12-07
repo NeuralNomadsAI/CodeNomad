@@ -1044,10 +1044,36 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
 
 pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    s.preview
+        .native_browser_hold
+        .forget_session(session_id, None);
+    remove_session_preview(s, session_id);
+    sync(s);
+}
+
+pub(crate) fn on_catalogue_session_deleted(
+    s: &mut State,
+    session_id: &str,
+    tab: &str,
+    backend: &Backend,
+) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    s.preview
+        .native_browser_hold
+        .forget_session(session_id, Some(backend));
+    let _ = backend;
+    if s.preview
+        .owners
+        .get(session_id)
+        .is_some_and(|owner| owner.window == MAIN_WINDOW_ID && owner.instance_id == tab)
     {
-        s.preview.parked.remove(session_id);
-        s.preview.native_browser_hold.forget_session(session_id);
+        remove_session_preview(s, session_id);
     }
+}
+
+fn remove_session_preview(s: &mut State, session_id: &str) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    s.preview.parked.remove(session_id);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if detached::is_detached(s, session_id) {
         detached::take(s);
@@ -1064,7 +1090,6 @@ pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
     }
-    sync(s);
 }
 
 pub(crate) fn on_sidecar_updated(s: &mut State, owner: Option<&str>, updated: &SideCar) {
@@ -1298,6 +1323,8 @@ pub(crate) fn sync(s: &mut State) {
             &url,
             restricted,
             auth_ref,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            preset,
             s.wake.clone(),
         );
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

@@ -281,21 +281,32 @@ pub(super) fn sync(s: &mut State) {
         entry.native_history_known = false;
         entry.native_restore = Some(entry.history.clone());
     }
-    detached
-        .platform
-        .ensure(Some(&detached.window), key, &url, restricted, None, wake);
+    let preset = s
+        .preview
+        .sessions
+        .get(&detached.session_id)
+        .map(|entry| entry.viewport)
+        .unwrap_or_default();
+    detached.platform.ensure(
+        Some(&detached.window),
+        key,
+        &url,
+        restricted,
+        None,
+        preset,
+        wake,
+    );
     let entry = s.preview.sessions.get(&detached.session_id);
     detached
         .platform
         .set_site(entry.and_then(super::SessionPreview::site));
     let error = entry.is_some_and(|entry| entry.error.is_some());
-    let preset = entry.map(|entry| entry.viewport).unwrap_or_default();
     let visible = shown && !error && detached.bounds.is_some();
     let bounds = detached.bounds.map(|rect| rect.map(|value| value * zoom));
     detached
         .platform
         .sync_geometry(Some(&detached.window), bounds, visible, preset);
-    detached.platform.ensure_hidden_bounds();
+    detached.platform.ensure_hidden_bounds(preset);
 }
 
 enum Authority {

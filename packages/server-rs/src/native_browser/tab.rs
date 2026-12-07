@@ -27,7 +27,8 @@ pub(super) struct Tab<'a> {
     registration: Option<String>,
     target: Option<String>,
     window: Option<Uuid>,
-    open_window: Option<Uuid>,
+    // Outer None refuses open; Some(None) names the native parent channel.
+    open_window: Option<Option<Uuid>>,
     ambiguous: bool,
     details: Value,
     diagnostics: Diagnostics,
@@ -61,7 +62,7 @@ impl<'a> Tab<'a> {
     pub(super) async fn refresh(&mut self, owners: &[String]) {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let session = self.session;
-        let mut order: Vec<_> = windows.iter().map(|(id, _)| *id).collect();
+        let order: Vec<_> = windows.iter().map(|(id, _)| *id).collect();
         let parent = legacy;
         let mut probes: FuturesUnordered<_> = windows
             .into_iter()
@@ -78,29 +79,40 @@ impl<'a> Tab<'a> {
             .collect();
         let mut next = None;
         let mut admitted = Vec::new();
+        let mut preview_owner = None;
+        let mut missing_probe = false;
+        let mut parent_admitted = false;
         self.ambiguous = false;
         while let Some((id, result)) = probes.next().await {
             let Ok(value) = result else {
+                missing_probe = true;
                 continue;
             };
-            if let Some(id) = id
-                && value["owns"] == true
-            {
-                admitted.push(id);
-            }
-            if value["available"] == true
-                && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512)
-            {
-                if next.is_some() {
+            if value["hasPreview"] == true || value["available"] == true {
+                if preview_owner.replace(id).is_some() {
                     self.ambiguous = true;
                     next = None;
                     break;
                 }
+            }
+            match id {
+                Some(id) if value["owns"] == true => admitted.push(id),
+                None if value["owns"] != false => parent_admitted = true,
+                _ => {}
+            }
+            if value["available"] == true
+                && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512)
+            {
                 next = Some((id, value));
             }
         }
         drop(probes);
-        self.open_window = order.drain(..).find(|id| admitted.contains(id));
+        self.open_window = preview_owner.or_else(|| {
+            if missing_probe {
+                return None;
+            }
+            order.into_iter().find(|id| admitted.contains(id)).map(Some).or_else(|| parent_admitted.then_some(None))
+        });
         let Some((window, next)) = next else {
             self.target = None;
             self.window = None;
@@ -150,7 +162,11 @@ impl<'a> Tab<'a> {
         if self.ambiguous {
             return Err("Several previews match this session".into());
         }
-        let id = if opening && self.target.is_none() { self.open_window } else { self.window };
+        let id = if opening {
+            self.open_window.ok_or("Could not verify the session's preview owner. Reconnect its project and retry.")?
+        } else {
+            self.window
+        };
         let chosen = id.and_then(|id| windows.iter().find(|(candidate, _)| *candidate == id));
         if let Some((_, window)) = chosen {
             let mut params = json!({"sessionID":self.session,"workspaceIDs":owners,"command": command});

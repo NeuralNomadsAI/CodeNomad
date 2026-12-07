@@ -75,15 +75,9 @@ pub(crate) fn browser_sessions<'a>(s: &'a State, tab: &str) -> impl Iterator<Ite
         .workspace
         .as_ref()
         .and_then(|ui| ui.entries.iter().find(|e| e.key == tab));
-    entry.into_iter().flat_map(|entry| {
-        let selected = match &entry.saved {
-            Tab::Workspace(saved) => saved.active_session_id.as_deref(),
-            _ => None,
-        };
-        selected
-            .into_iter()
-            .chain(entry.idle_markers.live_sessions())
-    })
+    entry
+        .into_iter()
+        .flat_map(|entry| entry.idle_markers.live_sessions())
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

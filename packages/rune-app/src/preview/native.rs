@@ -186,6 +186,7 @@ impl PlatformHost {
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,
+        preset: Preset,
         wake: codenomad_client::Wake,
     ) {
         if self.active_key.as_ref() == Some(&key)
@@ -237,6 +238,7 @@ impl PlatformHost {
             storage_directory: storage.storage_directory,
             data_store_identifier: storage.data_store_identifier,
             initial_url: url.to_owned(),
+            initial_mobile: preset.mobile(),
             restricted,
             initial_cookies,
             allowed_path_prefix,
@@ -308,10 +310,11 @@ impl PlatformHost {
     }
 
     /// CDP layout, hit testing and captures need a nonzero viewport even before Rune measures one.
-    pub(super) fn ensure_hidden_bounds(&mut self) {
+    pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
         if !self.has_bounds
             && let Some(view) = &mut self.view
-            && let Some([width, height]) = Preset::Desktop.dimensions()
+            && let Some([width, height]) =
+                preset.dimensions().or_else(|| Preset::Desktop.dimensions())
         {
             self.has_bounds = view
                 .set_bounds(

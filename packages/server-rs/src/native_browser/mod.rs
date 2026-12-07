@@ -58,6 +58,7 @@ struct Hold {
     session: String,
     expires: Instant,
     sequence: u64,
+    idle: bool,
     channel: Option<Arc<channel::Window>>,
 }
 
@@ -109,7 +110,21 @@ impl Registry {
                 && !self.views.iter().any(|(key, hold)| *key != id && hold.session == previous.session)
         });
         if self.sessions.len() >= MAX_SESSIONS && !self.sessions.contains_key(&body.session_id) && !replaces_session {
-            return Err("Too many attached browser sessions");
+            let victim = self
+                .views
+                .values()
+                .filter(|hold| !body.idle && hold.idle)
+                .filter(|candidate| {
+                    self.views
+                        .values()
+                        .filter(|hold| hold.session == candidate.session)
+                        .all(|hold| hold.idle && hold.channel.as_ref().is_some_and(|window| window.can_preempt()))
+                })
+                .min_by_key(|hold| hold.sequence)
+                .map(|hold| hold.session.clone())
+                .ok_or("Too many attached browser sessions")?;
+            self.views.retain(|_, hold| hold.session != victim);
+            self.sync(now);
         }
         if let Some(previous) = self.views.get_mut(&id)
             && previous.session == body.session_id
@@ -117,6 +132,7 @@ impl Registry {
             && previous.channel.is_some() == rune
         {
             previous.expires = now + HOLD;
+            previous.idle = body.idle;
             return Ok(());
         }
         self.sequence += 1;
@@ -127,6 +143,7 @@ impl Registry {
                 session: body.session_id,
                 expires: now + HOLD,
                 sequence: self.sequence,
+                idle: body.idle,
                 channel: rune.then(|| Arc::new(channel::Window::default())),
             },
         );
@@ -214,6 +231,8 @@ impl Holds {
 struct Target {
     workspace_id: String,
     session_id: String,
+    #[serde(default)]
+    idle: bool,
 }
 
 fn hold_id(raw: &str) -> Result<Uuid, Error> {

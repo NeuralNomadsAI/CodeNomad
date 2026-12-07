@@ -1,6 +1,9 @@
 //! One receiver per leased Rune window, including windows attached to the backend of another Rune process.
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -28,10 +31,13 @@ pub(super) struct Window {
     pending: Mutex<Option<Pending>>,
     notify: Notify,
     ended: CancellationToken,
+    has_preview: AtomicBool,
 }
 
 struct Pending {
     id: Uuid,
+    probe: bool,
+    open: bool,
     request: Option<Value>,
     reply: oneshot::Sender<Reply>,
 }
@@ -44,6 +50,10 @@ enum Reply {
 }
 
 impl Window {
+    pub(super) fn can_preempt(&self) -> bool {
+        self.pending.lock().unwrap().is_none() && !self.has_preview.load(Ordering::Acquire)
+    }
+
     pub(super) fn retire(&self) {
         self.ended.cancel();
     }
@@ -59,6 +69,8 @@ impl Window {
             let deadline = crate::shared::now_ms().saturating_add(timeout.as_millis() as u64);
             *slot = Some(Pending {
                 id,
+                probe: method == "browser.probe",
+                open: method == "browser.execute" && params["command"]["action"] == "open",
                 request: Some(json!({ "id": id, "method": method, "params": params, "deadline": deadline })),
                 reply,
             });
@@ -106,7 +118,17 @@ impl Window {
         {
             return false;
         }
-        pending.take().unwrap().reply.send(reply).is_ok()
+        let accepted = pending.take().unwrap();
+        if let Reply::Ok { value } = &reply {
+            if accepted.open || accepted.probe && value["available"] == true {
+                self.has_preview.store(true, Ordering::Release);
+            } else if accepted.probe
+                && let Some(has_preview) = value["hasPreview"].as_bool()
+            {
+                self.has_preview.store(has_preview, Ordering::Release);
+            }
+        }
+        accepted.reply.send(reply).is_ok()
     }
 }
 

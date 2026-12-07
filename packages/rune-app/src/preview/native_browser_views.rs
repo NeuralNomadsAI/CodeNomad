@@ -39,7 +39,13 @@ pub(super) fn select(s: &mut State, kind: ViewKind, id: &str) {
 
 pub(super) fn prepare(s: &mut State, session: &str) {
     if s.preview.is_target(ViewKind::WebPreview, session) {
-        s.preview.platform.ensure_hidden_bounds();
+        let preset = s
+            .preview
+            .sessions
+            .get(session)
+            .map(|entry| entry.viewport)
+            .unwrap_or_default();
+        s.preview.platform.ensure_hidden_bounds(preset);
     } else {
         s.preview.parked.entry(session.to_owned()).or_default();
         sync(s, session);
@@ -69,10 +75,11 @@ pub(super) fn sync(s: &mut State, session: &str) {
         &entry.resolved_url,
         entry.restricted,
         None,
+        entry.viewport,
         s.wake.clone(),
     );
     host.set_site(entry.site());
-    host.ensure_hidden_bounds();
+    host.ensure_hidden_bounds(entry.viewport);
 }
 
 pub(super) fn proxy_ready(s: &mut State, session: &str, url: &str) {

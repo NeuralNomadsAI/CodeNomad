@@ -1,5 +1,6 @@
 //! Browser leases for connected project tabs, including their background conversations.
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 use codenomad_client::{
     Receiver, Sender, bounded,
@@ -14,6 +15,7 @@ use super::native_browser_bridge::Delivery;
 use crate::{State, backend::Backend, platform};
 
 const RENEW: Duration = Duration::from_secs(15);
+const RECENT_ACTIVITY: Duration = Duration::from_secs(60);
 const SERVE_RETRY_BASE: Duration = Duration::from_millis(500);
 const SERVE_RETRY_MAX: Duration = Duration::from_secs(32);
 // Match the backend's native_browser::MAX_SESSIONS attachment budget.
@@ -35,6 +37,8 @@ pub(crate) struct ViewHold(Option<Active>);
 
 struct Active {
     backend: Backend,
+    idle: watch::Sender<bool>,
+    recent_until: Option<Instant>,
     stop: Sender<()>,
     done: Receiver<()>,
 }
@@ -47,13 +51,20 @@ pub(super) fn same_target(a: &Backend, b: &Backend) -> bool {
 }
 
 impl ViewHold {
-    pub(super) fn sync(&mut self, desired: Option<Backend>, delivery: Option<Delivery>) {
-        if self
+    fn sync(&mut self, desired: Option<Backend>, delivery: Option<Delivery>, idle: bool) {
+        if let Some((active, _)) = self
             .0
             .as_ref()
             .zip(desired.as_ref())
-            .is_some_and(|(active, desired)| same_target(&active.backend, desired))
+            .filter(|(active, desired)| same_target(&active.backend, desired))
         {
+            active.idle.send_if_modified(|previous| {
+                if *previous == idle {
+                    return false;
+                }
+                *previous = idle;
+                true
+            });
             return;
         }
         self.0.take();
@@ -62,6 +73,7 @@ impl ViewHold {
         {
             let (stop, stopped) = bounded(1);
             let (completed, done) = bounded(1);
+            let (priority, idle) = watch::channel(idle);
             let connection = backend.clone();
             platform::spawn(async move {
                 let channel = delivery.map(|delivery| {
@@ -71,7 +83,7 @@ impl ViewHold {
                         async move { serve(&connection, &id, stopped, Some(delivery)).await },
                     )
                 });
-                maintain(&connection, &id, stopped, RENEW).await;
+                maintain(&connection, &id, stopped, RENEW, idle).await;
                 if let Some(channel) = channel {
                     channel.abort();
                 }
@@ -79,6 +91,8 @@ impl ViewHold {
             });
             self.0 = Some(Active {
                 backend,
+                idle: priority,
+                recent_until: None,
                 stop,
                 done,
             });
@@ -115,22 +129,39 @@ async fn serve(backend: &Backend, id: &str, stopped: Receiver<()>, delivery: Opt
     }
 }
 
-async fn maintain(backend: &Backend, id: &str, stopped: Receiver<()>, renew: Duration) {
+async fn maintain(
+    backend: &Backend,
+    id: &str,
+    stopped: Receiver<()>,
+    renew: Duration,
+    mut idle: watch::Receiver<bool>,
+) {
     if stopped.is_closed() {
         return;
     }
     let mut consecutive_errors: u32 = 0;
     loop {
-        if hold_native_browser(backend, id).await.is_ok() {
+        let is_idle = *idle.borrow_and_update();
+        if hold_native_browser(backend, id, is_idle).await.is_ok() {
             consecutive_errors = 0;
         } else {
             consecutive_errors = consecutive_errors.saturating_add(1);
         }
         let next = tokio::time::Instant::now() + hold_retry_delay(renew, consecutive_errors);
         // Finish a sent PUT before DELETE so a slow renewal cannot resurrect a retired view.
-        if stopped.is_closed() || tokio::time::timeout_at(next, stopped.recv()).await.is_ok() {
-            let _ = release_native_browser(backend, id).await;
-            return;
+        tokio::select! {
+            biased;
+            _ = stopped.recv() => {
+                let _ = release_native_browser(backend, id).await;
+                return;
+            }
+            changed = idle.changed() => {
+                if changed.is_err() {
+                    let _ = release_native_browser(backend, id).await;
+                    return;
+                }
+            }
+            _ = tokio::time::sleep_until(next) => {}
         }
     }
 }
@@ -192,12 +223,28 @@ impl SessionHolds {
         });
     }
 
-    pub(super) fn forget_session(&mut self, session: &str) {
+    pub(super) fn forget_session(&mut self, session: &str, backend: Option<&Backend>) {
         self.0.retain(|(_, hold)| {
-            hold.0
-                .as_ref()
-                .is_some_and(|active| active.backend.session != session)
+            hold.0.as_ref().is_some_and(|active| {
+                active.backend.session != session
+                    || backend.is_some_and(|source| {
+                        source.base != active.backend.base
+                            || !source.client.same_connection(&active.backend.client)
+                    })
+            })
         });
+    }
+
+    pub(super) fn note_activity(&mut self, backend: &Backend, tx: &mut rune::Tx) {
+        if let Some(active) = self
+            .0
+            .iter_mut()
+            .filter_map(|(_, hold)| hold.0.as_mut())
+            .find(|hold| same_target(&hold.backend, backend))
+        {
+            active.recent_until = Some(Instant::now() + RECENT_ACTIVITY);
+            tx.wake_after(RECENT_ACTIVITY);
+        }
     }
 }
 
@@ -250,28 +297,24 @@ pub(crate) fn sync(s: &mut State) {
         return;
     }
     let mut previous = std::mem::take(&mut s.preview.native_browser_hold.0);
-    let mut desired: Vec<(String, Backend)> = Vec::new();
-    let mut admit = |tab: &str, backend: Backend| {
+    let mut desired: Vec<(String, Backend, bool)> = Vec::new();
+    let mut admit = |tab: &str, backend: Backend, idle: bool| {
         if !backend.session.is_empty()
-            && !desired.iter().any(|(_, b)| same_target(b, &backend))
+            && !desired.iter().any(|(_, b, _)| same_target(b, &backend))
             && desired
                 .iter()
-                .filter(|(_, b)| b.base == backend.base)
+                .filter(|(_, b, _)| b.base == backend.base)
                 .take(SESSION_LIMIT)
                 .count()
                 < SESSION_LIMIT
         {
-            desired.push((tab.to_owned(), backend));
+            desired.push((tab.to_owned(), backend, idle));
         }
     };
-    let active_tab = super::active_tab_key(s);
-    if let Some(backend) = target(s).filter(|b| !super::detached::is_detached(s, &b.session)) {
-        admit(&active_tab, backend);
-    }
     if let Some(backend) = super::detached::hold_target(s)
         && let Some(detached) = &s.preview.detached
     {
-        admit(&detached.tab_key, backend);
+        admit(&detached.tab_key, backend, false);
     }
     let projects: Vec<_> = crate::workspace::browser_projects(s).collect();
     for (tab, project) in &projects {
@@ -280,7 +323,7 @@ pub(crate) fn sync(s: &mut State) {
         sessions.dedup();
         for session in sessions {
             if !super::detached::is_detached(s, session) {
-                admit(tab, scoped_backend(project, session));
+                admit(tab, scoped_backend(project, session), false);
             }
         }
     }
@@ -289,24 +332,28 @@ pub(crate) fn sync(s: &mut State) {
         sessions.sort_unstable();
         for session in sessions {
             if !super::detached::is_detached(s, session) {
-                admit(tab, scoped_backend(project, session));
+                admit(tab, scoped_backend(project, session), false);
             }
         }
     }
-    // Keep an idle conversation's attachment while there is room, including across tab switches.
+    let now = Instant::now();
     for (tab, hold) in &previous {
         let Some(active) = &hold.0 else { continue };
         let b = &active.backend;
-        if !super::detached::is_detached(s, &b.session)
+        if active.recent_until.is_some_and(|until| until > now)
+            && !super::detached::is_detached(s, &b.session)
             && projects.iter().any(|(key, project)| {
                 *key == tab && same_target(&scoped_backend(project, &b.session), b)
             })
         {
-            admit(tab, b.clone());
+            admit(tab, b.clone(), false);
         }
     }
+    if let Some(backend) = target(s).filter(|b| !super::detached::is_detached(s, &b.session)) {
+        admit(&super::active_tab_key(s), backend, true);
+    }
     let mut next: Vec<(String, ViewHold)> = Vec::new();
-    for (tab, backend) in desired {
+    for (tab, backend, idle) in desired {
         let mut hold = previous
             .iter_mut()
             .find(|(_, hold)| {
@@ -315,7 +362,7 @@ pub(crate) fn sync(s: &mut State) {
                     .is_some_and(|active| same_target(&active.backend, &backend))
             })
             .map_or_else(ViewHold::default, |(_, hold)| std::mem::take(hold));
-        hold.sync(Some(backend), delivery.clone());
+        hold.sync(Some(backend), delivery.clone(), idle);
         next.push((tab, hold));
     }
     s.preview.native_browser_hold.0 = next;
@@ -398,21 +445,21 @@ mod tests {
             let mut s = shown(&format!("http://{}/", listener.local_addr().unwrap()));
             let mut first = target(&s).unwrap();
             let mut hold = ViewHold::default();
-            hold.sync(Some(first.clone()), None);
+            hold.sync(Some(first.clone()), None, false);
             let (put, body) = request(&listener).await;
             assert_eq!(body["sessionId"], "ses_first");
             let old = put.strip_prefix("PUT ").unwrap();
             s.stream_offline = true;
-            hold.sync(target(&s), None);
+            hold.sync(target(&s), None, false);
             assert_eq!(request(&listener).await.0, format!("DELETE {old}"));
 
             s.stream_offline = false;
-            hold.sync(target(&s), None);
+            hold.sync(target(&s), None, false);
             let (put, _) = request(&listener).await;
             first.session = "ses_second".into();
             crate::workspace::bound(&mut s, &first);
             s.composer.picker.bind(first);
-            hold.sync(target(&s), None);
+            hold.sync(target(&s), None, false);
             let (a, b) = (request(&listener).await, request(&listener).await);
             assert!([&a.0, &b.0].contains(&&put.replacen("PUT ", "DELETE ", 1)));
             assert_eq!(
@@ -422,7 +469,7 @@ mod tests {
 
             s.screen.launcher_mut().unwrap().connection =
                 Some(Backend::unauthenticated("https://remote.invalid/").unwrap());
-            hold.sync(target(&s), None);
+            hold.sync(target(&s), None, false);
             assert!(request(&listener).await.0.starts_with("DELETE "));
             s.screen.show_launcher();
             assert!(target(&s).is_none());
@@ -430,13 +477,14 @@ mod tests {
     }
 
     #[test]
-    fn background_activity_acquires_a_hold_and_selection_changes_reuse_it() {
+    fn background_activity_keeps_its_hold_and_switching_releases_an_unused_one() {
         platform::block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let mut s = shown(&format!("http://{}/", listener.local_addr().unwrap()));
             sync(&mut s);
             let (first, body) = request(&listener).await;
             assert_eq!(body["sessionId"], "ses_first");
+            assert_eq!(body["idle"], true);
 
             crate::workspace::fixture_session_marker(
                 &mut s,
@@ -447,24 +495,34 @@ mod tests {
             sync(&mut s);
             let (mission, body) = request(&listener).await;
             assert_eq!(body["sessionId"], "ses_mission");
+            assert_eq!(body["idle"], false);
             let (mut second, _) = docked_target(&s, "ses_mission", |_| true).unwrap();
             second.session = "ses_second".into();
             crate::workspace::bound(&mut s, &second);
             s.composer.picker.bind(second);
             sync(&mut s);
-            let (second, body) = request(&listener).await;
-            assert_eq!(body["sessionId"], "ses_second");
+            let requests = [request(&listener).await, request(&listener).await];
+            assert!(
+                requests
+                    .iter()
+                    .any(|(line, _)| line == &first.replacen("PUT ", "DELETE ", 1))
+            );
+            let second = &requests
+                .iter()
+                .find(|(_, body)| body["sessionId"] == "ses_second")
+                .unwrap()
+                .0;
             assert!(docked_target(&s, "ses_mission", |_| true).is_some());
-            assert!(docked_target(&s, "ses_first", |_| true).is_some());
+            assert!(docked_target(&s, "ses_first", |_| true).is_none());
             assert!(docked_target(&s, "ses_unknown", |_| true).is_none());
             s.stream_offline = true;
             assert!(docked_target(&s, "ses_mission", |_| true).is_none());
             sync(&mut s);
             let mut releases = Vec::new();
-            for _ in 0..3 {
+            for _ in 0..2 {
                 releases.push(request(&listener).await.0);
             }
-            for put in [first, mission, second] {
+            for put in [&mission, second] {
                 assert!(releases.contains(&put.replacen("PUT ", "DELETE ", 1)));
             }
         });
@@ -517,7 +575,7 @@ mod tests {
             s.composer.picker.bind(relayed);
 
             let mut hold = ViewHold::default();
-            hold.sync(target(&s), None);
+            hold.sync(target(&s), None, false);
             let (put, body) = request(&listener).await;
             assert!(
                 put.starts_with("PUT /api/backends/a/api/native-browser/holds/"),
@@ -537,9 +595,10 @@ mod tests {
             )))
             .unwrap();
             let (tx, rx) = bounded(1);
+            let (_priority, idle) = watch::channel(false);
             let id = random_uuid_v4().unwrap();
             let task = tokio::spawn(async move {
-                maintain(&backend, &id, rx, Duration::from_millis(50)).await
+                maintain(&backend, &id, rx, Duration::from_millis(50), idle).await
             });
             let put = request(&listener).await;
             assert_eq!(request(&listener).await, put);

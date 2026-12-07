@@ -17,11 +17,22 @@ pub(super) struct Mobile {
     closed: bool,
     failed: bool,
     needs_reload: bool,
+    startup: Option<Box<dyn FnOnce(bool)>>,
 }
 
 type Commands = VecDeque<(&'static str, Value)>;
 
 impl Mobile {
+    pub(super) fn initialize(
+        state: &Rc<RefCell<Self>>,
+        view: &ICoreWebView2,
+        size: [u32; 2],
+        done: impl FnOnce(bool) + 'static,
+    ) {
+        state.borrow_mut().startup = Some(Box::new(done));
+        Self::request(state, view, Some(Profile { size, scale: 1.0 }));
+    }
+
     pub(super) fn request(
         state: &Rc<RefCell<Self>>,
         view: &ICoreWebView2,
@@ -39,6 +50,7 @@ impl Mobile {
 
     pub(super) fn close(&mut self) {
         self.closed = true;
+        self.startup = None;
     }
 
     fn apply(state: &Rc<RefCell<Self>>, view: &ICoreWebView2) {
@@ -79,7 +91,7 @@ impl Mobile {
             let Ok(config) =
                 serde_json::from_str::<Value>(include_str!("../../assets/browser-emulation.json"))
             else {
-                state.borrow_mut().busy = false;
+                Self::fail(state, view, desired);
                 return;
             };
             commands.push_back(("Emulation.setDeviceMetricsOverride", json!({
@@ -92,11 +104,11 @@ impl Mobile {
             })));
             if !resize_only {
                 let Some(version) = version(view) else {
-                    state.borrow_mut().busy = false;
+                    Self::fail(state, view, desired);
                     return;
                 };
                 let Some(user_agent) = config["userAgent"].as_str() else {
-                    state.borrow_mut().busy = false;
+                    Self::fail(state, view, desired);
                     return;
                 };
                 commands.extend([
@@ -128,15 +140,21 @@ impl Mobile {
             return;
         }
         let Some((method, params)) = commands.pop_front() else {
-            let should_reload = {
+            let (startup, should_reload) = {
                 let mut s = state.borrow_mut();
                 s.applied = profile;
                 s.busy = false;
                 s.failed = false;
                 s.needs_reload |= reload;
-                s.desired == profile && std::mem::take(&mut s.needs_reload)
+                let ready = s.desired == profile;
+                (
+                    if ready { s.startup.take() } else { None },
+                    ready && std::mem::take(&mut s.needs_reload),
+                )
             };
-            if should_reload {
+            if let Some(done) = startup {
+                done(true);
+            } else if should_reload {
                 // This callback runs on the controller's STA and only touches its own view.
                 let _ = unsafe { view.Reload() };
             }
@@ -171,13 +189,15 @@ impl Mobile {
     }
 
     fn fail(state: &Rc<RefCell<Self>>, view: &ICoreWebView2, profile: Option<Profile>) {
-        let superseded = {
+        let (startup, superseded) = {
             let mut s = state.borrow_mut();
             s.busy = false;
             s.failed = true;
-            s.desired != profile
+            (s.startup.take(), s.desired != profile)
         };
-        if superseded {
+        if let Some(done) = startup {
+            done(false);
+        } else if superseded {
             Self::apply(state, view);
         }
     }

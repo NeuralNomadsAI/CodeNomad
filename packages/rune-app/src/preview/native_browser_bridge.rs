@@ -854,7 +854,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 params,
                 binding: backend.clone(),
                 view,
-                session: backend.session,
+                session: backend.session.clone(),
                 registration,
                 document,
                 expires,
@@ -862,6 +862,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 file_chooser_intercepted: false,
                 inflight: None,
             });
+            s.preview.native_browser_hold.note_activity(&backend, tx);
             tx.wake_after(expires.saturating_duration_since(Instant::now()));
         }
         PageStep::Check { lease: id, reply } => {
@@ -1183,6 +1184,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         && doc.site.is_some() == backend.client.relayed()
         && preview_connection_matches(s, &backend);
     if request.method == "browser.probe" {
+        let has_preview = s
+            .preview
+            .owners
+            .get(session)
+            .is_some_and(|owner| owner.instance_id == tab);
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
         let result = if available {
             let title: String = platform(s, view, session)
@@ -1193,11 +1199,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
                 .take(2_048)
                 .collect();
             let url: String = doc.url.chars().take(16_384).collect();
-            json!({"owns":true,"available":true, "target":doc.witness(), "registration":doc.registration,
+            json!({"owns":true,"hasPreview":true,"available":true, "target":doc.witness(), "registration":doc.registration,
                 "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward,
                 "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
         } else {
-            json!({"owns":true,"available":false})
+            json!({"owns":true,"hasPreview":has_preview,"available":false})
         };
         request.answer(Ok(result));
         return false;
@@ -1230,6 +1236,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         request.answer(Err("Browser preview target changed or is busy".into()));
         return false;
     }
+    s.preview.native_browser_hold.note_activity(&backend, tx);
 
     let old = (doc.registration.clone(), doc.navigation, doc.revision);
     if matches!(nav_kind, NavKind::Back | NavKind::Forward | NavKind::Reload) {

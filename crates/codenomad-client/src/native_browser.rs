@@ -41,7 +41,7 @@ async fn no_content(request: reqwest::RequestBuilder) -> Result<()> {
     Ok(())
 }
 
-pub async fn hold_native_browser(backend: &Backend, hold_id: &str) -> Result<()> {
+pub async fn hold_native_browser(backend: &Backend, hold_id: &str, idle: bool) -> Result<()> {
     no_content(
         backend
             .client
@@ -50,6 +50,7 @@ pub async fn hold_native_browser(backend: &Backend, hold_id: &str) -> Result<()>
             .json(&json!({
                 "workspaceId": backend.workspace,
                 "sessionId": backend.session,
+                "idle": idle,
             })),
     )
     .await
@@ -144,7 +145,7 @@ mod tests {
                 if method == "PUT" {
                     assert_eq!(
                         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-                        json!({"workspaceId":"workspace","sessionId":"ses_test"})
+                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false})
                     );
                 } else {
                     assert!(bytes.is_empty());
@@ -160,12 +161,12 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-                hold_native_browser(&backend, &id).await.unwrap();
-                hold_native_browser(&backend, &id).await.unwrap();
+                hold_native_browser(&backend, &id, false).await.unwrap();
+                hold_native_browser(&backend, &id, false).await.unwrap();
                 release_native_browser(&backend, &id).await.unwrap();
                 backend.base = "https://127.0.0.1:9/".into();
                 assert!(
-                    hold_native_browser(&backend, &id)
+                    hold_native_browser(&backend, &id, false)
                         .await
                         .unwrap_err()
                         .to_string()

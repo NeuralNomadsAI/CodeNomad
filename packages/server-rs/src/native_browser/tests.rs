@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use tokio::{net::TcpListener, sync::mpsc};
 
 fn target(workspace: &str, session: &str) -> Target {
-    Target { workspace_id: workspace.into(), session_id: session.into() }
+    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false }
 }
 
 #[test]
@@ -48,6 +48,28 @@ fn cap_counts_sessions_and_can_reuse_a_slot() {
     assert!(registry.put(first, target("workspace", "new"), now, false).is_err());
     registry.views.remove(&duplicate);
     assert!(registry.put(first, target("workspace", "new"), now, false).is_ok());
+}
+
+#[test]
+fn active_work_can_displace_an_idle_session_from_another_window() {
+    let mut registry = Registry::default();
+    let now = Instant::now();
+    let idle_id = Uuid::new_v4();
+    let mut idle = target("first-window", "idle");
+    idle.idle = true;
+    registry.put(idle_id, idle, now, true).unwrap();
+    registry.sessions.insert("idle".into(), watch::channel(Vec::new()).0);
+    for index in 1..MAX_SESSIONS {
+        let session = index.to_string();
+        registry.put(Uuid::new_v4(), target("first-window", &session), now, true).unwrap();
+        registry.sessions.insert(session, watch::channel(Vec::new()).0);
+    }
+    let mut other_idle = target("second-window", "new");
+    other_idle.idle = true;
+    assert!(registry.put(Uuid::new_v4(), other_idle, now, true).is_err());
+    registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).unwrap();
+    assert!(!registry.views.contains_key(&idle_id));
+    assert!(!registry.sessions.contains_key("idle"));
 }
 
 fn app(dir: &std::path::Path, port: u16, native: std::net::SocketAddr) -> Shared {
@@ -325,8 +347,48 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
             Status::NO_CONTENT,
         );
     }
-    assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
+    // The first window still owns the preview while it is off-site. The newer empty hold
+    // must not receive the open, even though neither window exposes a readable page.
+    let first_channel = format!("{first}/channel");
     let channel_address = format!("{second}/channel");
+    let answer_probe = |address: String, has_preview: bool| {
+        let http = http.clone();
+        async move {
+            let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
+            assert_eq!(request["method"], "browser.probe");
+            let reply = json!({"type":"ok","value":{"owns":true,"available":false,"hasPreview":has_preview}});
+            assert_eq!(
+                http.post(&address).json(&json!({"id":request["id"], "reply":reply})).send().await.unwrap().status(),
+                Status::NO_CONTENT,
+            );
+        }
+    };
+    let owner = async {
+        answer_probe(first_channel.clone(), true).await;
+        let request: Value = http.get(&first_channel).send().await.unwrap().json().await.unwrap();
+        assert_eq!(request["params"]["command"]["action"], "open");
+        assert_eq!(
+            http.post(&first_channel)
+                .json(&json!({"id":request["id"], "reply":{"type":"error","message":"fixture refused navigation"}}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            Status::NO_CONTENT,
+        );
+    };
+    let open = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let result = tab
+            .run(
+                &json!({"action":{"type":"tabs.open", "url":"https://example.test/"}}),
+                &["first".into(), "second".into()],
+            )
+            .await;
+        assert_eq!(result["message"], "fixture refused navigation");
+    };
+    tokio::join!(owner, answer_probe(channel_address.clone(), false), open);
+    assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
     let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
     let view = async {
         for (index, expected) in [
