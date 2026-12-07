@@ -477,6 +477,8 @@ fn js_f64_key(v: f64) -> String {
 /// Reads the YAML document once and also extracts `ui.remoteProjectHistory` mapping key order
 /// from that exact same snapshot so concurrent writes cannot tear data and key order.
 pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unreadable> {
+    let checked = crate::bench::checked_fixture_path(file).map_err(|_| Unreadable)?;
+    let file = checked.as_ref();
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(e)
@@ -760,6 +762,9 @@ pub(super) fn parse_with_history_order(text: &str, migrating: bool) -> Result<(D
 
 /// `resolveWriteDestination`: a settings link is written through to its final target.
 pub fn destination(file: &Path) -> io::Result<PathBuf> {
+    if crate::bench::isolated_opencode() {
+        return Ok(crate::bench::checked_fixture_path(file)?.into_owned());
+    }
     let mut current = std::path::absolute(file)?;
     let mut seen = Vec::new();
     loop {
@@ -917,6 +922,7 @@ pub fn owner(value: Option<&Value>) -> Doc {
 /// exclusively; a writer still publishing its claim is awaited for one second.
 pub fn claim_identity(config: &Path) -> io::Result<Uuid> {
     let file = PathBuf::from(format!("{}.server-id", destination(config)?.display()));
+    let file = crate::bench::checked_fixture_path(&file)?.into_owned();
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }

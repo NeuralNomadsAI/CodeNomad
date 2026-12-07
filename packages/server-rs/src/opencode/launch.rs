@@ -137,7 +137,9 @@ pub fn retired(binary: &str) -> bool {
     };
     lexical(binary)
         || !binary.replace('\\', "/").starts_with("//")
-            && dunce::canonicalize(binary).is_ok_and(|p| lexical(&p.to_string_lossy()))
+            && crate::bench::checked_fixture_path(Path::new(binary))
+                .and_then(dunce::canonicalize)
+                .is_ok_and(|p| lexical(&p.to_string_lossy()))
 }
 
 fn current(binary: &str) -> Result<(), String> {
@@ -185,6 +187,9 @@ fn extension(path: &str) -> String {
 
 /// The user npm prefix (`npm_config_prefix`, else `%APPDATA%\npm` or `~/.local`).
 pub fn npm_prefix() -> Option<PathBuf> {
+    if crate::bench::isolated_opencode() {
+        return crate::bench::fixture_npm_prefix();
+    }
     let configured =
         env::vars().find(|(k, _)| k.eq_ignore_ascii_case("npm_config_prefix")).map(|(_, v)| PathBuf::from(v));
     if let Some(prefix) = configured.filter(|p| p.is_absolute()) {
@@ -202,6 +207,9 @@ pub fn npm_prefix() -> Option<PathBuf> {
 
 /// `findPathOpenCode`: the first `opencode2` or `opencode` command in PATH (PATHEXT order on Windows).
 pub fn path_command() -> Option<String> {
+    if crate::bench::isolated_opencode() {
+        return None;
+    }
     let extensions = if cfg!(windows) { extensions() } else { vec![String::new()] };
     for directory in path_entries().filter(|d| d.is_absolute()) {
         for name in ["opencode2", "opencode"] {
@@ -223,14 +231,14 @@ pub fn path_command() -> Option<String> {
 pub async fn resolve(identifier: &str) -> String {
     let path_like =
         identifier.contains(['/', '\\']) || identifier.starts_with('.') || Path::new(identifier).is_absolute();
-    if identifier.is_empty() || path_like {
+    if identifier.is_empty() || path_like || crate::bench::isolated_opencode() {
         return identifier.into();
     }
-    let mut locator = tokio::process::Command::new(if cfg!(windows) { "where" } else { "which" });
+    let mut locator = crate::bench::command(if cfg!(windows) { "where" } else { "which" });
     locator.arg(identifier).stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     locator.creation_flags(0x0800_0000);
-    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), locator.output()).await else {
+    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), crate::bench::output(&mut locator)).await else {
         return identifier.into();
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -259,6 +267,19 @@ pub fn spec(binary: &str, args: &[&str]) -> Result<Spec, String> {
     }
     if cfg!(windows) && binary.replace('/', "\\").starts_with("\\\\") {
         return Err("OpenCode binary must be on a local drive".into());
+    }
+    if crate::bench::isolated_opencode() {
+        let private = |path: &str| {
+            crate::bench::fixture_opencode_path(Path::new(path))
+                .map(|path| path.to_string_lossy().into_owned())
+                .ok_or_else(|| "OpenCode fixture requires an executable in its private root".to_owned())
+        };
+        let mut command = private(binary)?;
+        if cfg!(windows) && extension(&command) != ".exe" {
+            let target = npm_executable(&command).ok_or("OpenCode fixture requires a native executable")?;
+            command = private(&target)?;
+        }
+        return Ok(Spec { command, args: args.iter().map(|arg| arg.to_string()).collect(), verbatim: false });
     }
     current(binary)?;
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -312,6 +333,13 @@ pub fn npm_executable(command: &str) -> Option<String> {
     if !matches!(extension(command).as_str(), ".cmd" | ".bat") {
         return None;
     }
+    let private;
+    let command = if crate::bench::isolated_opencode() {
+        private = crate::bench::fixture_opencode_path(Path::new(command))?;
+        private.to_str()?
+    } else {
+        command
+    };
     let script = std::fs::read(command).ok().filter(|s| s.len() <= 64 * 1024)?;
     let script = String::from_utf8(script).ok()?;
     static SHIM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -320,6 +348,8 @@ pub fn npm_executable(command: &str) -> Option<String> {
     let relative = SHIM.captures(&script)?.get(1)?.as_str().replace('/', "\\");
     let executable = Path::new(command).parent()?.join(relative);
     let executable = executable.components().collect::<PathBuf>();
+    let executable =
+        if crate::bench::isolated_opencode() { crate::bench::fixture_opencode_path(&executable)? } else { executable };
     executable.is_file().then(|| executable.to_string_lossy().into_owned())
 }
 

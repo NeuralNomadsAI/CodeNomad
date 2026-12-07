@@ -101,7 +101,7 @@ impl Owner {
 }
 
 async fn systemctl(args: &[&str]) -> Result<String, Failure> {
-    let mut cmd = tokio::process::Command::new(SYSTEMCTL);
+    let mut cmd = crate::bench::command(SYSTEMCTL);
     cmd.arg("--user").args(args);
     command(cmd, 15).await
 }

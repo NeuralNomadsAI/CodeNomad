@@ -99,6 +99,7 @@ fn authorize_workspace_dir(
         true => std::path::PathBuf::from(crate::files::browse::normalize(&candidate.to_string_lossy())),
         false => candidate,
     };
+    let candidate = crate::bench::checked_fixture_path(&candidate).ok()?;
     paths::resolve_under(scope, &candidate).filter(|path| path.is_dir())
 }
 
@@ -155,7 +156,11 @@ async fn create(
         let Some(response) = response else { return Ok(None) };
         let native: Value = response.json().await.unwrap_or_default();
         let location = native.get("data").unwrap_or(&native);
-        let directory = location["directory"].as_str().filter(|d| dunce::canonicalize(d).is_ok_and(|d| d == path));
+        let directory = location["directory"].as_str().filter(|d| {
+            crate::bench::checked_fixture_path(std::path::Path::new(d))
+                .and_then(dunce::canonicalize)
+                .is_ok_and(|d| d == path)
+        });
         Ok(directory.map(|directory| json!({"directory": directory})))
     };
     let cancelled =

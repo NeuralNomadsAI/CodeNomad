@@ -58,7 +58,7 @@ impl Owner {
         );
         let encoded = base64::engine::general_purpose::STANDARD
             .encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
-        let mut cmd = tokio::process::Command::new(root.join("powershell.exe"));
+        let mut cmd = crate::bench::command(root.join("powershell.exe"));
         cmd.env("PSModulePath", modules).args([
             "-NoLogo",
             "-NoProfile",

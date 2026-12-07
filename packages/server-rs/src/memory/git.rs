@@ -46,8 +46,7 @@ pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd
-        .spawn()
+    let mut child = crate::bench::spawn(&mut cmd)
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { GitError::Missing } else { GitError::Failed })?;
     let (out, err) = (child.stdout.take().expect("stdout"), child.stderr.take().expect("stderr"));
     let finished = tokio::time::timeout(timeout, async {
@@ -65,8 +64,11 @@ pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result
 
 /// `requireHostGit`: `git --version` in the backend's working directory, 5 s.
 pub async fn require_host_git() -> Result<()> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))).arg("--version");
+    let mut cmd = crate::bench::command("git");
+    let cwd = crate::bench::fixture_root()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    cmd.arg("-C").arg(cwd).arg("--version");
     match execute(cmd, Duration::from_secs(5)).await {
         Ok(v) if regex::Regex::new(r"^git version \S+").unwrap().is_match(v.strip_suffix('\n').unwrap_or(&v)) => Ok(()),
         Err(GitError::Missing) => Err(missing()),
@@ -96,7 +98,7 @@ pub struct MemoryGit {
 
 impl MemoryGit {
     pub async fn run(&self, args: &[&str], index: Option<&Path>) -> std::result::Result<String, GitError> {
-        let mut cmd = Command::new("git");
+        let mut cmd = crate::bench::command("git");
         cmd.arg("-C").arg(&self.directory);
         cmd.arg(format!("--git-dir={}", self.directory.join(".git").display()));
         cmd.arg(format!("--work-tree={}", self.directory.display()));

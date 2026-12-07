@@ -293,6 +293,7 @@ impl Catalogue {
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
     /// from a registered tree whose live physical/identity/Git-layout check failed (`Err(())`).
     pub(crate) fn classify_directory(&self, dir: &str) -> Result<Option<&Tree>, ()> {
+        let Ok(dir) = crate::bench::checked_fixture_path(Path::new(dir)) else { return Ok(None) };
         let path = match dunce::canonicalize(dir) {
             Ok(p) if p.is_dir() => p,
             Ok(_) => return Ok(None),

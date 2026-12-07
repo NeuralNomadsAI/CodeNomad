@@ -34,29 +34,38 @@ function findHit(content: unknown, query: string, includeTechnical: boolean): Pi
 // and yield between rows. No index/triggers in OpenCode's DB.
 // The rowid horizon prevents an active generation from extending a traversal.
 export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, input: HistoryQuery, signal: AbortSignal): Promise<HistoryNativePage> {
-  const binding = createHash("sha256").update(JSON.stringify([scope, input.query, input.includeTechnical, input.purpose])).digest("hex")
+  const newestFirst = input.purpose === "search" && Boolean(scope.sessionID)
+  // Session search follows transcript sequence; older rowid cursors must not resume in sequence space.
+  const binding = createHash("sha256").update(JSON.stringify([scope, input.query, input.includeTechnical, input.purpose,
+    ...(newestFirst ? ["newest-first"] : [])])).digest("hex")
   const { where, params } = historyScopeSQL(scope)
   const visible = input.purpose === "search" && hasRevertSeq(db) ? BEFORE_SESSION_REVERT : ""
   const cursor = input.cursor ? cursorSchema.parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString())) : {
-    after: 0,
+    after: newestFirst ? null : 0,
     through: Number(db.prepare(`SELECT coalesce(max(m.rowid),0) AS maximum FROM session_message m JOIN session_v2 s ON s.id=m.session_id WHERE ${where}${visible}`).get(...params)?.maximum ?? 0),
     binding,
   }
-  if (cursor.binding !== binding || cursor.after > cursor.through) throw new Error("Invalid history cursor")
+  if (cursor.binding !== binding || (!newestFirst && (cursor.after ?? 0) > cursor.through)) {
+    throw new Error("Invalid history cursor")
+  }
   const result: HistoryNativePage = { status: "page", scanned: 0, tools: 0, reasoning: 0, skipped: 0, hits: [], candidates: [], cursor: null, sessions: [] }
   const countMessagesOnly = input.purpose === "stats" && !input.includeTechnical
   const textOnly = input.purpose === "search" && !input.includeTechnical
   const rowLimit = countMessagesOnly || input.purpose === "search" ? 1024 : 32
   const storage = messageStorage(db)
   const dataColumn = countMessagesOnly ? "NULL" : `CASE WHEN ${storage.bytes("m")} <= ? THEN ${textOnly ? textProjection : "m.data"} END`
-  const rows = db.prepare(`SELECT m.rowid AS position,m.id,m.session_id,m.type,s.directory,s.workspace_id,
+  const position = newestFirst ? "m.seq" : "m.rowid"
+  const range = `WHERE ${where}${visible} AND m.rowid <= ?`
+  const seek = cursor.after === null ? "" : ` AND ${position} ${newestFirst ? "<" : ">"} ?`
+  const rows = db.prepare(`SELECT ${position} AS position,m.id,m.session_id,m.type,s.directory,s.workspace_id,
     ${dataColumn} AS data
     FROM ${countMessagesOnly ? "session_message" : storage.table} m JOIN session_v2 s ON s.id=m.session_id
-    WHERE ${where}${visible} AND m.rowid > ? AND m.rowid <= ? ORDER BY m.rowid LIMIT ${rowLimit}`)
+    ${range}${seek} ORDER BY ${position} ${newestFirst ? "DESC" : "ASC"} LIMIT ${rowLimit}`)
   let after = cursor.after
   const started = performance.now()
   const query = input.query.trim().toLowerCase()
-  for (const row of rows.iterate(...(countMessagesOnly ? [] : [MAX_MESSAGE_BYTES]), ...params, cursor.after, cursor.through)) {
+  for (const row of rows.iterate(...(countMessagesOnly ? [] : [MAX_MESSAGE_BYTES]), ...params, cursor.through,
+    ...(cursor.after === null ? [] : [cursor.after]))) {
     signal.throwIfAborted()
     let owner = result.sessions.find(owner => owner.sessionID === row.session_id)
     if (!owner && result.sessions.length === 32) break
@@ -102,7 +111,10 @@ export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, in
     if (result.hits.length === 32 || performance.now() - started >= HISTORY_SLICE_MS) break
   }
   // Empty pages complete the scan too, including deletions since the first page.
-  if (result.scanned && after < cursor.through) {
+  if (result.scanned && after !== null && (newestFirst
+    ? db.prepare(`SELECT 1 FROM session_message m JOIN session_v2 s ON s.id=m.session_id ${range} AND m.seq < ? LIMIT 1`)
+      .get(...params, cursor.through, after)
+    : after < cursor.through)) {
     result.cursor = Buffer.from(JSON.stringify({ ...cursor, after })).toString("base64url")
   }
   return result

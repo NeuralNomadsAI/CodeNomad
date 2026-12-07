@@ -1,5 +1,7 @@
 //! The binary started as Tauri's `cli_manager.rs` starts the reference: same arguments and variables,
 //! then the ready line, the token exchange, the UI, the TLS files and a clean stop over stdin.
+#[path = "serve/opencode_fixture.rs"]
+mod opencode_fixture;
 #[path = "serve/remote_control_cli.rs"]
 mod remote_control_cli;
 #[path = "serve/settings_layout.rs"]
@@ -130,16 +132,16 @@ fn choose_scratch_base(temp: &Path, actual_home: Option<&Path>, cargo_tmp: Optio
             .is_some_and(|canonical| actual_home.as_ref().is_none_or(|home| !canonical.starts_with(home)))
     };
     if outside_home(temp) && !inside_git_tree(temp) {
-        return temp.to_path_buf();
+        return dunce::canonicalize(temp).expect("scratch directory was canonicalizable");
     }
     if let Some(cargo_tmp) = cargo_tmp
         && fs::create_dir_all(cargo_tmp).is_ok()
         && outside_home(cargo_tmp)
         && !inside_git_tree(cargo_tmp)
     {
-        return cargo_tmp.to_path_buf();
+        return dunce::canonicalize(cargo_tmp).expect("Cargo scratch directory was canonicalizable");
     }
-    temp.to_path_buf()
+    dunce::canonicalize(temp).unwrap_or_else(|_| temp.to_path_buf())
 }
 
 fn scratch_base() -> PathBuf {
@@ -155,6 +157,74 @@ struct Server {
     root: PathBuf,
     config: PathBuf,
     pid: u32,
+}
+
+fn private_fixture_environment(command: &mut Command, root: &Path) {
+    let profile = root.join("profile");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(root.join(".codenomad-fixture-root"), "codenomad-native-fixture-v1\n").unwrap();
+    let git_config = root.join(".fixture-gitconfig");
+    fs::write(&git_config, "[credential]\n\thelper =\n").unwrap();
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", git_config)
+        .env("GIT_CEILING_DIRECTORIES", root.parent().unwrap())
+        .env("GIT_ALLOW_PROTOCOL", "file:http:https:git");
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    ] {
+        command.env(key, &profile);
+    }
+    #[cfg(windows)]
+    {
+        let profile = profile.to_str().unwrap();
+        let (drive, tail) = profile.split_at(2);
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        command
+            .env("HOMEDRIVE", drive)
+            .env("HOMEPATH", tail)
+            .env("SystemRoot", &system)
+            .env("PATH", system.join("System32"))
+            .env("SHELL", system.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+            .env("ComSpec", system.join(r"System32\cmd.exe"));
+    }
+    #[cfg(not(windows))]
+    command.env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/sh");
+}
+
+async fn owned_mock(root: &Path, stub: axum::Router) -> (String, PathBuf) {
+    use axum::{extract::Path as RoutePath, routing::get};
+    use sha2::{Digest, Sha256};
+    use uuid::Uuid;
+    let id = Uuid::new_v4();
+    let secret = Uuid::new_v4();
+    let proof = root.join(format!("proof-{id}.json"));
+    fs::write(&proof, serde_json::json!({"id":id,"secret":secret}).to_string()).unwrap();
+    let stub = stub.route(
+        "/__codenomad_fixture/{id}/{challenge}",
+        get(move |RoutePath((received, challenge)): RoutePath<(Uuid, Uuid)>| async move {
+            if received != id {
+                return (axum::http::StatusCode::NOT_FOUND, String::new());
+            }
+            (axum::http::StatusCode::OK, format!("{:x}", Sha256::digest(format!("{secret}:{challenge}"))))
+        }),
+    );
+    let native = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", native.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(native, stub).await.unwrap() });
+    (url, proof)
 }
 
 impl Server {
@@ -195,6 +265,10 @@ impl Server {
                 command.env_remove(name);
             }
         }
+        let positional = args.first().is_some_and(|first| Path::new(first).is_absolute());
+        if positional {
+            command.env_clear();
+        }
         configure(&mut command);
         command
             .env("CLI_CONFIG", &config)
@@ -206,6 +280,11 @@ impl Server {
             .env("XDG_DATA_HOME", home.join(".local/share"))
             .env("XDG_STATE_HOME", home.join(".local/state"))
             .env("XDG_CACHE_HOME", home.join(".cache"));
+        if positional {
+            let private = Path::new(args.get(4).unwrap_or(&args[0]));
+            private_fixture_environment(&mut command, private);
+            command.env("CLI_CONFIG", private.join("config"));
+        }
         if !ci_enabled() {
             assert_loopback_command(command.as_std());
         }
@@ -614,8 +693,6 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
     let directory = dunce::canonicalize(&project).unwrap();
-    let native = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let native_url = format!("http://{}/", native.local_addr().unwrap());
     let waiting = std::sync::Arc::new(tokio::sync::Notify::new());
     let entered = waiting.clone();
     let stub = axum::Router::new()
@@ -630,7 +707,7 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
                 std::future::pending::<axum::http::StatusCode>().await
             }),
         );
-    tokio::spawn(async move { axum::serve(native, stub).await });
+    let (native_url, proof) = owned_mock(&root, stub).await;
     let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
@@ -644,12 +721,14 @@ async fn shutdown_cancels_pending_plugin_snapshot() {
         .env("GIT_CEILING_DIRECTORIES", &root)
         .env("CNRS_SERVER_PASSWORD", "fixture-only")
         .env("CNRS_FIXTURE_URL", native_url)
+        .env("CNRS_FIXTURE_PROOF", proof)
         .env("CNRS_FIXTURE_PASSWORD", "fixture-daemon")
         .env("CNRS_FIXTURE_STDIN_STOP", "1")
         .args([root.as_os_str(), root.join("identity.json").as_os_str(), "0".as_ref(), "fixture".as_ref()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true);
+    private_fixture_environment(&mut command, &root);
     if !ci_enabled() {
         assert_loopback_command(command.as_std());
     }
