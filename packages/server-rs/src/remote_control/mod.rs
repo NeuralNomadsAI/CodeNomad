@@ -1,4 +1,5 @@
 //! Remote Control tunnel lifecycle, launch resume, owner lease and local control routes.
+pub mod cli_pair;
 pub mod ingress;
 pub mod lease;
 pub mod tunnel;
@@ -63,6 +64,8 @@ struct ManagerState {
     error: Option<String>,
     last_connected_at: Option<String>,
     tunnel: Option<Arc<ActiveTunnel>>,
+    cli_pairing_enabled: bool,
+    cli_pairing: Option<cli_pair::Registration>,
     starting: Option<InFlightStart>,
     start_request: Option<Uuid>,
     pending_start_request: Option<Uuid>,
@@ -71,6 +74,11 @@ struct ManagerState {
 }
 
 impl ManagerState {
+    fn take_tunnel(&mut self) -> Option<Arc<ActiveTunnel>> {
+        self.cli_pairing = None;
+        self.tunnel.take()
+    }
+
     fn register_closing(&mut self, rx: watch::Receiver<bool>) -> (u64, Option<watch::Receiver<bool>>) {
         self.next_close_id = self.next_close_id.wrapping_add(1);
         let id = self.next_close_id;
@@ -159,6 +167,7 @@ impl Drop for StartingGuard {
             if state.generation == self.generation {
                 if state.enabled {
                     state.enabled = false;
+                    state.cli_pairing = None;
                     state.error = Some(msg);
                 }
                 let (close_tx, close_rx) = watch::channel(false);
@@ -279,6 +288,25 @@ impl Manager {
         self.ingress.attach_router(router);
     }
 
+    pub fn enable_cli_pairing(&self) {
+        self.state.lock().unwrap().cli_pairing_enabled = true;
+    }
+
+    fn register_cli_pairing(&self, app: &Shared, state: &mut ManagerState) {
+        if state.cli_pairing_enabled
+            && state.enabled
+            && state.tunnel.is_some()
+            && state.cli_pairing.is_none()
+            && self.lease.read().unwrap().is_owner()
+        {
+            // The state lock keeps publication ordered with Stop and lease release.
+            match cli_pair::Registration::publish(&app.data, app.port) {
+                Ok(registration) => state.cli_pairing = Some(registration),
+                Err(err) => eprintln!("Local pair command unavailable: {err}"),
+            }
+        }
+    }
+
     pub fn ingress_port(&self) -> Option<u16> {
         self.ingress.port()
     }
@@ -306,6 +334,20 @@ impl Manager {
     pub fn tunnel_url(&self) -> Option<String> {
         let state = self.state.lock().unwrap();
         (state.enabled).then(|| state.tunnel.as_ref().map(|t| t.url.clone())).flatten()
+    }
+
+    fn issue_cli_pairing(app: &Shared, state: &ManagerState) -> Result<Value, &'static str> {
+        let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
+        let mut devices = devices.lock().unwrap();
+        if devices.disabled_by_admin {
+            return Err(REMOTE_CONTROL_DISABLED);
+        }
+        let tunnel = state
+            .tunnel
+            .as_ref()
+            .filter(|t| state.enabled && !state.shutting_down && t.session.state() == TunnelState::Connected)
+            .ok_or("Remote Control is not connected")?;
+        devices.issue_tunnel(&tunnel.url).map_err(|_| "Pairing unavailable")
     }
 
     pub fn tunnel_hostname(&self) -> Option<String> {
@@ -522,6 +564,9 @@ impl Manager {
                                 state.start_request = request;
                             }
                             state.error = None;
+                            if acquired {
+                                app_task.remote_control.register_cli_pairing(&app_task, &mut state);
+                            }
                             Ok(state.generation)
                         }
                     };
@@ -574,30 +619,44 @@ impl Manager {
 
     /// Reconnects at launch when the user left Remote Control on. Issues no pairing code.
     pub async fn resume(&self, app: &Shared) {
-        let Some(devices) = app.devices.clone() else {
-            return;
-        };
+        let _ = self.ensure_at_launch(app, false).await;
+    }
+
+    async fn start_at_launch(&self, app: &Shared) -> Result<(), String> {
+        self.ensure_at_launch(app, true).await
+    }
+
+    async fn ensure_at_launch(&self, app: &Shared, requested: bool) -> Result<(), String> {
+        let devices = app.devices.clone().ok_or("Remote Control registry unavailable")?;
         let app_task = app.clone();
         let started = tokio::spawn(async move {
             let _lifecycle = app_task.remote_control.lifecycle_gate.clone().lock_owned().await;
             {
                 let state = app_task.remote_control.state.lock().unwrap();
-                if state.shutting_down || state.enabled {
-                    return None;
+                if state.shutting_down {
+                    return Err("Remote Control is shutting down".to_owned());
+                }
+                if state.enabled {
+                    return Ok(None);
                 }
                 let d = devices.lock().unwrap();
-                if d.disabled_by_admin || !d.starts_on_launch() {
-                    return None;
+                if d.disabled_by_admin {
+                    return Err(REMOTE_CONTROL_DISABLED.to_owned());
+                }
+                if !requested && !d.starts_on_launch() {
+                    return Ok(None);
                 }
             }
             let lease_guard = app_task.remote_control.lease_io.clone().lock_owned().await;
             let lease = app_task.remote_control.lease.read().unwrap().clone();
-            let Some((lease_guard, acquired)) = lease.try_acquire_guarded(lease_guard).await else {
-                return None;
-            };
+            let (lease_guard, acquired) =
+                lease.try_acquire_guarded(lease_guard).await.ok_or("Remote Control lease task failed")?;
             if !acquired {
-                drop(lease_guard);
-                return None;
+                return Err("Could not acquire the Remote Control launch lease; another backend may own it".into());
+            }
+            if requested && let Err(err) = devices::set_starts_on_launch_async(&devices, true).await {
+                lease.release_guarded(lease_guard).await;
+                return Err(err);
             }
             let transition = {
                 let mut state = app_task.remote_control.state.lock().unwrap();
@@ -614,7 +673,7 @@ impl Manager {
             match transition {
                 Ok(generation) => {
                     drop(lease_guard);
-                    app_task.remote_control.begin_ensure_tunnel(&app_task, generation).ok()
+                    app_task.remote_control.begin_ensure_tunnel(&app_task, generation).map(Some)
                 }
                 Err(should_release) => {
                     if should_release {
@@ -622,17 +681,17 @@ impl Manager {
                     } else {
                         drop(lease_guard);
                     }
-                    None
+                    Err("Remote Control was stopped".into())
                 }
             }
         })
         .await
-        .ok()
-        .flatten();
+        .map_err(|_| "Remote Control launch aborted")??;
         // Failure is surfaced through `status()`; `startsOnLaunch` stays true until explicit Stop.
         if let Some(handle) = started {
-            let _ = Self::finish_ensure_tunnel(handle).await;
+            Self::finish_ensure_tunnel(handle).await?;
         }
+        Ok(())
     }
 
     pub async fn stop(&self, app: &Shared) -> Result<Value, crate::Error> {
@@ -674,7 +733,7 @@ impl Manager {
                     s.cleanup.clone()
                 });
                 let (close_id, prev_closing) = state.register_closing(close_rx_for_task);
-                (state.generation, close_id, state.tunnel.take(), prev_cleanup, prev_closing)
+                (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing)
             };
             app_task.remote_control.spawn_release(
                 &app_task,
@@ -725,7 +784,7 @@ impl Manager {
                 s.cleanup.clone()
             });
             let (close_id, prev_closing) = state.register_closing(close_rx.clone());
-            (state.generation, close_id, state.tunnel.take(), prev_cleanup, prev_closing)
+            (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing)
         };
         app.previews.revoke_devices();
         if let Some(devices) = &app.devices {
@@ -913,6 +972,7 @@ impl Manager {
                 });
                 self.ingress.set_origin(generation, Some(url));
                 state.tunnel = Some(active.clone());
+                self.register_cli_pairing(app, &mut state);
                 state.last_connected_at = Some(crate::now());
                 Some(active)
             }
@@ -957,7 +1017,7 @@ impl Manager {
             let mut state = self.state.lock().unwrap();
             if let Some(active) = state.tunnel.as_ref().filter(|t| t.id == active_id) {
                 let gen_id = active.generation;
-                state.tunnel = None;
+                state.take_tunnel();
                 state.enabled = false;
                 state.error = Some(err.unwrap_or_else(|| "Remote Control tunnel stopped".to_owned()));
                 let (close_id, prev_closing) = state.register_closing(close_rx);

@@ -43,7 +43,8 @@ use crate::{
 const MAX_RGBA_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENCODED_FRAME_BYTES: usize = 12 * 1024 * 1024;
 const MAX_FRAME_DIM: u32 = 4096;
-const MAX_INTEGRATION_PROBES: usize = 16;
+// As many as the store holds panels, so a follow-up never leaves an installed one out.
+const MAX_INTEGRATION_PROBES: usize = 32;
 const BUNDLE_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 
 static LOCAL_FRAME_FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -303,6 +304,101 @@ pub(super) async fn discover_integration_panels(
     principal: &Principal,
     instance_id: Option<&str>,
 ) -> Vec<Value> {
+    integration_bundles(app, principal, instance_id, None, None)
+        .await
+        .into_iter()
+        .map(|(integration_id, record, description)| {
+            json!({
+                "integrationId": integration_id,
+                "manifest": record.manifest,
+                "description": description,
+                "digest": record.digest,
+            })
+        })
+        .collect()
+}
+
+/// Brings each installed panel that an active integration also ships up to that integration's version:
+/// installing the integration's update is consent to its panel's, as long as the same author and repository
+/// ask for no new permission. It replaces the installed one in place, enabled state and preferences kept;
+/// anything else waits for an explicit review in Extensions.
+pub(super) async fn follow_integration_panels(app: Shared, principal: Principal, target: (String, ControlLocation)) {
+    if principal.0.is_cancelled() {
+        return;
+    }
+    // The store's reads and writes run off the server's single async thread.
+    let store = app.clone();
+    let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || super::scripts::installed(&store)).await else {
+        return;
+    };
+    // Only integrations whose own panel is installed are asked.
+    let wanted: HashSet<String> =
+        installed.iter().filter_map(|row| row.manifest.id.strip_prefix("neuralnomads.")).map(str::to_owned).collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let (instance_id, location) = target;
+    // Abandoned when the session that asked goes away.
+    let bundles = tokio::select! {
+        biased;
+        _ = principal.0.cancelled() => return,
+        bundles = integration_bundles(&app, &principal, Some(&instance_id), Some(location), Some(&wanted)) => bundles,
+    };
+    for (integration_id, record, _description) in bundles {
+        let Some(current) = installed.iter().find(|row| row.manifest.id == record.manifest.id) else {
+            continue;
+        };
+        if !may_follow(&integration_id, current, &record) {
+            continue;
+        }
+        // A brief store contention (another write) is retried; a change meanwhile (another update, a removal)
+        // wins, since the replacement requires the digest read above.
+        for _ in 0..5 {
+            if principal.0.is_cancelled() {
+                break;
+            }
+            let (store, update, seen, session) =
+                (app.clone(), record.clone(), current.digest.clone(), principal.0.clone());
+            // The session is checked again where the write happens, after any wait for the blocking pool.
+            let write = move || {
+                if session.is_cancelled() { Ok(()) } else { super::scripts::follow(&store, update, &seen) }
+            };
+            // Only a store lock held by another write is worth another try; anything else ends it.
+            match tokio::task::spawn_blocking(write).await {
+                Ok(Err(failure)) if failure == super::scripts::BUSY => {}
+                _ => break,
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+}
+
+/// Whether `update`, shipped by `integration_id`, may replace the installed `current` without a new review:
+/// that integration's own panel, from the same author and repository, newer, runnable by the store, and asking
+/// for no new permission.
+fn may_follow(integration_id: &str, current: &Record, update: &Record) -> bool {
+    let newer =
+        match (semver::Version::parse(&current.manifest.version), semver::Version::parse(&update.manifest.version)) {
+            (Ok(current), Ok(update)) => update > current,
+            _ => false,
+        };
+    update.manifest.id == format!("neuralnomads.{integration_id}")
+        && newer
+        && current.manifest.author == update.manifest.author
+        && current.manifest.repository == update.manifest.repository
+        && update.manifest.permissions.iter().all(|permission| current.manifest.permissions.contains(permission))
+        && super::scripts::runnable(update)
+}
+
+/// The panel bundles of the active integrations at `location` (by default the workspace's root), each
+/// validated and hashed; only those named in `only` when given.
+async fn integration_bundles(
+    app: &Shared,
+    principal: &Principal,
+    instance_id: Option<&str>,
+    location: Option<ControlLocation>,
+    only: Option<&HashSet<String>>,
+) -> Vec<(String, Record, String)> {
     let workspace = match instance_id {
         Some(id) => app.workspace(id).ok(),
         None => app.any_workspace(),
@@ -311,13 +407,15 @@ pub(super) async fn discover_integration_panels(
         return Vec::new();
     };
     let ws_id = workspace.id.to_string();
-    let dir = workspace.path.to_string_lossy().into_owned();
-    let location = ControlLocation::new(dir.clone(), None);
+    let location =
+        location.unwrap_or_else(|| ControlLocation::new(workspace.path.to_string_lossy().into_owned(), None));
     let Ok((snapshot, _ws, endpoint, _pin)) =
         engine::read_bound(app, &ws_id, &location, Some(&principal.0), None).await
     else {
         return Vec::new();
     };
+    // The location as the read validated and normalized it, so bundles come from the instance it read.
+    let dir = snapshot.location.directory.clone();
     let mut seen = HashSet::new();
     let integration_ids: Vec<String> = snapshot
         .runtime
@@ -327,7 +425,8 @@ pub(super) async fn discover_integration_panels(
                 && (entry.features.rpc == Some(true) || entry.features.server == Some(true))
         })
         .filter_map(|entry| entry.id.as_deref()?.strip_prefix("neuralnomads."))
-        .filter(|id| valid_integration_id(id) && seen.insert((*id).to_owned()))
+        .filter(|id| valid_integration_id(id) && only.is_none_or(|only| only.contains(*id)))
+        .filter(|id| seen.insert((*id).to_owned()))
         .take(MAX_INTEGRATION_PROBES)
         .map(str::to_owned)
         .collect();
@@ -336,30 +435,26 @@ pub(super) async fn discover_integration_panels(
         let (app, endpoint, dir) = (app.clone(), endpoint.clone(), dir.clone());
         async move {
             let route = format!("neuralnomads.{integration_id}/panelBundle");
-            let resp =
-                tokio::time::timeout(BUNDLE_PROBE_TIMEOUT, app.native.rpc(&endpoint, &route, &dir, &json!({})).send())
-                    .await
-                    .ok()?
-                    .ok()?;
-            if !resp.status().is_success() {
-                return None;
-            }
-            let body = read_json_bounded(resp, 4 * 1024 * 1024).await.ok()?;
-            let out = body.get("output").unwrap_or(&body);
-            let (record, description) = parse_panel_bundle(out).ok()?;
-            Some(json!({
-                "integrationId": integration_id,
-                "manifest": record.manifest,
-                "description": description,
-                "digest": record.digest,
-            }))
+            // The whole answer within the probe's time, so one slow integration never holds the others.
+            let out = tokio::time::timeout(BUNDLE_PROBE_TIMEOUT, async {
+                let resp = app.native.rpc(&endpoint, &route, &dir, &json!({})).send().await.ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                read_json_bounded(resp, 4 * 1024 * 1024).await.ok()
+            })
+            .await
+            .ok()??;
+            let (record, description) = parse_panel_bundle(out.get("output").unwrap_or(&out)).ok()?;
+            Some((integration_id, record, description))
         }
     });
     join_all(probes).await.into_iter().flatten().collect()
 }
 
 /// Lists Rune panel packages bundled by active OpenCode integrations for the workspace.
-/// Code is never executed or auto-installed: entries appear for review alongside the catalogue.
+/// Code is never executed or newly installed from here: entries appear for review alongside the catalogue
+/// (an installed panel follows its integration's updates, see `follow_integration_panels`).
 pub(super) async fn integrations_catalog(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -463,6 +558,44 @@ mod tests {
         assert_eq!(first.digest, second.digest);
         assert_eq!(desc, "USD RTX Composer viewport");
         assert!(!first.enabled, "integration panels must start disabled");
+    }
+
+    #[test]
+    fn follows_an_integration_update_only_from_the_same_publisher_without_new_permissions() {
+        let bundle = |version: &str, author: &str, permissions: Value| {
+            parse_panel_bundle(&json!({
+                "manifest": {
+                    "id": "neuralnomads.usd",
+                    "name": "USD RTX",
+                    "version": version,
+                    "apiVersion": 1,
+                    "author": author,
+                    "license": "MIT",
+                    "repository": "https://github.com/NeuralNomadsAI/opencode-integrations",
+                    "permissions": permissions
+                },
+                "files": { "init.js": format!("module.exports = {{ render() {{ return '{version}'; }} }};") }
+            }))
+            .unwrap()
+            .0
+        };
+        let usual = json!(["session.context", "integration.viewport"]);
+        let installed = bundle("0.1.0", "NeuralNomadsAI", usual.clone());
+        let newer = bundle("0.2.2", "NeuralNomadsAI", usual.clone());
+        assert!(may_follow("usd", &installed, &newer));
+        assert!(may_follow("usd", &installed, &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context"]))));
+        assert!(!may_follow("fyrox", &installed, &newer), "another integration's panel");
+        assert!(!may_follow("usd", &installed, &bundle("0.1.0", "NeuralNomadsAI", usual.clone())), "same version");
+        assert!(!may_follow("usd", &newer, &installed), "never a downgrade");
+        assert!(!may_follow("usd", &installed, &bundle("0.2.2", "Someone else", usual)), "another author");
+        assert!(
+            !may_follow(
+                "usd",
+                &installed,
+                &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context", "integration.viewport", "panel.notes"]))
+            ),
+            "a new permission needs a review"
+        );
     }
 
     #[test]

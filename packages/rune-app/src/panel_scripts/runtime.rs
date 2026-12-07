@@ -760,7 +760,9 @@ pub(super) fn poll_panels(
                 }
                 changed = true;
             }
-            (None, _) => {}
+            // Sources of a digest the list no longer has (replaced, e.g. by an integration update, while they
+            // loaded): poll again so the current digest, skipped while this one was loading, loads now.
+            (None, _) => wake(),
         }
     }
     let _ = followed;
