@@ -67,7 +67,7 @@ La reproducción usa la proyección de texto de CodeNomad, no una captura narrad
 
 ## Conversación por voz {#conversation}
 
-En una sesión de un servidor guardado, Gemini Live y OpenAI Realtime se ejecutan en ese servidor con su configuración y claves de proveedor, usando el motor elegido en este dispositivo; el diálogo de consentimiento aparece una vez por servidor guardado.
+En una sesión de un servidor guardado, Gemini Live y OpenAI Realtime se ejecutan en ese servidor con su configuración y claves de proveedor, usando el motor elegido en este dispositivo; cada servidor guardado pide su propio consentimiento.
 
 En **Conversación**, elige el **Motor de conversación**:
 

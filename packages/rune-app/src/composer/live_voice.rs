@@ -983,6 +983,17 @@ fn poll_engine_selection(s: &mut State, caps: Option<&SpeechCapabilities>) -> bo
                 s.composer.live_voice.engine_read_failed = false;
                 changed = true;
             }
+            // A local host without a desktop engine setting keeps this app's choice locally.
+            Ok(None) if relayed(s) => {
+                s.composer.live_voice.engine_flight = None;
+                s.composer.live_voice.engine = engine_origin(s)
+                    .map_or(VoiceConversationEngine::Classic, |origin| {
+                        crate::settings::read_local_conversation_engine(&origin)
+                    });
+                s.composer.live_voice.engine_loaded = true;
+                s.composer.live_voice.engine_read_failed = false;
+                changed = true;
+            }
             Ok(None) => {
                 s.composer.live_voice.engine_flight = None;
                 s.composer.live_voice.engine_read_failed = true;

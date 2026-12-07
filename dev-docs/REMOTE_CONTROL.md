@@ -378,9 +378,16 @@ credentials follow their separate registry lifetime and revocation rules.
   authority or the server generation ends. The remote gate admits it only for
   an authenticated paired server device (`server_metadata` sets aside the
   handshake and origin headers a browser WebSocket could never pair with the
-  server header), keying the conversation slot by that device. The session
-  uses the remote server's providers and keys, while Rune keeps the engine
-  choice on its local host and remembers consent locally per saved server.
+  server header), keying the conversation slot by that device. Its voice
+  outlives the upgraded HTTPS connection: device revocation and the relay's
+  tunnel end it. A paired browser on this host reaches the same relayed
+  upgrade through `/api/backends/<id>/api/speech/conversation/live`. A saved
+  server reached over SSH forwarding targets its loopback listener, which
+  applies that listener's own authentication, as for every relayed request.
+  The session uses the remote server's providers and keys, while Rune keeps
+  the engine choice on its local host (falling back to its local choice when
+  the host keeps no desktop engine setting) and asks consent per saved
+  server.
 - The Tauri TLS-exception proxy accepts this one upgrade from its exact window
   origin and checks a per-window HttpOnly credential from bootstrap. The proxy
   connects only to that window's configured HTTPS target via the pinned DNS

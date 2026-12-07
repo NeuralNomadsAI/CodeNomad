@@ -67,7 +67,7 @@ Playback uses CodeNomad's text projection, not a narrated screenshot: binary/ima
 
 ## Voice conversation {#conversation}
 
-In a saved server's session, Gemini Live and OpenAI Realtime run on that server with its provider settings and keys, using the engine selected on this device; the consent dialog appears once for each saved server.
+In a saved server's session, Gemini Live and OpenAI Realtime run on that server with its provider settings and keys, using the engine selected on this device; each saved server asks for its own consent.
 
 In **Conversation**, choose a **Conversation engine**:
 
