@@ -49,12 +49,13 @@ excluding private service variables and credentials. See
 
 When no backend claims ownership and none remains indeterminate, the plugin
 can use its own session API for assignments, report notifications, Start and
-managed-root creation. Multiple claims also use the native path for effects
-on existing sessions; managed-root creation refuses that ambiguity. Native
-effects use the session's environment and permissions. Strict preference
-and preparation discovery requires definitive owner or non-owner evidence.
-Preparation, project settings, recovery, task-session observation, interruption
-and managed-session cleanup need an owning backend. See the
+managed-root creation. Multiple claims can also use those existing-session
+fallbacks; managed-root creation refuses that ambiguity. The native lifecycle
+fallback accepts only pending Start operations. Immediate Pause and Stop need
+an owning backend, as do preparation, project settings, recovery, task-session
+observation and interruption, and managed-session cleanup. Native effects use
+the session's environment and permissions. Strict preference and preparation
+discovery requires definitive owner or non-owner evidence. See the
 [activation and routing implementation](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts).
 
 ## Mission profile selection and creation recovery
@@ -158,7 +159,7 @@ title bound.
 Rune's [one-time editor](../packages/rune-app/src/missions/one_time/) edits
 objective and notes against the recorded revision, reading separate,
 digest-pinned body streams before enabling the edit. The
-[configuration saver](../packages/rune-app/src/missions/briefs/)
+[configuration saver](../packages/rune-app/src/missions/briefs.rs)
 checks the selected snapshot's descriptors before copying recorded instructions
 and selectors into a configuration for a separate run.
 
@@ -202,8 +203,11 @@ permission and evidence gates, and state what requires serial work.
   evidence.
 - `reuseFromTaskKey` selects context independently of `blockedBy`. Reuse requires
   the exact live native source task with the same parent, an observed exact
-  return and fresh idle admission. Debugging resolvers need dependency-connected
-  implementer and review evidence; reviewers and validators use fresh actors.
+  return and fresh idle admission. A Debugging resolver needs dependency-connected
+  implementer and review evidence. Native declarations name the live
+  implementer task in `reuseFromTaskKey`; admission reuses its exact completed
+  child with its report. Independent admission targets the exact completed
+  implementer root via `targetSessionID`. Reviewers and validators use fresh actors.
 - Independent roots require an explicit `location`, `lifetime`, `existing-root`
   or `playbook` exception with a reason; independent mode requires that
   declaration for every task. A stored task without an execution mode uses
@@ -400,6 +404,9 @@ inputs. Stop withdraws unfinished tasks and drains queued user and synthetic
 inputs in descendants. At the root it cancels this Mission's queued inputs and
 native subagent deliveries. A root now serving another active Mission settles
 as `target-reused`, preserving that root and its inbox.
+Rune's [Stop confirmation](../packages/rune-app/src/missions/lifecycle_view.rs)
+for a one-time Mission binds the selected target and revision; confirmation
+dispatches only while both still match and Stop remains eligible.
 Native resumption uses stored actor selection and exact receipts; it can tell the
 coordinator which descendants the preceding Pause interrupted and which of
 those are still natively interrupted. Play sends a lifecycle resume input. Its
@@ -433,8 +440,11 @@ recovery checks the original revision, eligible run state and exclusive
 membership before reopening the Mission and sending the nudge at its new
 revision. The backend checks project scope and reads current activity, family
 inboxes, Forms, permissions and Shells
-([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). Native
-admission acknowledges the nudge. The native input ID is derived from Mission,
+([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). The
+[input bridge](../packages/server-rs/src/missions/inputs.rs) checks native
+readiness again after environment and memory preparation, so newly observed
+work, queued inputs or requests still block admission. Native admission
+acknowledges the nudge. The native input ID is derived from Mission,
 revision and target, and the prompt asks for existing evidence. Report recovery
 on the bridge targets an admitted independent root. An applicable global
 request, active descendant or running Shell with unknown owner blocks a nudge.
@@ -649,11 +659,12 @@ programming. For a prepared or terminal Mission, the
 the calendar alone; Stop asks for confirmation to delete the programming while
 retaining the Mission. See [launch criteria](MISSIONS_RECURRING.md#launch-criteria).
 
-Rune retains the calendar ID and request on uncertain creation. Checking an
-explicit retry observes that calendar and matches its current Mission and rule
-set before settling the draft. Reconciliation can pause a partial rule set or
-restore the requested enabled state. Editing programming retains the calendar
-identity and uses its recorded criteria and profiles as the draft source.
+Rune retains the calendar ID and request on uncertain creation. Recovery looks
+up that ID, requires a current Mission ID to be present, and checks for matching
+cron expressions and zones or one interval rule for an event-only calendar.
+Reconciliation can pause a partial rule set or restore the requested enabled
+state. Editing programming retains the calendar identity and uses its recorded
+criteria and profiles as the draft source.
 
 ## Safety limits
 
@@ -667,7 +678,8 @@ identity and uses its recorded criteria and profiles as the draft source.
   deletion and its cleanup receipts, including document compaction when needed.
   Stop preserves deletion's share. Both operations still fit at the ordinary
   write limit. Qualified native range storage bounds reads in batches and
-  applies the actor and terminal-target caps independently of history length.
+  enforces distinct-actor and terminal-target caps with no fixed event-count
+  ceiling.
 - Managed roots use time-prefixed `ses_` identities with a deterministic
   Mission/task suffix. Stored deterministic IDs retain their meaning for
   ownership and cleanup. See

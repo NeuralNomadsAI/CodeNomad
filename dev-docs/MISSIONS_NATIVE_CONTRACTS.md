@@ -106,5 +106,7 @@ qualifies `Session.active`, family ancestry and native requests alongside
 `session_v2`, `session_inbox`, `session_message`, `event_sequence`, and durable
 `job.background/` records in `kv`. It correlates the original input with a later
 terminal `idle` in sequence order and checks family quiescence separately.
+Sessionless Forms and permission requests, and running Shells without a
+correlated owner, block a quiescence finding.
 An unresolved restart claim or a completed child's undelivered background
 result keeps settlement uncertain.

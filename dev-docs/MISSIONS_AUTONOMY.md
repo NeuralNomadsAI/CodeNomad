@@ -13,7 +13,10 @@ durable registration marker lets an already running project resume registration
 after OpenCode starts again. Prepared and paused one-time Missions wait for
 Play. The [business tool hook](../packages/opencode-plugins/src/opencode/missions-plugin.ts)
 removes the `mission_*` tools from model requests when the route is dormant.
-Executors require an active route. The
+Executors that use `route()` require an active route. Project reads via
+`mission.inspect({ project })`, settings and the `control`, `configure` and
+`delete` tools call the owning backend bridge directly and use its admission
+checks. The
 [native goal watchdog](../packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts)
 reconciles an opted-in coordinator's `/goal` across service restart; mission
 identity and goal lifecycle remain separate records.
