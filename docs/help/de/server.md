@@ -6,7 +6,7 @@ Browser- und Mobilzugriff verlagern die Ausführung nicht vom Host.
 
 ## Host vorbereiten {#prerequisites}
 
-1. Bauen oder beschaffen Sie die `codenomad-rs`-Programmdatei zusammen mit ihrem `public/`-WebAssembly-UI-Bundle (siehe [Aus Quellcode bauen](support.md#build-from-source)). Zum Ausführen von `codenomad-rs` ist auf dem Host keine Node.js-Laufzeit erforderlich.
+1. Entpacken Sie das vollständige Serverarchiv oder [bauen Sie den Server aus dem Quellcode](support.md#build-from-source) und legen Sie `public/` (WebAssembly-Oberfläche) und `plugins/` (mitgelieferte OpenCode-Plug-ins) neben `codenomad-rs` ab. Zum Ausführen von `codenomad-rs` ist auf dem Host keine Node.js-Laufzeit erforderlich.
 2. Stellen Sie Git im **PATH des Backend-Prozesses** bereit. Git allein in WSL genügt für ein Windows-Backend nicht.
 3. Installieren oder wählen Sie OpenCode: **2.4.2** ist das erforderliche Minimum (**2.4.5** empfohlen). Siehe [OpenCode-Einrichtung](opencode.md).
 4. Wählen Sie den Startordner des Servers oder übergeben Sie `--workspace-root` ausdrücklich.
@@ -87,7 +87,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; Repository für Release-Angebote. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Nicht gesetzt: gehostete OpenTunnel-API. Setzen Sie einen `http`-/`https`-Ursprung für ein selbst gehostetes Relay. |
 | `CODENOMAD_REMOTE_CONTROL` | Nicht gesetzt oder leer: keine Administratorrichtlinie. `disabled` deaktiviert die Fernsteuerung ([Richtlinie](remote-control.md#administrator-policy)); Groß-/Kleinschreibung und Leerraum am Anfang oder Ende werden ignoriert. Andere Werte, auch reiner Leerraum, verhindern den Start. |
-| `CODENOMAD_LOCKED_HOST` | Nicht gesetzt oder leer: `--host` gilt; nur Leerzeichen verhindern den Start. Eine IP-Adresse: Der Server lauscht dort, unabhängig von `--host`, `CLI_HOST` oder dem Abhörschalter ([Richtlinie](remote-access.md#administrator-policy)). |
+| `CODENOMAD_LOCKED_HOST` | Nicht gesetzt oder leer: keine Adressvorgabe; reiner Leerraum verhindert den Start. Eine fest vorgegebene Adresse hat Vorrang vor `--host`, `CLI_HOST` und dem Schalter für die Listener-Adresse ([Richtlinie](remote-access.md#administrator-policy)). HTTP bleibt auf `127.0.0.1`; eine Vorgabe außerhalb der Loopback-Adresse wie `0.0.0.0` verhindert den Start des eigenständigen Servers im reinen HTTP-Betrieb. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Positive Ganzzahlen in Sekunden für den Ablauf direkter Sitzungen (Standard: `86400` bei Inaktivität, `604800` absolut). |
 | `NODE_EXTRA_CA_CERTS` | Optionale zusätzliche PEM-CA-Datei, die für die Upstream-HTTPS-Prüfung von SideCars geladen und beim Start eines fehlenden OpenCode-Daemons übergeben wird. Ändert keinen bereits laufenden Daemon. |
 

@@ -6,7 +6,7 @@
 
 ## 准备主机 {#prerequisites}
 
-1. 构建或获取 `codenomad-rs` 二进制文件及其 `public/` WebAssembly 界面包（参阅[从源码构建](support.md#build-from-source)）。在主机上运行 `codenomad-rs` 无需 Node.js 运行时。
+1. 解压完整的服务器压缩包，或[从源码构建](support.md#build-from-source)，并将 `public/`（WebAssembly 界面）和 `plugins/`（随附的 OpenCode 插件）放在 `codenomad-rs` 文件旁。在主机上运行 `codenomad-rs` 无需 Node.js 运行时。
 2. 将 Git 加入**后端进程的 PATH**。仅 WSL 内的 Git 不满足 Windows 后端。
 3. 安装或选择 OpenCode：必需最低版本为 **2.4.2**（推荐 **2.4.5**）。参阅 [OpenCode 设置](opencode.md)。
 4. 选择启动服务器的文件夹，或显式传入 `--workspace-root`。
@@ -87,7 +87,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`；查询发行版本的仓库。 |
 | `CODENOMAD_REMOTE_CONTROL_API` | 未设置：托管 OpenTunnel API。自托管中继部署时设置 `http`/`https` 来源。 |
 | `CODENOMAD_REMOTE_CONTROL` | 未设置或值为空时不启用管理员策略。`disabled` 会关闭远程控制（[策略](remote-control.md#administrator-policy)），忽略大小写和首尾空白字符。其他值（包括仅含空白字符的值）会阻止启动。 |
-| `CODENOMAD_LOCKED_HOST` | 未设置或为空：使用 `--host`；仅含空格会阻止启动。一个 IP 地址：无论 `--host`、`CLI_HOST` 或监听开关如何设置，服务器都在该地址监听（[策略](remote-access.md#administrator-policy)）。 |
+| `CODENOMAD_LOCKED_HOST` | 未设置或为空时不锁定地址；仅含空白字符会阻止启动。锁定的地址优先于 `--host`、`CLI_HOST` 和监听开关（[策略](remote-access.md#administrator-policy)）。HTTP 始终使用 `127.0.0.1`；锁定到 `0.0.0.0` 等非回环地址会阻止独立服务器以仅 HTTP 模式启动。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接会话过期的正整数秒数（默认：空闲 `86400`，绝对 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | 可选的额外 PEM CA 文件，用于 SideCar 上游 HTTPS 验证，并在启动缺失的 OpenCode 守护进程时传递。不改变已运行守护进程。 |
 

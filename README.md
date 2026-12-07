@@ -64,7 +64,7 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 ### 💻 Standalone Server (`codenomad-rs`)
 
-Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Start `serve` from the directory containing the projects you want to open, or pass `--workspace-root <path>`; by default, workspaces must be within that root. Place the WebAssembly UI bundle in `public/` beside the binary or pass `--ui-dir <path>`.
+Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Extract the complete server archive so `public/` (WebAssembly UI) and `plugins/` (bundled OpenCode plugins) stay beside the binary, or stage both directories when [building from source](BUILD.md#web--webassembly-bundle). Use `--ui-dir <path>` for a UI bundle in another directory. Start `serve` from the directory containing the projects you want to open, or pass `--workspace-root <path>`; by default, workspaces must be within that root.
 
 **Headless Remote Control:** Start the server without a password or an inbound port:
 

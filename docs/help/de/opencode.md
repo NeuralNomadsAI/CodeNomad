@@ -2,12 +2,12 @@
 
 ## CLI auswählen oder installieren {#select-cli}
 
-1. Öffnen Sie **Einstellungen → OpenCode** und wählen Sie auf der Karte **OpenCode-Binärdatei** unterhalb von **OpenCode-Version** die Programmdatei.
+1. Öffnen Sie **Einstellungen → OpenCode** und wählen Sie **Dieser Computer**, falls die Serverauswahl angezeigt wird. Wählen Sie die Programmdatei auf der Karte **OpenCode-Binärdatei** unter **OpenCode-Version**.
 2. Lassen Sie den automatischen Eintrag ausgewählt oder öffnen Sie **Andere Binärdatei wählen…**, geben Sie den Pfad zur Programmdatei ein und wählen Sie **Hinzufügen**.
 3. Verwenden Sie **Status und Updates prüfen**. Fehlt OpenCode, wählen Sie **OpenCode installieren und starten**; prüfen Sie vorher Host und Installationsumfang.
 4. Falls die Einrichtung **Verbinden und fortfahren** anbietet, verwenden Sie dies nach Behebung des gemeldeten Problems.
 
-**Für den Benutzer installieren und PATH konfigurieren** ändert die Terminaleinrichtung dieses Benutzers; öffnen Sie danach ein neues Terminal. Geben Sie im Browser einen Pfad auf dem Rechner ein, auf dem der CodeNomad-Server läuft.
+**Für den Benutzer installieren und PATH konfigurieren** ändert die Terminaleinrichtung dieses Benutzers; öffnen Sie danach ein neues Terminal. Im Browser bezeichnet **Dieser Computer** den Host, auf dem CodeNomad läuft. Geben Sie einen Pfad zu einer Programmdatei auf diesem Host ein.
 
 Steht ein älteres OpenCode im PATH an erster Stelle, hängt die angebotene Aktion davon ab, wie es installiert wurde. Bei einem mit npm installierten OpenCode 1.x fragt **OpenCode {version} durch OpenCode 2 ersetzen** nach Bestätigung, entfernt dieses npm-Paket und installiert OpenCode 2 im selben npm-Ordner; der OpenCode-Datenordner bleibt erhalten, und OpenCode 2 importiert 1.x-Unterhaltungen selbst. Ein älteres oder unbrauchbares, auf anderem Weg installiertes OpenCode (winget, Homebrew, manuell) wird nie verändert: **OpenCode 2 für CodeNomad installieren** installiert OpenCode 2 daneben im Benutzer-npm-Ordner, und CodeNomad verwendet dann diese Kopie. Liegt dieser ältere Befehl selbst im Benutzer-npm-Ordner (zum Beispiel ein Link in `~/.local/bin`) oder ist dieser Ordner nicht beschreibbar, nennt die Einrichtung den Grund, statt die Aktion anzubieten: Verschieben Sie den Befehl oder benennen Sie ihn um, oder korrigieren Sie die Ordnerrechte, und wählen Sie dann **Status und Updates prüfen**. Der Befehl `opencode` eines Terminals kann weiterhin die ältere Version starten. Eine ausdrücklich ausgewählte benutzerdefinierte Programmdatei wird nie ersetzt.
 
@@ -46,7 +46,7 @@ Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein lauf
 3. Prüfen Sie den Status des laufenden Dienstes. Verwenden Sie **Gemeinsamen Dienst neu starten** nur, wenn Sie die ausgewählte Installation für jeden verbundenen Client aktivieren möchten.
 4. Für einen Prozessneustart ohne Installation klappen Sie **Fehlerbehebung** auf, wählen **OpenCode-Dienst neu starten** und bestätigen.
 
-Für einen Remote-Server verwaltet **Einstellungen → OpenCode** dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten**; Auswahl der ausführbaren Datei, Protokollstufe und Protokolle bleiben auf diesem Host.
+Wählen Sie unter **Server** einen gespeicherten Remote-Server, um dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten** zu verwalten. Um die Programmdatei auszuwählen, öffnen Sie CodeNomad auf diesem Host und verwenden Sie dort die Karte **OpenCode-Binärdatei**. Protokollstufe und Protokolle sind ebenfalls nur dort verfügbar.
 
 | Aktion | Umfang und Wirkung |
 | --- | --- |

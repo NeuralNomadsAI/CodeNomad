@@ -6,7 +6,7 @@ L’accès par navigateur ou mobile ne déplace pas l’exécution hors de l’h
 
 ## Préparer l’hôte {#prerequisites}
 
-1. Compilez ou obtenez le binaire `codenomad-rs` accompagné de son paquet `public/` d’interface WebAssembly (voir [Compiler depuis les sources](support.md#build-from-source)). Aucun environnement Node.js n’est requis sur l’hôte pour exécuter `codenomad-rs`.
+1. Extrayez l’archive complète du serveur ou [compilez-le depuis les sources](support.md#build-from-source) et placez les dossiers `public/` (interface WebAssembly) et `plugins/` (extensions OpenCode fournies) à côté de `codenomad-rs`. Aucun environnement Node.js n’est requis sur l’hôte pour exécuter `codenomad-rs`.
 2. Placez Git dans le **PATH du processus backend**. Git dans WSL seul ne suffit pas pour un backend Windows.
 3. Installez ou sélectionnez OpenCode : **2.4.2** est le minimum requis (**2.4.5** recommandée). Consultez la [configuration d’OpenCode](opencode.md).
 4. Choisissez le dossier depuis lequel démarrer le serveur, ou passez explicitement `--workspace-root`.
@@ -87,7 +87,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad` ; dépôt interrogé pour les versions proposées. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Non défini : API OpenTunnel hébergée. Définissez une origine `http`/`https` pour un déploiement de relais auto-hébergé. |
 | `CODENOMAD_REMOTE_CONTROL` | Non définie ou vide : aucune politique administrateur. `disabled` désactive le contrôle à distance ([politique](remote-control.md#administrator-policy)) ; la casse et les espaces en début ou fin de valeur sont ignorés. Toute autre valeur, y compris une valeur composée uniquement d’espaces, empêche le démarrage. |
-| `CODENOMAD_LOCKED_HOST` | Non définie ou vide : `--host` s’applique ; des espaces seuls empêchent le démarrage. Une adresse IP : le serveur écoute sur celle-ci, quels que soient `--host`, `CLI_HOST` ou l’interrupteur d’écoute ([politique](remote-access.md#administrator-policy)). |
+| `CODENOMAD_LOCKED_HOST` | Non définie ou vide : aucune adresse imposée ; une valeur composée uniquement d’espaces empêche le démarrage. L’adresse imposée prime sur `--host`, `CLI_HOST` et le réglage de l’écoute ([politique](remote-access.md#administrator-policy)). L’écoute HTTP reste sur `127.0.0.1` ; une adresse imposée hors boucle locale, comme `0.0.0.0`, empêche le serveur autonome de démarrer en mode HTTP seul. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Entiers positifs en secondes pour l’expiration des sessions directes (par défaut : `86400` d’inactivité, `604800` absolu). |
 | `NODE_EXTRA_CA_CERTS` | Fichier d’AC PEM supplémentaire facultatif chargé pour la vérification HTTPS amont des SideCars et transmis au lancement d’un démon OpenCode manquant. Ne modifie pas un démon déjà actif. |
 

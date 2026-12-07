@@ -44,7 +44,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/main.rs` | Startup and route assembly per domain; local and HTTPS listeners |
 | `src/host/` | `serve` options, stdout lines and stdin commands, native requests to the desktop host, UI bundle and dev proxy |
 | `src/app.rs`, `config.rs` | Shared state and JSON error shape; production settings from the environment |
-| `src/bench.rs` | Positional launch and only reader of the fixture variables (`CNRS_FIXTURE_*`, traces) |
+| `src/bench.rs`, `src/bench/` | Positional launch and fixture configuration (`CNRS_FIXTURE_*`) |
 | `src/meta.rs`, `service.rs`, `workspaces.rs`, `storage.rs` | Server identity, user service mode, workspace lifecycle, per-instance documents |
 | `src/settings/` | YAML owner reads and merge patches, Missions conditions, server identity, OpenCode config file editor |
 | `src/auth/` | Local password session (`auth.json`, bootstrap token, `/login`); paired devices, HTTPS admission, TLS |
@@ -68,6 +68,8 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `install/` | User-service install, signed updates and rollback for Windows and Linux ([README](install/README.md)) |
 
 ## Develop
+
+Set `CNRS_MUTATION_FENCE_TRACE` to trace session input (`src/opencode/proxy/request.rs`) and linked-worktree deletion (`src/worktrees/linked/remove.rs`).
 
 Run from the repository root:
 

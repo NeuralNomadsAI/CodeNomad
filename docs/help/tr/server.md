@@ -6,7 +6,7 @@ Tarayıcı ve mobil erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
 
 ## Ana bilgisayarı hazırlayın {#prerequisites}
 
-1. `codenomad-rs` ikili dosyasını ve `public/` WebAssembly arayüz paketini birlikte derleyin veya edinin (bkz. [Kaynaktan derleyin](support.md#build-from-source)). `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
+1. Sunucu arşivinin tamamını çıkarın veya [sunucuyu kaynaktan derleyin](support.md#build-from-source) ve `public/` (WebAssembly arayüzü) ile `plugins/` (birlikte gelen OpenCode eklentileri) dizinlerini `codenomad-rs` dosyasının yanına koyun. `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
 2. Git'i **arka uç sürecinin PATH** değişkenine ekleyin. Yalnızca WSL içindeki Git, Windows arka ucu için yeterli değildir.
 3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.4.5** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
 4. Sunucunun başlatılacağı klasörü seçin veya `--workspace-root` bayrağını açıkça iletin.
@@ -87,7 +87,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; sürüm teklifleri için sorgulanan depo. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Ayarlanmadı: barındırılan OpenTunnel API. Kendi barındırdığınız bir aktarım dağıtımı için bir `http`/`https` kaynağı ayarlayın. |
 | `CODENOMAD_REMOTE_CONTROL` | Ayarlanmamış veya boş: yönetici ilkesi yok. `disabled` Uzaktan Kontrol’ü kapatır ([ilke](remote-control.md#administrator-policy)); büyük/küçük harf farkı ile baştaki ve sondaki boşluklar yok sayılır. Yalnızca boşluk içerenler de dahil olmak üzere diğer değerler sunucunun başlatılmasını engeller. |
-| `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boş: `--host` geçerlidir; yalnızca boşluk başlatmayı engeller. Bir IP adresi: sunucu `--host`, `CLI_HOST` veya dinleme anahtarından bağımsız olarak orada dinler ([ilke](remote-access.md#administrator-policy)). |
+| `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boşsa adres sabitlenmez; yalnızca boşluk içeren bir değer başlatmayı engeller. Sabitlenen adres `--host`, `CLI_HOST` ve dinleme ayarına göre önceliklidir ([ilke](remote-access.md#administrator-policy)). HTTP `127.0.0.1` üzerinde kalır; `0.0.0.0` gibi geri döngü dışı bir adres sabitlenirse bağımsız sunucu yalnızca HTTP modunda başlatılamaz. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Doğrudan oturumun süresi dolması için saniye cinsinden pozitif tam sayılar (varsayılanlar: `86400` boşta, `604800` mutlak). |
 | `NODE_EXTRA_CA_CERTS` | SideCar giden HTTPS doğrulaması için yüklenen ve eksik bir OpenCode daemon'ı başlatılırken iletilen isteğe bağlı ek PEM CA dosyası. Çalışan bir daemon'ı değiştirmez. |
 

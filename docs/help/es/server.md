@@ -6,7 +6,7 @@ El acceso desde navegador y móvil no traslada la ejecución fuera del anfitrió
 
 ## Preparar el equipo anfitrión {#prerequisites}
 
-1. Compila u obtén el binario `codenomad-rs` junto con su paquete `public/` de interfaz WebAssembly (consulta [Compilar desde el código fuente](support.md#build-from-source)). No se requiere ningún entorno Node.js en el anfitrión para ejecutar `codenomad-rs`.
+1. Extrae el archivo completo del servidor o [compílalo desde el código fuente](support.md#build-from-source) y coloca `public/` (interfaz WebAssembly) y `plugins/` (complementos incluidos de OpenCode) junto a `codenomad-rs`. No se requiere ningún entorno Node.js en el anfitrión para ejecutar `codenomad-rs`.
 2. Pon Git en el **PATH del proceso del backend**. Git solo dentro de WSL no satisface a un backend Windows.
 3. Instala o selecciona OpenCode: **2.4.2** es el mínimo requerido (**2.4.5** recomendada). Consulta [configuración de OpenCode](opencode.md).
 4. Elige la carpeta desde la que iniciar el servidor o pasa `--workspace-root` explícitamente.
@@ -87,7 +87,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; repositorio consultado para ofertas de versiones. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Sin definir: API alojada de OpenTunnel. Establece un origen `http`/`https` para un despliegue de relé autoalojado. |
 | `CODENOMAD_REMOTE_CONTROL` | Sin definir o vacía: no hay política de administrador. `disabled` desactiva el control remoto ([política](remote-control.md#administrator-policy)); se ignoran las mayúsculas y los espacios al principio y al final. Los demás valores, incluidos los que solo contienen espacios en blanco, impiden el inicio. |
-| `CODENOMAD_LOCKED_HOST` | Sin definir o vacía: se aplica `--host`; solo espacios impide el inicio. Una dirección IP: el servidor escucha en ella sin importar `--host`, `CLI_HOST` ni el interruptor de escucha ([política](remote-access.md#administrator-policy)). |
+| `CODENOMAD_LOCKED_HOST` | Sin definir o vacía: no fija la dirección; si solo contiene espacios en blanco, impide el inicio. La dirección fijada prevalece sobre `--host`, `CLI_HOST` y el interruptor de escucha ([política](remote-access.md#administrator-policy)). HTTP permanece en `127.0.0.1`; una dirección fijada que no sea de bucle local, como `0.0.0.0`, impide que el servidor independiente se inicie en modo solo HTTP. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Enteros positivos en segundos para la caducidad de sesiones directas (valores predeterminados: `86400` por inactividad, `604800` absoluto). |
 | `NODE_EXTRA_CA_CERTS` | Archivo CA PEM adicional opcional cargado para la verificación HTTPS ascendente de SideCars y pasado al iniciar un daemon OpenCode ausente. No cambia un daemon ya en ejecución. |
 

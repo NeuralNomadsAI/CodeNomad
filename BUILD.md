@@ -116,7 +116,7 @@ rustup run 1.99.1 node scripts/rune/bundle-web.mjs \
   --out target/rune-web
 ```
 
-`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. From the repository root, use the development server built above (`codenomad-rs.exe` on Windows):
+`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. Build the [bundled OpenCode plugins](#generated-sources-and-bundled-opencode-plugins) and copy `packages/opencode-plugins/dist/plugins/` to `packages/server-rs/target/debug/plugins/` beside the development server. From the repository root, run that server (`codenomad-rs.exe` on Windows):
 
 ```bash
 # Local password setup. Omit --generate-token after saving a password.

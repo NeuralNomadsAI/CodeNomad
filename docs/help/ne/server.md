@@ -6,7 +6,7 @@
 
 ## host तयार गर्नुहोस् {#prerequisites}
 
-1. `codenomad-rs` बाइनरी र यसको `public/` WebAssembly UI बन्डल build वा प्राप्त गर्नुहोस् ([स्रोतबाट build गर्नुहोस्](support.md#build-from-source) हेर्नुहोस्)। `codenomad-rs` चलाउन होस्टमा Node.js रनटाइम आवश्यक पर्दैन।
+1. पूरा सर्भर आर्काइभ खोल्नुहोस्, वा [स्रोतबाट सर्भर बनाउनुहोस्](support.md#build-from-source) र `public/` (WebAssembly इन्टरफेस) तथा `plugins/` (सँगै आउने OpenCode प्लगइनहरू) लाई `codenomad-rs` सँगै राख्नुहोस्। `codenomad-rs` चलाउन होस्टमा Node.js रनटाइम आवश्यक पर्दैन।
 2. Git लाई **backend प्रक्रियाको PATH** मा राख्नुहोस्। WSL भित्रको Git मात्र Windows backend का लागि पुग्दैन।
 3. OpenCode स्थापना वा चयन गर्नुहोस्: आवश्यक न्यूनतम **2.4.2** (**2.4.5** सिफारिस)। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
 4. server सुरु गर्ने फोल्डर रोज्नुहोस्, वा `--workspace-root` स्पष्ट दिनुहोस्।
@@ -87,7 +87,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; release offer का लागि query गरिने repository। |
 | `CODENOMAD_REMOTE_CONTROL_API` | unset: hosted OpenTunnel API। self-hosted relay deployment का लागि `http`/`https` origin सेट गर्नुहोस्। |
 | `CODENOMAD_REMOTE_CONTROL` | सेट नगरिएको वा खाली: प्रशासकको नीति छैन। `disabled` ले रिमोट कन्ट्रोल बन्द गर्छ ([नीति](remote-control.md#administrator-policy)); ठूला वा साना अक्षरको भेद र सुरु वा अन्त्यको खाली ठाउँलाई बेवास्ता गरिन्छ। खाली ठाउँ मात्र भएको मानसहित अरू मानले सर्भर सुरु हुन दिँदैनन्। |
-| `CODENOMAD_LOCKED_HOST` | सेट नगरिएको वा खाली: `--host` लागू हुन्छ; खाली ठाउँ मात्र भए सुरु हुँदैन। IP ठेगाना: `--host`, `CLI_HOST` वा सुन्ने स्विच जे भए पनि सर्भर त्यहीँ सुन्छ ([नीति](remote-access.md#administrator-policy))। |
+| `CODENOMAD_LOCKED_HOST` | सेट नगरिएको वा खाली भए ठेगाना तोकिँदैन; खाली ठाउँ मात्र भए सर्भर सुरु हुँदैन। तोकिएको ठेगानाले `--host`, `CLI_HOST` र सुन्ने स्विचलाई उछिन्छ ([नीति](remote-access.md#administrator-policy))। HTTP `127.0.0.1` मै रहन्छ; `0.0.0.0` जस्तो loopback बाहिरको ठेगाना तोक्दा स्वतन्त्र सर्भर HTTP मात्रको मोडमा सुरु हुँदैन। |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | प्रत्यक्ष सत्र म्याद सकिने सेकेन्डमा धनात्मक पूर्ण अङ्क (पूर्वनिर्धारित: `86400` निष्क्रिय, `604800` पूर्ण)। |
 | `NODE_EXTRA_CA_CERTS` | SideCar अपस्ट्रिम HTTPS प्रमाणीकरणका लागि लोड गरिने र हराइरहेको OpenCode डेमन सुरु गर्दा पठाइने ऐच्छिक अतिरिक्त PEM CA फाइल। चलिरहेको डेमन बदल्दैन। |
 

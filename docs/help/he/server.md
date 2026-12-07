@@ -6,7 +6,7 @@
 
 ## הכנת המארח {#prerequisites}
 
-1. בנו או השיגו את קובץ ההרצה `codenomad-rs` יחד עם תיקיית `public/` של חבילת הממשק ב־WebAssembly (ראו [בנייה מקוד מקור](support.md#build-from-source)). אין צורך בסביבת ריצה של Node.js במארח כדי להריץ את `codenomad-rs`.
+1. חלצו את ארכיון השרת המלא או [בנו מקוד המקור](support.md#build-from-source) והציבו את `public/` (ממשק WebAssembly) ואת `plugins/` (התוספים המצורפים של OpenCode) לצד `codenomad-rs`. אין צורך בסביבת ריצה של Node.js במארח כדי להריץ את `codenomad-rs`.
 2. הוסיפו Git ל־**PATH של תהליך שרת הקצה**. Git בתוך WSL בלבד אינו מספיק לשרת קצה ב־Windows.
 3. התקינו או בחרו OpenCode: המינימום הנדרש הוא **2.4.2** (**2.4.5** מומלצת). ראו [הגדרת OpenCode](opencode.md).
 4. בחרו את התיקייה שממנה תפעילו את השרת, או העבירו `--workspace-root` במפורש.
@@ -87,7 +87,7 @@ codenomad-rs serve --generate-token
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; המאגר שנשאל לגבי הצעות גרסאות. |
 | `CODENOMAD_REMOTE_CONTROL_API` | לא מוגדר: API של OpenTunnel המתארח בשירות. הגדירו מקור `http`/`https` לפריסת ממסר באירוח עצמי. |
 | `CODENOMAD_REMOTE_CONTROL` | לא מוגדר או ריק: אין מדיניות מנהל מערכת. `disabled` משבית שליטה מרחוק ([מדיניות](remote-control.md#administrator-policy)); אין הבחנה בין אותיות גדולות וקטנות, ומתעלמים מרווחים בתחילת הערך ובסופו. ערכים אחרים, כולל ערך שמכיל רק רווחים, מונעים את ההפעלה. |
-| `CODENOMAD_LOCKED_HOST` | לא מוגדר או ריק: `--host` חל; רווחים בלבד מונעים הפעלה. כתובת IP: השרת מאזין בה, ללא קשר ל־`--host`, ל־`CLI_HOST` או למתג ההאזנה ([מדיניות](remote-access.md#administrator-policy)). |
+| `CODENOMAD_LOCKED_HOST` | לא מוגדר או ריק: אין כתובת כפויה; ערך שמכיל רק רווחים מונע הפעלה. כתובת כפויה גוברת על `--host`,‏ `CLI_HOST` ומתג ההאזנה ([מדיניות](remote-access.md#administrator-policy)). ‏HTTP נשאר ב־`127.0.0.1`; כתובת כפויה מחוץ ללולאה המקומית, כגון `0.0.0.0`, מונעת מהשרת העצמאי להתחיל לפעול במצב HTTP בלבד. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | מספרים שלמים חיוביים בשניות לתפוגת סשן ישיר (ברירת מחדל: `86400` בחוסר פעילות, `604800` מוחלט). |
 | `NODE_EXTRA_CA_CERTS` | קובץ CA נוסף אופציונלי ב־PEM הנטען לאימות HTTPS מול שרתי יעד של SideCar ומועבר כשמפעילים דמון OpenCode חסר. אינו משנה דמון שכבר פועל. |
 

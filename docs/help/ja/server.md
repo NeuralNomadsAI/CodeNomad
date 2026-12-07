@@ -6,7 +6,7 @@
 
 ## ホストを準備する {#prerequisites}
 
-1. `codenomad-rs` バイナリとその `public/` WebAssembly UI バンドルをビルドまたは取得します（[ソースからビルドする](support.md#build-from-source)を参照）。`codenomad-rs` の実行に、ホスト上の Node.js ランタイムは不要です。
+1. サーバーの完全なアーカイブを展開するか、[ソースからビルド](support.md#build-from-source)して `public/`（WebAssembly UI）と `plugins/`（同梱の OpenCode プラグイン）を `codenomad-rs` と同じディレクトリに置きます。`codenomad-rs` の実行に、ホスト上の Node.js ランタイムは不要です。
 2. **バックエンドプロセスの PATH** に Git を配置します。WSL 内だけの Git では Windows バックエンドの要件を満たしません。
 3. OpenCode をインストールまたは選択します。必須の最低バージョンは **2.4.2** です（**2.4.5** 推奨）。[OpenCode のセットアップ](opencode.md)を参照してください。
 4. サーバーを起動するフォルダーを選ぶか、`--workspace-root` を明示します。
@@ -87,7 +87,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`。リリース提示の問い合わせ先リポジトリ。 |
 | `CODENOMAD_REMOTE_CONTROL_API` | 未設定ならホスト型 OpenTunnel API。セルフホストのリレー配備には `http`/`https` オリジンを指定。 |
 | `CODENOMAD_REMOTE_CONTROL` | 未設定または空なら管理者ポリシーなし。`disabled` はリモートコントロールを無効にします（[ポリシー](remote-control.md#administrator-policy)）。大文字・小文字の違いと前後の空白は無視されます。空白のみの値を含め、それ以外の値では起動しません。 |
-| `CODENOMAD_LOCKED_HOST` | 未設定または空: `--host` が適用されます。空白のみでは起動しません。IP アドレス: `--host`、`CLI_HOST`、待ち受けスイッチにかかわらず、サーバーはそこで待ち受けます ([ポリシー](remote-access.md#administrator-policy))。 |
+| `CODENOMAD_LOCKED_HOST` | 未設定または空の場合、アドレスは固定されません。空白のみでは起動しません。固定アドレスは `--host`、`CLI_HOST`、待ち受け設定より優先されます（[ポリシー](remote-access.md#administrator-policy)）。HTTP は `127.0.0.1` のままです。`0.0.0.0` などループバック以外のアドレスを固定すると、HTTP 専用のスタンドアロンサーバーは起動しません。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接セッションの有効期限（秒単位の正の整数。既定値：アイドル `86400`、絶対 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | SideCar のアップストリーム HTTPS 検証用に読み込み、不足している OpenCode デーモンを起動するときにも渡される任意の追加 PEM CA ファイル。既に稼働中のデーモンは変更しません。 |
 

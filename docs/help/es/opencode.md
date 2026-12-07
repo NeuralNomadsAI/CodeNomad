@@ -2,12 +2,12 @@
 
 ## Seleccionar o instalar la CLI {#select-cli}
 
-1. Abre **Configuración → OpenCode** y usa la tarjeta **Binario de OpenCode**, debajo de **Versión de OpenCode**, para seleccionar el ejecutable.
+1. Abre **Configuración → OpenCode** y selecciona **Este equipo** si aparece el selector de servidor. Selecciona el ejecutable en la tarjeta **Binario de OpenCode**, debajo de **Versión de OpenCode**.
 2. Deja seleccionada la entrada automática o despliega **Elegir otro binario…**, introduce la ruta del ejecutable y elige **Agregar**.
 3. Usa **Comprobar estado y actualizaciones**. Si falta OpenCode, elige **Instalar e iniciar OpenCode**; revisa primero el equipo y el ámbito de instalación.
 4. Si la configuración inicial ofrece **Conectar y continuar**, úsalo tras resolver el problema indicado.
 
-**Instalar para el usuario y configurar PATH** cambia la configuración de terminal de ese usuario; abre una terminal nueva después. En el navegador, introduce una ruta del equipo donde se ejecuta el servidor de CodeNomad.
+**Instalar para el usuario y configurar PATH** cambia la configuración de terminal de ese usuario; abre una terminal nueva después. En el navegador, **Este equipo** es el anfitrión de CodeNomad. Introduce una ruta al ejecutable en ese equipo.
 
 Cuando un OpenCode anterior aparece primero en el PATH, la acción ofrecida depende de cómo se instaló. Para OpenCode 1.x instalado con npm, **Reemplazar OpenCode {version} por OpenCode 2** pide confirmación, elimina ese paquete npm e instala OpenCode 2 en la misma carpeta npm; la carpeta de datos de OpenCode se conserva, y OpenCode 2 importa por sí mismo las conversaciones de 1.x. Un OpenCode anterior o inutilizable instalado de otra forma (winget, Homebrew, manual) nunca se modifica: **Instalar OpenCode 2 para CodeNomad** instala OpenCode 2 en la carpeta npm del usuario junto a él, y CodeNomad usa después esa copia. Si ese comando anterior está en la propia carpeta npm del usuario (por ejemplo, un enlace en `~/.local/bin`), o no se puede escribir en esa carpeta, la configuración explica el motivo en lugar de ofrecer la acción: mueve el comando o cámbiale el nombre, o corrige los permisos de la carpeta, y luego elige **Comprobar estado y actualizaciones**. El comando `opencode` de una terminal puede seguir iniciando la versión anterior. Un ejecutable personalizado seleccionado explícitamente nunca se reemplaza.
 
@@ -46,7 +46,7 @@ Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode 
 3. Revisa el estado del servicio en ejecución. Usa **Reiniciar servicio compartido** solo cuando quieras activar la instalación seleccionada para todos los clientes conectados.
 4. Para reiniciar el proceso sin instalar nada, expande **Solución de problemas**, elige **Reiniciar servicio OpenCode** y confirma.
 
-Para un servidor remoto, **Configuración → OpenCode** gestiona su entorno OpenCode, las actualizaciones, el servicio compartido e **Iniciar al arrancar**; la selección del ejecutable, el nivel de registro y los registros permanecen en ese host.
+Elige un **Servidor** remoto guardado para gestionar su entorno OpenCode, las actualizaciones, el servicio compartido y **Iniciar al arrancar**. Para seleccionar el ejecutable, abre CodeNomad en el anfitrión de ese servidor y usa su tarjeta **Binario de OpenCode**. El nivel de registro y los registros también se gestionan en ese equipo.
 
 | Acción | Ámbito y efecto |
 | --- | --- |

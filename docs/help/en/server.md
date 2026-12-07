@@ -6,7 +6,7 @@ Browser and mobile access do not move execution off the host.
 
 ## Prepare the host {#prerequisites}
 
-1. Build or obtain the `codenomad-rs` binary together with its `public/` WebAssembly UI bundle (see [Build from source](support.md#build-from-source)). No Node.js runtime is required on the host to run `codenomad-rs`.
+1. Extract the complete server archive, or [build from source](support.md#build-from-source) and place `public/` (WebAssembly UI) and `plugins/` (bundled OpenCode plugins) beside `codenomad-rs`. No Node.js runtime is required on the host to run `codenomad-rs`.
 2. Put Git on the **backend process's PATH**. Git inside WSL alone does not satisfy a Windows backend.
 3. Install or select OpenCode: **2.4.2** is the required minimum (**2.4.5** recommended). See [OpenCode setup](opencode.md).
 4. Choose the folder from which to start the server, or pass `--workspace-root` explicitly.
@@ -87,7 +87,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; repository queried for release offers. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Unset: hosted OpenTunnel API. Set an `http`/`https` origin for a self-hosted relay deployment. |
 | `CODENOMAD_REMOTE_CONTROL` | Unset or empty: no administrator policy. `disabled` disables Remote Control ([policy](remote-control.md#administrator-policy)); case and surrounding whitespace are ignored. Other values, including whitespace-only values, prevent startup. |
-| `CODENOMAD_LOCKED_HOST` | Unset or empty: `--host` applies; spaces only refuse startup. An IP address: the server listens there whatever `--host`, `CLI_HOST` or the listening switch request ([policy](remote-access.md#administrator-policy)). |
+| `CODENOMAD_LOCKED_HOST` | Unset or empty: no lock; whitespace alone prevents startup. A locked address overrides `--host`, `CLI_HOST` and the listening switch ([policy](remote-access.md#administrator-policy)). HTTP stays on `127.0.0.1`; a non-loopback lock such as `0.0.0.0` prevents standalone HTTP-only startup. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Positive integers in seconds for direct session expiration (defaults: `86400` idle, `604800` absolute). |
 | `NODE_EXTRA_CA_CERTS` | Optional additional PEM CA file loaded for SideCar upstream HTTPS verification and passed when starting a missing OpenCode daemon. Does not change an already running daemon. |
 
