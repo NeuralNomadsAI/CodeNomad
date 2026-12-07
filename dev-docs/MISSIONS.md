@@ -28,10 +28,12 @@ resolves the caller's native session, project and exact Location. Native effects
 use a fresh authoritative map and recheck connection, ownership and physical
 checkout under the worktree-deletion fence. The bridge validates the full native
 project snapshot within a 64 MiB response limit; its inbound body limit is 512 KiB.
-Public map mutations hold the checkout permit through one native RPC, with the
-workspace and connection rechecked immediately before dispatch. Recognized
-`mission.rejected` RPC codes carry the failure through HTTP; opaque RPC failures
-use the unavailable response. Display reads distinguish `host-unavailable`,
+Update, control, recovery and delete share a path that holds the checkout
+permit through one native RPC and rechecks the workspace and connection before
+dispatch. Recognized `mission.rejected` codes carry the failure through HTTP;
+opaque RPC failures use the unavailable response. After creation dispatch, an
+opaque failure returns HTTP 409 `creation-uncertain` and retains the attempt
+for receipt reconciliation. Display reads distinguish `host-unavailable`,
 `plugin-unavailable`, `plugin-failed` and `workspace-unavailable`
 ([`reads.rs`](../packages/server-rs/src/missions/reads.rs)).
 
@@ -749,7 +751,9 @@ the Mission, while conversation or document cleanup is still unconfirmed.
 Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
 keeps pending cleanup and the newest 20 settled entries, and records the
-original deletion before purging eligible ranges. When a durable deletion
+original deletion before purging eligible ranges. Without `MissionStorage.remove`,
+settled deletions beyond the newest 20 stay in the journal until a later purge
+can remove them. When a durable deletion
 record covers events left after removal of their creation event, the journal
 removes those leftovers before checking for damage. Damage prevents planning
 additional purges. Membership events referencing a live task root or pending
