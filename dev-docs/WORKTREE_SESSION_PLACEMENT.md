@@ -90,6 +90,11 @@ live identities of the opened and main checkouts independently of sibling
 inventory size
 (`packages/server-rs/src/opencode/proxy/prepare.rs`,
 `packages/server-rs/src/worktrees/inventory.rs`).
+Before dispatch, the proxy reacquires any admitted checkout proof under the
+mutation fence and compares it with the original proof. It rereads native
+session placement and rechecks the physical directory identity and live
+checkout. A change to the target blocks dispatch
+(`packages/server-rs/src/opencode/proxy/mutation.rs`).
 
 The Rust proxy returns exact registered placement on an opted-in session GET.
 A proven foreign placement uses `session_located_elsewhere`; a failed

@@ -36,9 +36,9 @@ generic RPC access closed.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
   assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
   `assets` lists references from blob sizes and omits missing blobs. `assetRead`
-  validates the digest-bound target, inlines available bytes within its data URI
-  limit and returns `blocked: unavailable` when the selected file cannot be
-  returned as an embedded asset.
+  inlines available bytes within its data URI limit. An absent row or one over
+  the 16 MiB stored-message limit returns `blocked: missing`. An invalid slot,
+  digest mismatch or file that fails embedding returns `blocked: unavailable`.
 - `history-ranked-service.ts`: the presence-owned Code Mode `codenomad.session_search` tool and versioned ranked-history RPC; ranking, scope and bounds are specified in [full-history queries](SESSION_HISTORY_QUERIES.md).
 - `desktop-plugin.ts` / `presence.ts`: register RPC while a CodeNomad backend is present; dispose on final close or lease expiry. The entry also registers backend-requested agents and skills at load (`packages/opencode-plugins/src/opencode/extension-agents.ts`).
   The initial effect awaits registration reconciliation before native activation completes. Each successful presence registration acquires a fresh scope incarnation for the Location's `ctx.location.directory`. Targeted preparation observes that incarnation through a nonce-correlated ACK, a live owned backend lease and the scope's presence record. The wire format, quantitative bounds and cleanup ownership are specified in the compatibility contract; `packages/opencode-plugins/src/opencode/desktop-plugin-readiness.test.ts` exercises that protocol.
@@ -76,9 +76,10 @@ budget and batch pruning has 30 seconds. A dispatched write retains its
 deletion permit through native settlement, with a bounded 60-second drain
 after observer detachment.
 
-The [panel script broker](PANEL_EXTENSIONS.md) checks its enabled package digest
-and method grant and rechecks the grant before publication
-(`packages/server-rs/src/extensions/scripts.rs`).
+The [panel script broker](PANEL_EXTENSIONS.md) checks the enabled package's
+exact digest and method grant, then rechecks the enabled digest before
+publication. This fences replies for a package replaced by an integration
+update (`packages/server-rs/src/extensions/scripts.rs`).
 
 The [pending-request broker](NATIVE_INTERRUPTION_UX.md#pending-recovery)
 uses the same bundle for a loaded-only snapshot at its owned bootstrap
@@ -115,7 +116,8 @@ before dispatch. It screens session ID, carrier metadata, model provider and
 title. The broker supports preview and history reads for technical carrier
 sessions (`packages/server-rs/src/sessions/pruning.rs`).
 
-After commit the caller re-reads native history.
+Confirmed prunes trigger native history reads; see
+[batch cleanup semantics](SESSION_HISTORY_QUERIES.md#cleanup-semantics).
 `rpc.codenomad.session-pruning.pruned` contains session/message IDs and the
 content revision. Rune invalidates affected history displays and fences
 stale window completions (`packages/rune-app/src/chat/message_actions.rs`,
@@ -196,8 +198,11 @@ use the outcome of their verified unique notice (`completed`, `error`,
 `cancelled`) or `unknown` if unresolved.
 `prompts: true` adds `prompt` (8 KiB of UTF-8, then `promptTruncated`)
 and `model` to generations and proven images only in a root session marked
-`codenomad.companion: design`; the host grants it. Entries never carry paths,
-directories, job, notification or call IDs, or notice and error text.
+`codenomad.companion: design`; the host grants it. The strict gallery schema
+allows `kind`, a digest-bound message target with part and file or call
+ordinals, a series key and time. Image entries add label, MIME, origin and
+optional `generationKey`, `parentKeys` and `otherRefs`; generation entries
+add their key, tool state and outcome (`assets-gallery-contract.ts`).
 
 References also require no later write: the newest 32 assistant rows within 32 MiB
 must reach the item, with a complete notice scan, no undecoded row dated from the

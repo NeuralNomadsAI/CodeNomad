@@ -303,9 +303,16 @@ during submission. Any successful item triggers a history refresh in the
 current view. The result reports the failure count, including skipped
 content, when it is nonzero
 (`packages/rune-app/src/shell/command_palette/actions.rs`).
-An ambiguous acknowledgement revalidates the active history; identical
-retries use the same durable receipts. The custom pruning event invalidates
-native history in other connected Rune views.
+
+A broker timeout after dispatch can return HTTP 200 with every candidate in
+that request marked `blocked: unavailable`, leaving the write outcome
+uncertain. The client counts these as blocked items. If the batch completes
+with zero successes, Rune reports the failures and skips its direct history
+refresh. A batch request that returns an error to the client refreshes the
+current view, except on authentication failure. Identical retries use the
+same durable receipts; the best-effort pruning event can independently
+invalidate history in connected Rune views (`packages/server-rs/src/sessions/pruning.rs`,
+`crates/codenomad-client/src/message_actions.rs`).
 
 ## Validation
 

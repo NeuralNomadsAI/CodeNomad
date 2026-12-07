@@ -44,9 +44,9 @@ daemon restart.
    definitions, added indexes on the derived tables or FTS5 shadow tables, and
    every foreign key referencing a `session_search*` table,
    `codenomad_mission_head_v1` or `session_part`, regardless of its action.
-   The foreign-key comparison is case-insensitive. Definitions compare after
-   collapsing SQLite's ASCII token separators outside quotes; SQL with a comment never
-   matches. Commit only when the receipt insert wrote one row.
+    The foreign-key comparison is case-insensitive. Definitions must match
+    the audited, comment-free SQL after collapsing SQLite's ASCII token
+    separators outside quotes. Commit only when the receipt insert wrote one row.
    Never rewrite/replay events to repair them or mutate V1 tables.
 4. Bound/read the row, check assistant completion, completed/error tool state,
    known content kinds, selected technical indices and canonical SHA-256 revision.
@@ -57,7 +57,9 @@ daemon restart.
    An identical retry that passes authorization returns its stored receipt before
    interpreting part indexes again. Receipts are retained indefinitely.
 6. Emit the custom event on a best-effort basis after commit.
-   The caller re-reads via the native API; reconnect reconciles authoritative data.
+   Rune refreshes through the native API according to the
+   [cleanup result](SESSION_HISTORY_QUERIES.md#cleanup-semantics);
+   reconnect reconciles authoritative data.
 
 The write path lives in `packages/opencode-plugins/src/opencode/session-pruning/service.ts`
 and `packages/opencode-plugins/src/opencode/session-pruning/transaction.ts`.

@@ -57,6 +57,8 @@ to its commit and path (`packages/rune-app/src/files/reader.rs`,
 Desktop and web HTML previews use a sandboxed inner document and an offline
 CSP inside a `frame-src 'none'` harness. Fragment links scroll within the
 document; the harness suppresses network loads, forms and nested frames.
+Rune returns to source when the native WebView blocks navigation or the web
+preview reports a leaving notification matching the mounted frame's nonce.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
 
 The source editor checks the on-disk version before saving and asks about

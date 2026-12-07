@@ -55,9 +55,12 @@ can be reported.
 It verifies registered-only checkout ownership, connection and deletion
 scope before and after native I/O. Validated directory reads establish queue
 coverage. Fresh filesystem proof can exclude optional historical candidates.
-Missing required candidates, unverified placements and partial reads preserve
-uncertainty. For its inventory-derived global Form scan, the client uses the
-service directory where supplied and skips worktrees marked `nestedFolderMissing`
+Missing required candidates and partial reads preserve uncertainty. A rejected
+returned placement fails its directory even when the response reports
+`supported: true`. The broker warms the bootstrap only after returned
+placements and final ownership revalidation both pass. For its
+inventory-derived global Form scan, the client uses the service directory
+where supplied and skips worktrees marked `nestedFolderMissing`
 (`crates/codenomad-client/src/agent_api/forms.rs`).
 
 `crates/codenomad-client/src/agent_api/pending_scan.rs` batches and rotates
@@ -65,7 +68,7 @@ worktree coverage, subdividing failed batches within time and concurrency
 bounds. After preparation, the broker reports `supported: false` only for a
 strict native HTTP 400 `RpcError` with type `rpc.method_not_found` or
 `rpc.unavailable` and a message of 1–4,096 bytes, and only after revalidating
-the exact owned root. Other snapshot failures stay unavailable. The client's
+the exact owned root. Other RPC-level failures stay unavailable. The client's
 Form path tries ordinary scoped lists for up to 16 directories per sweep on
 unsupported capability; failed snapshots retain incomplete coverage. With no
 candidate inventory it can make a best-effort default-scope Form read.
