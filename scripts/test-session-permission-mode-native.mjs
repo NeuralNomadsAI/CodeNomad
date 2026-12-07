@@ -4,23 +4,30 @@ import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
-import { request } from "./fixtures/workspaces-native.mjs"
+import { git, request } from "./fixtures/workspaces-native.mjs"
 
 const rule = (action, resource, effect) => ({ action, resource, effect })
 const config = [rule("read", "*", "allow"), rule("shell", "*", "allow"), rule("shell", "rm *", "deny")]
 const expected = [rule("edit", "*", "ask"), rule("shell", "*", "ask"), rule("shell", "*", "ask"), config[2]]
 const initial = rule("external_directory", "*", "deny")
 const appended = rule("read", "other.txt", "deny")
-let configPath, gate, childObservation
+let configPath, linkedDirectory, gate, childObservation, createConfigReads
 
 await withCodenomadRs({
   cli: process.argv[2],
   routeTrace: true,
-  async prepare({ configDirectory }) {
+  async prepare({ root, configDirectory, env }) {
     configPath = path.join(configDirectory, "opencode.json")
     await writeFile(configPath, JSON.stringify({ permissions: config }))
+    linkedDirectory = path.join(root, "permission-checkout")
+    git(env, root, "init", "--quiet", "--template=", "-b", "main")
+    git(env, root, "commit", "--allow-empty", "-m", "Permission fixture")
+    git(env, root, "worktree", "add", "-b", "permission-target", linkedDirectory)
   },
   async onNativeRequest(req, _res, url) {
+    if (createConfigReads && req.method === "GET" && url.pathname === "/api/config") {
+      createConfigReads.push(url.searchParams.get("location[directory]"))
+    }
     if (childObservation && req.method === "GET" && url.pathname === `/api/session/${childObservation.childID}`) {
       const observation = childObservation
       if (++observation.reads === 1) await observation.release.promise
@@ -230,7 +237,9 @@ await withCodenomadRs({
   const nativeFork = await client.session.fork({ sessionID: directFork.id }, native)
   await observed("session.forked", nativeFork.id, start)
   await wait(() => recorded(nativeFork), "native fork of an unowned copy recorded")
-  assert.deepEqual(await perms(nativeFork), directFork.permissions)
+  const forkAfterCopy = await load(nativeFork)
+  assert.ok(forkAfterCopy.time.updated > forkAfterCopy.time.created, "copying history advances the fork timestamp")
+  assert.deepEqual(forkAfterCopy.permissions, directFork.permissions)
   const additive = rule("shell", "echo additive fork refresh", "deny")
   await configEdit([...config, additive])
   await send(nativeFork)
@@ -334,6 +343,18 @@ await withCodenomadRs({
     assert.deepEqual(session.location, location)
     assert.equal((await getMode(a, session)).mode, "supervised")
   }
+
+  const checkout = await client.location.get({ location: { directory: linkedDirectory } }, native)
+  const target = { directory: checkout.directory }
+  assert.notDeepEqual(target, location)
+  createConfigReads = []
+  const placed = await create({ location: target }, `?${new URLSearchParams(target)}`)
+  assert.ok(createConfigReads.includes(target.directory), "creation reads the permission configuration at the selected checkout")
+  createConfigReads = undefined
+  const nativePlacement = await load(placed)
+  assert.deepEqual(nativePlacement.location, target)
+  assert.deepEqual(nativePlacement.permissions, expected)
+  assert.equal((await getMode(a, placed)).mode, "supervised")
 })
 
 console.log("PASS supervised defaults, native permissions and replies, serialized writes, inheritance and fork provenance")

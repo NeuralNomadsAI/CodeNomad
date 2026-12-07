@@ -7,10 +7,13 @@ import { git, request } from "./fixtures/workspaces-native.mjs"
 
 const calls = []
 const imagesRequests = []
-let imagesDirectory
+let imagesDirectory, imagesRecoveryComplete = false
 await withCodenomadRs({
-  cli: process.argv[2], plugins: "session-pruning",
+  cli: process.argv[2], git: false, plugins: "session-pruning",
   async prepare({ root, env }) {
+    const project = path.join(root, "pruning-project")
+    await mkdir(project)
+    git(env, project, "init", "--quiet", "--template=")
     const panel = path.join(root, "fixture-panel")
     await mkdir(panel)
     git(env, panel, "init", "--quiet", "--template=")
@@ -25,18 +28,24 @@ await withCodenomadRs({
     git(env, panel, "archive", "--format=zip", "--output", path.join(root, "fixture-panel.zip"), "HEAD")
     return { experimental: { media_blob: true, part_rows: process.argv.includes("--part-rows") } }
   },
-  onNativeRequest(req, _res, url) {
+  onNativeRequest(req, res, url) {
     const prefix = "/api/rpc/codenomad.session-pruning/"
     const directory = url.searchParams.get("location[directory]")
     const header = req.headers["x-opencode-directory"]
     const scope = directory ?? (typeof header === "string" ? decodeURIComponent(header) : undefined)
-    if (imagesDirectory && scope === imagesDirectory) imagesRequests.push(`${req.method} ${url.pathname}`)
+    if (imagesDirectory && scope === imagesDirectory) {
+      imagesRequests.push(`${req.method} ${url.pathname}`)
+      if (req.method === "GET" && url.pathname === "/api/permission/request") {
+        res.once("finish", () => { if (res.statusCode === 200) imagesRecoveryComplete = true })
+      }
+    }
     if (req.method === "POST" && url.pathname.startsWith(prefix)) {
       calls.push({ method: url.pathname.slice(prefix.length), directory })
     }
   },
 }, async ({ root, client, fetch, openWorkspace, restartServer, signal, requests }) => {
-  let workspace = await openWorkspace()
+  const project = path.join(root, "pruning-project")
+  let workspace = await openWorkspace(project)
   const native = { signal }
   const { pid } = await client.server.info(native)
   const seed = await client.session.create({ location: workspace.location }, native)
@@ -46,7 +55,7 @@ await withCodenomadRs({
   await client.session.remove({ sessionID: seed.id }, native)
   const template = exported.messages.find(entry => entry.type === "assistant")
   assert.ok(template)
-  const cold = path.join(root, "cold-project")
+  const cold = path.join(project, "cold-project")
   await mkdir(cold)
   const messageID = "msg_cold_pruning_fixture"
   const session = await client.session.import({
@@ -75,7 +84,7 @@ await withCodenomadRs({
 
   await restartServer()
   assert.equal((await client.server.info(native)).pid, pid)
-  workspace = await openWorkspace()
+  workspace = await openWorkspace(project)
   const images = path.join(root, "cold-images")
   await mkdir(images)
   imagesDirectory = images
@@ -96,8 +105,9 @@ await withCodenomadRs({
   })
   const panel = `/api/panel-scripts/${manifest.id}`
   await request(fetch, panel, { method: "PATCH", body: { digest, enabled: true } })
-  // Keep the admitted workspace and unload only its fixture daemon Location
-  // after the workspace-open recovery has had time to settle.
+  // The Images workspace is a sibling, so only its own recovery can probe this
+  // Location. Wait for its scoped read to finish before unloading the scope.
+  await until(() => imagesRecoveryComplete, "Images workspace receipt recovery completes", 15_000, signal)
   await client.debug.location.evict(undefined, {
     ...native, headers: { "x-opencode-directory": encodeURIComponent(imagesDirectory) },
   })
@@ -106,11 +116,15 @@ await withCodenomadRs({
     "native Images Location is evicted", 10_000, signal).catch(error => {
     throw new Error(`${error.message}; scoped backend requests: ${imagesRequests.join(", ")}`, { cause: error })
   })
+  assert.equal(imagesRequests.length, coldStart, "no scoped request warms the Location before lookup")
   const response = await fetch(`${panel}/call`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ instanceId: imagesWorkspace.id, digest, method: "conversation.status" }),
   })
-  assert.equal(imagesRequests[coldStart], "POST /api/rpc/codenomad.session-pruning/imagesConversation")
+  const scopedLookup = imagesRequests.slice(coldStart)
+  assert.equal(scopedLookup[0], "GET /api/plugin")
+  assert.ok(scopedLookup.slice(0, -1).every(request => request === "GET /api/plugin"))
+  assert.equal(scopedLookup.at(-1), "POST /api/rpc/codenomad.session-pruning/imagesConversation")
   assert.deepEqual(calls.filter(call => call.method === "imagesConversation"),
     [{ method: "imagesConversation", directory: imagesWorkspace.location.directory }])
   const resultBody = await response.text()
