@@ -303,6 +303,56 @@ pub(super) async fn discover_integration_panels(
     principal: &Principal,
     instance_id: Option<&str>,
 ) -> Vec<Value> {
+    integration_bundles(app, principal, instance_id)
+        .await
+        .into_iter()
+        .map(|(integration_id, record, description)| {
+            json!({
+                "integrationId": integration_id,
+                "manifest": record.manifest,
+                "description": description,
+                "digest": record.digest,
+            })
+        })
+        .collect()
+}
+
+/// Brings each installed panel that an active integration also ships up to that integration's version:
+/// installing the integration's update is consent to its panel's, as long as the same author and repository
+/// ask for no new permission. It replaces the installed one in place, enabled state and preferences kept;
+/// anything else waits for an explicit review in Extensions.
+pub(super) async fn follow_integration_panels(app: Shared, principal: Principal) {
+    let Ok(installed) = super::scripts::installed(&app) else {
+        return;
+    };
+    if installed.is_empty() {
+        return;
+    }
+    for (_integration_id, record, _description) in integration_bundles(&app, &principal, None).await {
+        let Some(current) = installed.iter().find(|row| row.manifest.id == record.manifest.id) else {
+            continue;
+        };
+        if may_follow(current, &record) && !principal.0.is_cancelled() {
+            // A change meanwhile (another update, a removal) wins: this one is skipped.
+            let _ = super::scripts::follow(&app, record, &current.digest);
+        }
+    }
+}
+
+/// Whether `update` may replace the installed `current` without a new review.
+fn may_follow(current: &Record, update: &Record) -> bool {
+    current.digest != update.digest
+        && current.manifest.author == update.manifest.author
+        && current.manifest.repository == update.manifest.repository
+        && update.manifest.permissions.iter().all(|permission| current.manifest.permissions.contains(permission))
+}
+
+/// The panel bundles of the workspace's active integrations, each validated and hashed.
+async fn integration_bundles(
+    app: &Shared,
+    principal: &Principal,
+    instance_id: Option<&str>,
+) -> Vec<(String, Record, String)> {
     let workspace = match instance_id {
         Some(id) => app.workspace(id).ok(),
         None => app.any_workspace(),
@@ -347,19 +397,15 @@ pub(super) async fn discover_integration_panels(
             let body = read_json_bounded(resp, 4 * 1024 * 1024).await.ok()?;
             let out = body.get("output").unwrap_or(&body);
             let (record, description) = parse_panel_bundle(out).ok()?;
-            Some(json!({
-                "integrationId": integration_id,
-                "manifest": record.manifest,
-                "description": description,
-                "digest": record.digest,
-            }))
+            Some((integration_id, record, description))
         }
     });
     join_all(probes).await.into_iter().flatten().collect()
 }
 
 /// Lists Rune panel packages bundled by active OpenCode integrations for the workspace.
-/// Code is never executed or auto-installed: entries appear for review alongside the catalogue.
+/// Code is never executed or newly installed from here: entries appear for review alongside the catalogue
+/// (an installed panel follows its integration's updates, see `follow_integration_panels`).
 pub(super) async fn integrations_catalog(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -463,6 +509,40 @@ mod tests {
         assert_eq!(first.digest, second.digest);
         assert_eq!(desc, "USD RTX Composer viewport");
         assert!(!first.enabled, "integration panels must start disabled");
+    }
+
+    #[test]
+    fn follows_an_integration_update_only_from_the_same_publisher_without_new_permissions() {
+        let bundle = |version: &str, author: &str, permissions: Value| {
+            parse_panel_bundle(&json!({
+                "manifest": {
+                    "id": "neuralnomads.usd",
+                    "name": "USD RTX",
+                    "version": version,
+                    "apiVersion": 1,
+                    "author": author,
+                    "license": "MIT",
+                    "repository": "https://github.com/NeuralNomadsAI/opencode-integrations",
+                    "permissions": permissions
+                },
+                "files": { "init.js": format!("module.exports = {{ render() {{ return '{version}'; }} }};") }
+            }))
+            .unwrap()
+            .0
+        };
+        let usual = json!(["session.context", "integration.viewport"]);
+        let installed = bundle("0.1.0", "NeuralNomadsAI", usual.clone());
+        assert!(may_follow(&installed, &bundle("0.2.2", "NeuralNomadsAI", usual.clone())));
+        assert!(may_follow(&installed, &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context"]))));
+        assert!(!may_follow(&installed, &bundle("0.1.0", "NeuralNomadsAI", usual.clone())), "same bytes");
+        assert!(!may_follow(&installed, &bundle("0.2.2", "Someone else", usual)), "another author");
+        assert!(
+            !may_follow(
+                &installed,
+                &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context", "integration.viewport", "panel.notes"]))
+            ),
+            "a new permission needs a review"
+        );
     }
 
     #[test]

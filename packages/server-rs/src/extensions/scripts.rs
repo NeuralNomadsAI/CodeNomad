@@ -356,6 +356,40 @@ pub(super) fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Re
     }
     Ok(json!({"installed":true}))
 }
+
+/// The installed packages this version runs.
+pub(super) fn installed(app: &App) -> Result<Vec<Record>, Failure> {
+    read(app)
+}
+
+/// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
+/// state and preferences: an update the user already consented to (see `follow_integration_panels`).
+pub(super) fn follow(app: &App, mut record: Record, seen: &str) -> Result<(), Failure> {
+    let _locked = lock_store(app)?;
+    let mut data = read(app)?;
+    let position =
+        data.iter().position(|row| row.manifest.id == record.manifest.id && row.digest == seen).ok_or(CONFLICT)?;
+    let previous = data.remove(position);
+    (record.enabled, record.preferences) = (previous.enabled, previous.preferences);
+    data.push(record);
+    save(app, &data)
+}
+
+/// At most one integration panel follow-up at a time, and not more often than this.
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+static FOLLOWED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Checks, in the background, whether active integrations ship newer versions of installed panels.
+fn follow_integrations(app: &Shared, principal: &Principal) {
+    {
+        let mut last = FOLLOWED.lock().unwrap();
+        if last.is_some_and(|last| last.elapsed() < FOLLOW_EVERY) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    tokio::spawn(super::scripts_integration::follow_integration_panels(app.clone(), principal.clone()));
+}
 fn listed(rows: Vec<Record>) -> Value {
     json!(
         rows.into_iter()
@@ -376,6 +410,8 @@ struct Install {
 async fn root(State(app): State<Shared>, Extension(principal): Extension<Principal>, req: Request) -> Response {
     let result = async {
         if req.method() == Method::GET {
+            // An update applies by changing the store, which tells clients to list again.
+            follow_integrations(&app, &principal);
             return Ok(listed(read(&app)?));
         }
         let p: Install = payload(req, REQUEST_LIMIT).await?;
