@@ -58,8 +58,11 @@ as a placement target (`packages/rune-app/src/launcher/placement.rs`). The Rust
 family-move route can forward that row's service directory by slug; the
 [native move service](https://github.com/anomalyco/opencode/blob/v2/packages/core/src/session/move.ts)
 rejects an absent destination before relocating the session. History and
-media can still prove ownership of the missing projected folder under its
-verified checkout (`packages/server-rs/src/worktrees/inventory/tree.rs`).
+media can prove ownership of a genuinely absent projected folder under its
+verified checkout. Path resolution anchors it at the nearest existing
+directory; dangling symlinks and indeterminate filesystem errors fail
+the proof (`packages/server-rs/src/worktrees/inventory/tree.rs`,
+`packages/server-rs/src/worktrees/ownership/media_path.rs`).
 
 One NUL-delimited Git worktree listing supplies the branch and HEAD
 annotations; intersect it with native registrations and physical Git
@@ -106,14 +109,13 @@ family. A partial page keeps known worktree rows; an authoritative departure
 clears its display projection and preserves drafts. See `crates/codenomad-client/src/catalog/` and
 `packages/rune-app/src/workspace/state/catalogue/`.
 
-The relay verifies the move payload independently of the event envelope.
-It sends to a workspace that owns the resolved event location, previously
-received the session's events, or owns the verified destination. Delivery
-back to a source-only workspace requires an envelope identifying that
-source or a remembered source recipient. The relay remembers verified
-destination owners for the next move and forgets recipients when delivering
-a move whose destination they do not own. Moves and deletes retain per-session
-order; stream generation fences ownership checks
+The relay resolves a move's event location from the envelope or, when no
+location is available, a native point read of the session. It checks that
+location and the payload destination independently. It sends to a workspace
+that owns either location or is a remembered recipient. The relay remembers
+verified destination owners for the next move and forgets recipients when
+delivering a move whose destination they do not own. Moves and deletes retain
+per-session order; stream generation fences ownership checks
 (`packages/server-rs/src/events/bridge/delivery.rs`).
 
 ### Family transactions

@@ -29,10 +29,10 @@ to leave the dock's controls reachable.
   units. Interruption validates the optional boolean `resume`. The proxy
   rechecks session ownership before forwarding the reply. Receipt preparation
   uses the admitted pending snapshot and pins its original storage namespace.
-  After a successful native reply, durable confirmation can update that
-  record even if the workspace closes. It requires the snapshot to still
-  exist and writes only when the receipt slot is empty or contains the same
-  decision observed from the native service.
+  After a successful native reply, durable confirmation can fill an empty
+  receipt slot or upgrade a `native` receipt with the same decision, even
+  if the workspace closes. The snapshot must still exist. An existing
+  `codenomad` receipt or a conflicting native decision stays as written.
   Only event emission requires the workspace record to remain current
   (`packages/server-rs/src/opencode/proxy/mutation.rs`,
   `packages/server-rs/src/sessions/receipts.rs`). Use native pending queues to
@@ -106,12 +106,14 @@ Confirmed replies retain the submitted reason when present. Saved Always
 Allow rules record policy; receipts identify the decision that settled a
 particular request.
 
-Stored text is capped at 4,096 UTF-16 units and resources at 64; session
-deletion retires its records. Owned reads scan up to 500 records to return
-up to 100 receipts per page;
-an empty page may carry a cursor. Reconnect enumerates loaded Locations,
-checks registered ownership and captures snapshots only for requests still
-in the permission queues
+Stored text is capped at 4,096 UTF-16 units and resources at 64. Owned reads
+scan up to 500 records to return up to 100 receipts per page; an empty page
+may carry a cursor. Receipt removal requires an observed `session.deleted`
+event with at least one recipient and a current native endpoint.
+
+Reconnect enumerates loaded Locations, checks registered ownership and
+captures snapshots only for requests still in the permission queues.
+Receipts for deletions missed during disconnect remain on disk
 (`packages/server-rs/src/sessions/receipts/recovery.rs`).
 
 ## Conversation permissions

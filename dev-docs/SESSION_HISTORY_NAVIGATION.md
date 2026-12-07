@@ -26,8 +26,11 @@ The bundled plugin implements these operations in
   range can cross the threshold while projecting up to 512 rows. The broker
   falls back to `outline` only on a declared `rpc.method_not_found`.
 - The scan captures a sequence horizon. Up to 512 supplied checkpoint
-  digests cover contiguous ranges of up to 512 row headers each. Unchanged
-  ranges skip part projection; the live tail grows before a new range starts.
+  digests cover contiguous ranges of up to 512 rows each. Each digest hashes
+  the row IDs, types, sequences, update stamps and stored byte lengths.
+  An edit outside the live tail that preserves all those fields can skip
+  reprojection and leave the cached outline stale. The live tail always
+  reprojects and grows before a new range starts.
   Deletions preserve earlier range boundaries. Each page has its own read
   transaction; a cold scan costs work proportional to the session history.
 - `outline-preview.ts` reads up to 12 IDs in priority order, with up to 4,096
