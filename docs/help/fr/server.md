@@ -78,7 +78,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Non défini ; relaie l’interface via l’écoute HTTP locale. Pour le développement, utilisez `--https=false --http=true` ; l’écoute HTTPS ne relaie pas l’interface de développement. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Acceptées pour la compatibilité CLI ; `codenomad-rs` sert directement son interface intégrée ou celle indiquée par `--ui-dir`. |
 
-`--launch` (`CLI_LAUNCH`) n’est pas pris en charge par `codenomad-rs` et quitte avec une erreur s’il est passé. Utilisez `--upgrade [stable|preview|alpha]` (ou `codenomad-rs upgrade [stable|preview|alpha] [--check]`) pour mettre à jour une installation autonome de `codenomad-rs` sur place depuis le manifeste signé `latest-rune.json`.
+`--launch` (`CLI_LAUNCH`) n’est pas pris en charge par `codenomad-rs` et quitte avec une erreur s’il est passé. Utilisez `--upgrade [stable|preview|alpha]` (ou `codenomad-rs upgrade [stable|preview|alpha] [--check]`) pour mettre à jour une installation autonome de `codenomad-rs` sur place depuis le manifeste signé `latest-rune.json`. La mise à jour et `--check` nécessitent la clé publique de mise à jour intégrée à la compilation (`TAURI_UPDATER_PUBKEY`). Sans cette clé, un binaire compilé depuis les sources ou une Preview non signée quitte avant toute vérification. Après la mise à jour, redémarrez tout service `codenomad-rs` en cours d’exécution pour utiliser la nouvelle version.
 
 ### Environnement de déploiement supplémentaire {#deployment-environment}
 

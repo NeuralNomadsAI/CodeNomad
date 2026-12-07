@@ -78,7 +78,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |
 
-`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。スタンドアロンの `codenomad-rs` を署名済み `latest-rune.json` からその場更新するには、`--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用してください。
+`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。スタンドアロンの `codenomad-rs` を署名済み `latest-rune.json` からその場更新するには、`--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用してください。更新と `--check` のどちらにも、ビルド時に埋め込まれた更新用公開鍵（`TAURI_UPDATER_PUBKEY`）が必要です。この鍵がないソースビルドや未署名の Preview ビルドは、更新を確認する前に終了します。更新後は、稼働中の `codenomad-rs` サービスを再起動して新しいバージョンを使用してください。
 
 ### 追加の配備用環境変数 {#deployment-environment}
 

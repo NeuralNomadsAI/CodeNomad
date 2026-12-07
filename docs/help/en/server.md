@@ -78,7 +78,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Accepted for CLI compatibility; `codenomad-rs` serves its bundled or `--ui-dir` UI directly. |
 
-`--launch` (`CLI_LAUNCH`) is not supported by `codenomad-rs` and exits with an error if passed. Use `--upgrade [stable|preview|alpha]` (or `codenomad-rs upgrade [stable|preview|alpha] [--check]`) to update a standalone `codenomad-rs` installation in place from signed `latest-rune.json`.
+`--launch` (`CLI_LAUNCH`) is not supported by `codenomad-rs` and exits with an error if passed. Use `--upgrade [stable|preview|alpha]` (or `codenomad-rs upgrade [stable|preview|alpha] [--check]`) to update a standalone `codenomad-rs` installation in place from signed `latest-rune.json`. Updating and `--check` both require the updater public key embedded at build time (`TAURI_UPDATER_PUBKEY`). A source or unsigned Preview build without the key exits before checking. After updating, restart any running `codenomad-rs` service to use the new version.
 
 ### Additional deployment environment {#deployment-environment}
 

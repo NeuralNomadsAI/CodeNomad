@@ -78,7 +78,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
 
-`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Bağımsız bir `codenomad-rs` kurulumunu imzalı `latest-rune.json` üzerinden yerinde güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın.
+`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Bağımsız bir `codenomad-rs` kurulumunu imzalı `latest-rune.json` üzerinden yerinde güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın. Hem güncelleme hem de `--check`, derleme sırasında gömülen açık güncelleme anahtarını (`TAURI_UPDATER_PUBKEY`) gerektirir. Bu anahtarı içermeyen kaynak derlemesi veya imzasız Preview derlemesi, güncellemeleri denetlemeden çıkar. Güncellemeden sonra yeni sürümü kullanmak için çalışan tüm `codenomad-rs` hizmetlerini yeniden başlatın.
 
 ### Ek dağıtım ortamı {#deployment-environment}
 
