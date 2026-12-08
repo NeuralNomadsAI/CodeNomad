@@ -136,6 +136,11 @@ receipts. Each unseen success needs its receipt and completed journal. One-time
 completion uses the original native admission. Active families can defer
 consumption; missing coverage blocks.
 
+For a journal-only completion source, the reader takes placement from the
+recorded coordinator. It verifies the exact native root against that placement,
+the project and an allowed directory. The checkpoint's placement digest binds
+the source Mission, project identity, directory and workspace ID.
+
 For this reader, cross-Location family reads
 [borrow the selected source's Location](../packages/opencode-plugins/src/opencode/missions/native-source-observation.ts)
 for the receiving RPC's lifetime using the private

@@ -86,7 +86,9 @@ opening them; timeouts and unreadable local registrations it attempts to read
 leave ownership uncertain. WSL uses endpoint evidence for usable Windows
 registrations and skips malformed Windows advertisements. An unavailable interop
 executable (`ENOENT`/`ENOEXEC`) leaves Linux discovery usable; failed or
-uncertain path translation blocks strict discovery. The strict ownership probe
+uncertain path translation blocks strict discovery. Strict Missions discovery
+caches a failed WSL registration-path lookup for two seconds, then retries it
+on the next lookup. The strict ownership probe
 returns `mission-preferences-update-required` for a 404 without a typed code or
 a positive preparation claim missing a required capability flag. A probe 405
 leaves ownership indeterminate and surfaces as `mission-preferences-unavailable`
@@ -497,10 +499,11 @@ open or outstanding withdrawn assignments and points to inspection for more.
   work when the assignment asks for it. The recipe calls on the business
   analyst and tech lead to draft the Spec Change Request. It covers
   every behavioral or shared-spec change (including tiny changes), every
-  standard or complex implementation, and all spec work. A precise objective
-  that states what changes, for whom and how to verify it counts as approval;
-  otherwise the coordinator batches approval
-  questions for the human. The recipe calls for read-only readiness reviews,
+  standard or complex implementation, and all spec work. If the objective
+  states the behavior change precisely (what changes, for whom and how to
+  verify it), the coordinator treats it as the approved request and records
+  that assumption. Otherwise it batches approval questions for the human.
+  The recipe calls for read-only readiness reviews,
   at most one implementation writer in a shared checkout, and QA, tech-lead
   evidence and resolved documentation impact before reporting completion.
   For readiness reviews, tiny work uses the developer and tech lead, adding
@@ -1031,11 +1034,12 @@ its first scheduled launch counts as a previous launch; the runner waits if
 it is still active. Counting a manually launched prepared Mission leaves the
 slot's coordinator field as it was. For replacements, the runner tries the
 configured coordinator, then the coordinator saved in the slot if present,
-then a new root. It retires the previous map
-with conversations retained. Its deletion retry list holds at most eight
-previous Mission IDs, so older failed deletions can fall out when newer
-ones are added. Each Automation writes returned outcomes, including `unread`,
-to `state.last`. The calendar view uses the parseable result with the newest
+then a new root. If all choices fail, the saved current launch stays in place.
+On successful creation, the runner saves the successor in the slot before
+attempting to delete the previous map with conversations retained. Its deletion
+retry list holds at most eight previous Mission IDs, so older failed deletions
+can fall out when newer ones are added. Each Automation writes returned
+outcomes, including `unread`, to `state.last`. The calendar view uses the parseable result with the newest
 `lastRunAt` across all its rules. An uncaught runner failure throws a fixed
 `mission-calendar-*` error before the `state.last` assignment.
 
