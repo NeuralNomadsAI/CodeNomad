@@ -42,6 +42,11 @@ Rune offers an unchecked **Force** checkbox when the backend advertises
 forwards `force: true` to native deletion; ownership, session and running
 terminal safeguards still apply (`packages/server-rs/src/worktrees/linked/remove.rs`).
 
+The [isolated Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures),
+`npm run test:native:opencode-location -- <absolute-private-cli>`, covers
+native project identity, family placement, evacuation rollback, selected
+HEAD, nested workspaces, create/remove and held discovery.
+
 ## Shared model, explicit user choice
 
 | Identity | Meaning |

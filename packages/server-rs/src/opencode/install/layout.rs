@@ -353,6 +353,9 @@ pub(super) fn sh(target: &str) -> String {
 /// `registerUserPath`: the user PATH (Windows registry, kept unexpanded, then a settings broadcast)
 /// or the shell profiles.
 pub async fn register_path(bin: &Path) -> Result<(), String> {
+    if let Some(recorded) = crate::bench::fixture_user_path_registration(bin) {
+        return recorded;
+    }
     let bin = bin.to_path_buf();
     if cfg!(windows) {
         let bin_text = bin.to_string_lossy().into_owned();

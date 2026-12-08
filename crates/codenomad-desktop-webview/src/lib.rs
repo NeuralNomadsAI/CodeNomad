@@ -221,6 +221,8 @@ pub struct CreateConfig {
     /// 16-byte persistent `WKWebsiteDataStore` identifier for macOS 14+.
     pub data_store_identifier: [u8; 16],
     pub initial_url: String,
+    /// Apply a mobile profile before loading the first page.
+    pub initial_mobile: Option<[u32; 2]>,
     pub restricted: bool,
     pub initial_cookies: Vec<CookieSeed>,
     /// Optional SideCar path prefix boundary (e.g. `"/sidecars/docs"`). When set, top-level
@@ -712,6 +714,7 @@ mod tests {
                 storage_directory: PathBuf::from("."),
                 data_store_identifier: [0u8; 16],
                 initial_url: "http://localhost:3000/".into(),
+                initial_mobile: None,
                 restricted: false,
                 initial_cookies: Vec::new(),
                 allowed_path_prefix: None,
@@ -732,6 +735,7 @@ mod tests {
                 storage_directory: PathBuf::from("."),
                 data_store_identifier: [0u8; 16],
                 initial_url: "http://localhost:3000/".into(),
+                initial_mobile: None,
                 restricted: false,
                 initial_cookies: Vec::new(),
                 allowed_path_prefix: None,

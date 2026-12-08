@@ -167,12 +167,11 @@ that delay; automatic reads never do. Synchronous resolution (workspace launch,
 binary validation) only reads the cache and starts a background probe on a miss or an expired unknown; status reads and
 installation await the bounded probe first, and the backend warms it at startup.
 
-`node --import tsx scripts/test-opencode-legacy-replacement-native.mjs` installs the
-published `opencode-ai` (default 1.18.10, `CODENOMAD_FIXTURE_LEGACY_VERSION`) into
-an isolated prefix/cache/home, checks that plain npm installation of
-`@opencode/cli` fails with EEXIST and leaves 1.x in place, checks that a stale
-consent is refused and that the native images are found, then performs the
-confirmed replacement and verifies the installed 2.x command. It never runs a service.
+`npm run test:native:opencode-replacement -- <absolute-private-cli>` seeds the
+published `opencode-ai` (default 1.18.10, `CODENOMAD_FIXTURE_LEGACY_VERSION`) in
+an isolated prefix, tests consent and mapped-image protection, then verifies
+the replacement 2.x command. See [native fixtures](NATIVE_FIXTURES.md#opencode-runtime)
+for the private CLI.
 
 An exclusive `.codenomad-opencode-install.lock` in the npm prefix serializes
 CodeNomad backends; the version is re-probed under that lock. A competing backend
@@ -200,12 +199,10 @@ backend that acquires a fresh lock removes retained installer directories. Clean
 never masks the execution error. Native upgrade and direct npm both verify version
 and launcher after installation.
 
-`node --import tsx scripts/test-opencode-upgrade-native.mjs` runs the real
-installer against an isolated prefix/home/service: the installed CLI upgrades
-while the running daemon keeps its PID and version. `CODENOMAD_FIXTURE_NODE`
-selects a Node executable with npm beside it; cleanup
-uses the isolated CLI only. The install, upgrade and legacy replacement fixtures
-set `ELECTRON_RUN_AS_NODE=1`.
+`npm run test:native:opencode-upgrade` upgrades the CLI in an isolated profile
+while the daemon keeps its PID and version, then verifies explicit activation
+with a new PID. `CODENOMAD_FIXTURE_NPM_CLI` selects `npm-cli.js` for seeding
+published packages.
 
 Explicit custom binaries stay selected. WSL and custom installations receive
 execution-host instructions.
@@ -299,11 +296,8 @@ executable.
   set it. A server running inside WSL, or a host without `/usr/bin/systemctl`, reports
   `unavailable`.
 
-`npm run build:host-helpers --workspace @neuralnomads/codenomad` compiles the launcher with
-the Windows .NET Framework compiler and, on macOS, the universal `process-identity-macos`
-helper of `process-identity.ts`. It lands as `dist/host-lifetime/process-identity-macos`, beside
-the module of the same name, so the server's import loader (`src/loader.ts`) resolves
-extensionless relative imports to their compiled `.js` file before the bare path.
+`cargo build --manifest-path packages/server-rs/Cargo.toml` compiles and embeds the
+Windows GUI launcher in the Rust server.
 
 <a id="replacing-the-former-supervision"></a>
 
@@ -332,23 +326,8 @@ Linger recorded in `linux-linger.json` as owned, with an unchanged
 exists, so the user manager and OpenCode survive. Personal, external, uncertain or altered linger
 is left as it is. Incomplete steps remain for the next pass; the root disappears once empty.
 
-Native qualification also covers a Windows-to-WSL selection
-(`scripts/test-opencode-login-start-wsl-native.mjs DISTRO LINUX_CLI LINUX_ROOT`: isolated
-roots passed through `WSLENV`, port and unique task; the service runs in the distribution,
-reachable from Windows, with no visible window) and Linux
-(`scripts/test-opencode-login-start-linux-native.mjs`, run on a disposable host with an esbuild
-ESM bundle of `opencode-login-start-posix.ts`: a real logout and login starts the unit,
-`opencode service stop` and SIGKILL stay stopped, SIGSEGV is relaunched, OFF keeps the process
-running, no linger).
-
-Checks: `node --import tsx --test packages/server/src/host-lifetime/opencode-login-start.test.ts
-packages/server/src/host-lifetime/opencode-login-start-legacy.test.ts`. Windows native
-qualification: `node --import tsx scripts/test-opencode-login-start-windows-native.mjs
-ABSOLUTE_CLI [EVIDENCE_DIRECTORY]` registers a uniquely named task for an isolated service (own
-HOME/XDG roots and port), runs it on demand, checks the hidden `serve --service` process and
-that removal keeps it running, then stops the service, removes the task and compares the shared
-service registration. macOS is covered by artifact and adapter tests; a real login there is a
-separate qualification gate.
+See [native login-start fixtures](NATIVE_FIXTURES.md#login-start) for the disposable
+Windows, WSL and systemd test accounts and commands.
 
 ## Stored-history migration
 
@@ -391,17 +370,15 @@ Checks include server typechecks, server regressions, isolated bundled-Node inst
 migration, native locations/worktrees, automation heartbeat/provisioning and
 pruning acceptance.
 
-### Reproduce desktop and WSL acceptance
+### Reproduce host configuration acceptance
 
-```text
-node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI native
-node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI mounted
-node scripts/test-opencode-setup-wsl.mjs DISTRO ABSOLUTE_LINUX_CLI aliased reload-safety
-```
+See [native runtime fixtures](NATIVE_FIXTURES.md#opencode-runtime) for the
+host configuration reload and service lifecycle checks.
 
-Each fixture emits `results.json`, artifact/resource hashes, per-host
-logs/API responses and screenshots in its isolated output directory. Retain those
-artifacts with the qualification PR/CI; never document machine-local paths.
+The Rust backend has no Windows-to-WSL OpenCode daemon lifecycle. Native,
+mounted and aliased WSL setup, config-path translation, plugin provisioning
+and daemon restart are unsupported. The WSL login-start fixture checks the
+scheduled launch.
 
 ## Agent conventions
 

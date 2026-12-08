@@ -698,7 +698,8 @@ impl PlatformWebView {
             prefs.setJavaScriptCanOpenWindowsAutomatically(!config.restricted);
         }
 
-        let initial_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
+        let [width, height] = config.initial_mobile.unwrap_or([1, 1]).map(f64::from);
+        let initial_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
         let webview = unsafe {
             WKWebView::initWithFrame_configuration(
                 mtm.alloc::<WKWebView>(),
@@ -710,6 +711,10 @@ impl PlatformWebView {
         let delegate = RuneWebViewDelegate::new(Rc::downgrade(&inner), mtm);
         unsafe {
             webview.setHidden(true);
+            if config.initial_mobile.is_some() {
+                webview
+                    .setCustomUserAgent(Some(&NSString::from_str(super::WEBKIT_MOBILE_USER_AGENT)));
+            }
             webview.setAllowsBackForwardNavigationGestures(false);
             if locked {
                 webview.setAllowsLinkPreview(false);
@@ -766,7 +771,7 @@ impl PlatformWebView {
         }
 
         Ok(Self {
-            mobile: None,
+            mobile: config.initial_mobile,
             observed_location: None,
             inner,
             webview: Some(webview),
