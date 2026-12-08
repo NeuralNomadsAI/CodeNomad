@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::{App, Workspace, auth, files, opencode::Native, sessions, settings};
 
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/codenomad-client/src/http/history_deadline.rs"));
+const HISTORY_REQUEST_BUDGET: Duration = Duration::from_secs(30);
 
 tokio::task_local! {
     static HELD_RECHECK: (&'static str, Arc<Notify>);
@@ -261,7 +261,7 @@ impl Harness {
         let resp = self
             .client
             .post(format!("{}/api/workspaces/{}/session-history/window", self.base, self.workspace_id))
-            .timeout(HISTORY_NAVIGATION_TIMEOUT)
+            .timeout(HISTORY_REQUEST_BUDGET)
             .json(&json!({ "sessionID": session, "target": { "kind": "latest" } }))
             .send()
             .await
@@ -347,12 +347,12 @@ async fn history_expired_publication_check_never_returns_the_page() {
 }
 
 #[tokio::test]
-async fn history_reports_an_outline_rpc_deadline_as_a_gateway_timeout() {
+async fn history_refuses_an_outline_when_the_native_rpc_deadline_expires() {
     let h = Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
     let outline = h
         .client
         .post(format!("{}/api/workspaces/{}/session-history/outline", h.base, h.workspace_id))
-        .timeout(HISTORY_NAVIGATION_TIMEOUT)
+        .timeout(HISTORY_REQUEST_BUDGET)
         .json(&json!({"sessionID":"ses_warm"}))
         .send();
     tokio::pin!(outline);
@@ -363,7 +363,9 @@ async fn history_reports_an_outline_rpc_deadline_as_a_gateway_timeout() {
     tokio::time::pause();
     tokio::time::advance(super::NAVIGATION_RPC_BUDGET + Duration::from_secs(1)).await;
     tokio::time::resume();
-    assert_eq!(outline.await.unwrap().status(), Status::GATEWAY_TIMEOUT);
+    let response = outline.await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!({"status":"blocked","reason":"unavailable"}));
 }
 
 #[tokio::test]

@@ -196,7 +196,7 @@ pub(crate) struct Opened {
     pub display: Arc<std::sync::atomic::AtomicBool>,
     pub from_cache: bool,
 }
-pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Opened, Response> {
+pub(crate) async fn open(app: &crate::App, id: &str) -> Result<Opened, Response> {
     if !app.mission_reads {
         return Err(unavailable(Status::OK, "host-unavailable"));
     }
@@ -206,9 +206,9 @@ pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Op
     let Some(dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
-    // Blocking filesystem reads retain their permit until the worker exits, even on timeout.
-    let slots = if compact { &app.mission_panel_slots } else { &app.mission_read_slot };
-    let Ok(Ok(slot)) = tokio::time::timeout(READ_SLOT_BUDGET, slots.clone().acquire_owned()).await else {
+    // Keep readiness, the RPC and failure recovery in one lane. Blocking workers retain the slot on timeout.
+    let Ok(Ok(slot)) = tokio::time::timeout(READ_SLOT_BUDGET, app.mission_read_slot.clone().acquire_owned()).await
+    else {
         return Err(retryable_read("read-busy"));
     };
     let slot = Arc::new(slot);
@@ -223,8 +223,6 @@ pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Op
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
     let display = fence::capture_display(&fence::identity(&workspace.path));
-    // Share readiness across both read lanes, under the enclosing read deadline.
-    let readiness = app.mission_readiness.lock().await;
     let Some(endpoint) = app.native.endpoint() else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
@@ -262,7 +260,6 @@ pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Op
             plugin_cache().remember(&endpoint, &dir, &workspace.path, &initial, &project, &canonical);
             (project, canonical, false)
         };
-    drop(readiness);
     Ok(Opened { slot, workspace, dir, project, initial: Some(initial), canonical, endpoint, display, from_cache })
 }
 
@@ -318,7 +315,7 @@ async fn read(app: Shared, id: String, method: &'static str, input: Value, max: 
 async fn read_inner(app: Shared, id: String, method: &'static str, input: Value, max: usize) -> Response {
     let compact = method == "panelPage";
     let Opened { slot, workspace, dir, project, canonical, initial, endpoint, display, from_cache } =
-        match open(&app, &id, compact).await {
+        match open(&app, &id).await {
             Ok(opened) => opened,
             Err(refused) => return refused,
         };
@@ -623,6 +620,7 @@ mod tests {
             rpc_fail: bool,
             plugin_status: String,
             slow_plugin: bool,
+            hold_plugin: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
             hold_rpc: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
         }
 
@@ -655,13 +653,17 @@ mod tests {
                 .route(
                     "/api/plugin",
                     get(|AxState(st): AxState<Arc<Mutex<FakeReads>>>| async move {
-                        let (status, slow) = {
+                        let (status, slow, hold) = {
                             let mut g = st.lock().unwrap();
                             g.plugin_calls += 1;
-                            (g.plugin_status.clone(), std::mem::take(&mut g.slow_plugin))
+                            (g.plugin_status.clone(), std::mem::take(&mut g.slow_plugin), g.hold_plugin.take())
                         };
                         if slow {
                             tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                        if let Some((entered, release)) = hold {
+                            entered.notify_one();
+                            release.notified().await;
                         }
                         Json(json!({ "data": [{ "id": "codenomad.missions", "state": { "status": status } }] }))
                     }),
@@ -769,13 +771,6 @@ mod tests {
         };
         let call = || read_panel("summaries");
 
-        let held = app.mission_panel_slots.acquire_many(4).await.unwrap();
-        let (status, body) = tokio::time::timeout(READ_SLOT_BUDGET + Duration::from_secs(2), call()).await.unwrap();
-        assert_eq!(status, Status::SERVICE_UNAVAILABLE);
-        assert_eq!(body["reason"], "read-busy");
-        assert_eq!(st.lock().unwrap().location_calls, 0);
-        drop(held);
-
         let (summaries, cleanups) = tokio::join!(call(), read_panel("cleanups"));
         assert_eq!(summaries.0, Status::OK);
         assert_eq!(summaries.1["source"], "summaries");
@@ -784,7 +779,6 @@ mod tests {
         assert_eq!(st.lock().unwrap().location_calls, 1, "concurrent reads share location readiness");
         assert_eq!(st.lock().unwrap().plugin_calls, 1, "concurrent reads share plugin readiness");
 
-        let heavy_read = app.mission_read_slot.acquire().await.unwrap();
         let entered = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
         st.lock().unwrap().hold_rpc = Some((entered.clone(), release.clone()));
@@ -792,7 +786,7 @@ mod tests {
         tokio::pin!(panel_read);
         tokio::select! {
             entry = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => {
-                entry.expect("compact panel requests must reach the RPC while a full map holds its permit");
+                entry.expect("compact panel request must reach the RPC");
             }
             _ = &mut panel_read => panic!("panel read settled before its RPC was released"),
         }
@@ -801,7 +795,6 @@ mod tests {
         tokio::time::resume();
         release.notify_one();
         let (s1, b1) = panel_read.await;
-        drop(heavy_read);
         let (s2, b2) = call().await;
         assert_eq!(s1, Status::OK);
         assert_eq!(b1["available"], true);
@@ -832,12 +825,32 @@ mod tests {
             (g.plugin_calls, g.location_calls)
         };
 
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
         {
             let mut g = st.lock().unwrap();
             g.rpc_fail = true;
             g.plugin_status = "failed".into();
+            g.hold_plugin = Some((entered.clone(), release.clone()));
         }
-        let (s3, b3) = call().await;
+        let failed_read = call();
+        tokio::pin!(failed_read);
+        tokio::select! {
+            entry = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => entry.unwrap(),
+            _ = &mut failed_read => panic!("read settled before the plugin failure check"),
+        }
+        let queued_read = read_panel("cleanups");
+        tokio::pin!(queued_read);
+        assert!(futures_util::poll!(&mut queued_read).is_pending());
+        tokio::time::pause();
+        tokio::time::advance(READ_SLOT_BUDGET + Duration::from_millis(1)).await;
+        tokio::time::resume();
+        let (status, body) = tokio::time::timeout(Duration::from_secs(2), queued_read).await.unwrap();
+        assert_eq!(status, Status::SERVICE_UNAVAILABLE);
+        assert_eq!(body["reason"], "read-busy");
+        assert_eq!(st.lock().unwrap().location_calls, location_calls);
+        release.notify_one();
+        let (s3, b3) = failed_read.await;
         assert_eq!(s3, Status::OK);
         assert_eq!(b3, json!({ "available": false, "reason": "plugin-failed", "missions": [] }));
         assert_eq!(

@@ -20,7 +20,6 @@ mod jump;
 mod previews;
 mod rail;
 mod saved;
-mod user_jump;
 pub use anchor::AnchorWindow;
 pub use jump::{Admission, Jump};
 pub(crate) use jump::{JumpOffer, page_offer, until_cancelled};
@@ -28,7 +27,6 @@ pub use previews::{Excerpt, PREVIEW_BATCH};
 pub use rail::{Marker, MarkerKind, Resident, UnplacedWindow, WindowPosition, project};
 use saved::Identity;
 pub use saved::{SAVED_BYTES, SAVED_MEMORY_BYTES, decode_saved_outlines, encode_saved_outlines};
-pub use user_jump::{OutlineJump, OutlineJumpTimeout};
 
 const PAGE_ENTRIES: usize = 16_384;
 const PAGE_BYTES: usize = 24 * 1024 * 1024;
@@ -175,6 +173,13 @@ impl Backend {
         saved: Option<Arc<Outline>>,
         show_saved: impl FnOnce(Option<Arc<Outline>>),
     ) -> Result<Outline> {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) {
+            return Err("invalid outline scope".into());
+        }
+        let url = format!(
+            "{}api/workspaces/{}/session-history/outline",
+            self.base, self.workspace
+        );
         let stamp = revision.0.load(SeqCst);
         let fence = self.history_fence();
         let current = || {
@@ -194,28 +199,53 @@ impl Backend {
         if check_seed {
             show_saved(saved.clone());
         }
-        let saved = saved.as_deref();
+        let mut scan = Scan::default();
         let mut known = saved
+            .as_deref()
             .filter(|seed| seed.has_complete_metadata())
             .and_then(|seed| seed.saved.as_ref())
             .map_or(&[][..], |m| m.checkpoints.as_slice());
-        let mut scan = Scan::default();
         loop {
-            let Some(page) = self
-                .read_outline_page(
-                    scan.cursor,
-                    known,
-                    (&placement, identity.as_ref()),
-                    project,
-                    &current,
-                )
-                .await?
-            else {
+            current()?;
+            let mut body = match scan.cursor {
+                None => json!({"sessionID": self.session}),
+                Some(cursor) => json!({"sessionID": self.session, "cursor": cursor}),
+            };
+            if !known.is_empty() {
+                body["known"] = json!(known);
+            }
+            let response = self
+                .client
+                .post(&url)
+                .header(HISTORY_PLACEMENT_HEADER, "1")
+                .json(&body)
+                .send()
+                .await?;
+            if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
                 known = &[];
                 scan = Scan::default();
                 continue;
+            }
+            let response = response.error_for_status()?;
+            let attested = match history_stamp_header(&response) {
+                Some(returned) if returned != placement => {
+                    return Err(OutlineIdentityChanged.into());
+                }
+                Some(_) => true,
+                None => false,
             };
-            if let Some(total) = scan.accept_with(page, saved.filter(|_| !known.is_empty()))? {
+            let page = read_json_typed_limited(response, PAGE_BYTES).await?;
+            current()?;
+            let total = scan.accept_with(page, saved.as_deref().filter(|_| !known.is_empty()))?;
+            // Attested broker pages already recheck placement and undo at the end of their read.
+            if !attested || total.is_some() {
+                let (latest_placement, latest_identity) = self.outline_session(project).await?;
+                if latest_placement != placement || latest_identity != identity {
+                    return Err(OutlineIdentityChanged.into());
+                }
+            }
+            current()?;
+            if let Some(total) = total {
                 let saved = identity
                     .filter(|_| {
                         scan.cacheable
@@ -236,59 +266,7 @@ impl Backend {
         }
     }
 
-    async fn read_outline_page(
-        &self,
-        cursor: Option<Cursor>,
-        known: &[Checkpoint],
-        (placement, identity): (&str, Option<&Identity>),
-        project: Option<&str>,
-        current: &impl Fn() -> std::result::Result<(), Blocked>,
-    ) -> Result<Option<Page>> {
-        current()?;
-        let url = format!(
-            "{}api/workspaces/{}/session-history/outline",
-            self.base, self.workspace
-        );
-        let mut body = match cursor {
-            None => json!({"sessionID": self.session}),
-            Some(cursor) => json!({"sessionID": self.session, "cursor": cursor}),
-        };
-        if !known.is_empty() {
-            body["known"] = json!(known);
-        }
-        let response = self
-            .client
-            .post_history_navigation(&url)
-            .header(HISTORY_PLACEMENT_HEADER, "1")
-            .json(&body)
-            .send()
-            .await?;
-        if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
-            return Ok(None);
-        }
-        let response = response.error_for_status()?;
-        let attested = match history_stamp_header(&response) {
-            Some(returned) if returned != placement => return Err(OutlineIdentityChanged.into()),
-            Some(_) => true,
-            None => false,
-        };
-        let page = read_json_typed_limited(response, PAGE_BYTES).await?;
-        current()?;
-        // Attested broker pages already recheck placement and undo at the end of their read.
-        if matches!(&page, Page::Outline { cursor, .. } if !attested || cursor.is_none()) {
-            let (latest_placement, latest_identity) = self.outline_session(project).await?;
-            if latest_placement != placement || latest_identity.as_ref() != identity {
-                return Err(OutlineIdentityChanged.into());
-            }
-        }
-        current()?;
-        Ok(Some(page))
-    }
-
     async fn outline_session(&self, project: Option<&str>) -> Result<(String, Option<Identity>)> {
-        if !valid_id(&self.workspace) || !valid_id(&self.session) {
-            return Err("invalid outline scope".into());
-        }
         let value = read_json(
             self.client
                 .get(format!(

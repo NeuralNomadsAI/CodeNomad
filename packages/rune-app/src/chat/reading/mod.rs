@@ -25,10 +25,7 @@ pub(super) use long_reply::{
 };
 pub(crate) use long_reply::{poll as poll_long_reply, probe as long_reply_probe};
 pub(super) use navigation::passage;
-pub(crate) use navigation::{
-    can_jump_user, jump_user, keep_passage, passage_target, poll_jump, retry_user_jump,
-    timed_out_direction,
-};
+pub(crate) use navigation::{can_jump_user, jump_user, keep_passage, passage_target, poll_jump};
 pub(crate) use replay::{flush_wheel_replay, rearm_replay_on_layout_change, wheel_restore_probe};
 pub(crate) use viewport::{
     HOVER_COMPOSER, HOVER_MODEL_LIST, HOVER_PENDING_FIELDS, HOVER_RIGHT_PANEL, HOVER_SEARCH_BODY,
@@ -216,9 +213,7 @@ struct Passage {
 struct Jump {
     scope: std::rc::Rc<()>,
     position: Option<String>,
-    previous: bool,
-    manual_seq: u64,
-    lookup: navigation::JumpLookup,
+    result: codenomad_client::Receiver<Option<String>>,
 }
 
 impl Default for Reading {
@@ -433,7 +428,6 @@ impl Reading {
         self.top = None;
         self.passage = None;
         self.jump = None;
-        self.lookup = None;
         self.top_manual_seq = self.scroll_state.get().manual_seq;
         self.min_record_revision = self.min_record_revision.max(min_revision);
         self.resize_anchor = None;
@@ -447,7 +441,6 @@ impl Reading {
         self.top = None;
         self.passage = None;
         self.jump = None;
-        self.lookup = None;
         self.resize_anchor = None;
         self.frame_restore = None;
         self.end_wheel_gesture();

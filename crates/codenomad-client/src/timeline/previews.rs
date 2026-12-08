@@ -33,7 +33,7 @@ impl Backend {
         }
         let response = self
             .client
-            .post_history_navigation(format!(
+            .post(format!(
                 "{}api/workspaces/{}/session-history/outlinePreview",
                 self.base, self.workspace,
             ))

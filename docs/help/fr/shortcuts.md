@@ -35,7 +35,7 @@ Les affectations sont enregistrées dans la configuration d’interface CodeNoma
 | Onglet de session 1–9 | `Mod+Shift+1` à `Mod+Shift+9` |
 | OpenCode | `Mod+Shift+L` |
 | Rechercher dans l’historique de session | `Mod+F` |
-| **Message utilisateur précédent** / **Message utilisateur suivant**, aussi dans **Plus d'actions** du prompt. Si le délai est dépassé, sélectionnez **Réessayer** dans la conversation ou relancez la commande depuis la même position. | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) ou `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
+| **Message utilisateur précédent** / **Message utilisateur suivant**, aussi dans **Plus d'actions** du prompt | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) ou `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
 | Résultat suivant / précédent (recherche focalisée) | `Enter` / `Shift+Enter` |
 | Focaliser / Effacer la saisie | `Mod+P` / `Mod+K` |
 | Ouvrir le sélecteur de modèle / d’agent | `Mod+Shift+M` / `Mod+Shift+A` |

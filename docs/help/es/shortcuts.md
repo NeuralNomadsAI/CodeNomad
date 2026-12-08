@@ -35,7 +35,7 @@ Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afec
 | Pestaña de sesión 1–9 | `Mod+Shift+1` a `Mod+Shift+9` |
 | OpenCode | `Mod+Shift+L` |
 | Buscar en el historial de sesión | `Mod+F` |
-| **Mensaje de usuario anterior** / **Siguiente mensaje de usuario**, también en **Más acciones** del cuadro de entrada. Si se agota el tiempo, selecciona **Reintentar** en la conversación o repite el comando desde la misma posición. | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) o `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
+| **Mensaje de usuario anterior** / **Siguiente mensaje de usuario**, también en **Más acciones** del cuadro de entrada | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) o `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
 | Resultado de búsqueda siguiente / anterior (búsqueda enfocada) | `Enter` / `Shift+Enter` |
 | Enfocar entrada / Borrar entrada | `Mod+P` / `Mod+K` |
 | Abrir selector de modelo / agente | `Mod+Shift+M` / `Mod+Shift+A` |

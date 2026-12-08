@@ -443,7 +443,6 @@
   "history.technical": "Incluir herramientas y razonamiento",
   "history.text": "Texto",
   "history.tool": "Herramienta",
-  "history.userJumpTimeout": "Se agotó el tiempo de búsqueda del mensaje.",
   "history.workspace": "Todo el espacio de trabajo",
   "hotkeys.action.app-tab": "Pestaña de aplicación {index}",
   "hotkeys.action.aside-send": "Enviar pregunta aparte",

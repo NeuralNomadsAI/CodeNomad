@@ -35,7 +35,7 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Session tab 1–9 | `Mod+Shift+1` through `Mod+Shift+9` |
 | OpenCode | `Mod+Shift+L` |
 | Search session history | `Mod+F` |
-| **Previous User Message** / **Next User Message**, also in the composer's **More actions** menu. After a timeout, select **Retry** in the conversation or repeat the command from the same position. | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) or `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
+| **Previous User Message** / **Next User Message**, also in the composer's **More actions** menu | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) or `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
 | Next / previous search result (search focused) | `Enter` / `Shift+Enter` |
 | Focus prompt / Clear prompt | `Mod+P` / `Mod+K` |
 | Open model / agent selector | `Mod+Shift+M` / `Mod+Shift+A` |
