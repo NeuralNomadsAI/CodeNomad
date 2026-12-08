@@ -50,7 +50,7 @@ Si el servidor no puede cerrar la conexión del proyecto, selecciona **Reintenta
 
 ## Restaurar pestañas remotas {#restore-remote-tabs}
 
-Al recargar con la restauración activada, las pestañas remotas conservan su orden, selección y borradores. Un servidor no disponible deja una pestaña en espera: elige **Reintentar** cuando vuelva, o **Conectar** con su usuario/contraseña o un enlace en **Nuevo enlace de emparejamiento**. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que falta el servidor guardado.
+Al recargar, las pestañas remotas conservan su orden, selección y borradores. Si el servidor no está disponible, elige **Reintentar** cuando vuelva. Para volver a vincular el dispositivo, pega un enlace nuevo en **Nuevo enlace de emparejamiento** y elige **Conectar**. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que el servidor ya no está guardado.
 
 **Reintentar** vuelve a conectar el proyecto en el servidor guardado y recrea su conexión si hace falta.
 
@@ -70,7 +70,7 @@ Al recargar con la restauración activada, las pestañas remotas conservan su or
 
 Una pestaña temporal sin usar, sin conversación, archivo ni borrador sin enviar, se descarta silenciosamente al cerrarla. Las pestañas temporales abiertas participan en la restauración normal al iniciar.
 
-Descartar se rechaza mientras haya una conversación en ejecución o la carpeta esté abierta en otra pestaña/ventana. Detén la ejecución y cierra antes las otras vistas. Si el descarte falla, permanece temporal: resuelve el problema indicado y reintenta en lugar de eliminar manualmente un directorio padre.
+Descartar se rechaza mientras haya una conversación en ejecución o la carpeta esté abierta en otra pestaña/ventana. Detén la ejecución y cierra antes las otras vistas. Si no se pudo eliminar la carpeta, resuelve el problema indicado y vuelve a intentarlo. La escritura del registro puede fallar después de eliminar la carpeta y la entrada del espacio de trabajo; en ese caso ya no hay un espacio de trabajo sobre el que reintentar.
 
 ## Seleccionar o crear un worktree {#select-create-worktree}
 

@@ -53,7 +53,7 @@ export function missionRelation(mission: MissionMap, sessionID: string): "member
 }
 
 /** Actual native authors retain their identity; ancestry supplies source provenance.
- * Passage and historical actor markers remain usable outside the ordinary journal. */
+ * Passage and historical actor markers remain usable on the original conversation. */
 export async function missionPreparationSource(snapshot: MissionSnapshot, session: NativeMissionSession,
   get: (sessionID: string) => Promise<NativeMissionSession>): Promise<Pick<MissionMap, "id"> | undefined> {
   const refuse = (): never => { throw new MissionControlError("This session cannot prepare a separate mission", "prepare-refused") }
@@ -64,7 +64,7 @@ export async function missionPreparationSource(snapshot: MissionSnapshot, sessio
       || isReservedMissionScheduleSessionID(session.id)) return refuse()
     seen.add(session.id)
     const memberships = snapshot.missions.filter(mission => mission.actors.some(actor => actor.sessionId === session.id))
-    const marker = session.metadata?.["codenomad.mission"]
+    const marker = session.fork ? undefined : session.metadata?.["codenomad.mission"]
     if (marker !== undefined && (!marker || typeof marker !== "object" || Array.isArray(marker)
       || typeof marker.missionID !== "string")) return refuse()
     // A conversation may take part in several active Missions. The source stays stable

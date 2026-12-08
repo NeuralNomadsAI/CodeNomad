@@ -22,12 +22,12 @@ Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (serv
 
 - **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): `dev-docs/RUNE.md`.
 - **Missions** (server `missions/`; plugins `missions/`, `opencode/missions/`, `opencode/missions-plugin.ts`; Rune `missions/`, `settings/missions/`): `dev-docs/MISSIONS.md`; launch criteria, documents and Wayfinder human gates (its "Wayfinder human decision mark" section) `dev-docs/MISSIONS_RECURRING.md`.
-- **Questions, permissions and pending-request recovery** (interruption dock, conversation permission modes and receipts; server `sessions/`; Rune `shell/status_permissions*`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
+- **Questions, permissions and pending-request recovery** (server `opencode/controls.rs`, `sessions/`; Rune `agent/`, `shell/status_permissions.rs` and `shell/status_permissions/`; theme `crates/rune-theme-codenomad/src/interruption.rs`): `dev-docs/NATIVE_INTERRUPTION_UX.md`.
 - **Long text**: display bounds `dev-docs/TEXT_DISPLAY_BOUNDS.md`.
-- **Timeline, transcript scrolling and history search** (Rune `timeline/`): `dev-docs/SESSION_HISTORY_NAVIGATION.md`, `dev-docs/SESSION_HISTORY_QUERIES.md`.
-- **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar`): `dev-docs/UI_SHELL.md`.
+- **Timeline, transcript scrolling and history search** (Rune `timeline/`, `chat/reader/`, `chat/reading/`): `dev-docs/SESSION_HISTORY_NAVIGATION.md`, `dev-docs/SESSION_HISTORY_QUERIES.md`.
+- **Shell, panels, tabs, session sidebar and native menus** (Rune `shell/`, `platform/titlebar.rs`, `platform/titlebar/`): `dev-docs/UI_SHELL.md`.
 - **Session state and recovery** (saved activity reconciliation, blank-session cleanup): `dev-docs/SESSION_RECOVERY.md`.
-- **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
+- **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory.rs`, `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
 - **Settings and Preferences** (settings rows/actions, Preferences window and project context, Providers/Web search, Stats, notifications, bug report): `dev-docs/SETTINGS.md`; provider accounts and usage `dev-docs/PROVIDER_ACCOUNTS.md`; hotkeys `dev-docs/HOTKEYS.md`; palettes `dev-docs/PALETTE_SOURCES.md`; plugin controls `dev-docs/PLUGIN_CONTROLS.md`; right-panel customization and panel extensions `dev-docs/PANEL_EXTENSIONS.md`.
 - **Projects and tabs** (closing tabs, temporary workspaces, new-instance launcher, Git-unavailable mode): `dev-docs/PROJECTS.md`.
 - **Files panel and Git** (Workspace/Changes/Commits, file watches, Git init, whitespace filter; Rune `files/`, `git/`): `dev-docs/FILES_PANEL.md`.
@@ -43,8 +43,8 @@ Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (serv
 ## Multi-Language Support (i18n)
 
 Never hardcode user-visible strings.
-- Rune reads its strings with `strings::t("flat.dot.key")` (`catalogue::message`/`catalogue::format` in the theme crate) from the ten catalogues `crates/rune-theme-codenomad/assets/catalogues/<locale>.json`: flat JSON objects with sorted keys. Add a string to `en.json` and the same key to every other locale's file: a key missing from a locale falls back to English, and `strings::t` panics on a key missing from English. The overlays `assets/ssh-messages.json` and `assets/rune-panel-messages.json` hold keys per locale too: an SSH key lives only there (each locale needs it), and a panel key keeps the same text as the catalogues (a test compares them).
-- Placeholders are simple `{name}` replacements (word characters only; never `{file-name}`); plurals use separate keys such as `something.one`/`something.other`, chosen in code.
+- Rune reads its strings with `strings::t("flat.dot.key")` from the ten catalogues `crates/rune-theme-codenomad/assets/catalogues/<locale>.json`: flat JSON objects with sorted keys. Add a string to `en.json` and the same key to every other locale's file. `catalogue::message` tries the selected catalogue, the overlays and built-in translations, then the English catalogue. `strings::t` panics only when that full lookup fails. The overlays `assets/ssh-messages.json` and `assets/rune-panel-messages.json` hold keys per locale too: an SSH key lives only there (each locale needs it), and a panel key keeps the same text as the catalogues (a test compares them).
+- `catalogue::format` supports simple `{name}` replacements (word characters only; never `{file-name}`); plurals use separate keys such as `something.one`/`something.other`, chosen in code.
 - A new language needs its `<locale>.json` and an entry wherever an existing locale is listed or the ten locales are counted: `git grep -n 'zh-Hans' -- ':!docs'` finds the lists (catalogue index, `src/catalogue_locales.rs`, the overlays, per-locale formats and their tests, the server's Missions language allowlist); `src/catalogue.rs`, `src/shell.rs` and `scripts/rune/bundle-web.mjs` assert the count. Translate every key (a test rejects an English Alpha feed label).
 - The selected locale is the `locale` app preference, persisted via the server config (default `~/.config/codenomad/config.yaml`; `config.json` is migration input only).
 
@@ -60,8 +60,8 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 - Never stop the shared OpenCode daemon.
 
 ## Pull Requests
-- A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `dev`, and CI checks only its structure and links. Answer the non-blocking `help-update-reminder.yml` comment (English UI messages changed without `docs/help`) before merging: update the help, or confirm nothing user-facing is documented there.
-- After a PR merges, remove its local worktree and branch; GitHub deletes the merged head branch (repository setting). Delete a remote branch you created only once its PR is merged or closed for good, and ask before deleting branches created by others or by automation.
+- A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `main`. Before merging, resolve any non-blocking comment from `.github/workflows/help-update-reminder.yml` by updating the affected pages or confirming that no documented behavior changed.
+- After a PR from a disposable branch merges, remove its local worktree and branch; GitHub auto-deletes eligible remote heads. Keep long-lived branches such as `dev`, `main` and `legacy`. Delete a disposable remote branch you created only once its PR is merged or closed for good, and ask before deleting branches created by others or by automation.
 
 ## Commit Message Guidelines
 - Commit messages: a concise conventional-style subject, then body paragraphs explaining why the change exists, the user-visible behavior change, the implementation approach, important edge cases or platform considerations, and the validation or tests that prevent regressions.

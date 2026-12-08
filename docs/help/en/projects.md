@@ -50,7 +50,7 @@ If the server cannot release a project connection, choose **Try again** in the n
 
 ## Restore remote tabs {#restore-remote-tabs}
 
-When you reload with restoration enabled, remote tabs keep their order, selection and drafts. An unavailable server leaves a waiting tab: choose **Retry** when it returns, or **Connect** with its username/password or a fresh link in **New pairing link**. Other servers remain usable. **Server not found** means the saved server is missing.
+When you reload with restoration enabled, remote tabs keep their order, selection and drafts. An unavailable server leaves a waiting tab: choose **Retry** when it returns. If the device needs pairing again, paste a fresh link into **New pairing link** and choose **Connect**. Other servers remain usable. **Server not found** means the saved server is missing.
 
 **Retry** reconnects the project on the saved server and recreates its connection if needed.
 
@@ -70,7 +70,7 @@ When you reload with restoration enabled, remote tabs keep their order, selectio
 
 An untouched temporary tab, with no conversation, file or unsent draft, is discarded quietly on close. Open temporary tabs participate in normal startup restoration.
 
-Discard refuses while a conversation is running or the folder is open in another tab/window. Stop the run and close the other views first. A failed discard remains temporary: resolve the reported problem and retry rather than manually deleting a parent directory.
+Discard refuses while a conversation is running or the folder is open in another tab/window. Stop the run and close the other views first. If the folder could not be removed, resolve the reported problem and retry. A registry write can fail after both the folder and workspace record were removed, leaving no workspace to retry.
 
 ## Select or create a worktree {#select-create-worktree}
 

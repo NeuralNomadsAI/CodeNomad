@@ -1078,10 +1078,13 @@ mod tests {
         .0;
         assert_eq!(diff["before"], "primary\n");
         assert_eq!(diff["after"], "edited primary\n");
-        let _ = discard::discard(
+        let _ = discard::confirmed_discard(
             State(app.clone()),
             route(),
-            Json(discard::Discard { paths: vec![paths[0].into()], staged: true }),
+            Json(discard::ConfirmedDiscard {
+                discard: discard::Discard { paths: vec![paths[0].into()], staged: true },
+                also_unstaged: Vec::new(),
+            }),
         )
         .await
         .unwrap();

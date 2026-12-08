@@ -51,7 +51,7 @@ Sunucu proje bağlantısını kapatamazsa bildirimde **Yeniden dene**'yi seçin.
 
 ## Uzak sekmeleri geri yükleme {#restore-remote-tabs}
 
-Geri yükleme açıkken yeniden yüklediğinizde uzak sekmelerin sırası, seçimi ve taslakları korunur. Kullanılamayan sunucu bekleyen bir sekme bırakır: sunucu döndüğünde **Yeniden dene**, ya da kullanıcı adı/parola veya **Yeni eşleştirme bağlantısı** alanındaki bağlantıyla **Bağlan** seçin. Diğer sunucular kullanılabilir kalır. **Sunucu bulunamadı**, kayıtlı sunucunun eksik olduğunu gösterir.
+Yeniden yüklediğinizde uzak sekmelerin sırası, seçimi ve taslakları korunur. Sunucu erişilemiyorsa geri geldiğinde **Yeniden dene** seçeneğini kullanın. Yeniden eşleştirmek için **Yeni eşleştirme bağlantısı** alanına yeni bir bağlantı yapıştırıp **Bağlan** seçeneğini kullanın. Diğer sunucular kullanılabilir durumda kalır. **Sunucu bulunamadı**, kayıtlı sunucunun bulunamadığını belirtir.
 
 **Yeniden dene**, kayıtlı sunucudaki projeye yeniden bağlanır ve gerekirse bağlantıyı yeniden oluşturur.
 
@@ -71,7 +71,7 @@ Geri yükleme açıkken yeniden yüklediğinizde uzak sekmelerin sırası, seçi
 
 Hiçbir konuşma, dosya veya gönderilmemiş taslak içermeyen, dokunulmamış bir geçici sekme, kapatıldığında sessizce atılır. Açık geçici sekmeler normal başlangıç geri yüklemesine katılır.
 
-Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At işlemi reddedilir. Önce çalıştırmayı durdurup diğer görünümleri kapatın. Atma başarısız olursa çalışma alanı geçici kalır: üst dizini elle silmek yerine bildirilen sorunu çözüp yeniden deneyin.
+Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At işlemi reddedilir. Önce çalıştırmayı durdurup diğer görünümleri kapatın. Klasör kaldırılamadıysa bildirilen sorunu çözüp yeniden deneyin. Klasör ve çalışma alanı kaydı kaldırıldıktan sonra sicile yazma işlemi başarısız olabilir. Bu durumda yeniden denenecek bir çalışma alanı kalmaz.
 
 ## Bir çalışma ağacı seçin veya oluşturun {#select-create-worktree}
 

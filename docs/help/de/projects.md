@@ -50,7 +50,7 @@ Kann der Server eine Projektverbindung nicht schließen, wählen Sie in der Bena
 
 ## Remote-Tabs wiederherstellen {#restore-remote-tabs}
 
-Beim Neuladen bleiben bei aktivierter Wiederherstellung Reihenfolge, Auswahl und Entwürfe der Remote-Tabs erhalten. Ein unerreichbarer Server hinterlässt einen wartenden Tab: Wählen Sie **Wiederholen**, sobald er erreichbar ist, oder **Verbinden** mit Benutzername/Passwort oder einem Link im Feld **Neuer Kopplungslink**. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der gespeicherte Server fehlt.
+Beim Neuladen behalten entfernte Tabs ihre Reihenfolge, Auswahl und Entwürfe. Ist der Server vorübergehend nicht erreichbar, wählen Sie nach seiner Rückkehr **Erneut versuchen**. Zur erneuten Kopplung fügen Sie einen neuen Link in **Neuer Kopplungslink** ein und wählen **Verbinden**. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der Server nicht mehr gespeichert ist.
 
 **Wiederholen** verbindet das Projekt auf dem gespeicherten Server erneut und erstellt seine Verbindung bei Bedarf neu.
 
@@ -70,7 +70,7 @@ Beim Neuladen bleiben bei aktivierter Wiederherstellung Reihenfolge, Auswahl und
 
 Ein unberührter temporärer Tab ohne Unterhaltung, Datei oder ungesendeten Entwurf wird beim Schließen stillschweigend verworfen. Geöffnete temporäre Tabs nehmen an der normalen Startwiederherstellung teil.
 
-Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in einem anderen Tab/Fenster geöffnet ist. Stoppen Sie zuerst die Ausführung und schließen Sie die anderen Ansichten. Nach fehlgeschlagenem Verwerfen bleibt der Ordner temporär: Beheben Sie das gemeldete Problem und versuchen Sie es erneut, statt manuell ein übergeordnetes Verzeichnis zu löschen.
+Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in einem anderen Tab/Fenster geöffnet ist. Stoppen Sie zuerst die Ausführung und schließen Sie die anderen Ansichten. Wenn der Ordner nicht entfernt werden konnte, beheben Sie das gemeldete Problem und versuchen Sie es erneut. Das Schreiben des Registers kann scheitern, nachdem Ordner und Arbeitsbereichseintrag entfernt wurden. Dann gibt es keinen Arbeitsbereich mehr, für den Sie den Vorgang wiederholen können.
 
 ## Worktree auswählen oder erstellen {#select-create-worktree}
 
