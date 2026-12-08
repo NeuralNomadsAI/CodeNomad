@@ -477,6 +477,9 @@ pub(crate) fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
         s.transcript_display.reading_mut().end_wheel_gesture();
         // Rune dismisses an in-window menu when the window loses focus.
         s.popup_fallback = None;
+        if s.composer.voice.is_recording() {
+            s.composer.voice.cancel_dictation();
+        }
     } else {
         codenomad_client::stream::probe_stale();
     }

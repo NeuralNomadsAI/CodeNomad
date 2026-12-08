@@ -852,6 +852,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+pub(crate) fn handle_escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods == rune::Mods::default()
+        && event.key == rune::Key::Escape
+        && (s.composer.voice.is_recording() || s.composer.voice.is_transcribing())
+    {
+        if !tx.key_repeat() {
+            s.composer.voice.cancel_dictation();
+        }
+        return true;
+    }
+    false
+}
+
 pub(crate) fn dictation_opens_settings(reason_key: &str) -> bool {
     matches!(
         reason_key,

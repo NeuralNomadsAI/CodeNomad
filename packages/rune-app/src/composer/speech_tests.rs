@@ -694,3 +694,125 @@ fn deferred_finish_transitions_immediately_to_transcribing_supports_cancel_and_p
     assert_eq!(rt.state.draft.text, "preserved during finalization");
     assert_eq!(recovered_transcript(&rt.state), None);
 }
+
+#[test]
+fn global_escape_cancels_recording_and_transcribing_when_focus_is_outside_composer() {
+    let (base, hits) = spawn_transcribe_mock(1, "must not transcribe");
+    let _mic = mock_capture(true, Some(Ok(sample_audio())));
+    let _route = mock_dictation_route(DictationRoute::Api);
+    let mut rt = ready_dictation_runtime(&base);
+    rt.on_key = Some(crate::shell::keys);
+
+    // Clear focus so neither composer nor composer-voice is focused.
+    rt.update(|_, tx| rune_theme_codenomad::layout::clear_focus(tx));
+    rt.frame(0.02);
+
+    // Pointer push-to-talk preserves focus (outside composer/voice button).
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    assert!(rt.state.composer.voice.is_recording());
+
+    // Pressing Escape cancels recording even when focus is outside the composer and mic button.
+    let esc = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
+    rt.key(esc.clone());
+    rt.frame(0.02);
+    assert!(!rt.state.composer.voice.is_recording());
+    assert!(!rt.state.composer.voice.is_transcribing());
+    rt.pointer_up(vx, vy);
+    rt.frame(0.02);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    // Pressing Escape while transcribing with focus outside composer/mic button also cancels.
+    drop(_route);
+    drop(_mic);
+    let (_mic, event_tx, stop_rx) = mock_deferred_capture();
+    let _route = mock_dictation_route(DictationRoute::Api);
+
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    event_tx
+        .try_send(CaptureEvent::Started)
+        .expect("send capture started");
+    rt.frame(0.02);
+    rt.pointer_up(vx, vy);
+    rt.frame(0.02);
+    assert_eq!(stop_rx.try_recv().ok(), Some(true));
+    assert!(rt.state.composer.voice.is_transcribing());
+    assert!(rt.find("composer-voice-spinner").is_some());
+
+    rt.key(esc);
+    rt.frame(0.02);
+    assert!(!rt.state.composer.voice.is_transcribing());
+    assert!(rt.find("composer-voice-spinner").is_none());
+    let _ = event_tx.try_send(CaptureEvent::Finished(Ok(sample_audio())));
+    rt.frame(0.02);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn window_deactivation_during_pointer_hold_cancels_recording_but_preserves_transcribing() {
+    let (base, hits) = spawn_transcribe_mock(1, "after pointer refocus");
+    let _mic = mock_capture(true, Some(Ok(sample_audio())));
+    let _route = mock_dictation_route(DictationRoute::Api);
+    let mut rt = ready_dictation_runtime(&base);
+
+    // Clear focus so pointer push-to-talk does not rely on composer-voice having keyboard focus.
+    rt.update(|_, tx| rune_theme_codenomad::layout::clear_focus(tx));
+    rt.frame(0.02);
+
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    assert!(rt.state.composer.voice.is_recording());
+
+    // OS window deactivation during pointer hold must cancel recording and clear hold latch.
+    rt.window_focus(false);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(!rt.state.composer.voice.is_recording());
+    assert!(!rt.state.composer.voice.is_transcribing());
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    // Returning to the window allows a fresh pointer push-to-talk (hold is not stuck latched).
+    rt.window_focus(true);
+    rt.frame(0.02);
+    drop(_route);
+    drop(_mic);
+    let _mic = mock_capture(true, Some(Ok(sample_audio())));
+    let _route = mock_dictation_route(DictationRoute::Api);
+
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    assert!(rt.state.composer.voice.is_recording());
+    rt.pointer_up(vx, vy);
+    wait_until(&mut rt, |s| s.draft.text == "after pointer refocus");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Window deactivation during already-released transcribing must keep transcription alive.
+    drop(_route);
+    drop(_mic);
+    let (_mic, event_tx, stop_rx) = mock_deferred_capture();
+    let _route = mock_dictation_route(DictationRoute::Api);
+
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    event_tx
+        .try_send(CaptureEvent::Started)
+        .expect("send capture started");
+    rt.frame(0.02);
+    rt.pointer_up(vx, vy);
+    rt.frame(0.02);
+    assert_eq!(stop_rx.try_recv().ok(), Some(true));
+    assert!(rt.state.composer.voice.is_transcribing());
+
+    rt.window_focus(false);
+    rt.frame(0.02);
+    assert!(rt.state.composer.voice.is_transcribing());
+}

@@ -441,6 +441,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if panel_keys(s, event, tx) {
         return true;
     }
+    if crate::composer::speech::handle_escape(s, event, tx) {
+        return true;
+    }
     if crate::composer::btw::handle_escape(s, event, tx) {
         return true;
     }

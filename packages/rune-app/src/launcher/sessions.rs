@@ -902,6 +902,7 @@ fn choose_from_inner(
         .first()
         .is_some_and(|(id, _)| crate::workspace::active_session(s) != Some(id.as_str()))
     {
+        s.composer.voice.cancel_dictation();
         crate::chat::session_cache::remember(s);
         if let Some(reader) = &mut s.reader {
             reader.suspend_initial_for_selection();
