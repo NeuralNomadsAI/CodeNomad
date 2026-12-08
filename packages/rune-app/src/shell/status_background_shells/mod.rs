@@ -250,11 +250,9 @@ impl BackgroundShellsPanel {
     pub(crate) fn toggle_section(&mut self) {
         self.expanded = !self.expanded;
         self.confirm_remove_id = None;
+        // Collapsing keeps an inventory read in flight: the list is still watched.
         if self.expanded {
             self.dirty = true;
-        } else {
-            self.dirty |= self.read.take().is_some();
-            self.loading = false;
         }
     }
 
