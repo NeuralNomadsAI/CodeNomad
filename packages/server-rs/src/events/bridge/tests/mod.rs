@@ -1,9 +1,6 @@
 mod routing;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -44,40 +41,19 @@ fn lanes_follow_the_reference_event_keys() {
 }
 
 #[test]
-fn located_events_feed_the_session_location_cache_until_a_move() {
+fn event_envelopes_keep_the_native_location_and_workspace() {
     let routes = Routes::default();
     let gen0 = routes.reset_locations();
     let at = |dir: &str| json!({"location":{"directory":dir}});
     let dir = |s: &str| Some(CachedLocation::Directory(s.to_owned()));
     assert_eq!(routes.location(gen0, "session.execution.started", Some("ses_a"), &json!({})), None);
     assert_eq!(routes.location(gen0, "session.text.delta", Some("ses_a"), &at("/w")), dir("/w"));
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/w"));
     let scoped = json!({"location":{"directory":"/remote","workspaceID":"x"}});
     assert_eq!(
         routes.location(gen0, "session.text.delta", Some("ses_b"), &scoped),
         Some(CachedLocation::ForeignWorkspace)
     );
-    assert_eq!(
-        routes.location(gen0, "session.usage.updated", Some("ses_b"), &json!({})),
-        Some(CachedLocation::ForeignWorkspace),
-        "a scoped location is remembered as foreign rather than routed locally"
-    );
     assert_eq!(routes.location(gen0, "session.moved", Some("ses_a"), &at("/w")), dir("/w"));
-    assert_eq!(
-        routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})),
-        None,
-        "a move forgets the location"
-    );
-    routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
-    routes.locations.lock().unwrap().1.sessions.get_mut("ses_a").unwrap().0 = Instant::now() - Duration::from_millis(1);
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), None, "expired after 2 s");
-    let gen1 = routes.reset_locations();
-    routes.learn(gen0, "ses_a", CachedLocation::Directory("/stale".to_owned()));
-    assert_eq!(
-        routes.location(gen1, "session.usage.updated", Some("ses_a"), &json!({})),
-        None,
-        "stale subscription worker cannot repopulate locations after reconnect"
-    );
 }
 
 #[test]

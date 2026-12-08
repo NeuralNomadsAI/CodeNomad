@@ -103,7 +103,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
     let paginated_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(paginated_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
     assert_eq!(paginated_body["incomplete"], json!(true));
-    assert!(paginated_body["data"].get("ses_linked").is_some());
+    assert!(paginated_body["data"].get("ses_linked").is_none());
     assert!(paginated_body["data"].get("ses_uncertain").is_none());
     h.fixture.include_uncertain_session.store(false, std::sync::atomic::Ordering::SeqCst);
 
@@ -336,7 +336,7 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     // 1. Cold cache with `ses_a_root` sorted before `ses_z_linked`: inventory warms and both publish.
     let mut cold_req = Request::builder()
         .method(Method::GET)
-        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .uri(format!("{}/api/session/active", h.ws.proxy_path))
         .body(Body::empty())
         .unwrap();
     cold_req.extensions_mut().insert(Principal(CancellationToken::new()));
@@ -369,14 +369,11 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     );
     assert!(move_body["data"].get("ses_z_linked").is_some());
 
-    // 3. Invalidating the cached inventory immediately marks it NOT warm so a subsequent
-    //    paginated `/api/session/active` keeps the full cold-scan budget while refreshing.
+    // 3. Invalidating the cached inventory immediately marks it cold.
     crate::worktrees::inventory::invalidate(&h.app);
     assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "expired/invalidated inventory must not report warm");
 
-    // 4. Removing `linked/.git` DURING the placement recheck prevents `ses_z_linked` from
-    //    publishing (legacy caller receives 502; paginated caller gets `incomplete: true` with
-    //    `ses_z_linked` excluded).
+    // 4. Removing `linked/.git` during strict verification prevents publication.
     let remove_git_on_recheck = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let remove_git_srv = remove_git_on_recheck.clone();
     let linked_for_rm = linked.clone();
@@ -434,18 +431,12 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     h.app.native.replace_test_endpoint(rm_addr);
     let mut rm_req = Request::builder()
         .method(Method::GET)
-        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .uri(format!("{}/api/session/active", h.ws.proxy_path))
         .body(Body::empty())
         .unwrap();
     rm_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let rm_res = crate::opencode::proxy::relay(State(h.app.clone()), rm_req).await.unwrap();
-    assert_eq!(rm_res.status(), Status::OK);
-    let rm_body: Value =
-        serde_json::from_slice(&axum::body::to_bytes(rm_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert!(
-        rm_body["data"].get("ses_z_linked").is_none() && rm_body["incomplete"] == true,
-        "checkout .git removed during placement recheck must exclude ses_z_linked before publication: {rm_body}"
-    );
+    let rm_err = crate::opencode::proxy::relay(State(h.app.clone()), rm_req).await.unwrap_err();
+    assert_eq!(rm_err.0, Status::BAD_GATEWAY);
 
     rm_task.abort();
     custom_task.abort();

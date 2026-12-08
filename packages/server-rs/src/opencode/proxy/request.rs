@@ -118,6 +118,16 @@ pub(super) async fn parse_and_acquire(
     if control.is_none() && !guarded(&route, &head.method) {
         return Ok(IntakeOutcome::Early(unavailable()));
     }
+    if route == "/api/session/active"
+        && head.method == Method::GET
+        && !["x-codenomad-location", "x-opencode-directory", "x-opencode-workspace"]
+            .iter()
+            .any(|header| head.headers.contains_key(*header))
+        && let Some(after) = active_sessions::cached::display_query(head.uri.query())
+    {
+        return active_sessions::cached::display(app.clone(), workspace, principal, after.as_deref())
+            .map(IntakeOutcome::Early);
+    }
     let declared =
         head.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
     if (control.is_some() || matches!(head.method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE))

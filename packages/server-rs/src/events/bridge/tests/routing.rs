@@ -96,6 +96,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         (Instant::now(), 1),
         generation,
         app_gen,
+        app.session_placement_snapshot(),
         lease,
     )
     .await;
@@ -119,6 +120,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         (Instant::now(), 2),
         generation,
         app_gen,
+        app.session_placement_snapshot(),
         lease,
     )
     .await;
@@ -137,6 +139,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         (Instant::now(), 3),
         generation,
         app_gen,
+        app.session_placement_snapshot(),
         lease,
     )
     .await;
@@ -149,6 +152,33 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
     assert_eq!(resync_frames[0]["reason"], "event routing failed");
     assert_eq!(resync_frames[1]["type"], "instance.eventStatus");
     assert_eq!(resync_frames[1]["status"], "connected");
+
+    // The ingress observation used by the activity list also resolves a locationless event.
+    // The mock has no point-read handler for this session.
+    app.session_placement_stream(&endpoint, true);
+    app.observe_session_location(
+        &endpoint,
+        &json!({
+            "type":"session.created","data":{"sessionID":"ses_observed","location":{"directory":ws.path}}
+        }),
+    );
+    let lease = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
+    route(
+        &app,
+        &routes,
+        &lanes,
+        "session:ses_observed".into(),
+        Arc::new(json!({"type":"session.text.delta","data":{"sessionID":"ses_observed","delta":"cached"}})),
+        endpoint.clone(),
+        (Instant::now(), 4),
+        generation,
+        app_gen,
+        app.session_placement_snapshot(),
+        lease,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(drain_hub(&app, &sub).iter().any(|frame| frame["event"]["data"]["sessionID"] == "ses_observed"));
 
     let _ = routes.reset_locations();
     http.abort();
@@ -354,6 +384,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         (Instant::now(), 5),
         generation,
         app_gen,
+        app.session_placement_snapshot(),
         lease1,
     )
     .await;
@@ -372,6 +403,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         (Instant::now(), 6),
         generation,
         app_gen,
+        app.session_placement_snapshot(),
         lease2,
     )
     .await;
@@ -559,6 +591,7 @@ async fn pty_and_shell_locationless_events_deliver_to_owning_workspace_and_resyn
             (Instant::now(), idx as i64),
             generation,
             app_gen,
+            app.session_placement_snapshot(),
             lease,
         )
         .await;
@@ -598,6 +631,7 @@ async fn pty_and_shell_locationless_events_deliver_to_owning_workspace_and_resyn
         (Instant::now(), 99),
         generation,
         app_gen,
+        app.session_placement_snapshot(),
         lease,
     )
     .await;

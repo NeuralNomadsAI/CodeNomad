@@ -15,6 +15,7 @@ mod proxy_write;
 pub mod scope;
 pub mod service_action;
 mod session_environment;
+pub(crate) mod session_placement;
 pub mod update;
 
 use std::{

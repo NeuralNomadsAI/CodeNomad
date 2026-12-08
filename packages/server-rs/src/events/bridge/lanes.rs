@@ -44,6 +44,7 @@ pub(super) enum JobWork {
         received: (Instant, i64),
         generation: u64,
         app_generation: u64,
+        placement_revision: u64,
     },
     Deliver {
         workspace: crate::Workspace,
@@ -73,21 +74,6 @@ pub(super) struct Lanes {
     pub(super) receipts: Arc<crate::sessions::receipts::Recovery>,
 }
 
-/// Records `session.moved` / `session.deleted` placement changes immediately at native event
-/// ingress (before per-session lane queueing) so an in-flight `/api/session/active` publication
-/// guard sees the change even when an earlier routing job on that lane is still blocked.
-pub(super) fn observe_native_placement_change(app: &crate::App, event: &Value) {
-    let kind = event["type"].as_str().unwrap_or_default();
-    if matches!(kind, "session.moved" | "session.deleted") {
-        let affected = event["data"]["sessionID"]
-            .as_str()
-            .or_else(|| event["data"]["session"]["id"].as_str())
-            .or_else(|| event["data"]["id"].as_str())
-            .filter(|s| *s != "global" && crate::opencode::valid_id(s));
-        app.note_session_placement_change(affected);
-    }
-}
-
 impl Lanes {
     /// Queues a root event job behind its lane, starting the lane when idle; false past the budget.
     #[allow(clippy::too_many_arguments)]
@@ -103,7 +89,9 @@ impl Lanes {
         generation: u64,
         app_generation: u64,
     ) -> bool {
-        observe_native_placement_change(app, &event);
+        app.observe_session_location(&endpoint, &event);
+        app.active_inventory.observe(&endpoint, &event);
+        let placement_revision = app.session_placement_snapshot();
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);
             return false;
@@ -119,6 +107,7 @@ impl Lanes {
                 received,
                 generation,
                 app_generation,
+                placement_revision,
             },
         };
         self.enqueue_job(app, routes, key, job)
@@ -157,7 +146,7 @@ impl Lanes {
                 }
                 done = tokio::time::timeout(timeout, async {
                     match job.work {
-                        JobWork::Route { lane_key, event, endpoint, received, generation, app_generation } => {
+                        JobWork::Route { lane_key, event, endpoint, received, generation, app_generation, placement_revision } => {
                             route(
                                 &app,
                                 &routes,
@@ -168,6 +157,7 @@ impl Lanes {
                                 received,
                                 generation,
                                 app_generation,
+                                placement_revision,
                                 job.lease,
                             )
                             .await;

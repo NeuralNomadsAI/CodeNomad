@@ -51,12 +51,16 @@ Implementation:
   checkout, common Git directory and current filesystem identity through a bounded
   point read. Sibling checkout enumeration belongs to the worktree inventory and
   placement controls, which retain their bounded response reads.
-- The paginated active-session read shares positive checkout proofs within one
-  request and confirms each session's native placement behind the publication
-  guard. A fresh bounded native session page supplies placements in bulk, with point
-  reads for IDs outside it. A changed or unverifiable session is omitted and
-  the page is marked incomplete. Only a complete traversal can reconcile
-  absent activity.
+- Active-session pages join a background-refreshed native activity snapshot
+  to the session-location cache shared with the event relay. Native execution
+  transitions update the snapshot at ingress. Native creation and move events establish
+  placement at ingress; deletion, brokered mutations and stream gaps revoke
+  it. A bounded background queue resolves misses in a native list page, then by
+  exact ID. The display separately reuses watched physical ownership proofs
+  per workspace and directory, fenced by checkout identity, authority revisions
+  and deletion fences. Pages return the verified subset immediately; only a
+  complete traversal can reconcile absent activity. Strict unpaginated reads
+  used for cleanup require complete verification.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git

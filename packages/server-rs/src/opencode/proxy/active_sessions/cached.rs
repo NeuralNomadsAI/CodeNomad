@@ -1,0 +1,415 @@
+//! Positive-only active pages. Native placement and checkout ownership are separate proofs.
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    body::{Body, Bytes},
+    http::{StatusCode as Status, header},
+    response::{IntoResponse, Response},
+};
+use futures_util::{StreamExt, stream};
+use serde_json::{Value, json};
+use tokio::sync::Semaphore;
+use uuid::Uuid;
+
+use crate::{
+    App, Error, Shared, Workspace, error, not_found,
+    opencode::{
+        Endpoint,
+        session_placement::{self, Location},
+        upstream_error,
+    },
+    shared::panic_guard::Lock,
+    worktrees::{self, OwnedProof},
+};
+
+use super::{ActiveCheckoutGuard, recent_placements};
+
+const PAGE_LIMIT: usize = 128;
+const MAX_CHECKOUTS: usize = 128;
+const CHECKOUT_TTL: Duration = Duration::from_secs(60);
+const RENEW_AFTER: Duration = Duration::from_secs(30);
+const RETRY_AFTER: Duration = Duration::from_secs(2);
+const CHECKOUT_BUDGET: Duration = Duration::from_secs(35);
+
+struct CheckedCheckout {
+    proof: OwnedProof,
+    guard: ActiveCheckoutGuard,
+}
+
+impl CheckedCheckout {
+    fn current(&self, app: &App) -> bool {
+        !self.guard.is_tripped() && self.proof.authority().is_none_or(|authority| authority.current(app))
+    }
+}
+
+#[derive(Clone)]
+enum Coverage {
+    Owned(Arc<CheckedCheckout>),
+    Outside,
+    Unknown,
+}
+
+struct Entry {
+    endpoint: Weak<Endpoint>,
+    settled: Option<(Instant, (u64, u64), Coverage)>,
+    pending: bool,
+}
+
+impl Entry {
+    fn read(&self, app: &App, endpoint: &Arc<Endpoint>, revision: (u64, u64)) -> Coverage {
+        let Some((at, observed, coverage)) = &self.settled else { return Coverage::Unknown };
+        if !self.endpoint.ptr_eq(&Arc::downgrade(endpoint)) {
+            return Coverage::Unknown;
+        }
+        match coverage {
+            Coverage::Owned(proof) if at.elapsed() < CHECKOUT_TTL && proof.current(app) => coverage.clone(),
+            Coverage::Outside if *observed == revision && at.elapsed() < RETRY_AFTER => Coverage::Outside,
+            _ => Coverage::Unknown,
+        }
+    }
+}
+
+pub(crate) struct Proofs {
+    entries: Lock<HashMap<(Uuid, Arc<str>), Entry>>,
+    checkout_slots: Arc<Semaphore>,
+    placement_slots: Arc<Semaphore>,
+}
+
+impl Default for Proofs {
+    fn default() -> Self {
+        Self {
+            entries: Default::default(),
+            checkout_slots: Arc::new(Semaphore::new(4)),
+            placement_slots: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+impl Proofs {
+    pub(crate) fn warm_checkout(app: &Shared, workspace: &Workspace, endpoint: &Arc<Endpoint>, dir: Arc<str>) {
+        Self::checkout(app, workspace, endpoint, dir);
+    }
+
+    fn checkout(app: &Shared, workspace: &Workspace, endpoint: &Arc<Endpoint>, dir: Arc<str>) -> Coverage {
+        let cache = &app.active_checkout_proofs;
+        let revision = worktrees::event_inventory_revision(app, workspace.id);
+        let key = (workspace.id, dir.clone());
+        let mut entries = cache.entries.lock().unwrap();
+        let coverage = entries.get(&key).map_or(Coverage::Unknown, |entry| entry.read(app, endpoint, revision));
+        if entries.get(&key).is_some_and(|entry| {
+            entry.endpoint.ptr_eq(&Arc::downgrade(endpoint))
+                && (entry.pending
+                    || entry.settled.as_ref().is_some_and(|(at, observed, _)| {
+                        if matches!(coverage, Coverage::Owned(_)) {
+                            at.elapsed() < RENEW_AFTER
+                        } else {
+                            *observed == revision && at.elapsed() < RETRY_AFTER
+                        }
+                    }))
+        }) {
+            return coverage;
+        }
+        let Ok(slot) = cache.checkout_slots.clone().try_acquire_owned() else { return coverage };
+        if entries.len() >= MAX_CHECKOUTS && !entries.contains_key(&key) {
+            if let Some(oldest) = entries
+                .iter()
+                .filter(|(_, entry)| !entry.pending)
+                .filter_map(|(key, entry)| Some((key.clone(), entry.settled.as_ref()?.0)))
+                .min_by_key(|(_, at)| *at)
+                .map(|(key, _)| key)
+            {
+                entries.remove(&oldest);
+            } else {
+                return coverage;
+            }
+        }
+        let source = Arc::downgrade(endpoint);
+        let entry = entries.entry(key.clone()).or_insert_with(|| Entry {
+            endpoint: source.clone(),
+            settled: None,
+            pending: true,
+        });
+        if !entry.endpoint.ptr_eq(&source) {
+            entry.settled = None;
+            entry.endpoint = source.clone();
+        }
+        entry.pending = true;
+        drop(entries);
+        let (app, workspace, endpoint) = (app.clone(), workspace.clone(), endpoint.clone());
+        tokio::spawn(async move {
+            let _slot = slot;
+            let read = tokio::select! {
+                _ = app.native.wait_retired(&endpoint) => None,
+                _ = super::workspace_closed_guard(app.clone(), workspace.id.to_string(), workspace.id, workspace.path.clone()) => None,
+                proof = tokio::time::timeout(CHECKOUT_BUDGET, prove(&app, &workspace, &dir)) => proof.ok(),
+            };
+            let mut entries = app.active_checkout_proofs.entries.lock().unwrap();
+            let Some(entry) = entries.get_mut(&key).filter(|entry| entry.endpoint.ptr_eq(&source)) else { return };
+            entry.pending = false;
+            if let Some((revision, coverage)) = read {
+                if !matches!(coverage, Coverage::Unknown)
+                    || !matches!(entry.read(&app, &endpoint, revision), Coverage::Owned(_))
+                {
+                    entry.settled = Some((Instant::now(), revision, coverage));
+                }
+            }
+        });
+        coverage
+    }
+
+    fn warm_locations(app: &Shared, workspace: &Workspace, endpoint: &Arc<Endpoint>, ids: Vec<String>, revision: u64) {
+        if ids.is_empty() || !app.session_placement.lock().unwrap().locations.tracks(endpoint) {
+            return;
+        }
+        let Ok(slot) = app.active_checkout_proofs.placement_slots.clone().try_acquire_owned() else { return };
+        let (app, workspace, endpoint) = (app.clone(), workspace.clone(), endpoint.clone());
+        tokio::spawn(async move {
+            let _slot = slot;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            let locations = recent_placements(&app, &endpoint, ids.len(), deadline).await;
+            {
+                let mut tracker = app.session_placement.lock().unwrap();
+                if !tracker.locations.tracks(&endpoint) || !app.native.current(&endpoint) {
+                    return;
+                }
+                for id in &ids {
+                    if let Some(dir) = locations.get(id)
+                        && !tracker.changed(revision, id)
+                        && tracker.locations.get(&endpoint, id, true).is_none()
+                    {
+                        tracker.locations.record(&endpoint, id, Location::Directory(Arc::from(dir.as_str())), true);
+                    }
+                }
+            }
+            stream::iter(ids.into_iter().map(|id| {
+                let (app, workspace, endpoint) = (&app, &workspace, &endpoint);
+                async move {
+                    if let Some(Location::Directory(dir)) =
+                        session_placement::lookup(app, endpoint, &id, true, revision).await
+                    {
+                        Self::checkout(app, workspace, endpoint, dir);
+                    }
+                }
+            }))
+            .buffer_unordered(8)
+            .collect::<()>()
+            .await;
+        });
+    }
+}
+
+async fn prove(app: &Shared, workspace: &Workspace, dir: &str) -> ((u64, u64), Coverage) {
+    let before = worktrees::event_inventory_revision(app, workspace.id);
+    match worktrees::owns_proof(app, workspace, dir).await {
+        Ok(Some(proof)) => {
+            let (app, wid) = (app.clone(), workspace.id);
+            tokio::task::spawn_blocking(move || {
+                let revision = worktrees::event_inventory_revision(&app, wid);
+                // Watch the entered path and its ancestors too: an alias or an enclosing
+                // directory can be replaced while the physical checkout stays intact.
+                let path = Path::new(proof.directory());
+                let paths: Vec<PathBuf> =
+                    path.ancestors().skip(1).filter(|parent| parent.is_absolute()).map(Path::to_path_buf).collect();
+                let coverage = match ActiveCheckoutGuard::arm_with_paths(std::slice::from_ref(&proof), paths) {
+                    Ok(guard) if proof.live(&app) && !guard.is_tripped() => {
+                        Coverage::Owned(Arc::new(CheckedCheckout { proof, guard }))
+                    }
+                    _ => Coverage::Unknown,
+                };
+                (revision, coverage)
+            })
+            .await
+            .unwrap_or((before, Coverage::Unknown))
+        }
+        Ok(None) => (before, Coverage::Outside),
+        Err(()) => (before, Coverage::Unknown),
+    }
+}
+
+pub(super) fn project(
+    app: Shared,
+    workspace: Workspace,
+    endpoint: Arc<Endpoint>,
+    principal: crate::auth::Principal,
+    mut native: Value,
+    after: Option<&str>,
+) -> Result<Response, Error> {
+    let activity_incomplete = native["incomplete"].as_bool() == Some(true);
+    let active = native["data"].as_object_mut().ok_or_else(upstream_error)?;
+    let after = after
+        .map(|token| {
+            app.resolve_active_cursor(workspace.id, token)
+                .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid active session cursor"))
+        })
+        .transpose()?;
+    let mut ids: Vec<_> =
+        active.keys().filter(|sid| after.as_ref().is_none_or(|(after, _)| *sid > after)).cloned().collect();
+    ids.sort_unstable();
+    let (revision, observed) = {
+        let tracker = app.session_placement.lock().unwrap();
+        let rev = tracker.revision();
+        let observed: Vec<_> = ids
+            .iter()
+            .map(|id| (!tracker.changed(rev, id)).then(|| tracker.locations.get(&endpoint, id, true)).flatten())
+            .collect();
+        (rev, observed)
+    };
+    let mut ownership = HashMap::new();
+    let mut verified = HashMap::new();
+    let mut unresolved = activity_incomplete;
+    let mut missing = Vec::new();
+    let mut examined = Vec::new();
+    let mut next = None;
+    let total = ids.len();
+    let worktree_revision = worktrees::inventory_revision(&app);
+    for (index, (id, location)) in ids.into_iter().zip(observed).enumerate() {
+        examined.push(id.clone());
+        match location {
+            Some(Location::Directory(dir)) => {
+                match ownership.entry(dir.clone()).or_insert_with(|| Proofs::checkout(&app, &workspace, &endpoint, dir))
+                {
+                    Coverage::Owned(proof) => {
+                        verified.insert(id.clone(), proof.clone());
+                    }
+                    Coverage::Outside => {}
+                    Coverage::Unknown => unresolved = true,
+                }
+            }
+            Some(Location::Foreign | Location::Missing) => {}
+            None => {
+                unresolved = true;
+                if missing.len() < PAGE_LIMIT && crate::opencode::valid_id(&id) {
+                    missing.push(id.clone());
+                }
+            }
+        }
+        if verified.len() >= PAGE_LIMIT && index + 1 < total {
+            next = Some(id);
+            break;
+        }
+    }
+    Proofs::warm_locations(&app, &workspace, &endpoint, missing, revision);
+    principal.live()?;
+    let wid = workspace.id.to_string();
+    if !app.workspace(&wid).is_ok_and(|current| current.path == workspace.path) {
+        return Err(not_found());
+    }
+    if !app.native.current(&endpoint) {
+        return Err(upstream_error());
+    }
+    let changed: HashSet<_> = app.session_placement_changed_ids(revision, &examined).into_iter().collect();
+    let before = verified.len();
+    verified.retain(|id, proof| !changed.contains(id) && proof.current(&app));
+    active.retain(|id, _| verified.contains_key(id));
+    unresolved |= verified.len() != before
+        || !changed.is_empty()
+        || worktree_revision != worktrees::inventory_revision(&app)
+        || after.as_ref().is_some_and(|(after, rev)| app.session_placement_changed_at_or_before(*rev, after));
+
+    native["paginated"] = json!(true);
+    if unresolved {
+        native["incomplete"] = json!(true);
+    } else if let Some(fields) = native.as_object_mut() {
+        fields.remove("incomplete");
+    }
+    if let Some(next) = next {
+        let prefix_revision = after.as_ref().map_or(revision, |(_, rev)| (*rev).min(revision));
+        native["nextCursor"] = json!(app.issue_active_cursor(workspace.id, next, prefix_revision));
+    }
+    let guarded_ids: Vec<_> = if unresolved { verified.keys().cloned().collect() } else { examined };
+    let mut checkouts = Vec::new();
+    for proof in verified.into_values() {
+        if !checkouts.iter().any(|other| Arc::ptr_eq(other, &proof)) {
+            checkouts.push(proof);
+        }
+    }
+    let proofs = Arc::new(checkouts);
+    let payload = Bytes::from(serde_json::to_vec(&native).map_err(|_| upstream_error())?);
+    let length = axum::http::HeaderValue::from(payload.len());
+    let base_abort =
+        crate::shared::stream_abort(app.clone(), wid.clone(), workspace.clone(), endpoint.clone(), principal.0.clone());
+    let fence = {
+        let (app, proofs) = (app.clone(), proofs.clone());
+        move || {
+            principal.live().is_err()
+                || !app.native.current(&endpoint)
+                || !app.workspace(&wid).is_ok_and(|current| current.path == workspace.path)
+                || (!unresolved && worktree_revision != worktrees::inventory_revision(&app))
+                || ((!guarded_ids.is_empty() || !unresolved)
+                    && app.session_placement_changed_since(revision, &guarded_ids))
+                || proofs.iter().any(|proof| !proof.current(&app))
+        }
+    };
+    let write_fence = fence.clone();
+    let body = Body::from_stream(async_stream::stream! {
+        if fence() {
+            yield Err(std::io::Error::other("active session placement revoked"));
+        } else {
+            yield Ok(payload);
+        }
+    });
+    let abort = Box::pin(async move {
+        let revoked = async {
+            while !write_fence() {
+                let mut signals: Vec<_> = proofs.iter().map(|proof| Box::pin(proof.guard.notify.notified())).collect();
+                signals.push(Box::pin(app.session_placement_changed.notified()));
+                signals.push(Box::pin(app.linked_authority_changed.notified()));
+                if write_fence() {
+                    return;
+                }
+                futures_util::future::select_all(signals).await;
+            }
+        };
+        tokio::select! { _ = base_abort => {}, _ = revoked => {} }
+    });
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json")),
+            (header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")),
+            (header::CONTENT_LENGTH, length),
+        ],
+        body,
+    )
+        .into_response();
+    response.extensions_mut().insert(crate::shared::CancelWrite::new(abort));
+    Ok(response)
+}
+
+pub(in crate::opencode::proxy) fn display(
+    app: Shared,
+    workspace: Workspace,
+    principal: crate::auth::Principal,
+    after: Option<&str>,
+) -> Result<Response, Error> {
+    principal.live()?;
+    if let Some(endpoint) = app.native.endpoint().filter(|endpoint| app.native.current(endpoint)) {
+        let snapshot = super::activity::Activity::snapshot(&app, &endpoint);
+        project(app, workspace, endpoint, principal, snapshot, after)
+    } else {
+        if let Some(token) = after
+            && app.resolve_active_cursor(workspace.id, token).is_none()
+        {
+            return Err(error(Status::BAD_REQUEST, "Invalid active session cursor"));
+        }
+        Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"data":{}, "paginated":true, "incomplete":true})))
+            .into_response())
+    }
+}
+
+pub(in crate::opencode::proxy) fn display_query(query: Option<&str>) -> Option<Option<String>> {
+    let mut after = None;
+    let mut paginated = false;
+    for (name, value) in url::form_urlencoded::parse(query?.as_bytes()) {
+        match name.as_ref() {
+            "paginated" if value == "1" || value.eq_ignore_ascii_case("true") => paginated = true,
+            "after" if !value.is_empty() && value.len() <= 256 && after.is_none() => after = Some(value.into_owned()),
+            _ => return None,
+        }
+    }
+    (paginated || after.is_some()).then_some(after)
+}

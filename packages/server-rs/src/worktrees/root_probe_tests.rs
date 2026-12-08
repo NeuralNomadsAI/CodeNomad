@@ -507,5 +507,6 @@ async fn warm_event_ownership_skips_git_rev_parse_and_falls_back_when_git_change
 }
 
 mod active_sessions;
+mod active_sessions_cached;
 mod active_sessions_fences;
 mod active_sessions_guards;

@@ -1,5 +1,7 @@
 //! Workspace-scoped filtering, shared end-to-end budgeting, and checkout-revocation publication
 //! guards for `GET /api/session/active`.
+pub(crate) mod activity;
+pub(crate) mod cached;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -139,8 +141,11 @@ struct ActiveCheckoutGuard {
 
 impl ActiveCheckoutGuard {
     fn arm(proofs: &[crate::worktrees::OwnedProof]) -> Result<Self, ()> {
+        Self::arm_with_paths(proofs, Vec::new())
+    }
+
+    fn arm_with_paths(proofs: &[crate::worktrees::OwnedProof], mut watch_paths: Vec<PathBuf>) -> Result<Self, ()> {
         let mut fences = Vec::new();
-        let mut watch_paths: Vec<PathBuf> = Vec::new();
         for proof in proofs {
             for dir in proof.fence_directories() {
                 fences.push(crate::worktrees::fence::capture_display(&dir));
@@ -493,6 +498,9 @@ pub(super) async fn handle_active_sessions(
             body.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
         }
     };
+    if active_paginated {
+        return cached::project(app, workspace, endpoint, principal, native, active_after.as_deref());
+    }
 
     enum ActiveOutcome {
         Owned(crate::worktrees::OwnedProof),

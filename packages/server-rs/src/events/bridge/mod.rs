@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::{
-    lanes::{Lanes, ROUTING_BYTES, observe_native_placement_change},
+    lanes::{Lanes, ROUTING_BYTES},
     routes::{Routes, lane},
 };
 use super::upstream;
@@ -259,6 +259,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                         break;
                     }
                     connected = true;
+                    app.session_placement_stream(&endpoint, true);
                     crate::missions::activity::cache::observe_status(&endpoint, true);
                     browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
@@ -294,7 +295,6 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
                 }
-                observe_native_placement_change(&app, &event);
                 if kind == "session.deleted"
                     && let Some(id) = event["data"]["sessionID"].as_str()
                 {
@@ -339,6 +339,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                 }
             }
             drop(browser_source);
+            app.session_placement_stream(&endpoint, false);
             lanes.failed.cancel();
             crate::missions::activity::cache::observe_status(&endpoint, false);
         }

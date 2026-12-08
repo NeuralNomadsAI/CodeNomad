@@ -180,7 +180,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
 
     // 1. Two-checkout mid-proof revocation race on a non-stalled response:
     //    `linked-a` is checked first and passes; while `linked-b` is checked, `linked-a/.git` is
-    //    removed on disk. Neither legacy nor paginated responses may publish `ses_a`.
+    //    removed on disk. The strict read must refuse publication.
     let armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let armed_hook = armed.clone();
     let linked_a_hook = linked_a.clone();
@@ -206,27 +206,6 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         "legacy /api/session/active must fail closed with 502 when checkout A loses .git while checkout B is checked"
     );
 
-    // Restore `linked-a/.git` and verify paginated non-stalled response also omits `ses_a` and
-    // marks `incomplete: true` while keeping `ses_b`.
-    std::fs::write(linked_a.join(".git"), &linked_a_git_backup).unwrap();
-    crate::worktrees::inventory::invalidate(&h.app);
-    armed.store(true, std::sync::atomic::Ordering::SeqCst);
-    let mut paged_race_req = Request::builder()
-        .method(Method::GET)
-        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
-        .body(Body::empty())
-        .unwrap();
-    paged_race_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let paged_race_res = crate::opencode::proxy::relay(State(h.app.clone()), paged_race_req).await.unwrap();
-    assert_eq!(paged_race_res.status(), Status::OK);
-    let paged_race_body: Value =
-        serde_json::from_slice(&axum::body::to_bytes(paged_race_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert!(
-        paged_race_body["data"].get("ses_a").is_none(),
-        "revoked checkout A must not publish on paginated non-stalled response: {paged_race_body}"
-    );
-    assert!(paged_race_body["data"].get("ses_b").is_some(), "live checkout B should publish: {paged_race_body}");
-    assert_eq!(paged_race_body["incomplete"], json!(true));
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     std::fs::write(linked_a.join(".git"), &linked_a_git_backup).unwrap();
 
@@ -257,24 +236,6 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         Status::BAD_GATEWAY,
         "altering admin commondir while leaving checkout .git intact must block legacy publication"
     );
-    std::fs::write(&linked_a_commondir_path, &linked_a_commondir_backup).unwrap();
-    crate::worktrees::inventory::invalidate(&h.app);
-    admin_armed.store(true, std::sync::atomic::Ordering::SeqCst);
-    let mut admin_paged_req = Request::builder()
-        .method(Method::GET)
-        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
-        .body(Body::empty())
-        .unwrap();
-    admin_paged_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let admin_paged_res = crate::opencode::proxy::relay(State(h.app.clone()), admin_paged_req).await.unwrap();
-    assert_eq!(admin_paged_res.status(), Status::OK);
-    let admin_paged_body: Value =
-        serde_json::from_slice(&axum::body::to_bytes(admin_paged_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert!(
-        admin_paged_body["data"].get("ses_a").is_none() && admin_paged_body["incomplete"] == true,
-        "altering admin commondir must omit ses_a from paginated response while .git pointer stays intact: {admin_paged_body}"
-    );
-    assert!(admin_paged_body["data"].get("ses_b").is_some());
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     std::fs::write(&linked_a_commondir_path, &linked_a_commondir_backup).unwrap();
 
@@ -303,8 +264,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     assert!(unrelated_body["data"].get("ses_a").is_some() && unrelated_body["data"].get("ses_b").is_some());
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
 
-    // 3. Repeated cold reads with delayed upstream headers near the shared pre-dispatch deadline
-    //    publish a verified page + cursor well within total budget and complete via continuation.
+    // 3. Delayed activity headers leave time to serve an incomplete cold display snapshot.
     mode.store(2, std::sync::atomic::Ordering::SeqCst);
     let tight = crate::opencode::proxy::active_sessions::ActiveBudgets {
         total: Duration::from_millis(1400),
@@ -332,27 +292,8 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         );
         let page1: Value =
             serde_json::from_slice(&axum::body::to_bytes(cold_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        let cursor = page1["nextCursor"]
-            .as_str()
-            .expect("cold page hitting filter deadline must still return a valid nextCursor");
-        assert!(page1["data"].get("ses_01").is_some());
-
-        // Follow-up continuation completes the remaining sessions cleanly with warm inventory.
-        slow_tail.store(false, std::sync::atomic::Ordering::SeqCst);
-        let mut next_req = Request::builder()
-            .method(Method::GET)
-            .uri(format!("{}/api/session/active?paginated=1&after={cursor}", h.ws.proxy_path))
-            .body(Body::empty())
-            .unwrap();
-        next_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let next_res = crate::opencode::proxy::relay(State(h.app.clone()), next_req).await.unwrap();
-        assert_eq!(next_res.status(), Status::OK);
-        let page2: Value =
-            serde_json::from_slice(&axum::body::to_bytes(next_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert!(
-            page2["data"].get("ses_03").is_some() && page2["data"].get("ses_04").is_some(),
-            "continuation after cold page must finish remaining sessions cleanly: {page2}"
-        );
+        assert_eq!(page1["data"], json!({}));
+        assert_eq!(page1["incomplete"], true);
     }
     crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
 
