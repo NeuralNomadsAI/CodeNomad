@@ -34,9 +34,25 @@ export function streamWindows() {
 }
 
 export function locationKey(location) {
-  if (!location || "workspaceID" in location || !location.directory || !path.isAbsolute(location.directory)) return
+  if (typeof location?.directory !== "string" || "workspaceID" in location || !path.isAbsolute(location.directory)) return
   const directory = path.normalize(location.directory)
   return process.platform === "win32" ? directory.toLowerCase() : directory
+}
+
+export function sessionLocations() {
+  const known = new Map()
+  return {
+    remember(id, location) { known.set(id, locationKey(location)) },
+    eventDirectory(event) {
+      const { sessionID, location } = event.data
+      const placement = event.type === "session.created" || event.type === "session.moved"
+      const supplied = event.location ?? (placement ? location : undefined)
+      const directory = supplied === undefined ? known.get(sessionID) : locationKey(supplied)
+      if (placement) known.set(sessionID, locationKey(location ?? supplied))
+      if (event.type === "session.deleted") known.delete(sessionID)
+      return directory
+    },
+  }
 }
 
 // Each candidate needs an owning Location and a common live epoch. Within that epoch,

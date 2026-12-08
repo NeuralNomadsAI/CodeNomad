@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import path from "node:path"
 import test from "node:test"
-import { compareEvents, locationKey, observeRetry, streamWindows } from "./native-scale-events.mjs"
+import { compareEvents, locationKey, observeRetry, sessionLocations, streamWindows } from "./native-scale-events.mjs"
 
 const root = path.resolve("fixture-root")
 const directory = locationKey({ directory: root })
@@ -91,4 +91,27 @@ test("native retries remain pending until execution resumes or terminates", () =
   assert.deepEqual([...retrying], ["two"])
   emit("session.execution.interrupted", "two")
   assert.equal(retrying.size, 0)
+})
+
+test("locationless execution events use the known session placement without overriding foreign selectors", () => {
+  const index = sessionLocations()
+  const location = { directory: root }
+  const linked = { directory: path.join(root, "linked") }
+  index.remember("root", location)
+  const active = { type: "session.execution.started", data: { sessionID: "root" } }
+  assert.equal(index.eventDirectory(active), directory)
+  assert.equal(index.eventDirectory({ ...active, location: { ...location, workspaceID: "foreign" } }), undefined)
+  index.eventDirectory({ type: "session.moved", location, data: { sessionID: "root", location: linked } })
+  const native = { stream: streamWindows(), events: events([
+    ["terminal", 1, 21, { sessionID: "root", directory: index.eventDirectory({
+      type: "session.execution.succeeded", data: { sessionID: "root" },
+    }) }],
+  ]) }
+  const subscriber = { stream: streamWindows(), events: events([["terminal", 1, 22, { times: [22] }]]) }
+  native.stream.start(10)
+  subscriber.stream.start(10)
+  const result = compareEvents(native, subscriber, new Set([locationKey(linked)]), 40, 100, { sessions: ["root"] })
+  assert.equal(result.matched, 1)
+  assert.equal(result.ineligible, 0)
+  assert.equal(result.inconclusive, false)
 })

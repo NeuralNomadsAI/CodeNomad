@@ -8,7 +8,7 @@ import { parseArgs, promisify } from "node:util"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { powershellBin, psSystemBin } from "./native-fixture-process.mjs"
-import { compareEvents, locationKey, observeRetry, streamWindows } from "./native-scale-events.mjs"
+import { compareEvents, locationKey, observeRetry, sessionLocations, streamWindows } from "./native-scale-events.mjs"
 import { assertCursor, readPages } from "./native-scale-probes.mjs"
 import { now, sseReader } from "./perf/lib.mjs"
 
@@ -22,8 +22,10 @@ assert(cli && !extra.length && counts.every(n => Number.isInteger(n) && n > 0 &&
 const rounds = 3
 const subscribers = 3
 const requestMs = 45_000
+const probeIntervalMs = 1_500
+const providerWorkMs = 5_000
 const drainMs = 65_000
-const httpConnections = subscribers * 2 + 6 // One stream and one pong per subscriber, six concurrent read lanes.
+const httpConnections = subscribers * 2 + 7 // One stream and pong per subscriber, six read lanes, one move.
 const model = { providerID: "fixture", id: "fixture" }
 const exec = promisify(execFile)
 const query = values => new URLSearchParams(values).toString()
@@ -52,27 +54,30 @@ function measurement(report) {
   const fail = (name, detail) => report.failures.push({ atMs: elapsed(), name, ...detail })
   return {
     elapsed, fail,
-    record(name, status, ms, phase, wave) {
-      if (wave) report.load.samples.push({ name, phase, status, ms, ...wave })
-      const key = `${phase}/${name}`
-      if (!routes.has(key)) routes.set(key, { statuses: {}, ms: [], okMs: [] })
-      const row = routes.get(key)
+    record(name, status, ms, phase, inFlight) {
+      report.samples.push({ name, phase, status, ms, inFlight })
+      if (!routes.has(name)) routes.set(name, new Map())
+      const groups = routes.get(name)
+      if (!groups.has(inFlight)) groups.set(inFlight, { statuses: {}, ms: [], okMs: [] })
+      const row = groups.get(inFlight)
       row.statuses[status] = (row.statuses[status] ?? 0) + 1
       row.ms.push(ms)
       if (typeof status === "number" && status >= 200 && status < 300) row.okMs.push(ms)
     },
-    summary: () => Object.fromEntries([...routes].sort().map(([key, row]) =>
-      [key, { statuses: row.statuses, ms: distribution(row.ms), okMs: distribution(row.okMs) }])),
+    summary: () => Object.fromEntries([...routes].sort().map(([name, groups]) =>
+      [name, Object.fromEntries([...groups].map(([inFlight, row]) =>
+        [inFlight, { statuses: row.statuses, ms: distribution(row.ms), okMs: distribution(row.okMs) }]))])),
   }
 }
 
-function httpReader(fetch, metrics) {
-  return async (phase, name, route, { body, headers, validate, deadline = AbortSignal.timeout(requestMs), wave } = {}) => {
+function httpReader(fetch, metrics, attempts) {
+  return async (phase, name, route, { body, headers, validate, deadline = AbortSignal.timeout(requestMs) } = {}) => {
     if (deadline.aborted) {
-      metrics.fail(name, { phase, route, status: "not-dispatched", error: "Probe batch deadline expired", ...wave })
+      metrics.fail(name, { phase, route, status: "not-dispatched", error: "Probe batch deadline expired" })
       return
     }
     const started = performance.now()
+    const inFlight = attempts.size
     let response, raw
     try {
       const init = body === undefined ? {} : post(body)
@@ -80,23 +85,23 @@ function httpReader(fetch, metrics) {
       raw = await response.text()
     } catch (error) {
       const status = deadline.aborted ? "timeout" : "transport"
-      metrics.record(name, status, performance.now() - started, phase, wave)
-      metrics.fail(name, { phase, route, status, httpStatus: response?.status, error: String(error.cause ?? error), ...wave })
+      metrics.record(name, status, performance.now() - started, phase, inFlight)
+      metrics.fail(name, { phase, route, status, httpStatus: response?.status, error: String(error.cause ?? error), inFlight })
       return
     }
     if (!response.ok) {
-      metrics.record(name, response.status, performance.now() - started, phase, wave)
-      metrics.fail(name, { phase, route, status: response.status, body: raw, ...wave })
+      metrics.record(name, response.status, performance.now() - started, phase, inFlight)
+      metrics.fail(name, { phase, route, status: response.status, body: raw, inFlight })
       return
     }
     try {
       const value = raw ? JSON.parse(raw) : {}
       validate?.(value)
-      metrics.record(name, response.status, performance.now() - started, phase, wave)
+      metrics.record(name, response.status, performance.now() - started, phase, inFlight)
       return value
     } catch (error) {
-      metrics.record(name, "unusable-response", performance.now() - started, phase, wave)
-      metrics.fail(name, { phase, route, status: response.status, body: raw, error: String(error), ...wave })
+      metrics.record(name, "unusable-response", performance.now() - started, phase, inFlight)
+      metrics.fail(name, { phase, route, status: response.status, body: raw, error: String(error), inFlight })
     }
   }
 }
@@ -105,26 +110,29 @@ const terminal = /^session\.execution\.(succeeded|failed|interrupted)$/
 
 function eventLog() {
   const events = new Map(), exits = new Map(), children = new Map(), shells = new Map(), delivered = new Map()
-  const executing = new Set(), retrying = new Set()
+  const executing = new Map(), retrying = new Set(), retries = []
+  const locations = sessionLocations()
   let peakBusy = 0
   return {
-    events, stream: streamWindows(), executing, retrying, exits, children, shells, delivered,
+    events, stream: streamWindows(), executing, retrying, retries, locations, exits, children, shells, delivered,
     get peakBusy() { return peakBusy },
     receive(event, at = now()) {
       const { id, type, data } = event
       if (!type.startsWith("session.")) return
       const sessionID = data.sessionID
       if (type === "session.execution.started") {
-        executing.add(sessionID)
+        executing.set(sessionID, id)
         peakBusy = Math.max(peakBusy, executing.size)
       }
       observeRetry(retrying, event)
       if (id && event.durable) {
         const observed = events.get(id)
         if (observed) observed.times.push(at)
-        else events.set(id, { id, type, sessionID, at, times: [at], created: event.created, seq: event.durable.seq,
-          aggregate: event.durable.aggregateID,
-          directory: locationKey(event.location ?? (["session.created", "session.moved"].includes(type) ? data.location : undefined)) })
+        else {
+          events.set(id, { id, type, sessionID, at, times: [at], created: event.created, seq: event.durable.seq,
+            aggregate: event.durable.aggregateID, directory: locations.eventDirectory(event) })
+          if (type === "session.retry.scheduled") retries.push({ sessionID, created: event.created, attempt: data.attempt, error: data.error })
+        }
       }
       if (type === "session.created" && data.parentID) children.set(sessionID, data.parentID)
       if (type === "session.inbox.delivered") delivered.set(data.inboxID, event)
@@ -217,18 +225,19 @@ async function prepareProject({ root, git, openWorkspace }) {
   return openWorkspace(repo)
 }
 
-async function* respond(request, gates) {
+async function* streamReply(request, signal) {
   const messages = request.messages ?? []
   const index = messages.findLastIndex(message => message.role === "user")
   const content = messages[index]?.content
   const text = Array.isArray(content) ? content.map(part => part.text).join("") : content
   const prompt = /^SCALE (\d+) ROUND ([0-2])$/.exec(text)
   if (prompt && !messages.slice(index + 1).some(message => message.tool_calls?.length)) {
-    const round = Number(prompt[2])
-    gates[round].arrivals.add(prompt[1])
     yield { role: "assistant", content: "Working. " }
-    await gates[round].promise
-    if (round === 0 && request.tools?.some(tool => tool.function?.name === "subagent")) {
+    try { await delay(providerWorkMs, undefined, { signal }) } catch (error) {
+      if (signal.aborted) return
+      throw error
+    }
+    if (prompt[2] === "0" && request.tools?.some(tool => tool.function?.name === "subagent")) {
       yield { role: "assistant", tool_calls: [{ index: 0, id: `scale_child_${prompt[1]}`, type: "function",
         function: { name: "subagent", arguments: JSON.stringify({
           agent: "general", background: false, description: `Scale child ${prompt[1]}`, prompt: `Reply from child ${prompt[1]}.`,
@@ -242,12 +251,12 @@ async function* respond(request, gates) {
   yield { content: "response complete." }
 }
 
-async function runCase(fixture, report, metrics, gates) {
+async function runCase(fixture, report, metrics, attempts) {
   const { client, fetch, signal, pid: serverPid, serverClosed } = fixture
   const workspace = await prepareProject(fixture)
   const base = `/api/workspaces/${workspace.id}`
   const api = `${workspace.proxyPath}/api`
-  const request = httpReader(fetch, metrics)
+  const request = httpReader(fetch, metrics, attempts)
   const setup = (name, route, options) => request("setup", name, route, options)
   const inventory = await setup("worktrees", `${base}/worktrees`)
   assert.equal(inventory?.worktrees?.length, 3, "The project has two registered linked checkouts")
@@ -270,6 +279,7 @@ async function runCase(fixture, report, metrics, gates) {
   const canaries = [...historySessions, { id: sidebar.id, directory: trees[1].registeredDirectory }]
   const locations = new Set([locationKey(workspace.location), ...trees.map(tree => locationKey({ directory: tree.registeredDirectory }))])
   const native = eventLog()
+  for (const { id, directory } of canaries) native.locations.remember(id, { directory })
   const streams = new AbortController()
   const streamSignal = AbortSignal.any([signal, streams.signal])
   const ready = Promise.withResolvers()
@@ -314,7 +324,7 @@ async function runCase(fixture, report, metrics, gates) {
       metrics.fail("resources", { error: String(error) })
     }
   }
-  let resourceSampling
+  let resourceSampling, workloadProbes
   let historySelection = 0
   const historyHeaders = { "x-codenomad-user-files": "reference-v1", "x-codenomad-media": "deferred" }
   const history = (read, id, target, name, expected, older) => read(name, `${base}/session-history/window`, {
@@ -326,38 +336,43 @@ async function runCase(fixture, report, metrics, gates) {
     },
   })
   const probes = [
-    async (read, wave) => {
-      const expected = wave?.busy() ?? []
-      const active = await readPages(read, "session/active", `${api}/session/active`, { paginated: 1 }, { expected })
+    async (read, phase) => {
+      const expected = new Map(roots.flatMap(id => native.executing.has(id) ? [[id, native.executing.get(id)]] : []))
+      const active = await readPages(read, "session/active", `${api}/session/active`, { paginated: 1 }, {
+        expected: [...expected.keys()], stillExpected: id => native.executing.get(id) === expected.get(id),
+      })
       // Pages are separate snapshots: a single page is a lower bound on concurrent activity.
-      if (wave) {
+      if (phase === "workload") {
         report.load.peakActiveIDs = Math.max(report.load.peakActiveIDs, active.peak)
         report.load.partialActivePages += active.partialPages
-        report.load.activeWaves.push({ round: wave.round, expected: expected.length, returned: expected.length - active.missing.length,
-          missing: active.missing, complete: active.complete })
+        report.load.activeTraversals.push({ expectedAtStart: expected.size, ...active })
       }
+      if (active.partialPages || active.capped) metrics.fail("session/active", { phase, status: "incomplete",
+        partialPages: active.partialPages, capped: active.capped })
     },
     read => readPages(read, "session/list", `${api}/session`, { project: project.id, limit: 32, order: "desc" },
       { expected: [...roots, ...canaries.map(session => session.id)] }),
     ...trees.map(tree => read => {
       const directory = tree.registeredDirectory
       const linkedDirectory = locationKey({ directory })
+      const fixed = canaries.filter(session => session.directory === directory).map(session => session.id)
       // Small pages exercise continuations in both checkouts even at the 20-root idle baseline.
       return readPages(read, "session/linked", `${api}/session`, { directory, parentID: "null", limit: 10, order: "desc" }, {
         linkedDirectory,
-        expected: [...roots.filter(id => placements.get(id) === linkedDirectory),
-          ...canaries.filter(session => session.directory === directory).map(session => session.id)],
+        expected: [...roots.filter(id => placements.get(id) === linkedDirectory), ...fixed],
+        stillExpected: id => fixed.includes(id) || placements.get(id) === linkedDirectory,
       })
     }),
     async read => {
-      const { id, older, latest, earlier, first, next } = historySessions[historySelection++ % historySessions.length]
-      const page = await history(read, id, { kind: "latest" }, "history/window", latest, older)
-      await history(read, id, page?.older ?? older, "history/window/older", earlier)
+      const { id, directory, older, latest, earlier, first, next } = historySessions[historySelection++ % historySessions.length]
+      const label = directory === workspace.location.directory ? "history/project-root" : "history/linked-worktree"
+      const page = await history(read, id, { kind: "latest" }, `${label}/window`, latest, older)
+      await history(read, id, page?.older ?? older, `${label}/window/older`, earlier)
       const route = `${api}/session/${id}/message`
-      const nativePage = await read("history/native-page", `${route}?limit=4&order=desc`, { headers: historyHeaders,
+      const nativePage = await read(`${label}/native-page`, `${route}?limit=4&order=desc`, { headers: historyHeaders,
         validate: page => { assertMessages(page.data, first.data); assertCursor(page.cursor?.next) },
       })
-      await read("history/native-page/next", `${route}?${query({ cursor: nativePage?.cursor.next ?? first.cursor.next, limit: 4 })}`, {
+      await read(`${label}/native-page/next`, `${route}?${query({ cursor: nativePage?.cursor.next ?? first.cursor.next, limit: 4 })}`, {
         headers: historyHeaders, validate: page => assertMessages(page.data, next.data),
       })
     },
@@ -374,15 +389,11 @@ async function runCase(fixture, report, metrics, gates) {
       await read("settings/websearch", `${base}/websearch-settings?${query({ directory: workspace.location.directory })}`)
     },
   ]
-  async function runProbes(wave) {
+  async function runProbes(phase) {
     const deadline = AbortSignal.timeout(requestMs)
-    const read = (name, route, options) => {
-      const sample = wave && { round: wave.round, busyRoots: wave.busy().length }
-      const phase = sample ? (sample.busyRoots === report.count ? "load" : "partial-load") : "idle"
-      return request(phase, name, route, { ...options, deadline, wave: sample })
-    }
-    for (const result of await Promise.allSettled(probes.map(probe => probe(read, wave)))) {
-      if (result.status === "rejected") metrics.fail("probe", { round: wave?.round, error: String(result.reason) })
+    const read = (name, route, options) => request(phase, name, route, { ...options, deadline })
+    for (const result of await Promise.allSettled(probes.map(probe => probe(read, phase)))) {
+      if (result.status === "rejected") metrics.fail("probe", { phase, error: String(result.reason) })
     }
   }
 
@@ -396,8 +407,9 @@ async function runCase(fixture, report, metrics, gates) {
       let pongPending = false
       try {
         disconnect.push(await sseReader(async (route, init) => {
+          const inFlight = attempts.size
           const response = await fetch(route, init)
-          metrics.record("events/SSE", response.status, performance.now() - started, "setup")
+          metrics.record("events/SSE", response.status, performance.now() - started, "setup", inFlight)
           if (!response.ok) metrics.fail("events/SSE", { index, status: response.status, body: await response.text() })
           return response
         }, (text, at, kind) => {
@@ -440,15 +452,16 @@ async function runCase(fixture, report, metrics, gates) {
     await parallel(Array.from({ length: report.count }), 6, async (_, index) => {
       const tree = trees[index % trees.length]
       try {
-        const { id } = await client.session.create({
+        const { id, location } = await client.session.create({
           title: `Scale root ${index}`, location: { directory: tree.registeredDirectory }, model,
         }, { signal })
         roots[index] = id
-        placements.set(id, locationKey({ directory: tree.registeredDirectory }))
+        placements.set(id, locationKey(location))
+        native.locations.remember(id, location)
       } catch (error) { metrics.fail("native/create", { index, error: String(error) }) }
     })
     assert.equal(roots.filter(Boolean).length, report.count, "All root conversations must be created before the load starts")
-    for (let i = 0; i < 3; i++) await runProbes()
+    for (let i = 0; i < 3; i++) await runProbes("idle")
     await sample()
     workloadStart = now()
     // Bulk writes use the direct fixture client; the CodeNomad pool reserves room for pongs.
@@ -458,14 +471,23 @@ async function runCase(fixture, report, metrics, gates) {
         if (!sampling.signal.aborted && !crashed) await sample()
       }
     })()
+    workloadProbes = (async () => {
+      while (!sampling.signal.aborted && !crashed) {
+        const started = performance.now()
+        await runProbes("workload")
+        await delay(Math.max(100, probeIntervalMs - (performance.now() - started)), undefined,
+          { signal: sampling.signal }).catch(() => {})
+      }
+    })()
     const quarantined = new Set()
-    for (const [round, gate] of gates.entries()) {
+    for (let round = 0; round < rounds; round++) {
       await parallel([...uncertainMoves], 6, async id => {
         try {
           const row = await client.session.get({ sessionID: id }, { signal })
           const placement = locationKey(row.location)
           assert(locations.has(placement), "Expected a registered native location after an uncertain move")
           placements.set(id, placement)
+          native.locations.remember(id, row.location)
           uncertainMoves.delete(id)
         } catch (error) {
           metrics.fail("native/placement", { id, round, error: String(error) })
@@ -485,22 +507,6 @@ async function runCase(fixture, report, metrics, gates) {
           metrics.fail("native/prompt", { id, round, error: String(error) })
         }
       })
-      const busy = () => roots.filter((id, index) => admitted.has(id) && gate.arrivals.has(String(index)) &&
-        native.executing.has(id) && !native.retrying.has(id))
-      try {
-        try {
-          await wait(() => busy().length === admitted.size, "admitted roots busy at the held provider", 20_000)
-        } catch (error) { metrics.fail("native/provider-arrivals", { round, expected: admitted.size, actual: busy().length, error: String(error) }) }
-        report.load.waveArrivals.push(gate.arrivals.size)
-        if (busy().length !== report.count) {
-          metrics.fail("native/full-wave", { round, expected: report.count, actual: busy().length })
-        }
-        const samplesBefore = report.load.samples.length
-        await runProbes({ round, busy })
-        if (!report.load.samples.slice(samplesBefore).some(sample => sample.name === "session/active" && sample.phase === "load")) {
-          metrics.fail("native/full-wave-active", { round, error: "No active traversal was dispatched with all workload roots busy" })
-        }
-      } finally { gate.resolve() }
       const exitFor = (id, inboxID) => {
         const delivered = native.delivered.get(inboxID)
         const exit = native.exits.get(id)
@@ -565,6 +571,7 @@ async function runCase(fixture, report, metrics, gates) {
                 `Native location of ${row.id} did not match the move destination`)
             }
             placements.set(id, locationKey(rows[0].location))
+            for (const row of rows) native.locations.remember(row.id, row.location)
             uncertainMoves.delete(id)
             report.load.movesConfirmed++
           } catch (error) {
@@ -574,9 +581,10 @@ async function runCase(fixture, report, metrics, gates) {
       }
     }
   } finally {
-    for (const gate of gates) gate.resolve()
     sampling.abort()
-    await resourceSampling
+    for (const result of await Promise.allSettled([resourceSampling, workloadProbes])) {
+      if (result.status === "rejected") metrics.fail("probe", { error: String(result.reason) })
+    }
     const cutoff = now()
     if (!crashed) await sample()
     // The Rust routing budget is 60 s. Open epoch tails still unproven at the deadline are not losses.
@@ -592,7 +600,8 @@ async function runCase(fixture, report, metrics, gates) {
       children: native.children.size,
       providerRequests: fixture.requests.length,
       peakNativeBusy: native.peakBusy,
-      retryEvents: [...native.events.values()].filter(event => event.type === "session.retry.scheduled").length,
+      retryEvents: native.retries.length,
+      retries: native.retries,
       stillRetrying: [...native.retrying],
     })
     report.sse = { nativeEvents: native.events.size, nativeGaps: native.stream.gaps,
@@ -611,26 +620,37 @@ async function runCase(fixture, report, metrics, gates) {
 }
 
 for (const count of counts) {
-  const report = { count, rounds, subscribers, requestMs, failures: [], resources: [], load: {
+  const report = { count, rounds, subscribers, requestMs, failures: [], resources: [], samples: [], load: {
     promptsAccepted: 0, promptsCompleted: 0, shellsAccepted: 0, shellsCompleted: 0,
     movesAttempted: 0, movesAcknowledged: 0, movesConfirmed: 0,
-    peakActiveIDs: 0, partialActivePages: 0, waveArrivals: [], samples: [], activeWaves: [],
+    peakActiveIDs: 0, partialActivePages: 0, providerPeak: 0, activeTraversals: [],
   } }
   const metrics = measurement(report)
-  const gates = Array.from({ length: rounds }, () => ({ ...Promise.withResolvers(), arrivals: new Set() }))
+  const attempts = new Set()
   const upstreamRequests = {}
   console.error(`Native scale: ${count} roots, ${rounds} prompt waves, ${subscribers} subscribers`)
   try {
     await withCodenomadRs({
       cli, plugins: "session-pruning,missions", missionsRead: true, httpConnections,
       prepare: async () => ({ update: "disable", snapshots: false }),
-      respond: request => request.stream ? respond(request, gates) : { role: "assistant", content: "Synthetic fixture response." },
+      respond(request, _kind, response) {
+        const lifetime = new AbortController()
+        if (response.destroyed || response.writableFinished) {
+          lifetime.abort()
+        } else {
+          attempts.add(response)
+          report.load.providerPeak = Math.max(report.load.providerPeak, attempts.size)
+          response.once("finish", () => attempts.delete(response))
+          response.once("close", () => { attempts.delete(response); lifetime.abort() })
+        }
+        return request.stream ? streamReply(request, lifetime.signal) : { role: "assistant", content: "Synthetic fixture response." }
+      },
       onNativeRequest(request, _response, url) {
         const route = `${request.method} ${url.pathname.replace(/\/ses_[^/]+/g, "/:session")}`
         upstreamRequests[route] = (upstreamRequests[route] ?? 0) + 1
       },
     }, async fixture => {
-      try { await runCase(fixture, report, metrics, gates) }
+      try { await runCase(fixture, report, metrics, attempts) }
       finally {
         if (report.failures.length) report.serverOutput = fixture.serverOutput().slice(-8000)
       }

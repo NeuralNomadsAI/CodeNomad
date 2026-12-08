@@ -5,11 +5,13 @@ export function assertCursor(cursor) {
   assert(typeof cursor === "string" && cursor.length > 0, "Expected a continuation cursor")
 }
 
-export async function readPages(read, name, route, filters, { expected = [], linkedDirectory } = {}) {
+export async function readPages(read, name, route, filters, { expected = [], linkedDirectory, stillExpected = () => true } = {}) {
   const active = filters.paginated === 1
+  const pageLimit = active ? 16 : 20
   const remaining = new Set(expected)
   const seen = new Set()
-  let params = filters, peak = 0, partialPages = 0, complete = false
+  let params = filters, peak = 0, partialPages = 0, complete = false, capped = false
+  const missing = () => [...remaining].filter(stillExpected)
   while (params) {
     let cursor
     const page = await read(seen.size ? `${name}/next` : name, `${route}?${new URLSearchParams(params)}`, {
@@ -34,19 +36,24 @@ export async function readPages(read, name, route, filters, { expected = [], lin
         }
         peak = Math.max(peak, ids.length)
         for (const id of ids) remaining.delete(id)
-        if (cursor != null || (!active && !seen.size && expected.length > filters.limit)) {
+        if (cursor != null || (!active && !seen.size && expected.filter(stillExpected).length > filters.limit)) {
           assertCursor(cursor)
-          assert(!seen.has(cursor) && seen.size < 20, "Continuation repeated or exceeded 20 pages")
+          assert(!seen.has(cursor), "Continuation cursor repeated")
         } else {
-          assert.equal(remaining.size, 0,
-            `${active ? "Active traversal omitted busy workload roots" : "Session traversal omitted expected roots"} (${remaining.size}/${expected.length})`)
-          complete = true
+          const absent = missing()
+          assert.equal(absent.length, 0,
+            `${active ? "Active traversal omitted busy workload roots" : "Session traversal omitted expected roots"} (${absent.length}/${expected.length})`)
+          complete = partialPages === 0
         }
       },
     })
     if (!page || !cursor) break
     seen.add(cursor)
+    if (seen.size >= pageLimit) {
+      capped = true
+      break
+    }
     params = active ? { paginated: 1, after: cursor } : { limit: filters.limit, cursor }
   }
-  return { peak, partialPages, missing: [...remaining], complete }
+  return { peak, partialPages, missing: missing(), complete, capped }
 }

@@ -32,8 +32,26 @@ test("active membership is checked across continuations without unioning the pea
     { data: { ses_b: {} }, paginated: true },
   )
   const result = await readPages(fixture.read, "active", "/active", { paginated: 1 }, { expected: ["ses_a", "ses_b"] })
-  assert.deepEqual(result, { peak: 1, partialPages: 0, missing: [], complete: true })
+  assert.deepEqual(result, { peak: 1, partialPages: 0, missing: [], complete: true, capped: false })
   assert.deepEqual(fixture.routes, ["/active?paginated=1", "/active?paginated=1&after=continue"])
+})
+
+test("active traversal stays incomplete after a partial page and stops at Rune's 16-page limit", async () => {
+  const partial = fixturePages(
+    { data: { ses_a: {} }, paginated: true, incomplete: true, nextCursor: "continue" },
+    { data: { ses_b: {} }, paginated: true },
+  )
+  const incomplete = await readPages(partial.read, "active", "/active", { paginated: 1 }, { expected: ["ses_a", "ses_b"] })
+  assert.equal(incomplete.complete, false)
+  assert.equal(incomplete.partialPages, 1)
+  assert.deepEqual(incomplete.missing, [])
+  const long = fixturePages(...Array.from({ length: 17 }, (_, index) => ({
+    data: { ses_a: {} }, paginated: true, nextCursor: `page-${index + 2}`,
+  })))
+  const capped = await readPages(long.read, "active", "/active", { paginated: 1 }, { expected: ["ses_a"] })
+  assert.equal(long.routes.length, 16)
+  assert.equal(capped.complete, false)
+  assert.equal(capped.capped, true)
 })
 
 test("linked listing rejects a missing continuation and requires seeded roots on later pages", async () => {
