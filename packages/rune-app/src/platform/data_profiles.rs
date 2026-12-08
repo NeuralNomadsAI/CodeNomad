@@ -863,6 +863,7 @@ pub(crate) fn delete_profile(id: &str) -> DeleteOutcome {
 
 struct Relaunch {
     executable: PathBuf,
+    appimage: bool,
     expected: String,
 }
 
@@ -873,6 +874,27 @@ pub(super) fn cancel_relaunch() {
     if let Ok(mut pending) = RELAUNCH.lock() {
         pending.take();
     }
+}
+
+#[cfg(not(mobile))]
+fn resolve_relaunch_executable(
+    current_exe: PathBuf,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] appimage: Option<
+        &std::ffi::OsStr,
+    >,
+) -> (PathBuf, bool) {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = appimage
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| {
+            path.is_absolute()
+                && fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !linked(&meta))
+        })
+    {
+        return (path, true);
+    }
+    (current_exe, false)
 }
 
 #[cfg(not(mobile))]
@@ -893,14 +915,42 @@ pub(crate) fn relaunch(expected: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    let (executable, appimage) =
+        resolve_relaunch_executable(exe, std::env::var_os("APPIMAGE").as_deref());
     let Ok(mut pending) = RELAUNCH.lock() else {
         return false;
     };
     *pending = Some(Relaunch {
-        executable: exe,
+        executable,
+        appimage,
         expected: expected.to_owned(),
     });
     true
+}
+
+fn relaunch_command(
+    executable: &Path,
+    config_file: &Path,
+    appimage: bool,
+) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(executable);
+    command
+        .env("CLI_CONFIG", config_file)
+        .env_remove("RUNE_RESTORE_PROFILE")
+        .env_remove("RUNE_AUTOMATION_PROFILE")
+        .env_remove("CODENOMAD_AUTOMATION_RELAUNCH")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if appimage {
+        command
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .env_remove("ARGV0")
+            .env_remove("OWD");
+    }
+    command
 }
 
 pub(crate) fn finish_relaunch() {
@@ -913,13 +963,7 @@ pub(crate) fn finish_relaunch() {
             .remembered()
             .is_some_and(|key| key != profile.key && display_key(&key) == plan.expected)
     {
-        use std::process::{Command, Stdio};
-        let mut command = Command::new(plan.executable);
-        command
-            .env("CLI_CONFIG", &profile.config_file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let mut command = relaunch_command(&plan.executable, &profile.config_file, plan.appimage);
         if let Err(error) = codenomad_host_process::spawn_detached(&mut command) {
             eprintln!("Failed to relaunch CodeNomad Rune: {error}");
         }
@@ -1164,6 +1208,37 @@ mod tests {
             assert_eq!(electron_base, custom_roaming.join("CodeNomad"));
             assert_eq!(local, custom_local);
             assert_eq!(tauri_parent, custom_roaming);
+        }
+    }
+
+    #[test]
+    fn relaunch_command_clears_handoff_and_appimage_env_while_preserving_config() {
+        let exe = Path::new("/opt/codenomad/codenomad-rune");
+        let config = Path::new("/home/alice/.config/codenomad/config.yaml");
+        let command = relaunch_command(exe, config, true);
+        assert_eq!(command.get_program(), exe.as_os_str());
+        let envs: std::collections::BTreeMap<_, _> = command
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|s| s.to_os_string())))
+            .collect();
+        assert_eq!(
+            envs.get("CLI_CONFIG"),
+            Some(&Some(config.as_os_str().to_os_string()))
+        );
+        for key in [
+            "RUNE_RESTORE_PROFILE",
+            "RUNE_AUTOMATION_PROFILE",
+            "CODENOMAD_AUTOMATION_RELAUNCH",
+            "APPIMAGE",
+            "APPDIR",
+            "ARGV0",
+            "OWD",
+        ] {
+            assert_eq!(
+                envs.get(key),
+                Some(&None),
+                "{key} must be explicitly removed from relaunch environment"
+            );
         }
     }
 
