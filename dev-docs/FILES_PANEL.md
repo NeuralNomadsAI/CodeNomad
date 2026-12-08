@@ -5,7 +5,10 @@ The right panel has three modes: **Workspace** (the default lazy tree),
 commit details). Browsing a checkout is independent of conversation placement.
 Rune's `packages/rune-app/src/files/` and `packages/rune-app/src/git/` retain
 their display state with the occurrence. Switching modes leaves the central
-reader open.
+reader open. With startup restoration enabled, Rune saves the occurrence's
+selected Files mode and reapplies it after restart
+(`packages/rune-app/src/workspace/mod.rs`,
+`packages/rune-app/src/workspace/state/panel_state.rs`).
 
 Explicit commits use the host Git hooks and signing configuration within
 the Git mutation deadline (`packages/server-rs/src/git/user_command.rs`,

@@ -375,9 +375,11 @@ its imports from the working tree. Shared dependency changes affect both runs.
 
 `node scripts/benchmark-ranked-history.mjs [baseline-ref]` measures three searches
 per implementation on 40,000 synthetic multiline assistant/tool messages with
-accents, ANSI output and native-style project/session indexes. It reports coverage,
-rows/second, exact-decode count, first-row latency, longest synchronous scan step,
-query plan and first hit. The fixture uses its own in-memory database and isolated synthetic inputs.
+accents, ANSI output and native-style project/session indexes. It reports
+coverage, rows/second, first-row latency, the longest synchronous scan step,
+the query plan and first hit. `projectedParses` counts JavaScript `JSON.parse`
+calls during SQLite candidate-scan steps only; body-judge decodes happen
+later. The fixture uses its own in-memory database and synthetic inputs.
 
 ## Agent conventions
 
