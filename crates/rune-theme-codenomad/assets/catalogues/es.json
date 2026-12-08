@@ -2685,7 +2685,7 @@
   "settings.open.title": "Abrir configuración",
   "settings.opencode.logLevel.option.debug": "Depuración",
   "settings.opencode.logLevel.option.error": "Error",
-  "settings.opencode.logLevel.option.info": "Informacion",
+  "settings.opencode.logLevel.option.info": "Información",
   "settings.opencode.logLevel.option.warn": "Advertencia",
   "settings.opencode.logLevel.title": "Nivel de logs de OpenCode",
   "settings.opencode.logs.empty": "El registro está vacío.",

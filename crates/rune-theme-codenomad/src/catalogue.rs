@@ -315,4 +315,22 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn opencode_log_level_options_are_localized_in_spanish_and_nepali() {
+        assert_eq!(
+            message("es", "settings.opencode.logLevel.option.info"),
+            Some("Información")
+        );
+        for key in [
+            "settings.opencode.logLevel.option.debug",
+            "settings.opencode.logLevel.option.info",
+            "settings.opencode.logLevel.option.warn",
+            "settings.opencode.logLevel.option.error",
+        ] {
+            let en = message("en", key).expect("en log level label");
+            let ne = message("ne", key).expect("ne log level label");
+            assert_ne!(ne, en, "ne must localize {key}");
+        }
+    }
 }
