@@ -139,6 +139,9 @@ pub(crate) struct DeviceAdmission {
     pub logout_epoch: u64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MemoryOptInRequired;
+
 fn reply(code: Status, text: &str) -> Response {
     (code, [(header::CONNECTION, "close")], Json(json!({"error":text}))).into_response()
 }
@@ -388,8 +391,6 @@ async fn admit_inner(
     let has_server_header = h.contains_key("x-codenomad-server-request");
     let memory_path = path == "/api/memory" || path.starts_with("/api/memory/");
     let memory_route = memory_relay_route(&path, &method);
-    // Direct HTTPS server-device catalog retains authenticated memory relay; ingress stays closed.
-    let server_memory = server && !channel.ingress && memory_route;
     let remote_logout = !server && method == Method::POST && path == "/api/auth/logout";
     if entry && path == "/remote-pair" {
         if let Some(crate::host::ui::RemoteBundle::Rune(dir)) = &bundle
@@ -451,6 +452,12 @@ async fn admit_inner(
     if !channel.ingress && owner.is_none() && memory_path {
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), supplied);
     }
+    let paired_server = owner
+        .as_ref()
+        .zip(app.devices.as_ref())
+        .is_some_and(|((id, _), devices)| devices.lock().unwrap().is_server_device(*id));
+    let server_memory_relay = server_memory_allowed(server_authenticated, paired_server, channel.ingress);
+    let server_memory = server_memory_relay && memory_route;
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
     let preview_ui = multi_backend && backend_ui_route;
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
@@ -527,7 +534,6 @@ async fn admit_inner(
         r.headers_mut().insert("x-codenomad-before-dispatch", HeaderValue::from_static("1"));
         return cors(r, supplied);
     };
-    let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
     // A paired server reaches live voice only as itself, relaying its own window's session.
     if (device_approval && server != paired_server)
         || (paired_server
@@ -574,6 +580,9 @@ async fn admit_inner(
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
+    if !server_memory_relay {
+        req.extensions_mut().insert(MemoryOptInRequired);
+    }
     // A paired server relays the Rune window that serves the hold.
     if paired_server && path.starts_with(crate::native_browser::PREFIX) {
         req.extensions_mut().insert(super::BrowserHoldCaller { local: false });
@@ -631,6 +640,10 @@ fn host_matches_origin(origin: &str, host: &str) -> bool {
 fn memory_relay_route(path: &str, method: &Method) -> bool {
     (path == "/api/memory" && *method == Method::POST)
         || (path == "/api/memory/settings" && matches!(*method, Method::GET | Method::HEAD | Method::PUT))
+}
+
+fn server_memory_allowed(server_authenticated: bool, paired_server: bool, ingress: bool) -> bool {
+    server_authenticated && paired_server && !ingress
 }
 
 fn preview_control(path: &str, method: &Method) -> bool {

@@ -1,6 +1,6 @@
 # Paramètres et disposition
 
-La fenêtre de bureau **Paramètres** utilise le serveur du projet sélectionné pour ses paramètres, les fournisseurs, les statistiques et la mémoire, y compris **Ranger**. Un serveur indisponible rend les commandes du projet inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages des images et de la recherche web suivent le serveur du projet et ses valeurs globales.
+La fenêtre de bureau **Paramètres** utilise le serveur du projet sélectionné pour ses paramètres, ses fournisseurs et ses statistiques. **Mémoire** et **Ranger** utilisent ce serveur en connexion locale ou directe. Ces fonctions sont indisponibles via le relais de serveurs enregistrés. Un serveur indisponible rend les commandes du projet inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages des images et de la recherche web suivent le serveur du projet et ses valeurs globales.
 
 ## Ouvrir les paramètres et identifier leur portée {#open-settings}
 
@@ -46,7 +46,7 @@ Dans **Paramètres → Général**, **Permissions autonomes des nouvelles conver
 
 ## Mémoire persistante de l’agent {#agent-memory}
 
-Consultez et modifiez la mémoire du projet sélectionné dans le client local. Une application de bureau appairée à un serveur enregistré en HTTPS direct peut aussi accéder à la mémoire sans l’option requise pour le navigateur. Pour un navigateur appairé, l’hôte doit activer `ui.settings.multiBackend: true`.
+Consultez et modifiez la mémoire en connexion locale ou directe. Les navigateurs appairés et les PWA installées qui utilisent le Contrôle à distance ou HTTPS direct nécessitent `ui.settings.multiBackend: true` dans le fichier `config.yaml` de l’hôte.
 
 Dans **Paramètres → Général**, ouvrez **Mémoire**. La mémoire est désactivée par défaut. Activez-la pour que l’agent garde des faits et préférences utiles entre les conversations. Le choix s’applique à la configuration CodeNomad connectée ; désactiver la mémoire conserve les entrées et leur historique. Lorsqu’elle est désactivée, les agents ne peuvent pas utiliser l’outil de mémoire. Le changement s’applique en quelques secondes, sans redémarrage. À la prochaine invite, CodeNomad tente de retirer les instructions de mémoire déjà attachées à la conversation. Si ce nettoyage échoue, elles peuvent rester attachées.
 
