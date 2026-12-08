@@ -76,11 +76,12 @@ async fn run_http_scan(
                 phases.enter(Phase::ProbeRoot);
                 let local_check = Arc::clone(local);
                 let opened = w.path.clone();
-                let still_live = tokio::time::timeout_at(deadline, inventory_read(move || local_check.live_for(&opened)))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or(false);
+                let still_live =
+                    tokio::time::timeout_at(deadline, inventory_read(move || local_check.live_for(&opened)))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or(false);
                 phases.leave();
                 if still_live {
                     prechecked = Some(Ok(RootCheckout::Git(Ok(Box::new((**local).clone())))));
