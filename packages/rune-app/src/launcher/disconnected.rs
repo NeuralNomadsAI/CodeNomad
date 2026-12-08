@@ -61,6 +61,7 @@ pub(crate) fn show(
     reason: Option<String>,
     tx: &mut Tx,
 ) {
+    s.status_permissions.detach_workspace(&workspace_id);
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
