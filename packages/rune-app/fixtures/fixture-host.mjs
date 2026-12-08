@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import {createWriteStream} from 'node:fs'
 import {writeFile} from 'node:fs/promises'
+import path from 'node:path'
+import {pipeline} from 'node:stream/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createAttestedFetch,createStreamRedactor,fixtureTarget,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
@@ -68,6 +71,19 @@ export async function until(check,label,ms=20000,signal){
     await delay(50,undefined,{signal})
   }while(Date.now()<end)
   throw Error(`Timed out: ${label}`)
+}
+
+// Keep the full, separate child streams in the private profile for post-shutdown audits.
+export function captureFixtureOutput(child,root,name){
+  const files=['stdout','stderr'].map(stream=>path.join(root,`${name}.${stream}.log`))
+  const done=Promise.allSettled([child.stdout,child.stderr].map((stream,index)=>
+    pipeline(stream,createWriteStream(files[index],{flags:'wx',mode:0o600}))
+  )).then(results=>{
+    const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason)
+    if(errors.length)throw new AggregateError(errors,'Capturing fixture output failed')
+  })
+  void done.catch(()=>{})
+  return {files,done}
 }
 
 export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=[],gate=false,fixtureRoot}){
