@@ -2,6 +2,14 @@ use super::{Lane, Mode, Read, Source, Ui};
 use codenomad_client::{git::Repository, same_server_path, transport::WorkspaceEvent};
 
 impl Ui {
+    pub(super) fn toggle_browse_picker(&mut self) {
+        self.picker = !self.picker;
+        if self.picker {
+            self.dirty(&[Lane::Worktrees]);
+            self.demand();
+        }
+    }
+
     pub(crate) fn event(&mut self, event: &WorkspaceEvent) {
         if self.stopped {
             return;

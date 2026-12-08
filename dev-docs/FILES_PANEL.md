@@ -36,6 +36,9 @@ backup, and `original-path.json` alongside it records the target.
 
 ### Large inventories
 
+Opening the Files worktree picker revalidates the checkout list while keeping
+the current choices available.
+
 Large `filesystem.changed` inventories, including nested worktrees, use three rules:
 
 - **Unchanged refreshes publish nothing.** `reuseUnchanged`

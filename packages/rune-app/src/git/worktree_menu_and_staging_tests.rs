@@ -247,6 +247,47 @@ fn worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions() {
 }
 
 #[test]
+fn opening_files_worktree_picker_revalidates_its_inventory() {
+    crate::platform::block_on(async {
+        let http = crate::files::test_http::Http::new().await;
+        let mut owner = sample_owner(
+            vec![Worktree {
+                slug: "root".into(),
+                label: None,
+                directory: "D:/CodeNomad".into(),
+                service_directory: None,
+                branch: Some("before".into()),
+                head: None,
+                missing: false,
+            }],
+            vec![],
+        );
+        owner.mode = Mode::Workspace;
+        owner.backend = http.backend.clone();
+        owner.requests =
+            super::Requests::new(http.backend.clone(), Reads::default(), Arc::new(|| {}));
+        owner.requests.slot_mut(Lane::Worktrees).dirty = false;
+        let mut state = crate::init();
+        state.git.owner = Some(owner);
+        let mut rt = Runtime::new(
+            state,
+            super::discard_amend_tests::render_panel,
+            (420.0, 640.0),
+            Env::new(true, 1.0),
+        );
+        settle(&mut rt);
+        click(&mut rt, "git-worktree-trigger");
+        let req = http.accept().await;
+        assert!(
+            req.header.contains("/worktrees?fresh=true "),
+            "{}",
+            req.header
+        );
+        assert!(rt.state.git.owner.as_ref().unwrap().picker);
+    });
+}
+
+#[test]
 fn stage_buttons_stay_enabled_during_background_refreshes_and_after_row_click() {
     let mut s = crate::init();
     let owner = sample_owner(
