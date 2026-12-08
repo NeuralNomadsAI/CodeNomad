@@ -389,11 +389,18 @@ async fn config_files_use_the_connected_daemons_global_directory() {
     let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(read["contents"], r#"{"username":"xdg�"}"#);
     assert_eq!(read["path"], json!(h.lower_file));
+    assert_eq!(
+        read["contentHash"],
+        format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b"{\"username\":\"xdg\xff\"}"))
+    );
     let updated = r#"{"username":"saved"}"#;
     let response =
-        h.client.put(url).json(&json!({"contents":updated,"expectedVersion":read["version"]})).send().await.unwrap();
+        h.client.put(&url).json(&json!({"contents":updated,"expectedVersion":read["version"]})).send().await.unwrap();
     assert_eq!(response.status(), Status::NO_CONTENT);
     assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), updated);
+    let response = h.client.put(url).json(&json!({"contents":"{}"})).send().await.unwrap();
+    assert_eq!(response.status(), Status::NO_CONTENT);
+    assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), "{}");
 }
 
 #[tokio::test]

@@ -115,7 +115,7 @@ Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşm
 
 Bir anahtarın neden devre dışı olduğunu görmek için yanındaki **i** simgesine tıklayın veya dokunun. Yapılandırma düzenleyicisi JSON/JSONC söz dizimi hatalarının satırını gösterir ve kaydetmeye izin verir.
 
-Yapılandırma düzenleyicisi, çalışan bir OpenCode hizmetine bağlantı gerektirir. Bir yapılandırma dosyası düzenleme sırasında diskte değişirse CodeNomad taslağınızı korur. Dosyayı yeniden yüklemeden önce saklamak istediğiniz değişiklikleri kopyalayın.
+Yapılandırma düzenleyicisi, çalışan bir OpenCode hizmetine bağlantı gerektirir. Kaydetme sırasında çakışma bildirilirse CodeNomad taslağınızı korur. Dosyayı yeniden yüklemeden önce saklamak istediğiniz değişiklikleri kopyalayın. Eski sunucular diskteki değişiklikleri denetlemeden kaydedebilir.
 
 1. **Gelişmiş** öğesini açın.
 2. Yalnızca ihtiyacınız olan seçenekleri işaretleyin veya işaretini kaldırın; her değişiklik CodeNomad tercihleri aracılığıyla kaydedilir. Oturum yürütme ortamını değiştirmek için sondaki katlanmış **Ortam Değişkenleri** grubunu genişletin.

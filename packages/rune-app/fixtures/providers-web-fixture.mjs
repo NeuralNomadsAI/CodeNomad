@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
+import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -130,7 +131,8 @@ const server = createServer(async (req,res) => {
       }
       if (p === configFile) {
         configReads++
-        return json({id:'opencode-global-config-jsonc',contents:configContent,exists:true,version:configVersion,path:'~/.config/opencode/opencode.jsonc'})
+        const contentHash = createHash('sha256').update(configContent).digest('hex')
+        return json({id:'opencode-global-config-jsonc',contents:configContent,exists:true,version:configVersion,path:'~/.config/opencode/opencode.jsonc',contentHash})
       }
       if (p === configOther) return json({id:'opencode-global-config',contents:'',exists:false,version:'0'.repeat(64),path:'~/.config/opencode/opencode.json'})
     }

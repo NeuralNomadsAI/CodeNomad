@@ -103,11 +103,9 @@ fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
                  if \"%1 %2\"==\"service stop\" ((echo stop)>>\"%~dp0stop.log\" & (echo stopped)>\"%~dp0status.txt\" & exit /b 0)\r\n\
                  if \"%1 %2\"==\"service status\" (type \"%~dp0status.txt\" & exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"service get password\" (type \"%~dp0password.txt\" & exit /b 0)\r\n\
-                 if \"%1 %2 %3 %4\"==\"service get env OPENCODE_LOG_LEVEL\" (if exist \"%~dp0persisted-level.txt\" type \"%~dp0persisted-level.txt\") & if \"%1 %2 %3 %4\"==\"service get env OPENCODE_LOG_LEVEL\" exit /b 0\r\n\
-                 if \"%1 %2 %3 %4\"==\"service set env OPENCODE_LOG_LEVEL\" ((echo %5)>\"%~dp0persisted-level.txt\" & (echo stop)>>\"%~dp0stop.log\" & (echo stopped)>\"%~dp0status.txt\" & exit /b 0)\r\n\
-                 if \"%1 %2\"==\"service start\" ((echo start)>>\"%~dp0start.log\" & (if exist \"%~dp0persisted-level.txt\" (type \"%~dp0persisted-level.txt\") else (set OPENCODE_LOG_LEVEL))>\"%~dp0level.log\" & copy /y \"%~dp0start.txt\" \"%~dp0status.txt\" >nul & type \"%~dp0start.txt\" & exit /b 0)\r\n\
+                 if \"%1 %2\"==\"service start\" ((echo start)>>\"%~dp0start.log\" & (set OPENCODE_LOG_LEVEL)>\"%~dp0level.log\" & copy /y \"%~dp0start.txt\" \"%~dp0status.txt\" >nul & type \"%~dp0start.txt\" & exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"debug paths state\" (echo %~dp0state& exit /b 0)\r\n\
-                 if \"%1 %2 %3\"==\"debug paths config\" (if \"%CN_SETTINGS_CONFIG_PATH_TEST%\"==\"1\" (echo %OPENCODE_CONFIG_DIR%) else (echo %~dp0config)) & if \"%1 %2 %3\"==\"debug paths config\" exit /b 0\r\n\
+                 if \"%1 %2 %3\"==\"debug paths config\" (echo %~dp0config& exit /b 0)\r\n\
                  exit /b 3\r\n"
             ),
         )
@@ -127,11 +125,9 @@ fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
                  'service stop') echo stop >> '{d}/stop.log'; echo stopped > '{d}/status.txt';;\n\
                  'service status') cat '{d}/status.txt';;\n\
                  'service get password') cat '{d}/password.txt';;\n\
-                 'service get env OPENCODE_LOG_LEVEL') if [ -f '{d}/persisted-level.txt' ]; then cat '{d}/persisted-level.txt'; fi;;\n\
-                 'service set env OPENCODE_LOG_LEVEL '*) echo \"$5\" > '{d}/persisted-level.txt'; echo stop >> '{d}/stop.log'; echo stopped > '{d}/status.txt';;\n\
-                 'service start') echo start >> '{d}/start.log'; if [ -f '{d}/persisted-level.txt' ]; then cat '{d}/persisted-level.txt'; else echo \"OPENCODE_LOG_LEVEL=$OPENCODE_LOG_LEVEL\"; fi > '{d}/level.log'; cp '{d}/start.txt' '{d}/status.txt'; cat '{d}/start.txt';;\n\
+                 'service start') echo start >> '{d}/start.log'; echo \"OPENCODE_LOG_LEVEL=$OPENCODE_LOG_LEVEL\" > '{d}/level.log'; cp '{d}/start.txt' '{d}/status.txt'; cat '{d}/start.txt';;\n\
                  'debug paths state') echo '{d}/state';;\n\
-                 'debug paths config') if [ \"$CN_SETTINGS_CONFIG_PATH_TEST\" = 1 ]; then echo \"$OPENCODE_CONFIG_DIR\"; else echo '{d}/config'; fi;;\n\
+                 'debug paths config') echo '{d}/config';;\n\
                  *) exit 3;;\nesac\n"
             ),
         )
@@ -216,19 +212,8 @@ async fn config_files_are_unavailable_after_the_daemon_is_retired() {
     let endpoint = app.native.acquire(tokio::time::Instant::now() + opencode::daemon::TIMEOUT).await.unwrap();
     app.native.invalidate(&endpoint);
     assert!(app.native.endpoint().is_some() && !app.native.current(&endpoint));
-    let custom = dir.join("custom-config");
-    fs::create_dir(&custom).unwrap();
-    fs::write(custom.join("opencode.json"), r#"{"custom":true}"#).unwrap();
-    let saved = send_json(
-        &base,
-        Method::PATCH,
-        "/api/storage/config/server",
-        Some(json!({
-            "environmentVariables": {"CN_SETTINGS_CONFIG_PATH_TEST": "1", "OPENCODE_CONFIG_DIR":custom}
-        })),
-    )
-    .await;
-    assert_eq!(saved.0, Status::OK);
+    let config_file = dir.join("config").join("opencode.json");
+    fs::write(&config_file, r#"{"kept":true}"#).unwrap();
     let url = "/api/config-files/opencode-global-config/content";
     assert_eq!(send_json(&base, Method::GET, "/api/config-files", None).await.0, Status::SERVICE_UNAVAILABLE);
     assert_eq!(send_json(&base, Method::GET, url, None).await.0, Status::SERVICE_UNAVAILABLE);
@@ -245,7 +230,7 @@ async fn config_files_are_unavailable_after_the_daemon_is_retired() {
         .0,
         Status::SERVICE_UNAVAILABLE
     );
-    assert_eq!(fs::read_to_string(custom.join("opencode.json")).unwrap(), r#"{"custom":true}"#);
+    assert_eq!(fs::read_to_string(config_file).unwrap(), r#"{"kept":true}"#);
     assert!(!dir.join("start.log").exists());
     server.abort();
     let _ = server.await;
@@ -306,7 +291,6 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(level(), "ERROR");
 
     // Explicit restart stops and reconnects to the restarted daemon.
-    fs::write(dir.join("persisted-level.txt"), "WARN\n").unwrap();
     let service_config = dir.join("config").join("service.json");
     let service_bytes = b"{\n  \"password\":\"secret\",\n  \"env\":{\"OPENCODE_LOG_LEVEL\":\"WARN\"}\n}\n";
     fs::write(&service_config, service_bytes).unwrap();
@@ -317,8 +301,7 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["canRestart"], true);
     assert_eq!(fs::read_to_string(dir.join("stop.log")).unwrap().lines().count(), 1);
     assert_eq!(app.native.endpoint().unwrap().pid, 202);
-    assert_eq!(level(), "WARN");
-    assert_eq!(fs::read_to_string(dir.join("persisted-level.txt")).unwrap(), "WARN\n");
+    assert_eq!(level(), "DEBUG");
     assert_eq!(fs::read(&service_config).unwrap(), service_bytes);
 
     // Daemon without /api/location/reload reports canReload: false and refuses reload with 502.

@@ -21,6 +21,18 @@ pub struct Content {
     pub exists: bool,
     pub version: Option<String>,
     pub path: Option<String>,
+    #[serde(rename = "contentHash")]
+    content_hash: Option<String>,
+}
+
+impl Content {
+    pub fn has_exact_contents(&self, submitted: &[u8]) -> bool {
+        self.exists
+            && self
+                .content_hash
+                .as_deref()
+                .is_some_and(|hash| hash == crate::speech::sha256_bytes_hex(submitted))
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -79,6 +91,10 @@ pub async fn read(backend: &Backend, id: &str) -> Result<Content> {
             .version
             .as_deref()
             .is_some_and(|version| !valid_version(version))
+        || content
+            .content_hash
+            .as_deref()
+            .is_some_and(|hash| !valid_version(hash))
     {
         return Err("Invalid configuration file content".into());
     }
@@ -105,15 +121,19 @@ pub async fn save(
     backend: &Backend,
     id: &str,
     contents: &str,
-    expected_version: &str,
-) -> Result<String> {
+    expected_version: Option<&str>,
+) -> Result<Option<String>> {
     if contents.len() > MAX_CONTENT {
         return Err("Configuration file is too large".into());
+    }
+    let mut body = serde_json::json!({ "contents": contents });
+    if let Some(version) = expected_version {
+        body["expectedVersion"] = version.into();
     }
     let response = backend
         .client
         .put(url(backend, id)?)
-        .json(&serde_json::json!({ "contents": contents, "expectedVersion": expected_version }))
+        .json(&body)
         .send()
         .await?
         .error_for_status()?;
@@ -125,7 +145,24 @@ pub async fn save(
         .get(reqwest::header::ETAG)
         .and_then(|header| header.to_str().ok())
         .and_then(|etag| etag.strip_prefix('"')?.strip_suffix('"'))
-        .filter(|version| valid_version(version))
-        .ok_or("Unconfirmed configuration file version")?;
-    Ok(version.to_owned())
+        .filter(|version| valid_version(version));
+    if version.is_none() && expected_version.is_some() {
+        return Err("Unconfirmed configuration file version".into());
+    }
+    Ok(version.map(str::to_owned))
+}
+
+#[test]
+fn readback_compares_bytes_before_display_decoding() {
+    let bytes = b"broken \xff";
+    let displayed = String::from_utf8_lossy(bytes);
+    let content: Content = serde_json::from_value(serde_json::json!({
+        "id": "config",
+        "contents": displayed,
+        "exists": true,
+        "contentHash": crate::speech::sha256_bytes_hex(bytes),
+    }))
+    .unwrap();
+    assert!(!content.has_exact_contents(displayed.as_bytes()));
+    assert!(content.has_exact_contents(bytes));
 }

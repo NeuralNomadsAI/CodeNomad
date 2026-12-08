@@ -18,7 +18,6 @@ use std::{
 };
 
 use crate::opencode;
-use crate::subagent_depth::fs::destination;
 use crate::{Error, Shared, error, shared::fastify};
 
 static CONFIG_FILE_WRITES: Mutex<()> = Mutex::new(());
@@ -85,9 +84,10 @@ async fn read(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<
         let target = resolved(&target)?;
         let contents = read_current(&target, false).map_err(file_error)?.map(|(_, contents)| contents);
         Ok(Json(json!({
-            "id": file.id, "path": target, "exists": contents.is_some(),
+            "id": file.id, "path": target.to_str(), "exists": contents.is_some(),
             "contents": String::from_utf8_lossy(contents.as_deref().unwrap_or_default()),
             "version": version(&target, contents.as_deref()),
+            "contentHash": contents.as_deref().map(|bytes| format!("{:x}", Sha256::digest(bytes))),
         })))
     })
     .await
@@ -129,15 +129,19 @@ async fn save(
     };
     let expected = body
         .get("expectedVersion")
-        .and_then(Value::as_str)
-        .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| error(Status::PRECONDITION_REQUIRED, "A configuration file version is required"))?
-        .to_owned();
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_owned)
+                .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid configuration file version"))
+        })
+        .transpose()?;
     let target = absolute(&config_directory(&app).await?.0, file)?;
     let contents = contents.to_owned();
     let runtime = tokio::runtime::Handle::current();
     let version = tokio::task::spawn_blocking(move || {
-        save_current(&target, &expected, contents.as_bytes(), || {
+        save_current(&target, expected.as_deref(), contents.as_bytes(), || {
             let changed = || error(Status::CONFLICT, "OpenCode configuration destination changed");
             let latest = runtime.block_on(config_directory(&app)).map_err(|_| changed())?;
             if absolute(&latest.0, file)? != target {
@@ -154,9 +158,18 @@ async fn save(
 }
 
 fn resolved(target: &HostPath) -> Result<PathBuf, Error> {
-    destination(&target.to_string_lossy())
-        .map(PathBuf::from)
-        .map_err(|_| error(Status::BAD_REQUEST, "Unable to resolve OpenCode configuration file"))
+    let path = crate::files::links::write_target(target.to_path_buf(), true, false).or_else(|err| {
+        // A missing global directory can be created on Save.
+        if target
+            .parent()
+            .is_some_and(|parent| parent.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
+        {
+            Ok(target.to_path_buf())
+        } else {
+            Err(err)
+        }
+    })?;
+    crate::bench::checked_fixture_path(&path).map(|path| path.into_owned()).map_err(file_error)
 }
 
 fn file_error(err: io::Error) -> Error {
@@ -197,7 +210,7 @@ fn read_current(path: &HostPath, write: bool) -> io::Result<Option<(OpenFile, Ve
 
 fn save_current<G>(
     target: &HostPath,
-    expected: &str,
+    expected: Option<&str>,
     contents: &[u8],
     recheck: impl FnOnce() -> Result<G, Error>,
 ) -> Result<String, Error> {
@@ -206,7 +219,9 @@ fn save_current<G>(
     let target = resolved(target)?;
     let previous = read_current(&target, true).map_err(file_error)?;
     let changed = || error(Status::CONFLICT, "OpenCode configuration changed since it was opened");
-    if version(&target, previous.as_ref().map(|(_, bytes)| bytes.as_slice())) != expected {
+    if expected
+        .is_some_and(|expected| version(&target, previous.as_ref().map(|(_, bytes)| bytes.as_slice())) != expected)
+    {
         return Err(changed());
     }
     let mut file = if let Some((mut file, _)) = previous {
@@ -239,7 +254,7 @@ fn raw_save_preserves_external_changes_and_can_repair_invalid_utf8() {
     let directory = crate::shared::test_dir("config-file-conflict");
     let path = directory.join("opencode.json");
     let target = resolved(&path).unwrap();
-    let save = |expected: &str, contents: &[u8]| save_current(&path, expected, contents, || Ok(()));
+    let save = |expected: &str, contents: &[u8]| save_current(&path, Some(expected), contents, || Ok(()));
     let missing = version(&target, None);
     std::fs::write(&path, "").unwrap();
     assert!(matches!(save(&missing, b"stale"), Err((Status::CONFLICT, _))));
@@ -257,5 +272,27 @@ fn raw_save_preserves_external_changes_and_can_repair_invalid_utf8() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(save(&missing, b"[]").unwrap(), version(&target, Some(b"[]")));
     assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn raw_save_follows_the_exact_non_utf8_symlink_target() {
+    use std::{
+        ffi::OsStr,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+    let directory = crate::shared::test_dir("raw-config-non-utf8");
+    let target = directory.join(OsStr::from_bytes(b"target-\xff.json"));
+    let lookalike = directory.join("target-\u{fffd}.json");
+    let alias = directory.join("opencode.json");
+    std::fs::write(&target, b"{}").unwrap();
+    std::fs::write(&lookalike, b"{}").unwrap();
+    symlink(target.file_name().unwrap(), &alias).unwrap();
+    assert_eq!(resolved(&alias).unwrap(), target);
+    let expected = version(&target, Some(b"{}"));
+    save_current(&alias, Some(&expected), b"[]", || Ok(())).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"[]");
+    assert_eq!(std::fs::read(&lookalike).unwrap(), b"{}");
     std::fs::remove_dir_all(directory).unwrap();
 }

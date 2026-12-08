@@ -115,7 +115,7 @@ Si el sistema admite acciones de notificación, al hacer clic en una notificaci�
 
 Haz clic o toca la **i** junto a un interruptor desactivado para saber por qué no está disponible. El editor de configuración indica la línea de los errores de sintaxis JSON/JSONC y permite guardar.
 
-Los archivos de configuración requieren una conexión a un servicio OpenCode en ejecución. Si un archivo de configuración cambia en disco mientras lo editas, CodeNomad conserva tu borrador. Copia los cambios que quieras conservar antes de recargar el archivo.
+Los archivos de configuración requieren una conexión a un servicio OpenCode en ejecución. Si hay un conflicto al guardar, CodeNomad conserva tu borrador. Copia los cambios que quieras conservar antes de recargar el archivo. Los servidores antiguos pueden guardar sin comprobar si el archivo ha cambiado en disco.
 
 1. Abre **Avanzado**.
 2. Marca o desmarca solo las opciones que necesites; cada cambio se guarda mediante las preferencias de CodeNomad. Para cambiar el entorno de ejecución de las sesiones, expande el grupo plegado **Variables de entorno** al final.
