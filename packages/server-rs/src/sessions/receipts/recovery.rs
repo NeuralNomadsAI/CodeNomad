@@ -233,7 +233,6 @@ impl Scan {
                 }
                 let (owner, connection, captured) = (app.clone(), endpoint.clone(), workspace.clone());
                 let (scan, session, proof) = (self.clone(), request.session_id.clone(), inventory.clone());
-                let source = request.source.as_ref().map(|source| source.message_id.clone());
                 let capture = super::capture(
                     app,
                     scope,
@@ -252,14 +251,14 @@ impl Scan {
                     {
                         let (app, endpoint, location) = (app.clone(), endpoint.clone(), location.to_owned());
                         let (workspace, inventory) = (workspace.clone(), inventory.clone());
-                        move |previous, _enriched| {
-                            super::invalidate_fallbacks(&app, &endpoint, &session, source.as_deref(), previous);
+                        move |previous, message, _enriched| {
+                            super::invalidate_fallbacks(&app, &endpoint, &session, message.as_deref(), previous);
                             publish_recovered(
                                 &app,
                                 &endpoint,
                                 &location,
                                 &session,
-                                source.as_deref(),
+                                message.as_deref(),
                                 &workspace,
                                 &inventory,
                             )

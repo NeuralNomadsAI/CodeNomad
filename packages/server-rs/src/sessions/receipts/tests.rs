@@ -148,7 +148,7 @@ async fn capture_enriches_incomplete_codenomad_receipt_from_compact_denial_and_n
             "source": { "type": "tool", "messageID": "msg_anchor_1", "id": "call_1" }
         }
     });
-    observe(&app, &endpoint, &asked, std::slice::from_ref(&ws)).await.unwrap();
+    observe(&app, &endpoint, &asked, std::slice::from_ref(&ws), Some(&ws_str)).await.unwrap();
 
     let after = read(&file).unwrap().unwrap();
     let after_receipt = after.receipt.as_ref().unwrap();
@@ -211,7 +211,7 @@ async fn capture_enriches_incomplete_codenomad_receipt_from_compact_denial_and_n
             "source": { "type": "tool", "messageID": "msg_yolo", "id": "call_yolo" }
         }
     });
-    observe(&app, &endpoint, &yolo_asked, std::slice::from_ref(&ws)).await.unwrap();
+    observe(&app, &endpoint, &yolo_asked, std::slice::from_ref(&ws), Some(&ws_str)).await.unwrap();
     let yolo_after = read(&yolo_file).unwrap().unwrap();
     assert!(yolo_after.request.action.is_none());
     assert!(yolo_after.request.source.is_none());
@@ -330,6 +330,95 @@ async fn list_scans_receipt_files_off_async_worker_thread() {
         scan_thread,
         Some(async_thread),
         "receipts::list must offload directory/file scanning off the Tokio async worker thread"
+    );
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn capture_enriches_missing_message_and_resources_and_notifies_every_owning_workspace() {
+    let base = dunce::canonicalize(crate::shared::test_dir("receipt-enrich-all-owners")).unwrap();
+    let ws_dir = base.join("repo");
+    let other_dir = base.join("other");
+    let cfg_dir = base.join("cfg");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let (app, ws_a, server) = receipt_test_app(&base, &ws_dir, &cfg_dir).await;
+    let ws_b = make_workspace(&ws_dir);
+    let ws_other = make_workspace(&other_dir);
+    {
+        let mut inner = app.inner.lock().unwrap();
+        inner.workspaces.push(ws_b.clone());
+        inner.workspaces.push(ws_other.clone());
+    }
+    let endpoint = app.native.endpoint().unwrap();
+    let ws_str = ws_dir.to_string_lossy().into_owned();
+    let sub = app.events.subscribe();
+
+    // Compact denial already captured action and source, but missed message and resources.
+    let partial_request = json!({
+        "id": "perm_mr_1",
+        "sessionID": "ses_mr_1",
+        "action": "edit",
+        "source": { "type": "tool", "messageID": "msg_mr_1", "id": "call_mr_1" }
+    });
+    let input = json!({ "decision": "reject", "message": "not now" });
+    let prepared = prepare(&app, &endpoint, &partial_request, &input, &ProofReadBudget::new()).await.unwrap();
+    let file = prepared.file.clone();
+    prepared.confirm(&app, &endpoint, &ws_a, &ws_str).await.unwrap();
+    let before = read(&file).unwrap().unwrap();
+    let resolved_at = before.receipt.as_ref().unwrap().resolved_at;
+    assert!(before.request.request_message.is_none());
+    assert!(before.request.resources.is_empty());
+    let _ = drain(&app, &sub);
+
+    // A third owning workspace opens after confirm (not yet in observers).
+    let ws_c = make_workspace(&ws_dir);
+    app.inner.lock().unwrap().workspaces.push(ws_c.clone());
+
+    // Late permission.asked arrives on ws_a only, supplying missing message and resources.
+    let asked = json!({
+        "type": "permission.asked",
+        "location": { "directory": ws_str },
+        "data": {
+            "id": "perm_mr_1",
+            "sessionID": "ses_mr_1",
+            "action": "edit",
+            "message": "Edit foo.rs",
+            "resources": ["foo.rs"],
+            "source": { "type": "tool", "messageID": "msg_mr_1", "id": "call_mr_1" }
+        }
+    });
+    observe(&app, &endpoint, &asked, std::slice::from_ref(&ws_a), Some(&ws_str)).await.unwrap();
+
+    let after = read(&file).unwrap().unwrap();
+    let after_receipt = after.receipt.as_ref().unwrap();
+    assert_eq!(after.request.request_message.as_deref(), Some("Edit foo.rs"));
+    assert_eq!(after.request.resources, vec!["foo.rs".to_owned()]);
+    assert_eq!(after_receipt.request.request_message.as_deref(), Some("Edit foo.rs"));
+    assert_eq!(after_receipt.request.resources, vec!["foo.rs".to_owned()]);
+    assert_eq!(after_receipt.origin, "codenomad");
+    assert_eq!(after_receipt.decision, "reject");
+    assert_eq!(after_receipt.reason.as_deref(), Some("not now"));
+    assert_eq!(after_receipt.resolved_at, resolved_at);
+
+    let events = drain(&app, &sub);
+    for expected_ws in [&ws_a, &ws_b, &ws_c] {
+        assert!(
+            events.iter().any(|e| {
+                e["type"] == "permission.receiptsChanged"
+                    && e["instanceId"] == expected_ws.id.to_string()
+                    && e["messageId"] == "msg_mr_1"
+            }),
+            "every owning workspace must be notified on enrichment ({}): {events:?}",
+            expected_ws.id
+        );
+    }
+    assert!(
+        !events.iter().any(|e| e["instanceId"] == ws_other.id.to_string()),
+        "unrelated workspace must not be notified: {events:?}"
     );
 
     server.abort();

@@ -172,14 +172,49 @@ fn merge_snapshot(existing: &mut Snapshot, incoming: Snapshot) -> bool {
     changed
 }
 fn incomplete_snapshot(request: &Snapshot) -> bool {
-    request.action.is_none() || request.source.is_none()
+    request.action.is_none()
+        || request.source.is_none()
+        || request.request_message.is_none()
+        || request.resources.is_empty()
+}
+fn owning_workspaces(
+    app: &App,
+    endpoint: &std::sync::Arc<Endpoint>,
+    seed: &[Workspace],
+    location: Option<&str>,
+) -> Vec<Workspace> {
+    let mut targets = Vec::new();
+    for workspace in seed {
+        if super::permission_mode::workspace_current(app, workspace)
+            && !targets.iter().any(|existing: &Workspace| existing.id == workspace.id)
+        {
+            targets.push(workspace.clone());
+        }
+    }
+    if !app.native.current(endpoint) {
+        return targets;
+    }
+    let Some(location) = location else { return targets };
+    let open = app.inner.lock().unwrap().workspaces.clone();
+    for peer in open {
+        if targets.iter().any(|existing| existing.id == peer.id)
+            || !super::permission_mode::workspace_current(app, &peer)
+        {
+            continue;
+        }
+        let proof = crate::worktrees::ownership::LoadedOwnership::cached(app, &peer, endpoint);
+        if proof.owns(app, &peer, location) && proof.valid(app) {
+            targets.push(peer);
+        }
+    }
+    targets
 }
 async fn capture(
     app: &App,
     scope: &str,
     request: Snapshot,
     current: impl FnOnce() -> bool + Send + 'static,
-    reanchored: impl FnOnce(Vec<Workspace>, bool) + Send + 'static,
+    reanchored: impl FnOnce(Vec<Workspace>, Option<String>, bool) + Send + 'static,
 ) -> Result<(), Error> {
     let file = dir(app, scope, &request.session_id).join(format!("{}.json", hash(&request.request_id)));
     locks::receipt(file, move |file| {
@@ -212,9 +247,11 @@ async fn capture(
                 if merge_snapshot(&mut entry.request, request) {
                     entry.receipt.as_mut().unwrap().request = entry.request.clone();
                     persist(file, &entry)?;
-                    reanchored(observers::take(file), true);
+                    let message = entry.request.source.as_ref().map(|source| source.message_id.clone());
+                    reanchored(observers::take(file), message, true);
                 } else if origin_is_native && same_message {
-                    reanchored(Vec::new(), false);
+                    let message = entry.request.source.as_ref().map(|source| source.message_id.clone());
+                    reanchored(Vec::new(), message, false);
                 }
                 Ok(())
             }
@@ -229,6 +266,7 @@ pub async fn observe(
     endpoint: &std::sync::Arc<Endpoint>,
     event: &Value,
     recipients: &[Workspace],
+    location: Option<&str>,
 ) -> Result<(), Error> {
     let kind = event["type"].as_str().unwrap_or_default();
     if !matches!(kind, "permission.asked" | "permission.replied" | "session.deleted") || recipients.is_empty() {
@@ -245,22 +283,33 @@ pub async fn observe(
             let (owner, endpoint) = (app.clone(), endpoint.clone());
             let (dispatch, pinned) = (app.clone(), endpoint.clone());
             let session = request.session_id.clone();
-            let message = request.source.as_ref().map(|source| source.message_id.clone());
             let recipients = recipients.to_vec();
+            let location = location
+                .or_else(|| {
+                    event["location"]
+                        .get("workspaceID")
+                        .is_none()
+                        .then(|| event["location"]["directory"].as_str())
+                        .flatten()
+                })
+                .map(str::to_owned);
             capture(
                 app,
                 &scope,
                 request,
                 move || owner.native.current(&endpoint),
-                move |mut previous, enriched| {
-                    if enriched {
+                move |mut previous, message, enriched| {
+                    let targets = if enriched {
                         for workspace in recipients {
                             if !previous.iter().any(|w| w.id == workspace.id) {
                                 previous.push(workspace);
                             }
                         }
-                    }
-                    invalidate_fallbacks(&dispatch, &pinned, &session, message.as_deref(), previous);
+                        owning_workspaces(&dispatch, &pinned, &previous, location.as_deref())
+                    } else {
+                        previous
+                    };
+                    invalidate_fallbacks(&dispatch, &pinned, &session, message.as_deref(), targets);
                 },
             )
             .await?;
@@ -377,8 +426,14 @@ pub async fn prepare(
     tokio::time::timeout_at(
         budget.deadline,
         locks::receipt(file.clone(), move |file| {
-            if read(file)?.is_none() {
-                persist(file, &Record { request, receipt: None })?;
+            match read(file)? {
+                None => persist(file, &Record { request, receipt: None })?,
+                Some(mut existing) if existing.receipt.is_none() => {
+                    if merge_snapshot(&mut existing.request, request) {
+                        persist(file, &existing)?;
+                    }
+                }
+                Some(_) => {}
             }
             Ok(())
         }),
@@ -391,13 +446,14 @@ impl Prepared {
     /// Upgrade only the same native decision; a removed snapshot stays removed.
     pub async fn confirm(
         self,
-        app: &App,
+        app: &Shared,
         endpoint: &std::sync::Arc<Endpoint>,
         workspace: &Workspace,
         location: &str,
     ) -> Result<(), Error> {
-        let file = self.file.clone();
-        let saved = locks::receipt(self.file, move |file| {
+        let (app_task, endpoint_task, workspace_task, location_task) =
+            (app.clone(), endpoint.clone(), workspace.clone(), location.to_owned());
+        let confirmed = locks::receipt(self.file, move |file| {
             let Some(mut saved) = read(file)? else { return Ok(None) };
             if saved.receipt.as_ref().is_some_and(|r| r.origin != "native" || r.decision != self.decision) {
                 return Ok(None);
@@ -415,29 +471,19 @@ impl Prepared {
                 reason: self.reason,
             });
             persist(file, &saved)?;
-            Ok(Some(saved.request))
+            let notified = owning_workspaces(
+                &app_task,
+                &endpoint_task,
+                std::slice::from_ref(&workspace_task),
+                Some(&location_task),
+            );
+            if incomplete_snapshot(&saved.request) && !notified.is_empty() {
+                observers::remember(file, notified.clone());
+            }
+            Ok(Some((saved.request, notified)))
         })
         .await?;
-        let Some(saved) = saved else { return Ok(()) };
-        let mut notified = Vec::new();
-        if crate::sessions::permission_mode::workspace_current(app, workspace) {
-            notified.push(workspace.clone());
-        }
-        if app.native.current(endpoint) {
-            let open = app.inner.lock().unwrap().workspaces.clone();
-            for peer in open {
-                if peer.id == workspace.id || !crate::sessions::permission_mode::workspace_current(app, &peer) {
-                    continue;
-                }
-                let proof = crate::worktrees::ownership::LoadedOwnership::cached(app, &peer, endpoint);
-                if proof.owns(app, &peer, location) && proof.valid(app) {
-                    notified.push(peer);
-                }
-            }
-        }
-        if incomplete_snapshot(&saved) && !notified.is_empty() {
-            observers::remember(&file, notified.clone());
-        }
+        let Some((saved, notified)) = confirmed else { return Ok(()) };
         for target in notified {
             let mut change =
                 json!({"type":"permission.receiptsChanged","instanceId":target.id,"sessionId":saved.session_id});
