@@ -37,9 +37,10 @@ eligible page; Stable and Android compare candidates across pages. All scans
 are bounded at 20 pages. For Preview and Alpha, discovery uses the listed
 installed release as the baseline only if it carries `latest-rune.json`. With
 a candidate and no such listed baseline, discovery looks up the installed
-version by exact tag, where the release need not carry the manifest. The
-candidate must have been published later than the installed release when both
-timestamps are available; otherwise it must be strictly newer by SemVer.
+version by exact tag. That release can omit the manifest, but a missing or
+invalid publication timestamp yields `InvalidManifest`. The candidate must
+have been published later than the installed release. If no installed release
+is found, the candidate must be strictly newer by SemVer.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 

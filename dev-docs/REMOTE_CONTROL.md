@@ -122,6 +122,8 @@ Before password-session admission, `packages/server-rs/src/auth/mod.rs` requires
 
 The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. The `__codenomad_authority` query carrier is reserved for the relay's exact EventSource and live voice GET routes.
 
+A reverse proxy in front of loopback HTTP must enforce its own access boundary if it presents requests as local. A loopback `Host` with neither `Origin` nor `Referer` passes the local source check; with `--dangerously-skip-auth`, the backend also skips password authentication.
+
 The default server-side session expiry is 24 hours idle and seven days absolute; `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` override these limits. The password-session cookie has a fixed seven-day `Max-Age`, independent of the server-side deadlines. A successful password change revokes that user's local sessions.
 
 `POST /api/auth/logout` on the local listener revokes the current server-side session and clears its cookie. For paired browsers on either HTTPS channel it clears the device cookie and revokes that device's preview capabilities while keeping its paired-device registration (`packages/server-rs/src/auth/mod.rs`, `packages/server-rs/src/auth/remote.rs`). Remote HTTPS and the tunnel require pairing independently of local password or skipped-auth settings.
