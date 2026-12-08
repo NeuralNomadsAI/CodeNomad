@@ -1150,3 +1150,28 @@ fn tr26_multi_step_reasoning_group_uses_plural_fallback_across_all_locales() {
         }
     }
 }
+
+#[test]
+fn run_anchor_honors_native_reasoning_run_ordinal_under_filtered_window() {
+    use serde_json::json;
+
+    // Simulate windowFilteredV1 stripping hidden tools between reasoning runs and tagging
+    // subsequent reasoning parts with their native reasoningRunOrdinal.
+    let msg = crate::history::decode_message(&json!({
+        "id": "step",
+        "type": "assistant",
+        "time": {"completed": 10},
+        "content": [
+            {"type": "reasoning", "text": "Run 0"},
+            {"type": "reasoning", "text": "Run 1 first", "partIndex": 2, "reasoningRunOrdinal": 1},
+            {"type": "reasoning", "text": "Run 1 second", "partIndex": 3, "reasoningRunOrdinal": 1},
+            {"type": "reasoning", "text": "Run 3", "partIndex": 6, "reasoningRunOrdinal": 3}
+        ]
+    }))
+    .unwrap();
+
+    assert_eq!(run_anchor(&msg, 0..0, 0, false), Some(block_key("step", 0)));
+    assert_eq!(run_anchor(&msg, 0..0, 1, false), Some(block_key("step", 1)));
+    assert_eq!(run_anchor(&msg, 0..0, 2, false), None);
+    assert_eq!(run_anchor(&msg, 0..0, 3, false), Some(block_key("step", 3)));
+}
