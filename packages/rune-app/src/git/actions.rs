@@ -50,12 +50,15 @@ impl Ui {
         None
     }
 
-    pub(super) fn has_head_commit(&self) -> bool {
-        self.head_commit_id().is_some()
+    pub(super) fn amend_target(&self) -> Option<(&str, &str)> {
+        let tree = self.tree()?;
+        let head = tree.head.as_deref()?.trim();
+        let branch = tree.branch.as_deref()?;
+        (!head.is_empty()).then_some((head, branch))
     }
 
     pub(super) fn can_amend(&self) -> bool {
-        self.can_change_index() && self.has_head_commit()
+        self.can_change_index() && self.amend_target().is_some()
     }
 
     pub(super) fn history_matches_head(&self) -> bool {
@@ -311,7 +314,7 @@ impl Ui {
         let changes = self.requests.slot(Lane::Changes);
         let preference = self.requests.slot(Lane::Preferences);
         let ready_target = if self.changes.amend {
-            self.has_head_commit()
+            self.amend_target().is_some()
         } else {
             self.changes.section(Section::Staged).next().is_some()
         };
@@ -329,12 +332,21 @@ impl Ui {
             && !self.changes.draft.text.trim().is_empty()
     }
 
-    pub(super) fn commit(&mut self) {
+    pub(super) fn commit(&mut self, displayed_amend: Option<(&str, &str)>) {
+        let current_amend = self.changes.amend.then(|| self.amend_target()).flatten();
+        if displayed_amend != current_amend {
+            return;
+        }
         if self.can_commit() {
             let draft = self.changes.draft.text.clone();
             let message = draft.trim().to_owned();
-            if self.changes.amend {
-                self.mutation(Mutation::CommitAmend { message, draft });
+            if let Some((head, branch)) = displayed_amend {
+                self.mutation(Mutation::CommitAmend {
+                    head: head.to_owned(),
+                    reference: format!("refs/heads/{branch}"),
+                    message,
+                    draft,
+                });
             } else {
                 self.mutation(Mutation::Commit { message, draft });
             }

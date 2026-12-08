@@ -29,7 +29,7 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::legacy_discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-discard/confirmed", post(discard::confirmed_discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit", post(commit))
-        .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend", post(commit_amend))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend/{head}", post(commit_amend))
         .route("/api/workspaces/{id}/git-init", post(init))
 }
 
@@ -41,7 +41,13 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{io, path::Path, process::Stdio, sync::LazyLock, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::LazyLock,
+    time::Duration,
+};
 use tokio::{process::Command, sync::Semaphore};
 
 const TWO_MIB: usize = 2 * 1024 * 1024;
@@ -298,7 +304,7 @@ async fn repo_target(
     app: &crate::App,
     id: &str,
     slug: &str,
-) -> Result<(Workspace, crate::worktrees::linked::Tree), Error> {
+) -> Result<(Workspace, crate::worktrees::linked::Tree, PathBuf), Error> {
     let w = app.workspace(id)?;
     let hit = crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Validated).await?;
     let hit = if hit.from_cache && matches!(hit.snapshot, crate::worktrees::linked::HttpSnapshot::NonGit) {
@@ -376,13 +382,14 @@ async fn repo_target(
     if !tree.direct_folder() {
         return Err(error(Status::NOT_FOUND, "Worktree folder is missing"));
     }
-    Ok((crate::worktrees::linked::scope(w, tree), tree.clone()))
+    let opened = w.path.clone();
+    Ok((crate::worktrees::linked::scope(w, tree), tree.clone(), opened))
 }
 pub fn sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
-fn notify(app: &crate::App, w: &Workspace) {
-    app.emit(json!({"type":"workspace.filesChanged","workspaceId":w.id,"changes":[{"directory":w.path,"path":"."}]}));
+fn notify(app: &crate::App, opened: &Path, directory: &Path, registered: &Path) {
+    worktrees::emit_git_changed(app, opened, directory, registered);
 }
 #[derive(Deserialize)]
 pub struct Paths {
@@ -497,7 +504,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
     if items.is_empty() {
         return Err(bad("Invalid path count"));
     }
-    let (w, tree) = repo_target(&app, &id, &slug).await?;
+    let (w, tree, opened) = repo_target(&app, &id, &slug).await?;
     let admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(tree.registered())])?;
     app.workspace(&id)?;
     let w_check = w.clone();
@@ -551,7 +558,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
             |_| {},
         )
         .await?;
-        notify(&app, &w);
+        notify(&app, &opened, &w.path, tree.registered());
         Ok(Json(json!({"ok":true})))
     })
     .await
@@ -571,32 +578,40 @@ async fn head_exists(path: &Path) -> Result<bool, Error> {
 pub struct Commit {
     message: String,
 }
+#[derive(Deserialize)]
+pub struct Amend {
+    message: String,
+    reference: String,
+}
 pub async fn commit(
     State(app): State<Shared>,
     Route((id, slug)): Route<(String, String)>,
     Json(body): Json<Commit>,
 ) -> Result<Json<Value>, Error> {
-    commit_inner(app, id, slug, body.message, false).await
+    commit_inner(app, id, slug, body.message, None).await
 }
 pub async fn commit_amend(
     State(app): State<Shared>,
-    Route((id, slug)): Route<(String, String)>,
-    Json(body): Json<Commit>,
+    Route((id, slug, head)): Route<(String, String, String)>,
+    Json(body): Json<Amend>,
 ) -> Result<Json<Value>, Error> {
-    commit_inner(app, id, slug, body.message, true).await
+    if !sha(&head) {
+        return Err(bad("Invalid commit ID"));
+    }
+    commit_inner(app, id, slug, body.message, Some((head, body.reference))).await
 }
 async fn commit_inner(
     app: Shared,
     id: String,
     slug: String,
     raw_message: String,
-    amend: bool,
+    amend_head: Option<(String, String)>,
 ) -> Result<Json<Value>, Error> {
     let message = raw_message.trim();
     if message.is_empty() || message.len() > 16384 || message.contains('\0') {
         return Err(bad("Invalid commit message"));
     }
-    let (w, tree) = repo_target(&app, &id, &slug).await?;
+    let (w, tree, opened) = repo_target(&app, &id, &slug).await?;
     let admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(tree.registered())])?;
     app.workspace(&id)?;
     if !tree.contains_live(&w.path) {
@@ -612,20 +627,20 @@ async fn commit_inner(
         {
             return Err(conflict("Worktree changed"));
         }
-        let published = if w.path != tree.registered() {
+        let prefix = if w.path != tree.registered() {
             let prefix = w.path.strip_prefix(tree.registered()).map_err(|_| conflict("Worktree changed"))?;
-            Some(scoped_commit::commit(&w.path, prefix, &app.data, &message, amend, None).await?)
-        } else if amend {
-            if !head_exists(&w.path).await? {
-                return Err(bad("Cannot amend without an existing commit"));
-            }
-            user_command::run(&w.path, &["commit", "--amend", "-m", &message]).await?.mutation()?;
+            Some(prefix)
+        } else {
             None
+        };
+        let expected = amend_head.as_ref().map(|(head, reference)| (head.as_str(), reference.as_str()));
+        let published = if prefix.is_some() || expected.is_some() {
+            Some(scoped_commit::commit(&w.path, prefix, &app.data, &message, expected).await?)
         } else {
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
             None
         };
-        notify(&app, &w);
+        notify(&app, &opened, &w.path, tree.registered());
         let mut ack = json!({"ok":true});
         if let Some(head) = published {
             ack["commitSha"] = json!(head);
@@ -693,7 +708,7 @@ pub async fn init(
     match response.status().as_u16() {
         200..=299 => {
             worktrees::linked::invalidate_blocking(&app);
-            notify(&app, &w);
+            notify(&app, &w.path, &w.path, &w.path);
             worktrees::linked::emit_worktrees_changed(&app, w.id);
             Ok(Json(json!({"ok":true})))
         }
@@ -1341,6 +1356,80 @@ mod tests {
         .unwrap()
         .0;
         assert_eq!(origin_page["head"], origin_rebased_oid);
+    }
+
+    #[tokio::test]
+    async fn staging_invalidates_the_browsed_directory_in_another_occurrence() {
+        let _serial = test_git_serial().await;
+        let dir = crate::shared::test_dir("git-stage-invalidation");
+        let repo = dir.join("repo");
+        let nested = repo.join("pkg");
+        std::fs::create_dir_all(&nested).unwrap();
+        raw_git(&repo, &["init", "-q"]);
+        std::fs::write(nested.join("item.txt"), "file\n").unwrap();
+        let (app, id, _guard) = build_git_fixture("stage-invalidation", &repo).await;
+        let nested = dunce::canonicalize(nested).unwrap();
+        let second_id = Uuid::new_v4();
+        let duplicate_id = Uuid::new_v4();
+        {
+            let mut store = app.inner.lock().unwrap();
+            let mut second = store.workspaces[0].clone();
+            let mut duplicate = second.clone();
+            duplicate.id = duplicate_id;
+            second.id = second_id;
+            second.path = nested.clone();
+            second.location = json!({"directory": nested});
+            store.workspaces.push(second);
+            store.workspaces.push(duplicate);
+        }
+        status_read::status_with_limits(app.clone(), second_id.to_string(), "root".into(), false, TWO_MIB, 10)
+            .await
+            .unwrap();
+        let stream = app.events.subscribe();
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=held\n").unwrap();
+        raw_git(&repo, &["config", "filter.held.required", "true"]);
+        raw_git(
+            &repo,
+            &[
+                "config",
+                "filter.held.clean",
+                "sh -c 'touch .git/stage-started; while ! test -f .git/stage-release; do sleep 0.02; done; cat'",
+            ],
+        );
+        let stage_task = tokio::spawn(stage(
+            State(app.clone()),
+            Route((id.clone(), "root".into())),
+            Json(Paths { paths: vec!["pkg/item.txt".into()] }),
+        ));
+        let started = tokio::time::timeout(Duration::from_secs(30), async {
+            while !repo.join(".git/stage-started").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        if started.is_ok() {
+            let mut store = app.inner.lock().unwrap();
+            let index = store.workspaces.iter().position(|workspace| workspace.id.to_string() == id).unwrap();
+            app.remove(&mut store, index, true);
+        }
+        std::fs::write(repo.join(".git/stage-release"), "").unwrap();
+        started.expect("Git add entered the admitted clean filter");
+        let _ = stage_task.await.unwrap().unwrap();
+        let mut received = false;
+        let mut received_without_inventory = false;
+        while let crate::events::Next::Frame(frame) = app.events.pop(&stream) {
+            let event: Value = serde_json::from_str(&frame).unwrap();
+            if event["type"] == "workspace.filesChanged" && event["workspaceId"] == second_id.to_string() {
+                assert_eq!(event["changes"][0]["directory"], json!(nested));
+                received = true;
+            }
+            if event["type"] == "workspace.filesChanged" && event["workspaceId"] == duplicate_id.to_string() {
+                assert_eq!(event["changes"][0]["directory"], json!(dunce::canonicalize(&repo).unwrap()));
+                received_without_inventory = true;
+            }
+        }
+        assert!(received, "the second occurrence must receive a checkout invalidation");
+        assert!(received_without_inventory, "identical folders need no cached projection");
     }
 
     #[tokio::test]
