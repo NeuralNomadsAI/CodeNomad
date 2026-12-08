@@ -223,13 +223,11 @@ async fn session_location_at(app: &App, endpoint: &Arc<Endpoint>, sid: &str) -> 
 async fn recent_placements(
     app: &App,
     endpoint: &Endpoint,
-    workspace: &Workspace,
     count: usize,
     deadline: tokio::time::Instant,
 ) -> HashMap<String, String> {
     let read = async {
-        let project = workspace.location["project"]["id"].as_str()?;
-        if count < 16 || project == "global" {
+        if count < 16 {
             return None;
         }
         let reply = app
@@ -237,7 +235,7 @@ async fn recent_placements(
             .client
             .get(endpoint.url.join("/api/session").ok()?)
             .basic_auth("opencode", Some(&endpoint.password))
-            .query(&[("project", project), ("limit", "100"), ("order", "desc")])
+            .query(&[("limit", "100"), ("order", "desc")])
             .send()
             .await
             .ok()?
@@ -249,7 +247,7 @@ async fn recent_placements(
         let mut seen = HashSet::with_capacity(rows.len());
         for row in rows {
             let id = row["id"].as_str()?;
-            if !crate::opencode::valid_id(id) || !seen.insert(id) || row["projectID"].as_str() != Some(project) {
+            if !crate::opencode::valid_id(id) || !seen.insert(id) {
                 return None;
             }
             if row["location"].get("workspaceID").is_none()
@@ -267,16 +265,12 @@ async fn recent_placements(
 async fn confirm_placement_batch(
     app: &App,
     endpoint: &Arc<Endpoint>,
-    workspace: &Workspace,
     active_paginated: bool,
     deadline: tokio::time::Instant,
     targets: Vec<(String, String)>,
 ) -> HashSet<String> {
-    let placements = if active_paginated {
-        recent_placements(app, endpoint, workspace, targets.len(), deadline).await
-    } else {
-        HashMap::new()
-    };
+    let placements =
+        if active_paginated { recent_placements(app, endpoint, targets.len(), deadline).await } else { HashMap::new() };
     let mut checks = stream::iter(targets.into_iter().map(|(sid, expected_dir)| {
         let listed = placements.get(&sid).cloned();
         async move {
@@ -545,7 +539,7 @@ pub(super) async fn handle_active_sessions(
                 _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = ws_closed() => return Err(not_found()),
-                listed = recent_placements(&app, &endpoint, &workspace, total_ids, filter_deadline) => listed,
+                listed = recent_placements(&app, &endpoint, total_ids, filter_deadline) => listed,
             }
         } else {
             HashMap::new()
@@ -980,14 +974,14 @@ pub(super) async fn handle_active_sessions(
                             total_deadline
                         };
                         let forward = confirm_placement_batch(
-                            &app, &endpoint, &workspace, active_paginated, forward_deadline, surviving_targets.clone(),
+                            &app, &endpoint, active_paginated, forward_deadline, surviving_targets.clone(),
                         ).await;
                         if surviving_targets.len() <= 1 {
                             return forward;
                         }
                         let reverse =
                             surviving_targets.into_iter().rev().filter(|(sid, _)| forward.contains(sid)).collect();
-                        confirm_placement_batch(&app, &endpoint, &workspace, active_paginated, total_deadline, reverse).await
+                        confirm_placement_batch(&app, &endpoint, active_paginated, total_deadline, reverse).await
                     } => confirmed,
                 };
                 if guard.is_tripped() {

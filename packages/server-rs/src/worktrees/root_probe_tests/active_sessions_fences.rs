@@ -638,8 +638,6 @@ async fn active_sessions_recheck_batched_placements_and_point_read_unlisted_ids(
 
     let h = Harness::new("active-batched-placement", false, false).await;
     let root = h.fixture.root.clone();
-    let project = "project_root_probe";
-    h.app.inner.lock().unwrap().workspaces[0].location["project"] = json!({"id":project});
     let pages = Arc::new(AtomicUsize::new(0));
     let point_reads = Arc::new(AtomicUsize::new(0));
     let router = Router::new().fallback(any({
@@ -661,7 +659,7 @@ async fn active_sessions_recheck_batched_placements_and_point_read_unlisted_ids(
                         let rows: Vec<_> = (0..19)
                             .map(|id| {
                                 let dir = if reverse && id == 0 { root.join("different") } else { root.clone() };
-                                json!({"id":format!("ses_{id:02}"),"projectID":project,"location":{"directory":dir}})
+                                json!({"id":format!("ses_{id:02}"),"location":{"directory":dir}})
                             })
                             .collect();
                         Json(json!({"data":rows,"cursor":{"next":null}})).into_response()
