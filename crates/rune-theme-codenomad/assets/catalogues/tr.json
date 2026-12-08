@@ -443,6 +443,7 @@
   "history.technical": "Araçları ve düşünceleri dahil et",
   "history.text": "Metin",
   "history.tool": "Araç",
+  "history.userJumpTimeout": "Mesaj araması zaman aşımına uğradı. Devam etmek için komutu tekrarlayın.",
   "history.workspace": "Tüm çalışma alanı",
   "hotkeys.action.app-tab": "Uygulama sekmesi {index}",
   "hotkeys.action.aside-send": "Yan soru gönder",

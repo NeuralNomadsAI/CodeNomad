@@ -26,6 +26,8 @@ struct FakeState {
     task_status: String,
     /// Bytes added to the project snapshot, as a project with many Missions has.
     snapshot_padding: usize,
+    snapshot_calls: usize,
+    hold_owner: Option<Arc<tokio::sync::Notify>>,
 }
 
 async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::net::SocketAddr {
@@ -53,9 +55,16 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
             "/api/session/{id}",
             get({
                 let d = dir.clone();
-                move |Path(id): Path<String>| {
+                move |State(st): State<Arc<Mutex<FakeState>>>, Path(id): Path<String>| {
                     let d = d.clone();
                     async move {
+                        if id == "ses_co" {
+                            let held = st.lock().unwrap().hold_owner.take();
+                            if let Some(entered) = held {
+                                entered.notify_one();
+                                std::future::pending::<()>().await;
+                            }
+                        }
                         if id == "ses_slow_owner" {
                             tokio::time::sleep(Duration::from_secs(5)).await;
                         }
@@ -167,7 +176,8 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                         match method.as_str() {
                             "snapshot" => {
                                 let (status, extra, padding) = {
-                                    let g = st.lock().unwrap();
+                                    let mut g = st.lock().unwrap();
+                                    g.snapshot_calls += 1;
                                     (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding))
                                 };
                                 let mut tasks = vec![json!({
@@ -324,6 +334,29 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     // 1. configurations
     let configs = bridge_call(&app, &secret, json!({"kind":"configurations","input":{}})).await.unwrap();
     assert_eq!(configs["result"], json!([]));
+    for action in ["pause", "stop"] {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        state.lock().unwrap().hold_owner = Some(entered.clone());
+        let control = bridge_call(
+            &app,
+            &secret,
+            json!({"kind":"lifecycle","input":{
+                "missionID":"msn_test", "operationID":action, "sessionID":"ses_co"
+            }}),
+        );
+        tokio::pin!(control);
+        tokio::select! {
+            ready = tokio::time::timeout(Duration::from_secs(3), entered.notified()) => ready.unwrap(),
+            _ = &mut control => panic!("{action} settled before the ownership lookup"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::resume();
+        assert_eq!(control.await.unwrap_err().0, StatusCode::BAD_GATEWAY);
+        let observed = state.lock().unwrap();
+        assert_eq!(observed.snapshot_calls, 0, "expired ownership must prevent lifecycle admission");
+        assert!(observed.interrupted.is_empty());
+    }
     let slow = bridge_call_as(&app, &secret, "ses_slow_owner", json!({"kind":"configurations","input":{}}))
         .await
         .expect("an owned session can take longer than four seconds to answer the bridge");
@@ -371,13 +404,10 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     assert_eq!(pb["result"]["taskMode"], "independent");
     assert_eq!(pb["result"]["playbook"]["id"], "custom");
 
-    let coords = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"project-read","input":{"kind":"sources","source":"coordinators"}}),
-    )
-    .await
-    .unwrap();
+    let coords =
+        bridge_call(&app, &secret, json!({"kind":"project-read","input":{"kind":"sources","source":"coordinators"}}))
+            .await
+            .unwrap();
     assert_eq!(coords["result"]["sources"], json!([{"id":"ses_co","title":"Coordinator"}]));
 
     let panel = bridge_call(
@@ -415,9 +445,7 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     let mut signed = unsigned.clone();
     signed["proof"] = json!(sign(&unsigned, &secret));
 
-    let verified = bridge_call(&app, &secret, json!({"kind":"project-control-verify","input":signed}))
-        .await
-        .unwrap();
+    let verified = bridge_call(&app, &secret, json!({"kind":"project-control-verify","input":signed})).await.unwrap();
     assert_eq!(verified["result"], json!({"verified":true}));
 
     let updated = bridge_call(&app, &secret, json!({"kind":"project-update","input":signed})).await.unwrap();
@@ -432,28 +460,23 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     let read = super::reads::admission(axum::extract::State(app.clone()), Path((wid.to_string(), "msn_test".into())))
         .await
         .unwrap();
-    let read: Value = serde_json::from_slice(&axum::body::to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let read: Value =
+        serde_json::from_slice(&axum::body::to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_ne!(read["available"], false, "the admission read narrows a large project snapshot: {read}");
-    let intr = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}),
-    )
-    .await
-    .unwrap();
+    let intr =
+        bridge_call(&app, &secret, json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}))
+            .await
+            .unwrap();
     assert_eq!(intr["result"]["complete"], true);
     assert_eq!(intr["result"]["sessions"][0]["sessionID"], "ses_child");
     assert_eq!(intr["result"]["sessions"][0]["interrupted"], true);
     assert_eq!(state.lock().unwrap().interrupted, vec!["ses_child"]);
 
     state.lock().unwrap().task_status = "in-progress".into();
-    let refused = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}),
-    )
-    .await
-    .unwrap_err();
+    let refused =
+        bridge_call(&app, &secret, json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}))
+            .await
+            .unwrap_err();
     assert_eq!(refused.0, StatusCode::CONFLICT);
     assert_eq!(refused.1.0["code"], "task-not-retired");
     let _ = std::fs::remove_dir_all(&dir);
@@ -566,9 +589,8 @@ async fn m8_bridge_child_agent_holds_provenance_and_refusals() {
         json!({"verified":true})
     );
     assert_eq!(
-        bridge_call_as(&app, &secret, "ses_sub", json!({"kind":"project-update","input":child_signed}))
-            .await
-            .unwrap()["result"]["admitted"],
+        bridge_call_as(&app, &secret, "ses_sub", json!({"kind":"project-update","input":child_signed})).await.unwrap()
+            ["result"]["admitted"],
         true
     );
 
@@ -702,13 +724,10 @@ async fn m8_bridge_child_agent_holds_provenance_and_refusals() {
         "status": "in-progress",
         "executionMode": { "kind": "native", "parentTaskKey": null, "reuseFromTaskKey": "task-a" }
     }));
-    let reused = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}),
-    )
-    .await
-    .unwrap_err();
+    let reused =
+        bridge_call(&app, &secret, json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}))
+            .await
+            .unwrap_err();
     assert_eq!(reused.0, StatusCode::CONFLICT);
     assert_eq!(reused.1.0["code"], "task-reused");
 

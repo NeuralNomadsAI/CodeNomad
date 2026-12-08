@@ -443,6 +443,7 @@
   "history.technical": "उपकरण र सोच समावेश गर्नुहोस्",
   "history.text": "पाठ",
   "history.tool": "उपकरण",
+  "history.userJumpTimeout": "सन्देश खोज्ने समय सकियो। जारी राख्न सोही आदेश फेरि चलाउनुहोस्।",
   "history.workspace": "पूरै कार्यस्थान",
   "hotkeys.action.app-tab": "एप ट्याब {index}",
   "hotkeys.action.aside-send": "छुट्टै प्रश्न पठाउनुहोस्",

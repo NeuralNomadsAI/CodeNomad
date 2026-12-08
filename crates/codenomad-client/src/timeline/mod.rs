@@ -1,7 +1,8 @@
 //! Read the global structural outline independently of resident transcript windows.
 use crate::{
     backend::{
-        Backend, HISTORY_PLACEMENT_HEADER, history_stamp_header, read_json, read_json_typed_limited,
+        Backend, HISTORY_PLACEMENT_HEADER, HistoryFence, history_stamp_header, read_json,
+        read_json_typed_limited,
     },
     history::{Result, valid_id},
 };
@@ -160,16 +161,72 @@ impl std::fmt::Display for OutlineIdentityChanged {
 }
 impl std::error::Error for OutlineIdentityChanged {}
 
+#[derive(Debug)]
+pub struct OutlineJumpTimeout;
+
+impl std::fmt::Display for OutlineJumpTimeout {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("user message outline lookup timed out; retry to resume")
+    }
+}
+impl std::error::Error for OutlineJumpTimeout {}
+
+/// One interactive outline scan. A timeout keeps the last accepted cursor and its scope.
+pub struct OutlineJump {
+    backend: Backend,
+    fence: HistoryFence,
+    placement: Option<String>,
+    scan: Scan,
+}
+
+impl OutlineJump {
+    pub fn is_current(&self) -> bool {
+        self.fence.is_current()
+    }
+
+    pub async fn read(&mut self) -> Result<Outline> {
+        let current = || {
+            self.fence
+                .is_current()
+                .then_some(())
+                .ok_or(Blocked::Conflict)
+        };
+        let result = crate::runtime::timeout(std::time::Duration::from_secs(15), async {
+            current()?;
+            let (placement, _) = self.backend.outline_session(None).await?;
+            current()?;
+            if self
+                .placement
+                .as_ref()
+                .is_some_and(|prior| prior != &placement)
+            {
+                return Err(OutlineIdentityChanged.into());
+            }
+            self.placement = Some(placement.clone());
+            self.backend
+                .read_outline_pages(&mut self.scan, (placement, None), None, None, current)
+                .await
+        })
+        .await;
+        match result {
+            None if current().is_ok() => Err(OutlineJumpTimeout.into()),
+            other => {
+                self.scan = Scan::default();
+                self.placement = None;
+                other.unwrap_or_else(|| Err(Blocked::Conflict.into()))
+            }
+        }
+    }
+}
+
 impl Backend {
-    /// An interactive jump can retry instead of waiting for an entire slow outline.
-    pub async fn read_outline_for_jump(&self) -> Result<Outline> {
-        let revision = OutlineRevision::default();
-        crate::runtime::timeout(
-            std::time::Duration::from_secs(15),
-            self.read_outline_cached(&revision, None, None, |_| ()),
-        )
-        .await
-        .ok_or(Blocked::Unavailable)?
+    pub fn outline_jump(&self) -> OutlineJump {
+        OutlineJump {
+            backend: self.clone(),
+            fence: self.history_fence(),
+            placement: None,
+            scan: Scan::default(),
+        }
     }
 
     /// A cold scan publishes only after the last page. Drop the future to cancel the read.
@@ -184,13 +241,6 @@ impl Backend {
         saved: Option<Arc<Outline>>,
         show_saved: impl FnOnce(Option<Arc<Outline>>),
     ) -> Result<Outline> {
-        if !valid_id(&self.workspace) || !valid_id(&self.session) {
-            return Err("invalid outline scope".into());
-        }
-        let url = format!(
-            "{}api/workspaces/{}/session-history/outline",
-            self.base, self.workspace
-        );
         let stamp = revision.0.load(SeqCst);
         let fence = self.history_fence();
         let current = || {
@@ -210,9 +260,29 @@ impl Backend {
         if check_seed {
             show_saved(saved.clone());
         }
-        let mut scan = Scan::default();
+        self.read_outline_pages(
+            &mut Scan::default(),
+            (placement, identity),
+            project,
+            saved.as_deref(),
+            current,
+        )
+        .await
+    }
+
+    async fn read_outline_pages(
+        &self,
+        scan: &mut Scan,
+        (placement, identity): (String, Option<Identity>),
+        project: Option<&str>,
+        saved: Option<&Outline>,
+        current: impl Fn() -> std::result::Result<(), Blocked>,
+    ) -> Result<Outline> {
+        let url = format!(
+            "{}api/workspaces/{}/session-history/outline",
+            self.base, self.workspace
+        );
         let mut known = saved
-            .as_deref()
             .filter(|seed| seed.has_complete_metadata())
             .and_then(|seed| seed.saved.as_ref())
             .map_or(&[][..], |m| m.checkpoints.as_slice());
@@ -234,7 +304,7 @@ impl Backend {
                 .await?;
             if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
                 known = &[];
-                scan = Scan::default();
+                *scan = Scan::default();
                 continue;
             }
             let response = response.error_for_status()?;
@@ -247,16 +317,17 @@ impl Backend {
             };
             let page = read_json_typed_limited(response, PAGE_BYTES).await?;
             current()?;
-            let total = scan.accept_with(page, saved.as_deref().filter(|_| !known.is_empty()))?;
             // Attested broker pages already recheck placement and undo at the end of their read.
-            if !attested || total.is_some() {
+            // Commit the page only after its last awaited check, so a timeout leaves a valid cursor.
+            if matches!(&page, Page::Outline { cursor, .. } if !attested || cursor.is_none()) {
                 let (latest_placement, latest_identity) = self.outline_session(project).await?;
                 if latest_placement != placement || latest_identity != identity {
                     return Err(OutlineIdentityChanged.into());
                 }
             }
             current()?;
-            if let Some(total) = total {
+            if let Some(total) = scan.accept_with(page, saved.filter(|_| !known.is_empty()))? {
+                let scan = std::mem::take(scan);
                 let saved = identity
                     .filter(|_| {
                         scan.cacheable
@@ -278,6 +349,9 @@ impl Backend {
     }
 
     async fn outline_session(&self, project: Option<&str>) -> Result<(String, Option<Identity>)> {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) {
+            return Err("invalid outline scope".into());
+        }
         let value = read_json(
             self.client
                 .get(format!(

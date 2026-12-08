@@ -66,10 +66,15 @@ pub(super) async fn session(app: &App, scope: &Scope, sid: &str) -> Result<Value
 pub(super) const PROJECT_SNAPSHOT_MAX: usize = 64 * 1024 * 1024;
 
 pub(super) async fn snapshot(app: &App, scope: &Scope) -> Result<Value, Error> {
-    let (status, mut body) = scope.call(app, "snapshot", &json!({}), 10, PROJECT_SNAPSHOT_MAX).await.inspect_err(|_| {
-        // Every Mission bridge send waits on this read: name its failure.
-        crate::automation::diagnostics::error(503, "Mission project snapshot unreadable", std::panic::Location::caller());
-    })?;
+    let (status, mut body) =
+        scope.call(app, "snapshot", &json!({}), 10, PROJECT_SNAPSHOT_MAX).await.inspect_err(|_| {
+            // Every Mission bridge send waits on this read: name its failure.
+            crate::automation::diagnostics::error(
+                503,
+                "Mission project snapshot unreadable",
+                std::panic::Location::caller(),
+            );
+        })?;
     let s = &body["output"];
     if !status.is_success()
         || s["projectID"] != scope.project

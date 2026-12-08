@@ -1,6 +1,18 @@
 use super::{Bookmark, Jump, Passage};
 use crate::State;
+use codenomad_client::timeline::{OutlineJump, OutlineJumpTimeout};
 use rune::{El, Tx};
+
+pub(super) enum JumpLookup {
+    Pending(codenomad_client::Receiver<(Box<OutlineJump>, JumpResult)>),
+    TimedOut(Box<OutlineJump>),
+}
+
+pub(super) enum JumpResult {
+    Target(Option<String>),
+    TimedOut,
+}
+
 pub(crate) fn passage_target(s: &State) -> Option<(String, f32)> {
     let reading = s.transcript_display.reading();
     if !reading.following
@@ -157,7 +169,7 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
     if !can_jump_user(s, previous) {
         return false;
     }
-    s.transcript_display.reading_mut().lookup = None;
+    let prior = s.transcript_display.reading_mut().lookup.take();
     if let Some(id) = user_target(s, previous) {
         reveal(s, id, tx);
         return true;
@@ -166,35 +178,50 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
         return false;
     };
     let current = user_position(s).map(str::to_owned);
+    let mut outline = prior
+        .filter(|jump| jump.previous == previous && jump_current(s, jump))
+        .and_then(|jump| match jump.lookup {
+            JumpLookup::TimedOut(outline) if outline.is_current() => Some(outline),
+            _ => None,
+        })
+        .unwrap_or_else(|| Box::new(backend.outline_jump()));
     let (send, recv) = codenomad_client::bounded(1);
     let wake = s.wake.clone();
+    let manual_seq = s.transcript_display.reading().scroll_state.get().manual_seq;
     s.transcript_display.reading_mut().lookup = Some(Jump {
         scope: s.input_scope.clone(),
         position: current.clone(),
-        result: recv,
+        previous,
+        manual_seq,
+        lookup: JumpLookup::Pending(recv),
     });
     crate::platform::spawn(async move {
         use codenomad_client::timeline::Kind;
-        let outline =
-            codenomad_client::runtime::until_closed(&send, backend.read_outline_for_jump()).await;
-        let id = if let Some(Ok(outline)) = outline {
-            let position = current
-                .as_ref()
-                .and_then(|id| outline.entries.iter().position(|row| &row.id == id));
-            let entries = &outline.entries;
-            if previous {
-                entries[..position.unwrap_or(entries.len())]
-                    .iter()
-                    .rev()
-                    .find(|row| row.kind == Kind::User)
-            } else {
-                position.and_then(|i| entries[i + 1..].iter().find(|row| row.kind == Kind::User))
-            }
-            .map(|row| row.id.clone())
-        } else {
-            None
+        let Some(result) = codenomad_client::runtime::until_closed(&send, outline.read()).await
+        else {
+            return;
         };
-        if send.try_send(id).is_ok() {
+        let result = match result {
+            Ok(outline) => {
+                let entries = &outline.entries;
+                let position = current
+                    .as_ref()
+                    .and_then(|id| entries.iter().position(|row| &row.id == id));
+                let target = if previous {
+                    entries[..position.unwrap_or(entries.len())]
+                        .iter()
+                        .rev()
+                        .find(|row| row.kind == Kind::User)
+                } else {
+                    position
+                        .and_then(|i| entries[i + 1..].iter().find(|row| row.kind == Kind::User))
+                };
+                JumpResult::Target(target.map(|row| row.id.clone()))
+            }
+            Err(error) if error.is::<OutlineJumpTimeout>() => JumpResult::TimedOut,
+            Err(_) => JumpResult::Target(None),
+        };
+        if send.try_send((outline, result)).is_ok() {
             wake();
         }
     });
@@ -202,24 +229,45 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn poll_jump(s: &mut State, tx: &mut Tx) -> bool {
-    let reading = s.transcript_display.reading_mut();
-    let Some(id) = reading
-        .lookup
-        .as_ref()
-        .and_then(|jump| jump.result.try_recv().ok())
-    else {
+    let Some(jump) = s.transcript_display.reading().lookup.as_ref() else {
         return false;
     };
-    let Some(jump) = reading.lookup.take() else {
+    if !jump_current(s, jump) {
+        s.transcript_display.reading_mut().lookup = None;
         return false;
-    };
-    if s.current_scope(&jump.scope)
-        && user_position(s) == jump.position.as_deref()
-        && can_read(s)
-        && let Some(id) = id
-    {
-        reveal(s, id, tx);
-        return true;
     }
-    false
+    let JumpLookup::Pending(receiver) = &jump.lookup else {
+        return false;
+    };
+    let Ok((outline, result)) = receiver.try_recv() else {
+        return false;
+    };
+    let reading = s.transcript_display.reading_mut();
+    let mut jump = reading.lookup.take().unwrap();
+    if !outline.is_current() {
+        return false;
+    }
+    match result {
+        JumpResult::Target(Some(id)) => reveal(s, id, tx),
+        JumpResult::Target(None) => return false,
+        JumpResult::TimedOut => {
+            jump.lookup = JumpLookup::TimedOut(outline);
+            reading.lookup = Some(jump);
+            crate::shell::notifications::emit_outcome(
+                s,
+                crate::shell::notifications::Category::Sessions,
+                None,
+                crate::strings::t("history.userJumpTimeout"),
+                true,
+            );
+        }
+    }
+    true
+}
+
+fn jump_current(s: &State, jump: &Jump) -> bool {
+    s.current_scope(&jump.scope)
+        && user_position(s) == jump.position.as_deref()
+        && s.transcript_display.reading().scroll_state.get().manual_seq == jump.manual_seq
+        && can_read(s)
 }

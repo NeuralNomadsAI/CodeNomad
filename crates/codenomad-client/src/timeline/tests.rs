@@ -165,7 +165,7 @@ fn http_probe_before_reply<T>(
                 assert!(bytes.is_empty());
             }
             if !before_reply(index) {
-                break;
+                continue;
             }
             if invalidate {
                 events.invalidate();
@@ -223,9 +223,10 @@ const OUTLINE: &str = "POST /api/workspaces/workspace/session-history/outline HT
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn user_message_outline_stops_at_its_overall_deadline_on_a_later_page() {
+fn user_message_outline_retries_from_the_last_verified_cursor() {
     use std::time::Duration;
     let session = json!({"data":{"id":"session","projectID":"project","location":{"directory":"/owned/project"}}});
+    let tail_request = json!({"sessionID":"session","cursor":{"after":40,"through":2000}});
     let (page_entered, entered) = crate::bounded(1);
     let (release, held) = crate::bounded::<()>(1);
     http_probe_before_reply(
@@ -237,13 +238,16 @@ fn user_message_outline_stops_at_its_overall_deadline_on_a_later_page() {
                 page(-1, 40, Some(2000), vec![entry("first", 1)]),
                 false,
             ),
-            (RECORD, None, session, false),
+            (RECORD, None, session.clone(), false),
+            (OUTLINE, Some(tail_request.clone()), Value::Null, false),
+            (RECORD, None, session.clone(), false),
             (
                 OUTLINE,
-                Some(json!({"sessionID":"session","cursor":{"after":40,"through":2000}})),
-                Value::Null,
+                Some(tail_request),
+                page(40, 2000, None, vec![entry("last", 100)]),
                 false,
             ),
+            (RECORD, None, session, false),
         ],
         move |index| {
             if index != 3 {
@@ -254,26 +258,30 @@ fn user_message_outline_stops_at_its_overall_deadline_on_a_later_page() {
             false
         },
         async |backend, _| {
-            let lookup = backend.read_outline_for_jump();
-            tokio::pin!(lookup);
-            let reached = crate::runtime::timeout(
-                Duration::from_secs(5),
-                futures_lite::future::or(async { entered.recv().await.is_ok() }, async {
-                    let _ = (&mut lookup).await;
-                    false
-                }),
-            )
-            .await;
-            assert_eq!(reached, Some(true));
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(16)).await;
-            let result = crate::runtime::timeout(Duration::from_secs(1), lookup).await;
+            let mut outline = backend.outline_jump();
+            let error = {
+                let lookup = outline.read();
+                tokio::pin!(lookup);
+                let reached = crate::runtime::timeout(
+                    Duration::from_secs(5),
+                    futures_lite::future::or(async { entered.recv().await.is_ok() }, async {
+                        let _ = (&mut lookup).await;
+                        false
+                    }),
+                )
+                .await;
+                assert_eq!(reached, Some(true));
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(16)).await;
+                let result = crate::runtime::timeout(Duration::from_secs(1), lookup).await;
+                tokio::time::resume();
+                result.unwrap().unwrap_err()
+            };
             let _ = release.try_send(());
-            let error = result.unwrap().unwrap_err();
-            assert!(matches!(
-                error.downcast_ref::<Blocked>(),
-                Some(Blocked::Unavailable)
-            ));
+            assert!(error.is::<OutlineJumpTimeout>());
+            let result = outline.read().await.unwrap();
+            let ids: Vec<_> = result.entries.iter().map(|row| row.id.as_str()).collect();
+            assert_eq!(ids, ["first", "last"]);
         },
     );
 }

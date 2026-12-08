@@ -443,6 +443,7 @@
   "history.technical": "Inclure les outils et réflexions",
   "history.text": "Texte",
   "history.tool": "Outil",
+  "history.userJumpTimeout": "Délai de recherche du message dépassé. Relancez la commande pour reprendre.",
   "history.workspace": "Workspace entier",
   "hotkeys.action.app-tab": "Onglet d’application {index}",
   "hotkeys.action.aside-send": "Envoyer une question à part",

@@ -213,7 +213,9 @@ struct Passage {
 struct Jump {
     scope: std::rc::Rc<()>,
     position: Option<String>,
-    result: codenomad_client::Receiver<Option<String>>,
+    previous: bool,
+    manual_seq: u64,
+    lookup: navigation::JumpLookup,
 }
 
 impl Default for Reading {
@@ -428,6 +430,7 @@ impl Reading {
         self.top = None;
         self.passage = None;
         self.jump = None;
+        self.lookup = None;
         self.top_manual_seq = self.scroll_state.get().manual_seq;
         self.min_record_revision = self.min_record_revision.max(min_revision);
         self.resize_anchor = None;
@@ -441,6 +444,7 @@ impl Reading {
         self.top = None;
         self.passage = None;
         self.jump = None;
+        self.lookup = None;
         self.resize_anchor = None;
         self.frame_restore = None;
         self.end_wheel_gesture();

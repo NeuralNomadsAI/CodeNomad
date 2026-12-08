@@ -443,6 +443,7 @@
   "history.technical": "Include tools and thinking",
   "history.text": "Text",
   "history.tool": "Tool",
+  "history.userJumpTimeout": "Message lookup timed out. Repeat the command to resume.",
   "history.workspace": "Entire workspace",
   "hotkeys.action.app-tab": "App tab {index}",
   "hotkeys.action.aside-send": "Send side question",

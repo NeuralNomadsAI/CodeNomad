@@ -35,7 +35,7 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | Oturum sekmesi 1-9 | `Mod+Shift+1`'den `Mod+Shift+9`'ye kadar |
 | OpenCode | `Mod+Shift+L` |
 | Oturum geçmişini ara | `Mod+F` |
-| **Önceki Kullanıcı Mesajı** / **Sonraki Kullanıcı Mesajı**, istemin **Diğer eylemler** menüsünde de bulunur | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) veya `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
+| **Önceki Kullanıcı Mesajı** / **Sonraki Kullanıcı Mesajı**, istemin **Diğer eylemler** menüsünde de bulunur. Arama zaman aşımına uğrarsa devam etmek için aynı okuma konumunda komutu tekrarlayın. | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) veya `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
 | Sonraki/önceki arama sonucu (arama odaklı) | `Enter` / `Shift+Enter` |
 | İsteme odaklan / İstemi temizle | `Mod+P` / `Mod+K` |
 | Model / temsilci seçiciyi aç | `Mod+Shift+M` / `Mod+Shift+A` |

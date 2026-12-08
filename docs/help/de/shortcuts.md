@@ -35,7 +35,7 @@ Belegungen werden in CodeNomads UI-Konfiguration gespeichert und betreffen Clien
 | Sitzungs-Tab 1–9 | `Mod+Shift+1` bis `Mod+Shift+9` |
 | OpenCode | `Mod+Shift+L` |
 | Sitzungsverlauf durchsuchen | `Mod+F` |
-| **Vorherige Benutzernachricht** / **Nächste Benutzernachricht**, auch im Eingabemenü **Weitere Aktionen** | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) oder `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
+| **Vorherige Benutzernachricht** / **Nächste Benutzernachricht**, auch im Eingabemenü **Weitere Aktionen**. Nach Ablauf des Zeitlimits setzt derselbe Befehl die Suche an derselben Leseposition fort. | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) oder `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
 | Nächstes / vorheriges Suchergebnis (Suche fokussiert) | `Enter` / `Shift+Enter` |
 | Eingabe fokussieren / leeren | `Mod+P` / `Mod+K` |
 | Modell- / Agentenauswahl öffnen | `Mod+Shift+M` / `Mod+Shift+A` |

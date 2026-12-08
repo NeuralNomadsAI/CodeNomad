@@ -10,7 +10,7 @@ pub(super) mod native;
 pub mod ojson;
 mod project;
 
-use crate::{Shared, missions::reads, files};
+use crate::{Shared, files, missions::reads};
 use axum::{
     http::{StatusCode as Status, header},
     response::{IntoResponse, Response},
@@ -18,7 +18,12 @@ use axum::{
 use native::{Observer, same};
 use ojson::{J, PAGE_BYTES, obj, utf16_len};
 use serde_json::Value;
-use std::{collections::HashSet, path::Path, sync::{Arc, atomic::Ordering}, time::Duration};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 const OBSERVATION: Duration = Duration::from_secs(15);
@@ -35,7 +40,13 @@ fn foreign() -> Response {
     reads::unavailable(Status::BAD_GATEWAY, "plugin-unavailable")
 }
 
-async fn rpc(app: &crate::App, endpoint: &crate::opencode::Endpoint, dir: &str, input: &Value, passage: Option<&Value>) -> Result<J, ()> {
+async fn rpc(
+    app: &crate::App,
+    endpoint: &crate::opencode::Endpoint,
+    dir: &str,
+    input: &Value,
+    passage: Option<&Value>,
+) -> Result<J, ()> {
     let (route, input) = match passage {
         Some(source) => ("recurrenceCurrentPage", serde_json::json!({"source": source, "selector": input})),
         None => ("panelPage", input.clone()),
@@ -69,9 +80,9 @@ async fn rpc(app: &crate::App, endpoint: &crate::opencode::Endpoint, dir: &str, 
 fn same_header(a: &[(String, J)], b: &[(String, J)]) -> bool {
     a.len() == b.len()
         && a.iter().all(|(k, v)| {
-            b.iter().find(|(key, _)| key == k).is_some_and(|(_, w)| {
-                if k == "passage" { v == w } else { !matches!(v, J::O(_) | J::A(_)) && v == w }
-            })
+            b.iter()
+                .find(|(key, _)| key == k)
+                .is_some_and(|(_, w)| if k == "passage" { v == w } else { !matches!(v, J::O(_) | J::A(_)) && v == w })
         })
 }
 
@@ -81,7 +92,10 @@ pub async fn panel(app: Shared, id: String, input: Value) -> Response {
 
 async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Value>) -> Response {
     let Some(request) = context::request(&input) else {
-        return json(Status::BAD_REQUEST, &obj(vec![("available", J::Bool(false)), ("reason", J::s("invalid-request"))]));
+        return json(
+            Status::BAD_REQUEST,
+            &obj(vec![("available", J::Bool(false)), ("reason", J::s("invalid-request"))]),
+        );
     };
     let generation = app.inner.lock().unwrap().generation;
     let opened = match reads::open(&app, &id, false).await {
@@ -95,8 +109,9 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
     let source = if request.activity { "activity" } else { "marks" };
     let expected_passage = match passage.as_ref() {
         Some(value) => {
-            let Some(identity) = ojson::parse(value.to_string().as_bytes()).as_ref().and_then(context::passage)
-            else { return foreign() };
+            let Some(identity) = ojson::parse(value.to_string().as_bytes()).as_ref().and_then(context::passage) else {
+                return foreign();
+            };
             Some(identity)
         }
         None => None,
@@ -105,10 +120,12 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
     // Persisted context, in digest-pinned slices of one exact text.
     let mut cursor: Option<J> = None;
     let (mut text, mut length) = (String::new(), 0u64);
-    let (mut header, mut digest, mut characters): (Option<Vec<(String, J)>>, Option<String>, Option<u64>) = (None, None, None);
+    let (mut header, mut digest, mut characters): (Option<Vec<(String, J)>>, Option<String>, Option<u64>) =
+        (None, None, None);
     loop {
         if !opened.display.load(Ordering::Relaxed)
-            || !app.native.endpoint().is_some_and(|p| Arc::ptr_eq(&p, &opened.endpoint)) {
+            || !app.native.endpoint().is_some_and(|p| Arc::ptr_eq(&p, &opened.endpoint))
+        {
             return refusal("observation-unavailable");
         }
         let mut call = input.clone();
@@ -171,7 +188,13 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
             let chunk = piece.get("text").and_then(J::str).unwrap_or_default();
             let total = *characters.get_or_insert(n("characters"));
             let size = utf16_len(chunk) as u64;
-            if n("index") != 0 || n("offset") != length || total > ASSEMBLY || n("characters") != total || size == 0 || length + size > total {
+            if n("index") != 0
+                || n("offset") != length
+                || total > ASSEMBLY
+                || n("characters") != total
+                || size == 0
+                || length + size > total
+            {
                 return foreign();
             }
             text.push_str(chunk);
@@ -221,7 +244,10 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
             c.get("id").and_then(J::str) != request.mission.as_deref()
                 || field(c, "revision") != header_value("revision")
                 || count(c, &["actorPage", "offset"]) != Some(request.offset.unwrap_or(0).min(total))
-                || request.order.as_deref().is_some_and(|o| c.get("actorPage").and_then(|p| p.get("order")).and_then(J::str) != Some(o))
+                || request
+                    .order
+                    .as_deref()
+                    .is_some_and(|o| c.get("actorPage").and_then(|p| p.get("order")).and_then(J::str) != Some(o))
                 || context::DAMAGE.iter().any(|k| field(c, k) != header_value(k))
         }
         || !request.activity && {
@@ -308,7 +334,9 @@ fn observation(context: &J, mission: &project::Mission, activity: &project::Proj
         let roots: HashSet<&str> = capture
             .owned
             .iter()
-            .filter(|id| mission.actors.iter().any(|a| a.session == **id && same(Some(&a.location), Some(&capture.location))))
+            .filter(|id| {
+                mission.actors.iter().any(|a| a.session == **id && same(Some(&a.location), Some(&capture.location)))
+            })
             .map(String::as_str)
             .collect();
         let actor_of = |s: &str| -> Option<String> {
@@ -317,7 +345,10 @@ fn observation(context: &J, mission: &project::Mission, activity: &project::Proj
             }
             member_actor(s).filter(|a| family.state != "unknown" && roots.contains(a)).map(str::to_owned)
         };
-        let lists = [("form", capture.forms_observed, &capture.forms), ("permission", capture.permissions_observed, &capture.permissions)];
+        let lists = [
+            ("form", capture.forms_observed, &capture.forms),
+            ("permission", capture.permissions_observed, &capture.permissions),
+        ];
         for (kind, seen, list) in lists {
             if !seen {
                 continue;
@@ -325,7 +356,11 @@ fn observation(context: &J, mission: &project::Mission, activity: &project::Proj
             for request in list {
                 let sid = request.get("sessionID").and_then(J::str).unwrap_or_default();
                 if let Some(actor) = actor_of(sid) {
-                    items.push(obj(vec![("kind", J::s(kind)), ("request", request.clone()), ("actorSessionId", J::S(actor))]));
+                    items.push(obj(vec![
+                        ("kind", J::s(kind)),
+                        ("request", request.clone()),
+                        ("actorSessionId", J::S(actor)),
+                    ]));
                 }
             }
         }
@@ -383,7 +418,16 @@ fn observation(context: &J, mission: &project::Mission, activity: &project::Proj
         (
             "activity",
             obj(vec![
-                ("actors", J::A(observed.actors.iter().map(|(s, st)| obj(vec![("sessionId", J::s(s)), ("state", J::s(*st))])).collect())),
+                (
+                    "actors",
+                    J::A(
+                        observed
+                            .actors
+                            .iter()
+                            .map(|(s, st)| obj(vec![("sessionId", J::s(s)), ("state", J::s(*st))]))
+                            .collect(),
+                    ),
+                ),
                 ("family", obj(vec![("state", J::s(family_state)), ("members", J::A(members))])),
             ]),
         ),

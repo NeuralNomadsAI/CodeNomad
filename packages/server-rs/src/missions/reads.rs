@@ -25,6 +25,7 @@ const MAX_PLUGIN_CACHE_DIRS: usize = 256;
 
 struct CachedPluginEntry {
     workspace_path: PathBuf,
+    identity: String,
     project: String,
     canonical: String,
     at: Instant,
@@ -55,12 +56,21 @@ impl PluginReadCache {
         Self { buckets: Mutex::new(Vec::new()) }
     }
 
-    fn get(&self, endpoint: &Arc<opencode::Endpoint>, dir: &str, workspace_path: &FsPath) -> Option<(String, String)> {
+    fn get(
+        &self,
+        endpoint: &Arc<opencode::Endpoint>,
+        dir: &str,
+        workspace_path: &FsPath,
+        identity: &str,
+    ) -> Option<(String, String)> {
         let mut buckets = self.buckets.lock().unwrap();
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         let bucket = buckets.iter_mut().find(|b| b.matches(endpoint))?;
         let entry = bucket.entries.get(dir)?;
-        if entry.at.elapsed() >= PLUGIN_READ_CACHE_TTL || entry.workspace_path != workspace_path {
+        if entry.at.elapsed() >= PLUGIN_READ_CACHE_TTL
+            || entry.workspace_path != workspace_path
+            || entry.identity != identity
+        {
             bucket.entries.remove(dir);
             bucket.order.retain(|d| d != dir);
             return None;
@@ -73,6 +83,7 @@ impl PluginReadCache {
         endpoint: &Arc<opencode::Endpoint>,
         dir: &str,
         workspace_path: &FsPath,
+        identity: &str,
         project: &str,
         canonical: &str,
     ) {
@@ -104,6 +115,7 @@ impl PluginReadCache {
             dir.to_owned(),
             CachedPluginEntry {
                 workspace_path: workspace_path.to_path_buf(),
+                identity: identity.to_owned(),
                 project: project.to_owned(),
                 canonical: canonical.to_owned(),
                 at: Instant::now(),
@@ -158,9 +170,23 @@ fn valid(s: &str, max: usize) -> bool {
 fn digest(s: &str) -> bool {
     s.len() == 43 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
+type ReadSlot = Arc<tokio::sync::OwnedSemaphorePermit>;
+
+async fn read_files<T: Send + 'static>(
+    slot: &ReadSlot,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let slot = Arc::clone(slot);
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        read()
+    })
+    .await
+}
+
 /// The owned Location's active plugin (reference `readMissionPlugin` preamble).
-pub(crate) struct Opened<'a> {
-    pub slot: tokio::sync::SemaphorePermit<'a>,
+pub(crate) struct Opened {
+    pub slot: ReadSlot,
     pub workspace: crate::Workspace,
     pub dir: String,
     pub project: String,
@@ -170,7 +196,7 @@ pub(crate) struct Opened<'a> {
     pub display: Arc<std::sync::atomic::AtomicBool>,
     pub from_cache: bool,
 }
-pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Result<Opened<'a>, Response> {
+pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Opened, Response> {
     if !app.mission_reads {
         return Err(unavailable(Status::OK, "host-unavailable"));
     }
@@ -180,26 +206,28 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
     let Some(dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
+    // Blocking filesystem reads retain their permit until the worker exits, even on timeout.
+    let slots = if compact { &app.mission_panel_slots } else { &app.mission_read_slot };
+    let Ok(Ok(slot)) = tokio::time::timeout(READ_SLOT_BUDGET, slots.clone().acquire_owned()).await else {
+        return Err(retryable_read("read-busy"));
+    };
+    let slot = Arc::new(slot);
     let checked = workspace.clone();
-    let Ok(Some(initial)) = tokio::task::spawn_blocking(move || {
+    let Ok(Some(initial)) = read_files(&slot, move || {
+        let identity = files::host_identity(&checked.path).ok()?;
         files::root(&checked).ok()?;
-        files::host_identity(&checked.path).ok()
+        Some(identity)
     })
     .await
     else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
     let display = fence::capture_display(&fence::identity(&workspace.path));
-    // Small panel pages have an independent pool from full maps and activity aggregation.
-    let slots = if compact { &app.mission_panel_slots } else { &app.mission_read_slot };
-    let Ok(Ok(slot)) = tokio::time::timeout(READ_SLOT_BUDGET, slots.acquire()).await else {
-        return Err(retryable_read("read-busy"));
-    };
     let Some(endpoint) = app.native.endpoint() else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
     let (project, canonical, from_cache) =
-        if let Some((project, canonical)) = plugin_cache().get(&endpoint, &dir, &workspace.path) {
+        if let Some((project, canonical)) = plugin_cache().get(&endpoint, &dir, &workspace.path, &initial) {
             (project, canonical, true)
         } else {
             let resolved =
@@ -208,11 +236,14 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
                     .map_err(|_| unavailable(Status::OK, "workspace-unavailable"))?;
             let resolved_dir = resolved["directory"].as_str().map(str::to_owned);
             let expected = workspace.path.clone();
-            let owns_root = tokio::task::spawn_blocking(move || {
+            let expected_identity = initial.clone();
+            let owns_root = read_files(&slot, move || {
                 resolved_dir
                     .as_deref()
                     .and_then(|v| crate::bench::checked_fixture_path(FsPath::new(v)).and_then(dunce::canonicalize).ok())
-                    == Some(expected)
+                    .as_ref()
+                    == Some(&expected)
+                    && files::host_identity(&expected).ok().as_ref() == Some(&expected_identity)
             })
             .await
             .unwrap_or(false);
@@ -226,7 +257,7 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
                 return Err(unavailable(Status::OK, "workspace-unavailable"));
             };
             active_plugin(app, &endpoint, &dir).await.map_err(|reason| unavailable(Status::OK, reason))?;
-            plugin_cache().remember(&endpoint, &dir, &workspace.path, &project, &canonical);
+            plugin_cache().remember(&endpoint, &dir, &workspace.path, &initial, &project, &canonical);
             (project, canonical, false)
         };
     Ok(Opened { slot, workspace, dir, project, initial: Some(initial), canonical, endpoint, display, from_cache })
@@ -283,7 +314,7 @@ async fn read(app: Shared, id: String, method: &'static str, input: Value, max: 
 
 async fn read_inner(app: Shared, id: String, method: &'static str, input: Value, max: usize) -> Response {
     let compact = method == "panelPage";
-    let Opened { slot: _slot, workspace, dir, project, canonical, initial, endpoint, display, from_cache } =
+    let Opened { slot, workspace, dir, project, canonical, initial, endpoint, display, from_cache } =
         match open(&app, &id, compact).await {
             Ok(opened) => opened,
             Err(refused) => return refused,
@@ -310,7 +341,7 @@ async fn read_inner(app: Shared, id: String, method: &'static str, input: Value,
         return unavailable(Status::OK, reason);
     };
     let path = workspace.path.clone();
-    let identity = tokio::task::spawn_blocking(move || files::host_identity(&path).ok()).await.ok().flatten();
+    let identity = read_files(&slot, move || files::host_identity(&path).ok()).await.ok().flatten();
     let Ok(after) = app.workspace(&id) else {
         return unavailable(Status::NOT_FOUND, "workspace-unavailable");
     };
@@ -821,6 +852,27 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
     }
 
+    #[tokio::test]
+    async fn cancelling_a_filesystem_read_keeps_its_slot_until_the_worker_exits() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let slot = Arc::new(slots.clone().acquire_owned().await.unwrap());
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let mut wait = Box::pin(read_files(&slot, move || {
+            let _ = entered.send(());
+            held.recv().unwrap();
+        }));
+        tokio::select! {
+            entry = started => entry.unwrap(),
+            _ = &mut wait => panic!("worker ended before the request was cancelled"),
+        }
+        drop(wait);
+        drop(slot);
+        assert!(slots.try_acquire().is_err());
+        release.send(()).unwrap();
+        let _slot = tokio::time::timeout(Duration::from_secs(3), slots.acquire()).await.unwrap().unwrap();
+    }
+
     #[test]
     fn plugin_read_cache_order_stays_bounded_across_forget_expiry_and_refresh_cycles() {
         let cache = PluginReadCache::new();
@@ -835,39 +887,41 @@ mod tests {
 
         // Repeated forget + remember and workspace mismatch removals must never leak into `order`.
         for i in 0..500 {
-            cache.remember(&ep, "/hot", &ws_a, "p", "/hot");
+            cache.remember(&ep, "/hot", &ws_a, "original-root", "p", "/hot");
             if i % 2 == 0 {
                 cache.forget(&ep, "/hot");
             } else {
                 // Mismatched workspace path evicts both `entries` and `order`.
-                assert!(cache.get(&ep, "/hot", &ws_b).is_none());
+                assert!(cache.get(&ep, "/hot", &ws_b, "original-root").is_none());
             }
         }
-        cache.remember(&ep, "/hot", &ws_a, "p", "/hot");
+        cache.remember(&ep, "/hot", &ws_a, "original-root", "p", "/hot");
         {
             let buckets = cache.buckets.lock().unwrap();
             let bucket = buckets.iter().find(|b| b.matches(&ep)).unwrap();
             assert_eq!(bucket.entries.len(), 1);
             assert_eq!(bucket.order.len(), 1);
         }
+        assert_eq!(cache.get(&ep, "/hot", &ws_a, "original-root"), Some(("p".into(), "/hot".into())));
+        assert!(cache.get(&ep, "/hot", &ws_a, "replacement-root").is_none());
 
         // Filling to capacity after refreshing an entry must evict the true oldest, not the refreshed live entry.
         cache.forget(&ep, "/hot");
         for i in 0..MAX_PLUGIN_CACHE_DIRS {
             let dir = format!("/d/{i}");
-            cache.remember(&ep, &dir, &ws_a, &format!("p_{i}"), &dir);
+            cache.remember(&ep, &dir, &ws_a, "original-root", &format!("p_{i}"), &dir);
         }
         // Refresh /d/0 so /d/1 becomes the oldest.
-        cache.remember(&ep, "/d/0", &ws_a, "p_0_new", "/d/0");
-        cache.remember(&ep, "/d/new", &ws_a, "p_new", "/d/new");
+        cache.remember(&ep, "/d/0", &ws_a, "original-root", "p_0_new", "/d/0");
+        cache.remember(&ep, "/d/new", &ws_a, "original-root", "p_new", "/d/new");
         {
             let buckets = cache.buckets.lock().unwrap();
             let bucket = buckets.iter().find(|b| b.matches(&ep)).unwrap();
             assert_eq!(bucket.entries.len(), MAX_PLUGIN_CACHE_DIRS);
             assert_eq!(bucket.order.len(), MAX_PLUGIN_CACHE_DIRS);
         }
-        assert_eq!(cache.get(&ep, "/d/0", &ws_a), Some(("p_0_new".into(), "/d/0".into())));
-        assert!(cache.get(&ep, "/d/1", &ws_a).is_none(), "true oldest entry must be evicted");
-        assert!(cache.get(&ep, "/d/new", &ws_a).is_some());
+        assert_eq!(cache.get(&ep, "/d/0", &ws_a, "original-root"), Some(("p_0_new".into(), "/d/0".into())));
+        assert!(cache.get(&ep, "/d/1", &ws_a, "original-root").is_none(), "true oldest entry must be evicted");
+        assert!(cache.get(&ep, "/d/new", &ws_a, "original-root").is_some());
     }
 }
