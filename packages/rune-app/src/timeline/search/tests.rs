@@ -1082,3 +1082,150 @@ fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
         "Down on the closed scope trigger must not trigger search-next-result"
     );
 }
+
+#[test]
+fn dropped_search_preview_and_destination_channels_surface_errors_instead_of_hanging() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        let m = state(s);
+        m.open = true;
+        m.text = "needle".into();
+        m.query = TextEdit::new("needle");
+        let (cancel, _cancelled) = bounded(1);
+        let (out, complete) = bounded(1);
+        drop(out);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        assert!(poll(s, 0.5, tx));
+        assert!(state(s).flight.is_none());
+        assert!(state(s).error);
+
+        let (p_cancel, _p_cancelled) = bounded(1);
+        let (p_out, p_inbox) = bounded(1);
+        drop(p_out);
+        state(s).preview.fixture_flight(p_cancel, p_inbox);
+        assert!(preview::poll(s));
+        assert!(!state(s).preview.pending());
+        assert!(state(s).preview.failed);
+
+        let (d_cancel, _d_cancelled) = bounded(1);
+        let (d_out, d_inbox) = bounded(1);
+        drop(d_out);
+        state(s).destination = Some((d_cancel, d_inbox));
+        assert!(settle_destination(s, tx));
+        assert!(state(s).destination.is_none());
+        assert!(state(s).open_error);
+    });
+}
+
+#[test]
+fn pressing_next_during_debounce_flushes_valid_query_immediately() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("terminal");
+        query_changed(s, tx);
+        assert!(state(s).due.is_some_and(|d| d > 0.0));
+        move_match(s, tx, true);
+        assert_eq!(state(s).due, Some(0.0));
+
+        // Queries below the minimum length must remain unscheduled.
+        state(s).query = TextEdit::new("ab");
+        query_changed(s, tx);
+        let before = state(s).due;
+        move_match(s, tx, true);
+        assert_eq!(state(s).due, before);
+    });
+}
+
+#[test]
+fn indexed_marker_match_handles_exact_kind_fallback_and_large_marker_lists() {
+    use codenomad_client::timeline::MarkerKind;
+    use rune_theme_codenomad::timeline::SearchMark;
+
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    let mk = |message: &str, kind: MarkerKind, ord: u64| super::super::Marker {
+        id: format!("{message}:{kind:?}:{ord}:false"),
+        message: message.into(),
+        kind,
+        ordinal: ord,
+        continued: false,
+        omitted_before: false,
+        tool: None,
+        pending: false,
+    };
+    let mut markers = Vec::with_capacity(5_020);
+    // Message with both text and tool markers: text hit must NOT mark tool markers.
+    markers.push(mk("mixed", MarkerKind::Assistant, 0));
+    for i in 0..20 {
+        markers.push(mk("mixed", MarkerKind::Tool, i));
+    }
+    // Message where tool hit has no visible Tool marker: falls back to its Assistant marker.
+    markers.push(mk("fallback", MarkerKind::Assistant, 0));
+    // Filler markers to exercise large-transcript lookup.
+    for i in 0..5_000 {
+        markers.push(mk(&format!("fill-{i}"), MarkerKind::Tool, 0));
+    }
+    s.transcript_display.timeline.markers = markers;
+    let m = state(&mut s);
+    m.open = true;
+    m.text = "needle".into();
+    m.selected = Some(0);
+    m.results = Some(Ranked::Ranked {
+        version: 1,
+        capped: false,
+        examined_before: 0,
+        exclusions: Vec::new(),
+        page: Page {
+            hits: vec![
+                hit("here", "mixed", Kind::Text, 0),
+                hit("here", "fallback", Kind::Tool, 1),
+                hit("other", "fill-0", Kind::Tool, 0),
+            ],
+            cursor: None,
+            scanned: 3,
+            skipped: 0,
+        },
+    });
+    assert_eq!(
+        marker_match(&s, &s.transcript_display.timeline.markers[0]),
+        SearchMark::Active
+    );
+    assert_eq!(
+        marker_match(&s, &s.transcript_display.timeline.markers[1]),
+        SearchMark::None
+    );
+    assert_eq!(
+        marker_match(&s, &s.transcript_display.timeline.markers[21]),
+        SearchMark::Match
+    );
+    assert_eq!(
+        marker_match(&s, &s.transcript_display.timeline.markers[22]),
+        SearchMark::None
+    );
+    // Scanning all 5,022 markers reuses the cached index in O(1) per marker.
+    let mut matched = 0usize;
+    for marker in &s.transcript_display.timeline.markers {
+        if marker_match(&s, marker) != SearchMark::None {
+            matched += 1;
+        }
+    }
+    assert_eq!(matched, 2);
+}

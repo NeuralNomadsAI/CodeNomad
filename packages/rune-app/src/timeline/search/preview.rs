@@ -26,6 +26,11 @@ impl Preview {
     pub(super) fn pending(&self) -> bool {
         self.flight.is_some()
     }
+
+    #[cfg(test)]
+    pub(super) fn fixture_flight(&mut self, cancel: Sender<()>, inbox: Receiver<Result<Body>>) {
+        self.flight = Some((cancel, inbox));
+    }
 }
 
 pub(super) fn age(at: u64, now: u64) -> String {
@@ -121,17 +126,20 @@ pub(super) fn start(s: &mut State, hit: Hit, tx: &mut rune::Tx) {
 
 pub(super) fn poll(s: &mut State) -> bool {
     let preview = &mut super::state(s).preview;
-    let Some(result) = preview
-        .flight
-        .as_ref()
-        .and_then(|(_, inbox)| inbox.try_recv().ok())
-    else {
-        return false;
-    };
-    preview.flight = None;
-    match result {
-        Ok(body) => preview.body = Some(body),
-        Err(_) => preview.failed = true,
+    match preview.flight.as_ref().map(|(_, inbox)| inbox.try_recv()) {
+        Some(Ok(result)) => {
+            preview.flight = None;
+            match result {
+                Ok(body) => preview.body = Some(body),
+                Err(_) => preview.failed = true,
+            }
+            true
+        }
+        Some(Err(codenomad_client::TryRecvError::Closed)) => {
+            preview.flight = None;
+            preview.failed = true;
+            true
+        }
+        Some(Err(codenomad_client::TryRecvError::Empty)) | None => false,
     }
-    true
 }
