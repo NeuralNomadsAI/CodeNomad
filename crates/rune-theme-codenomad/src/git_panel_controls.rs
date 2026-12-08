@@ -51,23 +51,6 @@ pub fn icon_button<S: 'static>(
         .build()
 }
 
-pub(crate) fn icon_button_mirrored<S: 'static>(
-    glyph: &'static Glyph,
-    name: impl Into<String>,
-    disabled: bool,
-    active: Option<bool>,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
-        .control_size(ControlSize::Small)
-        .surface(IconButtonSurface::Ghost)
-        .mirror_in_rtl(true)
-        .disabled(disabled)
-        .disabled_opacity(0.45)
-        .on_press_tx(press)
-        .build()
-}
-
 pub fn toolbar_icon_button<S: 'static>(
     glyph: &'static Glyph,
     name: impl Into<String>,
@@ -462,21 +445,15 @@ pub fn session_worktree_bar<S: 'static>(
     let toggle_action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        crate::icon_button::IconButton::toggle(
-            &crate::workspace_tree::icons::CHEVRON_RIGHT,
-            aria_label,
-            props.open,
-        )
-        .custom_glyph(crate::disclosure::selector_chevron(props.open, 12.0))
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
-        .key(crate::composer::WORKTREE_TRIGGER)
-        .size(h)
-        .disabled(props.disabled)
-        .activate_on_space(false)
-        .on_press_rc(toggle_action)
-        .build()
-        .role("combobox")
-        .motion(rune::Spring::NONE)
+        crate::disclosure::selector_button(&aria_label, props.open, 12.0)
+            .key(crate::composer::WORKTREE_TRIGGER)
+            .size(h)
+            .disabled(props.disabled)
+            .activate_on_space(false)
+            .on_press_rc(toggle_action)
+            .build()
+            .role("combobox")
+            .motion(rune::Spring::NONE)
     } else {
         crate::composer::selector_trigger(
             crate::composer::Selector {

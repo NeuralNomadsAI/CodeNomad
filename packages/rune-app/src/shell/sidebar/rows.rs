@@ -10,7 +10,7 @@ use rune_theme_codenomad::{
     action_menu, catalogue,
     layout::{self, Layout},
     shell::{
-        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, TRASH},
+        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, TRASH},
         notices::sidebar::{self as theme, RowActionTone, SessionRowSlots},
     },
 };
@@ -146,6 +146,27 @@ pub(super) fn session_list_items(
                 } else {
                     (base_aria, base_title)
                 };
+                let can_clear = |s: &State, id: &str| {
+                    matches!(
+                        workspace::session_badge_state(s, id),
+                        Some(
+                            workspace::SessionRowStatus::Idle
+                                | workspace::SessionRowStatus::Interrupted
+                        )
+                    )
+                };
+                let thread =
+                    || std::iter::once(&id).chain(entry.descendants.iter().map(|(id, _)| id));
+                let mark_read = thread().any(|id| can_clear(s, id)).then(|| {
+                    let ids = thread().cloned().collect::<Vec<_>>();
+                    Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
+                        for id in &ids {
+                            if can_clear(s, id) && workspace::clear_session_badge(s, id) {
+                                tx.instant();
+                            }
+                        }
+                    })) as Rc<dyn Fn(&mut State, &mut Tx)>
+                });
                 let expand_id = id.clone();
                 Some(theme::row_expander(
                     &format!("session-expand-{id}"),
@@ -153,6 +174,10 @@ pub(super) fn session_list_items(
                     activity.highest_kind(),
                     &aria,
                     &tip,
+                    Some(theme::MarkTreeRead {
+                        label: row_labels.mark_tree_read,
+                        action: mark_read,
+                    }),
                     screen::action_tx(&s.input_scope, move |s, _tx| {
                         session_actions::toggle_expanded(s, expand_id.clone())
                     }),
@@ -264,16 +289,15 @@ pub(super) fn session_list_items(
                 let del_key = format!("session-delete-{id}");
                 let del_return = del_key.clone();
                 let actions = vec![
-                    theme::row_action(
+                    theme::row_favorite(
                         &format!("session-favorite-{id}"),
-                        &STAR,
                         if favorite {
                             row_labels.favorite_remove
                         } else {
                             row_labels.favorite_add
                         },
                         fav_disabled,
-                        RowActionTone::Toggle(favorite),
+                        favorite,
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             session_actions::toggle_favorite(s, fav_id.clone(), tx)
                         }),

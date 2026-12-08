@@ -116,15 +116,15 @@ pub(crate) fn panel_body<S: 'static>(
                     }
                 }) as Rc<dyn Fn(&mut S, &mut Tx)>
             });
-            mtheme::row_chevron(
+            shell::notices::sidebar::row_expander(
+                &key,
                 expanded,
-                row_highlighted,
                 ui.child_activity(item),
                 chevron_label,
-                Some(mtheme::ChevronRead {
-                    key: key.clone(),
+                chevron_label,
+                Some(shell::notices::sidebar::MarkTreeRead {
                     label: t("sessionList.expand.markRead"),
-                    on_mark,
+                    action: on_mark,
                 }),
                 move |state, _tx| {
                     if let Some(panel) = scoped_expand.get(state).0 {
@@ -132,7 +132,6 @@ pub(crate) fn panel_body<S: 'static>(
                     }
                 },
             )
-            .key(key)
         });
         let desc = row_description(row_status, item, programming);
         list = list.child(mtheme::mission_row(

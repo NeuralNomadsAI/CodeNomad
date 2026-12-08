@@ -47,7 +47,7 @@ pub use reader::{
     reader_open_conversation_button, reader_section_heading, reader_status_line, reader_task_link,
     reader_technical_meta,
 };
-pub use rows::{ChevronRead, empty_state, mission_row, row_chevron, task_row};
+pub use rows::{empty_state, mission_row, task_row};
 pub use rune::Icon as Glyph;
 
 const TASK_STATUS_ICON_SIZE: f32 = 14.0;

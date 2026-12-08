@@ -1,6 +1,72 @@
 use super::{click, english, find_node, ready_project_state, settle, test_backend};
 use crate::{State, backend::Backend, catalog::Session, strings, workspace};
 use rune::{Cx, El, Env, Runtime};
+
+#[test]
+fn parent_chevron_marks_unread_descendants_without_clearing_active_work() {
+    let mut state = ready_project_state();
+    let project = state.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = test_backend(&project.id, "session");
+    backend.replace_session_children(
+        &project,
+        [
+            ("unread", "session"),
+            ("archived", "session"),
+            ("working", "unread"),
+        ]
+        .map(|(id, parent)| codenomad_client::http::ChildSession {
+            id: id.into(),
+            title: id.into(),
+            parent_id: parent.into(),
+            updated: 1,
+        }),
+    );
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "archived", true);
+    state.screen.launcher_mut().unwrap().connection = Some(backend);
+    for (id, parent, status) in [
+        ("session", None, workspace::SessionRowStatus::Idle),
+        ("unread", Some("session"), workspace::SessionRowStatus::Idle),
+        (
+            "archived",
+            Some("session"),
+            workspace::SessionRowStatus::Idle,
+        ),
+        (
+            "working",
+            Some("unread"),
+            workspace::SessionRowStatus::Working,
+        ),
+    ] {
+        workspace::fixture_session_marker(&mut state, id, parent, status);
+    }
+
+    let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    for id in ["session", "unread", "archived"] {
+        assert_eq!(
+            workspace::session_badge_state(&rt.state, id),
+            Some(workspace::SessionRowStatus::Idle),
+        );
+    }
+    let (x, y) = rt.find("session-expand-session").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(rt.popup_menu().is_some());
+    rt.resolve_popup(Some("mark-read")).unwrap();
+    settle(&mut rt);
+    assert_eq!(workspace::session_badge_state(&rt.state, "session"), None);
+    assert_eq!(workspace::session_badge_state(&rt.state, "unread"), None);
+    assert_eq!(workspace::session_badge_state(&rt.state, "archived"), None);
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "working"),
+        Some(workspace::SessionRowStatus::Working),
+    );
+    assert!(rt.find("session-unread").is_none());
+}
+
 #[test]
 fn chevron_only_when_session_has_visible_active_subsessions() {
     let mut state = ready_project_state();

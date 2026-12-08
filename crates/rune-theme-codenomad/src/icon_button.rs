@@ -12,7 +12,7 @@
 //! Geometry, surface fill, border, RTL mirroring, disabled state, keyboard activation, and
 //! reveal-on-row-hover isolation are orthogonal options rather than separate templates.
 use crate::{
-    Length, kit,
+    Length, Space, kit,
     layout::{self, enter_action},
     primitives::{TxAction, enter_or_space_action},
     tokens,
@@ -92,7 +92,9 @@ pub struct IconButton<S: 'static> {
     use_label_as_help: bool,
     description: Option<String>,
     template: IconButtonTemplate,
+    active_fill: bool,
     toggle_aria: ToggleAria,
+    expanded: Option<bool>,
     surface: IconButtonSurface,
     control_size: Option<ControlSize>,
     dimensions: Option<(f32, f32)>,
@@ -102,6 +104,8 @@ pub struct IconButton<S: 'static> {
     disabled_opacity: f32,
     force_hovered: bool,
     rest_ink: Option<Color>,
+    fixed_ink: Option<Color>,
+    caption: Option<El>,
     focusable_when_disabled: bool,
     mirror_in_rtl: bool,
     activate_on_space: bool,
@@ -141,7 +145,9 @@ impl<S: 'static> IconButton<S> {
             use_label_as_help: true,
             description: None,
             template,
+            active_fill: true,
             toggle_aria: ToggleAria::Checked,
+            expanded: None,
             surface: IconButtonSurface::Ghost,
             control_size: Some(ControlSize::Small),
             dimensions: None,
@@ -151,6 +157,8 @@ impl<S: 'static> IconButton<S> {
             disabled_opacity: 0.5,
             force_hovered: false,
             rest_ink: None,
+            fixed_ink: None,
+            caption: None,
             focusable_when_disabled: false,
             mirror_in_rtl: false,
             activate_on_space: true,
@@ -225,6 +233,21 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
+    pub(crate) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
+    pub(crate) fn without_active_fill(mut self) -> Self {
+        self.active_fill = false;
+        self
+    }
+
+    pub(crate) fn caption(mut self, caption: El) -> Self {
+        self.caption = Some(caption);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -242,6 +265,11 @@ impl<S: 'static> IconButton<S> {
 
     pub(crate) fn rest_ink(mut self, color: Color) -> Self {
         self.rest_ink = Some(color);
+        self
+    }
+
+    pub(crate) fn fixed_ink(mut self, color: Color) -> Self {
+        self.fixed_ink = Some(color);
         self
     }
 
@@ -328,8 +356,9 @@ impl<S: 'static> IconButton<S> {
         };
         let icon_size = self.icon_size.unwrap_or(default_icon);
         let radius = self.radius.unwrap_or(default_radius);
-        let active_toggle =
-            matches!(self.template, IconButtonTemplate::Toggle(true)) && !self.disabled;
+        let active_toggle = self.active_fill
+            && matches!(self.template, IconButtonTemplate::Toggle(true))
+            && !self.disabled;
 
         let (rest_fill, hover_fill, press_fill, rest_ink, lit_ink) = if active_toggle {
             let (active_bg, active_hover) = t.icon_toggle_active_fills();
@@ -367,11 +396,11 @@ impl<S: 'static> IconButton<S> {
             }
         };
 
-        let rest_ink = if !active_toggle && !self.disabled {
-            self.rest_ink.unwrap_or(rest_ink)
-        } else {
-            rest_ink
-        };
+        let rest_ink = self
+            .fixed_ink
+            .or(self.rest_ink.filter(|_| !active_toggle && !self.disabled))
+            .unwrap_or(rest_ink);
+        let lit_ink = self.fixed_ink.unwrap_or(lit_ink);
         let (rest_fill, rest_ink) = if self.force_hovered && !self.disabled {
             (hover_fill, lit_ink)
         } else {
@@ -397,13 +426,20 @@ impl<S: 'static> IconButton<S> {
 
         let mut btn = row()
             .role("button")
-            .size(width, height)
             .center()
             .radius(radius)
             .label(self.label.clone())
             .disabled(self.disabled)
             .focusable(!self.disabled || self.focusable_when_disabled)
             .fill(rest_fill);
+        btn = if self.caption.is_some() {
+            btn.h(height)
+                .min_w(width)
+                .px(t.space(Space::Sm).px())
+                .gap(t.space(Space::Xs).px())
+        } else {
+            btn.size(width, height)
+        };
 
         if let Some(key) = self.key {
             btn = btn.key(key);
@@ -425,6 +461,9 @@ impl<S: 'static> IconButton<S> {
                 ToggleAria::Expanded => btn.expanded(on),
             };
         }
+        if let Some(open) = self.expanded {
+            btn = btn.expanded(open);
+        }
         if let Some(border_width) = self.surface.border_width() {
             btn = btn
                 .border(border_width, t.color("border-base"))
@@ -441,7 +480,7 @@ impl<S: 'static> IconButton<S> {
             );
         }
 
-        btn = btn.child(glyph_el);
+        btn = btn.child(glyph_el).children(self.caption);
 
         if self.disabled {
             btn.opacity(self.disabled_opacity)

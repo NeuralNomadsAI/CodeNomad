@@ -1,8 +1,8 @@
 //! Shared animated disclosure and selector chevrons matching Solid `.disclosure-chevron`
 //! and `.selector-trigger-icon` (`transition: transform 150ms ease`, reduced-motion snap).
 
-use crate::{kit, layout};
-use rune::{El, Icon, Spring, icon};
+use crate::{icon_button::IconButton, kit, layout, workspace_tree::icons};
+use rune::{El, Spring, icon};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Critically-damped spring driven by `.disclosure-chevron`'s generated CSS duration token.
@@ -12,40 +12,39 @@ fn spring() -> Spring {
 
 /// Animated 90° disclosure chevron (`>` → `v`), keeping Solid's default non-mirrored RTL turn.
 pub(crate) fn chevron(open: bool, size: f32) -> El {
-    glyph(
-        &crate::workspace_tree::icons::CHEVRON_RIGHT,
-        open,
-        size,
-        false,
-    )
+    icon(&icons::CHEVRON_RIGHT, size)
+        .key("disclosure-chevron")
+        .icon_rotation(if open { FRAC_PI_2 } else { 0.0 })
+        .motion(spring())
+        .a11y_hidden()
 }
 
 /// Animated 90° disclosure chevron (`>` → `v`) mirrored in RTL (closed points left, open points down).
 pub(crate) fn chevron_rtl(open: bool, size: f32) -> El {
-    glyph(
-        &crate::workspace_tree::icons::CHEVRON_RIGHT,
-        open,
-        size,
-        true,
-    )
+    chevron(open, size).mirror_in_rtl()
 }
 
-/// Animated 90° disclosure turn for a right-pointing glyph, optionally mirrored in RTL.
-pub(crate) fn glyph(icon_glyph: &'static Icon, open: bool, size: f32, mirror_rtl: bool) -> El {
-    let mut arrow = icon(icon_glyph, size)
-        .key("disclosure-chevron")
-        .icon_rotation(if open { FRAC_PI_2 } else { 0.0 })
-        .motion(spring())
-        .a11y_hidden();
-    if mirror_rtl {
-        arrow = arrow.mirror_in_rtl();
-    }
-    arrow
+pub(crate) fn transcript_chevron(open: bool) -> El {
+    chevron_rtl(open, 12.0).color(kit(layout::dark()).c.icon_muted)
+}
+
+pub(crate) fn button<S: 'static>(label: &str, open: bool, size: f32) -> IconButton<S> {
+    arrow_button(label, open, chevron(open, size))
+}
+
+pub(crate) fn selector_button<S: 'static>(label: &str, open: bool, size: f32) -> IconButton<S> {
+    arrow_button(label, open, selector_chevron(open, size))
+}
+
+fn arrow_button<S: 'static>(label: &str, open: bool, arrow: El) -> IconButton<S> {
+    IconButton::action(&icons::CHEVRON_RIGHT, label)
+        .custom_glyph(arrow)
+        .expanded(open)
 }
 
 /// Animated 180° selector chevron (`v` → `^`) for combobox/select triggers and dock toggles.
 pub(crate) fn selector_chevron(open: bool, size: f32) -> El {
-    icon(&crate::workspace_tree::icons::CHEVRON_DOWN, size)
+    icon(&icons::CHEVRON_DOWN, size)
         .key("selector-chevron")
         .icon_rotation(if open { PI } else { 0.0 })
         .motion(spring())
@@ -74,13 +73,10 @@ mod tests {
     fn render(s: &Toggle, cx: &mut Cx<Toggle>) -> El {
         layout::render_with_dark(cx, true, |_| {
             let arrow = match s.variant {
-                Variant::Right { mirror_rtl } => glyph(
-                    &crate::workspace_tree::icons::CHEVRON_RIGHT,
-                    s.open,
-                    14.0,
-                    mirror_rtl,
-                )
-                .color(Color::WHITE),
+                Variant::Right { mirror_rtl: true } => {
+                    chevron_rtl(s.open, 14.0).color(Color::WHITE)
+                }
+                Variant::Right { mirror_rtl: false } => chevron(s.open, 14.0).color(Color::WHITE),
                 Variant::Selector => selector_chevron(s.open, 12.0).color(Color::WHITE),
             };
             let mut root = col().size(120.0, 120.0).child(arrow);

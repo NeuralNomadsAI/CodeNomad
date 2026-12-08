@@ -358,76 +358,34 @@ pub fn filter_scope_row(main_cb: El, subsessions_cb: El) -> El {
         .child(subsessions_cb)
 }
 
-/// Square `Favorites only` toggle button sharing the standard `.icon-toggle` active surface tint.
+/// Labeled favorites filter.
 pub fn filter_favorites_toggle<S: 'static>(
     key: &str,
     label: &str,
     active: bool,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let (fill, hover_bg, border, ink) = if active {
-        let (active_bg, active_hover) = t.icon_toggle_active_fills();
-        (
-            active_bg,
-            active_hover,
-            t.color("border-base"),
-            t.color("text-primary"),
-        )
-    } else {
-        (
-            t.color("surface-control"),
-            t.color("surface-hover"),
-            t.color("border-base"),
-            t.color("text-secondary"),
-        )
-    };
-    let toggle = Rc::new(on_toggle);
-    let key_toggle = toggle.clone();
-    row()
+    let t = tokens(layout::dark());
+    crate::favorite_star::toggle(label, active)
         .key(key)
-        .role("button")
-        .checked(active)
-        .label(label)
-        .focusable(true)
-        .items_center()
-        .min_h(t.length(Length::ControlSmall).px())
-        .px(t.space(Space::Sm).px())
-        .gap(t.space(Space::Xs).px())
-        .fill(fill)
-        .hover(hover_bg)
-        .border(1.0, border)
-        .border_layout()
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(
-            rune::icon(&icons::STAR, MENU_ITEM_GLYPH)
-                .color(ink)
-                .a11y_hidden(),
-        )
-        .child(
+        .size(t.length(Length::ControlSmall).px())
+        .icon_size(MENU_ITEM_GLYPH)
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: t.metric("tabActive", "borderBottomWidth").px(),
+        })
+        .focus_ring_role("accent-primary")
+        .no_help()
+        .caption(
             text(label)
                 .text_role(TextRole::Small)
-                .color(ink)
+                .color(t.color("text-secondary"))
                 .truncate()
-                .min_w(0.0),
+                .min_w(0.0)
+                .a11y_hidden(),
         )
-        .on_press_tx(move |s, tx| toggle(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s, tx);
-            }
-            true
-        })
+        .on_press_tx(on_toggle)
+        .build()
 }
 
 /// Footer row pairing `Favorites only` toggle on the leading side and `Reset` on the trailing side.

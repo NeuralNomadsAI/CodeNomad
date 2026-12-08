@@ -25,7 +25,7 @@ pub use filters::{
     row_checkbox, search_input, search_input_row, search_toggle, select_all_button,
 };
 pub use row::{
-    SessionRowSlots, favorite_indicator, header_center, infer_status_tone, menu_icon,
-    menu_icon_accent, overflow_trigger, row_action, row_expander, row_expander_spacer, session_row,
-    session_row_with_tone, title,
+    MarkTreeRead, SessionRowSlots, favorite_indicator, header_center, infer_status_tone,
+    menu_favorite, menu_icon, overflow_trigger, row_action, row_expander, row_expander_spacer,
+    row_favorite, session_row, session_row_with_tone, title,
 };

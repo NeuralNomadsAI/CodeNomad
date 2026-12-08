@@ -318,15 +318,14 @@ pub fn filter_row<S: 'static>(
         )
         .child(decorate(
             toggle_cell(
-                icon(
+                crate::icon_button::IconButton::toggle(
                     if visible { &EYE } else { &EYE_OFF },
-                    t.length(Length::Icon).px().min(15.0),
+                    visibility_name,
+                    visible,
                 )
-                .a11y_hidden(),
-                visibility_name,
+                .icon_size(t.length(Length::Icon).px().min(15.0)),
                 disabled,
                 disabled_tag,
-                visible,
                 set_visibility,
             )
             .key("visibility"),
@@ -334,11 +333,13 @@ pub fn filter_row<S: 'static>(
         ))
         .child(decorate(
             toggle_cell(
-                crate::disclosure::chevron(expanded, t.length(Length::Icon).px().min(15.0)),
-                expansion_name,
+                crate::disclosure::button(
+                    expansion_name,
+                    expanded,
+                    t.length(Length::Icon).px().min(15.0),
+                ),
                 disabled || !visible,
                 disabled_tag,
-                expanded && visible,
                 set_expansion,
             )
             .key("expansion"),
@@ -353,15 +354,12 @@ pub fn filter_row<S: 'static>(
 }
 
 fn toggle_cell<S: 'static>(
-    glyph: El,
-    label: &str,
+    button: crate::icon_button::IconButton<S>,
     disabled: bool,
     disabled_tag: &str,
-    active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let cell = crate::icon_button::IconButton::toggle(&EYE, label, active)
-        .custom_glyph(glyph)
+    let cell = button
         .size(ROW_BUTTON_SIZE)
         .disabled(disabled)
         .disabled_opacity(0.35)

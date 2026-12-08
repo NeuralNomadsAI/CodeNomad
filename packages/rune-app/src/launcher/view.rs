@@ -283,42 +283,38 @@ fn hero_section(s: &State) -> El {
     let links = vec![
         theme::link_button(
             "launcher-link-sponsor",
-            &theme::HEART,
+            theme::LinkGlyph::Icon(&theme::HEART),
             Some(t("newTab.sponsor")),
             t("newTab.sponsor"),
             t("newTab.sponsor"),
-            false,
             screen::action_tx(&scope, shell::open_sponsor_page),
         ),
         theme::link_button(
             "launcher-link-github",
-            &theme::GITHUB,
+            theme::LinkGlyph::Icon(&theme::GITHUB),
             None,
             t("folderSelection.links.github"),
             t("folderSelection.links.github"),
-            false,
             screen::action_tx(&scope, |_, tx| {
                 let _ = tx.open_url_then(GITHUB_URL, |_: &mut State, _, _| {});
             }),
         ),
         theme::link_button(
             "launcher-link-stars",
-            &theme::STAR,
+            theme::LinkGlyph::Stars,
             stars_caption.as_deref(),
             stars_label,
             &stars_tooltip,
-            true,
             screen::action_tx(&scope, |_, tx| {
                 let _ = tx.open_url_then(GITHUB_URL, |_: &mut State, _, _| {});
             }),
         ),
         theme::link_button(
             "launcher-link-discord",
-            &theme::DISCORD,
+            theme::LinkGlyph::Icon(&theme::DISCORD),
             None,
             t("folderSelection.links.discord"),
             t("folderSelection.links.discord"),
-            false,
             screen::action_tx(&scope, |_, tx| {
                 let _ = tx.open_url_then(DISCORD_URL, |_: &mut State, _, _| {});
             }),
