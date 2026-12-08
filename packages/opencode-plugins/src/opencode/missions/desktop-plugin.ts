@@ -109,7 +109,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
           return async () => { ordinary = core = undefined; await dispose() }
         } catch (error) { ordinary = core = undefined; throw error }
       }, console.error, async () => {
-        const retained = runs > 0 || await retainMissionWork(() => journal.snapshot(), () => journal.readHints(hintsShowWork))
+        const retained = runs > 0 || await retainMissionWork(() => journal.snapshot(), () => journal.readHints(hintsShowWork)) || runs > 0
         if (!retained) await mark(false)
         return retained
       }, undefined, () => runs > 0 || resumable) }

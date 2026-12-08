@@ -371,12 +371,13 @@ test("native coordinator goal runtime avoids O(N^2) watchdog scans, tolerates li
   const kv = new Map<string, unknown>()
   const projectID = "prj_goal_perf", canonical = "D:\\repo"
   const token = stableToken(`${projectID}\0${canonical}`, 24)
-  let scanCalls = 0, listCalls = 0, createCalls = 0, failList = false
+  let scanCalls = 0, listCalls = 0, createCalls = 0, failList = false, failNextScan = false
   const storage: any = {
     get: async (k: string) => kv.get(k),
     set: async (k: string, v: unknown) => { kv.set(k, v) },
     remove: async (k: string) => { kv.delete(k) },
     scan: async ({ prefix }: { prefix: string }) => {
+      if (failNextScan) { failNextScan = false; throw new Error("transient scan failure") }
       scanCalls++
       const entries = [...kv.entries()].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => ({ key, value }))
       return { entries }
@@ -474,10 +475,14 @@ test("native coordinator goal runtime avoids O(N^2) watchdog scans, tolerates li
       objective: coordinatorGoalObjective({ title: "Objective msn_002", objective: "Objective msn_002" }),
       status: "active", rounds: 0, maxRounds: 50, boot: "boot-1", updatedAt: 5000,
     }
+    // A transient storage.scan error inside goal.changed must not kill the event fiber.
+    failNextScan = true
     yield* Queue.offer(changedQueue, { data: { sessionID: "ses_reused" } })
-    yield* Effect.sleep("700 millis")
+    yield* Effect.sleep("600 millis")
+    yield* Queue.offer(changedQueue, { data: { sessionID: "ses_reused" } })
+    yield* Effect.sleep("200 millis")
     const after = parseCoordinatorGoalRecord(kv.get(msn2Key))
     assert.ok(subscribeCalls >= 2, "event subscription retries after startup rpc.unavailable")
-    assert.equal(after?.goalID, "goal_adopted_2", "goal.changed reconciles active mission behind earlier finished record on same session")
+    assert.equal(after?.goalID, "goal_adopted_2", "goal.changed survives transient scan error and reconciles active mission behind earlier finished record")
   })).pipe(Effect.provideService(missionAutomationService, autoSvc)))
 })

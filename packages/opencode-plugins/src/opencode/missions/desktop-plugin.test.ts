@@ -90,7 +90,9 @@ test("the calendar tool accepts only an Automation run of a calendar carrier", a
 })
 
 test("transient snapshot error at boot retains registered-v1 instead of clearing it", async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "opencode", "missions-boot-transient-"))
+  const temporary = path.join(os.tmpdir(), "opencode")
+  await mkdir(temporary, { recursive: true })
+  const directory = await mkdtemp(path.join(temporary, "missions-boot-transient-"))
   const removed: string[] = [], registration = { dispose: async () => {} }
   let registeredRpc = 0
   const cleanup = await desktopPlugin(directory).setup({
@@ -111,9 +113,76 @@ test("transient snapshot error at boot retains registered-v1 instead of clearing
   } finally { await cleanup?.(); await rm(directory, { recursive: true, force: true }) }
 })
 
+test("calendar step racing with retainWithoutPresence keeps registered-v1 intact and prevents disposal", async () => {
+  const temporary = path.join(os.tmpdir(), "opencode")
+  await mkdir(temporary, { recursive: true })
+  const directory = await mkdtemp(path.join(temporary, "missions-calendar-retain-race-"))
+  const lease = path.join(directory, "abc.lease")
+  await writeFile(lease, "")
+  const tools = new Map<string, any>()
+  const removed: string[] = []
+  let disposedRpc = 0, blockRetainScan = false
+  let onRetainScan!: () => void
+  const retainScanHit = new Promise<void>(resolve => { onRetainScan = resolve })
+  let releaseRetainScan!: () => void
+  const retainScanBarrier = new Promise<void>(resolve => { releaseRetainScan = resolve })
+  let carrierRead!: () => void
+  const carrierEntered = new Promise<void>(resolve => { carrierRead = resolve })
+  const cleanup = await desktopPlugin(directory).setup({
+    location: { directory, project: { id: "project", canonical: directory } },
+    storage: {
+      get: async () => undefined,
+      set: async () => {},
+      remove: async (key: string) => { removed.push(key) },
+      scan: async () => {
+        if (blockRetainScan) {
+          blockRetainScan = false
+          onRetainScan()
+          await retainScanBarrier
+        }
+        return { entries: [] }
+      },
+    },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => {
+        if (sessionID === "ses_carrier") carrierRead()
+        return { id: sessionID, projectID: "project", location: { directory }, metadata: { "codenomad.mission-calendar": { version: 1 } } }
+      },
+      hook: async () => ({ dispose: async () => {} }),
+    },
+    rpc: { register: async () => ({ dispose: async () => { disposedRpc++ }, events: { emit: async () => {} } }) },
+    tool: { transform: async (callback: any) => { callback({ namespace() {}, add: (tool: any) => tools.set(tool.name, tool) }); return { dispose: async () => {} } } },
+  } as never)
+  try {
+    // Drop the backend lease so the next presence tick enters retainWithoutPresence -> retainMissionWork -> storage.scan.
+    blockRetainScan = true
+    await rm(lease, { force: true })
+    await retainScanHit
+    // A calendar step arrives while retainWithoutPresence is awaiting retainMissionWork.
+    const calendarStep = tools.get("mission_calendar_run").execute(
+      { objective: "Review", template: "custom" },
+      { sessionID: "ses_carrier", messageID: "msg_aut_01ABC_1", id: "call", progress: async () => {} },
+    )
+    await carrierEntered
+    // Let mission_calendar_run enter registered(work), increment runs, and await presence.reconcile().
+    await new Promise(resolve => setTimeout(resolve, 25))
+    releaseRetainScan()
+    await assert.rejects(calendarStep, /^Error: mission-calendar-service$/)
+    assert.equal(removed.filter(key => key.startsWith("codenomad-missions/registered-v1/")).length, 0,
+      "registered-v1 must not be deleted when a calendar step arrived during retainWithoutPresence")
+    assert.equal(disposedRpc, 0, "RPC registration must not be disposed while a calendar step is active")
+  } finally {
+    releaseRetainScan?.()
+    await cleanup?.()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test("presence teardown aborts dispose when registerWithoutPresence activates mid-check", async () => {
   const { followPresence } = await import("../desktop-plugin-presence")
-  const directory = await mkdtemp(path.join(os.tmpdir(), "opencode", "missions-presence-race-"))
+  const temporary = path.join(os.tmpdir(), "opencode")
+  await mkdir(temporary, { recursive: true })
+  const directory = await mkdtemp(path.join(temporary, "missions-presence-race-"))
   let registered = 0, disposed = 0, needWork = true, blockRetain = false
   let releaseRetain!: (value: boolean) => void
   let onRetain!: () => void

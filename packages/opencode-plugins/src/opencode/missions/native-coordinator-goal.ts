@@ -198,8 +198,13 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
     yield* Effect.suspend(() => automations.create(input)).pipe(Effect.flatMap(readMissionAutomation))
   }).pipe(Effect.catch(() => Effect.void))
 
-  const syncWatchdog = (shouldExist: boolean): Promise<void> =>
-    runMissionExclusive(`coordinator-goal-watchdog:${projectToken}`, () => runEffect(syncWatchdogInner(shouldExist)))
+  const syncWatchdog = (shouldExist: boolean | (() => Promise<boolean>)): Promise<void> =>
+    runMissionExclusive(`coordinator-goal-watchdog:${projectToken}`, async () => {
+      if (!active) return
+      const desired = typeof shouldExist === "function" ? await shouldExist() : shouldExist
+      if (!active) return
+      await runEffect(syncWatchdogInner(desired))
+    })
 
   const hasAnyActiveGoalMission = async (): Promise<boolean> => {
     const storage = missionStorage()
@@ -243,7 +248,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
       if (needsWatchdog(mission)) {
         await syncWatchdog(true)
       } else if (mission.status !== "active" || mission.runState === "stopped") {
-        if (!(await hasAnyActiveGoalMission())) await syncWatchdog(false)
+        await syncWatchdog(() => hasAnyActiveGoalMission())
       }
     }
     return result
@@ -300,6 +305,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
       const result = await reconcileMissionMap(view.mission, false).catch(() => undefined)
       if (result && result.decision.kind !== "noop") reconciled++
     }
+    if (!active) return reconciled
     await syncWatchdog(activeCount > 0)
     return reconciled
   }
@@ -308,7 +314,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
     if (!active) return
     const storage = missionStorage()
     await storage.remove?.(coordinatorGoalRecordKey(projectToken, missionID)).catch(() => undefined)
-    if (!(await hasAnyActiveGoalMission())) await syncWatchdog(false)
+    await syncWatchdog(() => hasAnyActiveGoalMission())
   }
 
   // Register the unattended Code Mode watchdog tool.
@@ -348,14 +354,18 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
           const prefix = coordinatorGoalRecordPrefix(projectToken)
           let after: string | undefined
           const matching: string[] = []
-          do {
-            const page = await storage.scan({ prefix, after, limit: WATCHDOG_SCAN_LIMIT })
-            for (const entry of page.entries) {
-              const record = parseCoordinatorGoalRecord(entry.value)
-              if (record && record.sessionID === sessionID) matching.push(record.missionID)
-            }
-            after = page.next
-          } while (after)
+          try {
+            do {
+              const page = await storage.scan({ prefix, after, limit: WATCHDOG_SCAN_LIMIT })
+              for (const entry of page.entries) {
+                const record = parseCoordinatorGoalRecord(entry.value)
+                if (record && record.sessionID === sessionID) matching.push(record.missionID)
+              }
+              after = page.next
+            } while (after)
+          } catch {
+            return
+          }
           for (const missionID of matching) {
             if (!active) return
             await reconcileMission(missionID).catch(() => undefined)

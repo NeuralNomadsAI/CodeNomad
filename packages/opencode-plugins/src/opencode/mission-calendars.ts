@@ -112,7 +112,8 @@ export function missionCalendars(client: Client, location: { directory: string; 
         }
       } catch (error) {
         // Nothing half-made stays: the previous rules were not touched yet.
-        await Promise.allSettled(created.map(automationID => client.experimental.automation.delete({ automationID }, options)))
+        const rollbackOptions = { ...locationRequestOptions(location), signal: AbortSignal.timeout(10_000) }
+        await Promise.allSettled(created.map(automationID => client.experimental.automation.delete({ automationID }, rollbackOptions)))
         throw error
       }
       let firstDeleteError: unknown
