@@ -1,6 +1,6 @@
 # Einstellungen und Layout
 
-Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbieter, Statistiken und Speicher einschließlich **Aufräumen** den Server des gewählten Projekts. Ist der Server nicht erreichbar, bleiben die Projektfunktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Bild- und Websucheinstellungen folgen dem Projektserver samt globalen Vorgaben.
+Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbieter und Statistiken den Server des gewählten Projekts. **Gedächtnis** und **Aufräumen** nutzen diesen Server bei lokalen und direkten Verbindungen. Über die Weiterleitung für gespeicherte Server sind sie nicht verfügbar. Ist der Server nicht erreichbar, bleiben die Projektfunktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Bild- und Websucheinstellungen folgen dem Projektserver samt globalen Vorgaben.
 
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 
@@ -46,7 +46,7 @@ Unter **Einstellungen → Allgemein** ist **Autonome Berechtigungen für neue Un
 
 ## Dauerhaftes Agentengedächtnis {#agent-memory}
 
-Prüfen und bearbeiten Sie den Speicher für das ausgewählte Projekt im lokalen Client. Ist eine Desktop-App über direktes HTTPS mit einem gespeicherten Server gekoppelt, kann sie auch ohne Browser-Freigabe auf den Speicher zugreifen. Für gekoppelte Browser muss der Host `ui.settings.multiBackend: true` aktivieren.
+Prüfen und bearbeiten Sie das Gedächtnis über eine lokale oder direkte Verbindung. Gekoppelte Browser und installierte PWAs benötigen bei Fernsteuerung oder direktem HTTPS `ui.settings.multiBackend: true` in der `config.yaml` des Hosts.
 
 Öffnen Sie unter **Einstellungen → Allgemein** den Bereich **Gedächtnis**. Das Gedächtnis ist standardmäßig deaktiviert. Aktivieren Sie es, damit der Agent nützliche Fakten und Präferenzen über Gespräche hinweg speichern kann. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; beim Deaktivieren bleiben Einträge und Verlauf erhalten. Bei ausgeschaltetem Gedächtnis können Agenten das Werkzeug nicht verwenden. Änderungen gelten nach wenigen Sekunden ohne Neustart. Beim nächsten Prompt versucht CodeNomad, bereits an das Gespräch angehängte Gedächtnisanweisungen zu entfernen. Schlägt das fehl, können sie angehängt bleiben.
 

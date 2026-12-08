@@ -56,7 +56,7 @@ pub fn download_url_allowed(raw: &str, origin: Option<&str>) -> bool {
 }
 
 /// True when `raw` points to a capability-bearing `/previews/` route that must never escape to the
-/// system browser via `NewWindowRequested`.
+/// system browser via `NewWindowRequested` (Android).
 pub fn is_private_preview_url(raw: &str) -> bool {
     let Some((_, rest)) = raw.trim().split_once("://") else {
         return false;

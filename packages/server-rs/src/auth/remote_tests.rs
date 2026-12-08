@@ -92,6 +92,36 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
             }
         }))
         .into_response(),
+        (Method::GET, "/api/experimental/session/ses_owned/instructions/entries") => {
+            let query = req.uri().query().unwrap_or_default();
+            let voice =
+                if query.contains("fixture-large=1") { "x".repeat(8 * 1024 * 1024) } else { "fixture voice".into() };
+            let status = if query.contains("fixture-partial=1") {
+                for name in [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
+                    assert!(!req.headers().contains_key(name));
+                }
+                assert_ne!(
+                    req.headers().get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()),
+                    Some("fixture-codec")
+                );
+                Status::PARTIAL_CONTENT
+            } else {
+                Status::OK
+            };
+            (
+                status,
+                Json(json!({"data":[
+                    {"key":"codenomad.memory","value":"fixture memory"},
+                    {"key":"codenomad.voice-mode","value":voice}
+                ]})),
+            )
+                .into_response()
+        }
+        (Method::PUT | Method::DELETE, p)
+            if p.starts_with("/api/experimental/session/ses_owned/instructions/entries/") =>
+        {
+            Status::NO_CONTENT.into_response()
+        }
         (Method::GET, "/api/session/ses_foreign") => Json(json!({
             "data": {
                 "id": "ses_foreign",
@@ -457,6 +487,68 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             }
             req.send()
         };
+        let entries = "/api/experimental/session/ses_owned/instructions/entries";
+        let instructions_url = format!("{base}/workspaces/{ws_id}/instance{entries}");
+        let instructions = send(Method::GET, instructions_url.clone(), None).await.unwrap();
+        assert_eq!(instructions.status(), Status::OK);
+        let data = instructions.json::<Value>().await.unwrap()["data"].as_array().unwrap().clone();
+        assert_eq!(data.len(), if is_server { 2 } else { 1 });
+        assert_eq!(data.last().unwrap()["key"], "codenomad.voice-mode");
+        if !is_server {
+            for method in [Method::PUT, Method::DELETE] {
+                let body = (method == Method::PUT).then(|| json!({"value":"fixture voice"}));
+                let memory =
+                    send(method.clone(), format!("{instructions_url}/codenomad.memory"), body.clone()).await.unwrap();
+                assert_eq!(memory.status(), Status::NOT_IMPLEMENTED);
+                let voice =
+                    send(method.clone(), format!("{instructions_url}/codenomad.voice-mode"), body).await.unwrap();
+                assert_eq!(voice.status(), Status::NO_CONTENT);
+                let calls = native_state.calls.lock().unwrap();
+                assert!(!calls.contains(&format!("{method} {entries}/codenomad.memory")));
+                assert!(calls.contains(&format!("{method} {entries}/codenomad.voice-mode")));
+            }
+            let large_url = format!("{instructions_url}?fixture-large=1");
+            let partial = request(Method::GET, format!("{instructions_url}?fixture-partial=1"))
+                .header(header::RANGE, "bytes=0-256")
+                .header(header::IF_NONE_MATCH, "\"fixture\"")
+                .header(header::IF_MODIFIED_SINCE, "Tue, 01 Dec 2026 12:00:00 GMT")
+                .header(header::ACCEPT_ENCODING, "fixture-codec")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(partial.status(), Status::OK);
+            assert_eq!(
+                partial.json::<Value>().await.unwrap(),
+                json!({"data":[{"key":"codenomad.voice-mode","value":"fixture voice"}]})
+            );
+            let redacted = send(Method::GET, large_url.clone(), None).await.unwrap();
+            assert_eq!(redacted.status(), Status::OK);
+            let redacted = redacted.json::<Value>().await.unwrap();
+            let rows = redacted["data"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
+            assert!(
+                app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok()
+            );
+            let large = send(Method::GET, large_url, None).await.unwrap();
+            assert_eq!(large.status(), Status::OK);
+            let large = large.json::<Value>().await.unwrap();
+            let rows = large["data"].as_array().unwrap();
+            assert_eq!(rows[0], json!({"key":"codenomad.memory","value":"fixture memory"}));
+            assert_eq!(rows[1]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
+            assert!(
+                app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":false}})).is_ok()
+            );
+        } else {
+            assert!(!crate::previews::backend::explicitly_enabled(&app));
+            for method in [Method::PUT, Method::DELETE] {
+                let body = (method == Method::PUT).then(|| json!({"value":"fixture memory"}));
+                let response =
+                    send(method.clone(), format!("{instructions_url}/codenomad.memory"), body).await.unwrap();
+                assert_eq!(response.status(), Status::NO_CONTENT);
+                assert!(native_state.calls.lock().unwrap().contains(&format!("{method} {entries}/codenomad.memory")));
+            }
+        }
         for route in ["git-stage/literal", "git-unstage/literal", "git-discard/confirmed"] {
             let response = send(
                 Method::POST,
@@ -751,6 +843,19 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
     native_task.abort();
 }
 
+#[test]
+fn remote_memory_server_exception_requires_a_server_device_on_direct_https() {
+    let authenticated_server_request = true;
+    let direct = false;
+    let ingress = true;
+    let browser_device = false;
+    let server_device = true;
+
+    assert!(!server_memory_allowed(authenticated_server_request, browser_device, direct));
+    assert!(server_memory_allowed(authenticated_server_request, server_device, direct));
+    assert!(!server_memory_allowed(authenticated_server_request, server_device, ingress));
+}
+
 #[tokio::test]
 async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_and_direct_server_device() {
     let dir = TempDir(crate::shared::test_dir("remote-m2-memory-gate"));
@@ -766,7 +871,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     let ingress_app =
         build_app(&ingress_dir.0, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()), ingress_devices);
 
-    // Local router (no remote admit middleware): memory works even when multiBackend is disabled.
+    // Local router (no remote admit middleware): memory works without a multiBackend opt-in.
     let local_router = memory::routes()
         .layer(from_fn(|mut req: Request, next: Next| async move {
             req.extensions_mut().insert(Principal(CancellationToken::new()));
@@ -780,9 +885,11 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     // Direct HTTPS remote router.
     let direct_router = auth::remote_routes()
         .merge(memory::routes())
+        .merge(settings::routes())
         .layer(from_fn_with_state((direct_app.clone(), None), admit))
         .layer(from_fn(per_request_channel(direct_origin.clone(), Arc::from(vec![direct_origin.clone()]), false)))
         .with_state(direct_app.clone());
+    let direct_http = hyper_util::service::TowerToHyperService::new(direct_router.clone());
     let direct_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let direct_base = format!("http://{}", direct_listener.local_addr().unwrap());
     let direct_task = tokio::spawn(async move { axum::serve(direct_listener, direct_router).await.unwrap() });
@@ -805,7 +912,20 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     let ingress_server =
         pair_server_device(&client, &ingress_app, &ingress_base, ingress_host, &ingress_origin, true).await;
 
-    // 1. Local access works with multiBackend disabled.
+    // Exercise the HTTP middleware in process with fixture registry entries.
+    {
+        use hyper::service::Service;
+        let request = axum::http::Request::builder()
+            .uri("/api/memory/settings")
+            .header(header::HOST, direct_host)
+            .header(header::COOKIE, &direct_browser)
+            .header("x-codenomad-server-request", "1")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(direct_http.call(request).await.unwrap().status(), Status::NOT_FOUND);
+    }
+
+    // 1. Local access works without a multiBackend opt-in.
     assert_eq!(client.get(format!("{local_base}/api/memory/settings")).send().await.unwrap().status(), Status::OK);
     assert_eq!(
         client
@@ -818,13 +938,14 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
         Status::OK
     );
 
-    // 2. With multiBackend disabled: paired browsers get 404 on BOTH direct HTTPS and ingress.
+    // 2. Without a multiBackend opt-in, paired browsers get 404 on direct HTTPS and ingress.
     for (label, base, host, origin, cookie) in [
         ("direct-browser-off", &direct_base, direct_host, &direct_origin, &direct_browser),
         ("ingress-browser-off", &ingress_base, ingress_host, &ingress_origin, &ingress_browser),
     ] {
         for (method, path, body) in [
             (Method::GET, "/api/memory/settings", None),
+            (Method::HEAD, "/api/memory/settings", None),
             (Method::PUT, "/api/memory/settings", Some(json!({"enabled": true}))),
             (Method::POST, "/api/memory", Some(json!({"operation": {"action": "list", "scope": "global"}}))),
             (Method::GET, "/api/memory/extra", None),
@@ -894,18 +1015,67 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     );
 
     // 3. Server-device on direct HTTPS retains authenticated memory transport; ingress stays 404.
-    assert_eq!(
+    let direct_server_request = |method, path: &str| {
         client
-            .get(format!("{direct_base}/api/memory/settings"))
+            .request(method, format!("{direct_base}{path}"))
             .header(header::HOST, direct_host)
             .header(header::COOKIE, &direct_server)
             .header("x-codenomad-server-request", "1")
+    };
+    for method in [Method::GET, Method::HEAD] {
+        assert_eq!(direct_server_request(method, "/api/memory/settings").send().await.unwrap().status(), Status::OK);
+    }
+    let updated = direct_server_request(Method::PUT, "/api/memory/settings")
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(updated.status(), Status::OK);
+    assert_eq!(updated.json::<Value>().await.unwrap(), json!({"enabled": true}));
+
+    let direct_browser_request = |method, path: &str| {
+        client
+            .request(method, format!("{direct_base}{path}"))
+            .header(header::HOST, direct_host)
+            .header(header::ORIGIN, &direct_origin)
+            .header(header::COOKIE, &direct_browser)
+    };
+    // Keep the flag explicitly off while testing the other configuration surface.
+    let direct_config = dir.0.join("config.yaml");
+    let config = std::fs::read_to_string(&direct_config).unwrap();
+    std::fs::write(&direct_config, format!("{config}\nui:\n  settings:\n    multiBackend: false\n")).unwrap();
+    let server_owner = "/api/storage/config/server";
+    let server_config = direct_server_request(Method::GET, server_owner).send().await.unwrap();
+    assert_eq!(server_config.status(), Status::OK);
+    assert_eq!(server_config.json::<Value>().await.unwrap()["memoryEnabled"], true);
+    let updated =
+        direct_server_request(Method::PATCH, server_owner).json(&json!({"memoryEnabled":false})).send().await.unwrap();
+    assert_eq!(updated.status(), Status::OK);
+    assert_eq!(updated.json::<Value>().await.unwrap()["memoryEnabled"], false);
+    let host_only = direct_server_request(Method::PATCH, "/api/storage/config/ui")
+        .json(&json!({"settings":{"multiBackend":true}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(host_only.status(), Status::FORBIDDEN);
+    assert!(!crate::previews::backend::explicitly_enabled(&direct_app));
+    for path in [server_owner, "/api/storage/config/server?authoritative=1"] {
+        let response = direct_browser_request(Method::GET, path).send().await.unwrap();
+        assert_eq!(response.status(), Status::OK);
+        assert!(response.json::<Value>().await.unwrap().get("memoryEnabled").is_none());
+    }
+    for value in [Value::Null, json!(true), json!(false), json!("arbitrary")] {
+        let updated = direct_browser_request(Method::PATCH, server_owner)
+            .json(&json!({"memoryEnabled": value}))
             .send()
             .await
-            .unwrap()
-            .status(),
-        Status::OK
-    );
+            .unwrap();
+        assert_eq!(updated.status(), Status::FORBIDDEN);
+    }
+    for method in [Method::GET, Method::HEAD] {
+        let denied = direct_browser_request(method, "/api/memory/settings").send().await.unwrap();
+        assert_eq!(denied.status(), Status::NOT_FOUND);
+    }
     assert_eq!(
         client
             .post(format!("{direct_base}/api/memory"))
@@ -935,8 +1105,36 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     // 4. Enable multiBackend on both hosts: paired browsers are admitted on direct and ingress,
     //    unlisted methods/bogus server headers stay 404, and ingress server-device stays 404.
     for config_root in [&dir.0, &ingress_dir.0] {
-        std::fs::write(config_root.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();
+        std::fs::write(
+            config_root.join("config.yaml"),
+            "ui:\n  settings:\n    multiBackend: true\nserver:\n  memoryEnabled: true\n",
+        )
+        .unwrap();
     }
+    let host_only = direct_browser_request(Method::PATCH, "/api/storage/config/ui")
+        .json(&json!({"settings": {"multiBackend": null}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(host_only.status(), Status::FORBIDDEN);
+    let server_config = direct_browser_request(Method::GET, server_owner).send().await.unwrap();
+    assert_eq!(server_config.json::<Value>().await.unwrap()["memoryEnabled"], true);
+    let config_patch = direct_browser_request(Method::PATCH, server_owner)
+        .json(&json!({"memoryEnabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(config_patch.status(), Status::OK);
+    assert_eq!(config_patch.json::<Value>().await.unwrap()["memoryEnabled"], false);
+    let enabled = direct_browser_request(Method::PUT, "/api/memory/settings")
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(enabled.status(), Status::OK);
+    assert_eq!(enabled.json::<Value>().await.unwrap(), json!({"enabled": true}));
+    let head = direct_browser_request(Method::HEAD, "/api/memory/settings").send().await.unwrap();
+    assert_eq!(head.status(), Status::OK);
     for (label, base, host, origin, cookie) in [
         ("direct-browser-on", &direct_base, direct_host, &direct_origin, &direct_browser),
         ("ingress-browser-on", &ingress_base, ingress_host, &ingress_origin, &ingress_browser),

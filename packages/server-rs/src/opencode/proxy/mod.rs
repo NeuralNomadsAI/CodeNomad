@@ -75,6 +75,29 @@ pub async fn relay(State(app): State<Shared>, request: Request) -> Result<Respon
     }
 }
 
+fn instruction_entries_suffix(route: &str) -> Option<&str> {
+    let (session, suffix) = route.strip_prefix("/api/experimental/session/")?.split_once("/instructions/entries")?;
+    (!session.is_empty() && !session.contains('/')).then_some(suffix)
+}
+
+pub(crate) fn instruction_collection(route: &str, method: &Method) -> bool {
+    *method == Method::GET && instruction_entries_suffix(route) == Some("")
+}
+
+pub(crate) fn memory_instruction_mutation(route: &str, method: &Method) -> bool {
+    matches!(*method, Method::PUT | Method::DELETE)
+        && instruction_entries_suffix(route).and_then(|suffix| suffix.strip_prefix('/'))
+            == Some(crate::memory::INSTRUCTION_KEY)
+}
+
+pub(crate) fn without_memory_instruction(mut listing: serde_json::Value) -> Option<serde_json::Value> {
+    let entries = listing.get_mut("data")?.as_array_mut()?;
+    entries.retain(|entry| {
+        entry.get("key").and_then(serde_json::Value::as_str).is_some_and(|key| key != crate::memory::INSTRUCTION_KEY)
+    });
+    Some(serde_json::json!({"data": entries}))
+}
+
 async fn relay_inner(app: Shared, request: Request) -> Result<Response, Error> {
     let send_input = is_send_input_request(request.method(), request.uri().path());
     match Box::pin(prepare_relay(app, request, send_input)).await {
@@ -133,6 +156,22 @@ mod tests {
     use super::is_send_input_request;
     use super::prepare::allow_global_directory_session_list;
     use axum::http::Method;
+
+    #[test]
+    fn remote_memory_instruction_routes_cover_the_collection_and_only_the_memory_key() {
+        use super::{instruction_collection, memory_instruction_mutation, without_memory_instruction};
+        use serde_json::json;
+        let collection = "/api/experimental/session/ses_1/instructions/entries";
+        assert!(instruction_collection(collection, &Method::GET));
+        for method in [Method::PUT, Method::DELETE] {
+            assert!(memory_instruction_mutation(&format!("{collection}/codenomad.memory"), &method));
+            assert!(!memory_instruction_mutation(&format!("{collection}/codenomad.voice-mode"), &method));
+        }
+        let voice = json!({"key": "codenomad.voice-mode", "value": "fixture voice"});
+        let memory = json!({"key": "codenomad.memory", "value": "fixture memory"});
+        assert_eq!(without_memory_instruction(json!({"data": [voice, memory]})), Some(json!({"data": [voice]})));
+        assert!(without_memory_instruction(json!({"unrecognized": [memory]})).is_none());
+    }
 
     #[test]
     fn global_directory_session_list_requires_literal_directory_without_subpath_or_cursor() {
