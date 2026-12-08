@@ -62,7 +62,7 @@ pub(crate) fn show_password_field(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn pairing_error_key(error: codenomad_client::pairing::PairingError) -> &'static str {
+pub(crate) fn pairing_error_key(error: codenomad_client::pairing::PairingError) -> &'static str {
     use codenomad_client::pairing::PairingError;
     match error {
         PairingError::InvalidOrExpired => "remoteBrowse.pairingExpired",
@@ -72,6 +72,16 @@ fn pairing_error_key(error: codenomad_client::pairing::PairingError) -> &'static
         PairingError::InvalidResponse => "remoteBrowse.incompatible",
         PairingError::InsecureTransport => "remoteBrowse.secretEntryForbidden",
         PairingError::Unreachable => "remoteBrowse.unreachable",
+        PairingError::PinMismatch => "remoteBrowse.tlsPinMismatch",
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn paired_transport_error_key(error: &codenomad_client::history::Error) -> &'static str {
+    if codenomad_client::pairing::is_pin_mismatch(error.as_ref()) {
+        "remoteBrowse.tlsPinMismatch"
+    } else {
+        "remoteBrowse.unreachable"
     }
 }
 
@@ -153,9 +163,9 @@ pub(super) async fn finish_pairing(
                 clear_saved_pairing: false,
             });
         }
-        Err(_) => {
+        Err(error) => {
             return Ok(Reply::ConnectFailed {
-                error: "remoteBrowse.unreachable",
+                error: paired_transport_error_key(&error),
                 password_required: false,
                 clear_saved_pairing: false,
             });
@@ -177,9 +187,9 @@ pub(super) async fn finish_pairing(
                 clear_saved_pairing: false,
             });
         }
-        Err(_) => {
+        Err(error) => {
             return Ok(Reply::ConnectFailed {
-                error: "remoteBrowse.unreachable",
+                error: paired_transport_error_key(&error),
                 password_required: false,
                 clear_saved_pairing: false,
             });
@@ -188,6 +198,7 @@ pub(super) async fn finish_pairing(
     if let Some(saved) = crate::platform::paired_device::SavedPairing::new(
         paired.origin.clone(),
         paired.credential().to_owned(),
+        paired.tls_pin.clone(),
     ) {
         let _ = crate::platform::paired_device::save(store_dir.as_deref(), &saved);
     }
@@ -219,10 +230,18 @@ fn start_saved_pairing_job(
                 &saved.server_origin,
                 saved.credential(),
             ),
-            None => Backend::connect_with_device_cookie(&saved.server_origin, saved.credential()),
+            None => Backend::connect_with_pinned_device_cookie(
+                &saved.server_origin,
+                saved.credential(),
+                saved.tls_pin.as_ref(),
+            ),
         };
         #[cfg(not(all(test, feature = "test-support")))]
-        let backend = Backend::connect_with_device_cookie(&saved.server_origin, saved.credential());
+        let backend = Backend::connect_with_pinned_device_cookie(
+            &saved.server_origin,
+            saved.credential(),
+            saved.tls_pin.as_ref(),
+        );
         let Ok(backend) = backend else {
             let _ = crate::platform::paired_device::clear(store_dir.as_deref());
             return Ok(Reply::ConnectFailed {
@@ -254,9 +273,9 @@ fn start_saved_pairing_job(
                     clear_saved_pairing: false,
                 });
             }
-            Err(_) => {
+            Err(error) => {
                 return Ok(Reply::ConnectFailed {
-                    error: "remoteBrowse.unreachable",
+                    error: paired_transport_error_key(&error),
                     password_required: false,
                     clear_saved_pairing: false,
                 });
@@ -292,9 +311,9 @@ fn start_saved_pairing_job(
                     clear_saved_pairing: false,
                 });
             }
-            Err(_) => {
+            Err(error) => {
                 return Ok(Reply::ConnectFailed {
-                    error: "remoteBrowse.unreachable",
+                    error: paired_transport_error_key(&error),
                     password_required: false,
                     clear_saved_pairing: false,
                 });
