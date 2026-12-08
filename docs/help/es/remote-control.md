@@ -33,10 +33,10 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Si se puede acceder al servidor por HTTPS de confianza, los dispositivos pueden vincularse en una de sus direcciones HTTPS que no sea de bucle local, con el túnel detenido. Consulta [Acceso remoto directo](remote-access.md).
+Los dispositivos pueden vincularse directamente en una dirección HTTPS anunciada fuera del bucle local, con el túnel detenido. Antes de vincularlos, [configura TLS de confianza](remote-access.md#tls) para esa dirección en el anfitrión y el cliente.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
-2. En **Emparejamiento HTTPS directo**, selecciona una **Dirección HTTPS**. La dirección de red recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
+2. En **Emparejamiento HTTPS directo**, selecciona la dirección cubierta por el certificado en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
 3. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace en el dispositivo previsto.
 
 El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.

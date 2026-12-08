@@ -9,6 +9,7 @@ Andere Geräte werden direkt oder per [Fernsteuerung](remote-control.md) über H
 | Browser auf demselben Rechner | Loopback-Bindung beibehalten; ausgegebene lokale URL verwenden. |
 | LAN oder VPN | Eine erreichbare HTTPS-Schnittstelle binden, den Firewallzugang einschränken und das Gerät koppeln. |
 | Fernsteuerung | Das Gerät über den Tunnel koppeln; ein eingehender Port ist nicht nötig. |
+| Gespeicherter SSH-Server | Leiten Sie die Verbindung an die Loopback-Schnittstelle des Zielservers weiter und melden Sie sich dort an. Siehe [Entfernten Server speichern](#saved-servers). |
 
 Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Veröffentlichen Sie keinen nicht authentifizierten HTTP-Listener im Internet. Ein Arbeitsbereichs-Stammverzeichnis ist keine Sicherheits-Sandbox; lesen Sie vor der Freigabe des Servers [Sicherheit](security.md).
 
@@ -16,8 +17,9 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
-3. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** eine erreichbare **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
-4. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
+3. Prüfen Sie unter **Erreichbare Adressen**, welche HTTPS-Adresse das andere Gerät verwenden soll. [Richten Sie für genau diese Adresse vertrauenswürdiges TLS ein](#tls), bevor Sie einen Kopplungslink erstellen. Für ein generiertes Zertifikat nehmen Sie die angezeigte IP-Adresse oder den Hostnamen auf dem Host in `CLI_TLS_SANS` auf und starten Sie neu. Der Client muss der Zertifizierungsstelle vertrauen.
+4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
+5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
 
 Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhost` lauscht. Um den Direktzugriff auf den Host zu beschränken, schalten Sie die Option aus und starten Sie neu, oder starten Sie den Server mit Loopback-Bindung.
 
@@ -34,10 +36,10 @@ Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhos
 
 Eine konkrete LAN-Adresse muss keine Loopback-Verbindungen annehmen. `0.0.0.0` bedeutet alle IPv4-Schnittstellen; `::` ist der Dual-Stack-Wildcard-Listener. Verwenden Sie im Browser eine tatsächlich erreichbare Adresse, keine Wildcard. IPv6-Zonenkennungen werden in `--host` nicht unterstützt.
 
-Richten Sie für einen eigenständigen HTTPS-Server die [lokale Anmeldung](security.md#bootstrap) ein, um auf dem Host Kopplungslinks zu erstellen, und führen Sie dann Folgendes aus:
+Richten Sie für einen eigenständigen HTTPS-Server die [lokale Anmeldung](security.md#bootstrap) ein, um Kopplungslinks auf dem Host zu erstellen. Ersetzen Sie bei einem generierten Zertifikat `192.0.2.10` durch die angezeigte Adresse, die der Client verwendet:
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
 ```
 
 Für reines Loopback-HTTP:
@@ -83,7 +85,7 @@ Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt
 | `tls/server-cert.pem` | Serverzertifikat. |
 | `tls/server-key.pem` | Privater Serverschlüssel; niemals verteilen. |
 
-1. Ergänzen Sie jeden für Clients verwendeten DNS-Namen/jede IP mit `--tlsSANs "host.example.test,192.0.2.10"`. Wildcard-Bindung findet nicht alle LAN-Adressen für SANs.
+1. Tragen Sie alle von Clients verwendeten DNS-Namen oder IP-Adressen als kommagetrennte Liste in `CLI_TLS_SANS` in der Startumgebung von CodeNomad ein oder übergeben Sie `--tlsSANs "host.example.test,192.0.2.10"` an einen eigenständigen Server. Ein Platzhalter-Listener nimmt die angezeigten LAN-Adressen nicht in das Zertifikat auf.
 2. Starten Sie das Backend neu, um das Zertifikat zu erzeugen/erneut zu prüfen.
 3. Prüfen Sie Host/CA über einen vertrauenswürdigen Kanal und importieren Sie dann **nur das CA-Zertifikat** in den Vertrauensspeicher jedes vorgesehenen Clients/Browsers. Alternativ verwenden Sie ein öffentlich vertrauenswürdiges Zertifikat.
 
@@ -93,11 +95,13 @@ Meldet ein Client eine Zertifikatswarnung, halten Sie an und prüfen Sie Hostnam
 
 ## Remote-Server speichern {#saved-servers}
 
-Gekoppelte Clients können gespeicherte Server nutzen und verwalten. Verwenden Sie für die Netzwerkverbindung zu einem anderen CodeNomad-Server dessen HTTPS-Kopplungslink.
+Gekoppelte und lokale Clients können dieselben gespeicherten Server nutzen und verwalten. Verwenden Sie für die direkte Netzwerkverbindung den HTTPS-Kopplungslink des Zielservers. Für dessen Loopback-HTTP-Listener verwenden Sie einen gespeicherten SSH-Server.
 
 Öffnen Sie **Einstellungen → Server**: Fügen Sie eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein oder bestätigen Sie die Eingabe mit Enter. Das speichert den Server, ohne ein Projekt zu öffnen. **Server bearbeiten** ändert **URL** oder den optionalen **Name**; Umbenennen bei gleicher URL und TLS-Richtlinie funktioniert offline. Nach der Bestätigung schließt **Entfernen** die Tabs des Servers in diesem Fenster und entfernt seine Einträge aus der Liste der zuletzt verwendeten Projekte. Bei temporären Projekten wählen Sie **Behalten** oder **Verwerfen**; **Verwerfen** löscht ihre Dateien und Unterhaltungen. Andere Projekte und Unterhaltungen bleiben auf dem Server.
 
-Auf dem CodeNomad-Host muss OpenSSH installiert sein, und am Ziel muss CodeNomad bereits laufen. Wählen Sie unter **Einstellungen → Server** die Option **SSH-Server hinzufügen**. Geben Sie die CodeNomad-**URL** aus Sicht des SSH-Hosts und den **SSH-Host (optional)** oder Alias ein, dann **Speichern**. Das Profil lässt sich offline speichern. OpenSSH benötigt Schlüsselauthentifizierung und einen geprüften Hostschlüssel in `known_hosts`. Die HTTPS-Zertifikatsprüfung gilt auch über SSH.
+Auf dem CodeNomad-Host muss OpenSSH installiert sein, und am Ziel muss CodeNomad bereits laufen. Wählen Sie unter **Einstellungen** → **Server** die Option **SSH-Server hinzufügen**. Geben Sie unter **URL** die am Ziel angezeigte **Local Connection URL** (`http://127.0.0.1:<port>`) und unter **SSH-Host (optional)** den SSH-Host oder Alias ein. Wählen Sie **Speichern**. OpenSSH erfordert Schlüsselauthentifizierung und einen geprüften Hostschlüssel in `known_hosts`.
+
+Öffnen Sie den gespeicherten Server über **Durchsuchen** und geben Sie bei Aufforderung den CodeNomad-Benutzernamen und das Passwort dieses Servers ein. Die SSH-Weiterleitung erreicht den Loopback-HTTP-Listener des Zielservers, an dem die Passwortanmeldung verfügbar ist.
 
 Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. Das Feld **Serveradresse oder -link** bietet die Option erst nach einem Zertifikatsfehler für diese Adresse an; eine neue Adresse setzt die Auswahl zurück. Bei der Kopplung wird TLS immer geprüft.
 

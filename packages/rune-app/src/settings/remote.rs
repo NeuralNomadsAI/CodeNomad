@@ -1296,9 +1296,10 @@ impl Remote {
                 }
                 if let Some(origin) = self.selected_direct_origin(status) {
                     let disabled = busy || starting || self.needs_read || !self.snapshot_verified;
+                    let origin_label = t("remoteControl.direct.origin");
                     let picker = chrome::wide_stepping_picker(
                         "remote-direct-origin",
-                        t("remoteControl.direct.origin"),
+                        origin_label,
                         &origins,
                     )
                     .current(Some(origin))
@@ -1338,6 +1339,7 @@ impl Remote {
                                     .text_role(TextRole::Title)
                                     .role("heading"),
                             )
+                            .child(text(origin_label).text_role(TextRole::Label).wrap())
                             .child(chrome::build_stacked_picker(picker, layers))
                             .child(
                                 layout::action_row().child(

@@ -33,10 +33,10 @@ To pair again, paste the new link into the connection form on the server or proj
 
 ## Pair over direct HTTPS {#direct-https}
 
-If the backend is reachable over trusted HTTPS, devices can pair directly on a non-loopback HTTPS address listed by the server, with the tunnel stopped. See [Direct remote access](remote-access.md).
+Devices can pair directly on a non-loopback HTTPS address listed by the server, with the tunnel stopped. [Configure trusted TLS](remote-access.md#tls) for that address on the host and client before pairing.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
-2. Under **Direct HTTPS pairing**, select an **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
+2. Under **Direct HTTPS pairing**, select the certified address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
 3. Under **Connect another device**, scan the pairing QR or open the link on the intended device.
 
 The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.

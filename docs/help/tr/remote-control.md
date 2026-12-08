@@ -33,10 +33,10 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Sunucuya güvenilir HTTPS üzerinden erişilebiliyorsa, tünel kapalıyken cihazları sunucunun geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. Bkz. [Doğrudan uzak erişim](remote-access.md).
+Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. Önce bu adres için ana bilgisayarda ve istemcide [güvenilir TLS ayarlayın](remote-access.md#tls).
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
-2. **Doğrudan HTTPS eşleştirme** altında bir **HTTPS adresi** seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
+2. **Doğrudan HTTPS eşleştirme** altında, sertifikanın kapsadığı adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
 3. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
 
 Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır.

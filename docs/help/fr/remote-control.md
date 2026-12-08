@@ -33,10 +33,10 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Si le serveur est joignable en HTTPS de confiance, les appareils peuvent s’appairer sur l’une de ses adresses HTTPS hors boucle locale, même si le tunnel est arrêté. Voir [Accès distant direct](remote-access.md).
+Les appareils peuvent s’appairer directement sur une adresse HTTPS hors boucle locale annoncée par le serveur, même si le tunnel est arrêté. Avant l’appairage, [configurez un TLS de confiance](remote-access.md#tls) pour cette adresse sur l’hôte et le client.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
-2. Sous **Appairage HTTPS direct**, sélectionnez une **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
+2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse couverte par le certificat dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
 3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.
 
 Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités.

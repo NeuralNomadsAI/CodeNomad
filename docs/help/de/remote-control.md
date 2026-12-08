@@ -33,10 +33,10 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Ist der Server über vertrauenswürdiges HTTPS erreichbar, können sich Geräte bei gestopptem Tunnel direkt über eine seiner HTTPS-Adressen außerhalb von Loopback koppeln. Siehe [Direkter Fernzugriff](remote-access.md).
+Geräte können auch bei gestopptem Tunnel direkt über eine angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden. [Richten Sie für diese Adresse auf dem Host und dem Client vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
-2. Wählen Sie unter **Direkte HTTPS-Kopplung** eine **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
+2. Wählen Sie unter **Direkte HTTPS-Kopplung** die vom Zertifikat abgedeckte Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
 3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
 
 Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.
