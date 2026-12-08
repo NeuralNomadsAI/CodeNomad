@@ -111,6 +111,12 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             }),
             "/api/worktree" => json!([{"directory":panel.root},{"directory":panel.linked}]),
             "/api/worktree/refresh" => return Status::NO_CONTENT.into_response(),
+            "/api/rpc/neuralnomads.fixture/viewportState" if in_linked => {
+                json!({"output":{"status":"ready"}})
+            }
+            "/api/rpc/neuralnomads.fixture/viewportFrame" if in_linked => {
+                json!({"output":{"status":"ready","width":1,"height":1,"data_base64":"AQID"}})
+            }
             "/api/agent" => {
                 panel.agent_reads += 1;
                 if let Some(location) = panel.move_on_agent.take() {
@@ -402,7 +408,7 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
             "manifest":{
                 "id":"fixture.images","name":"Images","version":"1.0.0","apiVersion":1,
                 "author":"Fixture","license":"MIT","repository":"https://github.com/fixture/images",
-                "permissions":["session.context","session.images.read"]
+                "permissions":["session.context","session.images.read","integration.viewport"]
             },
             "files":{"init.js":"module.exports = {};"},"digest":digest,"enabled":true
         }]}),
@@ -428,6 +434,29 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
     assert_eq!(status["imageModels"], true);
     assert_eq!(status["designAgent"], "present");
     assert_eq!(status["contentVersion"], 4);
+    let viewport = json!({
+        "instanceId":h.workspace_id, "digest":digest, "sessionID":"ses_images",
+        "input":{"integration":"fixture"}
+    });
+    let url = format!("{}/api/panel-scripts/fixture.images", h.base);
+    let mut state = viewport.clone();
+    state["method"] = json!("viewport.state");
+    let state: Value = h
+        .client
+        .post(format!("{url}/call"))
+        .json(&state)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["status"], "ready");
+    let frame = h.client.post(format!("{url}/viewport-frame")).json(&viewport).send().await.unwrap();
+    assert_eq!(frame.status(), Status::OK);
+    assert_eq!(frame.bytes().await.unwrap().as_ref(), [1_u8, 2, 3]);
 
     let before = {
         let mut mock = h.mock.lock().unwrap();
