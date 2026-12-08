@@ -2321,6 +2321,7 @@
   "sessionPreview.owner.otherTab": "プレビューは別のタブで開いています",
   "sessionPreview.owner.transfer": "ここで開く",
   "sessionPreview.pinnedUnavailable": "証明書を固定した接続ではプレビューを利用できません。",
+  "sessionPreview.redock": "会話に再ドッキング",
   "sessionPreview.title": "Web プレビュー",
   "sessionRenameDialog.actions.cancel": "キャンセル",
   "sessionRenameDialog.actions.rename": "変更",

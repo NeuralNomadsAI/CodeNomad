@@ -129,8 +129,7 @@ pub fn search_toggle<S: 'static>(
     touch: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&crate::shell::icons::SEARCH, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    crate::icon_button::IconButton::disclosure(&crate::shell::icons::SEARCH, label, open)
         .help(help)
         .control_size(if touch {
             rune_kit::ControlSize::Large

@@ -2321,6 +2321,7 @@
   "sessionPreview.owner.otherTab": "Önizleme başka bir sekmede açık",
   "sessionPreview.owner.transfer": "Burada aç",
   "sessionPreview.pinnedUnavailable": "Sabitlenmiş sertifikayla önizleme kullanılamıyor.",
+  "sessionPreview.redock": "Konuşmaya yerleştir",
   "sessionPreview.title": "Web önizlemesi",
   "sessionRenameDialog.actions.cancel": "İptal",
   "sessionRenameDialog.actions.rename": "Yeniden adlandır",

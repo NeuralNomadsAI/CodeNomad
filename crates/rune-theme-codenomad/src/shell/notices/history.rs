@@ -370,7 +370,7 @@ pub fn filter_bar<S: 'static>(
     let filter_px = (xs + 2.0).min(sm);
     row()
         .key("notification-filter-bar")
-        .role("group")
+        .role("radiogroup")
         .label(group_label)
         .full_width()
         .min_h(control_h)
@@ -388,7 +388,7 @@ pub fn filter_bar<S: 'static>(
             let act = Rc::new(move |s: &mut S, tx: &mut Tx| select_key(s, filter, tx));
             row()
                 .key(format!("notification-filter-{}", filter.key_suffix()))
-                .role("button")
+                .role("radio")
                 .focusable(true)
                 .checked(is_active)
                 .label(label)

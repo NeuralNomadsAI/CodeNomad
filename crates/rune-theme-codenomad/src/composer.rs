@@ -739,7 +739,6 @@ pub fn voice_button<S: 'static>(
         }
         builder
             .build()
-            .checked(false)
             .aria_disabled(disabled)
             .motion(rune::Spring::NONE)
     } else {
@@ -750,7 +749,6 @@ pub fn voice_button<S: 'static>(
             .role("button")
             .label(label)
             .help(help)
-            .checked(true)
             .disabled(disabled)
             .aria_disabled(disabled)
             .focusable(!disabled)

@@ -107,6 +107,25 @@ pub fn primary_button<S: 'static>(
 ) -> El {
     primary_button_tx(label, disabled, move |s, _| press(s))
 }
+pub fn disclosure_button_tx<S: 'static>(
+    label: &str,
+    disabled: bool,
+    open: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    button_tx(label, disabled, press).expanded(open)
+}
+
+pub fn option_button_tx<S: 'static>(
+    label: &str,
+    selected: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    crate::icon_button::SelectionRole::Option
+        .apply(button_tx(label, false, press), selected)
+        .focus_selected(selected)
+}
+
 pub fn primary_button_tx<S: 'static>(
     label: &str,
     disabled: bool,

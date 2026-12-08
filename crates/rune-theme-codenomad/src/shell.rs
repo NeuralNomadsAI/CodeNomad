@@ -642,8 +642,7 @@ pub fn header_overflow_trigger<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
     open_menu: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&crate::icons::MORE_HORIZONTAL, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    crate::icon_button::IconButton::disclosure(&crate::icons::MORE_HORIZONTAL, label, open)
         .control_size(if touch {
             ControlSize::Large
         } else {
@@ -823,8 +822,7 @@ pub fn toggle<S: 'static>(
     let t = tokens(layout::dark());
     let side = t.space(Space::Xs).px();
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
-    let button = crate::icon_button::IconButton::toggle(icon, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    let button = crate::icon_button::IconButton::disclosure(icon, label, open)
         .no_help()
         .control_size(if touch {
             ControlSize::Large

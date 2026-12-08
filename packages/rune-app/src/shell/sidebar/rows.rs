@@ -464,7 +464,7 @@ pub(super) fn session_list_items(
         },
     )
     .virtual_rows_version(row_keys_version)
-    .role("list")
+    .role("tree")
     .label(title)
     .focus_group()
     .on_key(move |s: &mut State, event, tx| {

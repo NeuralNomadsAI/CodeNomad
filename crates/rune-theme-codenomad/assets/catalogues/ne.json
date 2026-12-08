@@ -2321,6 +2321,7 @@
   "sessionPreview.owner.otherTab": "पूर्वावलोकन अर्को ट्याबमा खुला छ",
   "sessionPreview.owner.transfer": "यहाँ खोल्नुहोस्",
   "sessionPreview.pinnedUnavailable": "पिन गरिएको प्रमाणपत्रमा पूर्वावलोकन उपलब्ध छैन।",
+  "sessionPreview.redock": "कुराकानीमा पुनः जोड्नुहोस्",
   "sessionPreview.title": "वेब पूर्वावलोकन (Web preview)",
   "sessionRenameDialog.actions.cancel": "रद्द गर्नुहोस्",
   "sessionRenameDialog.actions.rename": "पुन: नामकरण गर्नुहोस्",

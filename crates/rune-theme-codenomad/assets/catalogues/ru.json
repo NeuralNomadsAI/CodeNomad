@@ -2321,6 +2321,7 @@
   "sessionPreview.owner.otherTab": "Предпросмотр открыт в другой вкладке",
   "sessionPreview.owner.transfer": "Открыть здесь",
   "sessionPreview.pinnedUnavailable": "Предпросмотр недоступен при закреплённом сертификате.",
+  "sessionPreview.redock": "Закрепить в беседе",
   "sessionPreview.title": "Веб-предпросмотр",
   "sessionRenameDialog.actions.cancel": "Отмена",
   "sessionRenameDialog.actions.rename": "Переименовать",

@@ -160,11 +160,10 @@ fn header_row(
 ) -> El {
     let scope_refresh = s.input_scope.clone();
     let mut actions = row().separate(Space::Xs).child(
-        status_panel::compact_icon_button(
+        status_panel::compact_icon_action(
             &git_panel::REFRESH_CW,
             t("instanceServiceStatus.plugins.refresh"),
             !panel.online || reading || panel.write_active,
-            false,
             move |s: &mut State, _tx: &mut Tx| {
                 if s.current_scope(&scope_refresh) {
                     s.status_services.plugins.request_refresh();

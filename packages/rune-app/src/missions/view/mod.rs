@@ -80,7 +80,7 @@ pub(crate) fn panel_body<S: 'static>(
     let mut actions = Some(actions);
     let mut list = mtheme::column()
         .key("missions-list")
-        .role("list")
+        .role("tree")
         .label(heading);
     let mut shown = false;
     let mut selected_mounted = false;

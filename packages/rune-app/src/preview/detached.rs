@@ -741,7 +741,7 @@ fn body(s: &State) -> El {
         },
         submit_address,
         [theme::detach_button(
-            t("sessionPreview.detach"),
+            t("sessionPreview.redock"),
             true,
             redock,
         )],

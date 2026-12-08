@@ -2321,6 +2321,7 @@
   "sessionPreview.owner.otherTab": "Preview open in another tab",
   "sessionPreview.owner.transfer": "Open here",
   "sessionPreview.pinnedUnavailable": "Preview unavailable with a pinned certificate.",
+  "sessionPreview.redock": "Dock in conversation",
   "sessionPreview.title": "Web preview",
   "sessionRenameDialog.actions.cancel": "Cancel",
   "sessionRenameDialog.actions.rename": "Rename",

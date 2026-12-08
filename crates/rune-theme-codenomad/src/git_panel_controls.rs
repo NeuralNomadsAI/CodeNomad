@@ -1,7 +1,7 @@
 pub use crate::window_control::CLOSE;
 use crate::{
     Space, field_kit,
-    icon_button::{IconButton as ThemeIconButton, IconButtonSurface, IconButtonTemplate},
+    icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
     tokens,
@@ -43,7 +43,7 @@ pub fn icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
+    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .control_size(ControlSize::Small)
         .surface(IconButtonSurface::Ghost)
         .disabled(disabled)
@@ -58,7 +58,7 @@ pub fn toolbar_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
+    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .control_size(ControlSize::Small)
         .surface(IconButtonSurface::Bordered {
             fill_role: "surface-canvas",
@@ -737,6 +737,7 @@ pub fn file<S: 'static>(
         .build(&kit(dark()))
         .remaining()
         .shrink()
+        .role("option")
         .checked(selected)
 }
 

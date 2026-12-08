@@ -170,7 +170,9 @@ fn create_view<S: 'static>(
         .build(&field_kit(dark))
         .key("mission-one-time-notes");
 
-    let mut template_row = mtheme::action_bar();
+    let mut template_row = mtheme::action_bar()
+        .role("radiogroup")
+        .label(t("missions.control.template"));
     for tpl in ALL_TEMPLATES {
         let active = draft.template == tpl;
         let tpl_owner = owner.clone();
@@ -192,6 +194,8 @@ fn create_view<S: 'static>(
                     }
                 },
             )
+            .role("radio")
+            .checked(active)
             .focus_selected(active)
             .key(format!("mission-one-time-template-{tpl:?}")),
         );
@@ -217,7 +221,9 @@ fn create_view<S: 'static>(
     )
     .key("mission-editor-playbook");
 
-    let mut mode_row = mtheme::action_bar();
+    let mut mode_row = mtheme::action_bar()
+        .role("radiogroup")
+        .label(t("missions.taskMode.label"));
     for (mode, key) in [
         (TaskMode::Native, "missions.taskMode.native"),
         (TaskMode::Independent, "missions.taskMode.independent"),
@@ -238,6 +244,8 @@ fn create_view<S: 'static>(
                     }
                 },
             )
+            .role("radio")
+            .checked(active)
             .focus_selected(active)
             .key(format!("mission-one-time-task-mode-{mode:?}")),
         );

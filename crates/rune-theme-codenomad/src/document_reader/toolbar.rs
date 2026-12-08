@@ -1,6 +1,7 @@
 use super::*;
 pub use crate::icons::PAPERCLIP;
 use crate::{
+    icon_button::IconButton,
     icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, COPY, X_MARK as CLOSE},
     primitives::{BorderedIconButtonSpec, bordered_icon_button},
 };
@@ -21,17 +22,14 @@ const SEARCH: Icon = Icon {
 
 fn header_icon_button<S: 'static>(
     dark: bool,
-    glyph: &'static Icon,
-    label: &str,
-    active: Option<bool>,
+    button: IconButton<S>,
     ink_role: Option<&'static str>,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark);
     bordered_icon_button(
-        glyph,
-        label,
+        button,
         BorderedIconButtonSpec {
             dark,
             side: t.length(Length::IconButton).px(),
@@ -39,7 +37,6 @@ fn header_icon_button<S: 'static>(
             border_width: t.metric("windowIconFocus", "outlineWidth").px(),
             idle_fill_role: "surface-canvas",
             ink_role,
-            active,
             disabled,
         },
         press,
@@ -54,9 +51,7 @@ pub fn copy_button<S: 'static>(
 ) -> El {
     header_icon_button(
         dark,
-        if copied { &CHECK } else { &COPY },
-        label,
-        None,
+        IconButton::action(if copied { &CHECK } else { &COPY }, label),
         copied.then_some("status-success"),
         false,
         press,
@@ -69,7 +64,13 @@ pub fn search_button<S: 'static>(
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(dark, &SEARCH, label, Some(active), None, false, press)
+    header_icon_button(
+        dark,
+        IconButton::disclosure(&SEARCH, label, active),
+        None,
+        false,
+        press,
+    )
 }
 
 pub fn attach_button<S: 'static>(
@@ -77,7 +78,13 @@ pub fn attach_button<S: 'static>(
     label: &str,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(dark, &PAPERCLIP, label, None, None, false, press)
+    header_icon_button(
+        dark,
+        IconButton::action(&PAPERCLIP, label),
+        None,
+        false,
+        press,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -169,9 +176,7 @@ pub fn search_bar<S: 'static>(
         .child(
             header_icon_button(
                 dark,
-                &CHEVRON_UP,
-                prev_label,
-                None,
+                IconButton::action(&CHEVRON_UP, prev_label),
                 None,
                 !has_matches,
                 move |s, tx| on_prev(s, tx),
@@ -181,9 +186,7 @@ pub fn search_bar<S: 'static>(
         .child(
             header_icon_button(
                 dark,
-                &CHEVRON_DOWN,
-                next_label,
-                None,
+                IconButton::action(&CHEVRON_DOWN, next_label),
                 None,
                 !has_matches,
                 move |s, tx| on_next(s, tx),
@@ -193,9 +196,7 @@ pub fn search_bar<S: 'static>(
         .child(
             header_icon_button(
                 dark,
-                &CLOSE,
-                close_label,
-                None,
+                IconButton::action(&CLOSE, close_label),
                 None,
                 false,
                 move |s, tx| on_close(s, tx),
@@ -209,5 +210,11 @@ pub fn wrap_button<S: 'static>(
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(dark, &WRAP, label, Some(active), None, false, press)
+    header_icon_button(
+        dark,
+        IconButton::toggle(&WRAP, label, active),
+        None,
+        false,
+        press,
+    )
 }

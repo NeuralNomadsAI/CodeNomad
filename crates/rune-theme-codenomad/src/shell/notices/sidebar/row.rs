@@ -157,16 +157,11 @@ pub fn row_action<S: 'static>(
     tone: RowActionTone,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let template = match tone {
-        RowActionTone::Default => crate::icon_button::IconButtonTemplate::Action,
-        RowActionTone::Danger => crate::icon_button::IconButtonTemplate::Danger,
+    let button = match tone {
+        RowActionTone::Default => crate::icon_button::IconButton::action(icon, label),
+        RowActionTone::Danger => crate::icon_button::IconButton::danger(icon, label),
     };
-    inline_action(
-        crate::icon_button::IconButton::with_template(icon, label, template),
-        key,
-        disabled,
-        activate,
-    )
+    inline_action(button, key, disabled, activate)
 }
 
 fn inline_action<S: 'static>(
@@ -374,7 +369,7 @@ pub fn session_row<S: 'static>(
     let press = select.clone();
     let mut select_btn = row()
         .key(row_key)
-        .role("button")
+        .role("treeitem")
         .focusable(true)
         .focus_selected(selected)
         .disabled(disabled)
@@ -534,7 +529,7 @@ pub fn session_row<S: 'static>(
     }
 
     let mut wrapper = row()
-        .role("listitem")
+        .role("group")
         .label(title)
         .w_full()
         .min_w(0.0)

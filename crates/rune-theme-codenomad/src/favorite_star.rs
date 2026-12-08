@@ -1,4 +1,9 @@
-use crate::{icon_button::IconButton, icons::STAR, kit, layout, shell::icons::STAR_FILLED};
+use crate::{
+    icon_button::{ButtonIntent, IconButton, ToggleKind},
+    icons::STAR,
+    kit, layout,
+    shell::icons::STAR_FILLED,
+};
 use rune::{El, Icon, icon};
 
 fn glyph(active: bool) -> &'static Icon {
@@ -13,7 +18,11 @@ pub fn mark(active: bool, size: f32) -> El {
 }
 
 pub fn toggle<S: 'static>(label: &str, active: bool) -> IconButton<S> {
-    let button = IconButton::toggle(glyph(active), label, active).without_active_fill();
+    let button = IconButton::new(
+        glyph(active),
+        label,
+        ButtonIntent::Toggle(ToggleKind::Favorite(active)),
+    );
     if active {
         button.fixed_ink(kit(layout::dark()).c.icon_accent)
     } else {

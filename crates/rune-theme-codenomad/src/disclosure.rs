@@ -45,9 +45,9 @@ pub(crate) fn selector_button<S: 'static>(label: &str, open: bool, size: f32) ->
 }
 
 fn arrow_button<S: 'static>(label: &str, open: bool, arrow: El) -> IconButton<S> {
-    IconButton::action(&icons::CHEVRON_RIGHT, label)
+    IconButton::disclosure(&icons::CHEVRON_RIGHT, label, open)
+        .neutral_treatment()
         .custom_glyph(arrow)
-        .expanded(open)
 }
 
 /// Animated 180° selector chevron (`v` → `^`) for combobox/select triggers and dock toggles.

@@ -57,9 +57,12 @@ fn discreet_info_button<S: 'static>(
     };
     let glyph = text("ⓘ").text_role(TextRole::Small).a11y_hidden();
     let press: crate::primitives::TxAction<S> = std::rc::Rc::new(press);
-    // Info buttons reveal help only on click: an Action with no hover tooltip, whose text shows
-    // while pinned (`info_tip`) or whose press opens a help page (`info_link`).
-    let btn = crate::icon_button::IconButton::action(&crate::icons::INFO, label)
+    use crate::icon_button::IconButton;
+    let button = match open {
+        Some(open) => IconButton::disclosure(&crate::icons::INFO, label, open).neutral_treatment(),
+        None => IconButton::action(&crate::icons::INFO, label),
+    };
+    let btn = button
         .custom_glyph(glyph)
         .no_help()
         .description(help)
@@ -69,8 +72,7 @@ fn discreet_info_button<S: 'static>(
         .build();
     match open {
         Some(true) => pinned_info(btn, help, press),
-        Some(false) => btn.expanded(false),
-        None => btn,
+        _ => btn,
     }
 }
 
@@ -83,8 +85,7 @@ pub(crate) fn pinned_info<S: 'static>(
 ) -> El {
     let enter = layout::enter_action(toggle.clone());
     let escape = toggle.clone();
-    btn.expanded(true)
-        .help(help)
+    btn.help(help)
         .help_open(true)
         .on_key(move |s: &mut S, event, tx| {
             if event.key == rune::Key::Escape {
