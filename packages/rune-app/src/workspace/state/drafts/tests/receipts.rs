@@ -163,6 +163,83 @@ fn snapshot_and_closed_prompt_reconciliation_preserve_an_independent_twin() {
     assert_eq!(saved.drafts["ses_same"], "same text");
 }
 
+fn restored_prompt() -> (
+    crate::State,
+    codenomad_client::Sender<crate::transport::Event>,
+    codenomad_client::Receiver<crate::transport::Command>,
+) {
+    let session = "ses_pending";
+    let mut ui = Ui::new();
+    let mut snapshot = store_snapshot_with_pending_prompt();
+    let Tab::Workspace(owner) = &mut snapshot.tabs[1] else {
+        panic!("expected receipt owner");
+    };
+    owner.view.archived_for_prompt_receipts = false;
+    owner.active_session_id = Some(session.into());
+    snapshot.active = Some(1);
+    ui.hydrate(snapshot);
+    ui.fixture_ready();
+    let mut state = crate::init();
+    state.workspace = Some(ui);
+    state.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws".into();
+    backend.session = session.into();
+    let text = bound(&mut state, &backend);
+    state.draft = rune::edit::TextEdit::new(text);
+    let (commands, input) = codenomad_client::bounded(1);
+    state.commands = Some(commands);
+    state.phase = crate::Phase::Ready;
+    let (out, incoming) = codenomad_client::bounded(1);
+    state.incoming = Some(incoming);
+    assert_eq!(state.composer.unconfirmed_id(), Some("msg_pending"));
+    assert!(!crate::composer::can_send(&state));
+    (state, out, input)
+}
+
+fn restored_prompt_rejection() -> crate::transport::Event {
+    crate::transport::Event::PromptAcknowledged {
+        attempted: "msg_pending".into(),
+        outcome: crate::transport::PromptOutcome::Rejected,
+    }
+}
+
+#[test]
+fn rejected_restored_prompt_keeps_draft_and_enables_send() {
+    let (mut state, out, _input) = restored_prompt();
+    out.try_send(restored_prompt_rejection()).unwrap();
+    crate::chat::events::poll_chat(&mut state, 64);
+
+    assert_eq!(state.draft.text, "submitted");
+    assert!(crate::composer::can_send(&state));
+    let saved = state.workspace.as_ref().unwrap().snapshot();
+    let Tab::Workspace(owner) = &saved.tabs[saved.active.unwrap()] else {
+        panic!("expected receipt owner");
+    };
+    assert!(owner.view.pending_prompts.is_empty());
+}
+
+#[test]
+fn rejected_restored_prompt_in_hidden_tab_preserves_saved_draft() {
+    let (mut state, out, _input) = restored_prompt();
+    let mut ui = state.workspace.take().unwrap();
+    let source = ui.active;
+    ui.entries[source].cache = Some(crate::workspace::state::Cache::take(&mut state));
+    ui.active = 0;
+    state.workspace = Some(ui);
+
+    out.try_send(restored_prompt_rejection()).unwrap();
+    crate::workspace::poll(&mut state, 0.0, &mut rune::Tx::default());
+
+    let item = &state.workspace.as_ref().unwrap().entries[source];
+    let Tab::Workspace(owner) = &item.saved else {
+        panic!("expected receipt owner");
+    };
+    assert_eq!(owner.drafts["ses_pending"], "submitted");
+    assert!(owner.view.pending_prompts.is_empty());
+    assert!(item.cache.as_ref().unwrap().unconfirmed_id().is_none());
+}
+
 #[test]
 fn settled_receipt_does_not_remove_other_archived_drafts_on_reload() {
     let mut snapshot = store_snapshot_with_pending_prompt();

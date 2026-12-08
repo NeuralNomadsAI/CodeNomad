@@ -47,7 +47,8 @@ pub(super) fn defer_prompt_receipt(
     attempted: &str,
     outcome: &transport::PromptOutcome,
 ) -> bool {
-    s.composer.pending_prompt_id() == Some(attempted)
+    (s.composer.pending_prompt_id() == Some(attempted)
+        || s.composer.unconfirmed_id() == Some(attempted))
         && match outcome {
             transport::PromptOutcome::Rejected => true,
             transport::PromptOutcome::Confirmed(id) => id != attempted,

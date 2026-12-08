@@ -124,6 +124,7 @@ struct FixtureState {
     patch_status: u16,
     delete_status: u16,
     running: bool,
+    mutation_pending: bool,
     page_calls: usize,
     inbox_calls: usize,
     mutations: Vec<(String, String, Value)>,
@@ -145,6 +146,7 @@ impl FixtureState {
             patch_status: 200,
             delete_status: 204,
             running: true,
+            mutation_pending: false,
             page_calls: 0,
             inbox_calls: 0,
             mutations: Vec::new(),
@@ -338,11 +340,26 @@ fn serve_socket(
                     }),
                 )
             }
+        } else if method == "POST" && path == "/workspaces/ws/instance/api/session/ses/prompt" {
+            let body = serde_json::from_slice(&body_bytes).unwrap();
+            st.mutations.push((method.clone(), path.clone(), body));
+            (502, json!({"error": "lost receipt"}))
+        } else if method == "GET"
+            && path == "/workspaces/ws/instance/api/session/ses/message/msg_attempt"
+        {
+            if let Some(message) = st.rows.iter().find(|row| row["id"] == "msg_attempt") {
+                (200, json!({"data": message}))
+            } else {
+                (
+                    404,
+                    json!({"_tag":"MessageNotFoundError","sessionID":"ses","messageID":"msg_attempt"}),
+                )
+            }
         } else if method == "GET" && path == "/workspaces/ws/instance/api/session/ses" {
             let (busy, idle) = if st.running { (20, 10) } else { (10, 20) };
             (
                 200,
-                json!({"data":{"id":"ses","time":{"busy":busy,"idle":idle}}}),
+                json!({"data":{"id":"ses","time":{"busy":busy,"idle":idle}},"mutationPending":st.mutation_pending}),
             )
         } else if method == "GET" && path == "/workspaces/ws/instance/api/session/ses/inbox" {
             st.inbox_calls += 1;
@@ -458,6 +475,129 @@ fn inbox_http_methods_handle_success_missing_and_unavailable() {
         assert!(patch_err.is::<InboxUnavailable>());
         let delete_err = backend.cancel_queued_prompt("q1").await.unwrap_err();
         assert!(delete_err.is::<InboxUnavailable>());
+    });
+}
+
+#[test]
+fn ambiguous_prompt_settles_after_idle_without_a_history_window() {
+    run(async {
+        use crate::transport::PromptOutcome;
+
+        let server = LoopbackServer::start(FixtureState::new(vec![], vec![]));
+        let (output, events) = bounded(64);
+        let (commands, input) = bounded(8);
+        let task = tokio::spawn(recovery::run(
+            server.backend(),
+            output,
+            input,
+            Arc::new(|| {}),
+        ));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(events.recv().await.unwrap(), Event::Sync(_)) {}
+        })
+        .await
+        .unwrap();
+        {
+            let mut state = server.state.lock().unwrap();
+            state.blocked_window_count = usize::MAX;
+            state.inbox_status = 502;
+            state.mutation_pending = true;
+        }
+        commands
+            .send(Command::Prompt(crate::prompt::Prompt {
+                id: Some("msg_attempt".into()),
+                text: "send once".into(),
+                delivery: Some(Delivery::Queue),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let receipt = || async {
+            loop {
+                if let Event::PromptAcknowledged { attempted, outcome } =
+                    events.recv().await.unwrap()
+                    && attempted == "msg_attempt"
+                {
+                    return outcome;
+                }
+            }
+        };
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), receipt())
+                .await
+                .unwrap(),
+            PromptOutcome::Unconfirmed
+        ));
+        {
+            let mut state = server.state.lock().unwrap();
+            state.running = false;
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), receipt())
+                .await
+                .is_err()
+        );
+        server.state.lock().unwrap().inbox_status = 200;
+        // The lost response can leave the backend's native write running even while OpenCode is idle.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1200), receipt())
+                .await
+                .is_err()
+        );
+        server.state.lock().unwrap().mutation_pending = false;
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), receipt())
+                .await
+                .expect("exact prompt receipt must settle without the transcript window"),
+            PromptOutcome::Rejected
+        ));
+        assert_eq!(server.state.lock().unwrap().mutations.len(), 1);
+        commands.send(Command::Close).await.unwrap();
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn restored_prompt_is_confirmed_by_exact_history_or_inbox_without_resending() {
+    run(async {
+        use crate::transport::PromptOutcome;
+
+        for (rows, inbox) in [
+            (vec![user_json("msg_attempt", "already sent")], vec![]),
+            (vec![], vec![inbox_json("msg_attempt", "queue", "in queue")]),
+        ] {
+            let mut initial = FixtureState::new(rows, inbox);
+            initial.blocked_window_count = usize::MAX;
+            let server = LoopbackServer::start(initial);
+            let (output, events) = bounded(64);
+            let (commands, input) = bounded(8);
+            let task = tokio::spawn(recovery::run(
+                server.backend(),
+                output,
+                input,
+                Arc::new(|| {}),
+            ));
+            commands
+                .send(Command::ObservePrompts(vec!["msg_attempt".into()]))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Event::PromptAcknowledged { attempted, outcome } =
+                        events.recv().await.unwrap()
+                        && attempted == "msg_attempt"
+                    {
+                        assert!(matches!(outcome, PromptOutcome::Confirmed(id) if id == attempted));
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(server.state.lock().unwrap().mutations.is_empty());
+            commands.send(Command::Close).await.unwrap();
+            task.await.unwrap().unwrap();
+        }
     });
 }
 

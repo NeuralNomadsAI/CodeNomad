@@ -91,6 +91,15 @@ fn launch(
     }
     let (out, incoming) = bounded(64);
     let (commands, input) = bounded(8);
+    if matches!(&startup, Startup::Bound(_)) {
+        let attempts: std::collections::BTreeSet<_> = crate::workspace::pending_prompt_ids(s)
+            .into_iter()
+            .chain(s.composer.unconfirmed_id().map(str::to_owned))
+            .collect();
+        if !attempts.is_empty() {
+            let _ = commands.try_send(Command::ObservePrompts(attempts.into_iter().collect()));
+        }
+    }
     s.incoming = Some(incoming);
     s.pending_mission_question = None;
     s.conversation_client_id = match &startup {

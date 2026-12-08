@@ -96,6 +96,9 @@ pub(super) fn poll_cached(
                 unconfirmed_updates.push((
                     saved.clone(),
                     session_id.to_owned(),
+                    prev_unconfirmed
+                        .as_deref()
+                        .is_some_and(|id| s.composer.unconfirmed_was_rejected(id)),
                     prev_unconfirmed,
                     next_unconfirmed,
                 ));
@@ -137,17 +140,32 @@ pub(super) fn poll_cached(
     for (scope, id) in projection_sync {
         drafts::sync_pending_closed_projections(ui, &scope, &id);
     }
-    for (saved, session_id, prev, next) in unconfirmed_updates {
+    for (saved, session_id, rejected, prev, next) in unconfirmed_updates {
         if let Some(attempt_id) = next {
             drafts::note_unconfirmed_for(s, ui, &saved, &session_id, &attempt_id);
         } else if let Some(attempt_id) = prev {
-            drafts::confirm_unconfirmed_for(s, ui, &saved, &session_id, &attempt_id);
+            settle_hidden_prompt(s, ui, &saved, &session_id, &attempt_id, rejected);
         }
     }
     if drafts_changed {
         ui.changed();
     }
     (changed, deleted_by_tab)
+}
+
+fn settle_hidden_prompt(
+    s: &mut State,
+    ui: &mut Ui,
+    saved: &super::Workspace,
+    session_id: &str,
+    attempt_id: &str,
+    rejected: bool,
+) {
+    if rejected {
+        drafts::reject_unconfirmed_for(s, ui, saved, session_id, attempt_id);
+    } else {
+        drafts::confirm_unconfirmed_for(s, ui, saved, session_id, attempt_id);
+    }
 }
 
 /// Drains queued conversation events (including prompt confirmations and `Event::SessionDeleted`)
@@ -192,6 +210,9 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                 unconfirmed_update = Some((
                     saved.clone(),
                     session_id.to_owned(),
+                    prev_unconfirmed
+                        .as_deref()
+                        .is_some_and(|id| s.composer.unconfirmed_was_rejected(id)),
                     prev_unconfirmed,
                     next_unconfirmed,
                 ));
@@ -223,11 +244,11 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
     for (scope, id) in projection_sync {
         drafts::sync_pending_closed_projections(&mut ui, &scope, &id);
     }
-    if let Some((saved, session_id, prev, next)) = unconfirmed_update {
+    if let Some((saved, session_id, rejected, prev, next)) = unconfirmed_update {
         if let Some(attempt_id) = next {
             drafts::note_unconfirmed_for(s, &mut ui, &saved, &session_id, &attempt_id);
         } else if let Some(attempt_id) = prev {
-            drafts::confirm_unconfirmed_for(s, &mut ui, &saved, &session_id, &attempt_id);
+            settle_hidden_prompt(s, &mut ui, &saved, &session_id, &attempt_id, rejected);
         }
     }
     if drafts_changed {

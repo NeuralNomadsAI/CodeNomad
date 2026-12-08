@@ -58,6 +58,7 @@ pub struct Owner {
     pub(crate) announce_unconfirmed: bool,
     optimistic_ids: Vec<String>,
     unconfirmed: Option<UnconfirmedPrompt>,
+    rejected_unconfirmed: Option<String>,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
     pub attachments_missing: bool,
@@ -94,6 +95,7 @@ impl Default for Owner {
             announce_unconfirmed: false,
             optimistic_ids: Vec::new(),
             unconfirmed: None,
+            rejected_unconfirmed: None,
             restored_command: None,
             restored: false,
             attachments_missing: false,
@@ -383,9 +385,13 @@ impl Owner {
     pub(crate) fn reject_unconfirmed(&mut self, id: &str) {
         if self.unconfirmed_id() == Some(id) {
             self.unconfirmed = None;
+            self.rejected_unconfirmed = Some(id.to_owned());
             self.send_error = true;
             self.announce_unconfirmed = false;
         }
+    }
+    pub(crate) fn unconfirmed_was_rejected(&self, id: &str) -> bool {
+        self.rejected_unconfirmed.as_deref() == Some(id)
     }
     pub(crate) fn confirm_unconfirmed_matching(
         &mut self,

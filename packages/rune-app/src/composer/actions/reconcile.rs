@@ -53,6 +53,9 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         .as_ref()
         .is_some_and(|send| send.id == attempted)
     {
+        if !command && !matches!(outcome, PromptOutcome::Unconfirmed) {
+            settle_unconfirmed(s, attempted, outcome);
+        }
         return;
     }
     let Some(send) = s.composer.sending.take() else {
@@ -196,6 +199,34 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     }
     if s.phase.running() && !send.was_running {
         s.phase = optimistic_phase(&s.phase, false);
+    }
+}
+
+fn settle_unconfirmed(s: &mut State, attempted: &str, outcome: PromptOutcome) {
+    let local = s.composer.unconfirmed_id() == Some(attempted);
+    let saved = workspace::pending_prompt_ids(s)
+        .iter()
+        .any(|id| id == attempted);
+    if !local && !saved {
+        return;
+    }
+    match outcome {
+        PromptOutcome::Confirmed(id) if id == attempted => {
+            confirm_unconfirmed_id(s, attempted);
+        }
+        PromptOutcome::Rejected => {
+            s.composer.reject_unconfirmed(attempted);
+            workspace::reject_unconfirmed(s, attempted);
+            if s.composer.is_optimistic(attempted) {
+                s.composer.clear_optimistic(Some(attempted));
+                crate::chat::reader::settle_bookmark(s, attempted, None);
+                s.messages.retain(|row| row.id != attempted);
+                s.transcript_display.note_session_candidates_changed();
+                s.revision += 1;
+            }
+            workspace::capture(s);
+        }
+        _ => {}
     }
 }
 

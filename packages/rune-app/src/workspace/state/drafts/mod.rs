@@ -14,7 +14,8 @@ pub use budget::{
 };
 pub(crate) use capture::sync_no_session_draft;
 pub(super) use capture::{
-    OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
+    OutgoingPrompt, capture_draft, poll_outgoing_prompts, reject_unconfirmed_for,
+    settle_outgoing_prompt,
 };
 pub use capture::{capture, draft_changed, unconfirmed_drafts_full};
 #[cfg(test)]
@@ -45,6 +46,7 @@ pub use probes::{
 pub use receipts::{
     confirm_unconfirmed, finish_saved_command, has_unconfirmed, matches_saved_command,
     note_unconfirmed, pending_prompt_ids, prompt_receipts_full, reconcile_saved_shells,
+    reject_unconfirmed,
 };
 pub(super) use receipts::{
     confirm_unconfirmed_for, finish_saved_command_for, note_unconfirmed_for,

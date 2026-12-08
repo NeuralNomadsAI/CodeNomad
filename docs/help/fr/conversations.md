@@ -103,6 +103,8 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
 
+Si un envoi n’est pas confirmé, CodeNomad vérifie la conversation et la file de messages. Si le message n’est pas arrivé, le brouillon reste modifiable et vous pouvez le renvoyer.
+
 ## Poser une question annexe avec /btw {#side-question}
 
 1. Envoyez `/btw your question` dans une conversation existante, ou `/btw` pour ouvrir la fenêtre de question annexe.

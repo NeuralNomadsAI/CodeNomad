@@ -129,6 +129,7 @@ pub enum WorkspaceEvent {
 #[derive(Debug)]
 pub enum Command {
     Prompt(crate::prompt::Prompt),
+    ObservePrompts(Vec<String>),
     Slash {
         attempt: String,
         name: String,

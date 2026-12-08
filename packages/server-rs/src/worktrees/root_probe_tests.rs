@@ -398,6 +398,7 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
     let h = Harness::new("proxy-linked-once", true, true).await;
     let linked = h.linked.clone().unwrap();
     let principal = Principal(CancellationToken::new());
+    let _write = h.app.session_cleanup.enter_mutation("ses_linked").unwrap();
 
     // 1. Session GET with placement header + matching x-codenomad-location: placement() verifies
     //    the linked checkout once; owns() and x-codenomad-location must NOT trigger a second/third catalogue().
@@ -414,6 +415,7 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
     assert_eq!(response.status(), Status::OK);
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["mutationPending"], true);
     assert!(
         payload["data"]["listWorktreeSlug"].as_str().is_some_and(|slug| slug.starts_with("worktree-")),
         "expected linked worktree slug, got: {payload}"

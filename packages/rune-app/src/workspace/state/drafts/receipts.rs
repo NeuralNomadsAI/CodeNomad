@@ -559,7 +559,7 @@ pub(in crate::workspace::state) fn confirm_unconfirmed_for(
     }
 }
 
-pub fn confirm_unconfirmed(s: &mut State, attempt_id: &str) {
+fn settle_active_prompt(s: &mut State, attempt_id: &str, accepted: bool) {
     let Some(mut ui) = s.workspace.take() else {
         return;
     };
@@ -572,7 +572,19 @@ pub fn confirm_unconfirmed(s: &mut State, attempt_id: &str) {
         owns.then(|| (saved.clone(), key.to_owned()))
     });
     if let Some((saved, key)) = target {
-        confirm_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
+        if accepted {
+            confirm_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
+        } else {
+            super::capture::reject_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
+        }
     }
     s.workspace = Some(ui);
+}
+
+pub fn confirm_unconfirmed(s: &mut State, attempt_id: &str) {
+    settle_active_prompt(s, attempt_id, true);
+}
+
+pub fn reject_unconfirmed(s: &mut State, attempt_id: &str) {
+    settle_active_prompt(s, attempt_id, false);
 }

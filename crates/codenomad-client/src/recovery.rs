@@ -1,6 +1,7 @@
 //! One serialized HTTP lane. SSE hints and generation-fenced reads keep session recovery ordered.
 mod authentication;
 pub mod demand;
+mod prompt_observation;
 mod reader;
 pub(crate) mod receipts;
 mod transport;

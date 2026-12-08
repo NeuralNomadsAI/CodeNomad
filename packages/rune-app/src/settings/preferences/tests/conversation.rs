@@ -819,13 +819,28 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        let history = request(&listener).await;
+        let next_reader_request = || async {
+            loop {
+                let req = request(&listener).await;
+                let headers = req.headers.to_ascii_lowercase();
+                if headers.contains("\r\nx-codenomad-session-placement: 1\r\n")
+                    || req.first.contains("/session/session/inbox ")
+                    || req.first.contains("/session/session/message/")
+                {
+                    assert!(headers.contains("\r\ncookie: fixture=renewed\r\n"));
+                    req.reply(503, json!({})).await;
+                } else {
+                    return req;
+                }
+            }
+        };
+        let history = next_reader_request().await;
         assert_eq!(
             history.body,
             json!({"sessionID":"session","target":{"kind":"latest"}})
         );
         history.reply(200, window(&["recent"], false)).await;
-        let status = request(&listener).await;
+        let status = next_reader_request().await;
         assert_eq!(
             status.first,
             "GET /workspaces/project/instance/api/session/session HTTP/1.1"

@@ -81,6 +81,17 @@ pruning release both per-session maps; instance removal releases the whole scope
 Restoration revalidates recovery separately against native
 activity/outcome while preserving the acknowledged boundary.
 
+## Composer prompt receipts
+
+An unconfirmed Rune prompt keeps its draft and exact attempt ID in the window snapshot
+(`pendingPrompts` on the workspace tab). A live ambiguous send or a restored conversation
+checks the owned native inbox and exact message independently of the transcript reader.
+A matching user input settles the receipt. Rejection requires a complete inbox read and
+the exact native `MessageNotFoundError`, between matching idle session reads at the bound
+placement. A pending proxy mutation defers rejection, including while its response drains
+after a disconnect. Failed reads leave the receipt pending and retry with backoff; the
+client never resends automatically. Rejection retires the receipt and keeps the editable draft.
+
 ## Limits
 
 - `failed` is a distinct native outcome; a missing outcome is unknown.

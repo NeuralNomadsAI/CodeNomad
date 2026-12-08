@@ -517,7 +517,7 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
     changed
 }
 
-pub(super) fn reject_unconfirmed_for(
+pub(in crate::workspace::state) fn reject_unconfirmed_for(
     s: &mut State,
     ui: &mut Ui,
     saved: &crate::workspace::state::Workspace,
