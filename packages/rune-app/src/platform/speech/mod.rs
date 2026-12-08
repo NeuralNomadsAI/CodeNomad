@@ -104,17 +104,18 @@ fn probe_dictation_route_blocking() -> DictationRoute {
     resolve_dictation_route_from(&choice_path, &hex_root)
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+#[cfg(not(target_arch = "wasm32"))]
 mod route_cache {
     use super::*;
     use std::{
-        sync::{
-            Mutex, OnceLock,
-            atomic::{AtomicBool, Ordering},
-        },
+        sync::{Arc, Mutex},
         time::{Duration, Instant},
     };
 
+    #[cfg(not(test))]
+    use std::sync::OnceLock;
+
+    #[cfg(not(test))]
     const CACHE_TTL: Duration = Duration::from_secs(3);
 
     struct Entry {
@@ -122,60 +123,174 @@ mod route_cache {
         route: DictationRoute,
     }
 
-    static CACHE: OnceLock<Mutex<Option<Entry>>> = OnceLock::new();
-    static REFRESHING: AtomicBool = AtomicBool::new(false);
-
-    fn trigger_background_refresh(wake: Option<codenomad_client::Wake>) {
-        if is_shutting_down() || REFRESHING.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let _ = std::thread::Builder::new()
-            .name("rune-hex-route-probe".into())
-            .spawn(move || {
-                let route = probe_dictation_route_blocking();
-                if let Ok(mut guard) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
-                    *guard = Some(Entry {
-                        checked_at: Instant::now(),
-                        route,
-                    });
-                }
-                REFRESHING.store(false, Ordering::Release);
-                if let Some(wake) = wake {
-                    wake();
-                }
-            });
+    #[derive(Default)]
+    struct State {
+        entry: Option<Entry>,
+        generation: u64,
+        refreshing: bool,
+        rerun: bool,
+        wakes: Vec<codenomad_client::Wake>,
     }
 
-    pub(super) fn read() -> DictationRoute {
-        let cache = CACHE.get_or_init(|| Mutex::new(None));
-        if let Ok(guard) = cache.lock()
-            && let Some(entry) = guard.as_ref()
-        {
-            if entry.checked_at.elapsed() >= CACHE_TTL {
-                trigger_background_refresh(None);
+    pub(super) struct RouteCache {
+        state: Arc<Mutex<State>>,
+        ttl: Duration,
+        probe: Arc<dyn Fn() -> DictationRoute + Send + Sync>,
+    }
+
+    impl RouteCache {
+        pub(super) fn new(
+            ttl: Duration,
+            probe: impl Fn() -> DictationRoute + Send + Sync + 'static,
+        ) -> Self {
+            Self {
+                state: Arc::new(Mutex::new(State::default())),
+                ttl,
+                probe: Arc::new(probe),
             }
-            return entry.route;
         }
-        // Fail closed (`PreferenceUnavailable`) while the first off-thread probe is in flight so
-        // the UI thread never blocks on synchronous filesystem I/O and never leaks audio to API.
-        trigger_background_refresh(None);
-        DictationRoute::PreferenceUnavailable
+
+        fn spawn_worker(&self, spawn_generation: u64) {
+            let shared = self.state.clone();
+            let probe = self.probe.clone();
+            let spawned = std::thread::Builder::new()
+                .name("rune-hex-route-probe".into())
+                .spawn(move || {
+                    let mut current_generation = spawn_generation;
+                    loop {
+                        let route = probe();
+                        let (next_generation, wakes) = {
+                            let Ok(mut state) = shared.lock() else {
+                                return;
+                            };
+                            if state.generation == current_generation {
+                                state.entry = Some(Entry {
+                                    checked_at: Instant::now(),
+                                    route,
+                                });
+                            }
+                            if state.rerun && !is_shutting_down() {
+                                state.rerun = false;
+                                (Some(state.generation), Vec::new())
+                            } else {
+                                state.refreshing = false;
+                                (None, std::mem::take(&mut state.wakes))
+                            }
+                        };
+                        if let Some(next_generation) = next_generation {
+                            current_generation = next_generation;
+                            continue;
+                        }
+                        for wake in wakes {
+                            wake();
+                        }
+                        break;
+                    }
+                });
+            if spawned.is_err()
+                && let Ok(mut state) = self.state.lock()
+            {
+                state.refreshing = false;
+                state.rerun = false;
+                state.wakes.clear();
+            }
+        }
+
+        pub(super) fn read(&self) -> DictationRoute {
+            let (route, spawn_generation) = {
+                let Ok(mut state) = self.state.lock() else {
+                    return DictationRoute::PreferenceUnavailable;
+                };
+                let (route, needs_refresh) = if let Some(entry) = state.entry.as_ref() {
+                    (entry.route, entry.checked_at.elapsed() >= self.ttl)
+                } else {
+                    // Fail closed (`PreferenceUnavailable`) while the first off-thread probe is in flight so
+                    // the UI thread never blocks on synchronous filesystem I/O and never leaks audio to API.
+                    (DictationRoute::PreferenceUnavailable, true)
+                };
+                let spawn_generation = if needs_refresh && !is_shutting_down() && !state.refreshing
+                {
+                    state.refreshing = true;
+                    state.rerun = false;
+                    Some(state.generation)
+                } else {
+                    None
+                };
+                (route, spawn_generation)
+            };
+            if let Some(spawn_generation) = spawn_generation {
+                self.spawn_worker(spawn_generation);
+            }
+            route
+        }
+
+        pub(super) fn invalidate(&self, wake: Option<codenomad_client::Wake>) {
+            let spawn_generation = {
+                let Ok(mut state) = self.state.lock() else {
+                    return;
+                };
+                state.generation = state.generation.wrapping_add(1);
+                state.entry = None;
+                if is_shutting_down() {
+                    return;
+                }
+                if let Some(wake) = wake {
+                    state.wakes.push(wake);
+                }
+                if state.refreshing {
+                    state.rerun = true;
+                    None
+                } else {
+                    state.refreshing = true;
+                    state.rerun = false;
+                    Some(state.generation)
+                }
+            };
+            if let Some(spawn_generation) = spawn_generation {
+                self.spawn_worker(spawn_generation);
+            }
+        }
+
+        pub(super) fn set_known(&self, route: DictationRoute) {
+            let wakes = {
+                let Ok(mut state) = self.state.lock() else {
+                    return;
+                };
+                state.generation = state.generation.wrapping_add(1);
+                state.entry = Some(Entry {
+                    checked_at: Instant::now(),
+                    route,
+                });
+                state.rerun = false;
+                std::mem::take(&mut state.wakes)
+            };
+            for wake in wakes {
+                wake();
+            }
+        }
     }
 
+    #[cfg(not(test))]
+    static GLOBAL: OnceLock<RouteCache> = OnceLock::new();
+
+    #[cfg(not(test))]
+    fn global() -> &'static RouteCache {
+        GLOBAL.get_or_init(|| RouteCache::new(CACHE_TTL, probe_dictation_route_blocking))
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn read() -> DictationRoute {
+        global().read()
+    }
+
+    #[cfg(not(test))]
     pub(super) fn invalidate(wake: Option<codenomad_client::Wake>) {
-        if let Ok(mut guard) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
-            *guard = None;
-        }
-        trigger_background_refresh(wake);
+        global().invalidate(wake);
     }
 
+    #[cfg(not(test))]
     pub(super) fn set_known(route: DictationRoute) {
-        if let Ok(mut guard) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
-            *guard = Some(Entry {
-                checked_at: Instant::now(),
-                route,
-            });
-        }
+        global().set_known(route);
     }
 }
 
@@ -348,5 +463,98 @@ mod tests {
         let _guard3 = mock_dictation_route(DictationRoute::PreferenceUnavailable);
         assert_eq!(dictation_route(), DictationRoute::PreferenceUnavailable);
         assert!(!authorize_api_upload());
+    }
+
+    #[test]
+    fn route_cache_invalidate_during_inflight_probe_reruns_and_wakes_and_fences_stale_result() {
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        use std::time::{Duration, Instant};
+
+        let (entered_tx, entered_rx) = mpsc::channel::<usize>();
+        let entered_tx = Mutex::new(entered_tx);
+        let (release_tx, release_rx) = mpsc::channel::<DictationRoute>();
+        let release_rx = Mutex::new(release_rx);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_probe = calls.clone();
+
+        let cache = route_cache::RouteCache::new(Duration::from_secs(60), move || {
+            let n = calls_probe.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = entered_tx.lock().unwrap().send(n);
+            release_rx
+                .lock()
+                .unwrap()
+                .recv()
+                .expect("release probe result")
+        });
+
+        // Cold read fails closed and starts probe #1 with wake=None.
+        assert_eq!(cache.read(), DictationRoute::PreferenceUnavailable);
+        assert_eq!(entered_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
+
+        // While probe #1 is in flight, invalidate arrives with a UI wake callback.
+        let woke = Arc::new(AtomicUsize::new(0));
+        let woke_cb = woke.clone();
+        cache.invalidate(Some(Arc::new(move || {
+            woke_cb.fetch_add(1, Ordering::SeqCst);
+        })));
+
+        // Probe #1 returns a stale route; cache must discard it and start probe #2.
+        release_tx.send(DictationRoute::HexNotReady).unwrap();
+        assert_eq!(entered_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 2);
+        assert_eq!(cache.read(), DictationRoute::PreferenceUnavailable);
+
+        // Probe #2 returns the fresh route and wakes the caller.
+        release_tx.send(DictationRoute::HexReady).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while woke.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(woke.load(Ordering::SeqCst), 1);
+        assert_eq!(cache.read(), DictationRoute::HexReady);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn route_cache_set_known_fences_older_inflight_probe() {
+        use std::sync::{Mutex, mpsc};
+        use std::time::{Duration, Instant};
+
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let entered_tx = Mutex::new(entered_tx);
+        let (release_tx, release_rx) = mpsc::channel::<DictationRoute>();
+        let release_rx = Mutex::new(release_rx);
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let done_tx = Mutex::new(done_tx);
+
+        let cache = route_cache::RouteCache::new(Duration::from_secs(60), move || {
+            let _ = entered_tx.lock().unwrap().send(());
+            let route = release_rx
+                .lock()
+                .unwrap()
+                .recv()
+                .expect("release probe result");
+            let _ = done_tx.lock().unwrap().send(());
+            route
+        });
+
+        assert_eq!(cache.read(), DictationRoute::PreferenceUnavailable);
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        // Authoritative save updates the cache while probe #1 is still in flight.
+        cache.set_known(DictationRoute::HexReady);
+        assert_eq!(cache.read(), DictationRoute::HexReady);
+
+        // Stale probe #1 completes with an older route and must not overwrite HexReady.
+        release_tx.send(DictationRoute::Api).unwrap();
+        done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < deadline {
+            assert_eq!(cache.read(), DictationRoute::HexReady);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
