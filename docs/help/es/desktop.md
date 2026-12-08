@@ -8,7 +8,7 @@
 
 En un proyecto local, el menú **Archivo** y la **Paleta de comandos** permiten abrir el árbol de trabajo activo en el gestor de archivos, la terminal o un editor compatible. Usa las acciones de cada fila en **Archivos → Espacio de trabajo** para abrir un archivo o una carpeta en el sistema.
 
-Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; consulta [Proyectos](projects.md). No uses el cierre de ventanas como prueba de que se ha detenido un agente o una Misión programada.
+Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Al cerrar o recargar una ventana, o salir de la aplicación, CodeNomad libera las conexiones de proyecto del servidor una vez guardado el estado de la ventana. La restauración al iniciar vuelve a conectar las pestañas guardadas; consulta [Proyectos](projects.md). No uses el cierre de ventanas como prueba de que se ha detenido un agente o una Misión programada.
 
 La automatización de escritorio permanece en la ventana inspeccionada por el agente, aunque cambies de ventana. Con `codenomad.inspect({targets:true})`, el agente puede enumerar las ventanas locales disponibles e inspeccionar otra por su identificador.
 La entrada nativa con puntero y teclado en la ventana de la aplicación se limita a su página principal. Usa las herramientas de vista previa web para la vista previa de una conversación.
@@ -36,19 +36,19 @@ Para conectarte a otro servidor de CodeNomad o abrir proyectos locales y remotos
 
 Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes de iniciar; consulta [Perfiles de datos](#data-profiles). Las opciones del backend sobre escucha, TLS y autenticación están en la [referencia CLI del servidor](server.md#cli-reference).
 
-## Preferencias y restauración al iniciar {#preferences-startup}
+## Configuración y restauración al iniciar {#preferences-startup}
 
-1. Abre Configuración desde la ventana que quieras configurar. Los puntos de entrada locales de escritorio enfocan la única ventana nativa de Preferencias con el proyecto/Location de esa ventana de origen.
+1. Abre **Configuración** desde la ventana de escritorio que quieras configurar. La ventana nativa usa la ubicación del proyecto activo, incluidos los proyectos remotos guardados.
 2. En **General**, activa o desactiva **Restaurar el estado anterior**.
-3. Para olvidar la disposición guardada de esa ventana, usa **Borrar el estado de inicio guardado**. Se aplica de inmediato, sin confirmación.
+3. Usa **Borrar el estado de inicio guardado** para borrar los datos de restauración de esta ventana, restablecer la lista de ventanas guardada del perfil y borrar las posiciones guardadas de sus otras ventanas. Se aplica al instante, sin confirmación.
 
-La restauración puede reabrir pestañas de espacios de trabajo/SideCar y sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Es estado del cliente por ventana, no una copia de la base de datos nativa de conversaciones. Borrarlo elimina pestañas guardadas, borradores y disposición; no elimina la configuración de CodeNomad ni conversaciones OpenCode. Guarda primero cualquier borrador importante sin enviar en otro lugar.
+La restauración puede recuperar pestañas de espacios de trabajo o SideCars, sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Las pestañas, los borradores y la disposición se guardan por ventana. Borrar el estado de inicio elimina esos datos guardados de esta ventana y conserva la configuración de CodeNomad y las conversaciones de OpenCode. Guarda antes en otro lugar los borradores importantes sin enviar.
 
 Cada pestaña de proyecto restaura su propia selección del panel derecho, modo de Archivos y lector y selección de Misión, incluidas las pestañas duplicadas de la misma conversación. Las URL y el historial guardados del navegador se reabren a petición; consulta [Vistas previas del navegador y SideCars](browser-sidecars.md#session-browser).
 
-La ventana de Preferencias no tiene un estado de restauración independiente: estos controles apuntan a la ventana que la abrió. Si esa ventana se cerró, o es desconocida porque Preferencias se reabrió al iniciar, siguen la ventana usada más recientemente; un cambio preparado para otra ventana nunca se aplica, y los controles muestran primero el valor de la nueva ventana. Para configurar una ventana concreta, abre Preferencias desde ella. Los ajustes con ámbito de proyecto usan igualmente la Location de origen; sin ella no están disponibles. Cuando Preferencias se reabre al iniciar, se vuelven a conectar en cuanto ese proyecto termina de abrirse; mientras la carpeta sigue iniciándose, o está abierta en varias pestañas, permanecen no disponibles hasta que abras Preferencias desde la ventana deseada.
+En **Configuración**, los controles de inicio usan la ventana desde la que se abrieron o la usada más recientemente si aquella está cerrada o se desconoce. Antes de aplicar cambios, muestran los valores de la ventana actual. Abre **Configuración** desde la ventana o ubicación del proyecto que quieras configurar. Si se reabre al iniciar, los controles de proyecto se conectan cuando se abra el proyecto. Si la carpeta está en varias pestañas, abre **Configuración** desde la pestaña correspondiente.
 
-Los clientes de navegador y remotos usan la configuración integrada.
+Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
 
 [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
@@ -74,17 +74,17 @@ Para una configuración de servidor independiente, establece también `CLI_CONFI
 | Almacenamiento de vistas previas WebView integradas y SideCars asociado a ese perfil, sujeto a límites del sistema operativo | Configuración/preferencias de CodeNomad, claves de voz, SideCars y activación de extensiones cuando la configuración es compartida |
 | Almacenamiento de vistas previas nativas dentro de su ámbito de perfil/configuración | Archivos de proyectos abiertos; datos de servidores remotos |
 
-En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars usan contenedores `WKWebsiteDataStore` por perfil gestionados por macOS fuera de las carpetas de perfil; las versiones anteriores de macOS sin almacenes identificados recurren al almacenamiento WebKit compartido. No uses nombres de perfiles como aislamiento de seguridad de cuentas. La versión instalada y **Canal de actualizaciones** nunca seleccionan otro perfil de datos. Las compilaciones de depuración sin empaquetar usan el perfil `dev` salvo selección explícita.
+En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars usan contenedores `WKWebsiteDataStore` por perfil gestionados por macOS fuera de las carpetas de perfil. En versiones anteriores, las vistas previas web usan almacenamiento WebKit compartido y los SideCars usan almacenamiento no persistente. No uses nombres de perfil como aislamiento entre cuentas. La versión instalada y **Canal de actualizaciones** nunca seleccionan otro perfil de datos. Las compilaciones de depuración sin empaquetar usan el perfil `dev` salvo selección explícita.
 
 ## Eliminar un perfil guardado {#delete-profiles}
 
 1. Despliega **Perfil de datos** como se indica arriba y actualiza la lista si es necesario.
 2. Elige el botón de eliminar del perfil que quieras quitar. El perfil abierto no lo tiene.
-3. Confirma solo después de conservar los borradores/inicios de sesión que necesites. Inspecciona cualquier informe de eliminación incompleta antes de reintentar.
+3. Confirma solo después de guardar en otro lugar los borradores que necesites y conservar los inicios de sesión necesarios. Eliminar un perfil borra definitivamente sus borradores sin enviar. Revisa cualquier informe de eliminación incompleta antes de reintentar.
 
-La eliminación borra las pestañas, borradores, disposición y almacenamiento web/caché/inicios de sesión propios de ese perfil, incluido un perfil enumerado de otra configuración. Conserva el perfil abierto, las conversaciones OpenCode y los archivos del proyecto. Un perfil abierto o en estado desconocido no se puede eliminar; cierra las ventanas de CodeNomad relevantes, actualiza la lista y reintenta. El contenido no reconocido se conserva y se notifica en lugar de eliminarse indiscriminadamente.
+La eliminación borra las pestañas, borradores, disposición y datos web de las carpetas del perfil, incluso si es un perfil de otra configuración que aparece en la lista. Conserva el perfil abierto, las conversaciones de OpenCode y los archivos del proyecto. Si el perfil está abierto o su estado se desconoce, cierra las ventanas de CodeNomad correspondientes, actualiza la lista y vuelve a intentarlo. El contenido no reconocido se conserva y se notifica.
 
-En macOS, los contenedores de almacenamiento WebKit gestionados por el sistema se conservan fuera de las carpetas de perfil. Esta limpieza no se puede deshacer: que sobreviva una conversación nativa no restaura un borrador sin enviar eliminado. **Borrar el estado de inicio guardado** es la acción más limitada cuando solo quieres restablecer la ventana actual.
+En macOS, borrar un perfil deja intactos su almacén WebKit gestionado por el sistema y los datos de sitios web. Para restablecer los datos de inicio del perfil abierto, consulta [**Borrar el estado de inicio guardado**](#preferences-startup).
 
 ## Zoom y geometría de paneles {#zoom-panels}
 
@@ -92,6 +92,6 @@ En macOS, los contenedores de almacenamiento WebKit gestionados por el sistema s
 2. Usa **Panel izquierdo** y **Panel derecho** en las esquinas fijas de la cabecera exterior para alternar paneles. Fija/desfija los cajones cuando la disposición lo permita.
 3. Si los controles ya no caben, reduce el zoom o ensancha la ventana; las disposiciones estrechas trasladan controles a menús y cierran los paneles que ya no caben.
 
-Las ventanas principales de escritorio aplican un tamaño mínimo de contenido (480 × 360 píxeles lógicos) y el zoom de la aplicación escala entre el 50 % y el 200 %. Preferencias y las ventanas de vista previa de navegador tienen reglas de tamaño separadas.
+Las ventanas principales de escritorio aplican un tamaño mínimo de contenido (480 × 360 píxeles lógicos) y el zoom de la aplicación escala entre el 50 % y el 200 %. La ventana de **Configuración** y las de vista previa web tienen reglas de tamaño propias.
 
-Los paneles mantienen una anchura mínima de conversación (390 píxeles). Un panel acoplado que ya no cabe se cierra, primero el panel derecho, y vuelve cuando la ventana tiene espacio de nuevo, salvo que lo hayas cerrado mientras estaba acoplado; un panel que abres sin espacio flota sobre la conversación. Por debajo de 420 píxeles de anchura de conversación, la línea de tiempo se oculta y las acciones de cabecera usan su menú de desbordamiento; se conserva la preferencia guardada de la línea de tiempo. Estos cambios geométricos no alteran el borrador ni la sesión nativa. Consulta [Configuración y disposición](settings.md) y [Vistas previas de navegador y SideCars](browser-sidecars.md).
+Los paneles dejan un ancho mínimo de 390 píxeles para la conversación. Si un panel acoplado deja de caber, se cierra, primero el derecho, y vuelve cuando hay espacio, salvo si lo cerraste mientras estaba acoplado. Si abres un panel sin espacio, flota sobre la conversación. Por debajo de 420 píxeles de ancho de conversación, se oculta la cronología y se conserva su preferencia. Por debajo de 480 píxeles, las acciones del encabezado siempre pasan al menú de desbordamiento; también pueden pasar a él con más ancho si falta espacio. Estos cambios de disposición conservan el borrador y la sesión nativa. Consulta [Configuración y disposición](settings.md) y [Vistas previas del navegador y SideCars](browser-sidecars.md).

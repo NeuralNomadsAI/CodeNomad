@@ -4,7 +4,7 @@ A project tab connects CodeNomad to a folder on the backend computer. Opening a 
 
 ## Open a project {#open-project}
 
-When no tabs are restored or the last tab closes, CodeNomad shows an empty tab. Click **New instance** (`+`) or press `Ctrl/Cmd+N` to open a new empty tab. Pick a project from **Browse** or **Recent tabs**. **Temporary tab** and **Clone repository** use the local backend.
+When no tabs are restored or the last tab closes, CodeNomad shows an empty tab. From a project tab, click **New instance** (`+`) or press `Ctrl/Cmd+N` to open an empty tab. On a connected, ready empty tab, the same shortcut opens **Browse for a folder** when focus is on the launcher outside a text field. Pick a project from **Browse** or **Recent tabs**. **Temporary tab** and **Clone repository** use the local backend.
 
 In Recents, **Open** switches to a tab in this window. The green **Open elsewhere** dot marks a connection on the project’s server outside this window. Selecting the row opens a separate tab.
 
@@ -25,7 +25,7 @@ The **Open** action also selects a tab waiting for its server and closes the ori
 Long-press or right-click `+`; with keyboard focus there, use **Alt+Down**, **Shift+F10** or the Menu key.
 Tab searches, arrows and Enter select, and Escape returns focus to `+`.
 
-Choose **Open SideCar**, then choose a running SideCar to open it in a new tab.
+Select a running SideCar by name in the launcher to open it in a new tab.
 
 ## Close a project tab {#close-stop}
 
@@ -38,7 +38,7 @@ Choose **Open SideCar**, then choose a running SideCar to open it in a new tab.
 | Close Tab | Removes that tab's CodeNomad project connection; another tab opened separately on the same folder is unaffected | Does not delete project files or native history, stop sessions or unload OpenCode's Location |
 | Stop session | The selected conversation's execution | Does not close the project or delete its history |
 
-Unsent drafts and attachments of the closed tab return when you reopen the same folder in that window; the window keeps them for its 16 most recently closed projects until it reloads or closes. They are not part of startup restoration.
+Unsent drafts and attachments return when you reopen the same folder in that window. The window keeps regular drafts for up to 16 recently closed projects while it stays open. CodeNomad also saves eligible closed-tab drafts and attachments across a reload when needed to reconcile an unconfirmed prompt.
 
 When you close or reload a window or browser tab, or quit the app, CodeNomad asks the servers to release its project connections. An unreachable server may keep the records. Other windows keep their tabs. Startup restoration reconnects saved tabs and keeps open temporary folders. Stop runs explicitly to end their execution; see [OpenCode setup](opencode.md) for shared-service maintenance.
 
@@ -48,7 +48,7 @@ Duplicating a browser tab opens its own project connections. Only resuming the s
 
 ## Restore remote tabs {#restore-remote-tabs}
 
-When you reload with restoration enabled, remote tabs keep their order, selection and drafts. An unavailable server leaves a waiting tab: choose **Retry** when it returns. If the device needs pairing again, paste a fresh link into **New pairing link** and choose **Connect**. Other servers remain usable. **Server not found** means the saved server is missing.
+When you reload with restoration enabled, remote tabs keep their order, selection and drafts. Choose **Retry** when a waiting tab's server returns. To re-pair over HTTPS or the tunnel, paste a fresh link in **New pairing link**, then choose **Connect**. Use username and password for loopback HTTP connections only. Other servers remain usable. **Server not found** means the saved server is missing.
 
 **Retry** reconnects the project on the saved server and recreates its connection if needed.
 

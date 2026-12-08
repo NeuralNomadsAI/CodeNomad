@@ -8,7 +8,7 @@ Hata raporları, güncel sürümler ve katkılar için depoyu kullanın. [Sorun 
 2. GitHub sorun formunu açmak için **Hata bildir** öğesini seçin.
 3. Önceden doldurulan sürüm/istemci bilgilerini inceleyin. En küçük yeniden üretme örneğini, beklenen davranışı ve gerçek sonucu ekleyip GitHub üzerinden gönderin.
 
-Eylem, CodeNomad ve OpenCode sürümlerini (kurulu olandan farklıysa çalışan OpenCode hizmetininki dahil), işletim sisteminizi, istemci türünü (web tarayıcısında tarayıcının kullanıcı aracısıyla birlikte) ve sunucunun işletim sistemini önceden doldurur. Dinleyici adreslerini, çalışma alanı yollarını, kimlik bilgilerini veya konuşma metnini önceden doldurmaz. Formu açmak bir sorun göndermiyor.
+İşlem CodeNomad ve OpenCode sürümlerini (kurulu sürümden farklıysa çalışan hizmeti de), istemcinin işletim sistemi ve çalışma ortamını, pencere bağlamını, arayüz kaynağını ve sunucunun işletim sistemiyle mimarisini doldurur. Tarayıcıda kullanıcı aracısı da eklenir. GitHub’da göndermeden önce taslağı inceleyin.
 
 Daha fazla tanılama gerekiyorsa **Panoya kopyala** veya **.txt indir** ayrı rapor üretir. Bu kapsamlı rapor yerel yolları ve ağ adreslerini içerebilir: eklemeden önce inceleyip hassas bilgileri gizleyin. Otomatik rapor kimlik doğrulama sırlarını hariç tutsa da ekran görüntüsü veya günlük alıntısı sır içerebilir.
 
@@ -29,16 +29,17 @@ CodeNomad kontrolleri yerine yerel OpenCode yapılandırmasıyla ilgili sorunlar
 
 ## Kaynaktan derleyin {#build-from-source}
 
-Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasında sabitlenen Node.js sürümünü (paketleme ve yardım betikleri için) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
+Windows’ta MSVC C++ araç zinciriyle Visual Studio Build Tools’u kurun. macOS’ta Xcode Command Line Tools’u (`xcode-select --install`) kurun. Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasında sabitlenen Node.js sürümünü (paketleme ve yardım betikleri için) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Tarayıcı WebAssembly paketi için `wasm32-unknown-unknown` hedefini ekleyin (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), `Cargo.lock` içinde sabitlenen `wasm-bindgen-cli` sürümünü kurun, `--profile wasm-dist` ile derleyin ve `node scripts/rune/bundle-web.mjs` ile paketleyin. Android için `aarch64-linux-android` hedefini ekleyin, Android SDK/NDK'yı yapılandırın, `--features android` ile `android` kütüphane örneğini derleyin ve `node scripts/rune/bundle-android.mjs` ile APK oluşturun.
+Paketlemek için BUILD.md'deki [WebAssembly paketi](../../../BUILD.md#web--webassembly-bundle) veya [Android APK](../../../BUILD.md#android-apk-arm64) komutlarını izleyin. Mutlak bir `CARGO_TARGET_DIR` kullanın; web betiği `--wasm`, Android betiği `--lib` ve `--abi` alır.
 
 Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim sistemi üzerinde derlemeleri tercih edin.
 
@@ -64,7 +65,7 @@ Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketl
 
 | Paket / crate | Sorumluluk |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Yerel masaüstü, WebAssembly ve Android istemci çalışma alanı, kontroller ve platform bağdaştırıcıları. |
+| `packages/rune-app` (`codenomad-rune-app`) | Masaüstü, WebAssembly, Android ve iOS istemcileri, denetimler ve uyarlayıcılar. |
 | `packages/server-rs` (`codenomad-rs`) | Rust sunucusu: çalışma alanı/API/Git kontrolleri, OpenCode bağlantısı, kimlik doğrulama, Uzaktan Kontrol, olaylar ve ses. |
 | `crates/rune-theme-codenomad` | Tema belirteçleri, ortak arayüz bileşenleri, Markdown/matematik işleme ve on dilli kataloglar. |
 | `crates/codenomad-*` | İstemci protokolü (`codenomad-client`), PsychoScript panel betiği çalışma zamanı (`codenomad-panel-script`), masaüstü web görünümleri, ana bilgisayar süreci, güncelleyici, yükleyiciler ve bildirimler. |

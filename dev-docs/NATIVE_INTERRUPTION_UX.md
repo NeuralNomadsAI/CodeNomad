@@ -1,227 +1,232 @@
 # Native interruption UX
 
-The shell slots `InterruptionDock` into the active session or the no-session
-composer; navigating sessions moves it without recreating request editors, and
-the composer stays mounted with its draft. The dock is non-modal; accent tokens
-also colour its icon and leading border. Clicking the collapsed external-request
-badge expands the selected request in place, like the project badge.
-
-For keyboard heights too short for the whole stack, a measured minimum reserves
-the header, footer and one usable input; the session stack then scrolls as a
-whole instead of clipping controls, and field scrolling can chain into it.
+Rune's non-modal dock is owned by `packages/rune-app/src/agent/`. It shows
+the selected permission or native Form with its source and uses previous/next
+controls only for multiple requests, clamped at either end. Request editors
+retain partial answers while collapsed. Drafts for other conversations and
+global Forms survive rapid conversation switches within the workspace, even
+before fresh request snapshots arrive (`packages/rune-app/src/agent/drafts.rs`).
+The composer keeps its draft; a short session stack scrolls to leave the
+dock's controls reachable.
 
 ## Ownership and navigation
 
-The `codenomad-rs` workspace relay (`packages/server-rs/src/opencode/controls.rs`,
-`packages/server-rs/src/sessions/pending.rs`, `packages/server-rs/src/sessions/receipts.rs`)
-validates permission decisions (`once`, `always`, `reject`) and their optional
-reason (4096 UTF-16 units), and validates the interruption query's optional
-boolean `resume`. Permission and session Form actions check the exact pending
-request and retain native not-found and already-settled responses. An owned
-refusal permits targeted reconciliation during compaction. Permission receipt
-preparation reuses the admitted snapshot; session identity and workspace
-attachment are revalidated before forwarding.
+- Requests of the open conversation and its descendants can expand normally.
+  Other conversations and sessionless project Forms have distinct textual
+  provenance and start as compact previews. Expanding one stays in place;
+  conversation-owned requests offer explicit source navigation. Opening a
+  project badge selects the dock request without moving to its source.
+- Explicit request selection stays in place while the request is pending.
+  Automatic selection prefers the active conversation and its family over
+  unrelated requests (`packages/rune-app/src/agent/actions.rs`).
+- Collapse keeps the request open. Reply and cancel use the captured owning
+  session or a global Form's exact native Location. Per-kind generations
+  and settlement tombstones guard refreshes; a failed submission reads its
+  owning scope before releasing an uncertain result. Never replay a reply
+  automatically (`packages/rune-app/src/agent/forms_sync.rs`,
+  `packages/rune-app/src/agent/permissions_sync.rs`,
+  `crates/codenomad-client/src/agent_api/forms.rs`).
+- The proxy checks the exact pending request before forwarding permission
+  replies and session-scoped Form replies or cancellations. For global Form
+  mutations, it verifies the owned Location and leaves pending-request
+  validation to OpenCode. Permission decisions accept `once`, `always` or
+  `reject` and an optional reason of up to 4,096 UTF-16 units. Interruption
+  validates the optional boolean `resume`. The proxy
+  rechecks session ownership before forwarding the reply. Receipt preparation
+  uses the admitted pending snapshot and pins its original storage namespace.
+  After a successful native reply, durable confirmation can fill an empty
+  receipt slot or upgrade a `native` receipt with the same decision, even
+  if the workspace closes. The snapshot must still exist. All other
+  receipts stay as written, including `codenomad` and `yolo` receipts
+  and conflicting native decisions.
+  Only event emission requires the workspace record to remain current
+  (`packages/server-rs/src/opencode/proxy/request.rs`,
+  `packages/server-rs/src/opencode/proxy/mutation.rs`,
+  `packages/server-rs/src/sessions/receipts.rs`).
+- For a paged permission diff, reaching the last page or successfully copying
+  the full diff satisfies review. A change to the diff fingerprint resets review;
+  asynchronous copy completion stays with its original review identity
+  (`packages/rune-app/src/agent/permission_diff.rs`). Rune sends the reviewed
+  diff fingerprint bound to the session and request IDs. The proxy requires
+  it for `v1` review approvals and returns HTTP 409 `permission_diff_changed`
+  if it differs from the current pending diff
+  (`crates/codenomad-client/src/agent_api/actions.rs`,
+  `packages/server-rs/src/opencode/controls.rs`).
 
-- Native pending queues are authoritative; never decide from a transcript scan
-  whether a request can be answered. Requests without a tool source use the same panel.
-- External previews are labelled “Other conversation”; the label and strong title
-  carry provenance independently of colour.
-- Global Forms have no owning conversation. Their compact preview uses a distinct
-  project-request label, supports in-place expansion and never invents a source link.
-- Session-row selection with pending requests targets that session's request
-  through `interruptionFocus`.
-- The dock shows the request kind and source session; with several requests the
-  position/count and arrows appear, disabling at the first/last request without
-  wrapping. Selection stays pinned even when a permission arrives ahead of a
-  question; only explicit navigation or settlement changes it. Keyed editors keep
-  partial answers and rejection reasons through native object replacement.
-- Collapse hides only the panel body; never cancel or refuse on collapse.
-- Deferred session-activation focus must recheck the current input and modal owner
-  when it runs, and expire when the pane deactivates or unmounts. An answer field
-  focused during navigation retains keyboard input instead of yielding to the composer.
-- Only the dock submits replies; transcript tools never register permission
-  shortcuts, render response forms or keep interruption reveal state.
-- Replies/cancellations go through the native stores, with their mutation error
-  handling, pending-request reconciliation and global location headers. A global
-  Form keeps the location of its live event or recovery snapshot, which those
-  headers address. A failed request remains editable. Never replay a mutation
-  automatically.
-- Large permission diffs use bounded source access and the usual approval rules. Request/diff identity fences late clipboard completions.
+## Pending recovery
+
+`GET /api/workspaces/:id/pending-requests` uses
+`packages/server-rs/src/sessions/pending.rs` and the bundled plugin's
+`packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts`.
+The query requires at least one `directories` value; each
+`optionalDirectories` value must also appear in `directories`.
+The broker uses one owned bootstrap Location to query existing native
+Locations through `codenomad.pending-requests/snapshot`. A warm bootstrap on
+the same endpoint skips activation. A declared missing or unavailable RPC
+on that path triggers one reactivation and retry before capability absence
+can be reported.
+It verifies registered-only checkout ownership, connection and deletion
+scope before and after native I/O. Only validated directory reads establish
+queue coverage for clearing pending requests. Fresh filesystem proof of a
+missing or outside path can mark an optional historical candidate `excluded`,
+leaving its queue uncovered. Indeterminate ownership is a directory error.
+The broker rechecks the exclusion proof after native I/O and reports a
+directory error if it changed. When every candidate is excluded, the broker
+still probes capability at the owned root.
+Missing required candidates and partial reads preserve uncertainty. A rejected
+returned placement fails its directory even when the response reports
+`supported: true`. The broker warms the bootstrap only after returned
+placements and final ownership revalidation both pass. For its
+inventory-derived global Form scan, the client uses the service directory
+where supplied and skips worktrees marked `nestedFolderMissing`
+(`crates/codenomad-client/src/agent_api/forms.rs`).
+
+`crates/codenomad-client/src/agent_api/pending_scan.rs` batches and rotates
+worktree coverage, subdividing failed batches within time and concurrency
+bounds. After preparation, the broker reports `supported: false` only for a
+strict native HTTP 400 `RpcError` with type `rpc.method_not_found` or
+`rpc.unavailable` and a message of 1–4,096 bytes, and only after revalidating
+the exact owned root. Other RPC-level failures stay unavailable. The client's
+Form path tries ordinary scoped lists for up to 16 directories per sweep on
+unsupported capability; failed snapshots retain incomplete coverage. With no
+candidate inventory it can make a best-effort default-scope Form read.
+These fallback reads supply Form coverage. Rune keeps
+uncovered queues and form drafts and uses bounded follow-ups for incomplete
+project scans.
 
 ## Transcript history
 
-The `question` renderer displays question/answer pairs from native tool input and
-`metadata.answers`. It works for live tool completion and rehydrated history; it
-never invents a local assistant/user message or persists a parallel transcript.
-Native completed answers remain readable there and are the authority; native
-errors use the tool error renderer.
+The completed question card reads native input and `metadata.answers`
+(`packages/rune-app/src/chat/tools/question.rs`). Durable permission receipts
+are separate read-only annotations. Rune appends per-message receipts only
+to assistant rows, outside tool rendering; the session-level disclosure holds
+unanchored receipts. Message copy, search and speech use native message bodies
+and parts, separate from the annotations
+(`packages/rune-app/src/chat/reading/anchor.rs`,
+`packages/rune-app/src/chat/receipts/tests.rs`). Receipt-change events dirty the
+affected scopes and reconnect dirties all receipt scopes. A completion
+overtaken by invalidation is discarded. Automatic refresh starts at the
+first page in the shared background lane for scopes in view. An off-screen
+message scope can stay dirty until its row is shown
+(`packages/rune-app/src/chat/receipts.rs`).
+**Load more decisions** follows the server cursor one bounded,
+ownership-checked page at a time, including through empty pages.
+Other Forms are presented through the request dock.
 
-A provider/auth Form never gets a synthetic transcript receipt.
+`packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
+in atomic per-request records under `permission-receipts`. The namespace hashes
+the backend OS tag, the native configuration discovery path (normalized on
+Windows) and the Basic credential fingerprint. The stored request is limited
+to request/session IDs, resources,
+optional action and message, and optional source message/tool-call IDs.
+Settlement adds decision, provenance, resolution time and an optional reason.
+Keep raw native metadata and permission diffs out of the durable record.
 
-Permission decisions have a separate CodeNomad-owned durable receipt: request,
-resources, confirmed decision (`once`, `always`, `reject`), and the supplied reason
-when known. Receipts are read-only transcript annotations. A source message
-anchors the receipt; requests without one remain available as session receipts.
-Each page is bounded and ownership-checked. The transcript offers the next page
-for as long as the server returns a continuation cursor.
+A durable decision requires an observed native settlement event or a
+CodeNomad-confirmed reply. A native event can create a minimal record with
+`native` provenance before a request snapshot is available; a late snapshot
+with an action can enrich it and anchor it to its source message when known.
+Confirmed replies retain the submitted reason when present. Rune labels
+`yolo` receipts **Automatic decision**
+(`packages/rune-app/src/chat/receipts/view.rs`). Saved Always Allow rules
+record policy; receipts identify the decision that settled a particular
+request.
 
-Native permission events are ephemeral and replies omit the reason. CodeNomad
-therefore captures confirmed replies and observed native settlements separately,
-since a native settlement can come from another client or a cascade. Stored
-automatic decisions retain their original provenance. A failed or ambiguous reply never becomes
-a fabricated decision and is never replayed automatically. Decisions made while
-CodeNomad was offline have no receipt; never reconstruct one from a tool's
-success/error or from saved permission rules.
+Stored text is capped at 4,096 UTF-16 units and resources at 64. Owned reads
+scan up to 500 records to return up to 100 receipts per page; an empty page
+may carry a cursor. Receipt removal requires an observed `session.deleted`
+event with at least one recipient and a current native endpoint.
 
-Permission snapshots and receipts live under the CodeNomad profile's
-`permission-receipts` directory, in atomic per-request files. The namespace uses
-the execution host, native discovery root and authenticated service channel;
-credential rotation starts a new namespace. Session deletion removes its receipts.
-Stored text is capped at 4096 characters and resources at 64 entries, without
-native metadata or diffs. Reads return up to 100 receipts and scan at most
-500 records per page, so an empty page can still have a continuation cursor.
-Reconnect recovery enumerates loaded native Locations and filters them through
-registered-only workspace ownership before querying pending permissions. This
-includes descendant directories inside the project and its worktrees; it never
-uses the daemon's default directory as a substitute or triggers strategy discovery.
+Reconnect enumerates loaded Locations, checks registered ownership and
+captures snapshots only for requests still in the permission queues.
+Receipts for deletions missed during disconnect remain on disk
+(`packages/server-rs/src/sessions/receipts/recovery.rs`).
 
 ## Conversation permissions
 
-`GET`/`PUT /api/workspaces/:id/sessions/:sessionId/permission-mode` reads or sets
-`{ mode: "autonomous" | "supervised" }` for the root of an owned conversation
-family. Resolve `parentID` through owned sessions in the same native project;
-a fork starts a separate family. A subagent response includes `rootSessionID`.
-Read the route on selection, reconnect, and on a native `session.permissions`
-event for the root. OpenCode owns evaluation and settlement from the session’s
-ordered native `permissions` array (`action`, `resource`, `effect`) regardless
-of client, including the TUI on the same service and session. CodeNomad replies
-only to explicit decisions; stored automatic receipts remain readable.
+`GET`/`PUT /api/workspaces/:id/sessions/:sessionId/permission-mode` reads or
+sets `{ mode: "autonomous" | "supervised" }` for the root of an owned
+conversation family; a fork starts a separate family. A subagent response
+includes `rootSessionID`. OpenCode evaluates and settles the session's ordered
+native `permissions` rules for every client. CodeNomad sends explicit
+decisions and manages only its own rule block.
 
-**Status → Permissions** reads while the selected section is shown, including
-when folded. The Autonomous and Supervised buttons and the folded header icon
-share one family-mode snapshot. Reads use the secondary budget and coalesce
-invalidations. A write preserves the last confirmed value until confirmation,
-settles with an authoritative refresh and is never replayed after failure.
-A failed read or disconnect marks the last value unconfirmed in either layout.
-Reload permissions in the expanded section reads it again before editing is
-available. Status customization normalizes saved section IDs before applying
-order and visibility.
+**Status → Permissions** shows the resolved root's mode for the family,
+including on a child. A mode change writes only that root. The buttons and
+folded icon share the confirmed value. The panel reads on visible demand,
+native `session.permissions` and reconnect, and coalesces invalidations.
+Writes retain the last confirmed value while settling and use authoritative
+readback. A failed read or disconnect revokes edit authority until recovery.
+After a lost PUT acknowledgement, Rune reconciles with a GET even while the
+panel is hidden. Never replay the PUT to settle it. If the GET fails,
+ordinary sends stay blocked until readback succeeds. **Reload permissions**
+schedules another GET
+(`packages/rune-app/src/shell/status_permissions.rs`,
+`packages/rune-app/src/composer/actions/send.rs`).
 
-On the root, Autonomous contributes no rules. Supervised preserves the original session array
-and appends `ask edit *` and `ask shell *`, then projects the effective global and
-project configuration onto those two actions in order, followed by the session's
-own matching rules. The projection preserves `deny` and `ask` and turns `allow`
-into `ask`, keeping native ordering. Home-relative edit resources that need
-expansion by the native config loader are refused if their native absolute path
-cannot be established. The block takes precedence over agent-specific rules where
-they overlap. CodeNomad reads the effective configuration at the conversation's
-native Location when enabling Supervised and before forwarding a prompt, command
-or shell from CodeNomad when the block can be verified. A send uses the native
-rules as they stand when ownership cannot be verified. On first native
-connection, reconnection, and `config.updated`, the backend also refreshes saved
-Supervised sessions in the affected Locations in the background. A native
-`session.permissions` event refreshes the block, projecting any changed root
-rules before it and leaving trailing rules in place. An unchanged block
-requires no write, including when the event echoes the backend's own update.
-Native clients use the stored rules until the refresh completes.
+Supervised appends `ask` for `edit *` and `shell *`, then projects matching
+configuration rules in native order, followed by the session's own matching
+rules. Projection preserves `deny` and `ask` and converts `allow` to `ask`.
+Home-relative configuration edit resources requiring native expansion fail
+closed. Matching project Always Allow approvals can still settle an `ask`;
+other actions retain their native rules.
 
-Matching saved project **Always Allow** approvals can still settle an `ask`.
-Reads, external-directory actions, MCP and delegation retain their own rules.
-Open requests keep their original decision context. This gates agent tool requests;
-approved tools run under the same OS account and isolation as in Autonomous.
+The backend records an exact contiguous owned span and session identity.
+An Autonomous write removes only that span. A fork that retains an inherited
+Supervised block after removal returns `supervised`. For a fork with only an
+unverified copied Supervised block, the change to Autonomous returns HTTP 409
+`PERMISSION_BLOCK_UNVERIFIED` and preserves the native rules. An explicit
+Supervised write may append a separately identifiable block. A verified root
+fork copy can be rewritten or removed.
+Child-copy verification checks the immediate parent or direct fork source.
+Verified copies in children or unowned forks permit additive deny refreshes
+while preserving the stored rules. A new child of an existing subagent can
+therefore inherit that subagent's rules after the root's mode has changed
+(`packages/server-rs/src/sessions/permission_mode/routes.rs`,
+`packages/server-rs/src/sessions/permission_mode/observed.rs`).
+Mode writes, refresh and proxy permission PATCH use a per-session lock and
+fresh reads. The backend confirms a replacement only when a fresh native read
+matches the entire intended array, including when the PATCH acknowledgement
+is lost. A refresh records the old and proposed blocks before dispatch and
+retains both until readback confirms the replacement. Independent native
+clients can still write between the read and whole-array update
+(`packages/server-rs/src/sessions/permission_mode/mod.rs`).
+On `session.deleted`, the backend locks the session and removes its private
+permission-mode records only after a live native session read returns a
+404 with `SessionNotFoundError` and the matching `sessionID`
+(`packages/server-rs/src/sessions/permission_mode/observed.rs`,
+`packages/server-rs/src/opencode/mod.rs`).
 
-Private backend state records an exact contiguous block and its native session
-identity. Hash-only records are matched against scoped native session metadata.
-Confirmed deletions remove tracked records. Empty observations need no record.
-OpenCode copies the immediate parent's rules when it creates a subagent. A mode
-change updates the root alone, so a new child of an existing subagent copies that
-subagent's current rules. A child creation event with the same full rules as the
-verified direct source authorizes only adding configuration denies to the copied
-span: the native event cannot distinguish an explicit identical array from
-inheritance. Existing child rules are preserved in order.
+CodeNomad refreshes known blocks before forwarding prompt, command or shell
+sends, and after native connection, configuration or permission events.
+If it cannot identify an owned Supervised span, the send can proceed under
+the existing native rules. A failed additive refresh on a fork also allows
+the send to proceed if a fresh target read succeeds. Unchanged rules require
+no write (`packages/server-rs/src/sessions/permission_mode/mod.rs`).
 
-A fork's creation response or native `session.forked` event can record the
-direct source's exact block when the complete copied array matches as of creation.
-Copying history can advance the fork's update timestamp. A copied block is
-rewritable and removable only when the source is a root with a verified owned
-block. A matched copy from a subagent or an unowned fork permits additive deny
-refreshes; an unmatched copy keeps its native rules. Sends can proceed with the
-stored rules if an optional additive fork refresh fails.
+`ui.settings.newConversationPermissions` defaults to Autonomous and applies
+to eligible root creation through the proxy, backend Mission creation and the
+Images broker. For Images Open/New, the fixed RPC helper supplies the
+Supervised rules when configured (`packages/server-rs/src/sessions/pruning.rs`).
+A coordinator newly created by the native schedule runtime starts Autonomous,
+even when the backend preference is Supervised
+(`packages/server-rs/src/missions/calendars_native.rs`,
+`packages/opencode-plugins/src/missions/calendar-run.ts`,
+`packages/opencode-plugins/src/missions/control.ts`). Forks keep native copied rules.
+The ownership, projection and event code is in
+`packages/server-rs/src/sessions/permission_mode/`.
 
-Returning to Autonomous with only a copied, unverified block returns an explicit
-conflict and leaves the array intact. An explicit Supervised write can append a
-separately identifiable block; returning to Autonomous removes exactly that
-block and reports the remaining native mode. Rules have no per-entry native identity.
-Mode writes, projection refreshes and native session PATCHes through the same
-backend share a per-session lock and read fresh state before forwarding. Mode
-writes and refreshes verify the resulting rules and retry a detected concurrent
-change from fresh rules. A native PATCH keeps OpenCode's whole-array replacement
-semantics. An independent native client can still write between a backend read
-and update because OpenCode offers no compare-and-swap.
-
-`ui.settings.newConversationPermissions` defaults to Autonomous. The workspace
-proxy, paused Mission creation, managed independent roots and the Images
-conversation creation path send the selected rules at creation. Existing
-conversations, imports and forks keep their native rules. Mission roots created
-by the native schedule runtime start in Autonomous regardless of this preference.
-
-## Validation
-
-`tests/browser/interruption-dock.test.ts` exercises real Solid session, transcript,
-composer and panel components, the native event dispatcher and isolated HTTP fixtures:
-native answer rendering and history rehydration, dock-only pending questions,
-draft retention, stable selection, bounded navigation, failure/retry, in-flight
-submission, remote settlement, source-less permissions, global Forms and narrow-screen
-geometry with reachable footer actions.
-
-`permission-fallback-diff.test.ts` keeps the dock's full-source access,
-changed-diff and late-copy regressions. Both run on isolated fixtures only.
-
-`permissions/receipts.test.ts` exercises disk reload, all decisions and their
-provenance, cascades, ownership, deletion and mutation failure paths.
-`session-permission-mode.test.ts` covers config and session-event projection,
-unchanged echoes, exact root removal, additive child and fork refresh, late fork
-timestamps, refusal to remove unowned fork copies, concurrent mode and proxy
-writes, and deletion of private state.
-`npm run test:native:session-permission-mode -- <isolated-cli>`
-exercises the route and proxy, native child and fork copies, and native config
-and session permission events against a private OpenCode process.
-`tests/browser/conversation-permissions.test.ts` exercises the Status buttons
-and folded summary, root-to-child updates across windows, reconnect, saved
-customization and General settings.
-`tests/browser/permission-receipts.test.ts` covers reload, hidden tools, empty-page
-pagination, SSE refresh, stale reads and long receipts in light/dark mobile layouts.
-`npm run test:native:permission-receipts -- <isolated-cli>` runs isolated native
-recovery at initial attach, after an in-process OpenCode SSE reconnect and after
-a backend restart. It checks project/worktree roots, descendant Locations,
-external replies and disk reload. See the [Rust fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures).
-
-`tests/browser/mobile-interruption.test.ts` exercises the real instance shell with
-Android touch emulation, session navigation, saved maximum composer height,
-portrait/landscape/short layouts, simulated keyboard resize/pan, global/background
-Forms and permission actions. Never substitute width-only component captures for
-this shell-level geometry regression.
-It also covers local and recursive-subagent provenance, compact external previews,
-explicit in-place expansion, retained hidden drafts, explicit source navigation,
-global Forms and late-arriving ancestry on desktop and mobile.
+The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
+permission routes, child and fork copies, and native events
+(`test:native:session-permission-mode`), and receipt recovery at initial
+attach, after a native SSE reconnect and after backend restart
+(`test:native:permission-receipts`).
 
 ## Agent conventions
 
-- Incomplete recovery claims share a project only within its backend. The
-  unsupported-plugin claim is shared across projects on the same backend;
-  only complete recovery on that backend re-arms it.
-
-- Omit transcript-source and answer-in-dock links. Key selection by request kind/id; hide previous/next navigation for a single request. Keep square, height-bounded dock chrome in `styles/components/interruption-dock.css`, with a token-based accent header and fixed action footer outside the scrolling request content.
-- Keep disclosure chevrons leading without changing their directions, and retain the normal question/permission icon for every source. Collapsed unrelated-conversation requests show the full shared red `session-permission` badge (shield and localized request-status text) at the trailing end of the header, separate from the request icon.
-- Requests from the open conversation and its recursive descendants can expand normally. Other conversations first appear as a compact, explicitly expandable preview; answering stays in place. Keep persistent textual provenance prominent (other conversation, subagent with parent, or sessionless project request), with an explicit View conversation action for session-owned requests. Arrival never replaces the request being edited or navigates sessions. Newly selected external requests after settlement remain compact until explicitly opened. Hidden/inert keyed editors retain drafts, and only an expanded editor compacts the composer. Project badges open the dock in place rather than silently navigating to another conversation.
-- Durable permission decisions render through `components/permission-receipts.tsx` outside native tool visibility, with bounded mounted-row reads and a paginated session disclosure for unanchored receipts. Virtualized rows remount continuously: `stores/permission-receipt-cache.ts` retains each row's completed snapshot (no re-read on remount) and shares in-flight reads among mounted rows on the dedicated one-slot `receiptReads` lane; a read no mounted row awaits is cancelled. Receipt-change events (mounted or not) and reconnects invalidate; pagination writes are fenced by the invalidation generation. Keep receipts out of native message/copy/search/speech projections; styles live in `styles/messaging/permission-receipts.css`.
-- An expanded interruption temporarily reduces the composer to its minimum without changing its saved height or draft; resizing resumes after collapse/settlement. `instance/shell/useInterruptionViewport.ts` bounds the request/composer stack to the visual viewport during keyboard resize/pan. Keep the dock non-shrinking and its footer reachable on short mobile layouts.
-- Completed question receipts share native answer decoding with text projection through `tool-call/renderers/question-data.ts`. Preserve selected-option descriptions and verbatim free text; keep remaining choices in a native disclosure. Receipt styles live in `styles/messaging/tool-call/question.css`.
-- Automatic pending-request recovery uses the authenticated loaded-only broker in `packages/server/src/server/routes/pending-requests.ts`; it must never fall back to ordinary lists across inactive worktrees, on any daemon version. Validate directory ownership before querying and every returned placement before publishing, using registered-only (`purpose: "event"`) ownership and filesystem checkout-root discovery (`discoverCheckoutRoot`) so recovery never runs native `worktree.refresh` discovery or spawns Git for normal roots; retain execution-host authority even for cold/empty coverage, including WSL and path aliases. Preserve idle/global Forms, per-kind mutation fences and settled-request tombstones. Initial recovery runs as soon as the session inventory and worktree metadata settle, in parallel with catalogue and config reads; activating a session whose directory the last completed scan never covered starts a fresh scan immediately (`stores/instances.ts` `requestPendingRequestScanForActiveSession`). Missing capability, errors or incomplete coverage retain known queues/drafts immediately. Transient incomplete recoveries are logged (`stores/instances.ts`) and retried silently in the background without creating toasts or Notification History entries; the 30-second liveness timer (`App.tsx`) skips idle projects and hidden windows unless recovery is still incomplete (`needsPendingRequestLiveness`) so cold Locations are not woken needlessly while background windows still retry failed recoveries. After two consecutive incomplete attempts when the latest failure is an unavailable plugin, `stores/pending-recovery-notices.ts` shows one connection-wide notice per backend naming no project, in plain words with what still works and what to try; session storage keeps the claim across reconnects and reloads in the same browser tab until a complete recovery started after the claim re-arms it. Never add a permanent banner or dedicated icon. Compaction deferral, invalidation and rehydration do not notify, count toward or rearm the notice. Rehydration does not clear queues. Only explicit settlement reconciliation uses an ordinary list at that request's authorized location. Capability is negotiated per connection, never inferred from a version label; validate actual private graph/queue contracts, never an untested-version allowlist.
-- Pending recovery reconciles a missing/not-owned inventory-only candidate with one explicit fresh worktree read before retrying the loaded-only broker. A removed display descriptor never proves queue absence: historical exclusions still require the broker's fresh ownership/filesystem proof. Root, selected catalogue, active sessions and known requests remain required. Unreconciled session-family moves retain source/target directory authority after failed post-move reads or inventory removal; a complete owned native project inventory plus fresh activity, begun after the native mutation returned, releases that hold, including members authoritatively absent/deleted/moved outside the scope. Do not pin holds to historical member IDs. Selector busy/target state is separate: the latest actual move task clears it on settlement even if directory recovery remains uncertain. Failed fresh reads must reject, never be disguised as success by a cached trailing read. Never replay a move, infer idle from a vanished checkout, or clear history/drafts to silence the warning. See `dev-docs/CACHE_REFRESH_CONVENTIONS.md`.
-- Pending discovery admission lives in `workspaces/pending-discovery.ts`. Observe authenticated compaction events before ownership routing; this backend-only state never grants event visibility. Defer legacy full lists and unverified broker reads with non-authoritative 503s before inventory reads and recheck at forwarding. Verified loaded-only capability is connection-scoped. Settlement reconciliation headers require an exact, workspace-bound grant from an authorized mutation attempt and still undergo normal ownership checks. Bounded shared `session.active` probes recover missed ends only when the session becomes inactive; failures retain the hold, and a client-side hold older than ten minutes stops deferring (the backend deferral stays the authoritative fence). UI coalesces deferred refreshes without clearing unscanned queues or replaying mutations. Already-admitted reads, already-loaded Locations and wholly unobserved compactions remain mitigation limits.
-- Pending recovery treats idle historical session directories as optional hints only. Root, catalogue, inventoried worktrees (except those lacking the opened nested folder, `nestedFolderMissing`), active sessions and known permission/Form placements remain required. The broker may exclude an optional hint rejected by directory ownership, but still queries valid idle subdirectories and negotiates the actual loaded-only RPC at the owned root for an all-excluded batch. Exclusion never provides empty coverage or clears queues; transport, identity and returned-placement failures remain errors. Recheck required placements when responses arrive so live requests cannot be hidden by stale optional classification. A candidate's ownership/deletion-fence failure or a rejected placement reports only that directory's non-authoritative error (and a rejected placement withholds capability verification); root/origin/connection changes, malformed native coverage and timeouts still fail the batch. Ownership fans must not spawn Git per candidate: common-directory reads use the checkout's administrative files (`workspaces/git-common-directory.ts`), because the shared worker runs two Git processes and each Windows spawn can cost up to a second, which starves recovery across hundreds of worktrees. Each response carries phase-only `Server-Timing`.
-- The broker reports a per-directory error reason (`stores/pending-recovery-cause.ts` classifies failures for diagnostics and distinguishes `unsupported` from transient errors) and logs failed batch phases and native HTTP status through the server logger, without paths or queue contents. Server deadlines remain logged if the client disconnects afterward.
-- A request of a nested checkout of another repository stays in the owning folder's queue, but the dock, its banner and header counts show it only where it belongs (`stores/interruption-scope.ts` `getInterruptionQueue`): in an open project that lists its directory (folder or registered worktree) and holds the request in its own queue, else in the owning folder, so it is never left without a dock; a request of a session in the project's workspace scope (its session list or the active session's family, excluding sessions located elsewhere; see `WORKTREE_SESSION_PLACEMENT.md`) stays with that session (`stores/interruption-scope.test.ts`). Answering, recovery and receipts keep the full native queues.
-- Pending recovery admits exactly what the workspace manager owns for prompts and live events, including a nested checkout of another repository inside the opened folder; each admitted directory's own Git common directory must be unchanged after native IO. Unowned optional historical hints may be excluded when fresh filesystem evidence proves an unrelated Git common directory, or an absent path outside the checkout under a canonical existing parent. Revalidate the exact negative evidence, resolver result and any known identity/fence after native IO. An exclusion never queries the foreign path, publishes empty queue coverage or deletes a session; all-excluded batches still negotiate through the owned root. Unknown ownership, access errors and required/active/known-request locations remain errors. Keep these distinctions covered by the pending route and client recovery tests.
-- The same presence-owned bundle exposes only `codenomad.pending-requests.snapshot` for loaded-only Form/Permission recovery. Its private native-service reader checks native RPC capability and actual graph, existing-only lease, queue, codec and identity contracts without a version allowlist; keep tested evidence distinct from incompatibility and do not raise the global minimum speculatively. The authenticated pending broker uses one established owned execution-host root and fixed RPC POST, never candidate `location.get`, ordinary queue GETs, debug inventory or the unreleased `/api/location/pending` API. Validate origin, full coverage and every placement before connection-scoped capability admission; only an HTTP 400 strict `RpcError` envelope of type `rpc.unavailable`/`rpc.method_not_found` with a bounded message denotes unsupported, never authorization for a worktree-wide fallback. Other failures retain queues non-authoritatively. Preserve compaction admission, deletion/connection fences, global Forms and settlement tombstones. See `dev-docs/OPENCODE_COMPATIBILITY.md` for bootstrap warming and snapshot limits.
+- Keep live request handling in the dock and stored decisions read-only in
+  history. Preserve explicit provenance, draft and selection identities,
+  bounded diff reads, and reachable footer actions.
+- Reconcile against exact authoritative coverage. Never turn partial scans
+  into empty queues, infer permission settlements from tool output or broaden
+  recovery to every native Location.

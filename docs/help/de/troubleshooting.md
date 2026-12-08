@@ -4,7 +4,7 @@
 
 ### macOS-Quarantäne {#macos-quarantine}
 
-Die macOS-Releases von CodeNomad sind nicht von Apple notarisiert. macOS kann daher den ersten Start einer heruntergeladenen Kopie blockieren, auch einer aus dem offiziellen Repository überprüften: Es kann **"CodeNomad" Not Opened** melden (Apple konnte nicht überprüfen, ob sie frei von Schadsoftware ist) oder dass die Anwendung beschädigt ist.
+macOS kann den ersten Start eines Downloads unter Quarantäne blockieren, etwa ohne Apple-Notarisierung. Vergleichen Sie das Archiv mit der offiziellen Veröffentlichung, bevor Sie es freigeben.
 
 1. Prüfen Sie Download-Herkunft und installierten App-Pfad.
 2. Ist die App unter `/Applications/CodeNomad Rune.app` installiert, entfernen Sie ihr Quarantäneattribut:
@@ -25,13 +25,13 @@ Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie d
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Die Desktop-App (`codenomad-rune`) rendert ihre Oberfläche auf der GPU mit `wgpu` (Vulkan/OpenGL). Öffnet sich das Fenster nicht oder bleibt es auf einem Linux-Host ohne funktionierende Vulkan-Treiber leer, installieren Sie Vulkan-/Mesa-Treiber (`libvulkan1`, `mesa-vulkan-drivers`) oder erzwingen Sie beim Start aus einem Terminal ein Ausweich-Backend:
+Wenn sich das Linux-Fenster nicht öffnet oder leer bleibt, prüfen Sie die Grafiktreiber. Installieren Sie unter Debian oder Ubuntu den Vulkan-Loader und passende Mesa-Treiber (`libvulkan1`, `mesa-vulkan-drivers`). Starten Sie Rune zur Diagnose mit bevorzugtem CPU-Start:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-Auf Headless- oder virtualisierten Systemen ohne Hardware-GPU-Beschleunigung können Sie OpenGL mit Mesa-Software-Rendering kombinieren (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Startet das lokale `codenomad-rs`-Backend nicht zusammen mit `codenomad-rune`, führen Sie das AppImage aus einem Terminal aus, um Startfehler zu lesen, und prüfen Sie, ob die Programmdatei zur Architektur und glibc-Version Ihres Systems passt.
+Geeignete undurchsichtige Fenster bleiben beim CPU-Renderer, bis ein Bild eine GPU-Funktion benötigt. Transparente Fenster können die GPU weiterhin verwenden. Startet der lokale `codenomad-rs` nicht, öffnen Sie das AppImage im Terminal, lesen Sie die Startfehler und prüfen Sie Architektur und glibc-Version.
 
 ## Git und Arbeitsbereichsverfügbarkeit {#git-and-workspaces}
 
@@ -45,13 +45,13 @@ Lässt sich ein zugehöriger Worktree oder Unterhaltungsort nicht überprüfen, 
 
 ## OpenCode-Laufzeit und WSL {#opencode-runtime}
 
-Wählen Sie im Dialog für Startfehler **OpenCode-Einstellungen öffnen**, um Programmdatei und Version zu prüfen; wechseln Sie für eigene Umgebungswerte zu **Erweitert → Umgebungsvariablen**.
+Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
 
-1. Öffnen Sie **Einstellungen → OpenCode** und prüfen Sie die Karte **OpenCode-Version** (installierte Version und Status des laufenden Dienstes), dann die gewählte Programmdatei unter **OpenCode-Binärdatei**.
+1. Öffnen Sie **Einstellungen → OpenCode**. Prüfen Sie unter **OpenCode-Version** die installierte Version und den Dienststatus, dann unter **OpenCode-Binärdatei** die ausgewählte Programmdatei.
 2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.2**; empfohlene/qualifizierte Version: **2.4.5**.
 3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
 
-**OpenCode-Dienst neu starten** ist unter **Fehlerbehebung** verfügbar und benötigt Bestätigung. Es unterbricht aktive Arbeit in jedem verbundenen Client, behält aber Sitzungsverlauf. Konfigurationsneuladen ist separat: Es behält den Prozess, erstellt aber geladene Locations neu und storniert offene Fragen/Berechtigungen. Beides ist keine harmlose Aktualisierung.
+**OpenCode-Dienst neu starten** unter **Fehlerbehebung** erfordert eine Bestätigung. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. Beim Neuladen der Konfiguration läuft der Prozess weiter; geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
 
 Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localhost-Weiterleitung. Dienstlebenszyklus läuft in Linux; CodeNomad muss dessen Loopback-Endpunkt weiterhin von Windows erreichen. Bearbeiten Sie niemals Dienstregistrierung/Datenbank und senden Sie aus Windows keine Signale an geratene Linux-Prozess-IDs.
 
@@ -59,10 +59,10 @@ Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localh
 
 | Symptom | Sichere Prüfung und Wiederherstellung |
 | --- | --- |
-| **Erneut bei CodeNomad anmelden** | Über die Loopback-Verbindung des Hosts: Seite offen lassen, Serverbenutzername/-passwort eingeben und **Anmelden** wählen. Wiederherstellung verbindet an Ort und Stelle neu, um Entwürfe zu bewahren; sie wiederholt keine fehlgeschlagene Aktion. |
+| **Erneut bei CodeNomad anmelden** | Geben Sie unter Loopback-HTTP die Anmeldedaten ein und wählen Sie **Anmelden**. [Koppeln Sie erneut](remote-control.md#re-pair), wenn die Verbindung gekoppelt war. Die offene Seite behält Entwürfe. |
 | Server nicht erreichbar | Backend-Lauf prüfen und ausgegebene Adresse/tatsächlichen Port verwenden. |
-| Zertifikatsnamen-/Vertrauensfehler | Tatsächlichen Hostnamen/IP mit SANs vergleichen und vorgesehenes CA-Vertrauen oder gültiges Serverzertifikat installieren. TLS-Prüfung nicht deaktivieren. |
-| Direktverbindung verweigert | Effektive HTTPS-Bindung, Firewall und Routing prüfen. |
+| Zertifikatsnamen-/Vertrauensfehler | Prüfen Sie im Browser IP oder Hostnamen gegen die SANs des Zertifikats und vertrauen Sie der ausstellenden CA. Ändert sich in Rune ein angeheftetes generiertes Zertifikat, koppeln Sie erneut mit einem neuen Link. Siehe [Generierte lokale CA](remote-access.md#generated-certificates). |
+| Direktverbindung verweigert | Effektive HTTP-/HTTPS-Bindung, Firewall und Routing prüfen. |
 
 Laufzeitpasswörter müssen bei jedem Backend-Start angegeben werden; über Einstellungen gespeicherte Passwörter bleiben erhalten. Siehe [Sicherheit](security.md), [TLS-/Bindungsregeln](remote-access.md) und [Server-Referenz](server.md).
 
@@ -89,8 +89,8 @@ Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiter
 
 ## Logs und sichere Diagnosen {#diagnostics}
 
-1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Die globale Datei `opencode.log` des ausgewählten Ausführungshosts wird mit `opencode debug paths log` ermittelt. Es zeigt höchstens die letzten 128 KiB; **Aktualisieren** liest die Datei erneut.
-2. Wählen Sie unter **Einstellungen → OpenCode** nur bei Bedarf an mehr Details den vorgesehenen **Standard-Log-Level**. Erfassen Sie bei einem eigenständigen `codenomad-rs`-Backend dessen Terminal- oder Dienstmanager-Ausgabe (`stdout`/`stderr`); siehe die [Server-CLI-Referenz](server.md#cli-reference).
+1. Öffnen Sie auf dem Host **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
+2. Für mehr Details öffnen Sie **OpenCode Log-Level** unter **Einstellungen → OpenCode**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
 3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
 
 Ausführliche Logs können Pfade, Ausgaben und Anwendungsdaten offenlegen. Schwärzen Sie Zugangsdaten, Kopplungslinks, Netzwerkadressen, private Pfade und Unterhaltungsinhalte vor Teilen von Logs/Aufnahmen. Der vollständige Diagnosebericht enthält Pfade/Adressen; das vorausgefüllte Fehlerformular schließt sie bewusst aus. Siehe [Fehler melden](support.md#report-a-bug).

@@ -1,27 +1,41 @@
-# Independent CodeNomad panel extension starter
+# HTML panel package example
 
-Copy this folder to **your own GitHub repository**. Replace the `example.session`
-identity, author and repository in `manifest.json`, and give your repository a
-license. The sample is MIT-licensed. No CodeNomad source imports or build tool are
-needed; it only displays the current session identifier, with English/French text
-and appearance changes.
+This MIT-licensed sample demonstrates the backend's HTML package endpoints.
+Rune's **Customize right panel → Extensions** imports PsychoScript ZIPs with an
+`init.js`, `init.ts`, `init.jsx` or `init.tsx` entrypoint. Use the HTTP API below
+to install this `panel.html` ZIP.
 
-From this directory:
+## Build the ZIP
+
+From this directory, package the two root files:
 
 ```sh
 python -m zipfile -c example.session-1.0.0.zip manifest.json panel.html
-python -c "import hashlib,pathlib; p=pathlib.Path('example.session-1.0.0.zip'); pathlib.Path(str(p)+'.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n')"
+python -c "import base64,pathlib; print(base64.b64encode(pathlib.Path('example.session-1.0.0.zip').read_bytes()).decode())"
 ```
 
-Publish both files as assets of release `v1.0.0` on your repository. Users download
-the ZIP, inspect/install it through Customize right panel → Extensions, then
-check its entry in Customize right panel to enable it for their CodeNomad profile.
-GitHub's source-code ZIP is not the
-installable package. New code requires a new release/version and explicit trust;
-activation is revoked on replacement.
+## Inspect, install and retrieve
 
-`apiVersion: 1` is the public extension API version, independent of CodeNomad's own
-version. The sample displays only the panel context that API 1 provides and serves as a
-distribution smoke example; the assets gallery is an API 2 addon in the official catalogue.
-See `dev-docs/PANEL_EXTENSIONS.md` in the CodeNomad repository for the public
-contract, packaging rules, lifecycle and security limits.
+Send these requests to an authenticated CodeNomad backend. Use `Content-Type:
+application/json` for requests with a body. Substitute the Base64 output above
+for `ARCHIVE`, the digest returned by inspection for `DIGEST`, and an open
+workspace ID for `WORKSPACE`.
+
+| Action | Request | JSON body |
+|---|---|---|
+| Inspect | `POST /api/panel-extensions/inspect` | `{ "archiveBase64": "ARCHIVE" }` |
+| Install a new ID after reviewing it | `POST /api/panel-extensions` | `{ "archiveBase64": "ARCHIVE", "digest": "DIGEST", "acknowledged": true }` |
+| Enable | `PATCH /api/panel-extensions/example.session` | `{ "digest": "DIGEST", "enabled": true }` |
+| Retrieve | `GET /api/panel-extensions/example.session/panel?instanceId=WORKSPACE&digest=DIGEST` | — |
+
+To replace an installed ID, include its current `previousDigest` in the install
+request. New or changed packages start disabled.
+
+The sample uses `apiVersion: 1` with `session.context`. The HTML endpoints also
+accept API 4 with exactly `session.context` and `opencode.designAgent`.
+Retrieval returns `{ html }` as data. Running the sample's JavaScript requires a
+renderer that supplies `codenomad.onContext`; Rune's panel-script bridge uses
+`context()` and `contextChanged` instead.
+
+See [Panel extensions](../../dev-docs/PANEL_EXTENSIONS.md) for Rune package
+authoring and the separate HTML endpoint contract.

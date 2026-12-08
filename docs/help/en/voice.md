@@ -1,12 +1,12 @@
 # Dictation, playback and voice conversation
 
-Voice features (dictation, playback and live voice conversation) are unavailable in the Android app.
+Use voice features in a desktop client or supported browser. The Android and iPhone/iPad apps omit them.
 
 ## Set up Voice {#configure}
 
-Open **Preferences → Voice** (**Settings → Voice** in a browser or remote window). The **Dictation**, **Playback** and **Conversation** cards each show their status.
+Open **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context. The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
-1. In **Dictation**, choose the [device engine](#desktop-dictation) in local desktop Preferences. Browser and mobile clients use the API only.
+1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
 3. **Playback** shows the **Provider**. Set **Default voice**, **Playback mode** and **Output format**, then **Save**.
 
@@ -38,14 +38,14 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
 2. In **More actions**, check **Dictation mode** (checking either voice mode switches directly to it and shows its button next to **More actions**).
-3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
+3. Use the same composer microphone next to **More actions** for local and saved remote projects. Hold the button (or hold Space while it has focus), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
 Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.
 
 ### Choose a desktop engine {#desktop-dictation}
 
-In local desktop **Preferences → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected server's API settings and requires a secure context for microphone access.
+In desktop **Settings → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected project's server settings.
 
 - If your saved engine is unavailable, choose **Hex (local)** if offered, or **API provider**. On Intel Macs and Macs running versions before macOS 15, use **API provider**.
 - **Dictation** shows the remaining download size, per component and in total, before you choose **Activate Hex**. Activation verifies and reuses compatible files, downloads what is missing, and selects Hex when ready. Use **Cancel Hex activation** to stop or **Resume Hex activation** when offered. Failure or cancellation keeps your previous engine. Selecting ready **Hex (local)** starts no download.
@@ -55,7 +55,7 @@ Ubuntu 24.04 meets the glibc requirement; Ubuntu 22.04 does not. Hex detects the
 
 Hex loads its model in the background when you start recording and keeps it ready for three minutes after the last dictation.
 
-Local recognition works offline, including with WSL projects opened in the local app. In a compatible remote-server window, click the microphone to open the local **Dictate on this device** window. Check the destination, then use its recording and insertion controls. Only text returns to the draft; the remote project still needs its server connection.
+In a desktop project tab, use the composer's microphone for local or remote projects. **Hex (local)** transcribes offline on this device, including for a WSL project. **API provider** sends the recording through the selected project's backend. The transcript returns to the composer for review.
 
 ## Read messages aloud {#playback}
 

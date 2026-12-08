@@ -8,7 +8,7 @@
 
 For a local project, the **File** menu and the Command Palette can open the active checkout in your file manager, terminal, or a supported editor. Use the actions on a row in **Files → Workspace** to open a file or folder in your system.
 
-Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. Closing a whole window, quitting or reloading preserves project connections for restoration; see [Projects](projects.md). Do not use closing windows as proof that an agent or scheduled Mission has stopped.
+Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. When you close or reload a window or quit the app, CodeNomad releases its backend project connections once the window state is saved. Startup restore reconnects the saved tabs; see [Projects](projects.md). Do not use closing windows as proof that an agent or scheduled Mission has stopped.
 
 Desktop automation stays on the window the agent inspected, even when you switch windows. The agent can list eligible local windows with `codenomad.inspect({targets:true})` and inspect another by its returned identifier.
 Native pointer and keyboard input in the app window requires its main page. Use the separate browser-preview tools for a conversation's web preview.
@@ -36,19 +36,19 @@ To connect to another CodeNomad server or open local and remote projects in tabs
 
 For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG` before launch; see [Data profiles](#data-profiles). Backend listening, TLS and authentication options are in the [server CLI reference](server.md#cli-reference).
 
-## Preferences and startup restore {#preferences-startup}
+## Settings and startup restore {#preferences-startup}
 
-1. Open Settings from the window you want to configure. Local desktop entry points focus the single native Preferences window with that opener's project/Location.
+1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
 2. In **General**, turn **Restore previous state** on or off.
-3. To forget that window's saved layout, use **Clear saved startup state**. It applies immediately, without a confirmation.
+3. Use **Clear saved startup state** to clear this window’s saved restore data, reset the profile’s saved window list, and clear saved placements for its other windows. It applies immediately, without a confirmation.
 
-Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. It is per-window client state, not a copy of the native conversation database. Clearing it removes saved tabs, drafts and layout; it does not delete CodeNomad configuration or OpenCode conversations. Save any important unsent draft elsewhere first.
+Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Clearing startup state removes those saved items from this window and preserves CodeNomad configuration and OpenCode conversations. Save any important unsent draft elsewhere first.
 
 Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation. Saved browser URLs/history reopen on demand; see [Browser previews and SideCars](browser-sidecars.md#session-browser).
 
-The Preferences window does not own a separate restore state: these controls target the window that opened it. When that window has closed, or is unknown because Preferences reopened at launch, they follow the most recently used window instead; a change prepared for another window is never applied, and the controls first show the new window's value. To configure a specific window, open Preferences from it. Project-scoped settings likewise use the opener's Location; they stay unavailable without one. When Preferences reopens at launch, they reconnect once that project has finished opening; while the folder is still starting, or open in several tabs, they stay unavailable until you open Preferences from the intended window.
+Startup controls in **Settings** use the window that opened it, or the most recently used window if the opener is closed or unknown. The controls show the current window's values before applying edits. To configure a specific window or project's Location, open **Settings** from it. When **Settings** reopens at launch, project controls reconnect after the project opens. For an ambiguous folder open in several tabs, reopen **Settings** from the intended tab.
 
-Browser and remote clients use embedded settings.
+Browser and mobile apps show settings inside the main view.
 
 [Restore remote tabs](projects.md#restore-remote-tabs).
 
@@ -74,17 +74,17 @@ For an independent server configuration, set `CLI_CONFIG` to a separate configur
 | Embedded WebView preview and SideCar storage associated with that profile, subject to OS limits | CodeNomad configuration/preferences, speech keys, SideCars and extension activation when configuration is shared |
 | Native preview storage within its profile/configuration scope | Files in opened projects; remote servers' data |
 
-On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WKWebsiteDataStore` containers managed by macOS outside profile folders; earlier macOS versions without identified stores fall back to shared WebKit storage. Do not use profile names as account-security isolation. Installed version and **Update feed** never select another data profile. Unpackaged debug builds use the `dev` profile unless explicitly selected.
+On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WKWebsiteDataStore` containers managed by macOS outside profile folders. On earlier versions, web previews use shared WebKit storage and SideCars use nonpersistent storage. Do not use profile names as account-security isolation. Installed version and **Update feed** never select another data profile. Unpackaged debug builds use the `dev` profile unless explicitly selected.
 
 ## Delete a saved profile {#delete-profiles}
 
 1. Unfold **Data profile** as above and refresh the list if needed.
 2. Choose the delete button on the profile to remove. The open profile has none.
-3. Confirm only after preserving any drafts/sign-ins you need. Inspect any incomplete-removal report before retrying.
+3. Confirm only after saving any drafts you need elsewhere and preserving any sign-ins you need. Deleting a profile permanently deletes its unsent drafts. Inspect any incomplete-removal report before retrying.
 
-Deletion removes that profile's saved tabs, drafts, layout and owned web storage/cache/sign-ins, including a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported rather than broadly deleted.
+Deletion removes that profile’s saved tabs, drafts, layout and web data in its profile folders, including for a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported.
 
-On macOS, system-managed WebKit storage containers are kept outside profile folders. This is not an undoable cleanup: a surviving native conversation does not restore a deleted unsent draft. **Clear saved startup state** is the smaller action when you only want to reset the current window.
+On macOS, deleting a profile leaves its system-managed WebKit store and website data intact. To reset startup data for the open profile, see [**Clear saved startup state**](#preferences-startup).
 
 ## Zoom and panel geometry {#zoom-panels}
 
@@ -92,6 +92,6 @@ On macOS, system-managed WebKit storage containers are kept outside profile fold
 2. Use **Left panel** and **Right panel** at the fixed outer header corners to toggle panels. Pin/unpin drawers when that layout permits it.
 3. If controls no longer fit, reduce zoom or widen the window; narrow layouts move controls into menus and close panels that no longer fit.
 
-Main desktop windows enforce a minimum content size (480 × 360 logical pixels), and application zoom scales between 50% and 200%. Preferences and browser-preview windows have separate size rules.
+Main desktop windows enforce a minimum content size (480 × 360 logical pixels), and application zoom scales between 50% and 200%. **Settings** and browser-preview windows have separate size rules.
 
-Panels keep a minimum conversation width (390 pixels). A docked panel that no longer fits closes, the right panel first, and returns when the window has room again unless you closed it while it was docked; a panel you open without room floats over the conversation. Below 420 pixels of conversation width, the timeline hides and header actions use their overflow menu; the saved timeline preference is preserved. These geometry changes do not alter your prompt draft or native session. See [Settings and layout](settings.md) and [Browser previews and SideCars](browser-sidecars.md).
+Panels keep a minimum conversation width (390 pixels). A docked panel that no longer fits closes, the right panel first, and returns when the window has room again unless you closed it while it was docked; a panel you open without room floats over the conversation. Below 420 pixels of conversation width, the timeline hides and its saved preference is preserved. Header actions always move into the overflow menu below 480 pixels of conversation width, and may move there at wider sizes if space is tight. These layout changes preserve your prompt draft and native session. See [Settings and layout](settings.md) and [Browser previews and SideCars](browser-sidecars.md).

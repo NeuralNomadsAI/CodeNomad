@@ -1,12 +1,12 @@
 # Dictado, reproducción y conversación por voz
 
-Las funciones de voz (dictado, reproducción y conversación de voz en directo) no están disponibles en la aplicación de Android.
+Usa las funciones de voz en escritorio y navegadores compatibles. Las aplicaciones de Android y iPhone/iPad no las incluyen.
 
 ## Configurar Voz {#configure}
 
-Abre **Preferencias → Voz** (**Configuración → Voz** en un navegador o una ventana remota). Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
+Abre **Configuración → Voz**. En escritorio se abre la ventana nativa de ajustes también para proyectos remotos guardados. En el navegador, los ajustes están en la vista principal y la captura por micrófono requiere un contexto seguro. Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
 
-1. En **Dictado**, elige el [motor del dispositivo](#desktop-dictation) en las preferencias locales de escritorio. El navegador y el móvil solo usan la API.
+1. En la ventana de escritorio **Configuración**, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador usa la API.
 2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
 3. **Reproducción** muestra el **Proveedor**. Ajusta **Voz predeterminada**, **Modo de reproducción** y **Formato de salida** y pulsa **Guardar**.
 
@@ -38,14 +38,14 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
 2. En **Más acciones**, marca **Modo de dictado** (marcar cualquiera de los modos de voz cambia directamente a él y muestra su botón junto a **Más acciones**).
-3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales.
+3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Mantén pulsado el botón (o la barra espaciadora mientras el botón tenga el foco), habla y suelta para transcribir. Concede acceso al micrófono si se solicita. Cambiar de conversación o cerrar el cuadro de mensaje cancela el dictado.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
 Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
 
 ### Elegir un motor en el escritorio {#desktop-dictation}
 
-En **Preferencias → Voz → Dictado** de la aplicación de escritorio local, elige el **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos del dispositivo. **Proveedor de API** usa los ajustes del servidor conectado y necesita un contexto seguro para el micrófono.
+En escritorio, abre **Configuración → Voz → Dictado** y configura **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos de este dispositivo. **Proveedor de API** usa los ajustes del servidor del proyecto conectado.
 
 - Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o **Proveedor de API**. En los Mac Intel o con una versión anterior a macOS 15, usa **Proveedor de API**.
 - Voz muestra qué componentes faltan y el tamaño de descarga de cada uno y del total. Un clic en **Activar Hex** verifica y reutiliza los archivos compatibles, descarga lo que falta y selecciona Hex cuando está listo. Sigue el progreso en Voz. Puedes usar **Cancelar la activación de Hex** y, cuando aparezca, **Reanudar la activación de Hex**. Si falla o se cancela, se mantiene el motor anterior. Abrir Preferencias, seleccionar **Hex (local)** cuando ya está listo o dictar con él no inicia otra descarga.
@@ -55,7 +55,7 @@ Ubuntu 24.04 cumple el requisito de glibc, mientras que Ubuntu 22.04 no. Hex det
 
 Hex carga su modelo en segundo plano al iniciar la grabación y lo mantiene listo durante tres minutos tras el último dictado.
 
-El reconocimiento local funciona sin conexión, también en proyectos WSL abiertos en la aplicación local. En una ventana remota compatible, pulsa el micrófono para abrir **Dictar en este dispositivo**. Comprueba el destino y usa los controles de grabación e inserción de esa ventana. Solo vuelve el texto al borrador. El proyecto remoto sigue necesitando conexión con su servidor.
+En una pestaña de proyecto de escritorio, usa el micrófono del editor para proyectos locales o remotos. **Hex (local)** transcribe sin conexión en este dispositivo, incluidos proyectos WSL. **Proveedor de API** envía la grabación a través del backend del proyecto seleccionado. Revisa el texto en el editor.
 
 ## Leer mensajes en voz alta {#playback}
 
