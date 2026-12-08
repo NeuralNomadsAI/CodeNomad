@@ -1911,6 +1911,8 @@
   "promptQueue.delivery.steer": "正在插入",
   "promptQueue.error.message": "无法更新提示词队列",
   "promptQueue.error.title": "队列操作失败",
+  "promptQueue.recovery.discard": "丢弃",
+  "promptQueue.recovery.mayStillBeQueued": "提示词可能仍在队列中。",
   "promptQueue.title": "提示词队列（{count}）",
   "providerUsage.console.accessDenied": "Console 访问被拒绝。请检查 OpenCode Console 连接。",
   "providerUsage.console.budgets": "服务账户预算",

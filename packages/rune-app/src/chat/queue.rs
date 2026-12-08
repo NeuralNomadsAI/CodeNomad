@@ -10,7 +10,9 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, Sender, bounded,
-    inbox::{FenceState, InboxDelta, InboxFence, InboxUnavailable, QueuedEditStatus, QueuedPrompt},
+    inbox::{
+        FenceState, InboxDelta, InboxFence, InboxUnavailable, QueuedPrompt, withdrawal_unconfirmed,
+    },
     prompt::Delivery,
 };
 use rune::{El, Tx};
@@ -47,34 +49,25 @@ struct Job {
     cancel: Sender<()>,
     returned: Receiver<codenomad_client::history::Result<Outcome>>,
     suspended: bool,
-    draft_at_start: super::message_actions::DraftSnapshot,
     edit: Option<SavedEdit>,
 }
 
 struct SavedEdit {
     id: String,
     text: String,
-    withdrawn: bool,
+    acknowledged: bool,
 }
 
 enum Intent {
     UpdateDelivery { id: String, delivery: Delivery },
-    Edit { id: String, withdraw: bool },
+    Edit { id: String },
     Remove { id: String },
 }
 
 enum Outcome {
-    UpdatedDelivery {
-        id: String,
-        delivery: Delivery,
-    },
-    EditChecked {
-        status: QueuedEditStatus,
-        acknowledged: bool,
-    },
-    Removed {
-        id: String,
-    },
+    UpdatedDelivery { id: String, delivery: Delivery },
+    Edited,
+    Removed { id: String },
 }
 
 fn same_conversation(a: &Backend, b: &Backend) -> bool {
@@ -286,7 +279,6 @@ impl Queue {
             cancel,
             returned,
             suspended: false,
-            draft_at_start: Default::default(),
             edit: None,
         });
     }
@@ -367,10 +359,7 @@ pub(super) fn invoke(s: &mut State, id: &str, action: Action, tx: &mut Tx) {
             delivery,
         },
         Action::Delivery(_) => return,
-        Action::Edit => Intent::Edit {
-            id: id.to_owned(),
-            withdraw: true,
-        },
+        Action::Edit => Intent::Edit { id: id.to_owned() },
         Action::Remove => Intent::Remove { id: id.to_owned() },
     };
     start(s, intent);
@@ -380,30 +369,18 @@ fn start(s: &mut State, intent: Intent) {
     if !available(s) {
         return;
     }
-    let edit = match &intent {
-        Intent::Edit { id, withdraw: true } => {
-            let Some(item) = pending_row(s, id).filter(|item| item.editable && can_edit(s)) else {
-                return;
-            };
-            Some(SavedEdit {
-                id: id.clone(),
-                text: item.text.clone(),
-                withdrawn: false,
-            })
-        }
-        Intent::Edit {
-            id,
-            withdraw: false,
-        } => {
-            let queue = &mut s.transcript_display.queue;
-            if !queue.recovery().is_some_and(|edit| edit.id == *id) {
-                return;
-            }
-            queue.take_saved_edit()
-        }
-        _ => None,
+    let edit = if let Intent::Edit { id } = &intent {
+        let Some(item) = pending_row(s, id).filter(|item| item.editable && can_edit(s)) else {
+            return;
+        };
+        Some(SavedEdit {
+            id: id.clone(),
+            text: item.text.clone(),
+            acknowledged: false,
+        })
+    } else {
+        None
     };
-    let draft_at_start = super::message_actions::draft_snapshot(&s.draft, &s.composer);
     let owner = &mut s.transcript_display.queue;
     let Some(backend) = owner.backend.clone() else {
         return;
@@ -422,7 +399,6 @@ fn start(s: &mut State, intent: Intent) {
         cancel,
         returned,
         suspended: false,
-        draft_at_start,
         edit,
     });
     let wake = s.wake.clone();
@@ -436,18 +412,9 @@ fn start(s: &mut State, intent: Intent) {
                     backend.update_queued_prompt_delivery(&id, delivery).await?;
                     Outcome::UpdatedDelivery { id, delivery }
                 }
-                Intent::Edit { id, withdraw } => {
-                    let mut acknowledged = true;
-                    if withdraw && let Err(err) = backend.cancel_queued_prompt(&id).await {
-                        if err.is::<InboxUnavailable>() {
-                            return Err(err);
-                        }
-                        acknowledged = false;
-                    }
-                    Outcome::EditChecked {
-                        status: backend.queued_edit_status(&id).await?,
-                        acknowledged,
-                    }
+                Intent::Edit { id } => {
+                    backend.cancel_queued_prompt(&id).await?;
+                    Outcome::Edited
                 }
                 Intent::Remove { id } => {
                     backend.cancel_queued_prompt(&id).await?;
@@ -461,19 +428,15 @@ fn start(s: &mut State, intent: Intent) {
     });
 }
 
-fn can_restore_draft(s: &State) -> bool {
-    !s.composer.device.busy() && !s.composer.shell_mode && !s.composer.editing_locked()
-}
-
-fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
-    if s.draft.text.is_empty() {
-        s.draft.replace_text(text);
-    } else {
-        s.draft.replace_text(&format!("{}\n\n{text}", s.draft.text));
-    }
-    s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
-    tx.focus("composer", false);
-    crate::workspace::capture(s);
+fn composer_available_for_edit(s: &State) -> bool {
+    !s.screen.is_launcher()
+        && !s.composer.device.busy()
+        && !s.composer.shell_mode
+        && !s.composer.editing_locked()
+        && s.composer.recall.is_none()
+        && s.draft.text.is_empty()
+        && s.composer.draft.attachments.is_empty()
+        && !s.composer.attachments_missing
 }
 
 fn request_sync(s: &mut State, epoch: u64, tx: &mut Tx) {
@@ -626,8 +589,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return changed;
     };
     let job_suspended = job.suspended;
-    let draft_unchanged =
-        job.draft_at_start == super::message_actions::draft_snapshot(&s.draft, &s.composer);
     let same_session = queue
         .backend
         .as_ref()
@@ -655,43 +616,20 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     s.revision += 1;
                 }
-                Outcome::EditChecked {
-                    status,
-                    acknowledged,
-                } => {
+                Outcome::Edited => {
                     s.revision += 1;
                     let Some(mut edit) = job.edit else {
                         return true;
                     };
-                    let delivered = s
-                        .messages
-                        .iter()
-                        .any(|row| row.id == edit.id && !s.composer.is_optimistic(&row.id));
-                    if status == QueuedEditStatus::Queued && !delivered {
-                        if !acknowledged {
-                            s.transcript_display
-                                .queue
-                                .saved_edits
-                                .insert(job.owner.session, edit);
-                        }
-                        return true;
-                    }
+                    let can_move = !job_suspended && composer_available_for_edit(s);
                     remove_row(s, &edit.id);
-                    if delivered || status == QueuedEditStatus::Delivered {
-                        if !delivered && !job_suspended {
-                            super::reader::refresh_after_message_action(s);
-                        }
-                        return true;
-                    }
-                    if acknowledged
-                        && !job_suspended
-                        && draft_unchanged
-                        && !s.screen.is_launcher()
-                        && can_restore_draft(s)
-                    {
-                        restore_draft(s, &edit.text, tx);
+                    if can_move {
+                        s.draft = rune::TextEdit::new(&edit.text);
+                        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+                        tx.focus("composer", false);
+                        crate::workspace::draft_changed(s, tx);
                     } else {
-                        edit.withdrawn = true;
+                        edit.acknowledged = true;
                         s.transcript_display
                             .queue
                             .saved_edits
@@ -700,6 +638,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
                 Outcome::Removed { id } => {
                     remove_row(s, &id);
+                    let queue = &mut s.transcript_display.queue;
+                    if queue.recovery().is_some_and(|edit| edit.id == id) {
+                        queue.take_saved_edit();
+                    }
                     s.revision += 1;
                 }
             }
@@ -707,9 +649,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Some(Err(err)) if err.is::<InboxUnavailable>() => {
             mutation_failed(s, "session.messageActions.serverUnavailable", tx);
         }
-        Some(Err(_)) | None => {
-            // The server may have withdrawn the prompt before losing the response.
-            if let Some(edit) = job.edit {
+        result => {
+            if let Some(edit) = job.edit
+                && result.as_ref().is_none_or(|result| {
+                    result
+                        .as_ref()
+                        .is_err_and(|error| withdrawal_unconfirmed(error.as_ref()))
+                })
+            {
                 queue.saved_edits.insert(job.owner.session, edit);
             }
             mutation_failed(s, "promptQueue.error.message", tx);
@@ -833,37 +780,15 @@ pub(super) fn focused_action_owner(key: &str) -> Option<&str> {
 
 pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
     let edit = s.transcript_display.queue.recovery()?;
-    let copy_text = edit.withdrawn.then(|| edit.text.clone());
+    let copy_text = edit.text.clone();
     Some(
         layout::action_row()
             .key("queued-edit-recovery")
-            .child(
-                layout::button_tx(
-                    t("promptQueue.actions.edit"),
-                    !can_restore_draft(s) || (!edit.withdrawn && !available(s)),
-                    screen::action_tx(&s.input_scope, |s, tx| {
-                        if !can_restore_draft(s) {
-                            return;
-                        }
-                        let Some(edit) = s.transcript_display.queue.recovery() else {
-                            return;
-                        };
-                        if !edit.withdrawn {
-                            start(
-                                s,
-                                Intent::Edit {
-                                    id: edit.id.clone(),
-                                    withdraw: false,
-                                },
-                            );
-                        } else if let Some(edit) = s.transcript_display.queue.take_saved_edit() {
-                            restore_draft(s, &edit.text, tx);
-                        }
-                    }),
-                )
-                .key("queued-edit-restore"),
+            .children(
+                (!edit.acknowledged)
+                    .then(|| rune::text(t("promptQueue.recovery.mayStillBeQueued")).role("status")),
             )
-            .children(copy_text.map(|copy_text| {
+            .child(
                 layout::button_tx(
                     t("messageItem.actions.copy"),
                     false,
@@ -871,11 +796,11 @@ pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
                         tx.copy(copy_text.clone());
                     }),
                 )
-                .key("queued-edit-copy")
-            }))
+                .key("queued-edit-copy"),
+            )
             .child(
                 layout::button(
-                    t("promptQueue.actions.cancelEdit"),
+                    t("promptQueue.recovery.discard"),
                     false,
                     screen::action(&s.input_scope, |s| {
                         s.transcript_display.queue.take_saved_edit();

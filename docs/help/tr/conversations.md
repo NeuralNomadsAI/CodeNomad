@@ -92,7 +92,7 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 ## Takipleri yönlendirin, sıraya koyun ve düzenleyin {#follow-ups}
 
-Promptun kuyruktan çekildiği doğrulanmadıysa kurtarma satırındaki **Kuyruktaki promptu düzenle** ile tekrar kontrol edin. Doğrulamanın ardından CodeNomad metni taslağın sonuna ekler ve ekleri korur. Proje sekmesi açık kaldığı sürece kurtarma satırı konuşmada kullanılabilir.
+**Kuyruktaki promptu düzenle**, kuyruktan çekme doğrulandıktan sonra düz metni boş düzenleyiciye taşır. Düzenleyici doluysa veya kuyruktan çekme belirsizse kurtarma satırındaki **Kopyala** ya da **At** seçeneğini kullanın. Çekilmesi doğrulanmayan prompt hâlâ kuyrukta olabilir.
 
 1. **Ayarlar → Genel** bölümünde, oturum meşgulken gönderilen takipleri kuyruğa almak için **Gönderilen istemleri kuyruğa al** seçeneğini açın; çalışan görevi yönlendirmek için kapalı bırakın (varsayılan).
 2. Oturum meşgulken bu davranışı kullanarak bir takip gönderin. Diğer davranış için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Mesajı kuyruğa ekle** veya **Şimdi yönlendir** öğesini seçin ya da alternatif gönderme kısayolunu kullanın (Windows ve Linux'ta varsayılan **Alt+Enter**, macOS'ta **Cmd+Shift+Return**; bkz. [Kısayollar](shortcuts.md)).
@@ -103,7 +103,7 @@ Promptun kuyruktan çekildiği doğrulanmadıysa kurtarma satırındaki **Kuyruk
 | Yönlendir | Devam eden yürütme için yerel yönlendirme girişi |
 | Kuyruk | Sonradan işlenmek üzere tutulan OpenCode takip girdisi |
 
-Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
+Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Bekleyen kaydı kaldırmak yapılmış işi geri almaz.
 
 ## /btw ile yan soru sorun {#side-question}
 

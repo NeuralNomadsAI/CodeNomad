@@ -1911,6 +1911,8 @@
   "promptQueue.delivery.steer": "Yönlendiriliyor",
   "promptQueue.error.message": "Prompt kuyruğu güncellenemedi",
   "promptQueue.error.title": "Kuyruk işlemi başarısız",
+  "promptQueue.recovery.discard": "At",
+  "promptQueue.recovery.mayStillBeQueued": "Prompt hâlâ kuyrukta olabilir.",
   "promptQueue.title": "Prompt kuyruğu ({count})",
   "providerUsage.console.accessDenied": "Console erişimi reddedildi. OpenCode Console bağlantınızı kontrol edin.",
   "providerUsage.console.budgets": "Hizmet hesabı bütçeleri",

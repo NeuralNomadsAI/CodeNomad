@@ -442,44 +442,6 @@ pub(crate) fn decode_inbox_id(native: &Value) -> Option<&str> {
 }
 
 impl Backend {
-    /// An inbox cancellation acknowledges the request even if delivery won the race.
-    pub async fn queued_edit_status(&self, id: &str) -> Result<QueuedEditStatus> {
-        if !valid_id(id) {
-            return Err("invalid inbox item id".into());
-        }
-        let inbox = self
-            .session_inbox()
-            .await?
-            .ok_or("inbox could not be verified")?;
-        if inbox.iter().any(|item| item.id == id) {
-            return Ok(QueuedEditStatus::Queued);
-        }
-        // Check history after reading the inbox: a delivered user item moves to history
-        // under the same ID. Only the exact native not-found response proves absence.
-        let response = self
-            .client
-            .get(format!(
-                "{}workspaces/{}/instance/api/session/{}/message/{id}",
-                self.base, self.workspace, self.session
-            ))
-            .timeout(DEADLINE)
-            .send()
-            .await?;
-        if response.status().is_success() {
-            return Ok(QueuedEditStatus::Delivered);
-        }
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            let error = read_json_limited(response, 16 * 1024).await?;
-            if error["_tag"] == "MessageNotFoundError"
-                && error["sessionID"] == self.session
-                && error["messageID"] == id
-            {
-                return Ok(QueuedEditStatus::Withdrawn);
-            }
-        }
-        Err("queued edit history could not be verified".into())
-    }
-
     fn inbox_url(&self) -> Result<String> {
         if !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err("invalid session inbox scope".into());
@@ -547,9 +509,8 @@ impl Backend {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum QueuedEditStatus {
-    Queued,
-    Delivered,
-    Withdrawn,
+pub fn withdrawal_unconfirmed(error: &(dyn std::error::Error + 'static)) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|error| error.status().is_none_or(|status| status.is_server_error()))
 }

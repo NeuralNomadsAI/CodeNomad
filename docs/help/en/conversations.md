@@ -92,7 +92,7 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 ## Steer, Queue and edit follow-ups {#follow-ups}
 
-If withdrawal is uncertain, use **Edit queued prompt** in the recovery row to check again. CodeNomad restores the text only once it confirms the prompt was withdrawn. It appends the text to your draft and keeps its attachments. The recovery row stays with the conversation while the project tab is open.
+**Edit queued prompt** moves plain text into an empty composer after CodeNomad receives the withdrawal response. If the composer is occupied or withdrawal is uncertain, use **Copy** or **Discard** in the recovery row. A prompt with an uncertain withdrawal may still be queued.
 
 1. In **Settings → General**, turn on **Queue sent prompts** to queue follow-ups sent while the session is busy; leave it off (the default) to steer the running task.
 2. While the session is busy, send a follow-up using that behavior. For the other behavior, choose **Queue message** or **Steer now** in the composer's **More actions** menu, or use the alternate-send shortcut (default **Alt+Enter** on Windows and Linux, **Cmd+Shift+Return** on macOS; see [Shortcuts](shortcuts.md)).
@@ -103,7 +103,7 @@ If withdrawal is uncertain, use **Edit queued prompt** in the recovery row to ch
 | Steer | Native steering input for the ongoing execution |
 | Queue | Native queued follow-up, held for subsequent processing |
 
-At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
+At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Removing a pending entry does not undo work already performed.
 
 ## Ask a side question with /btw {#side-question}
 

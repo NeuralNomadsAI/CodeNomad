@@ -1911,6 +1911,8 @@
   "promptQueue.delivery.steer": "Injection en cours",
   "promptQueue.error.message": "Impossible de mettre à jour la file d'attente",
   "promptQueue.error.title": "Échec de l'action sur la file",
+  "promptQueue.recovery.discard": "Abandonner",
+  "promptQueue.recovery.mayStillBeQueued": "Le prompt est peut-être toujours en attente.",
   "promptQueue.title": "File d'attente ({count})",
   "providerUsage.console.accessDenied": "Accès à la Console refusé. Vérifiez votre connexion OpenCode Console.",
   "providerUsage.console.budgets": "Budgets des comptes de service",

@@ -1911,6 +1911,8 @@
   "promptQueue.delivery.steer": "Wird eingeschoben",
   "promptQueue.error.message": "Prompt-Warteschlange konnte nicht aktualisiert werden",
   "promptQueue.error.title": "Warteschlangenaktion fehlgeschlagen",
+  "promptQueue.recovery.discard": "Verwerfen",
+  "promptQueue.recovery.mayStillBeQueued": "Der Prompt ist möglicherweise noch in der Warteschlange.",
   "promptQueue.title": "Prompt-Warteschlange ({count})",
   "providerUsage.console.accessDenied": "Console-Zugriff verweigert. Prüfen Sie Ihre OpenCode Console-Verbindung.",
   "providerUsage.console.budgets": "Budgets der Dienstkonten",

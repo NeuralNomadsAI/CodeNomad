@@ -92,7 +92,7 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 ## Orienter, mettre en file et modifier les suivis {#follow-ups}
 
-Si le retrait est incertain, utilisez **Modifier le prompt en attente** dans la ligne de récupération pour le vérifier à nouveau. Une fois le retrait confirmé, CodeNomad ajoute le texte à votre brouillon et conserve ses pièces jointes. La ligne reste disponible dans la conversation tant que l’onglet du projet est ouvert.
+**Modifier le prompt en attente** place le texte brut dans une zone de saisie vide après confirmation du retrait. Si la zone est occupée ou le retrait incertain, utilisez **Copier** ou **Abandonner** dans la ligne de récupération. Un prompt dont le retrait est incertain peut toujours être en attente.
 
 1. Dans **Paramètres → Général**, activez **Mettre les prompts envoyés en file d’attente** pour mettre en file les suivis envoyés pendant que la session travaille ; laissez-le désactivé (par défaut) pour orienter la tâche en cours.
 2. Pendant que la session travaille, envoyez un suivi avec ce comportement. Pour l’autre comportement, choisissez **Mettre le message en file d'attente** ou **Injecter maintenant** dans le menu **Plus d'actions** de la zone de saisie, ou utilisez le raccourci d’envoi alternatif (par défaut **Alt+Enter** sous Windows et Linux, **Cmd+Shift+Return** sous macOS ; voir [Raccourcis](shortcuts.md)).
@@ -103,7 +103,7 @@ Si le retrait est incertain, utilisez **Modifier le prompt en attente** dans la 
 | Orienter | Entrée d’orientation native pour l’exécution en cours |
 | Mettre en file | Suivi natif en file, conservé pour traitement ultérieur |
 
-Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
+Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. Retirer une entrée en attente n’annule pas le travail déjà effectué.
 
 ## Poser une question annexe avec /btw {#side-question}
 

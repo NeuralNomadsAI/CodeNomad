@@ -92,7 +92,7 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 ## Folgeprompts steuern, einreihen und bearbeiten {#follow-ups}
 
-Ist das Zurückziehen unbestätigt, wählen Sie **Prompt bearbeiten** in der Wiederherstellungszeile, um es erneut zu prüfen. Nach der Bestätigung fügt CodeNomad den Text an Ihren Entwurf an und behält dessen Anhänge. Solange der Projekttab offen ist, bleibt die Zeile in der Unterhaltung verfügbar.
+**Prompt bearbeiten** übernimmt reinen Text in ein leeres Eingabefeld, sobald das Zurückziehen bestätigt ist. Ist das Feld belegt oder das Zurückziehen unbestätigt, verwenden Sie **Kopieren** oder **Verwerfen** in der Wiederherstellungszeile. Der Prompt kann noch in der Warteschlange stehen.
 
 1. Aktivieren Sie unter **Einstellungen → Allgemein** die Option **Gesendete Prompts in die Warteschlange stellen**, um während einer beschäftigten Sitzung gesendete Folgeprompts einzureihen; lassen Sie sie deaktiviert (Standard), um die laufende Aufgabe zu steuern.
 2. Senden Sie während einer beschäftigten Sitzung einen Folgeprompt mit diesem Verhalten. Für das andere Verhalten wählen Sie **Nachricht einreihen** oder **Jetzt einschieben** im Menü **Weitere Aktionen** des Eingabefelds oder verwenden das alternative Sendetastenkürzel (Standard **Alt+Enter** unter Windows und Linux, **Cmd+Shift+Return** unter macOS; siehe [Tastenkürzel](shortcuts.md)).
@@ -103,7 +103,7 @@ Ist das Zurückziehen unbestätigt, wählen Sie **Prompt bearbeiten** in der Wie
 | Steuern | Native steuernde Eingabe für die laufende Ausführung |
 | Warteschlange | Nativer Folgeprompt in der Warteschlange, zurückgehalten für spätere Verarbeitung |
 
-Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Bearbeiten stellt einen wartenden Prompt samt entfernbaren Anhängen im Eingabefeld wieder her; **Bearbeitung abbrechen** verlässt die Bearbeitung. Ein bereits von OpenCode verarbeiteter Prompt ist kein bearbeitbarer wartender Eintrag mehr. Das Entfernen eines Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
+Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Das Entfernen eines wartenden Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
 
 ## Nebenfrage mit /btw stellen {#side-question}
 

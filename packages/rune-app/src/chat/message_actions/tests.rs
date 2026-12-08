@@ -196,19 +196,6 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
         .await;
         // Forking is a navigation: an activation older than it is superseded.
         assert_eq!(rt.state.notifications.navigation_ticket(), before + 1);
-        let page = http.accept().await;
-        assert!(page.header.starts_with(
-            "GET /workspaces/owned/instance/api/session/session/message?limit=1&order=desc "
-        ));
-        page.reply(
-            200,
-            json!({"data":[{"id":"answer","type":"assistant"}],"cursor":{"next":"older"}}),
-        )
-        .await;
-        http.accept()
-            .await
-            .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
-            .await;
         let fork = http.accept().await;
         assert!(
             fork.header
@@ -768,41 +755,60 @@ fn late_edit_receipt_preserves_new_draft_and_ignores_a_rotated_input_scope() {
 }
 
 #[test]
-fn can_fork_after_a_message_on_an_older_transcript_page() {
+fn forks_deep_in_history_use_loaded_rows_or_one_forward_page() {
     platform::block_on(async {
-        let http = Http::new().await;
-        let mut s = state(&http.backend);
-        let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
-        reader.install(true);
-        s.reader = Some(reader);
-        let mut rt = runtime(s);
+        let newer: Vec<_> = (0..640)
+            .map(|index| json!({"id":format!("later-{index}"),"type":"user","text":"Later"}))
+            .collect();
+        for at_edge in [false, true] {
+            let http = Http::new().await;
+            let mut s = state(&http.backend);
+            let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
+            reader.install(true);
+            s.reader = Some(reader);
+            s.history_detached = true;
+            s.messages.truncate(1);
+            if !at_edge {
+                s.messages
+                    .push(crate::history::decode_message(&newer[0]).unwrap().into());
+            }
+            let mut rt = runtime(s);
 
-        assert!(!can_revert(&rt.state));
-        activate_inline(&mut rt, "fork-message-prompt");
-        assert!(rt.state.transcript_display.messages.pending());
-        let page = http.accept().await;
-        assert!(page.header.starts_with(
-            "GET /workspaces/owned/instance/api/session/session/message?limit=1&order=desc "
-        ));
-        page.reply(
-            200,
-            json!({"data":[{"id":"answer","type":"assistant"}],"cursor":{"next":"older"}}),
-        )
-        .await;
-        let older = http.accept().await;
-        assert!(older.header.starts_with(
-            "GET /workspaces/owned/instance/api/session/session/message?limit=1&cursor=older "
-        ));
-        older
-            .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
+            assert!(!can_revert(&rt.state));
+            activate_inline(&mut rt, "fork-message-prompt");
+            if at_edge {
+                let page = http.accept().await;
+                let target = json!({"kind":"after","messageID":"prompt"});
+                assert!(
+                    page.header
+                        .starts_with("POST /api/workspaces/owned/session-history/window ")
+                );
+                assert_eq!(page.body, json!({"sessionID":"session","target":target}));
+                let mut rows = vec![json!({"id":"prompt","type":"user","text":"Original"})];
+                rows.extend_from_slice(&newer[..16]);
+                page.reply(
+                    200,
+                    json!({
+                        "status":"window", "messages":rows, "older":null,
+                        "newer":{"kind":"after","messageID":newer[15]["id"]},
+                        "latest":false, "resume":target,
+                    }),
+                )
+                .await;
+            }
+            let fork = http.accept().await;
+            assert!(
+                fork.header
+                    .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
+            );
+            assert_eq!(fork.body, json!({"before":"later-0"}));
+            fork.reply(
+                200,
+                json!({"data":{"id":"new","fork":{"sessionID":"session",
+                "boundary":{"type":"before","messageID":"later-0"}}}}),
+            )
             .await;
-        let fork = http.accept().await;
-        assert!(
-            fork.header
-                .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
-        );
-        assert_eq!(fork.body, json!({"before":"answer"}));
-        fork.reply(200, json!({"data":{"id":"new","fork":{"sessionID":"session","boundary":{"type":"before","messageID":"answer"}}}})).await;
+        }
     });
 }
 
@@ -813,7 +819,10 @@ fn fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes() {
         let backend = http.backend.clone();
         let exercise = tokio::spawn(async move {
             let (keep, cancel) = bounded(1);
-            let fork = backend.fork_after_message("prompt", &cancel).await.unwrap();
+            let fork = backend
+                .fork_after_message("prompt", Some("hidden"), &cancel)
+                .await
+                .unwrap();
             drop(keep);
             assert_eq!(fork, "new");
             let preview = backend.preview_message_prune("answer").await.unwrap();
@@ -821,19 +830,6 @@ fn fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes() {
             backend.prune_message(preview).await.unwrap();
         });
         let respond = async {
-            let page = http.accept().await;
-            assert!(page.header.starts_with(
-                "GET /workspaces/owned/instance/api/session/session/message?limit=1&order=desc "
-            ));
-            page.reply(
-                200,
-                json!({"data":[{"id":"hidden","type":"system"}],"cursor":{"next":"older"}}),
-            )
-            .await;
-            http.accept()
-                .await
-                .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
-                .await;
             let fork = http.accept().await;
             assert!(
                 fork.header
@@ -878,17 +874,8 @@ fn an_append_racing_the_tail_fork_deletes_only_the_created_copy() {
         let backend = http.backend.clone();
         let attempt = tokio::spawn(async move {
             let (_keep, cancel) = bounded(1);
-            backend.fork_after_message("prompt", &cancel).await
+            backend.fork_after_message("prompt", None, &cancel).await
         });
-        let latest = http.accept().await;
-        assert!(
-            latest
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/message?")
-        );
-        latest
-            .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
-            .await;
         let fork = http.accept().await;
         assert!(
             fork.header

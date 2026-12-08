@@ -550,6 +550,29 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     if s.transcript_display.messages.backend.is_none() {
         return;
     }
+    let (successor, page_edge) = if let Intent::Fork(id) = &intent {
+        let mut rows = s
+            .messages
+            .iter()
+            .filter(|row| !s.composer.is_optimistic(&row.id));
+        if !rows.any(|row| row.id == *id) {
+            return;
+        }
+        let successor = rows.next().map(|row| row.id.clone());
+        let page_edge = successor.is_none()
+            && (s.history_detached
+                || s.reader
+                    .as_ref()
+                    .is_some_and(super::reader::Reader::has_gap));
+        let successor = successor.or_else(|| {
+            (!page_edge)
+                .then(|| s.transcript_display.messages.boundary.clone())
+                .flatten()
+        });
+        (successor, page_edge)
+    } else {
+        (None, false)
+    };
     // Forking navigates: a notification clicked or a history search opened before it must not
     // open afterwards, while a click after it still wins (the job keeps the ticket it was given).
     let navigation = if matches!(&intent, Intent::Fork(_)) {
@@ -652,7 +675,24 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
                     Outcome::Restore
                 }
                 Intent::Fork(id) => {
-                    Outcome::Fork(backend.fork_after_message(&id, &cancelled).await?)
+                    let successor = if page_edge {
+                        // History continuations are anchored to the last row of the current window.
+                        let page = backend
+                            .page(serde_json::json!({"kind":"after","messageID":id}))
+                            .await?;
+                        let mut rows = page.rows.into_iter();
+                        if !rows.any(|row| row.id == id) {
+                            return Err("fork page anchor changed".into());
+                        }
+                        Some(rows.next().ok_or("fork page did not advance")?.id.clone())
+                    } else {
+                        successor
+                    };
+                    Outcome::Fork(
+                        backend
+                            .fork_after_message(&id, successor.as_deref(), &cancelled)
+                            .await?,
+                    )
                 }
                 Intent::PreviewPrune(id) => {
                     Outcome::PreviewPrune(backend.preview_message_prune(&id).await?)

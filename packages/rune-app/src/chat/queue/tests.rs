@@ -178,33 +178,6 @@ async fn wait_queue(rt: &mut Runtime<State>, name: &str, stop: impl Fn(&State) -
     .unwrap_or_else(|_| panic!("missing {name}"));
 }
 
-async fn reply_empty_inbox(http: &Http) {
-    let inbox = http.accept().await;
-    assert!(
-        inbox
-            .header
-            .starts_with("GET /workspaces/owned/instance/api/session/session/inbox ")
-    );
-    inbox.reply(200, json!({"data":[]})).await;
-}
-
-async fn reply_withdrawn(http: &Http, id: &str) {
-    reply_empty_inbox(http).await;
-    let history = http.accept().await;
-    assert!(history.header.starts_with(&format!(
-        "GET /workspaces/owned/instance/api/session/session/message/{id} "
-    )));
-    history
-        .reply(
-            404,
-            json!({
-                "_tag": "MessageNotFoundError", "sessionID": "session", "messageID": id,
-                "message": "Message not found",
-            }),
-        )
-        .await;
-}
-
 #[test]
 fn queued_prompt_gestures_guard_double_submit_recover_from_errors_and_edit_draft() {
     platform::block_on(async {
@@ -359,9 +332,7 @@ fn queued_prompt_gestures_guard_double_submit_recover_from_errors_and_edit_draft
                 && e.text.as_deref() == Some("This server doesn’t support this action.")
         }));
 
-        // A confirmed edit appends to the existing draft.
-        rt.update(|s, _| s.draft.replace_text("Existing typing"));
-        settle(&mut rt);
+        // The acknowledged edit moves into the empty composer.
         click(&mut rt, "queued-edit-q1");
         wait_queue(&mut rt, "edit dispatch", |s| {
             s.transcript_display.queue.pending()
@@ -374,10 +345,8 @@ fn queued_prompt_gestures_guard_double_submit_recover_from_errors_and_edit_draft
                 .starts_with("DELETE /workspaces/owned/instance/api/session/session/inbox/q1 ")
         );
         edit_req.reply(204, json!(null)).await;
-        reply_withdrawn(&http, "q1").await;
         wait_queue(&mut rt, "edit settled", |s| {
-            !s.transcript_display.queue.pending()
-                && s.draft.text == "Existing typing\n\nQueued follow-up"
+            !s.transcript_display.queue.pending() && s.draft.text == "Queued follow-up"
         })
         .await;
         assert!(
@@ -618,16 +587,13 @@ fn edit_preserves_prompt_when_withdrawal_response_is_lost() {
             vec![queued("q1", Delivery::Queue, "Preserve me")],
         );
         let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
 
         click(&mut rt, "queued-edit-q1");
         let withdrawal = http.accept().await;
         assert!(withdrawal.header.starts_with("DELETE "));
         drop(withdrawal);
-        reply_empty_inbox(&http).await;
-        http.accept()
-            .await
-            .reply(404, json!({"error":"plain unmapped 404"}))
-            .await;
         wait_queue(&mut rt, "lost withdrawal acknowledgement", |s| {
             !s.transcript_display.queue.pending()
         })
@@ -638,63 +604,61 @@ fn edit_preserves_prompt_when_withdrawal_response_is_lost() {
         });
         settle(&mut rt);
         assert!(rt.state.transcript_display.queue.items().is_empty());
-        assert!(rt.find("queued-edit-copy").is_none());
+        assert!(rt.find("queued-edit-restore").is_none());
         assert!(rt.state.draft.text.is_empty());
-        click(&mut rt, "queued-edit-restore");
         assert!(
-            rt.state.draft.text.is_empty(),
-            "rechecking alone cannot restore"
+            rt.elements()
+                .iter()
+                .any(|e| { e.text.as_deref() == Some("Prompt may still be queued.") })
         );
-        reply_withdrawn(&http, "q1").await;
-        wait_queue(&mut rt, "exact history proof", |s| {
-            !s.transcript_display.queue.pending()
-        })
-        .await;
-        assert_eq!(rt.state.draft.text, "Preserve me");
+        click(&mut rt, "queued-edit-copy");
+        assert_eq!(clipboard.text().unwrap().as_str(), "Preserve me");
+        assert!(rt.state.draft.text.is_empty());
+        assert_eq!(
+            rt.state.transcript_display.queue.recovery().unwrap().id,
+            "q1"
+        );
+        http.quiet().await;
     });
 }
 
 #[test]
-fn a_withdrawal_acknowledgement_cannot_restore_a_queued_or_delivered_prompt() {
+fn deliberate_remove_clears_only_the_matching_recovery_entry() {
     platform::block_on(async {
-        for still_queued in [true, false] {
-            let http = Http::new().await;
-            let mut s = crate::init();
-            s.phase = Phase::Streaming;
-            s.transcript_display.queue.fixture_set(
-                Some(http.backend.clone()),
-                vec![queued("q1", Delivery::Queue, "Follow-up")],
-            );
-            let mut rt = runtime(s);
-            click(&mut rt, "queued-edit-q1");
-            http.accept().await.reply(204, json!(null)).await;
-            if still_queued {
-                http.accept().await.reply(200, json!({"data":[
-                    {"id":"q1","type":"user","delivery":"queue","payload":{"text":"Follow-up"}}
-                ]})).await;
-            } else {
-                reply_empty_inbox(&http).await;
-                let history = http.accept().await;
-                assert!(
-                    history.header.starts_with(
-                        "GET /workspaces/owned/instance/api/session/session/message/q1 "
-                    )
-                );
-                history
-                    .reply(200, json!({"data":{"id":"q1","type":"user"}}))
-                    .await;
-            }
-            wait_queue(&mut rt, "settled edit", |s| {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![
+                queued("q1", Delivery::Queue, "Follow-up"),
+                queued("q2", Delivery::Queue, "Other prompt"),
+            ],
+        );
+        let mut rt = runtime(s);
+        click(&mut rt, "queued-edit-q1");
+        drop(http.accept().await);
+        wait_queue(&mut rt, "uncertain edit", |s| {
+            !s.transcript_display.queue.pending()
+        })
+        .await;
+        for id in ["q2", "q1"] {
+            click(&mut rt, &format!("queued-remove-{id}"));
+            let request = http.accept().await;
+            assert!(request.header.starts_with(&format!(
+                "DELETE /workspaces/owned/instance/api/session/session/inbox/{id} "
+            )));
+            request.reply(204, json!(null)).await;
+            wait_queue(&mut rt, "removed prompt", |s| {
                 !s.transcript_display.queue.pending()
             })
             .await;
-            assert!(rt.state.draft.text.is_empty());
             assert_eq!(
-                rt.state.transcript_display.queue.items().len(),
-                usize::from(still_queued)
+                rt.state.transcript_display.queue.saved_edit(),
+                (id == "q2").then_some("Follow-up")
             );
-            assert!(rt.find("queued-edit-restore").is_none());
         }
+        assert!(rt.state.draft.text.is_empty());
     });
 }
 
@@ -734,7 +698,6 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
             s.transcript_display.queue.suspend();
         });
         req.reply(204, json!(null)).await;
-        reply_withdrawn(&http, "q1").await;
         wait_queue(&mut rt, "suspended edit settled into recovery slot", |s| {
             !s.transcript_display.queue.pending()
         })
@@ -773,18 +736,28 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
             "second Edit must be disabled while recovery slot holds a saved prompt"
         );
 
-        // Explicit restore appends to the newer composer without discarding its attachments.
+        // Copy and Discard leave the newer composer and literal text alone.
         let attachment = crate::composer::draft::Attachment::Agent("planner".into());
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
         rt.update(|s, _| {
             s.draft.replace_text("new draft");
+            crate::composer::literal::restore(&mut s.draft, &[0..3]);
             assert!(s.composer.draft.attach(attachment.clone()));
         });
         settle(&mut rt);
         assert!(rt.find("queued-edit-recovery").is_some());
         assert!(rt.find("queued-edit-copy").is_some());
         assert!(rt.find("queued-edit-discard").is_some());
-        click(&mut rt, "queued-edit-restore");
-        assert_eq!(rt.state.draft.text, "new draft\n\nPreserve me");
+        assert!(rt.find("queued-edit-restore").is_none());
+        click(&mut rt, "queued-edit-copy");
+        assert_eq!(clipboard.text().unwrap().as_str(), "Preserve me");
+        click(&mut rt, "queued-edit-discard");
+        assert_eq!(rt.state.draft.text, "new draft");
+        assert_eq!(
+            crate::composer::literal::ranges(&rt.state.draft).collect::<Vec<_>>(),
+            vec![0..3]
+        );
         assert_eq!(rt.state.composer.draft.attachments, vec![attachment]);
         assert_eq!(rt.state.transcript_display.queue.saved_edit(), None);
 
@@ -799,7 +772,6 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
         assert!(req.header.starts_with("DELETE "));
         rt.update(|s, _| s.draft.replace_text("typed meanwhile"));
         req.reply(204, json!(null)).await;
-        reply_withdrawn(&http, "q2").await;
         wait_queue(&mut rt, "edit settled after typing", |s| {
             !s.transcript_display.queue.pending()
         })
@@ -1170,7 +1142,6 @@ fn unconfirmed_queued_prompt_reconciles_on_authoritative_inbox_and_confirmed_can
         cancel: cancel_tx,
         returned: done_rx,
         suspended: false,
-        draft_at_start: Default::default(),
         edit: None,
     });
     done_tx

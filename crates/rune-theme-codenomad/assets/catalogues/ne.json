@@ -1911,6 +1911,8 @@
   "promptQueue.delivery.steer": "अहिले पठाइँदै",
   "promptQueue.error.message": "प्रम्प्ट लाम अद्यावधिक गर्न सकिएन",
   "promptQueue.error.title": "लाम कार्य असफल भयो",
+  "promptQueue.recovery.discard": "त्याग्नुहोस्",
+  "promptQueue.recovery.mayStillBeQueued": "प्रम्प्ट अझै लाममा हुन सक्छ।",
   "promptQueue.title": "प्रम्प्ट लाम ({count})",
   "providerUsage.console.accessDenied": "Console पहुँच अस्वीकार गरियो। आफ्नो OpenCode Console जडान जाँच्नुहोस्।",
   "providerUsage.console.budgets": "सेवा खाताका बजेटहरू",
