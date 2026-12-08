@@ -116,8 +116,9 @@ best-effort cleanup; each new isolated capability gets a fresh content origin.
 
 ### Remote-client path capabilities
 
-Paired remote browsers (Remote Control or direct HTTPS, including installed
-PWAs) load capability content on their own host. With `multiBackend` and
+Paired remote browsers (Remote Control or [direct HTTPS](REMOTE_CONTROL.md#direct-https-devices),
+including configured HTTPS aliases and installed PWAs) load capability content
+on their own host. With `multiBackend` and
 **Web previews** enabled, the same creation route issues them a host path capability:
 `contentUrl` is `/previews/<capability>/…` on the page's own origin. The
 remote token accompanies the creation result as source metadata; content uses
