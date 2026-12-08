@@ -804,6 +804,7 @@ export class MissionControl {
       let snapshot = await this.snapshot()
       let mission = this.requireMission(snapshot, input.missionID)
       const reopening = input.target === "coordinator" && mission.status === "failed"
+      const failure = reopening ? mission : undefined
       if (reopening) {
         if (mission.revision !== input.expectedRevision) throw new MissionControlError("Mission changed; reload before recovery", "revision-conflict")
         if (!missionIsRunning({ ...mission, status: "active" }) || mission.control?.pending.length) {
@@ -826,6 +827,7 @@ export class MissionControl {
       // observations, environment and fences. Never fall back to ctx.synthetic.
       if (!this.options.transport) throw new MissionControlError("Recovery admission unavailable", "recovery-unknown")
       if (reopening) {
+        await this.journal.assertCanAppend(mission.id, 2)
         await this.journal.append({ version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `reopened-${mission.revision}`),
           type: "mission.reopened", missionID: mission.id, projectID: mission.projectID, expectedRevision: mission.revision,
           createdAt: this.timestamp(snapshot) })
@@ -834,7 +836,19 @@ export class MissionControl {
         await this.emitChanged(mission.id, snapshot)
         notification = missionRecoveryInput(mission, { ...input, expectedRevision: mission.revision })
       }
-      await this.options.transport.synthetic(mission.coordinatorSessionId, notification)
+      try {
+        await this.options.transport.synthetic(mission.coordinatorSessionId, notification)
+      } catch (error) {
+        // Only the bridge's explicit pre-admission refusals prove nothing was sent.
+        if (failure?.summary !== undefined && error instanceof MissionControlError
+          && ["recovery-busy", "recovery-conflict", "recovery-unknown"].includes(error.code)) {
+          await this.journal.append({ version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `recovery-refused-${mission.revision}`),
+            type: "mission.finished", missionID: mission.id, projectID: mission.projectID,
+            outcome: "failed", summary: failure.summary, sequence: failure.finishSequence, createdAt: this.timestamp(snapshot) })
+          await this.emitChanged(mission.id, await this.snapshot())
+        }
+        throw error
+      }
       return { mission: this.requireMission(await this.snapshot(), mission.id), admitted: true }
     })
   }

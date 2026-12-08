@@ -21,7 +21,7 @@ class MemoryStorage implements MissionStorage {
 const coordinator = "ses_coordinator"
 type Synthetic = Parameters<MissionSessionAdapter["synthetic"]>[0]
 
-function fixture(options: { completedFinalOnly?: boolean } = {}) {
+function fixture(options: { completedFinalOnly?: boolean; recovery?: MissionInputTransport["synthetic"] } = {}) {
   const sessions = new Map<string, NativeMissionSession>([[coordinator,
     { id: coordinator, projectID: "project-1", title: "Coordinator", location: { directory: "/repo" } }]])
   const adapter: MissionSessionAdapter = {
@@ -34,7 +34,10 @@ function fixture(options: { completedFinalOnly?: boolean } = {}) {
     prompt: async () => {}, synthetic: async () => {},
   }
   const synthetics: Synthetic[] = []
-  const transport: MissionInputTransport = { prompt: async () => {}, synthetic: async (_coordinator, input) => { synthetics.push(input) } }
+  const transport: MissionInputTransport = { prompt: async () => {}, synthetic: async (id, input) => {
+    await options.recovery?.(id, input)
+    synthetics.push(input)
+  } }
   const storage = new MemoryStorage()
   let now = 1_000
   const control = new MissionControl({ project: { id: "project-1", canonical: "/repo", location: { directory: "/repo" } },
@@ -120,6 +123,25 @@ test("a failed mission keeps its conclusion if its coordinator is missing", asyn
     code("session-not-found"))
   assert.deepEqual(await f.current(), failed)
   assert.equal(f.synthetics.length, 0)
+})
+
+test("a busy native coordinator leaves the failed conclusion recoverable", async () => {
+  let busy = true
+  const f = fixture({ recovery: async () => {
+    if (busy) throw new MissionControlError("Native work prevents recovery", "recovery-busy")
+  } })
+  await f.start()
+  const failed = (await f.finish("failed")).mission
+  const request = { missionID: failed.id, expectedRevision: failed.revision, target: "coordinator" as const }
+
+  await assert.rejects(f.control.recover(request), code("recovery-busy"))
+  const current = await f.current()
+  assert.deepEqual([current.status, current.summary, current.finishSequence], [failed.status, failed.summary, failed.finishSequence])
+  assert.equal(f.synthetics.length, 0)
+  busy = false
+  const { mission } = await f.control.recover({ ...request, expectedRevision: current.revision })
+  assert.equal(mission.status, "active")
+  assert.equal(f.synthetics.length, 1)
 })
 
 test("a reopen event resumes only a failure at its exact revision, and a later Stop ends the resumed mission", async () => {

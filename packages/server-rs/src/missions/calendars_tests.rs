@@ -42,6 +42,7 @@ struct FakeNative {
     fail_create_from: Option<usize>,
     fail_create_coordinator: HashSet<String>,
     fail_create_uncertain: bool,
+    start_prepared_on_create: Option<String>,
     calls: Vec<String>,
 }
 
@@ -233,6 +234,11 @@ async fn spawn_fake_native(state: Arc<Mutex<FakeNative>>) -> std::net::SocketAdd
                             "actors": [{ "sessionId": co, "kind": "coordinator", "location": loc }],
                         });
                         g.missions.insert(mid.clone(), mission.clone());
+                        if let Some(previous) = g.start_prepared_on_create.take() {
+                            let previous = g.missions.get_mut(&previous).unwrap();
+                            previous["runState"] = json!("running");
+                            previous["revision"] = json!(2);
+                        }
                         Json(json!({ "output": { "acknowledgement": "fresh", "mission": mission } })).into_response()
                     }
                     "delete" => {
@@ -563,13 +569,36 @@ async fn refused_calendar_coordinator_change_keeps_the_prepared_mission() {
         assert_eq!(g.missions[first_mid]["runState"], "prepared");
         assert_eq!(g.automations[0]["action"]["args"]["prepared"], first_mid);
         g.missions.remove("msn_other");
+        g.fail_create_from = Some(g.next_aut + 1);
     }
-    let saved: Value = save(edited).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(save(edited.clone()).send().await.unwrap().status(), Status::SERVICE_UNAVAILABLE);
+    {
+        let mut g = state.lock().unwrap();
+        assert_eq!(g.automations[0]["action"]["args"]["prepared"], first_mid);
+        assert_eq!(g.missions[first_mid]["runState"], "prepared");
+        assert_eq!(g.missions.len(), 1, "failed publication releases the unpublished coordinator");
+        g.fail_create_from = None;
+    }
+    let saved: Value = save(edited.clone()).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let second_mid = saved["calendars"][0]["missionID"].as_str().unwrap();
     assert_ne!(second_mid, first_mid);
+    {
+        let mut g = state.lock().unwrap();
+        assert!(!g.missions.contains_key(first_mid));
+        assert_eq!(g.missions[second_mid]["coordinatorSessionId"], "ses_other");
+        g.sessions.insert("ses_third".into(), json!({
+            "id": "ses_third", "projectID": "prj_cal", "parentID": null, "location": { "directory": dir_str }
+        }));
+        g.start_prepared_on_create = Some(second_mid.to_owned());
+    }
+
+    edited["coordinatorSessionID"] = json!("ses_third");
+    assert_eq!(save(edited).send().await.unwrap().status(), Status::CONFLICT);
     let g = state.lock().unwrap();
     assert!(!g.missions.contains_key(first_mid));
-    assert_eq!(g.missions[second_mid]["coordinatorSessionId"], "ses_other");
+    assert_eq!(g.missions[second_mid]["runState"], "running");
+    assert_eq!(g.automations[0]["action"]["args"]["prepared"], second_mid);
+    assert_eq!(g.missions.len(), 1, "the unpublished replacement was abandoned");
     server_task.abort();
 }
 

@@ -34,7 +34,10 @@ impl OneTimeController {
                         return;
                     }
                 };
-                let start_on_creation = draft.start_on_creation;
+                let automatic_play = self
+                    .automatic_play
+                    .clone()
+                    .filter(|_| draft.start_on_creation);
                 let req_id = request.request_id.clone();
                 self.serial = self.serial.wrapping_add(1);
                 let serial = self.serial;
@@ -49,12 +52,16 @@ impl OneTimeController {
                         .create_mission(&request)
                         .await
                         .unwrap_or(CreateMissionOutcome::Uncertain);
+                    if let (Some(automatic_play), CreateMissionOutcome::Created(created)) =
+                        (&automatic_play, &outcome)
+                    {
+                        automatic_play.start(&backend, &wake, created).await;
+                    }
                     let _ = out
                         .send(Event::CreateDone {
                             serial,
                             request_id: req_id,
                             outcome,
-                            start_on_creation,
                         })
                         .await;
                     wake();
@@ -370,7 +377,6 @@ impl OneTimeController {
                     serial,
                     request_id,
                     outcome,
-                    start_on_creation,
                 } => {
                     if self.active_mutation != Some(serial) {
                         continue;
@@ -383,7 +389,7 @@ impl OneTimeController {
                         CreateMissionOutcome::Created(created) => {
                             self.mode = None;
                             self.error = None;
-                            effect = PollEffect::Created(created, start_on_creation);
+                            effect = PollEffect::Created(created.id);
                         }
                         CreateMissionOutcome::Rejected { code } => {
                             self.error = Some(create_error_key(code.as_deref()));
@@ -413,7 +419,7 @@ impl OneTimeController {
                             self.mode = None;
                             self.held_creation = None;
                             self.error = None;
-                            effect = PollEffect::Created(created, false);
+                            effect = PollEffect::Created(created.id);
                         }
                         CreationReceipt::Rejected => {
                             self.held_creation = None;

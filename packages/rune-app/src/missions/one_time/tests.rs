@@ -86,15 +86,26 @@ fn automatic_first_play_selects_the_created_mission_and_preserves_its_control_ou
                 LifecycleOutcome::Rejected,
             ),
         ] {
-            check_automatic_first_play(status, reply, expected).await;
+            check_automatic_first_play(status, reply, expected, false).await;
         }
     });
+}
+
+#[test]
+fn automatic_first_play_survives_the_submitting_panel_closing() {
+    crate::platform::block_on(check_automatic_first_play(
+        503,
+        json!({}),
+        LifecycleOutcome::Unconfirmed,
+        true,
+    ));
 }
 
 async fn check_automatic_first_play(
     status: u16,
     reply: serde_json::Value,
     expected: LifecycleOutcome,
+    close_panel: bool,
 ) {
     let http = Http::new().await;
     let backend = http.backend.clone();
@@ -104,8 +115,9 @@ async fn check_automatic_first_play(
         .reply(200, json!({"serverId":"server","apiContract":1}))
         .await;
     assert_eq!(attest.await.unwrap().unwrap(), "server");
-    let mut panel = make_panel(&http);
     let mut lifecycle = Lifecycle::default();
+    let mut panel = make_panel(&http).with_automatic_play(&lifecycle, "tab");
+    let backend = panel.backend.clone();
 
     panel.open_create_mission();
     answer_prefs(&http, &mut panel, true).await;
@@ -130,20 +142,12 @@ async fn check_automatic_first_play(
     assert_eq!(create.body["template"], "custom");
     assert_eq!(create.body["taskMode"], "native");
     assert!(create.body["requestId"].as_str().is_some());
+    let mut panel = (!close_panel).then_some(panel);
     create.reply(201, json!({
         "acknowledgement":"fresh",
         "mission":{"id":"msn_created_1","revision":1,"projectID":"project","projectCanonical":"/repo",
             "coordinatorSessionId":"ses_new","actors":[]}
     })).await;
-
-    crate::files::test_http::wait(async {
-        while panel.one_time.is_open() {
-            panel.poll_with_lifecycle("tab", &mut lifecycle);
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    assert_eq!(panel.selected.as_deref(), Some("msn_created_1"));
 
     let play = http.accept().await;
     assert!(
@@ -153,6 +157,10 @@ async fn check_automatic_first_play(
     assert_eq!(play.body["action"], "start");
     assert_eq!(play.body["expectedRevision"], 1);
     let request_id = play.body["requestId"].as_str().unwrap().to_owned();
+    if let Some(panel) = &mut panel {
+        poll_until(panel, |p| !p.one_time.is_open()).await;
+        assert_eq!(panel.selected.as_deref(), Some("msn_created_1"));
+    }
     play.reply(status, reply).await;
 
     let header: MapHeader = serde_json::from_value(json!({
@@ -162,7 +170,7 @@ async fn check_automatic_first_play(
         "collections":{},"tasks":{"page":{"order":"","offset":0,"end":0,"total":0,"counts":{},"reports":0},
             "pins":[],"reportPins":[],"version":""},
     })).unwrap();
-    let source = Source::new("tab", &panel.backend, &header).unwrap();
+    let source = Source::new("tab", &backend, &header).unwrap();
     let result = crate::files::test_http::wait(async {
         loop {
             if let Some((_, _, result)) = lifecycle.poll().pop() {

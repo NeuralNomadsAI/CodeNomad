@@ -649,7 +649,8 @@ pub(super) fn poll_missions(
                 existing.rebind(backend);
             } else {
                 let mut panel =
-                    missions::Panel::new(backend, None, s.reads.clone(), s.wake.clone());
+                    missions::Panel::new(backend, None, s.reads.clone(), s.wake.clone())
+                        .with_automatic_play(&ui.mission_lifecycle, &entry.key);
                 panel.selected.clone_from(&saved.view.selected_mission);
                 #[cfg(not(test))]
                 panel.seed_solid_task_seen_scope(match saved.backend_id.as_deref() {
@@ -726,7 +727,7 @@ pub(super) fn poll_missions(
             if visible || panel.has_reader() {
                 panel.refresh_when_due(ui.clock, tx);
             }
-            changed |= panel.poll_with_lifecycle(&entry.key, &mut ui.mission_lifecycle);
+            changed |= panel.poll();
             changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             let mut reader_auth_expired = false;
             if let Some(expired) = panel.take_reader_auth_expired() {

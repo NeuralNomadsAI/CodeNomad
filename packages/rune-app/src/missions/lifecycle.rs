@@ -3,7 +3,7 @@ mod programming;
 use super::Panel;
 use crate::platform;
 use codenomad_client::{
-    Receiver, Wake,
+    Receiver, Sender, Wake,
     backend::Backend,
     bounded,
     missions::{
@@ -63,6 +63,14 @@ pub(crate) enum Gesture {
 }
 
 impl Panel {
+    pub(crate) fn with_automatic_play(mut self, owner: &Lifecycle, occurrence: &str) -> Self {
+        self.one_time.automatic_play = Some(AutomaticPlay {
+            occurrence: occurrence.into(),
+            out: owner.automatic_out.clone(),
+        });
+        self
+    }
+
     pub(crate) fn control_source(&self, occurrence: &str) -> Option<(Source, &MapHeader)> {
         let header = &self.detail.snapshot.as_ref()?.header;
         let source = Source::new(occurrence, &self.backend, header)?;
@@ -219,12 +227,57 @@ impl Panel {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Lifecycle {
     intents: HashMap<MissionKey, Intent>,
     current: Option<Source>,
     pub confirmation: Option<(Source, u64)>,
     feedback: Option<(MissionKey, LifecycleTarget, &'static str)>,
+    automatic_out: Sender<(Source, Intent)>,
+    automatic_in: Receiver<(Source, Intent)>,
+}
+
+impl Default for Lifecycle {
+    fn default() -> Self {
+        let (automatic_out, automatic_in) = bounded(CAPACITY);
+        Self {
+            intents: HashMap::new(),
+            current: None,
+            confirmation: None,
+            feedback: None,
+            automatic_out,
+            automatic_in,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct AutomaticPlay {
+    occurrence: String,
+    out: Sender<(Source, Intent)>,
+}
+
+impl AutomaticPlay {
+    pub(super) async fn start(&self, backend: &Backend, wake: &Wake, created: &CreatedMission) {
+        let Some(source) = created
+            .lifecycle_target
+            .clone()
+            .filter(|_| created.fresh)
+            .and_then(|target| Source::for_target(&self.occurrence, backend, target))
+        else {
+            return;
+        };
+        let Ok(request) = LifecycleRequest::new(LifecycleAction::Start, created.revision, false)
+        else {
+            return;
+        };
+        let mut intent = Intent::new(&source, request, None);
+        intent.launch(backend.clone(), wake.clone());
+        // The creation task owns the send. The window receives its flight even
+        // when the submitting panel has been suspended or dropped.
+        if self.out.send((source, intent)).await.is_ok() {
+            wake();
+        }
+    }
 }
 
 struct Intent {
@@ -257,34 +310,27 @@ impl Intent {
             step: Step::Mission,
         }
     }
+
+    fn launch(&mut self, backend: Backend, wake: Wake) {
+        let (out, inbox) = bounded(1);
+        self.flight = Some(inbox);
+        if self.step != Step::CheckStalePause {
+            self.checked = None;
+        }
+        let target = self.target.clone();
+        let request = self.request.clone();
+        let programming = self.programming.clone();
+        let step = self.step;
+        platform::spawn(async move {
+            let result = programming::run(&backend, &target, &request, programming, step).await;
+            if out.send(result).await.is_ok() {
+                wake();
+            }
+        });
+    }
 }
 
 impl Lifecycle {
-    pub(super) fn start_created(
-        &mut self,
-        occurrence: &str,
-        backend: &Backend,
-        wake: &Wake,
-        created: &CreatedMission,
-    ) {
-        let Some(source) = created
-            .lifecycle_target
-            .clone()
-            .filter(|_| created.fresh)
-            .and_then(|target| Source::for_target(occurrence, backend, target))
-        else {
-            return;
-        };
-        if self.intents.len() >= CAPACITY {
-            self.set_feedback(&source, "missions.control.run.rejected.start");
-            return;
-        }
-        match LifecycleRequest::new(LifecycleAction::Start, created.revision, false) {
-            Ok(request) => self.start(&source, request, None, backend.clone(), wake.clone()),
-            Err(_) => self.set_feedback(&source, "missions.control.run.rejected.start"),
-        }
-    }
-
     pub fn idle(&self, source: &Source, header: &MapHeader) -> bool {
         !self.unresolved(source, header) && !self.busy(source) && self.intents.len() < CAPACITY
     }
@@ -567,24 +613,14 @@ impl Lifecycle {
         {
             return;
         }
-        let target = source.target.clone();
-        let (out, inbox) = bounded(1);
-        intent.flight = Some(inbox);
-        if intent.step != Step::CheckStalePause {
-            intent.checked = None;
-        }
-        let programming = intent.programming.clone();
-        let step = intent.step;
         self.feedback = None;
-        platform::spawn(async move {
-            let result = programming::run(&backend, &target, &request, programming, step).await;
-            if out.send(result).await.is_ok() {
-                wake();
-            }
-        });
+        intent.launch(backend, wake);
     }
 
     pub fn poll(&mut self) -> Vec<(MissionKey, LifecycleTarget, LifecycleOutcome)> {
+        while let Ok((source, intent)) = self.automatic_in.try_recv() {
+            self.intents.entry(source.mission).or_insert(intent);
+        }
         let mut finished = Vec::new();
         self.intents.retain(|source, intent| {
             let Some((step, programming, outcome)) = intent

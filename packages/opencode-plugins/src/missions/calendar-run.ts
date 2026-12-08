@@ -126,15 +126,40 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
     ...(history.length ? { history } : {}), ...(launches ? { launches } : {}), ...(retiring.length ? { retiring } : {}) })) as MissionJsonValue)
   const answer = (outcome: MissionCalendarResult["outcome"], status = launched?.outcome): MissionCalendarResult => ({ outcome,
     ...(launched ? { missionID: launched.missionID } : {}), ...(status ? { status } : {}), ...(coordinatorSessionID ? { coordinatorSessionID } : {}), history, launches })
+  const finishLaunch = async (map: MissionPanelMap | MissionMap, outcome: "launched" | "waiting") => {
+    if (map.runState !== "prepared" && !(map.control?.action === "start" && map.control.pending.length))
+      return answer(outcome, map.status)
+    let active = false
+    for (const missionID of retiring.filter(id => id !== map.id)) {
+      // Positive activity blocks Play. A failed cleanup read leaves the
+      // retirement queued and cannot establish current activity.
+      const observed = await control.mission(missionID).catch(() => undefined)
+      if (!observed) continue
+      const retired = observed.mission
+      if (retired?.status === "active") {
+        active = true
+        continue
+      }
+      if (retired) {
+        try {
+          await control.delete({ missionID, expectedRevision: retired.revision, requestID: `calendar_replace_${occurrence.automationID}_${occurrence.run}`,
+            deleteManagedSessions: false })
+        } catch { continue }
+      }
+      retiring = retiring.filter(id => id !== missionID)
+    }
+    await save()
+    return active ? answer("waiting", map.status) : answer(outcome, (await start(map)).status)
+  }
   if (repeated) {
     // The run already launched: only its start may be left to finish.
     const current = (await control.mission(launched!.missionID)).mission
-    if (current) return answer("launched", (await start(current)).status)
+    if (current) return finishLaunch(current, "launched")
     launched = undefined
   }
   if (launched && !launched.placeholder && !launched.outcome) {
     const previous = (await control.mission(launched.missionID)).mission
-    if (previous?.status === "active") return answer("waiting", (await start(previous)).status)
+    if (previous?.status === "active") return finishLaunch(previous, "waiting")
     launched = { ...launched, outcome: previous?.status ?? "removed" }
   }
   if (news) {
@@ -151,7 +176,7 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
       launched = { ...occurrence, missionID: waiting.id, at: now() }
       launches++
       await save()
-      return answer("launched", (await start(waiting)).status)
+      return finishLaunch(waiting, "launched")
     }
     // A person started, ended or removed it: an ordinary previous launch from here, counted when it ran.
     const { placeholder: _placeholder, ...ordinary } = launched
@@ -165,7 +190,7 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
       const { outcome: _outcome, ...current } = launched
       launched = current
       await save()
-      return answer("waiting", (await start(previous)).status)
+      return finishLaunch(previous, "waiting")
     }
     launched = { ...launched, outcome: previous?.status ?? launched.outcome ?? "removed" }
   }
@@ -186,16 +211,5 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
   launched = { ...occurrence, missionID: created!.id, at: now() }
   launches++
   await save()
-  for (const missionID of retiring.filter(id => id !== created!.id)) {
-    // Keep an unreadable Mission queued for the next launch, just like a refused deletion.
-    const observed = await control.mission(missionID).catch(() => undefined)
-    if (!observed) continue
-    const retired = observed.mission
-    if (retired?.status === "active") continue
-    if (retired) await control.delete({ missionID, expectedRevision: retired.revision, requestID: `calendar_replace_${occurrence.automationID}_${occurrence.run}`,
-      deleteManagedSessions: false }).then(() => { retiring = retiring.filter(id => id !== missionID) }, () => undefined)
-    else retiring = retiring.filter(id => id !== missionID)
-  }
-  await save()
-  return answer("launched", (await start(created!)).status)
+  return finishLaunch(created!, "launched")
 }

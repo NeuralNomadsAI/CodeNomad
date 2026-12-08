@@ -532,6 +532,12 @@ impl<'a> NativeCalendars<'a> {
         Ok(views)
     }
 
+    pub(super) async fn references_prepared(&self, calendar: &str, mission: &str) -> Result<bool, NativeError> {
+        Ok(self.own().await?.iter().any(|rule| {
+            calendar_of(rule) == calendar && rule["action"]["args"]["prepared"] == mission
+        }))
+    }
+
     pub(super) async fn save(
         &self,
         calendar: &str,

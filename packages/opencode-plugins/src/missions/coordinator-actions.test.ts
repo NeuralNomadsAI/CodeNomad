@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { createHash } from "node:crypto"
 import { projectControlInput } from "./project-control-tool"
+import { projectMissionController } from "./project-control"
 import { MissionControl, MissionControlError } from "./control"
 import { MissionCreateNoEffectError } from "./control-error"
 import { stableToken } from "./receipt-identity"
@@ -492,6 +494,35 @@ test("explicit briefing requests cannot use automatic publication IDs", () => {
   for (const requestID of ["auto", "auto:3"]) {
     assert.equal(projectControlInput.safeParse({ ...input, requestID }).success, false)
   }
+})
+
+test("a legacy automatic-looking briefing receipt remains readable and does not block Stop", async () => {
+  const f = fixture()
+  const mission = await f.start("custom")
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex")
+  const prefix = `codenomad-mission-project-controls/v1/${hash(mission.projectID)}/${hash(mission.id)}/`
+  const requestID = "auto:3", receiptKey = `${prefix}${hash(requestID)}`
+  const identity = { missionID: mission.id, expectedRevision: mission.revision }
+  await f.storage.set(receiptKey, { state: "pending", command: { tool: "control", input: { ...identity, action: "request-update", requestID } } })
+  await f.storage.set(`${prefix}pending`, receiptKey)
+  let stopped = false
+  const control = {
+    snapshot: () => f.control.snapshot(),
+    lifecycle: async ({ action }: { action: string }) => {
+      assert.equal(action, "stop")
+      stopped = true
+      return { mission: { ...mission, status: "stopped" } }
+    },
+  } as unknown as MissionControl
+  const command = projectMissionController({ projectID: mission.projectID, directory: "/repo", storage: f.storage, control,
+    current: () => {}, verify: async () => ({ verified: true }), update: async () => assert.fail("A receipt read must not resend") })
+  const run = (action: string, id: string) => command({ principal: { kind: "agent", sessionID: coordinator },
+    projectID: mission.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
+    command: { tool: "control", input: { ...identity, action, requestID: id } } })
+
+  assert.equal((await run("read", requestID)).receipt?.command.input.requestID, requestID)
+  assert.equal((await run("stop", "stop-legacy")).receipt?.state, "completed")
+  assert.equal(stopped, true)
 })
 
 test("descendants keep actual author provenance, read-only access and stable replay after their source finishes", async () => {

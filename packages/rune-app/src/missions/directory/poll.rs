@@ -1,24 +1,9 @@
 use super::{KINDS, Kind, Panel, Read, SelectedTask, delete_target, row_activity::RowObservation};
-use crate::missions::{
-    lifecycle::Lifecycle, observation::Observation, one_time, reader::ReaderTarget,
-};
+use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
 impl Panel {
-    pub(crate) fn poll_with_lifecycle(
-        &mut self,
-        occurrence: &str,
-        lifecycle: &mut Lifecycle,
-    ) -> bool {
-        self.poll_inner(Some((occurrence, lifecycle)))
-    }
-
-    #[cfg(test)]
     pub(crate) fn poll(&mut self) -> bool {
-        self.poll_inner(None)
-    }
-
-    fn poll_inner(&mut self, lifecycle: Option<(&str, &mut Lifecycle)>) -> bool {
         let mut changed = false;
         if let Some(supported) = self
             .capability
@@ -166,12 +151,9 @@ impl Panel {
         changed |= self.briefs.poll();
         match one_time_effect {
             one_time::PollEffect::None => {}
-            one_time::PollEffect::Created(created, start) => {
-                if start && let Some((occurrence, lifecycle)) = lifecycle {
-                    lifecycle.start_created(occurrence, &self.backend, &self.wake, &created);
-                }
-                self.selected = Some(created.id.clone());
-                self.expanded_missions.insert(created.id);
+            one_time::PollEffect::Created(id) => {
+                self.selected = Some(id.clone());
+                self.expanded_missions.insert(id);
                 self.refresh();
             }
             one_time::PollEffect::Updated => {

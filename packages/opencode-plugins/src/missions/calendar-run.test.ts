@@ -11,7 +11,7 @@ function fixture() {
   const missions = new Map<string, Fake>(), values = new Map<string, MissionJsonValue>(), calls: string[] = [], unusable = new Set<string>()
   // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
   let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
-  let failReadAfterCreate: string | undefined
+  let failReadAfterCreate: string | undefined, reopenAfterCreate: string | undefined
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -20,6 +20,10 @@ function fixture() {
       const id = `msn_${input.requestID}`
       if (!missions.has(id)) missions.set(id, { id, status: "active", runState: "prepared", revision: 1,
         coordinatorSessionId: input.coordinatorSessionID ?? `ses_${++conversations}` })
+      if (reopenAfterCreate) {
+        missions.get(reopenAfterCreate)!.status = "active"
+        reopenAfterCreate = undefined
+      }
       return { mission: missions.get(id)!, acknowledgement: "fresh" }
     },
     lifecycle: async (input: { missionID: string; requestID: string; expectedRevision: number }) => {
@@ -58,6 +62,7 @@ function fixture() {
   const prepare = (id: string, coordinatorSessionId = "ses_prepared") => { missions.set(id, { id, status: "active", runState: "prepared", revision: 1, coordinatorSessionId }) }
   return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
     failRetirementRead: (id: string) => { failReadAfterCreate = id },
+    reopenAfterCreate: (id: string) => { reopenAfterCreate = id },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
 }
 const launched = (missionID: string, history: unknown[] = [], coordinatorSessionID = "ses_1") => ({ outcome: "launched", missionID, status: "active", coordinatorSessionID, history, launches: history.length + 1 })
@@ -263,4 +268,20 @@ test("a failed retirement read leaves cleanup for the next launch without delayi
   f.end("msn_calendar_aut_a_2")
   await f.run(3)
   assert.deepEqual([...f.missions.keys()], ["msn_calendar_aut_a_3"])
+})
+
+test("a previous launch reopened during creation holds Play across repeated and later occurrences", async () => {
+  const f = fixture()
+  const first = "msn_calendar_aut_a_1", next = "msn_calendar_aut_a_2"
+  await f.run(1)
+  f.end(first, "failed")
+  f.reopenAfterCreate(first)
+  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal((await f.run(3)).outcome, "waiting")
+  assert.equal(f.missions.get(next)!.runState, "prepared")
+  f.end(first)
+  assert.equal((await f.run(4)).missionID, next)
+  assert.equal(f.missions.get(next)!.runState, "running")
+  assert.equal(f.missions.has(first), false)
 })

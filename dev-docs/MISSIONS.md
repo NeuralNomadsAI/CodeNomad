@@ -149,7 +149,8 @@ candidates from free text, titles or timing.
 `mission.briefing` treats requestID `"auto"` as `auto:<revision>` and may omit
 `basedOnRevision`: the server then uses the current revision, or refuses a
 different summary when the latest automatic briefing is still the last event.
-Explicit `request-update` IDs reserve `auto` and the `auto:` prefix for milestones.
+Explicit new `request-update` IDs reserve `auto` and the `auto:` prefix for milestones.
+Saved request receipts remain readable under their original IDs.
 One replacement task may merge several retired tasks; it names one
 of them in `replacesTaskKey`.
 
@@ -829,6 +830,9 @@ Once a report is saved, the report call succeeds even when its notification fail
 
 The authenticated owning backend reconciles saved actor locations and checks native activity, bounded descendant inboxes and inventory, uncorrelated running Shells and applicable (including global) Forms and permissions before preparation and again after applying the fresh full profile environment. Recovery never changes the plan. Incomplete/failed reads fail closed; unknown Shell ownership and running descendants block the nudge. The bridge exposes only fixed, redacted recovery error codes. The response `admitted: true` acknowledges admission only. These bounded checks are separate reads, so native state can change between them, and recovery cancels nothing.
 
+An explicit pre-admission refusal restores the original failed conclusion and
+finish sequence at a new revision. Unconfirmed delivery retains the reopened map.
+
 ### Snapshots, journal locking and map routes
 
 Snapshots are authoritative reconstructions of the journal. RPC events are only invalidations; the UI always reloads its list after reconnect because native event subscriptions are live-only.
@@ -1304,7 +1308,8 @@ brokers the typed `lifecycle` RPC (`action: start | pause | stop`, `requestId`,
 `expectedRevision`).
 
 Rune's **Start automatically** submits Play through the same window lifecycle
-controller after a fresh creation acknowledgement. The editor closes on creation;
+controller after a fresh creation acknowledgement. The accepted creation task
+submits it even if the submitting panel closes or the user switches tabs. The editor closes on creation;
 the selected Mission shows any refusal or uncertainty and keeps the original
 unconfirmed Play identity for status readback. Creation receipt recovery only
 selects the Mission; Play stays explicit.
@@ -1519,7 +1524,7 @@ A programmed Mission (the "calendar" of this code) is, to its user, one Mission 
 - The tool accepts only a message named `msg_<automationID>_<run>` in a carrier conversation; the Automation ID is the calendar's identity and the run number makes a repeated run idempotent (`requestID` `calendar_<automationID>_<run>`).
 - `codenomad-missions/calendar-v1/<project>/<calendar>` (the Automation's own ID when it names no calendar) holds, for all the calendar's Automations: its current launch, the coordinator conversation, the dates and outcomes of its last twenty launches and its event checkpoints. While the current launch is `active` (including paused or waiting for its final report), a later run launches nothing and answers `waiting`; a launch whose start did not finish is started by the run that finds it.
 - Until its first launch a programmed Mission is an ordinary prepared Mission, created with the programming and named by `prepared` in the `args`: it has its line in the list and can be played by hand. The first launch starts it instead of creating one; if a person started, ended or removed it, it is treated as the previous launch.
-- A new launch replaces the previous one once it exists: the new Mission is created prepared in the same coordinator conversation and recorded, the previous one's date and outcome join the history and its Mission is deleted without deleting any conversation (a removal that fails is tried again by the next launch and never holds this one), then the new Mission is started. A launch nothing can create fails its run and leaves the programmed Mission as it was. That conversation is the one the `args` name, else the one the previous launches used, else a new one: the first that can coordinate.
+- A new launch replaces the previous one once it exists: the new Mission is created prepared and recorded, and the previous launch's date and outcome join the history. Play checks retiring Missions again. A positively active one holds the replacement prepared until another occurrence checks it; unreadable or failed cleanup stays queued. Retirement preserves every conversation. A launch nothing can create fails its run and leaves the programmed Mission as it was. Its coordinator conversation is the one the `args` name, else the one the previous launches used, else a new one: the first that can coordinate.
 - `when` lists up to eight events (`missionCalendarEventsSchema`: local branch commits, changed files, remote branch commits, repository activity and the GitHub events), read by the source readers of `missions/` with this machine's own Git and forge access. Any one changed since its checkpoint is news; an event's first read only records where it stands. A run without news answers `idle` and asks nothing of Missions. An active Mission leaves the events unread, so their news launches again once it ends.
 - A Code Mode program's graph has no Mission storage, so each step goes through this service's own HTTP RPC (`create`, `lifecycle`, `mission`, `delete`), found by the default registration file of this very process, as CodeNomad's Create and Play do.
 - Each step that needs Missions keeps them registered while it runs; the Mission it starts then retains the registration. Failures surface as fixed `mission-calendar-*` codes in the Automation's last output. Events that cannot be read are no failure, since OpenCode pauses an Automation after three failed runs: the run answers `unread`, changes nothing, and the next run reads them.
@@ -1530,7 +1535,10 @@ A programmed Mission (the "calendar" of this code) is, to its user, one Mission 
 
 An edit that changes the coordinator before first launch prepares and publishes
 the replacement before attempting to retire the original at its observed revision.
-A refused preparation preserves the original programming and prepared Mission.
+A fresh read checks the original prepared state and revision before publishing;
+a concurrent Play refuses the edit and abandons its staged replacement. A retry
+after a failed publication can prepare a fresh replacement once the unreferenced
+staged Mission is retired.
 
 In the panel a programmed Mission is the ordinary row of that Mission. `stores/mission-calendars.ts` reads the directory's calendars beside a list that has Missions, again whenever one of them appears, goes or changes state; `components/mission-programming-model.ts` derives what is shown. The row has the recurring icon, adds the criteria and the next wake to its status and, between launches, is marked waiting for its next wake or paused; the selected detail shows the programming above the tasks (`components/mission-programming.tsx`: criteria, state, next wake or check, launches, past runs). A programmed Mission has one pause (`mission-selected-actions.tsx`): Pause on a launch under way pauses the programming, then the launch, and Play resumes the launch, then the programming; while no launch is under way they pause and resume the programming alone. Stop ends the launch under way; while none is, once confirmed, it deletes the programming and the Mission stays as an ordinary one. When a launch replaces the selected Mission the selection follows it, and deleting the Mission deletes its programming first. UI code imports `missions/launch-policy` as a type only: the module loads Node's crypto.
 
