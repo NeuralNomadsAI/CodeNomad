@@ -274,7 +274,7 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
                 .await;
                 assert_eq!(reached, Some(true));
                 tokio::time::pause();
-                tokio::time::advance(Duration::from_secs(16)).await;
+                tokio::time::advance(Duration::from_secs(26)).await;
                 let result = crate::runtime::timeout(Duration::from_secs(1), lookup).await;
                 tokio::time::resume();
                 result.unwrap().unwrap_err()
@@ -282,6 +282,55 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
             let _ = release.try_send(());
             assert!(error.is::<OutlineJumpTimeout>());
             assert_eq!(outline.read().await.unwrap().as_deref(), Some("first"));
+        },
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn user_message_outline_can_finish_a_slow_final_placement_check() {
+    use std::time::Duration;
+    let session = json!({"data":{"id":"session","projectID":"project","location":{"directory":"/owned/project"}}});
+    let mut previous = entry("previous", 1);
+    previous["type"] = json!("user");
+    let (checking, entered) = crate::bounded(1);
+    let (release, held) = crate::bounded::<()>(1);
+    http_probe_before_reply(
+        vec![
+            (RECORD, None, session.clone(), false),
+            (
+                OUTLINE,
+                Some(json!({"sessionID":"session"})),
+                page(-1, 40, None, vec![previous]),
+                false,
+            ),
+            (RECORD, None, session, false),
+        ],
+        move |index| {
+            if index == 2 {
+                checking.send_blocking(()).unwrap();
+                held.recv_blocking().unwrap();
+            }
+            true
+        },
+        async |backend, _| {
+            let mut outline = backend.outline_jump(None, true);
+            let lookup = outline.read();
+            tokio::pin!(lookup);
+            let reached = crate::runtime::timeout(
+                Duration::from_secs(5),
+                futures_lite::future::or(async { entered.recv().await.is_ok() }, async {
+                    let _ = (&mut lookup).await;
+                    false
+                }),
+            )
+            .await;
+            assert_eq!(reached, Some(true));
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(16)).await;
+            tokio::time::resume();
+            release.send(()).await.unwrap();
+            assert_eq!(lookup.await.unwrap().as_deref(), Some("previous"));
         },
     );
 }

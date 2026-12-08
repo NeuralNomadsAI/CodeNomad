@@ -57,7 +57,7 @@ impl OutlineJump {
                 .then_some(())
                 .ok_or(Blocked::Conflict)
         };
-        let result = crate::runtime::timeout(std::time::Duration::from_secs(15), async {
+        let result: Result<Option<String>> = async {
             current()?;
             let (placement, _) = self.backend.outline_session(None).await?;
             current()?;
@@ -106,14 +106,21 @@ impl OutlineJump {
                     return Ok(self.progress.candidate.take());
                 }
             }
-        })
+        }
         .await;
         match result {
-            None if self.is_current() => Err(OutlineJumpTimeout.into()),
+            Err(error)
+                if self.is_current()
+                    && error
+                        .downcast_ref::<reqwest::Error>()
+                        .is_some_and(reqwest::Error::is_timeout) =>
+            {
+                Err(OutlineJumpTimeout.into())
+            }
             other => {
                 self.progress = Progress::default();
                 self.placement = None;
-                other.unwrap_or_else(|| Err(Blocked::Conflict.into()))
+                other
             }
         }
     }

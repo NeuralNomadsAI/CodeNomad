@@ -316,21 +316,82 @@ fn user_navigation_skips_answers_and_preserves_the_draft() {
 }
 
 #[test]
-fn jump_timeout_renders_inline_only_in_its_issuing_conversation() {
+fn jump_timeout_ignores_a_late_result_and_retries_in_its_issuing_conversation() {
+    use navigation::{JumpLookup, JumpResult};
+    use rune::{Env, Runtime};
+
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;
     let backend =
         codenomad_client::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
-    s.transcript_display.reading_mut().lookup = Some(Jump {
-        scope: s.input_scope.clone(),
-        position: None,
-        previous: true,
-        manual_seq: 0,
-        lookup: navigation::JumpLookup::TimedOut(Box::new(backend.outline_jump(None, true))),
+    let pending = |s: &mut crate::State| {
+        let (send, recv) = codenomad_client::bounded(1);
+        s.transcript_display.reading_mut().lookup = Some(Jump {
+            scope: s.input_scope.clone(),
+            position: None,
+            previous: true,
+            manual_seq: 0,
+            lookup: JumpLookup::Pending(recv),
+        });
+        send
+    };
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| rune_theme_codenomad::layout::render(cx, |cx| crate::chat::view::chat_view(s, cx)),
+        (800.0, 540.0),
+        Env::new(false, 1.0),
+    );
+    rt.update(|s, tx| {
+        let old = pending(s);
+        s.renew_scope();
+        assert!(
+            old.try_send((
+                Box::new(backend.outline_jump(None, true)),
+                JumpResult::TimedOut
+            ))
+            .is_ok()
+        );
+        assert!(!poll_jump(s, tx));
+        assert!(s.transcript_display.reading().lookup.is_none());
     });
-    assert_eq!(crate::timeline::notice_key(&s), Some("user-jump-timeout"));
-    s.renew_scope();
-    assert_eq!(crate::timeline::notice_key(&s), None);
+    rt.frame(0.016);
+    assert!(rt.find("user-jump-timeout").is_none());
+    rt.update(|s, tx| {
+        let current = pending(s);
+        assert!(
+            current
+                .try_send((
+                    Box::new(backend.outline_jump(None, true)),
+                    JumpResult::TimedOut
+                ))
+                .is_ok()
+        );
+        assert!(poll_jump(s, tx));
+        // A message that has become resident can satisfy retry without a network request.
+        s.messages.push(
+            crate::history::decode_message(&serde_json::json!({
+                "id": "previous", "type": "user", "text": "Previous user message",
+            }))
+            .unwrap()
+            .into(),
+        );
+    });
+    for _ in 0..45 {
+        rt.frame(0.016);
+    }
+    let [x, y, w, h] = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.path.contains("/user-jump-timeout/") && node.role == "button")
+        .expect("inline Retry")
+        .rect;
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.016);
+    assert!(
+        rt.state.transcript_display.reading().lookup.is_none(),
+        "Retry must invoke the jump"
+    );
 }
 
 #[test]

@@ -517,13 +517,17 @@ impl Backend {
         self.client.window_filter()
     }
 
-    async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
-        let mut request = self
-            .client
-            .post_history_navigation(format!(
-                "{}api/workspaces/{}/session-history/window",
-                self.base, self.workspace
-            ))
+    fn window_request(&self, target: &Value, speculative: bool) -> reqwest::RequestBuilder {
+        let url = format!(
+            "{}api/workspaces/{}/session-history/window",
+            self.base, self.workspace
+        );
+        let request = if speculative {
+            self.client.post(url)
+        } else {
+            self.client.post_history_navigation(url)
+        };
+        let mut request = request
             .header(
                 "x-codenomad-user-files",
                 crate::attachments::USER_FILES_REFERENCE,
@@ -533,15 +537,20 @@ impl Backend {
         if let Some(filter) = self.client.window_filter() {
             request = request.header("x-codenomad-window-filter", filter);
         }
-        if prefetch {
-            request = request.header(HISTORY_PLACEMENT_HEADER, "1");
-        }
-        Ok(request.send().await?.error_for_status()?)
+        request
     }
 
-    async fn read_latest_window(&self) -> Result<(Option<String>, Page, WindowMetadata)> {
+    async fn read_latest_window(
+        &self,
+        speculative: bool,
+    ) -> Result<(Option<String>, Page, WindowMetadata)> {
         let target = json!({"kind":"latest"});
-        let response = self.window_response(&target, true).await?;
+        let response = self
+            .window_request(&target, speculative)
+            .header(HISTORY_PLACEMENT_HEADER, "1")
+            .send()
+            .await?
+            .error_for_status()?;
         let stamp = history_stamp_header(&response).map(str::to_owned);
         let value = read_json_limited(response, history::WINDOW_BYTES).await?;
         let metadata = window_metadata(&value);
@@ -558,7 +567,7 @@ impl Backend {
         }
         futures_lite::future::race(
             async {
-                match self.read_latest_window().await {
+                match self.read_latest_window(true).await {
                     Ok((Some(stamp), page, metadata)) => {
                         Some(PrefetchedWindowOutcome::Page(PrefetchedWindowPage {
                             stamp,
@@ -627,7 +636,10 @@ impl Backend {
     pub(crate) async fn read_window(&self, target: Value) -> Result<(Page, WindowMetadata)> {
         // Match the broker's window envelope; other endpoints retain their own limits.
         let value = read_json_limited(
-            self.window_response(&target, false).await?,
+            self.window_request(&target, false)
+                .send()
+                .await?
+                .error_for_status()?,
             history::WINDOW_BYTES,
         )
         .await?;
@@ -963,7 +975,7 @@ impl Backend {
     }
 
     pub(crate) async fn cold_latest(&self) -> Result<Page> {
-        let (stamp, mut page, metadata) = self.read_latest_window().await?;
+        let (stamp, mut page, metadata) = self.read_latest_window(false).await?;
         let native = self.check_cold_placement().await?;
         if stamp.is_some_and(|stamp| stamp != history_stamp(&native)) {
             return Err("history unavailable or anchor changed".into());
@@ -1528,6 +1540,23 @@ pub(crate) async fn read_json_typed_limited<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod session_error_tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn speculative_window_uses_the_ordinary_request_budget() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+        let target = json!({"kind":"latest"});
+        let speculative = backend.window_request(&target, true).build().unwrap();
+        let interactive = backend.window_request(&target, false).build().unwrap();
+        assert_eq!(
+            speculative.timeout().copied(),
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert_eq!(
+            interactive.timeout().copied(),
+            Some(std::time::Duration::from_secs(25))
+        );
+    }
 
     #[test]
     fn extract_message_error_matches_legacy_assistant_compaction_and_idle_shapes() {
