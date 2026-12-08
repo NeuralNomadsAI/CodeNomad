@@ -24,9 +24,10 @@ stashes the typed commit draft with the previous checkout and loads the
 destination's draft or an empty field (`packages/rune-app/src/git/mod.rs`,
 `packages/rune-app/src/git/view/worktrees.rs`).
 Commit from the checkout root when staged changes lie outside the opened
-subfolder. A subfolder commit checks one index tree against HEAD, including
-submodule changes, then publishes that exact tree with an expected-old ref
-update. Changes after the snapshot stay out of the commit
+subfolder. A subfolder commit checks one index tree against HEAD (the empty
+tree on an unborn branch), including submodule changes, then publishes that
+exact tree with an expected-old ref update. Changes after the snapshot stay
+out of the commit
 (`packages/server-rs/src/git/scoped_commit.rs`).
 
 **Replace** requires a checked-out branch and sends its displayed ref and
@@ -51,8 +52,10 @@ finishes before publication and uses the platform collator (`packages/rune-app/s
 `packages/rune-app/src/files/ui.rs`).
 
 Changes has separate staged and unstaged disclosures, with commit actions in
-the staged section. Identical status inventories preserve the projection;
-changed inventories reuse equal rows. Each section shows 200 rows initially,
+the staged section. Dropping a row onto the opposite section's header stages
+or unstages it even when that section is collapsed.
+Identical status inventories preserve the projection; changed inventories
+reuse equal rows. Each section shows 200 rows initially,
 plus pinned selection/preview rows. Show more reveals the next 200 hidden
 rows and focuses the first. Shift ranges use both sections' revealed rows
 and pins, even when a section is collapsed. Bulk stage or unstage can

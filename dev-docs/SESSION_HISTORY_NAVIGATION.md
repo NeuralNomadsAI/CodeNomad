@@ -162,7 +162,8 @@ hosts First/Latest while the rail is shown.
 `packages/rune-app/src/chat/reading/` and `packages/rune-app/src/timeline/view.rs`
 preserve the reading passage during paging, rail reflow and streaming. Live
 follow can hold at the start of a long reply; Latest returns to following.
-Pending native input takes precedence over window admission and rail reveals.
+Window admission and automatic rail reveals yield to queued Rune UI input
+(`Tx::input_waiting()` in `packages/rune-app/src/timeline/navigation.rs`).
 
 The hover/focus excerpt owner (`packages/rune-app/src/timeline/preview.rs`)
 uses a resident block or a nearby batch of 12, prioritizing the current
