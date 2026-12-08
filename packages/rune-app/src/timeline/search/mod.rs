@@ -50,6 +50,14 @@ struct BodyScroll(
 );
 
 #[derive(Default)]
+struct MarkerIndex {
+    key: (u64, usize, usize, usize, usize, Option<usize>, String),
+    /// Per message ID: `(all_hits_mask, selected_hit_mask)`.
+    /// Bits: 1 = Text, 2 = Tool, 4 = Reasoning, 8 = fallback (any marker of that message).
+    entries: std::collections::HashMap<String, (u8, u8)>,
+}
+
+#[derive(Default)]
 pub(super) struct Search {
     open: bool,
     query: TextEdit,
@@ -75,6 +83,7 @@ pub(super) struct Search {
     open_error: bool,
     labels: labels::Labels,
     preview: preview::Preview,
+    marker_index: std::cell::RefCell<MarkerIndex>,
 }
 
 pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
@@ -141,64 +150,109 @@ pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> 
     true
 }
 
+const MARK_TEXT: u8 = 1 << 0;
+const MARK_TOOL: u8 = 1 << 1;
+const MARK_REASONING: u8 = 1 << 2;
+const MARK_FALLBACK: u8 = 1 << 3;
+
+fn hit_kind_bit(kind: codenomad_client::search::Kind) -> u8 {
+    match kind {
+        codenomad_client::search::Kind::Text => MARK_TEXT,
+        codenomad_client::search::Kind::Tool => MARK_TOOL,
+        codenomad_client::search::Kind::Reasoning => MARK_REASONING,
+    }
+}
+
+fn marker_kind_bit(kind: codenomad_client::timeline::MarkerKind) -> u8 {
+    use codenomad_client::timeline::MarkerKind;
+    match kind {
+        MarkerKind::Reasoning => MARK_REASONING,
+        MarkerKind::Tool => MARK_TOOL,
+        MarkerKind::User | MarkerKind::Assistant | MarkerKind::System | MarkerKind::Compaction => {
+            MARK_TEXT
+        }
+    }
+}
+
 /// Returns whether `marker` matches the active history search in the current session, and whether
 /// it is the currently selected match.
 pub(super) fn marker_match(
     s: &State,
     marker: &super::Marker,
 ) -> rune_theme_codenomad::timeline::SearchMark {
-    use codenomad_client::{search::Kind, timeline::MarkerKind};
     use rune_theme_codenomad::timeline::SearchMark;
 
     if !is_open(s) {
         return SearchMark::None;
     }
-    let Some(session) = s
-        .transcript_display
-        .timeline
-        .backend
-        .as_ref()
-        .map(|b| b.session.as_str())
-    else {
+    let timeline = &s.transcript_display.timeline;
+    let Some(session) = timeline.backend.as_ref().map(|b| b.session.as_str()) else {
         return SearchMark::None;
     };
-    let model = &s.transcript_display.timeline.search;
+    let model = &timeline.search;
     let Some(page) = model.page() else {
         return SearchMark::None;
     };
-    let matches_kind = |kind: Kind| match kind {
-        Kind::Reasoning => marker.kind == MarkerKind::Reasoning,
-        Kind::Tool => marker.kind == MarkerKind::Tool,
-        Kind::Text => matches!(
-            marker.kind,
-            MarkerKind::User | MarkerKind::Assistant | MarkerKind::System | MarkerKind::Compaction
-        ),
-    };
-    let hit_matches = |hit: &codenomad_client::search::Hit| {
-        hit.session == session
-            && hit.message == marker.message
-            && (matches_kind(hit.kind)
-                || !s.transcript_display.timeline.markers.iter().any(|other| {
-                    other.message == hit.message
-                        && match hit.kind {
-                            Kind::Reasoning => other.kind == MarkerKind::Reasoning,
-                            Kind::Tool => other.kind == MarkerKind::Tool,
-                            Kind::Text => matches!(
-                                other.kind,
-                                MarkerKind::User
-                                    | MarkerKind::Assistant
-                                    | MarkerKind::System
-                                    | MarkerKind::Compaction
-                            ),
-                        }
-                }))
-    };
-    if let Some(selected) = model.selected.and_then(|i| page.hits.get(i))
-        && hit_matches(selected)
-    {
-        return SearchMark::Active;
+    if page.hits.is_empty() {
+        return SearchMark::None;
     }
-    if page.hits.iter().any(hit_matches) {
+    let key = (
+        timeline.version,
+        timeline.markers.as_ptr() as usize,
+        timeline.markers.len(),
+        page.hits.as_ptr() as usize,
+        page.hits.len(),
+        model.selected,
+        session,
+    );
+    let mut index = model.marker_index.borrow_mut();
+    let cache_hit = index.key.0 == key.0
+        && index.key.1 == key.1
+        && index.key.2 == key.2
+        && index.key.3 == key.3
+        && index.key.4 == key.4
+        && index.key.5 == key.5
+        && index.key.6 == key.6;
+    if !cache_hit {
+        index.entries.clear();
+        for (i, hit) in page.hits.iter().enumerate() {
+            if hit.session != session {
+                continue;
+            }
+            let bit = hit_kind_bit(hit.kind);
+            let entry = index.entries.entry(hit.message.clone()).or_insert((0, 0));
+            entry.0 |= bit;
+            if model.selected == Some(i) {
+                entry.1 |= bit;
+            }
+        }
+        if !index.entries.is_empty() {
+            let mut present: std::collections::HashMap<&str, u8> =
+                std::collections::HashMap::with_capacity(index.entries.len());
+            for m in &timeline.markers {
+                if index.entries.contains_key(&m.message) {
+                    *present.entry(m.message.as_str()).or_insert(0) |= marker_kind_bit(m.kind);
+                }
+            }
+            for (message, (all_mask, selected_mask)) in &mut index.entries {
+                let have = present.get(message.as_str()).copied().unwrap_or(0);
+                if (*all_mask & !have) != 0 {
+                    *all_mask |= MARK_FALLBACK;
+                }
+                if (*selected_mask & !have) != 0 {
+                    *selected_mask |= MARK_FALLBACK;
+                }
+            }
+        }
+        index.key = (key.0, key.1, key.2, key.3, key.4, key.5, key.6.to_owned());
+    }
+    let Some(&(all_mask, selected_mask)) = index.entries.get(&marker.message) else {
+        return SearchMark::None;
+    };
+    let bit = marker_kind_bit(marker.kind) | MARK_FALLBACK;
+    if (selected_mask & bit) != 0 {
+        SearchMark::Active
+    } else if (all_mask & bit) != 0 {
         SearchMark::Match
     } else {
         SearchMark::None
@@ -503,6 +557,8 @@ impl Search {
         self.destination = None;
         self.open_error = false;
         self.error = false;
+        self.marker_index.get_mut().entries.clear();
+        self.marker_index.get_mut().key = Default::default();
         self.due = Some(0.0);
     }
     fn page(&self) -> Option<&Page> {
@@ -522,31 +578,47 @@ pub(crate) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_after(std::time::Duration::ZERO);
         return false;
     }
-    let destination = model
+    match model
         .destination
         .as_ref()
-        .and_then(|(_, inbox)| inbox.try_recv().ok());
-    if let Some(destination) = destination {
-        state(s).destination = None;
-        if let Ok((backend, title, slug, mut hit, row)) = destination
-            && crate::launcher::can_change_session(s)
-            && !s.screen.launcher().is_some_and(|l| l.pending)
-        {
-            match hit.landing(s, &[], &row, 0) {
-                Landing::Visible(..) => {
-                    close(s);
-                    crate::launcher::bind_search(s, backend, title, &slug, hit.message.clone(), tx);
-                    crate::preview::show_chat(s, tx);
-                    hit.restore_pending = true;
-                    set_highlight(s, Some(hit));
+        .map(|(_, inbox)| inbox.try_recv())
+    {
+        Some(Ok(destination)) => {
+            state(s).destination = None;
+            if let Ok((backend, title, slug, mut hit, row)) = destination
+                && crate::launcher::can_change_session(s)
+                && !s.screen.launcher().is_some_and(|l| l.pending)
+            {
+                match hit.landing(s, &[], &row, 0) {
+                    Landing::Visible(..) => {
+                        close(s);
+                        crate::launcher::bind_search(
+                            s,
+                            backend,
+                            title,
+                            &slug,
+                            hit.message.clone(),
+                            tx,
+                        );
+                        crate::preview::show_chat(s, tx);
+                        hit.restore_pending = true;
+                        set_highlight(s, Some(hit));
+                    }
+                    Landing::Filtered => super::navigation::refuse_filtered(s),
+                    Landing::Missing => state(s).open_error = true,
                 }
-                Landing::Filtered => super::navigation::refuse_filtered(s),
-                Landing::Missing => state(s).open_error = true,
+            } else {
+                state(s).open_error = true;
             }
-        } else {
-            state(s).open_error = true;
+            return true;
         }
-        return true;
+        Some(Err(codenomad_client::TryRecvError::Closed)) => {
+            let model = state(s);
+            model.destination = None;
+            model.open_error = true;
+            return true;
+        }
+        Some(Err(codenomad_client::TryRecvError::Empty)) | None => {}
     }
     false
 }
@@ -636,20 +708,28 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         });
     }
     let mut settled = false;
-    if let Some(result) = model
+    match model
         .flight
         .as_ref()
-        .and_then(|flight| flight.complete.try_recv().ok())
+        .map(|flight| flight.complete.try_recv())
     {
-        changed = true;
-        model.flight = None;
-        match result {
-            Ok(result) => {
-                model.results = Some(result);
-                settled = true;
+        Some(Ok(result)) => {
+            changed = true;
+            model.flight = None;
+            match result {
+                Ok(result) => {
+                    model.results = Some(result);
+                    settled = true;
+                }
+                Err(_) => model.error = true,
             }
-            Err(_) => model.error = true,
         }
+        Some(Err(codenomad_client::TryRecvError::Closed)) => {
+            changed = true;
+            model.flight = None;
+            model.error = true;
+        }
+        Some(Err(codenomad_client::TryRecvError::Empty)) | None => {}
     }
     if settled && model.selected.is_none() {
         auto_select_resident_first(s, tx);
@@ -717,6 +797,14 @@ fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
     let model = state(s);
     let count = model.page().map_or(0, |page| page.hits.len());
     if count == 0 {
+        if model.due.is_some()
+            && model.flight.is_none()
+            && !model.text.is_empty()
+            && !model.short_query()
+        {
+            model.due = Some(0.0);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
         return;
     }
     let index = match model.selected {
