@@ -191,7 +191,10 @@ pub(super) async fn batch_place(
                 break;
             }
         }
-        if !budget_armed && !batch.placements.is_empty() && worktrees::is_inventory_warm(app, workspace) {
+        if !budget_armed
+            && ids.first().is_some_and(|first| batch.resolved(first).is_some())
+            && worktrees::is_inventory_warm(app, workspace)
+        {
             budget_armed = true;
             deadline = filter_deadline.min(Instant::now() + page_budget);
             batch.armed_deadline = Some(deadline);

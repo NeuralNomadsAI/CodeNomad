@@ -492,7 +492,9 @@ pub(super) async fn handle_active_sessions(
         paged::BatchPlacement::default()
     };
     let catalogue_placed = batch.placed_ids();
-    if let Some(armed) = batch.armed_deadline() {
+    if ids.first().is_some_and(|first| batch.resolved(first).is_some())
+        && let Some(armed) = batch.armed_deadline()
+    {
         page_budget_armed = true;
         page_deadline = page_deadline.min(armed);
     }
