@@ -131,7 +131,7 @@ pub async fn history(
     Ok(Json(json!({"head":head,"branch":branch,"commits":commits,"hasMore":more})))
 }
 async fn file(dir: &Path, revision: &str, p: &str, binary: bool) -> Result<Vec<u8>, Error> {
-    let out = git(dir, &["ls-tree", "-z", revision, "--", p]).await?;
+    let out = git(dir, &["ls-tree", "--full-tree", "-z", revision, "--", p]).await?;
     let (meta, path) = out.trim_end_matches('\0').split_once('\t').ok_or_else(|| bad("Commit file is unavailable"))?;
     let mut fields = meta.split(' ');
     let mode = fields.next().unwrap_or_default();
@@ -181,6 +181,7 @@ pub async fn commit_details(
         "-z",
         "--no-ext-diff",
         "--no-textconv",
+        "--no-relative",
     ];
     if let Some(parent) = parent {
         args.push(parent);

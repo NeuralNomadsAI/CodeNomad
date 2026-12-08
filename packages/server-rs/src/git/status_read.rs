@@ -376,7 +376,7 @@ pub(super) async fn status_with_limits(
     let p = w.path.as_path();
     let filter_flags = super::config_guard::filter_disables(p).await?;
     let read = |flags: &[&'static str]| {
-        let args = diff_args(&filter_flags, flags, &[]);
+        let args = diff_args(&filter_flags, flags, &["--relative"]);
         async move { status_metadata(p, &args, max_bytes).await }
     };
     let s = read(&["--name-status", "-z", "--cached", "--find-renames", "--find-copies"]);
@@ -503,9 +503,9 @@ pub async fn diff(
         return Ok(Json(output));
     }
     let bound = if image.is_some() { files::MAX } else { TWO_MIB };
-    let current = format!(":{p}");
+    let current = format!(":./{p}");
     let mut before = if stage {
-        blob(&w.path, &format!("HEAD:{}", old.as_deref().unwrap_or(&p)), "show", bound).await?
+        blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", bound).await?
     } else {
         blob(&w.path, &current, "cat-file", bound).await?
     };
@@ -513,7 +513,7 @@ pub async fn diff(
         && before.is_none()
         && let Some(old) = &old
     {
-        before = blob(&w.path, &format!(":{old}"), "cat-file", bound).await?;
+        before = blob(&w.path, &format!(":./{old}"), "cat-file", bound).await?;
     }
     let after = if stage {
         blob(&w.path, &current, "cat-file", bound).await?

@@ -1005,6 +1005,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nested_workspace_status_previews_and_actions_address_the_same_file() {
+        let _serial = test_git_serial().await;
+        let dir = crate::shared::test_dir("git-nested-paths");
+        let repo = dir.join("repo");
+        let opened = repo.join("pkg");
+        let primary = opened.join("item.txt");
+        let duplicate = opened.join("pkg/item.txt");
+        std::fs::create_dir_all(duplicate.parent().unwrap()).unwrap();
+        raw_git(&repo, &["init", "-q"]);
+        raw_git(&repo, &["config", "user.name", "test"]);
+        raw_git(&repo, &["config", "user.email", "test@example.com"]);
+        raw_git(&repo, &["config", "core.autocrlf", "false"]);
+        std::fs::write(&primary, "primary\n").unwrap();
+        std::fs::write(&duplicate, "duplicate\n").unwrap();
+        std::fs::write(repo.join("outside.txt"), "outside\n").unwrap();
+        raw_git(&repo, &["add", "."]);
+        raw_git(&repo, &["commit", "-qm", "initial"]);
+        let head = String::from_utf8(raw_git(&repo, &["rev-parse", "HEAD"])).unwrap();
+        let (app, id, _guard) = build_git_fixture("nested", &repo).await;
+        {
+            let mut inner = app.inner.lock().unwrap();
+            let w = &mut inner.workspaces[0];
+            w.path = dunce::canonicalize(&opened).unwrap();
+            w.location = json!({"directory": w.path});
+        }
+        std::fs::write(&primary, "edited primary\n").unwrap();
+        std::fs::write(&duplicate, "edited duplicate\n").unwrap();
+        std::fs::write(repo.join("outside.txt"), "edited outside\n").unwrap();
+        let route = || Route((id.clone(), "root".into()));
+        let (_, status) = response_json(
+            status_read::status_with_limits(app.clone(), id.clone(), "root".into(), false, TWO_MIB, 10).await.unwrap(),
+        )
+        .await;
+        let paths: Vec<_> = status.as_array().unwrap().iter().map(|row| row["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["item.txt", "pkg/item.txt"]);
+        let _ = stage(State(app.clone()), route(), Json(Paths { paths: vec![paths[0].into()] })).await.unwrap();
+        assert_eq!(raw_git(&repo, &["diff", "--cached", "--name-only"]), b"pkg/item.txt\n");
+        let diff = status_read::diff(
+            State(app.clone()),
+            route(),
+            axum::extract::Query(serde_json::from_value(json!({"path": paths[0], "scope": "staged"})).unwrap()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(diff["before"], "primary\n");
+        assert_eq!(diff["after"], "edited primary\n");
+        let _ = discard::discard(
+            State(app.clone()),
+            route(),
+            Json(discard::Discard { paths: vec![paths[0].into()], staged: true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(primary).unwrap(), "primary\n");
+        assert_eq!(std::fs::read_to_string(duplicate).unwrap(), "edited duplicate\n");
+        let preview = history::commit_details(
+            State(app),
+            Route((id, "root".into(), head.trim().into())),
+            axum::extract::Query(serde_json::from_value(json!({"path": "pkg/item.txt"})).unwrap()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(preview["after"], "primary\n");
+    }
+
+    #[tokio::test]
     async fn common_repos_with_include_if_worktree_config_partial_clone_and_alternates_read_cleanly() {
         let _serial = test_git_serial().await;
         let dir = crate::shared::test_dir("git-m4-common-repos");

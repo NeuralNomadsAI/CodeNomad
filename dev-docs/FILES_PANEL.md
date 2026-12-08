@@ -230,6 +230,8 @@ opaque device/inode identity distinct from mtime.
   mode.
 - `/api/workspaces/:id/worktrees/:slug/git-history` returns up to 50 commits plus
   a continuation flag. Later pages retain their original HEAD hash.
+- Changes paths are relative to the browsed folder, including when it is a
+  project subfolder. Commits lists and reads paths relative to the checkout root.
 - `PUT /api/workspaces/:id/files/content` accepts the exact browsed `directory`
   alongside the relative path, checks current ownership and the deletion fence,
   and uses the shared filesystem writer (`versioned-file.ts`). It never redirects
