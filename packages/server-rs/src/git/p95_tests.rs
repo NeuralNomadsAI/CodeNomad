@@ -384,6 +384,12 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
     let published = scoped_commit::commit(&nested, prefix, &f.app.data, "scoped commit", false, None).await.unwrap();
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), published);
     assert_eq!(raw_git(&f.root, &["show", "HEAD:pkg/file"]), "next scoped edit");
+    let stale = scoped_commit::commit(&nested, prefix, &f.app.data, "stale amend", true, Some(&old)).await.unwrap_err();
+    assert_eq!(stale.1.0["code"], "git_head_changed");
+    let amended =
+        scoped_commit::commit(&nested, prefix, &f.app.data, "scoped amend", true, Some(&published)).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), amended);
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD^"]), commit);
 }
 
 #[cfg(unix)]
