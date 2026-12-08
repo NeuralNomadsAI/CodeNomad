@@ -17,7 +17,7 @@ use super::super::{
 use super::{
     ReadContext, compute_discovery_loaders,
     pin::{PinnedLocation, check_pinned_location_sync, document_revision, revision_eq},
-    read_context, verify_discovered_entrypoints,
+    read_context, read_context_with_versions, read_targets_context, verify_discovered_entrypoints,
 };
 use crate::{
     Shared,
@@ -300,7 +300,8 @@ where
         return Err(timeout_err());
     }
 
-    let ctx = read_context(app, workspace_id, location, principal.as_ref(), Some(&cancel)).await.map_err(map_fail)?;
+    let ctx =
+        read_targets_context(app, workspace_id, location, principal.as_ref(), Some(&cancel)).await.map_err(map_fail)?;
     if let Some(ref pinned) = pinned_endpoint {
         assert_current(app, pinned, &ctx.workspace, principal.as_ref()).map_err(map_fail)?;
     }
@@ -387,7 +388,9 @@ where
     let global_guard = fence::serialize(format!("{workspace_id}\nglobal")).await;
     let project_guard = fence::serialize(fence::project_key(workspace_id, &location.directory)).await;
 
-    let mut ctx = read_context(app, workspace_id, location, principal.as_ref(), None).await.map_err(map_fail)?;
+    let mut ctx = read_context_with_versions(app, workspace_id, location, principal.as_ref(), None, false)
+        .await
+        .map_err(map_fail)?;
     if !ctx.targets.iter().any(|t| t.scope == scope) {
         return Err(map_fail(fail(Status::SERVICE_UNAVAILABLE, "OpenCode configuration scope is unavailable")));
     }

@@ -265,13 +265,21 @@ async fn resolve_local_identities(
     .unwrap_or_default()
 }
 
-pub(super) async fn read_context(
+pub(super) struct TargetsContext {
+    pub(super) workspace: Workspace,
+    pub(super) endpoint: Arc<Endpoint>,
+    pub(super) location: ControlLocation,
+    pub(super) location_pin: LocationPin,
+    pub(super) targets: Vec<ResolvedTarget>,
+}
+
+async fn acquire_pinned_location(
     app: &App,
     workspace_id: &str,
     input: &ControlLocation,
     principal: Option<&CancellationToken>,
     cancel: Option<&CancellationToken>,
-) -> Result<ReadContext, Fail> {
+) -> Result<(Workspace, Arc<Endpoint>, ControlLocation, LocationPin), Fail> {
     check_cancelled(cancel)?;
     let workspace = app.workspace(workspace_id).map_err(|_| fail(Status::NOT_FOUND, "Workspace not found"))?;
     let directory = crate::shared::js_trim(&input.directory).to_owned();
@@ -317,6 +325,91 @@ pub(super) async fn read_context(
     }
     check_cancelled(cancel)?;
     assert_current(app, &endpoint, &workspace, principal)?;
+    Ok((workspace, endpoint, location, location_pin))
+}
+
+/// Lightweight target resolution for `POST /plugin-sources` under the write queue: avoids
+/// re-fetching `/api/plugin`, hashing managed bundles, or calling the display versions RPC.
+pub(super) async fn read_targets_context(
+    app: &App,
+    workspace_id: &str,
+    input: &ControlLocation,
+    principal: Option<&CancellationToken>,
+    cancel: Option<&CancellationToken>,
+) -> Result<TargetsContext, Fail> {
+    let (workspace, endpoint, location, location_pin) =
+        acquire_pinned_location(app, workspace_id, input, principal, cancel).await?;
+    let query = [("location[directory]", location.directory.as_str())];
+    let config = native_get_cancellable(
+        app,
+        &endpoint,
+        "/api/config",
+        &query,
+        Duration::from_secs(12),
+        16 * 1024 * 1024,
+        cancel,
+    )
+    .await;
+    check_cancelled(cancel)?;
+    assert_current(app, &endpoint, &workspace, principal)?;
+    if !pin_still_live(&workspace, &location.directory, &location_pin).await {
+        return Err(fail(Status::FORBIDDEN, "Location is not owned by this workspace"));
+    }
+    let Ok(Value::Array(entries)) = config else {
+        return Err(fail(Status::SERVICE_UNAVAILABLE, "Unable to read OpenCode plugin configuration"));
+    };
+    let style = Style::host();
+    let global_dir = entries
+        .iter()
+        .find(|e| e["type"] == "directory")
+        .and_then(rules::path_of)
+        .filter(|g| style.valid_absolute(g))
+        .ok_or(fail(Status::SERVICE_UNAVAILABLE, "OpenCode did not report its global configuration directory"))?
+        .to_owned();
+    if !style.valid_absolute(&location.directory) {
+        return Err(fail(Status::UNPROCESSABLE_ENTITY, "OpenCode location directory is invalid"));
+    }
+    let p_copy = location.directory.clone();
+    let raw_targets =
+        tokio::task::spawn_blocking(move || resolve_targets(style, &global_dir, &p_copy, &entries, false))
+            .await
+            .map_err(|_| Fail::Generic)??;
+    let targets: Vec<ResolvedTarget> = raw_targets
+        .into_iter()
+        .map(|t| ResolvedTarget {
+            scope: if t.project { Scope::Project } else { Scope::Global },
+            path: t.path,
+            io_path: t.io,
+            requested_io_path: t.requested_io,
+            exists: t.exists,
+        })
+        .collect();
+    check_cancelled(cancel)?;
+    assert_current(app, &endpoint, &workspace, principal)?;
+    Ok(TargetsContext { workspace, endpoint, location, location_pin, targets })
+}
+
+pub(super) async fn read_context(
+    app: &App,
+    workspace_id: &str,
+    input: &ControlLocation,
+    principal: Option<&CancellationToken>,
+    cancel: Option<&CancellationToken>,
+) -> Result<ReadContext, Fail> {
+    read_context_with_versions(app, workspace_id, input, principal, cancel, true).await
+}
+
+pub(super) async fn read_context_with_versions(
+    app: &App,
+    workspace_id: &str,
+    input: &ControlLocation,
+    principal: Option<&CancellationToken>,
+    cancel: Option<&CancellationToken>,
+    include_versions: bool,
+) -> Result<ReadContext, Fail> {
+    let (workspace, endpoint, location, location_pin) =
+        acquire_pinned_location(app, workspace_id, input, principal, cancel).await?;
+    let foreign = fail(Status::FORBIDDEN, "Location is not owned by this workspace");
 
     let query = [("location[directory]", location.directory.as_str())];
     let (config, plugin) = tokio::join!(
@@ -363,10 +456,28 @@ pub(super) async fn read_context(
         return Err(fail(Status::UNPROCESSABLE_ENTITY, "OpenCode location directory is invalid"));
     }
 
+    let needs_versions = include_versions
+        && runtime.iter().any(|entry| {
+            entry["source"]["type"] == "package"
+                && entry["source"]["target"]
+                    .as_str()
+                    .is_some_and(|t| git_plugin_revision(t, entry["source"]["version"].as_str()).is_some())
+        });
     let (g_copy, p_copy, e_copy) = (global_dir.clone(), location.directory.clone(), entries.clone());
-    let raw_targets = tokio::task::spawn_blocking(move || resolve_targets(style, &g_copy, &p_copy, &e_copy, false))
-        .await
-        .map_err(|_| Fail::Generic)??;
+    let g_managed = global_dir.clone();
+    let (raw_targets, managed_plugins, package_versions, local_identities) = tokio::join!(
+        tokio::task::spawn_blocking(move || resolve_targets(style, &g_copy, &p_copy, &e_copy, false)),
+        tokio::task::spawn_blocking(move || read_managed_desktop_plugins(&g_managed, style)),
+        async {
+            if needs_versions {
+                fetch_package_versions(app, &endpoint, &location.directory, cancel).await
+            } else {
+                HashMap::new()
+            }
+        },
+        resolve_local_identities(&entries, &runtime, &location.directory, style),
+    );
+    let raw_targets = raw_targets.map_err(|_| Fail::Generic)??;
     let targets: Vec<ResolvedTarget> = raw_targets
         .into_iter()
         .map(|t| ResolvedTarget {
@@ -377,26 +488,7 @@ pub(super) async fn read_context(
             exists: t.exists,
         })
         .collect();
-
-    let g_managed = global_dir.clone();
-    let managed_plugins =
-        tokio::task::spawn_blocking(move || read_managed_desktop_plugins(&g_managed, style)).await.unwrap_or_default();
-    check_cancelled(cancel)?;
-    assert_current(app, &endpoint, &workspace, principal)?;
-
-    let needs_versions = runtime.iter().any(|entry| {
-        entry["source"]["type"] == "package"
-            && entry["source"]["target"]
-                .as_str()
-                .is_some_and(|t| git_plugin_revision(t, entry["source"]["version"].as_str()).is_some())
-    });
-    let package_versions = if needs_versions {
-        fetch_package_versions(app, &endpoint, &location.directory, cancel).await
-    } else {
-        HashMap::new()
-    };
-
-    let local_identities = resolve_local_identities(&entries, &runtime, &location.directory, style).await;
+    let managed_plugins = managed_plugins.unwrap_or_default();
     check_cancelled(cancel)?;
     assert_current(app, &endpoint, &workspace, principal)?;
 
@@ -556,15 +648,17 @@ pub(crate) async fn read_bound(
     Ok((snapshot, ctx.workspace, ctx.endpoint, ctx.location_pin))
 }
 
-/// `PluginControls.readConfigDocuments` (`strictDocuments = false`) for `sources::add`.
-pub(super) async fn read_config_documents(
+/// Single-pass snapshot + raw writable target documents read for `sources::add`.
+pub(super) async fn read_for_source_add(
     app: &App,
     workspace_id: &str,
     location: &ControlLocation,
     principal: Option<&CancellationToken>,
     cancel: Option<&CancellationToken>,
-) -> Result<Vec<(ResolvedTarget, Document, Vec<PluginConfigEntry>)>, Fail> {
-    let ctx = read_context(app, workspace_id, location, principal, cancel).await?;
+) -> Result<(Snapshot, Vec<(ResolvedTarget, Document, Vec<PluginConfigEntry>)>), Fail> {
+    let ctx = read_context_with_versions(app, workspace_id, location, principal, cancel, false).await?;
+    let base = snapshot_base(&ctx.eval_ctx())?;
+    let snapshot = evaluate_documents(&base, &ctx.eval_ctx(), None).snapshot;
     let targets = ctx.targets.clone();
     let docs = tokio::task::spawn_blocking(move || {
         targets
@@ -583,5 +677,10 @@ pub(super) async fn read_config_documents(
     .map_err(|_| Fail::Generic)?;
     assert_current(app, &ctx.endpoint, &ctx.workspace, principal)?;
     check_cancelled(cancel)?;
-    Ok(docs)
+    if !pin_still_live(&ctx.workspace, &ctx.location.directory, &ctx.location_pin).await {
+        return Err(fail(Status::FORBIDDEN, "Location is not owned by this workspace"));
+    }
+    check_cancelled(cancel)?;
+    assert_current(app, &ctx.endpoint, &ctx.workspace, principal)?;
+    Ok((snapshot, docs))
 }

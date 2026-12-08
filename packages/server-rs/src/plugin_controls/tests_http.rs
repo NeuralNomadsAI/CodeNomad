@@ -43,6 +43,9 @@ struct MockState {
     runtime: Vec<Value>,
     versions_rpc: Vec<Value>,
     config_delay: Duration,
+    config_calls: usize,
+    plugin_calls: usize,
+    versions_rpc_calls: usize,
 }
 
 fn parse_jsonc_file(path: &Path) -> Option<Value> {
@@ -67,7 +70,8 @@ async fn fake_native(
     }
     let path = uri.path();
     if method == Method::GET && path == "/api/config" {
-        let s = state.lock().unwrap();
+        let mut s = state.lock().unwrap();
+        s.config_calls += 1;
         let mut entries = vec![json!({ "type": "directory", "path": s.global_dir.to_string_lossy() })];
         if let Some(v) = parse_jsonc_file(&s.global_file) {
             entries.push(json!({ "type": "document", "path": s.global_file.to_string_lossy(), "info": v }));
@@ -79,11 +83,13 @@ async fn fake_native(
         return (Status::OK, Json(Value::Array(entries))).into_response();
     }
     if method == Method::GET && path == "/api/plugin" {
-        let s = state.lock().unwrap();
+        let mut s = state.lock().unwrap();
+        s.plugin_calls += 1;
         return (Status::OK, Json(json!({ "data": s.runtime }))).into_response();
     }
     if method == Method::POST && path == "/api/rpc/codenomad.plugin-versions/list" {
-        let s = state.lock().unwrap();
+        let mut s = state.lock().unwrap();
+        s.versions_rpc_calls += 1;
         return (Status::OK, Json(json!({ "output": s.versions_rpc }))).into_response();
     }
     Status::NOT_FOUND.into_response()
@@ -136,6 +142,9 @@ impl Harness {
             runtime: Vec::new(),
             versions_rpc: Vec::new(),
             config_delay: Duration::ZERO,
+            config_calls: 0,
+            plugin_calls: 0,
+            versions_rpc_calls: 0,
         }));
 
         let native_router = Router::new().fallback(any(fake_native)).with_state(mock.clone());
@@ -694,4 +703,98 @@ async fn plugin_sources_add_remove_dependent_rules_stale_and_timeout() {
         .unwrap();
     assert_eq!(after_swap.status(), Status::CONFLICT);
     assert_eq!(after_swap.json::<Value>().await.unwrap()["code"], "stale");
+}
+
+#[tokio::test]
+async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
+    let h = Harness::new(false).await;
+    let project = h.project_dir.to_string_lossy().into_owned();
+    let rev40 = "0123456789abcdef0123456789abcdef01234567";
+    fs::write(&h.global_file, r#"{ "plugins": ["git+https://example.com/team/repo.git"] }"#).unwrap();
+    h.mock.lock().unwrap().runtime = vec![json!({
+        "id": "team.git",
+        "source": { "type": "package", "target": "git+https://example.com/team/repo.git", "version": rev40 },
+        "state": { "status": "active" }
+    })];
+    h.mock.lock().unwrap().versions_rpc = vec![json!({
+        "target": "git+https://example.com/team/repo.git",
+        "revision": rev40,
+        "version": "1.2.3"
+    })];
+
+    let reset = |mock: &Arc<Mutex<MockState>>| {
+        let mut s = mock.lock().unwrap();
+        s.config_calls = 0;
+        s.plugin_calls = 0;
+        s.versions_rpc_calls = 0;
+    };
+
+    // POST /plugin-sources reads /api/plugin once, /api/config twice (pre-check + under-queue commit),
+    // and never calls the unused codenomad.plugin-versions display RPC.
+    reset(&h.mock);
+    let add = h
+        .client
+        .post(h.url("/plugin-sources"))
+        .json(&json!({
+            "location": { "directory": project },
+            "scope": "global",
+            "spec": "@scope/added-pkg@1.0.0"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(add.status(), Status::OK);
+    {
+        let s = h.mock.lock().unwrap();
+        assert_eq!(s.plugin_calls, 1, "POST /plugin-sources must read /api/plugin once");
+        assert_eq!(s.config_calls, 2, "POST /plugin-sources must read /api/config at most twice");
+        assert_eq!(s.versions_rpc_calls, 0, "POST /plugin-sources must skip unused plugin-versions RPC");
+    }
+
+    // GET /plugin-controls still resolves Git manifest versions once and issues expectedRevision.
+    reset(&h.mock);
+    let snap: Value = h
+        .client
+        .get(h.url("/plugin-controls"))
+        .query(&[("directory", project.as_str())])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    {
+        let s = h.mock.lock().unwrap();
+        assert_eq!(s.config_calls, 1);
+        assert_eq!(s.plugin_calls, 1);
+        assert_eq!(s.versions_rpc_calls, 1);
+    }
+    let global_rev =
+        snap["targets"].as_array().unwrap().iter().find(|t| t["scope"] == "global").unwrap()["expectedRevision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+    // DELETE /plugin-sources skips the unused codenomad.plugin-versions display RPC.
+    reset(&h.mock);
+    let del = h
+        .client
+        .delete(h.url("/plugin-sources"))
+        .json(&json!({
+            "location": { "directory": project },
+            "scope": "global",
+            "target": "@scope/added-pkg@1.0.0",
+            "entryIndex": 1,
+            "expectedRevision": global_rev
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), Status::OK);
+    {
+        let s = h.mock.lock().unwrap();
+        assert_eq!(s.config_calls, 1);
+        assert_eq!(s.plugin_calls, 1);
+        assert_eq!(s.versions_rpc_calls, 0, "DELETE /plugin-sources must skip unused plugin-versions RPC");
+    }
 }
