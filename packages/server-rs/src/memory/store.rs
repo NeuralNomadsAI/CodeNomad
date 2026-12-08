@@ -215,19 +215,78 @@ impl Store {
             .is_some_and(|bytes| decode_text(bytes).and_then(|text| yaml::decode_entry(&text)).as_ref() == Ok(entry)))
     }
 
+    #[cfg(test)]
     pub async fn list(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> Result<Vec<Entry>> {
         Ok(rules::for_agent(&self.list_stored(namespace, cancel).await?))
     }
-    pub async fn list_for_ui(
+
+    /// Reads the UI review entries and, when requested and at least one safe entry exists,
+    /// probes cleanup writability under the same repository lock without re-reading disk.
+    pub async fn list_for_ui_with_cleanup(
         &self,
         namespace: &Namespace,
+        probe_cleanup: bool,
         cancel: Option<&CancellationToken>,
-    ) -> Result<Vec<(Entry, bool)>> {
-        let entries = self.list_stored(namespace, cancel).await?;
-        let flags: Vec<bool> = entries.iter().map(rules::flagged).collect();
-        Ok(entries.into_iter().zip(flags).collect())
+    ) -> Result<(Vec<(Entry, bool)>, bool)> {
+        check(cancel)?;
+        Self::scope_path(namespace)?;
+        // The data and memory folders stay absent for a pristine empty read.
+        if !regular_directory(&self.base)? || !regular_directory(&self.directory)? {
+            return Ok((vec![], false));
+        }
+        let ns = namespace.clone();
+        self.locked(cancel, move |store, cancel| async move {
+            let entries = store.read_scope(&ns, cancel.as_ref())?;
+            let flagged: Vec<(Entry, bool)> = entries
+                .into_iter()
+                .map(|entry| {
+                    let is_flagged = rules::flagged(&entry);
+                    (entry, is_flagged)
+                })
+                .collect();
+            let writable = if probe_cleanup && flagged.iter().any(|(_, f)| !f) {
+                store
+                    .probe_cleanup_writable(&ns, flagged.iter().map(|(e, _)| e.id.as_str()), cancel.as_ref())
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            Ok((flagged, writable))
+        })
+        .await
     }
 
+    /// Reads safe agent entries for multiple scopes under one repository lock and journal check.
+    /// Unreadable scopes are omitted while a repository-wide lock/recovery error propagates.
+    pub async fn list_agent_scopes(
+        &self,
+        namespaces: Vec<(super::model::Scope, Namespace)>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<Vec<(super::model::Scope, Vec<Entry>)>> {
+        check(cancel)?;
+        if !regular_directory(&self.base)? || !regular_directory(&self.directory)? {
+            let mut empty = Vec::with_capacity(namespaces.len());
+            for (scope, ns) in namespaces {
+                if Self::scope_path(&ns).is_ok() {
+                    empty.push((scope, vec![]));
+                }
+            }
+            return Ok(empty);
+        }
+        self.locked(cancel, move |store, cancel| async move {
+            let mut out = Vec::with_capacity(namespaces.len());
+            for (scope, ns) in namespaces {
+                if let Ok(entries) = store.read_scope(&ns, cancel.as_ref()) {
+                    out.push((scope, rules::for_agent(&entries)));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    #[cfg(test)]
     async fn list_stored(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> Result<Vec<Entry>> {
         check(cancel)?;
         Self::scope_path(namespace)?;
@@ -239,42 +298,53 @@ impl Store {
         self.locked(cancel, move |store, cancel| async move { store.read_scope(&ns, cancel.as_ref()) }).await
     }
 
+    async fn probe_cleanup_writable<'a>(
+        &self,
+        namespace: &Namespace,
+        entry_ids: impl IntoIterator<Item = &'a str>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<bool> {
+        if !regular_directory(&self.directory)?
+            || self.git.symbolic_head().await? != "refs/heads/main"
+            || self.git.head().await?.is_none()
+        {
+            return Ok(false);
+        }
+        let scope = self.scope_dir(&Self::scope_path(namespace)?);
+        let git = self.directory.join(".git");
+        for directory in [
+            scope.clone(),
+            self.directory.clone(),
+            git.clone(),
+            git.join("objects"),
+            git.join("refs"),
+            git.join("refs").join("heads"),
+        ] {
+            check(cancel)?;
+            if !regular_directory(&directory)? {
+                return Ok(false);
+            }
+            let probe = directory.join(format!(".cleanup.md.{}.tmp", uuid::Uuid::new_v4()));
+            drop(open_new(&probe).map_err(|_| abort())?);
+            fs::remove_file(&probe).map_err(|_| abort())?;
+        }
+        let mut files = vec![git.join("index")];
+        files.extend(entry_ids.into_iter().map(|id| scope.join(format!("{id}.md"))));
+        for file in files {
+            check(cancel)?;
+            fs::OpenOptions::new().read(true).write(true).open(&file).map_err(|_| abort())?;
+        }
+        Ok(true)
+    }
+
     /// A cleanup capability snapshot: probes host ACLs without changing entries or history.
+    #[cfg(test)]
     pub async fn cleanup_writable(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> bool {
         let ns = namespace.clone();
         self.locked(cancel, move |store, cancel| async move {
             let cancel = cancel.as_ref();
-            if !regular_directory(&store.directory)?
-                || store.git.symbolic_head().await? != "refs/heads/main"
-                || store.git.head().await?.is_none()
-            {
-                return Ok(false);
-            }
-            let scope = store.scope_dir(&Self::scope_path(&ns)?);
-            let git = store.directory.join(".git");
-            for directory in [
-                scope.clone(),
-                store.directory.clone(),
-                git.clone(),
-                git.join("objects"),
-                git.join("refs"),
-                git.join("refs").join("heads"),
-            ] {
-                check(cancel)?;
-                if !regular_directory(&directory)? {
-                    return Ok(false);
-                }
-                let probe = directory.join(format!(".cleanup.md.{}.tmp", uuid::Uuid::new_v4()));
-                drop(open_new(&probe).map_err(|_| abort())?);
-                fs::remove_file(&probe).map_err(|_| abort())?;
-            }
-            let mut files = vec![git.join("index")];
-            files.extend(store.read_scope(&ns, cancel)?.iter().map(|e| scope.join(format!("{}.md", e.id))));
-            for file in files {
-                check(cancel)?;
-                fs::OpenOptions::new().read(true).write(true).open(&file).map_err(|_| abort())?;
-            }
-            Ok(true)
+            let entries = store.read_scope(&ns, cancel)?;
+            store.probe_cleanup_writable(&ns, entries.iter().map(|e| e.id.as_str()), cancel).await
         })
         .await
         .unwrap_or(false)
@@ -371,7 +441,8 @@ impl Store {
             names.push(item.file_name().into_string().map_err(|_| fail(Code::Malformed, "Unexpected memory file"))?);
         }
         names.sort_by(|a, b| rules::js_cmp(a, b));
-        let mut entries: Vec<Entry> = Vec::new();
+        let mut entries: Vec<Entry> = Vec::with_capacity(names.len());
+        let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::with_capacity(names.len());
         for name in names {
             check(cancel)?;
             if temporary_name(&name) {
@@ -385,7 +456,7 @@ impl Store {
             if format!("{}.md", entry.id) != name {
                 return Err(fail(Code::Malformed, "Memory filename and id differ"));
             }
-            if entries.iter().any(|o| o.id.to_lowercase() == entry.id.to_lowercase()) {
+            if !seen_ids.insert(entry.id.to_ascii_lowercase()) {
                 return Err(fail(Code::Malformed, "Memory filenames conflict"));
             }
             entries.push(entry);

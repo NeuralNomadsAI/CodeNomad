@@ -284,15 +284,10 @@ pub async fn execute(
     if let Operation::List(_) | Operation::Read(..) = &op {
         // Captured before the read: a concurrent later write stays unread next visit.
         let observed = crate::now();
-        let all = s.list_for_ui(&ns, cancel).await?;
+        let probe_cleanup = !agent && matches!(op, Operation::List(_)) && enabled(app)?;
+        let (all, writable) = s.list_for_ui_with_cleanup(&ns, probe_cleanup, cancel).await?;
         check(cancel)?;
         let entries: Vec<(Entry, bool)> = if agent { all.into_iter().filter(|(_, f)| !f).collect() } else { all };
-        let writable = if !agent && matches!(op, Operation::List(_)) && enabled(app)? && entries.iter().any(|(_, f)| !f)
-        {
-            s.cleanup_writable(&ns, cancel).await
-        } else {
-            false
-        };
         revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
         s.check_access()?;
         if let Operation::List(_) = op {
@@ -405,25 +400,19 @@ pub async fn session_titles(app: &App, session: &str) -> Result<Option<Titles>> 
         return Ok(None);
     }
     let s = store(app);
-    let mut scopes: Titles = Vec::new();
-    let mut project_id = None;
-    for scope in [Scope::Global, Scope::Project] {
-        let read = async {
-            let ns = match scope {
-                Scope::Global => Namespace::Global,
-                Scope::Project => {
-                    let id = identity::resolve(&target).await?;
-                    project_id = Some(id.clone());
-                    Namespace::Project(id)
-                }
-            };
-            s.list(&ns, None).await
-        };
-        // An unreadable scope stays absent, rather than looking empty.
-        if let Ok(entries) = read.await {
-            scopes.push((scope, entries.into_iter().map(|e| (e.title, e.kind)).collect()));
-        }
+    let project_id = identity::resolve(&target).await.ok();
+    let mut namespaces = vec![(Scope::Global, Namespace::Global)];
+    if let Some(id) = &project_id {
+        namespaces.push((Scope::Project, Namespace::Project(id.clone())));
     }
+    // An unreadable scope stays absent, rather than looking empty.
+    let scopes: Titles = s
+        .list_agent_scopes(namespaces, None)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(scope, entries)| (scope, entries.into_iter().map(|e| (e.title, e.kind)).collect()))
+        .collect();
     let current = session_target(app, session).await?;
     if current != target {
         return Err(fail(Code::Conflict, "Memory session moved"));

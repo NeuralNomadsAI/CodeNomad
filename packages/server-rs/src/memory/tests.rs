@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod perf;
 mod replays;
 
 fn entry(id: &str, title: &str, text: &str) -> Entry {
