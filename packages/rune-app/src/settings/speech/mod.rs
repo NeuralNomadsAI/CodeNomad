@@ -551,6 +551,26 @@ impl Speech {
         self.clear_auth_credentials();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn stop_test_for_engine_change(&mut self, engine: device::DeviceEngine) -> bool {
+        if self.device.engine == engine
+            || self.device.selecting
+            || self.device.prepare_phase.is_some()
+            || (engine == device::DeviceEngine::Hex && !self.device.hex_ready)
+        {
+            return false;
+        }
+        self.stop_test_input();
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn select_device_engine(&mut self, engine: device::DeviceEngine, wake: &Waker) {
+        if self.stop_test_for_engine_change(engine) {
+            self.device.select(engine, wake);
+        }
+    }
+
     pub(super) fn stop_test_input(&mut self) {
         match std::mem::replace(&mut self.test_input, TestInputPhase::Idle) {
             TestInputPhase::Idle => {}
@@ -706,18 +726,24 @@ impl Speech {
             handle,
         } = &mut self.test_input
         {
-            while let Ok(ev) = handle.events.try_recv() {
-                changed = true;
-                match ev {
-                    platform::speech::CaptureEvent::Started => *started = true,
-                    platform::speech::CaptureEvent::Finished(res) => {
-                        finish_recording = Some((res, *use_hex));
+            loop {
+                match handle.events.try_recv() {
+                    Ok(ev) => {
+                        changed = true;
+                        match ev {
+                            platform::speech::CaptureEvent::Started => *started = true,
+                            platform::speech::CaptureEvent::Finished(res) => {
+                                finish_recording = Some((res, *use_hex));
+                                break;
+                            }
+                        }
+                    }
+                    Err(codenomad_client::TryRecvError::Empty) => break,
+                    Err(codenomad_client::TryRecvError::Closed) => {
+                        recording_closed = true;
                         break;
                     }
                 }
-            }
-            if finish_recording.is_none() && handle.events.is_closed() {
-                recording_closed = true;
             }
         }
         if recording_closed {
@@ -977,8 +1003,23 @@ impl Speech {
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &Waker, active: bool) -> bool {
         self.wake = Some(wake.clone());
         prefs.show_speech(active);
+        let prev_engine = self.device.engine;
         let mut changed = self.device.poll(wake, active);
-        changed |= self.poll_tests(prefs, wake);
+        if self.device.engine != prev_engine && !matches!(self.test_input, TestInputPhase::Idle) {
+            self.stop_test_input();
+            changed = true;
+        }
+        if !active {
+            if !matches!(self.test_input, TestInputPhase::Idle)
+                || !matches!(self.test_playback, TestPlaybackPhase::Idle)
+            {
+                self.stop_test_input();
+                self.stop_test_playback();
+                changed = true;
+            }
+        } else {
+            changed |= self.poll_tests(prefs, wake);
+        }
 
         let owner = prefs
             .backend
@@ -1252,5 +1293,146 @@ mod tests {
             "promptInput.voiceInput.error.permission"
         };
         assert_eq!(permission_error_key(), expected);
+    }
+
+    #[test]
+    fn poll_tests_processes_buffered_finished_and_permission_denied_before_closed_channel() {
+        let prefs = Preferences::default();
+        let wake: Waker = Arc::new(|| {});
+        let mut sp = Speech::default();
+
+        // 1. Buffered Started + Finished(Err(PermissionDenied)) followed immediately by sender drop
+        // must surface the permission error, never discard it for generic closed-channel recovery.
+        {
+            let (_mic, event_tx, _stop_rx) = platform::speech::capture::mock_deferred_capture();
+            let handle = platform::speech::start_capture(
+                platform::speech::HEX_PCM_RATE,
+                platform::speech::HEX_MAX_PCM_BYTES,
+                wake.clone(),
+            )
+            .expect("deferred capture handle");
+            sp.test_input = TestInputPhase::Recording {
+                started: false,
+                use_hex: true,
+                handle,
+            };
+            event_tx
+                .try_send(platform::speech::CaptureEvent::Started)
+                .unwrap();
+            event_tx
+                .try_send(platform::speech::CaptureEvent::Finished(Err(
+                    platform::speech::CaptureError::PermissionDenied,
+                )))
+                .unwrap();
+            drop(event_tx);
+            assert!(sp.poll_tests(&prefs, &wake));
+            assert!(matches!(sp.test_input, TestInputPhase::Idle));
+            assert_eq!(sp.test_input_error, Some(permission_error_key()));
+        }
+
+        // 2. Buffered Finished(Err(Empty)) followed immediately by sender drop must report empty.
+        {
+            let (_mic, event_tx, _stop_rx) = platform::speech::capture::mock_deferred_capture();
+            let handle = platform::speech::start_capture(
+                platform::speech::HEX_PCM_RATE,
+                platform::speech::HEX_MAX_PCM_BYTES,
+                wake.clone(),
+            )
+            .expect("deferred capture handle");
+            sp.test_input = TestInputPhase::Recording {
+                started: true,
+                use_hex: true,
+                handle,
+            };
+            event_tx
+                .try_send(platform::speech::CaptureEvent::Finished(Err(
+                    platform::speech::CaptureError::Empty,
+                )))
+                .unwrap();
+            drop(event_tx);
+            assert!(sp.poll_tests(&prefs, &wake));
+            assert!(matches!(sp.test_input, TestInputPhase::Idle));
+            assert_eq!(sp.test_input_error, Some("settings.speech.testInput.empty"));
+        }
+
+        // 3. Buffered transcription result followed immediately by sender drop must be delivered.
+        let (cancel_tx, _cancel_rx) = bounded(1);
+        let (reply_tx, reply_rx) = bounded(1);
+        sp.test_input = TestInputPhase::Transcribing {
+            cancel: cancel_tx,
+            replies: reply_rx,
+        };
+        reply_tx.try_send(Ok("hello world".into())).unwrap();
+        drop(reply_tx);
+        assert!(sp.poll_tests(&prefs, &wake));
+        assert!(matches!(sp.test_input, TestInputPhase::Idle));
+        assert_eq!(sp.test_input_result.as_deref(), Some("hello world"));
+        assert_eq!(sp.test_input_error, None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn engine_switch_stops_test_only_on_real_change_and_inactivation_stops_all_tests() {
+        let mut prefs = Preferences::default();
+        let wake: Waker = Arc::new(|| {});
+        let mut sp = Speech::default();
+        sp.device.loaded = true;
+        sp.device.engine = device::DeviceEngine::Api;
+        sp.device.hex_ready = false;
+
+        let (_mic, _event_tx, stop_rx) = platform::speech::capture::mock_deferred_capture();
+        let handle = platform::speech::start_capture(
+            platform::speech::API_PCM_RATE,
+            platform::speech::API_MAX_PCM_BYTES,
+            wake.clone(),
+        )
+        .expect("deferred capture handle");
+        sp.test_input = TestInputPhase::Recording {
+            started: true,
+            use_hex: false,
+            handle,
+        };
+
+        // Re-selecting the already active engine or selecting unready Hex must NOT stop the test.
+        assert!(!sp.stop_test_for_engine_change(device::DeviceEngine::Api));
+        assert!(matches!(sp.test_input, TestInputPhase::Recording { .. }));
+        assert!(stop_rx.try_recv().is_err());
+
+        assert!(!sp.stop_test_for_engine_change(device::DeviceEngine::Hex));
+        assert!(matches!(sp.test_input, TestInputPhase::Recording { .. }));
+        assert!(stop_rx.try_recv().is_err());
+
+        // Switching to a ready, different engine stops the active test recording.
+        sp.device.hex_ready = true;
+        assert!(sp.stop_test_for_engine_change(device::DeviceEngine::Hex));
+        assert!(matches!(sp.test_input, TestInputPhase::Idle));
+        assert_eq!(stop_rx.try_recv().ok(), Some(false));
+
+        // Navigating away from the Voice section (active = false) stops active input & playback tests.
+        drop(_mic);
+        let (_mic, _event_tx, stop_rx) = platform::speech::capture::mock_deferred_capture();
+        let handle = platform::speech::start_capture(
+            platform::speech::API_PCM_RATE,
+            platform::speech::API_MAX_PCM_BYTES,
+            wake.clone(),
+        )
+        .expect("deferred capture handle");
+        sp.test_input = TestInputPhase::Recording {
+            started: true,
+            use_hex: false,
+            handle,
+        };
+        let (play_cancel_tx, play_cancel_rx) = bounded(1);
+        let (_synth_tx, synth_rx) = bounded(1);
+        sp.test_playback = TestPlaybackPhase::Generating {
+            cancel: play_cancel_tx,
+            replies: synth_rx,
+        };
+
+        assert!(sp.poll(&mut prefs, &wake, false));
+        assert!(matches!(sp.test_input, TestInputPhase::Idle));
+        assert!(matches!(sp.test_playback, TestPlaybackPhase::Idle));
+        assert_eq!(stop_rx.try_recv().ok(), Some(false));
+        assert!(play_cancel_rx.is_closed());
     }
 }

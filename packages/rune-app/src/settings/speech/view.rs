@@ -239,11 +239,9 @@ impl Speech {
                             return;
                         };
                         if chosen == api_label {
-                            sp.stop_test_input();
-                            sp.device.select(DeviceEngine::Api, &wake);
+                            sp.select_device_engine(DeviceEngine::Api, &wake);
                         } else if chosen == hex_label {
-                            sp.stop_test_input();
-                            sp.device.select(DeviceEngine::Hex, &wake);
+                            sp.select_device_engine(DeviceEngine::Hex, &wake);
                         }
                     }),
                     layers,
