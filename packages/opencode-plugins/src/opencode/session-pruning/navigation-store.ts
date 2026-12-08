@@ -472,21 +472,19 @@ export async function readNavigationWindow(
     const messages: Array<Record<string, unknown>> = []
     const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
     const readBoundaryTime = db.prepare(
-      "SELECT json_extract(data,'$.time.created') AS created, json_extract(data,'$.time.completed') AS completed FROM session_message WHERE session_id=? AND id=?",
+      "SELECT json_extract(data,'$.time.created') AS created FROM session_message WHERE session_id=? AND id=?",
     )
     const projectRow = (row: Record<string, unknown>):
       | { status: "ok"; message: Record<string, unknown>; bytes: number }
       | { status: "blocked"; reason: "conflict" | "unsupported_storage" } => {
       if (boundarySeqs.has(Number(row.seq))) {
-        const meta = readBoundaryTime.get(scope.sessionID!, String(row.id)) as { created?: unknown; completed?: unknown } | undefined
+        const meta = readBoundaryTime.get(scope.sessionID!, String(row.id)) as { created?: unknown } | undefined
         if (!meta) return { status: "blocked", reason: "conflict" }
         const created = typeof meta.created === "number" && Number.isFinite(meta.created) ? meta.created : 0
-        const completed = typeof meta.completed === "number" && Number.isFinite(meta.completed) ? meta.completed : created
         const message: Record<string, unknown> = {
           id: String(row.id),
-          type: "assistant",
-          time: { created, completed },
-          content: [],
+          type: "idle",
+          time: { created },
         }
         return { status: "ok", message, bytes: Buffer.byteLength(JSON.stringify(message)) }
       }
@@ -526,14 +524,19 @@ export async function readNavigationWindow(
         if (messages.length % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
       }
     } else if (rows.length > 0) {
-      // Reserve only the exact worst-case JSON envelope wrapper around `messages`.
-      const maxIdLen = rows.reduce((max, row) => Math.max(max, Buffer.byteLength(String(row.id))), 0)
+      // Reserve only the exact worst-case JSON envelope wrapper for cursors that can be non-null
+      // on this target, accounting for JSON string escaping of row IDs.
+      const maxEncodedIdLen = rows.reduce(
+        (max, row) => Math.max(max, Buffer.byteLength(JSON.stringify(String(row.id)))),
+        2,
+      )
+      const cursorStubId = "x".repeat(Math.max(0, maxEncodedIdLen - 2))
       const envelopeReserve = Buffer.byteLength(JSON.stringify({
         output: {
           status: "window",
           messages: [],
-          older: { kind: "before", messageID: "x".repeat(maxIdLen) },
-          newer: { kind: "after", messageID: "x".repeat(maxIdLen) },
+          older: target.kind === "oldest" ? null : { kind: "before", messageID: cursorStubId },
+          newer: target.kind === "latest" ? null : { kind: "after", messageID: cursorStubId },
           resume: target,
           latest: false,
           ...(referenceFiles ? { userFiles: USER_FILES_REFERENCE } : {}),
@@ -676,6 +679,7 @@ export async function readNavigationWindow(
                     const side = trimOneForBudget()
                     if (!side) return { status: "blocked", reason: "unsupported_storage" }
                     if (side === "lo") trimmedLo = true
+                    if (idx < lo || idx > hi) break
                   }
                   if (idx < lo || idx > hi) {
                     if (trimmedLo) break

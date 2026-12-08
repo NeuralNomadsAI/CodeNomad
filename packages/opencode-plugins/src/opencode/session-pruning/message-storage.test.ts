@@ -349,11 +349,9 @@ test("filtered pagination advances across >32768 hidden rows with unpainted boun
   f.db.exec("COMMIT")
 
   const assertUnpaintedShell = (msg: any) => {
-    assert.equal(msg.type, "assistant")
-    assert.deepEqual(msg.content, [])
-    assert.equal("text" in msg, false)
-    assert.equal("summary" in msg, false)
-    assert.equal("command" in msg, false)
+    assert.equal(msg.type, "idle")
+    assert.deepEqual(Object.keys(msg).sort(), ["id", "time", "type"])
+    assert.deepEqual(Object.keys(msg.time), ["created"])
   }
 
   const filter = { hideAllTools: true, hideSystem: true }
@@ -598,4 +596,86 @@ test("filtered window enforces 16 MiB per-message and exact 24 MiB window bounds
     assert.ok(resTrim.older)
     assert.ok(Buffer.byteLength(JSON.stringify({ output: resTrim })) <= 24 * 1024 * 1024)
   }
+
+  // 4. When the evicted outer row itself carries priorTurnUsage smaller than the usage delta,
+  //    attachPriorUsage stops trimming immediately once evicted instead of dropping the next 12 MiB row.
+  const fSelfEvict = fixture(t)
+  fSelfEvict.db.exec("DELETE FROM session_message")
+  const insSelf = fSelfEvict.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  insSelf.run("hs", 1, hiddenStep)
+  const smallRow = JSON.stringify({ time: { created: 2, completed: 3 }, content: [{ type: "text", text: "ok" }] })
+  insSelf.run("r1", 2, smallRow)
+  const r1WireBytes = Buffer.byteLength(JSON.stringify({ ...JSON.parse(smallRow), id: "r1", type: "assistant" }))
+  const r2Shell = Buffer.byteLength(JSON.stringify({ time: { created: 4, completed: 5 }, content: [{ type: "text", text: "" }], id: "r2", type: "assistant" }))
+  const r3Shell = Buffer.byteLength(JSON.stringify({ time: { created: 6, completed: 7 }, content: [{ type: "text", text: "" }], id: "r3", type: "assistant" }))
+  const latestEnvelope = Buffer.byteLength(JSON.stringify({
+    output: { status: "window", messages: [], older: { kind: "before", messageID: "r1" }, newer: null, resume: { kind: "latest" }, latest: false },
+  }))
+  const pairPayload = 24 * 1024 * 1024 - latestEnvelope - r1WireBytes - r2Shell - r3Shell - 2 - 20
+  const halfPair = Math.floor(pairPayload / 2)
+  insSelf.run("r2", 3, JSON.stringify({ time: { created: 4, completed: 5 }, content: [{ type: "text", text: "a".repeat(halfPair) }] }))
+  insSelf.run("r3", 4, JSON.stringify({ time: { created: 6, completed: 7 }, content: [{ type: "text", text: "b".repeat(pairPayload - halfPair) }] }))
+  const resSelf = await readNavigationWindow(fSelfEvict.db, fSelfEvict.scope, { kind: "latest" }, signal(), false, filter)
+  assert.equal(resSelf.status, "window")
+  if (resSelf.status === "window") {
+    assert.deepEqual(resSelf.messages.map(m => m.id), ["r2", "r3"])
+    assert.ok(resSelf.older)
+    assert.ok(Buffer.byteLength(JSON.stringify({ output: resSelf })) <= 24 * 1024 * 1024)
+  }
+
+  // 5. Envelope reserve accounts for JSON-escaped row IDs and exact null cursor on latest/oldest.
+  const fEsc = fixture(t)
+  fEsc.db.exec("DELETE FROM session_message")
+  const insEsc = fEsc.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  const escapedId = 'id"with\\many"quotes\\and\\slashes'.repeat(4)
+  const escRowShell = Buffer.byteLength(JSON.stringify({ time: { created: 1, completed: 2 }, content: [{ type: "text", text: "" }], id: escapedId, type: "assistant" }))
+  const escExactEnv = Buffer.byteLength(JSON.stringify({
+    output: { status: "window", messages: [], older: { kind: "before", messageID: escapedId }, newer: null, resume: { kind: "latest" }, latest: false },
+  }))
+  const escHalf = Math.floor((24 * 1024 * 1024 - escExactEnv - 2 * escRowShell - 1) / 2)
+  insEsc.run(escapedId, 1, JSON.stringify({ time: { created: 1, completed: 2 }, content: [{ type: "text", text: "a".repeat(escHalf) }] }))
+  insEsc.run("m-end", 2, JSON.stringify({ time: { created: 3, completed: 4 }, content: [{ type: "text", text: "b".repeat(escHalf) }] }))
+  const resEsc = await readNavigationWindow(fEsc.db, fEsc.scope, { kind: "latest" }, signal(), false, filter)
+  assert.equal(resEsc.status, "window")
+  if (resEsc.status === "window") {
+    assert.deepEqual(resEsc.messages.map(m => m.id), [escapedId, "m-end"])
+    assert.ok(Buffer.byteLength(JSON.stringify({ output: resEsc })) <= 24 * 1024 * 1024)
+  }
+
+  // 6. Anchor + sole neighbor exceeding 24 MiB blocks cleanly with unsupported_storage on before/after.
+  const fBlock = fixture(t)
+  fBlock.db.exec("DELETE FROM session_message")
+  const insBlock = fBlock.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  const big13 = "m".repeat(13 * 1024 * 1024)
+  insBlock.run("b1", 1, JSON.stringify({ time: { created: 1, completed: 2 }, content: [{ type: "text", text: big13 }] }))
+  insBlock.run("b2", 2, JSON.stringify({ time: { created: 3, completed: 4 }, content: [{ type: "text", text: big13 }] }))
+  assert.deepEqual(
+    await readNavigationWindow(fBlock.db, fBlock.scope, { kind: "before", messageID: "b2" }, signal(), false, filter),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+  assert.deepEqual(
+    await readNavigationWindow(fBlock.db, fBlock.scope, { kind: "after", messageID: "b1" }, signal(), false, filter),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+
+  // 7. referenceFiles before/after reserves rows[cut] first over the 64 MiB input budget, returning
+  //    unsupported_storage (never conflict) when earlier/later rows cannot also fit.
+  const fRef = fixture(t)
+  fRef.db.exec("DELETE FROM session_message")
+  const insRef = fRef.db.prepare("INSERT INTO session_message VALUES(?, 's', 'user', ?, 1, 1, ?)")
+  const bigUser35 = JSON.stringify({
+    time: { created: 1 },
+    text: "u",
+    files: [{ name: "a.bin", mime: "application/octet-stream", data: "A".repeat(35 * 1024 * 1024) }],
+  })
+  insRef.run("u1", 1, bigUser35)
+  insRef.run("u2", 2, bigUser35)
+  assert.deepEqual(
+    await readNavigationWindow(fRef.db, fRef.scope, { kind: "before", messageID: "u2" }, signal(), true, filter),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+  assert.deepEqual(
+    await readNavigationWindow(fRef.db, fRef.scope, { kind: "after", messageID: "u1" }, signal(), true, filter),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
 })
