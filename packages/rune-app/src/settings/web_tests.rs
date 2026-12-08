@@ -1198,6 +1198,7 @@ fn home_server_recovery_dismissal_reopens_from_settings_without_touching_saved_s
             name: "Saved B".into(),
             base_url: saved_url.clone(),
             skip_tls_verify: false,
+            tls_pin: None,
             ssh: None,
             extra: Default::default(),
         };

@@ -22,7 +22,9 @@ pub(super) async fn destination_client(
         let cell = if decode { &forward.decoded } else { &forward.raw };
         let client = cell
             .get_or_try_init(|| async {
-                forward.attach(super::super::proxy::client_builder(dest.skip, decode).await).await
+                forward
+                    .attach(super::super::proxy::client_builder(dest.skip, decode, dest.tls_pin.as_ref()).await)
+                    .await
             })
             .await
             .cloned()?;
@@ -31,7 +33,9 @@ pub(super) async fn destination_client(
         }
         return Ok(client);
     }
-    super::super::proxy::pinned_client(app, &dest.origin, dest.skip, decode).await.map_err(|_| ssh::Error::Network)
+    super::super::proxy::pinned_client(app, &dest.origin, dest.skip, decode, dest.tls_pin.as_ref())
+        .await
+        .map_err(|_| ssh::Error::Network)
 }
 
 pub(super) async fn verified_destination(
@@ -43,11 +47,39 @@ pub(super) async fn verified_destination(
     decode: bool,
 ) -> Result<Client, ssh::Error> {
     if let (Some(forward), Some(expected)) = (forward, expected) {
-        let client = forward.attach_once(super::super::proxy::client_builder(dest.skip, decode).await).await?;
+        let client = forward
+            .attach_once(super::super::proxy::client_builder(dest.skip, decode, dest.tls_pin.as_ref()).await)
+            .await?;
         attest_ssh(&client, dest, expected, forward, credential).await?;
         return Ok(client);
     }
     destination_client(app, dest, forward, decode).await
+}
+
+/// Open the pairing candidate without the saved secret or a client cached for the old TLS policy.
+pub(super) async fn pairing_destination(
+    app: &Shared,
+    dest: &Destination,
+    forward: Option<&ssh::Tunnel>,
+    expected_server: Option<&str>,
+    expected_ssh_key: Option<&str>,
+) -> Result<Client, ssh::Error> {
+    let client = if let Some(forward) = forward {
+        let client =
+            forward.attach_once(super::super::proxy::client_builder(false, true, dest.tls_pin.as_ref()).await).await?;
+        if let Some(expected) = expected_ssh_key
+            && forward.host_key().map(|key| URL_SAFE_NO_PAD.encode(key)).as_deref() != Some(expected)
+        {
+            return Err(ssh::Error::HostKey);
+        }
+        client
+    } else {
+        destination_client(app, dest, None, true).await?
+    };
+    if let Some(expected) = expected_server {
+        attest_before_credentials(&client, dest, expected).await?;
+    }
+    Ok(client)
 }
 
 fn same_forward(a: &Option<Arc<ssh::Tunnel>>, b: &Option<Arc<ssh::Tunnel>>) -> bool {
@@ -140,7 +172,13 @@ pub(super) fn is_tls_error(err: &reqwest::Error) -> bool {
 }
 
 pub(super) fn transport_failure(error: reqwest::Error) -> ssh::Error {
-    if is_tls_error(&error) { ssh::Error::Certificate } else { ssh::Error::Network }
+    if codenomad_tls_pin::is_pin_mismatch(&error) {
+        ssh::Error::PinMismatch
+    } else if is_tls_error(&error) {
+        ssh::Error::Certificate
+    } else {
+        ssh::Error::Network
+    }
 }
 
 // hyper-util returns a drained HTTP/1.1 keep-alive connection to its idle pool asynchronously
@@ -254,14 +292,7 @@ pub(super) async fn attest_before_credentials(
     }
     let _ = crate::opencode::read_json(status, 4096).await;
     settle_reused_connection().await;
-    let anonymous = Credential {
-        origin: dest.scope(),
-        skip_tls_verify: dest.skip,
-        server_id: None,
-        ssh_key: None,
-        legacy_identity: false,
-        secret: Secret::None,
-    };
+    let anonymous = Credential::anonymous(dest);
     let meta = remote_metadata(client, dest, &anonymous, &None).await?;
     if server_id(&meta)? != expected {
         return Err(ssh::Error::Identity);
@@ -311,7 +342,7 @@ pub(super) async fn verify_forward(
         return Ok(());
     };
     let client = if let Some(forward) = forward {
-        forward.attach_once(super::super::proxy::client_builder(dest.skip, true).await).await?
+        forward.attach_once(super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await).await?
     } else {
         destination_client(app, dest, None, true).await?
     };

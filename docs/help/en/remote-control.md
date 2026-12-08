@@ -40,12 +40,12 @@ Only a device paired on the same connection can approve: use the same tunnel or 
 
 ## Pair over direct HTTPS {#direct-https}
 
-Devices can pair directly on a non-loopback HTTPS address listed by the server, including [configured DNS aliases and reverse proxies](remote-access.md#upgrading), with the tunnel stopped. [Configure trusted TLS](remote-access.md#tls) for the address the device will use before pairing.
+Devices can pair directly over LAN or Tailscale with the tunnel stopped. Paste the link into Rune or scan the pairing QR in Rune on Android. Rune verifies the generated certificate using the link; pair again with a fresh link if the certificate changes. For a saved server, select it in **Browse** and paste the fresh link into **New pairing link**. Web previews and embedded SideCars are unavailable on pinned connections. Browsers show a warning unless the certificate is trusted. [Configured DNS aliases and reverse proxies](remote-access.md#upgrading) use [trusted TLS](remote-access.md#tls).
 
 To keep multiple pairings in the same browser profile, use different hostnames. Cookies are shared across ports on the same hostname, so pairing on another port replaces that browser’s previous pairing cookie.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
-2. Under **Direct HTTPS pairing**, select the certified address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
+2. Under **Direct HTTPS pairing**, select the address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
 3. Under **Connect another device**, scan the pairing QR or open the link on the intended device.
 
 The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.

@@ -10,6 +10,39 @@ fn test_state() -> State {
     s
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pinned_preview_shows_unavailable_without_a_webview_url() {
+    let mut s = test_state();
+    let pin = "ab".repeat(32).try_into().unwrap();
+    let backend =
+        Backend::connect_with_pinned_device_cookie("https://127.0.0.1:9", "fixture", Some(&pin))
+            .unwrap();
+    crate::settings::connected(&mut s, &backend);
+    let session = "direct-session";
+    s.preview.sessions.insert(
+        session.into(),
+        SessionPreview::new("https://example.test/".into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.frame(0.0);
+    let entry = &rt.state.preview.sessions[session];
+    assert!(entry.resolved_url.is_empty());
+    assert!(entry.proxy_token.is_none());
+    assert!(rt.state.preview.proxy_flights.is_empty());
+    assert!(rt.state.preview.platform.active_key().is_none());
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Preview unavailable with a pinned certificate.")
+    );
+}
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn catalogue_delete_cleans_only_the_owning_tabs_parked_preview() {

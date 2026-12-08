@@ -111,16 +111,25 @@ pub fn family(rows: &[Value], session: &str) -> Result<(String, Vec<Value>), Err
         return Err(error(Status::NOT_FOUND, "Session not found in project"));
     }
     let (root, _) = parents(session.to_owned())?;
-    let mut found = Vec::new();
+    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
     for row in rows {
-        let id = row_id(row)?;
-        let (top, depth) = parents(id.to_owned())?;
-        if top == root {
-            found.push((depth, row.clone()));
+        if let Some(parent) = row["parentID"].as_str() {
+            children.entry(parent).or_default().push(row);
         }
     }
-    found.sort_by_key(|(depth, _)| *depth);
-    Ok((root, found.into_iter().map(|(_, row)| row).collect()))
+    let root_row = lookup.get(root.as_str()).ok_or_else(native_error)?;
+    let mut next = std::collections::VecDeque::from([(*root_row, 0)]);
+    let mut members = Vec::new();
+    while let Some((row, depth)) = next.pop_front() {
+        if depth == 64 {
+            return Err(conflict("Session family exceeds the placement limit"));
+        }
+        if let Some(children) = children.remove(row_id(row)?) {
+            next.extend(children.into_iter().map(|child| (child, depth + 1)));
+        }
+        members.push(row.clone());
+    }
+    Ok((root, members))
 }
 
 pub(super) async fn inactive<T: std::borrow::Borrow<Value>>(app: &App, members: &[T]) -> Result<(), Error> {

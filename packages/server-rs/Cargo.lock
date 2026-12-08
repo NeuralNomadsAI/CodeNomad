@@ -461,6 +461,7 @@ dependencies = [
  "cap-std",
  "chrono",
  "chrono-tz",
+ "codenomad-tls-pin",
  "dunce",
  "fancy-regex",
  "flate2",
@@ -505,6 +506,15 @@ dependencies = [
  "windows-sys 0.61.2",
  "x509-parser 0.16.0",
  "zip",
+]
+
+[[package]]
+name = "codenomad-tls-pin"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "serde",
+ "sha2",
 ]
 
 [[package]]
