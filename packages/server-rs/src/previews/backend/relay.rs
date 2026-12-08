@@ -66,6 +66,15 @@ fn event_proof(req: &Request) -> Option<String> {
 
 #[cfg(test)]
 #[test]
+fn saved_relay_requires_a_full_amend_head() {
+    let path = "/api/workspaces/ws-1/worktrees/root/git-commit-amend";
+    assert!(allowed(&Method::POST, &format!("{path}/{}", "a".repeat(40))));
+    assert!(!allowed(&Method::POST, &format!("{path}/HEAD")));
+    assert!(!allowed(&Method::POST, path));
+}
+
+#[cfg(test)]
+#[test]
 fn device_approval_saved_relay_allows_only_the_paired_surface() {
     let root = "/api/remote-control/device-requests";
     let decision = "/api/remote-control/device-requests/decision";

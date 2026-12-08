@@ -155,7 +155,7 @@ async fn discard_inner(
     if body.paths.is_empty() || body.paths.len() > MAX_DISCARD_PATHS {
         return Err(bad("Invalid path count"));
     }
-    let (w, tree) = repo_target(&app, &id, &slug).await?;
+    let (w, tree, opened) = repo_target(&app, &id, &slug).await?;
     let admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(tree.registered())])?;
     app.workspace(&id)?;
     let w_check = w.clone();
@@ -269,17 +269,25 @@ async fn discard_inner(
 
         struct NotifyGuard<'a> {
             app: &'a crate::App,
-            w: &'a crate::Workspace,
+            opened: &'a Path,
+            directory: &'a Path,
+            registered: &'a Path,
             mutated: bool,
         }
         impl Drop for NotifyGuard<'_> {
             fn drop(&mut self) {
                 if self.mutated {
-                    notify(self.app, self.w);
+                    notify(self.app, self.opened, self.directory, self.registered);
                 }
             }
         }
-        let mut guard = NotifyGuard { app: &app, w: &w, mutated: false };
+        let mut guard = NotifyGuard {
+            app: &app,
+            opened: &opened,
+            directory: &w.path,
+            registered: tree.registered(),
+            mutated: false,
+        };
         let verify_live = || {
             if !tree.contains_live(&w.path) || app.workspace(&id).is_err() {
                 return Err(conflict("Worktree changed"));

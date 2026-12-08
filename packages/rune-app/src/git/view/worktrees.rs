@@ -77,7 +77,7 @@ pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
                 if let Some(ui) = &mut s.git.owner
                     && std::rc::Rc::ptr_eq(&scope, &ui.scope)
                 {
-                    ui.picker = !ui.picker;
+                    ui.toggle_browse_picker();
                 }
             }
         },

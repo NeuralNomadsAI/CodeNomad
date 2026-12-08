@@ -16,10 +16,12 @@ use std::{
 fn family_requires_complete_acyclic_parentage() {
     let root = json!({"id":"root"});
     let child = json!({"id":"child","parentID":"root"});
-    let (id, members) = family(&[child.clone(), root.clone()], "child").unwrap();
+    let orphan = json!({"id":"orphan","parentID":"missing"});
+    let (id, members) = family(&[child.clone(), orphan.clone(), root.clone()], "child").unwrap();
     assert_eq!(id, "root");
     assert_eq!(members, [root, child.clone()]);
     assert!(family(&[child], "child").is_err());
+    assert!(family(&[orphan], "orphan").is_err());
     let cycle = [json!({"id":"root","parentID":"child"}), json!({"id":"child","parentID":"root"})];
     assert!(family(&cycle, "child").is_err());
 }

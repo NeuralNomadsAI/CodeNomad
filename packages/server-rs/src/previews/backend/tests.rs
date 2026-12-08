@@ -242,6 +242,17 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
     assert_eq!(metadata.headers()[PROOF], proof);
     let workspace = client.get(format!("{relay}/workspaces")).header(PROOF, proof.clone());
     assert_eq!(workspace.try_clone().unwrap().send().await.unwrap().status(), Status::OK);
+    for route in ["git-stage/literal", "git-unstage/literal", "git-discard/confirmed"] {
+        let response = client
+            .post(format!("{relay}/workspaces/fixture/worktrees/root/{route}"))
+            .header(PROOF, proof.clone())
+            .header(header::ORIGIN, &base)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Status::OK, "saved-server relay forwards {route}");
+        assert_eq!(response.text().await.unwrap(), "saved-host");
+    }
     let bound = client
         .get(format!("{base}/api/backends/build/workspaces/fixture/instance/api/session/ses_1"))
         .header(PROOF, proof.clone())
