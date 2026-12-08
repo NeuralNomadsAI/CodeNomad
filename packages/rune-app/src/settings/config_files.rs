@@ -18,7 +18,13 @@ enum WriteOutcome {
     Saved(String, Option<String>),
     Conflict,
     Refused,
-    Uncertain { conflict: bool },
+    Uncertain(Uncertainty),
+}
+
+enum Uncertainty {
+    Unknown,
+    Conflict,
+    PartialWrite,
 }
 
 #[derive(Clone)]
@@ -240,15 +246,19 @@ impl Editor {
                     self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
                 }
-                Ok(WriteOutcome::Uncertain { conflict }) => {
+                Ok(WriteOutcome::Uncertain(reason)) => {
                     self.write = None;
                     self.unconfirmed_writes.insert(file_id, payload);
                     self.unconfirmed_baseline = true;
-                    if conflict {
-                        self.show_conflict();
-                    } else {
-                        self.saved_notice = false;
-                        self.notice = Some("settings.configFiles.errors.save");
+                    self.saved_notice = false;
+                    match reason {
+                        Uncertainty::Conflict => self.show_conflict(),
+                        Uncertainty::Unknown => {
+                            self.notice = Some("settings.configFiles.errors.save")
+                        }
+                        Uncertainty::PartialWrite => {
+                            self.notice = Some("settings.configFiles.errors.partialWrite")
+                        }
                     }
                     changed = true;
                 }
@@ -698,12 +708,14 @@ impl Editor {
                         if attested {
                             WriteOutcome::Saved(draft, version)
                         } else {
-                            WriteOutcome::Uncertain { conflict: false }
+                            WriteOutcome::Uncertain(Uncertainty::Unknown)
                         }
                     }
                     Err(err) => {
                         if api::is_conflict(err.as_ref()) {
                             WriteOutcome::Conflict
+                        } else if err.is::<api::PartialWrite>() {
+                            WriteOutcome::Uncertain(Uncertainty::PartialWrite)
                         } else if api::is_definitive_refusal(err.as_ref()) {
                             WriteOutcome::Refused
                         } else if still_authorized()
@@ -718,17 +730,17 @@ impl Editor {
                                             || backend.attest_server().await.is_ok())
                                         && still_authorized();
                                     if post_ok && !payload.same_file(&content) {
-                                        WriteOutcome::Uncertain { conflict: true }
+                                        WriteOutcome::Uncertain(Uncertainty::Conflict)
                                     } else if post_ok && payload.confirmed_by(&content) {
                                         WriteOutcome::Saved(draft, content.version)
                                     } else {
-                                        WriteOutcome::Uncertain { conflict: false }
+                                        WriteOutcome::Uncertain(Uncertainty::Unknown)
                                     }
                                 }
-                                Err(_) => WriteOutcome::Uncertain { conflict: false },
+                                Err(_) => WriteOutcome::Uncertain(Uncertainty::Unknown),
                             }
                         } else {
-                            WriteOutcome::Uncertain { conflict: false }
+                            WriteOutcome::Uncertain(Uncertainty::Unknown)
                         }
                     }
                 }
@@ -1185,6 +1197,15 @@ mod tests {
                                     })
                                     .to_string(),
                                 )
+                            }
+                            ("PUT", "/api/config-files/codenomad/content")
+                                if body.contains("locale: partial-failure") =>
+                            {
+                                *saved_srv.lock().unwrap() = Some("locale: ".to_owned());
+                                ("500 Internal Server Error", json!({
+                                    "code": "config_file_partial_write",
+                                    "error": "Save failed. The configuration file may be partially written.",
+                                }).to_string())
                             }
                             ("PUT", "/api/config-files/codenomad/content") => {
                                 if fail_put_once_srv.swap(false, Ordering::SeqCst) {
@@ -1666,6 +1687,32 @@ mod tests {
                 saved_payload.lock().unwrap().as_deref(),
                 Some("locale: external online\n")
             );
+
+            editor.reload(0);
+            for _ in 0..100 {
+                editor.poll(&prefs, &wake, true);
+                if editor.can_write(&prefs) && editor.read.is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(editor.can_write(&prefs));
+            editor.draft = TextEdit::new("locale: partial-failure\n");
+            editor.save(&prefs);
+            for _ in 0..100 {
+                editor.poll(&prefs, &wake, true);
+                if !editor.busy() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(editor.has_unconfirmed_write() && editor.dirty());
+            assert_eq!(
+                editor.notice,
+                Some("settings.configFiles.errors.partialWrite")
+            );
+            assert_eq!(editor.draft.text, "locale: partial-failure\n");
+            assert_eq!(saved_payload.lock().unwrap().as_deref(), Some("locale: "));
 
             *saved_payload.lock().unwrap() = Some("locale: legacy\n".to_owned());
             editor.reload(0);

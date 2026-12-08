@@ -117,6 +117,17 @@ pub fn is_conflict(err: &(dyn std::error::Error + 'static)) -> bool {
         == Some(reqwest::StatusCode::CONFLICT)
 }
 
+#[derive(Debug)]
+pub struct PartialWrite;
+
+impl std::fmt::Display for PartialWrite {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Save failed. The configuration file may be partially written.")
+    }
+}
+
+impl std::error::Error for PartialWrite {}
+
 pub async fn save(
     backend: &Backend,
     id: &str,
@@ -135,8 +146,18 @@ pub async fn save(
         .put(url(backend, id)?)
         .json(&body)
         .send()
-        .await?
-        .error_for_status()?;
+        .await?;
+    if let Err(err) = response.error_for_status_ref() {
+        if response.status().is_server_error()
+            && read_json_limited(response, 4096)
+                .await
+                .ok()
+                .is_some_and(|body| body["code"] == "config_file_partial_write")
+        {
+            return Err(PartialWrite.into());
+        }
+        return Err(err.into());
+    }
     if response.status() != reqwest::StatusCode::NO_CONTENT {
         return Err("Unconfirmed configuration file save".into());
     }

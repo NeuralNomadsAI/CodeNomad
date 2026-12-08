@@ -457,7 +457,8 @@ pub async fn discovery(app: &Shared) -> Result<Paths, String> {
 pub async fn discovery_at(app: &Shared, endpoint: &crate::opencode::Endpoint) -> Result<Paths, String> {
     let failed =
         |e: &str| format!("Cannot provision bundled plugins without the connected daemon's discovery directory ({e})");
-    let directory = crate::opencode::global_config_directory(app, endpoint).await.map_err(failed)?;
+    let directory =
+        crate::opencode::global_config_directory(app, endpoint).await.map_err(|err| failed(err.detail()))?;
     let paths = namespace(&directory)?;
     crate::bench::checked_fixture_path(&paths.config).map_err(|err| err.to_string())?;
     crate::bench::checked_fixture_path(&paths.data).map_err(|err| err.to_string())?;

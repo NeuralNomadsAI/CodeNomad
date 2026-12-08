@@ -43,20 +43,30 @@ const FILES: [File; 2] = [
 
 async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode::Endpoint>), Error> {
     let unavailable = || error(Status::SERVICE_UNAVAILABLE, "OpenCode configuration directory is unavailable");
-    let endpoint = app
-        .native
-        .attach_running(tokio::time::Instant::now() + Duration::from_secs(10))
-        .await
-        .map_err(|_| unavailable())?
-        .ok_or_else(unavailable)?;
-    let directory = opencode::global_config_directory(app, &endpoint).await.map_err(|_| unavailable())?;
-    if !app.native.current(&endpoint)
-        || !crate::files::paths::local_absolute(&directory)
-        || directory.contains(char::is_control)
-    {
-        return Err(unavailable());
+    for attempt in 0..2 {
+        let endpoint = app
+            .native
+            .attach_running(tokio::time::Instant::now() + Duration::from_secs(10))
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        match opencode::global_config_directory(app, &endpoint).await {
+            Ok(directory)
+                if app.native.current(&endpoint)
+                    && crate::files::paths::local_absolute(&directory)
+                    && !directory.contains(char::is_control) =>
+            {
+                return Ok((PathBuf::from(directory), endpoint));
+            }
+            Err(opencode::GlobalConfigError::Connection | opencode::GlobalConfigError::Authentication)
+                if attempt == 0 =>
+            {
+                app.native.invalidate(&endpoint);
+            }
+            _ => break,
+        }
     }
-    Ok((PathBuf::from(directory), endpoint))
+    Err(unavailable())
 }
 
 fn absolute(directory: &std::path::Path, file: &File) -> Result<PathBuf, Error> {
@@ -219,12 +229,12 @@ fn read_current(path: &HostPath) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(contents))
 }
 
-fn write_current(path: &HostPath, exists: bool, contents: &[u8]) -> io::Result<()> {
-    let mut file = if exists {
-        open_current(path, true)?
+fn write_current(path: &HostPath, exists: bool, contents: &[u8]) -> Result<(), Error> {
+    let file = if exists {
+        open_current(path, true)
     } else {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent).map_err(file_error)?;
         }
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -233,11 +243,36 @@ fn write_current(path: &HostPath, exists: bool, contents: &[u8]) -> io::Result<(
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        options.open(path)?
-    };
-    file.write_all(contents)?;
-    file.set_len(contents.len() as u64)?;
-    file.sync_all()
+        options.open(path)
+    }
+    .map_err(|err| match err.kind() {
+        io::ErrorKind::AlreadyExists => config_changed(),
+        io::ErrorKind::NotFound if exists => config_changed(),
+        _ => file_error(err),
+    })?;
+    finish_write(file, contents, |file| file.set_len(contents.len() as u64).and_then(|()| file.sync_all()))
+}
+
+fn config_changed() -> Error {
+    error(Status::CONFLICT, "OpenCode configuration changed since it was opened")
+}
+
+fn partial_write() -> Error {
+    (
+        Status::INTERNAL_SERVER_ERROR,
+        Json(json!({
+            "code": "config_file_partial_write",
+            "error": "Save failed. The configuration file may be partially written.",
+        })),
+    )
+}
+
+fn finish_write<W: Write>(
+    mut file: W,
+    contents: &[u8],
+    finish: impl FnOnce(&W) -> io::Result<()>,
+) -> Result<(), Error> {
+    file.write_all(contents).and_then(|()| finish(&file)).map_err(|_| partial_write())
 }
 
 fn save_current<G>(
@@ -250,19 +285,39 @@ fn save_current<G>(
     let _guard = recheck()?;
     let target = resolved(target)?;
     let previous = read_current(&target).map_err(file_error)?;
-    let changed = || error(Status::CONFLICT, "OpenCode configuration changed since it was opened");
     if expected.is_some_and(|expected| version(&target, previous.as_deref()) != expected) {
-        return Err(changed());
+        return Err(config_changed());
     }
     // Reopen the live name immediately after checking its version. The lock
     // excludes other Config Files saves; external editors can still race the reopen.
-    write_current(&target, previous.is_some(), contents).map_err(|err| match err.kind() {
-        io::ErrorKind::AlreadyExists => changed(),
-        io::ErrorKind::NotFound if previous.is_some() => changed(),
-        _ => file_error(err),
-    })?;
-    let saved = if previous.is_none() { resolved(&target)? } else { target };
+    write_current(&target, previous.is_some(), contents)?;
+    let saved = if previous.is_none() { resolved(&target).map_err(|_| partial_write())? } else { target };
     Ok(version(&saved, Some(contents)))
+}
+
+#[test]
+fn a_partly_written_file_returns_an_uncertain_error() {
+    struct Partial<'a>(&'a mut Vec<u8>);
+    impl Write for Partial<'_> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                self.0.push(data[0]);
+                return Ok(1);
+            }
+            Err(io::Error::other("write failed after one byte"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut written = Vec::new();
+    let (status, Json(body)) = finish_write(Partial(&mut written), b"{}", |_| panic!("write failed")).unwrap_err();
+    assert_eq!(written, b"{");
+    assert_eq!(status, Status::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["code"], "config_file_partial_write");
+    assert!(body["error"].as_str().unwrap().contains("partially written"));
 }
 
 #[test]

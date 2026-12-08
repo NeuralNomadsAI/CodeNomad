@@ -115,7 +115,7 @@ If your system supports notification actions, clicking a notification opens the 
 
 Click or tap the **i** beside an unavailable switch to learn why it is disabled. Config Files reports JSON/JSONC syntax errors by line and still lets you save.
 
-Config Files requires a connection to a running OpenCode service. When a save reports a conflict, CodeNomad keeps your draft. Copy any edits you want to keep before reloading the file. Older servers can save without checking for changes on disk. A newer client cannot confirm a save if an older server’s reply is lost: the older server does not return the resolved path or content hash.
+Config Files requires a connection to a running OpenCode service. If a save reports a conflict or a possible partial write, CodeNomad keeps your draft. Copy any edits you want to keep before reloading the file. Older servers can save without checking for changes on disk. A newer client cannot confirm a save if an older server’s reply is lost: the older server does not return the resolved path or content hash.
 
 1. Open **Advanced**.
 2. Check or clear only the options you need; each change saves through CodeNomad preferences. To change the session execution environment, expand the folded **Environment Variables** group at the end.

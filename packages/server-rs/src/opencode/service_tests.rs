@@ -27,6 +27,7 @@ struct FakeDaemon {
     url: String,
     reloads: Arc<AtomicUsize>,
     config_directory: Arc<std::sync::Mutex<Option<PathBuf>>>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> FakeDaemon {
@@ -64,7 +65,7 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
     })
     .to_string();
 
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
@@ -96,7 +97,7 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
             let _ = socket.write_all(reply.as_bytes()).await;
         }
     });
-    FakeDaemon { url, reloads, config_directory }
+    FakeDaemon { url, reloads, config_directory, task }
 }
 
 fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
@@ -209,7 +210,7 @@ async fn send_json(base: &str, method: Method, uri: &str, body: Option<Value>) -
 }
 
 #[tokio::test]
-async fn config_files_validate_a_running_daemon_without_a_cached_endpoint() {
+async fn config_files_validate_a_running_daemon_with_an_empty_or_dead_cache() {
     let dir = scratch("cold-config-files");
     let daemon = spawn_daemon("2.5.0", 111, true).await;
     let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
@@ -227,7 +228,22 @@ async fn config_files_validate_a_running_daemon_without_a_cached_endpoint() {
     let endpoint = app.native.endpoint().unwrap();
     assert!(app.native.current(&endpoint));
     assert_eq!(endpoint.pid, 111);
+
+    daemon.task.abort();
+    let _ = daemon.task.await;
+    let replacement = spawn_daemon("2.5.0", 112, true).await;
+    let next = dir.join("next-config");
+    fs::create_dir(&next).unwrap();
+    fs::write(next.join("opencode.json"), r#"{"found":"replacement"}"#).unwrap();
+    *replacement.config_directory.lock().unwrap() = Some(next);
+    fs::write(dir.join("status.txt"), format!("{}\n", replacement.url)).unwrap();
+    assert!(app.native.current(&endpoint));
+    let (status, body) = send_json(&base, Method::GET, "/api/config-files/opencode-global-config/content", None).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["contents"], r#"{"found":"replacement"}"#);
+    assert_eq!(app.native.endpoint().unwrap().pid, 112);
     assert!(!dir.join("start.log").exists());
+    replacement.task.abort();
     server.abort();
     let _ = server.await;
     let _ = fs::remove_dir_all(dir);

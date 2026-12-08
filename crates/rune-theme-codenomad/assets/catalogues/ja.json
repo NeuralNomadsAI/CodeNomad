@@ -2501,6 +2501,7 @@
   "settings.configFiles.empty": "設定ファイルが選択されていません。",
   "settings.configFiles.errors.loadContent": "設定ファイルの内容を読み込めませんでした。",
   "settings.configFiles.errors.loadList": "設定ファイルの読み込みに失敗しました。",
+  "settings.configFiles.errors.partialWrite": "保存に失敗しました。設定ファイルが途中まで書き込まれた可能性があります。",
   "settings.configFiles.errors.save": "設定ファイルの保存に失敗しました。",
   "settings.configFiles.selector.label": "ファイル",
   "settings.configFiles.selector.placeholder": "設定ファイルを選択",

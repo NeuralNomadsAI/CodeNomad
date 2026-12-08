@@ -994,9 +994,25 @@ pub async fn session_location_at(app: &App, endpoint: &Arc<Endpoint>, id: &str) 
     record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or_else(|| upstream_error())
 }
 
+pub(crate) enum GlobalConfigError {
+    Connection,
+    Authentication,
+    Response(&'static str),
+}
+
+impl GlobalConfigError {
+    pub(crate) fn detail(self) -> &'static str {
+        match self {
+            Self::Connection => "unreachable",
+            Self::Authentication => "refused",
+            Self::Response(detail) => detail,
+        }
+    }
+}
+
 /// The first directory in the native configuration catalogue is the daemon's global discovery root.
-pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> Result<String, &'static str> {
-    let url = endpoint.url.join("/api/config").map_err(|_| "unreachable")?;
+pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> Result<String, GlobalConfigError> {
+    let url = endpoint.url.join("/api/config").map_err(|_| GlobalConfigError::Connection)?;
     let response = app
         .native
         .client
@@ -1005,16 +1021,18 @@ pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> R
         .timeout(Duration::from_secs(15))
         .send()
         .await
-        .map_err(|_| "unreachable")?
-        .error_for_status()
-        .map_err(|_| "refused")?;
-    let config = read_json(response, 2 * 1024 * 1024).await.map_err(|_| "unreadable")?;
+        .map_err(|_| GlobalConfigError::Connection)?;
+    if matches!(response.status(), reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN) {
+        return Err(GlobalConfigError::Authentication);
+    }
+    let response = response.error_for_status().map_err(|_| GlobalConfigError::Response("refused"))?;
+    let config = read_json(response, 2 * 1024 * 1024).await.map_err(|_| GlobalConfigError::Response("unreadable"))?;
     config
         .as_array()
         .and_then(|entries| entries.iter().find(|entry| entry["type"] == "directory"))
         .and_then(|entry| entry["path"].as_str())
         .map(str::to_owned)
-        .ok_or("no directory")
+        .ok_or(GlobalConfigError::Response("no directory"))
 }
 
 #[cfg(test)]
