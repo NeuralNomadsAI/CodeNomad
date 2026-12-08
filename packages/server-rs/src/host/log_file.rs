@@ -7,7 +7,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -16,6 +19,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 pub const LOG_FILE_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 static GLOBAL: Mutex<Option<ServerLog>> = Mutex::new(None);
+static ACTIVE_LEVEL: AtomicU8 = AtomicU8::new(u8::MAX);
 
 thread_local! {
     static IN_LOG: Cell<bool> = const { Cell::new(false) };
@@ -312,7 +316,12 @@ pub fn init(launch: &super::Launch) {
             "DANGEROUS: internal authentication is disabled (--dangerously-skip-auth / CODENOMAD_SKIP_AUTH).",
         );
     }
+    ACTIVE_LEVEL.store(launch.log_level as u8, Ordering::Relaxed);
     *GLOBAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(logger);
+}
+
+pub fn enabled(level: Level) -> bool {
+    (level as u8) >= ACTIVE_LEVEL.load(Ordering::Relaxed)
 }
 
 pub fn log(level: Level, component: &str, message: &str) {
@@ -333,8 +342,16 @@ pub fn log(level: Level, component: &str, message: &str) {
     }
 }
 
+pub fn debug(component: &str, message: &str) {
+    log(Level::Debug, component, message);
+}
+
 pub fn info(component: &str, message: &str) {
     log(Level::Info, component, message);
+}
+
+pub fn warn(component: &str, message: &str) {
+    log(Level::Warn, component, message);
 }
 
 pub fn error(component: &str, message: &str) {
