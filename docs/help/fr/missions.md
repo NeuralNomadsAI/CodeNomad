@@ -72,7 +72,7 @@ Si le démarrage automatique d’une Mission ponctuelle reste incertain, utilise
 
 ### Maintenir le coordinateur actif avec /goal {#coordinator-goal}
 
-**Maintenir le coordinateur actif avec /goal** est disponible pour les Missions ponctuelles et décoché par défaut. Une fois coché, le démarrage active `/goal` dans OpenCode sur le coordinateur, la mise en pause et la reprise de la Mission suspendent et reprennent cet objectif, et la fin ou l’arrêt l’efface. Si OpenCode redémarre pendant l’exécution, Missions reprend automatiquement l’objectif mis en pause par le redémarrage (y compris quand CodeNomad est fermé si les automatisations OpenCode sont actives), tout en conservant intactes les pauses manuelles, de blocage ou de limite de tours. L’état en direct et les contrôles s’affichent dans la vue d’ensemble de la Mission.
+**Maintenir le coordinateur actif avec /goal** est désactivé par défaut. Pour une mission ponctuelle, réglez-le dans le formulaire de création. Pour une mission programmée, créez-la avec **Horaire**, puis choisissez **Modifier la mission sélectionnée** pour l’activer lors des prochains lancements. Une fois activé, démarrer la mission arme `/goal` dans OpenCode pour le coordinateur. Mettre la mission en pause ou la reprendre fait de même avec l’objectif ; la terminer ou l’arrêter l’efface. Si OpenCode redémarre pendant la mission, Missions reprend automatiquement l’objectif mis en pause par ce redémarrage, même si CodeNomad est fermé lorsque les automatisations OpenCode sont activées. Les pauses manuelles, dues à un blocage ou à une limite de tours restent en place. L’état et les commandes de l’objectif figurent dans le résumé de la mission.
 
 ## Programmation {#daily-schedules}
 
@@ -111,7 +111,7 @@ Vous pouvez demander à un agent de préparer la programmation dans sa conversat
 
 Une politique enregistrée que l’éditeur ne peut pas représenter reste sous **Politique de lancement enregistrée** jusqu’à son remplacement explicite. Vérifiez la fin et la limite de lancements avant de modifier.
 
-Dans **Conversations suivies**, utilisez **Ajouter une conversation** puis choisissez une conversation, pour une Mission immédiate. Avant Play, changez une sélection ou utilisez son bouton × pour la retirer.
+Pour une mission immédiate, choisissez **Ajouter une conversation** dans **Conversations suivies**, puis une conversation. Avant de choisir **Démarrer**, vous pouvez modifier la sélection ou la retirer avec ×.
 
 La vérification d’une branche distante lit directement le dépôt saisi, sans récupération locale. Plusieurs commits entre deux vérifications donnent lieu à un seul passage.
 

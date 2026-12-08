@@ -17,7 +17,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Check **Reachable addresses** for the HTTPS address the other device will use. Before creating a pairing link, [configure trusted TLS](#tls) for that exact address. For a generated certificate, include the advertised IP or hostname in `CLI_TLS_SANS` on the host and restart; the client must trust the certificate's CA.
+3. Check **Reachable addresses** for the HTTPS address the other device will use. Before creating a pairing link, [configure trusted TLS](#tls) for that exact address. For a generated certificate, include the advertised IP in `CLI_TLS_SANS` on the host and restart; the client must trust the certificate's CA.
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 
@@ -56,11 +56,11 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-Use a server-advertised HTTPS address and [pair over direct HTTPS](remote-control.md#direct-https). A reverse proxy must connect to the HTTPS listener and forward `Host` and `Origin` matching an advertised address.
+Use the advertised HTTPS IP address and port to [pair over direct HTTPS](remote-control.md#direct-https). A reverse proxy must connect to the HTTPS listener and forward `Host` and `Origin` matching an advertised address.
 
 When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
 
-Use a loopback connection for host-only operations: SideCar content (`/sidecars/`) and WebSockets, Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote proxies (`/api/remote-proxy/`), password changes and token bootstrap. The host's **Open SideCars over HTTPS** setting opens SideCar content and WebSockets to [browsers paired over direct HTTPS](remote-control.md#direct-https). Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
+Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https). The tunnel blocks both. Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
 
 The `/api/sidecars` registration APIs remain available to authenticated direct LAN clients and paired devices. Remote Control web previews remain available with their capability token while enabled on the host. For authenticated server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 

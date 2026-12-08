@@ -4,7 +4,7 @@ Gratuit et open source (MIT). L’application de bureau inclut `codenomad-rs` et
 
 ## Applications de bureau et mobiles {#desktop}
 
-Ce guide concerne CodeNomad 2.0. Ouvrez la [préversion 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) et prenez le fichier indiqué dans la colonne de préversion. Dans les noms ci-dessous, `<version>` vaut `2.0.0-dev-20261207-3d6c77a8`. Sur ordinateur, le bouton automatique et la colonne stable proposent la dernière version stable. Sur téléphone ou tablette, le bouton ouvre le [guide d’accès mobile](mobile.md).
+Ce guide concerne CodeNomad 2.0. Ouvrez la [préversion 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) et prenez le fichier indiqué dans la colonne de préversion. Dans les noms ci-dessous, `<version>` vaut `2.0.0-dev-20261208-4aa2f2d5`. Sur ordinateur, le bouton automatique et la colonne stable proposent la dernière version stable. Sur téléphone ou tablette, le bouton ouvre le [guide d’accès mobile](mobile.md).
 
 {{release}}
 
@@ -22,7 +22,7 @@ Les versions de bureau embarquent l’application native, le backend `codenomad-
 
 ## Serveur Rust autonome {#standalone-server}
 
-Pour installer CodeNomad 2.0 sans interface graphique, prenez l’archive de la [même préversion](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8). Elle contient `codenomad-rs`, l’interface web et les plugins.
+Pour installer CodeNomad 2.0 sans interface graphique, prenez l’archive de la [même préversion](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5). Elle contient `codenomad-rs`, l’interface web et les plugins.
 
 | Plateforme | Fichier de préversion 2.0 | Stable |
 | --- | --- | --- |

@@ -4,7 +4,7 @@
 
 ## デスクトップとモバイルのアプリ {#desktop}
 
-このガイドは CodeNomad 2.0 に対応しています。[2.0 プレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)を開き、プレビュー列のファイルを選びます。下のファイル名の `<version>` は `2.0.0-dev-20261207-3d6c77a8` です。デスクトップでは自動ダウンロードボタンと安定版の列が最新の安定版を案内します。スマートフォンとタブレットではボタンが[モバイルアクセスガイド](mobile.md)を開きます。
+このガイドは CodeNomad 2.0 に対応しています。[2.0 プレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5)を開き、プレビュー列のファイルを選びます。下のファイル名の `<version>` は `2.0.0-dev-20261208-4aa2f2d5` です。デスクトップでは自動ダウンロードボタンと安定版の列が最新の安定版を案内します。スマートフォンとタブレットではボタンが[モバイルアクセスガイド](mobile.md)を開きます。
 
 {{release}}
 
@@ -22,7 +22,7 @@
 
 ## スタンドアロン Rust サーバー {#standalone-server}
 
-CodeNomad 2.0 をヘッドレスで使うには、[同じプレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8)で対応するアーカイブを選びます。`codenomad-rs`、Web インターフェース、プラグインを同梱しています。
+CodeNomad 2.0 をヘッドレスで使うには、[同じプレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5)で対応するアーカイブを選びます。`codenomad-rs`、Web インターフェース、プラグインを同梱しています。
 
 | プラットフォーム | 2.0 プレビューのファイル | 安定版 |
 | --- | --- | --- |

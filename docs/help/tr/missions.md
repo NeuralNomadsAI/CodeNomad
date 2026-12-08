@@ -72,7 +72,7 @@ Tek seferlik bir görevin otomatik başlangıcı doğrulanmazsa yeniden denemede
 
 ### Koordinatörü /goal ile etkin tut {#coordinator-goal}
 
-**Koordinatörü /goal ile etkin tut** tek seferlik Görevler için kullanılabilir ve varsayılan olarak kapalıdır. Etkinleştirildiğinde Görev başlatılınca koordinatörde OpenCode `/goal` devreye girer; Görevi duraklatmak ve sürdürmek bu hedefi de duraklatır ve sürdürür, bitirmek veya durdurmak ise temizler. Görev çalışırken OpenCode yeniden başlatılırsa, Görevler yeniden başlatma nedeniyle duraklatılan hedefi otomatik olarak sürdürür (OpenCode otomasyonları etkinse CodeNomad kapalıyken bile); manuel, duraklama veya tur sınırı duraklatmalarına dokunulmaz. Canlı durum ve denetimler Görev özetinde görünür.
+**Koordinatörü /goal ile etkin tut** varsayılan olarak kapalıdır. Tek seferlik görevde oluşturma formunda ayarlayın. Zamanlanmış görevde **Zamanlama** ile görevi oluşturun, ardından sonraki başlatmalar için **Seçili görevi düzenle** üzerinden etkinleştirin. Etkinken görevi başlatmak koordinatör için OpenCode `/goal` hedefini etkinleştirir. Görevi duraklatmak veya sürdürmek hedefe de uygulanır; bitirmek veya durdurmak hedefi temizler. Görev çalışırken OpenCode yeniden başlarsa, bu nedenle duraklayan hedef otomatik olarak devam eder. OpenCode otomasyonları etkinse CodeNomad kapalıyken de sürer. Elle, takılma nedeniyle veya tur sınırında duraklatılan hedefler duraklatılmış kalır. Hedef durumu ve denetimleri görev özetinde görünür.
 
 ## Zamanlama {#daily-schedules}
 
@@ -111,7 +111,7 @@ Bir ajandan zamanlamayı kendi geçerli kök konuşmasıyla hazırlamasını ist
 
 Düzenleyicinin gösteremediği kayıtlı ilke, açıkça değiştirilene kadar **Kayıtlı zamanlama ilkesi** altında kalır. Düzenlemeden önce bitiş koşullarını ve başlatma sınırlarını inceleyin.
 
-**Takip edilen konuşmalar** altında **Konuşma ekle** ile bir konuşma seçin; anında Görev için kullanılabilir. Başlatmadan önce seçimi değiştirin veya × düğmesiyle kaldırın.
+Hemen başlatılacak bir görev için **Takip edilen konuşmalar** bölümünde **Konuşma ekle** seçeneğini kullanıp bir konuşma seçin. **Başlat** düğmesini kullanmadan önce seçimi değiştirebilir veya × ile kaldırabilirsiniz.
 
 Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denetimler arasındaki birden çok commit tek bir çalıştırma başlatır.
 

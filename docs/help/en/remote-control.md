@@ -69,7 +69,7 @@ Changing the local server password leaves device pairings in place. **Stop Remot
 ### Re-pair without losing your place {#re-pair}
 
 1. In a browser that shows **Pair this device again**, leave that page open. In a CodeNomad app, open the saved server's connection form from its server or project row.
-2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, go to **Direct HTTPS pairing** and choose **Create HTTPS pairing link** on the original address's row.
+2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, select the original **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
 3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server’s connection form, paste the link in **New pairing link** and choose **Connect**. If the Android app shows **Server address or link**, you can instead scan the new QR code with the button beside that field.
 
 Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it.
@@ -97,7 +97,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Remote Control status | Paired devices can read the status and see paired devices and pending access requests for their tunnel or direct HTTPS address. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
 | Saved servers and backend relay | Paired clients can use and manage host-saved servers when the feature and host capabilities allow it. See [saved servers](remote-access.md#saved-servers). |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
-| SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |
+| SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
 | Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |

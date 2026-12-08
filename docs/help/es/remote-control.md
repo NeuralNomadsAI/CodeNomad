@@ -69,7 +69,7 @@ Cambiar la contraseña local del servidor conserva los dispositivos vinculados. 
 ### Volver a emparejar sin perder tu lugar {#re-pair}
 
 1. Si el navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta. En la aplicación, abre el formulario de conexión desde la fila del servidor guardado o del proyecto.
-2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, abre **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS** en la fila de la dirección original.
+2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
 3. Abre el enlace en el mismo perfil del navegador, vuelve a la página en espera y elige **Comprobar conexión**. En el formulario de conexión del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Si la aplicación de Android muestra **Dirección o enlace del servidor**, también puedes escanear el nuevo código QR con el botón junto al campo.
 
 La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo.
@@ -97,7 +97,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Estado de Control remoto | Los dispositivos emparejados pueden consultar el estado, la lista de dispositivos y las solicitudes de acceso pendientes de su túnel o dirección HTTPS directa. Iniciar o detener el Control remoto, crear enlaces de emparejamiento y revocar dispositivos requiere acceso al anfitrión. |
 | Servidores guardados y relé del backend | Los clientes emparejados pueden usar y gestionar los servidores guardados en el anfitrión si la función y las capacidades del anfitrión lo permiten. Consulta [servidores guardados](remote-access.md#saved-servers). |
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
-| Contenido y WebSockets de SideCar (`/sidecars/`) | No disponibles a través del túnel. Usa el bucle local o activa el [acceso HTTPS directo a SideCars](browser-sidecars.md#register-sidecar) en el anfitrión. |
+| Páginas de SideCar y WebSockets (`/sidecars/`) | El túnel bloquea ambos. Un navegador emparejado por HTTPS directo puede usarlos si el host activa [**Abrir SideCars por HTTPS**](browser-sidecars.md#register-sidecar) en **Configuración → SideCars**. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
 | Puente de automatización | Usa el listener de bucle local del host para `/api/opencode-plugin/`. |

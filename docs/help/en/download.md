@@ -4,7 +4,7 @@ Free and open-source (MIT). Desktop builds bundle the `codenomad-rs` backend and
 
 ## Desktop and mobile apps {#desktop}
 
-This guide covers CodeNomad 2.0. Open the [2.0 preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) and select the asset shown in the preview column. In the filenames below, `<version>` is `2.0.0-dev-20261207-3d6c77a8`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
+This guide covers CodeNomad 2.0. Open the [2.0 preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) and select the asset shown in the preview column. In the filenames below, `<version>` is `2.0.0-dev-20261208-4aa2f2d5`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
 
 {{release}}
 
@@ -22,7 +22,7 @@ Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAs
 
 ## Standalone Rust server {#standalone-server}
 
-For a headless CodeNomad 2.0 installation, select the matching archive in the [same preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8). Each archive contains `codenomad-rs`, its web interface and plugins.
+For a headless CodeNomad 2.0 installation, select the matching archive in the [same preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5). Each archive contains `codenomad-rs`, its web interface and plugins.
 
 | Platform | 2.0 preview asset | Stable |
 | --- | --- | --- |

@@ -69,7 +69,7 @@ codenomad-rs serve --remote-control
 ### 不丢失当前位置地重新配对 {#re-pair}
 
 1. 若浏览器显示 **重新配对此设备**，请保持页面打开。在应用中，从已保存的服务器或项目行打开连接表单。
-2. 若使用隧道，在主机上选择 **创建新的配对链接**。若使用直接 HTTPS，请在 **HTTPS 直接配对** 中找到原地址，并在该行选择 **创建 HTTPS 配对链接**。
+2. 如果使用隧道，请在主机上选择 **创建新的配对链接**。如果使用直连 HTTPS，请在 **HTTPS 直接配对** 下选择原先的 **HTTPS 地址**，再选择 **创建 HTTPS 配对链接**。
 3. 在同一浏览器配置文件中打开链接，再返回等待页并选择 **检查连接**。在已保存服务器的连接表单中，将链接粘贴到 **新配对链接** 并选择 **连接**。如果 Android 应用显示 **服务器地址或链接**，也可用字段旁的按钮扫描新的二维码。
 
 恢复会保留打开页面和草稿；不会重放失败操作。重试发送、回答或删除之前，请检查是否已生效。
@@ -97,7 +97,7 @@ codenomad-rs serve --remote-control
 | 远程控制状态 | 已配对设备可以查看其隧道或直接 HTTPS 地址的状态、设备列表和待处理的访问请求。启动或停止远程控制、创建配对链接和撤销设备需要主机访问权限。 |
 | 已保存的服务器和后端中继 | 功能已启用且主机支持时，已配对客户端可以使用和管理主机保存的服务器。请参阅[已保存服务器](remote-access.md#saved-servers)。 |
 | 桌面远程窗口及窗口代理 | 仅限主机（`/api/remote-proxy/`）。 |
-| SideCar 内容和 WebSocket（`/sidecars/`） | 隧道不可用。请使用环回连接，或在主机上启用 [SideCar 的 HTTPS 直连访问](browser-sidecars.md#register-sidecar)。 |
+| SideCar 页面和 WebSocket（`/sidecars/`） | 隧道会阻止两者。如果主机在 **设置 → SideCars** 中开启[**通过 HTTPS 打开 SideCars**](browser-sidecars.md#register-sidecar)，通过直连 HTTPS 配对的浏览器即可使用两者。 |
 | SideCar 注册（`/api/sidecars`） | 已配对设备和本地客户端均可使用。 |
 | 网页预览内容 | [打开会话浏览器](browser-sidecars.md#session-browser) |
 | 自动化桥接 | 通过主机的环回监听器访问 `/api/opencode-plugin/`。 |

@@ -25,7 +25,7 @@ Los servidores guardados están disponibles en **Explorar** en una pestaña vac�
 1. En el anfitrión, abre **Configuración** → **Acceso remoto** → **Control remoto**. Elige **Iniciar control remoto** o [habilita el acceso directo](remote-access.md#enable-direct-access), selecciona una **Dirección HTTPS** accesible en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
 2. En la aplicación Android, usa el escáner situado junto a **Dirección o enlace del servidor**. En Android o iOS también puedes pegar el enlace en ese campo. Para usar el navegador, escanea el QR con la cámara o abre el enlace en el navegador que vayas a seguir usando.
 
-El acceso directo requiere acceso de red y HTTPS de confianza en la dirección elegida. Si borras los datos del sitio o cambias de perfil del navegador, [vuelve a vincular el dispositivo](remote-control.md#re-pair).
+El acceso directo requiere enrutamiento y HTTPS de confianza en la dirección seleccionada. En una LAN privada con la CA local generada, usa un navegador que confíe en ella y empareja las aplicaciones nativas por el túnel. Si borras los datos del sitio o cambias de perfil del navegador, [empareja de nuevo](remote-control.md#re-pair).
 
 Para añadir otro dispositivo, puedes [solicitar acceso desde uno emparejado](remote-control.md#add-device-from-paired-one).
 

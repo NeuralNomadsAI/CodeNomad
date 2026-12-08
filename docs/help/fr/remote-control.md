@@ -69,7 +69,7 @@ La modification du mot de passe local ne révoque pas les appareils appairés. *
 ### Réappairer sans perdre sa place {#re-pair}
 
 1. Si le navigateur affiche **Appairer à nouveau cet appareil**, gardez la page ouverte. Dans l’application, ouvrez le formulaire de connexion depuis la ligne du serveur enregistré ou du projet.
-2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. En HTTPS direct, ouvrez **Appairage HTTPS direct** et choisissez **Créer un lien d’appairage HTTPS** sur la ligne de l’adresse d’origine.
+2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. Pour HTTPS direct, sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis choisissez **Créer un lien d’appairage HTTPS**.
 3. Ouvrez le lien dans le même profil de navigateur, puis revenez à la page en attente et choisissez **Vérifier la connexion**. Dans le formulaire de connexion du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**. Si l’application Android affiche **Adresse ou lien du serveur**, vous pouvez aussi scanner le nouveau code QR avec le bouton à côté de ce champ.
 
 La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer.
@@ -97,7 +97,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
 | Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
-| Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
+| Pages SideCar et WebSockets (`/sidecars/`) | Le tunnel bloque les deux. Un navigateur appairé en HTTPS direct peut y accéder si l’hôte active [**Ouvrir les SideCars en HTTPS**](browser-sidecars.md#register-sidecar) dans **Paramètres → SideCars**. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
 | Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |

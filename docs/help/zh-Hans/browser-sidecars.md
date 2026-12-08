@@ -90,11 +90,11 @@ iframe 预览和 SideCar 会拒绝连接到 CodeNomad 自身的监听地址和�
 
 注册是服务器配置，由客户端共享；既不安装也不启动服务。端口位于后端主机，而非查看用的笔记本电脑或手机。移除注册不会停止单独启动的进程。关闭标签页也不会停止它。
 
-不可达时，检查后端进程和端口。HTML 可加载但资源/WebSocket 失败时，检查工具基础路径和前缀模式。 以目标设置重新创建错误注册；不要仅为绕过代理错误而公开上游。SideCar 应用可能以服务器账户权限提供终端或文件；请信任其用户和配置。
+不可达时，检查后端进程和端口。若 HTML 能加载但资源或 WebSocket 失败，请检查工具的基础路径和前缀模式。在 **设置 → SideCars** 中，选择现有 SideCar 行的 **编辑** 来更正注册信息。让上游服务继续绑定在回环地址。SideCar 应用可能以服务器账户的权限开放终端或文件，请确认其用户和配置可信。
 
 SideCar 是 CodeNomad 的可信扩展，而不是沙箱预览：其页面以 CodeNomad 自身的源运行，因此其脚本可以凭借你的登录访问权限使用 CodeNomad。只注册你信任其代码的服务。CodeNomad 不会将自身的登录 cookie 转发给该服务，但会保留该服务自己的 cookie。
 
-默认情况下，SideCar 内容（`/sidecars/`）和 SideCar WebSocket 要求在主机上使用回环连接。如需从其他设备打开，请在主机的**设置 → SideCars**中开启**通过 HTTPS 打开 SideCars**，并使用[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)。通过 `/api/sidecars` 注册可供已配对设备和已认证的局域网直连客户端使用。持有有效能力令牌时，活动预览内容（`/previews/`）可通过局域网直接访问；[远程控制](remote-control.md#remote-surface)网页预览在启用时仍可通过其能力令牌访问。
+SideCar 页面（`/sidecars/`）及其 WebSocket 默认使用主机回环连接。要从其他设备打开，请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**，并使用[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)。[远程控制隧道](remote-control.md#remote-surface)会阻止这些页面和 WebSocket。已配对设备仍可使用注册 API（`/api/sidecars`）。网页预览（`/previews/`）使用各自的访问令牌，并在启用期间保持可用。
 
 在空白标签页中浏览已保存的服务器时，**浏览** 会列出其 SideCar 并自动刷新状态。SideCar 开始运行后即可打开。它会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后不会恢复其标签页。
 

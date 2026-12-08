@@ -69,7 +69,7 @@ Eine Änderung des lokalen Serverpassworts lässt die Gerätekopplungen bestehen
 ### Ohne Positionsverlust erneut koppeln {#re-pair}
 
 1. Zeigt der Browser **Dieses Gerät erneut koppeln**, lassen Sie die Seite offen. Öffnen Sie in der App das Verbindungsformular über die Zeile des gespeicherten Servers oder Projekts.
-2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** in der Zeile der ursprünglichen Adresse **HTTPS-Kopplungslink erstellen**.
+2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse**, dann **HTTPS-Kopplungslink erstellen**.
 3. Öffnen Sie den Link im selben Browserprofil, kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**. Fügen Sie im Verbindungsformular des gespeicherten Servers den Link in **Neuer Kopplungslink** ein und wählen Sie **Verbinden**. Zeigt die Android-App **Serveradresse oder -link**, können Sie den neuen QR-Code stattdessen mit der Schaltfläche neben dem Feld scannen.
 
 Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war.
@@ -97,7 +97,7 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
 | Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
-| SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
+| SideCar-Seiten und WebSockets (`/sidecars/`) | Der Tunnel blockiert beides. Ein über direktes HTTPS gekoppelter Browser kann beides nutzen, wenn auf dem Host [**SideCars über HTTPS öffnen**](browser-sidecars.md#register-sidecar) unter **Einstellungen → SideCars** aktiviert ist. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
 | Automatisierungsbrücke | Verwenden Sie für `/api/opencode-plugin/` den Loopback-Listener des Hosts. |

@@ -49,9 +49,9 @@ Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Warten Sie
 
 1. Suchen Sie **Berechtigungsentscheidungen** neben dem zugehörigen Verlaufsinhalt, auch bei ausgeblendeten nativen Werkzeugkarten.
 2. Öffnen Sie für Entscheidungen ohne Quellnachricht **Berechtigungsentscheidungen der Sitzung**.
-3. Verwenden Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Wählen Sie nach einem Lesefehler **Erneut versuchen**.
+3. Wählen Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Verwenden Sie nach einem Lesefehler **Erneut versuchen**.
 
-Belege erfassen bekannte Anfragen/Ressourcen, die bestätigte Entscheidung sowie verfügbare Begründung/Herkunft. **Entscheidung in CodeNomad**, **Automatische Entscheidung** und **Native Entscheidung** unterscheiden beobachtete Ursprünge; eine native Erledigung beweist keinen Benutzerklick in diesem Fenster.
+Belege erfassen bekannte Anfragen und Ressourcen, die bestätigte Entscheidung sowie verfügbare Gründe und Herkunft. **Entscheidung in CodeNomad** und **Automatische Entscheidung** kennzeichnen Antworten aus diesen Quellen. **Native Entscheidung** erfasst eine in OpenCode beobachtete Antwort auf eine Berechtigungsanfrage.
 
 Belege sind schreibgeschützte CodeNomad-Anmerkungen, keine nativen Nachrichten oder Berechtigungsregel-Editoren. Sie sind von nativer Vollverlaufssuche, Nachrichtenkopie und Export ausgeschlossen. Sie können während CodeNomads Offline-Zeit verpasste Entscheidungen nicht rekonstruieren; ein erfolgreiches Werkzeugergebnis ersetzt keinen fehlenden Beleg. Eine Sitzungslöschung entfernt deren Belege.
 

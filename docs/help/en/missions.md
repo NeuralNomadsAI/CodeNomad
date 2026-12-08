@@ -72,7 +72,7 @@ If a one-time Mission’s automatic start is unconfirmed, use **Check status** o
 
 ### Keep coordinator active with /goal {#coordinator-goal}
 
-**Keep coordinator active with /goal** is available for one-time Missions and off by default. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. If OpenCode restarts while the Mission is running, Missions resumes the restart-paused goal automatically (including when CodeNomad is closed, if OpenCode automations are enabled), while leaving manual, stall, or round-limit pauses untouched. The live goal status and controls appear in the Mission overview.
+**Keep coordinator active with /goal** is off by default. For a one-time Mission, set it in the creation form. For a scheduled Mission, create it in **Schedule** mode, then use **Edit selected mission** to enable it for future launches. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. If OpenCode restarts while the Mission is running, Missions resumes the restart-paused goal automatically (including when CodeNomad is closed, if OpenCode automations are enabled), while leaving manual, stall, or round-limit pauses untouched. The live goal status and controls appear in the Mission overview.
 
 ## Scheduling {#daily-schedules}
 
@@ -111,7 +111,7 @@ You can ask an agent to prepare the schedule using its current root conversation
 
 A saved policy that the editor cannot represent stays under **Stored scheduling policy** until you explicitly replace it. Review any retained end or launch limit before editing.
 
-In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before Play, change a selection or use its × button to remove it.
+In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before choosing **Start**, change a selection or use its × button to remove it.
 
 A remote branch check reads the repository you entered directly, without a local fetch. Several commits between checks produce one passage.
 

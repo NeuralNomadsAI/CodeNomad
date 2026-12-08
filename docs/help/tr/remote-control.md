@@ -69,7 +69,7 @@ Yerel sunucu parolası değiştiğinde cihaz eşleştirmeleri korunur. **Uzaktan
 ### Yerinizi kaybetmeden yeniden eşleştirin {#re-pair}
 
 1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
-2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçin. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** bölümünü açıp ilk adresin satırında **HTTPS eşleştirme bağlantısı oluştur** seçin.
+2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçeneğini kullanın. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** altında ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** seçeneğini kullanın.
 3. Bağlantıyı aynı tarayıcı profilinde açın, bekleyen sayfaya dönün ve **Bağlantıyı kontrol et** seçeneğini kullanın. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin.
@@ -97,7 +97,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Uzaktan Kontrol durumu | Eşleştirilmiş cihazlar kendi tünellerinin veya doğrudan HTTPS adreslerinin durumunu, cihaz listesini ve bekleyen erişim isteklerini görebilir. Uzaktan Kontrolü başlatmak veya durdurmak, eşleştirme bağlantısı oluşturmak ve cihaz erişimini iptal etmek için ana bilgisayara erişim gerekir. |
 | Kayıtlı sunucular ve arka uç aktarımı | Özellik ve ana bilgisayarın yetenekleri izin verdiğinde eşleştirilmiş istemciler ana bilgisayarda kayıtlı sunucuları kullanabilir ve yönetebilir. [Kayıtlı sunuculara](remote-access.md#saved-servers) bakın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
-| SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Tünel üzerinden kullanılamaz. Loopback kullanın veya ana bilgisayarda [SideCar için doğrudan HTTPS erişimini](browser-sidecars.md#register-sidecar) etkinleştirin. |
+| SideCar sayfaları ve WebSocket bağlantıları (`/sidecars/`) | Tünel her ikisini de engeller. Ana makinede **Ayarlar → SideCars** bölümündeki [**SideCars'ı HTTPS üzerinden aç**](browser-sidecars.md#register-sidecar) açılırsa, doğrudan HTTPS ile eşleştirilmiş tarayıcı ikisini de kullanabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
 | Otomasyon köprüsü | `/api/opencode-plugin/` için ana makinenin geri döngü dinleyicisini kullanın. |

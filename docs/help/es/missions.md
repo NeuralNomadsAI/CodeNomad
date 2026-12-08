@@ -72,7 +72,7 @@ Si el inicio automático de una Misión de una sola ejecución no se confirma, u
 
 ### Mantener activo al coordinador con /goal {#coordinator-goal}
 
-**Mantener activo al coordinador con /goal** está disponible para Misiones puntuales y desactivado por defecto. Activado, al iniciar la Misión se activa `/goal` de OpenCode en el coordinador; pausar y reanudar la Misión pausan y reanudan ese objetivo, y finalizar o detener lo elimina. Si OpenCode se reinicia durante la ejecución, Misiones reanuda automáticamente el objetivo pausado por el reinicio (incluso con CodeNomad cerrado si las automatizaciones de OpenCode están activas), manteniendo intactas las pausas manuales, por bloqueo o por límite de rondas. El estado en vivo y los controles aparecen en el resumen de la Misión.
+**Mantener activo al coordinador con /goal** está desactivado por defecto. Para una misión única, configúralo en el formulario de creación. Para una programada, créala con **Horario** y luego usa **Editar la misión seleccionada** para activarlo en lanzamientos futuros. Si está activado, iniciar la misión activa `/goal` de OpenCode para el coordinador. Pausar o reanudar la misión hace lo mismo con el objetivo; finalizarla o detenerla lo elimina. Si OpenCode se reinicia mientras se ejecuta la misión, el objetivo pausado por el reinicio se reanuda automáticamente, incluso con CodeNomad cerrado si las automatizaciones de OpenCode están activadas. Se conservan las pausas manuales, por bloqueo o por límite de rondas. El estado y los controles del objetivo aparecen en el resumen de la misión.
 
 ## Programación {#daily-schedules}
 
@@ -111,7 +111,7 @@ Puedes pedir a un agente que prepare la programación con su conversación raíz
 
 Una política guardada que el editor no puede representar se conserva en **Política de programación guardada** hasta que la reemplaces explícitamente. Revisa las condiciones de finalización y los límites antes de editar.
 
-En **Conversaciones seguidas**, usa **Añadir conversación** y elige una conversación, para una Misión inmediata. Antes de iniciar, cambia una selección o quítala con ×.
+Para una misión inmediata, elige **Añadir conversación** en **Conversaciones seguidas** y selecciona una conversación. Antes de elegir **Iniciar**, cambia la selección o quítala con ×.
 
 La comprobación de una rama remota lee directamente el repositorio que indicaste, sin hacer un fetch local. Varios commits entre comprobaciones producen una sola ejecución.
 

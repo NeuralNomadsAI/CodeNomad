@@ -17,7 +17,7 @@
 
 1. 在主机打开**设置 → 远程访问**，展开**直接访问（局域网，高级）**。
 2. 在**监听模式**下开启**允许其他 IP 连接**并选择**确认**，然后关闭该配置的所有窗口，再重新打开 CodeNomad。
-3. 在 **可访问地址** 下确认另一台设备将使用的 HTTPS 地址。创建配对链接之前，先为该确切地址[配置受信任的 TLS](#tls)。如果使用生成的证书，请在主机上将服务器公布的 IP 或主机名加到 `CLI_TLS_SANS` 中，然后重新启动。客户端必须信任证书的 CA。
+3. 在 **可访问地址** 中确认另一台设备将使用的 HTTPS 地址。创建配对链接之前，请为该地址[配置受信任的 TLS](#tls)。如果使用生成的证书，请在主机上将公布的 IP 加入 `CLI_TLS_SANS` 并重启；客户端必须信任证书的 CA。
 4. 在 **远程控制** → **HTTPS 直接配对** 中，从 **HTTPS 地址** 选择该地址，然后选择 **创建 HTTPS 配对链接**。在 **连接其他设备** 下扫描配对二维码，或在另一台设备上打开一次性链接。隧道可以保持停止。
 5. 通过同一已配对浏览器重连时，打开原 HTTPS 地址。在 **可访问地址** 下，**显示二维码** 可显示地址供扫描，其中不含配对码。
 
@@ -56,11 +56,11 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-使用服务器公布的 HTTPS 地址[通过直接 HTTPS 配对](remote-control.md#direct-https)。反向代理必须连接 HTTPS 监听器，并转发与公布地址匹配的 `Host` 和 `Origin` 请求头。
+使用公布的 HTTPS IP 地址和端口进行[直连 HTTPS 配对](remote-control.md#direct-https)。反向代理必须连接 HTTPS 监听器，并转发与公布地址匹配的 `Host` 和 `Origin`。
 
 如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
 
-仅限主机的操作需要回环连接：SideCar 内容（`/sidecars/`）及 WebSocket、远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程代理（`/api/remote-proxy/`）、密码更改和令牌初始化。主机的**通过 HTTPS 打开 SideCars**设置会向[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)开放 SideCar 内容及 WebSocket。持有有效能力令牌时，活动预览内容（`/previews/`）可通过局域网直接访问。
+远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程窗口代理（`/api/remote-proxy/`）、更改密码和令牌初始化均使用主机回环连接。SideCar 页面（`/sidecars/`）和 WebSocket 默认也使用回环连接。若要在[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)中使用两者，请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**。隧道会阻止两者。凭有效的访问令牌，可从局域网直接访问实时预览（`/previews/`）。
 
 `/api/sidecars` 注册 API 仍可供已认证的局域网直连客户端和已配对设备使用。远程控制网页预览在主机启用时，仍可通过其能力令牌访问。 有关管理服务器和安全输入凭据，请参阅 [保存远程服务器](remote-access.md#saved-servers).
 

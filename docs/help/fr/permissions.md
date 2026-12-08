@@ -49,9 +49,9 @@ Si un autre client traite une demande, elle peut disparaître ici. Après un dé
 
 1. Cherchez **Décisions d’autorisation** à côté du contenu de transcription associé, même si les cartes d’outils natives sont masquées.
 2. Pour les décisions sans message source, ouvrez **Décisions d’autorisation de la session**.
-3. Utilisez **Charger d’autres décisions** tant que le bouton est affiché, même si une page n’ajoute aucun reçu. Utilisez **Réessayer** après un échec de lecture.
+3. Continuez à choisir **Charger d’autres décisions** tant que le bouton est affiché, même si une page n’ajoute aucun reçu. Après un échec de lecture, choisissez **Réessayer**.
 
-Les reçus enregistrent les demandes/ressources connues, la décision confirmée et le motif/la provenance disponible. **Décision dans CodeNomad**, **Décision automatique** et **Décision native** distinguent les origines observées ; un règlement natif ne prouve pas un clic utilisateur dans cette fenêtre.
+Les reçus enregistrent les demandes et ressources connues, la décision confirmée, ainsi que tout motif et toute origine disponibles. **Décision dans CodeNomad** et **Décision automatique** identifient les réponses attribuées à ces sources. **Décision native** enregistre une réponse d’autorisation observée dans OpenCode.
 
 Les reçus sont des annotations CodeNomad en lecture seule, pas des messages natifs ou des éditeurs de règles d’autorisation. Ils sont exclus de la recherche native dans tout l’historique, de la copie des messages et de l’export. Ils ne peuvent pas reconstruire les décisions manquées quand CodeNomad était hors ligne, et un résultat d’outil réussi ne remplace pas un reçu manquant. Supprimer une session retire ses reçus.
 

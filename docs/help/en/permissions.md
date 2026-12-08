@@ -49,9 +49,9 @@ If another client settles a request, it may disappear here. After a timeout or f
 
 1. Look for **Permission decisions** beside the associated transcript content, even when native tool cards are hidden.
 2. For decisions without a source message, open **Session permission decisions**.
-3. Use **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
+3. Keep choosing **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
 
-Receipts record known requests/resources, the confirmed decision and available reason/provenance. **Decision in CodeNomad**, **Automatic decision** and **Native decision** distinguish observed origins; a native settlement is not proof of a user click in this window.
+Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** and **Automatic decision** identify replies attributed to those sources. **Native decision** records a permission reply observed in OpenCode.
 
 Receipts are read-only CodeNomad annotations, not native messages or permission-rule editors. They are excluded from native full-history search, message copy and export. They cannot reconstruct decisions missed while CodeNomad was offline, and a successful tool result is not substituted for a missing receipt. Session deletion removes its receipts.
 

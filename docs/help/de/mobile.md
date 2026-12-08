@@ -25,7 +25,7 @@ Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen
 1. Öffnen Sie auf dem Host **Einstellungen** → **Remote-Zugriff** → **Fernsteuerung**. Wählen Sie **Fernsteuerung starten** oder [aktivieren Sie den Direktzugriff](remote-access.md#enable-direct-access), wählen Sie unter **Direkte HTTPS-Kopplung** eine erreichbare **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
 2. Verwenden Sie in der Android-App den Scanner neben **Serveradresse oder -link**. Auf Android und iOS können Sie dort auch den Link einfügen. Für den Browser scannen Sie den QR-Code mit der Kamera oder öffnen den Link im Browser, den Sie weiter nutzen möchten.
 
-Für den Direktzugriff müssen die gewählte Adresse erreichbar und ihr HTTPS-Zertifikat vertrauenswürdig sein. Wenn Sie Websitedaten löschen oder das Browserprofil wechseln, [koppeln Sie erneut](remote-control.md#re-pair).
+Direkter Zugriff erfordert Routing zur gewählten Adresse und vertrauenswürdiges HTTPS. Verwenden Sie in einem privaten LAN mit der generierten lokalen CA einen Browser, der ihr vertraut, und koppeln Sie native Apps über den Tunnel. Wenn Sie Websitedaten löschen oder das Browserprofil wechseln, [koppeln Sie erneut](remote-control.md#re-pair).
 
 Für ein weiteres Gerät kannst du [von einem gekoppelten Gerät aus Zugriff anfragen](remote-control.md#add-device-from-paired-one).
 

@@ -25,7 +25,7 @@ Saved servers are available from **Browse** in an empty tab and **Settings → S
 1. On the host, open **Settings → Remote Access → Remote Control**. Choose **Start Remote Control**, or [enable direct access](remote-access.md#enable-direct-access) and select a reachable **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
 2. In the Android app, use the scanner beside **Server address or link**. On Android or iOS, you can also paste the link there. For browser access, scan the QR code with your phone's camera or open the link in the browser you intend to keep using.
 
-Direct access requires routing and trusted HTTPS on the selected address. If you clear site data or switch browser profiles, [pair again](remote-control.md#re-pair).
+Direct access requires routing and trusted HTTPS on the selected address. On a private LAN with the generated local CA, use a browser that trusts that CA and pair the native apps through the tunnel. If you clear site data or switch browser profiles, [pair again](remote-control.md#re-pair).
 
 For another device, you can [request access from a paired one](remote-control.md#add-device-from-paired-one).
 

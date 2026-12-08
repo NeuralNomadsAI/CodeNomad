@@ -17,7 +17,7 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
-3. Prüfen Sie unter **Erreichbare Adressen**, welche HTTPS-Adresse das andere Gerät verwenden soll. [Richten Sie für genau diese Adresse vertrauenswürdiges TLS ein](#tls), bevor Sie einen Kopplungslink erstellen. Für ein generiertes Zertifikat nehmen Sie die angezeigte IP-Adresse oder den Hostnamen auf dem Host in `CLI_TLS_SANS` auf und starten Sie neu. Der Client muss der Zertifizierungsstelle vertrauen.
+3. Prüfen Sie unter **Erreichbare Adressen**, welche HTTPS-Adresse das andere Gerät verwendet. [Richten Sie TLS-Vertrauen ein](#tls), bevor Sie einen Kopplungslink für genau diese Adresse erstellen. Fügen Sie bei einem generierten Zertifikat die angezeigte IP auf dem Host in `CLI_TLS_SANS` ein und starten Sie neu. Der Client muss der Zertifizierungsstelle vertrauen.
 4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
 5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
 
@@ -56,11 +56,11 @@ Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeb
 
 ## Akzeptierte HTTPS-Adressen {#upgrading}
 
-Verwenden Sie eine vom Server angezeigte HTTPS-Adresse und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https). Ein Reverse-Proxy muss den HTTPS-Listener erreichen und `Host` und `Origin` passend zu einer angezeigten Adresse weiterleiten.
+Verwenden Sie die angezeigte HTTPS-IP und den Port zur [Kopplung über direktes HTTPS](remote-control.md#direct-https). Ein Reverse-Proxy muss den HTTPS-Listener nutzen und `Host` und `Origin` passend zu einer angezeigten Adresse weitergeben.
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 
-Verwenden Sie eine Loopback-Verbindung für dem Host vorbehaltene Vorgänge: SideCar-Inhalte (`/sidecars/`) und WebSockets, Fernsteuerungsverwaltung (`/api/remote-control/`), Plugin-Brücke (`/api/opencode-plugin/`), Remote-Proxys (`/api/remote-proxy/`), Passwortänderungen und Token-Ersteinrichtung. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCar-Inhalte und WebSockets für [über direktes HTTPS gekoppelte Browser](remote-control.md#direct-https) frei. Inhalte aktiver Vorschauen (`/previews/`) sind mit einem gültigen Berechtigungstoken über direkten LAN-Zugriff verfügbar.
+Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), die Plugin-Brücke (`/api/opencode-plugin/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben. Der Tunnel blockiert beides. Live-Vorschauen (`/previews/`) sind über direkten LAN-Zugriff mit gültigem Zugriffstoken verfügbar.
 
 Die Registrierungs-APIs `/api/sidecars` bleiben für authentifizierte direkte LAN-Clients und gekoppelte Geräte verfügbar. Web-Vorschauen der Fernsteuerung bleiben mit ihrem Berechtigungstoken verfügbar, solange sie auf dem Host aktiviert sind. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
 

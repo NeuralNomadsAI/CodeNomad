@@ -25,7 +25,7 @@ Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzer
 1. Ana bilgisayarda **Ayarlar** → **Uzak Erişim** → **Uzaktan Kontrol** bölümünü açın. **Uzaktan Kontrolü başlat** seçeneğini kullanın veya [doğrudan erişimi etkinleştirin](remote-access.md#enable-direct-access), **Doğrudan HTTPS eşleştirme** altında erişilebilir bir **HTTPS adresi** seçin ve **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
 2. Android uygulamasında **Sunucu adresi veya bağlantısı** yanındaki tarayıcıyı kullanın. Android ve iOS’ta bağlantıyı bu alana da yapıştırabilirsiniz. Tarayıcı için QR kodunu kamerayla tarayın veya bağlantıyı kullanmaya devam edeceğiniz tarayıcıda açın.
 
-Doğrudan erişim için seçilen adrese ağ erişimi ve güvenilir HTTPS gerekir. Site verilerini temizler veya tarayıcı profilini değiştirirseniz [yeniden eşleştirin](remote-control.md#re-pair).
+Doğrudan erişim için seçilen adrese yönlendirme ve güvenilen HTTPS gerekir. Oluşturulan yerel CA’nın kullanıldığı özel bir yerel ağda bu CA’ya güvenen bir tarayıcı kullanın ve yerel uygulamaları tünel üzerinden eşleştirin. Site verilerini temizlerseniz veya tarayıcı profilini değiştirirseniz [yeniden eşleştirin](remote-control.md#re-pair).
 
 Yeni bir cihaz eklemek için [eşleştirilmiş bir cihazdan erişim isteyin](remote-control.md#add-device-from-paired-one).
 

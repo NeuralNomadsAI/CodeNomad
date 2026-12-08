@@ -72,7 +72,7 @@ Ist der automatische Start einer einmaligen Mission unbestätigt, wählen Sie vo
 
 ### Koordinator mit /goal aktiv halten {#coordinator-goal}
 
-**Koordinator mit /goal aktiv halten** steht für einmalige Missionen bereit und ist standardmäßig aus. Aktiviert setzt der Start OpenCode `/goal` auf dem Koordinator; Pausieren und Fortsetzen der Mission pausieren und setzen das Ziel fort, Abschluss oder Stopp entfernen es. Startet OpenCode während der Ausführung neu, setzt Missions das durch den Neustart pausierte Ziel automatisch fort (bei aktivierten OpenCode-Automationen auch bei geschlossenem CodeNomad); manuelle Pausen, Stillstand und Rundenlimits bleiben unberührt. Status und Steuerung erscheinen in der Missionsübersicht.
+**Koordinator mit /goal aktiv halten** ist standardmäßig ausgeschaltet. Bei einer einmaligen Mission stellen Sie es im Erstellungsformular ein. Bei einer geplanten Mission erstellen Sie sie über **Zeitplan** und aktivieren es danach über **Ausgewählte Mission bearbeiten** für zukünftige Starts. Ist es aktiviert, setzt der Start der Mission OpenCode-`/goal` für den Koordinator. Pausieren und Fortsetzen der Mission pausiert und reaktiviert das Ziel; Beenden oder Stoppen löscht es. Startet OpenCode während der Mission neu, setzt Missions das durch den Neustart pausierte Ziel automatisch fort, bei aktivierten OpenCode-Automationen auch bei geschlossenem CodeNomad. Manuelle Pausen sowie Pausen wegen Stillstands oder Rundenlimit bleiben bestehen. Zielstatus und Aktionen stehen in der Missionsübersicht.
 
 ## Zeitplanung {#daily-schedules}
 
@@ -111,7 +111,7 @@ Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterh
 
 Ein gespeicherter Zeitplan, den der Editor nicht darstellen kann, bleibt unter **Gespeicherte Zeitplanung**, bis Sie ihn ausdrücklich ersetzen. Prüfen Sie Endbedingung und Startlimit vor der Bearbeitung.
 
-Wählen Sie unter **Verfolgte Gespräche** mit **Gespräch hinzufügen** ein Gespräch aus, für eine sofortige Mission. Ändern Sie die Auswahl vor dem Start oder entfernen Sie sie mit ×.
+Wählen Sie für eine sofortige Mission unter **Verfolgte Gespräche** die Schaltfläche **Gespräch hinzufügen** und dann eine Unterhaltung. Ändern Sie vor **Starten** bei Bedarf die Auswahl oder entfernen Sie sie mit ×.
 
 Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne lokalen Fetch. Mehrere Commits zwischen zwei Prüfungen lösen einen einzigen Durchlauf aus.
 
