@@ -199,7 +199,8 @@ impl Reader {
         stream_lost: bool,
     ) {
         self.activity = None;
-        self.reconnect_sync_pending = true;
+        // A settled historical window keeps its page and does not request a live sync.
+        self.reconnect_sync_pending = !self.gap || self.resume_pending;
         self.settling = false;
         self.last_taken = None;
         self.discard_deferred_sync();

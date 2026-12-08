@@ -617,11 +617,8 @@ impl Cache {
     pub(super) fn agent(&self) -> Option<&agent::Ui> {
         self.agent.as_ref()
     }
-    pub(super) fn session_working(&self) -> Option<bool> {
-        (!self.stream_offline && !self.phase.reconnecting()).then(|| {
-            self.phase == Phase::Streaming
-                || self.agent.as_ref().is_some_and(|a| a.online && a.running)
-        })
+    pub(super) fn is_session_working(&self) -> bool {
+        self.phase == Phase::Streaming || self.agent.as_ref().is_some_and(|a| a.online && a.running)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn has_wake_lock_eligible_work(&self) -> bool {

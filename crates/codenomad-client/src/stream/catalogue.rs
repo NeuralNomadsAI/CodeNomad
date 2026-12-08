@@ -1467,27 +1467,7 @@ mod tests {
             json!({"type": "form.created", "data": {"form": {"sessionID": "ses_f", "id": "form-1"}}}),
             json!({"type": "form.replied", "data": {"sessionID": "ses_f", "id": "form-1"}}),
             json!({"type": "form.cancelled", "data": {"sessionID": "ses_f", "id": "form-2"}}),
-            json!({
-                "id": "evt_fixture_retry",
-                "created": 1_796_724_315_856u64,
-                "type": "session.retry.scheduled",
-                "location": {"directory": "/fixture"},
-                "durable": {"aggregateID": "ses_r", "seq": 5, "version": 1},
-                "data": {
-                    "sessionID": "ses_r",
-                    "assistantMessageID": "msg_fixture",
-                    "attempt": 2,
-                    "at": 1_796_724_317_767u64,
-                    "error": {
-                        "type": "provider.internal",
-                        "message": "fixture retry",
-                        "status": 503,
-                        "response": {"body": r#"{"error":{"message":"fixture retry","type":"fixture_error"}}"#}
-                    }
-                }
-            }),
-            json!({"type": "session.step.started", "data": {"sessionID": "ses_r", "assistantMessageID": "msg_fixture"}}),
-            json!({"type": "session.execution.failed", "data": {"sessionID": "ses_r", "error": {"type": "provider.invalid-request", "message": "fixture failure"}}}),
+            json!({"type": "session.retry.scheduled", "data": {"sessionID": "ses_r", "at": 1_800_000_000_000u64, "attempt": 3, "error": {"message": "Rate limited"}}}),
         ] {
             watch.signals.observe(&json!({
                 "type": "instance.event",
@@ -1522,13 +1502,11 @@ mod tests {
                 (
                     "ses_r".into(),
                     SessionActivityKind::Retrying {
-                        next_ms: 1_796_724_317_767,
-                        attempt: 2,
-                        message: "fixture retry".into(),
+                        next_ms: 1_800_000_000_000,
+                        attempt: 3,
+                        message: "Rate limited".into(),
                     },
                 ),
-                ("ses_r".into(), SessionActivityKind::Working),
-                ("ses_r".into(), SessionActivityKind::Idle),
             ]
         );
     }

@@ -314,6 +314,52 @@ fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dia
 }
 
 #[test]
+fn palette_undo_waits_for_the_reconnect_refresh() {
+    use crate::transport::Event;
+
+    let mut s = active_session_state("http://127.0.0.1:9/");
+    let (mut reader, lane) = crate::chat::reader::Reader::fixture_open();
+    reader.install(false);
+    s.reader = Some(reader);
+    s.phase = crate::Phase::Ready;
+    let (out, incoming) = codenomad_client::bounded(4);
+    s.incoming = Some(incoming);
+    let undo_enabled = |s: &State| {
+        commands::collect(s)
+            .into_iter()
+            .find(|item| item.id == "undo")
+            .is_some_and(|item| !item.disabled)
+    };
+    assert!(undo_enabled(&s));
+
+    out.try_send(Event::ConnectionLost).unwrap();
+    out.try_send(Event::UpstreamReady).unwrap();
+    out.try_send(Event::AgentHint(true)).unwrap();
+    assert!(crate::chat::events::poll_chat(&mut s, 8));
+    assert!(s.phase == crate::Phase::Ready);
+    assert!(!undo_enabled(&s));
+
+    lane.events
+        .try_send((
+            0,
+            0,
+            Event::ReaderSync {
+                page: crate::history::Page {
+                    rows: s.messages.clone(),
+                    older: None,
+                    newer: None,
+                    running: false,
+                    user_file_references: false,
+                },
+                version: 1,
+            },
+        ))
+        .unwrap();
+    assert!(crate::chat::events::poll_chat(&mut s, 8));
+    assert!(undo_enabled(&s));
+}
+
+#[test]
 fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     execute_session_commands(false);
 }

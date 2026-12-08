@@ -487,19 +487,6 @@ impl Tracker {
         known_parent: Option<Option<&str>>,
         now: f64,
     ) {
-        if let Some(marker) = self.sessions.get_mut(session_id) {
-            marker.retry = None;
-        }
-        self.observe_bound_idle(session_id, known_parent, now);
-    }
-
-    /// A bound tab observes execution state; native events and retry recovery own backoff.
-    pub(super) fn observe_bound_idle(
-        &mut self,
-        session_id: &str,
-        known_parent: Option<Option<&str>>,
-        now: f64,
-    ) {
         let obs = codenomad_client::stream::pending_observation();
         self.record_recent_activity(session_id, obs);
         if !self.sessions.contains_key(session_id) {
@@ -512,6 +499,7 @@ impl Tracker {
         let Some(entry) = self.sessions.get_mut(session_id) else {
             return;
         };
+        entry.retry = None;
         entry.activity_observed = obs;
         if entry.working {
             entry.working = false;

@@ -480,7 +480,7 @@ fn poll_hydrates_active_sessions_on_initial_load_and_after_stream_reconnect() {
 }
 
 #[test]
-fn reconnect_clears_a_retry_as_soon_as_native_activity_confirms_absence() {
+fn reconnect_expired_retry_after_confirmed_absence_does_not_become_permanent_working() {
     let mut tracker = Tracker::default();
     tracker.observe_retrying(
         "ses_retry_done",
@@ -503,7 +503,8 @@ fn reconnect_clears_a_retry_as_soon_as_native_activity_confirms_absence() {
         Some(SessionRowStatus::Retrying { .. })
     ));
 
-    // A complete read proves the session is idle even if the original backoff has time left.
+    // Complete hydration finishes before the retry expires and proves `ses_retry_done` is
+    // no longer active. Retry display stays until expiry, then clears instead of becoming Working.
     let started = codenomad_client::stream::pending_observation();
     let complete_empty = codenomad_client::catalog::ActiveSessions {
         ids: HashSet::new(),
@@ -511,20 +512,20 @@ fn reconnect_clears_a_retry_as_soon_as_native_activity_confirms_absence() {
         next_cursor: None,
         had_unresolved: false,
     };
-    let partial = codenomad_client::catalog::ActiveSessions {
-        complete: false,
-        ..complete_empty.clone()
-    };
-    assert!(!tracker.apply_active_snapshot(&partial, started, 12.0, true, |_| Some(None)));
-    assert!(matches!(
-        tracker.row_status("ses_retry_done", 12.0, true),
-        Some(SessionRowStatus::Retrying { .. })
-    ));
-    assert!(tracker.apply_active_snapshot(&complete_empty, started, 12.0, true, |_| Some(None)));
+    tracker.apply_active_snapshot(&complete_empty, started, 12.0, true, |_| Some(None));
+    assert!(
+        matches!(
+            tracker.row_status("ses_retry_done", 12.0, true),
+            Some(SessionRowStatus::Retrying { .. })
+        ),
+        "retry display must remain intact until its timer expires"
+    );
+    let (changed, _) = tracker.poll_retry_deadlines(16.0);
+    assert!(changed);
     assert_eq!(
-        tracker.row_status("ses_retry_done", 12.0, true),
+        tracker.row_status("ses_retry_done", 16.0, true),
         None,
-        "confirmed idle must clear retained provider backoff"
+        "expired retry after confirmed absence must clear cleanly instead of becoming a permanent Working badge"
     );
 }
 

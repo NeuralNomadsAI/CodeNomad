@@ -158,19 +158,15 @@ pub(super) fn observe_bound_tab(
         return;
     };
     let working = if active {
-        (!s.stream_offline && !s.phase.reconnecting()).then(|| {
-            !s.screen.is_launcher()
-                && (s.phase == Phase::Streaming
-                    || s.agent.as_ref().is_some_and(|a| a.online && a.running))
-        })
+        !s.screen.is_launcher()
+            && (s.phase == Phase::Streaming
+                || s.agent.as_ref().is_some_and(|a| a.online && a.running))
     } else {
         entry
             .cache
             .as_ref()
-            .map_or(Some(false), crate::workspace::cache::Cache::session_working)
+            .is_some_and(crate::workspace::cache::Cache::is_session_working)
     };
-    // Keep the last observation through a gap so a later idle still registers as a transition.
-    let Some(working) = working else { return };
     let previous = entry
         .idle_markers
         .bound_working
@@ -190,7 +186,7 @@ pub(super) fn observe_bound_tab(
     } else if !working && previous == Some(true) {
         entry
             .idle_markers
-            .observe_bound_idle(session_id, known_parent, now);
+            .observe_idle(session_id, known_parent, now);
     }
 }
 

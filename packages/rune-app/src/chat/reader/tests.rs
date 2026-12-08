@@ -376,12 +376,16 @@ fn streaming_step_started_ahead_of_reader_sync_never_wedges_composer() {
 
 #[test]
 fn connected_live_session_recovers_before_the_transcript_refresh() {
+    use crate::chat::message_actions::{can_delete_parts, can_fork, can_revert};
+    use crate::transport::{Command, HistoryEdge};
+
     let mut state = init();
     state.show_chat();
     let (mut reader, lane) = Reader::open();
     reader.install(false);
     state.reader = Some(reader);
     state.phase = Phase::Ready;
+    state.can_older = true;
     let user_row = |id| {
         crate::history::decode_message(&serde_json::json!({
             "id": id, "type": "user", "text": "Previous turn",
@@ -393,8 +397,12 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
     let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     backend.workspace = "workspace".into();
     backend.session = "session".into();
+    state
+        .transcript_display
+        .messages
+        .seed_backend(backend.clone());
     state.composer.picker.bind(backend);
-    let (commands, _input) = bounded(1);
+    let (commands, input) = bounded(1);
     state.commands = Some(commands);
     let (out, incoming) = bounded(4);
     state.incoming = Some(incoming);
@@ -404,6 +412,7 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
     state.agent = Some(agent);
     state.draft = rune::edit::TextEdit::new("/undo");
     assert!(crate::composer::can_send(&state));
+    assert!(can_fork(&state) && can_revert(&state) && can_delete_parts(&state));
 
     out.try_send(Event::ConnectionLost).unwrap();
     assert!(poll_chat(&mut state, 8));
@@ -418,6 +427,12 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
         !crate::composer::can_send(&state),
         "/undo needs a fresh tail"
     );
+    assert!(!can_fork(&state) && !can_revert(&state) && !can_delete_parts(&state));
+    assert!(!older(&mut state));
+    assert!(!request_page(&mut state, HistoryEdge::Oldest));
+    assert!(input.is_empty());
+    assert!(!state.paging && !state.history_error);
+    assert!(state.transcript_display.timeline.page_retry.is_none());
     state.draft = rune::edit::TextEdit::new("Follow-up");
     assert!(crate::composer::can_send(&state));
 
@@ -428,7 +443,7 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
             Event::ReaderSync {
                 page: crate::history::Page {
                     rows: vec![user_row("cached"), user_row("newer")],
-                    older: None,
+                    older: Some(serde_json::json!({"kind": "before", "messageID": "cached"})),
                     newer: None,
                     running: false,
                     user_file_references: false,
@@ -441,6 +456,12 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
     assert_eq!(state.messages.last().unwrap().id, "newer");
     state.draft = rune::edit::TextEdit::new("/undo");
     assert!(crate::composer::can_send(&state));
+    assert!(can_fork(&state) && can_revert(&state) && can_delete_parts(&state));
+    assert!(older(&mut state));
+    assert!(matches!(
+        input.try_recv().unwrap(),
+        Command::Page(HistoryEdge::Before, _)
+    ));
 }
 
 #[test]
