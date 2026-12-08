@@ -507,7 +507,7 @@ async fn explicit_start_remains_visible_and_cancellable_with_another_lease_owner
     assert_eq!(cancelled.status(), Status::BAD_GATEWAY);
     assert_eq!(cancelled.json::<Value>().await.unwrap()["error"], "Remote Control was stopped");
     assert!(app.remote_control.ingress_port().is_none());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "1001");
+    assert!(!file.exists(), "cancelled takeover releases the lease it acquired");
 
     let active = Uuid::new_v4();
     let start = tokio::spawn(make_start(active).send());
@@ -759,6 +759,7 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
                 target: "127.0.0.1:9".into(),
                 api: Some(raw.into()),
                 on_origin: Arc::new(|_| {}),
+                owns_lease: Arc::new(|| true),
                 cancel: CancellationToken::new(),
             },
             None,
@@ -822,6 +823,7 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
             on_origin: Arc::new(move |url| {
                 *origin_ref.lock().unwrap() = Some(url);
             }),
+            owns_lease: Arc::new(|| true),
             cancel: CancellationToken::new(),
         },
         Some(storage.clone()),
@@ -841,6 +843,7 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
             target: "127.0.0.1:12345".into(),
             api: Some(format!("http://{ok_addr}")),
             on_origin: Arc::new(|_| {}),
+            owns_lease: Arc::new(|| true),
             cancel: CancellationToken::new(),
         },
         Some(storage),
@@ -860,6 +863,100 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
     }
     assert!(bridge_closed.load(Ordering::SeqCst), "session.close() must tear down the bridge connection");
     ok_server.abort();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn losing_opentunnel_bridge_stops_without_reconnecting_on_lease_loss() {
+    use std::sync::atomic::AtomicUsize;
+
+    let dir = crate::shared::test_dir("rc-opentunnel-lease-loss");
+    let storage = opentunnel::Storage::at(dir.clone());
+    let cert = rcgen::generate_simple_self_signed(vec!["*.mock.opentunnel.test".to_owned()]).unwrap();
+    let identity = opentunnel::Identity {
+        id: "tun_mock".into(),
+        hostname: "mock.opentunnel.test".into(),
+        token: "tok_mock".into(),
+        private_key: cert.key_pair.serialize_pem(),
+        certificate: cert.cert.pem(),
+        chain: String::new(),
+        certificate_expiry: "2099-01-01T00:00:00Z".into(),
+    };
+    storage.save("default", &identity).unwrap();
+
+    // Case 1: relay drops the WebSocket after lease loss -> session stops and never reconnects.
+    let drop_signal = Arc::new(Notify::new());
+    let connects = Arc::new(AtomicUsize::new(0));
+    let (addr, server, bridge_closed) = spawn_mock_bridge(
+        identity.certificate.clone(),
+        MockBridgeMode::DropOnSignal("codenomad-loss01".into(), drop_signal.clone(), connects.clone()),
+    )
+    .await;
+    let owns = Arc::new(AtomicBool::new(true));
+    let owns_check = owns.clone();
+    let session = open_opentunnel(
+        OpenRequest {
+            route: "codenomad-loss01".into(),
+            target: "127.0.0.1:12345".into(),
+            api: Some(format!("http://{addr}")),
+            on_origin: Arc::new(|_| {}),
+            owns_lease: Arc::new(move || owns_check.load(Ordering::SeqCst)),
+            cancel: CancellationToken::new(),
+        },
+        Some(storage.clone()),
+    )
+    .await
+    .expect("session must attach");
+    assert_eq!(connects.load(Ordering::SeqCst), 1);
+    let closed_rx = session.take_closed().expect("closed_rx must be present");
+
+    owns.store(false, Ordering::SeqCst);
+    drop_signal.notify_one();
+    let reason = tokio::time::timeout(Duration::from_secs(3), closed_rx)
+        .await
+        .expect("losing bridge must stop promptly")
+        .expect("closed_tx must send");
+    assert!(reason.is_none(), "lease-loss stop carries no fatal error: {reason:?}");
+    assert_eq!(session.state(), TunnelState::Stopped);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(connects.load(Ordering::SeqCst), 1, "losing bridge must not reconnect");
+    assert!(bridge_closed.load(Ordering::SeqCst));
+    server.abort();
+
+    // Case 2: lease lost while bridge is still connected -> session proactively closes without waiting for drop.
+    let (addr2, server2, bridge_closed2) =
+        spawn_mock_bridge(identity.certificate.clone(), MockBridgeMode::Attach("codenomad-loss02".into())).await;
+    let owns2 = Arc::new(AtomicBool::new(true));
+    let owns2_check = owns2.clone();
+    let session2 = open_opentunnel(
+        OpenRequest {
+            route: "codenomad-loss02".into(),
+            target: "127.0.0.1:12345".into(),
+            api: Some(format!("http://{addr2}")),
+            on_origin: Arc::new(|_| {}),
+            owns_lease: Arc::new(move || owns2_check.load(Ordering::SeqCst)),
+            cancel: CancellationToken::new(),
+        },
+        Some(storage),
+    )
+    .await
+    .expect("session2 must attach");
+    let closed_rx2 = session2.take_closed().expect("closed_rx2 must be present");
+    owns2.store(false, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(3), closed_rx2)
+        .await
+        .expect("proactive lease-loss close must finish")
+        .expect("closed_tx2 must send");
+    assert_eq!(session2.state(), TunnelState::Stopped);
+    for _ in 0..50 {
+        if bridge_closed2.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(bridge_closed2.load(Ordering::SeqCst), "losing bridge must close its open socket");
+    server2.abort();
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1454,6 +1551,7 @@ async fn start_timeout_during_slow_stop_still_releases_lease_when_stop_finishes(
 enum MockBridgeMode {
     FatalAttach,
     Attach(String),
+    DropOnSignal(String, Arc<Notify>, Arc<std::sync::atomic::AtomicUsize>),
 }
 
 async fn spawn_mock_bridge(
@@ -1533,6 +1631,21 @@ async fn spawn_mock_bridge(
                                     Ok(_) => {}
                                 }
                             }
+                            closed_c.store(true, Ordering::SeqCst);
+                        }
+                        MockBridgeMode::DropOnSignal(route, drop_signal, connects) => {
+                            connects.fetch_add(1, Ordering::SeqCst);
+                            let msg = serde_json::to_string(&json!({
+                                "type": "attached",
+                                "session": "ses_mock",
+                                "routes": [route],
+                                "heartbeat_ms": 15000,
+                                "idle_timeout_ms": 45000
+                            }))
+                            .unwrap();
+                            let _ = write_ws_text(&mut sock, &msg).await;
+                            drop_signal.notified().await;
+                            let _ = sock.shutdown().await;
                             closed_c.store(true, Ordering::SeqCst);
                         }
                     }

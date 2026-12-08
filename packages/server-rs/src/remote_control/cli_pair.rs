@@ -29,14 +29,14 @@ use crate::{
     settings::document::Location,
 };
 
-use super::{Manager, tunnel::START_TIMEOUT};
+use super::{Manager, lease::OwnerLease, tunnel::START_TIMEOUT};
 
 const PATH: &str = "/api/remote-control/local-pair";
 const PROOF: &str = "x-codenomad-local-pair";
 const RECORD: &str = "remote-control-cli.json";
 const MAX_REPLY: usize = 32 * 1024;
 const MAX_REQUEST: usize = 1024;
-const NO_SERVER: &str = "No running Remote Control tunnel for this configuration";
+pub(super) const NO_SERVER: &str = "No running Remote Control tunnel for this configuration";
 const WRITE_UNCONFIRMED: &str =
     "Invitation change outcome is unknown. Check with `codenomad-rs pair --invites` using the same configuration.";
 
@@ -81,21 +81,33 @@ impl Record {
 pub(super) struct Registration {
     path: PathBuf,
     record: Record,
+    lease: OwnerLease,
 }
 
 impl Registration {
-    pub(super) fn publish(data: &Path, port: u16) -> io::Result<Self> {
+    pub(super) fn publish(lease: &OwnerLease, data: &Path, port: u16) -> io::Result<Self> {
+        let _guard = lease.lock_mutex_file()?;
+        if !lease.is_owner() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Remote Control lease is held by another process",
+            ));
+        }
         let path = data.join(RECORD);
         let record = Record { port, secret: random()? };
         auth::tls::write_private(&path, &serde_json::to_vec(&record)?)?;
-        Ok(Self { path, record })
+        Ok(Self { path, record, lease: lease.clone() })
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        // The tunnel's launch lease is still held while its registration is removed.
-        let _ = fs::remove_file(&self.path);
+        let Ok(_guard) = self.lease.lock_mutex_file() else {
+            return;
+        };
+        if read_record_file(&self.path).is_ok_and(|current| bool::from(current.secret.ct_eq(&self.record.secret))) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -235,6 +247,10 @@ pub async fn command(location: &Location, operation: Operation) -> Result<(), St
     }
 }
 
+fn read_record_file(path: &Path) -> io::Result<Record> {
+    serde_json::from_reader(File::open(path)?.take(1024)).map_err(io::Error::from)
+}
+
 fn read_record(data: &Path) -> io::Result<Record> {
     let path = data.join(RECORD);
     let metadata = fs::symlink_metadata(&path)?;
@@ -249,7 +265,7 @@ fn read_record(data: &Path) -> io::Result<Record> {
             return Err(io::Error::other("Registration must be readable by the server user only"));
         }
     }
-    serde_json::from_reader(File::open(path)?.take(1024)).map_err(io::Error::from)
+    read_record_file(&path)
 }
 
 async fn request(record: &Record, operation: &Operation) -> Result<Value, String> {

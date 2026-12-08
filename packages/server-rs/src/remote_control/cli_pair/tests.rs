@@ -272,11 +272,33 @@ async fn invitations_survive_lease_handoff_and_redeem_once_through_tunnel() {
 
 #[tokio::test]
 async fn local_pair_registration_follows_the_tunnel_lease() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     let dir = crate::shared::test_dir("rc-cli-owner");
     let plain = backend(&dir, 10001);
     let owner = backend(&dir, 10002);
+    let owner_closed = Arc::new(AtomicBool::new(false));
+    let owner_closed_hook = owner_closed.clone();
+    owner.remote_control.set_opener(Arc::new(move |req| {
+        let closed_out = owner_closed_hook.clone();
+        Box::pin(async move {
+            let (tunnel, closed) = FakeTunnel::live(&req.route);
+            (req.on_origin)(tunnel.url().to_owned());
+            tokio::spawn(async move {
+                loop {
+                    if closed.load(Ordering::SeqCst) {
+                        closed_out.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            });
+            Ok(tunnel as Arc<dyn TunnelSession>)
+        })
+    }));
     for (app, pid) in [(&plain, 1), (&owner, 2)] {
         app.remote_control.set_lease(OwnerLease::with_hooks(dir.join("remote-control.owner"), pid, Arc::new(|_| true)));
+        app.remote_control.set_lease_poll(Duration::from_millis(20));
     }
 
     plain.remote_control.resume(&plain).await;
@@ -285,16 +307,26 @@ async fn local_pair_registration_follows_the_tunnel_lease() {
     assert_eq!(read_record(&dir).unwrap().port, owner.port);
 
     assert!(plain.remote_control.start_at_launch(&plain).await.is_err());
-    // An explicit Start is still allowed to run without the launch lease.
+    // Explicit Start takes over the lease and CLI registration; the previous owner stops cleanly.
     plain.remote_control.start(&plain, None).await.unwrap();
-    assert!(plain.remote_control.state.lock().unwrap().cli_pairing.is_none());
-    assert_eq!(read_record(&dir).unwrap().port, owner.port);
-    plain.remote_control.shutdown(&plain).await;
-    assert_eq!(read_record(&dir).unwrap().port, owner.port);
+    assert!(plain.remote_control.state.lock().unwrap().cli_pairing.is_some());
+    assert_eq!(read_record(&dir).unwrap().port, plain.port);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while owner.remote_control.is_tunnel_active() || !owner_closed.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .expect("previous owner must stop and close its bridge after lease takeover");
+    assert_eq!(owner.remote_control.status(&owner, true)["state"], "stopped");
+    assert!(owner.remote_control.status(&owner, true).get("error").is_none());
+    assert!(owner.remote_control.state.lock().unwrap().cli_pairing.is_none());
+    assert_eq!(read_record(&dir).unwrap().port, plain.port);
 
-    owner.remote_control.stop(&owner).await.unwrap();
+    plain.remote_control.stop(&plain).await.unwrap();
     assert!(!dir.join(RECORD).exists());
     let successor = backend(&dir, 10003);
+    successor.remote_control.set_lease(OwnerLease::with_hooks(dir.join("remote-control.owner"), 3, Arc::new(|_| true)));
     successor.remote_control.start_at_launch(&successor).await.unwrap();
     assert_eq!(read_record(&dir).unwrap().port, successor.port);
     successor.remote_control.shutdown(&successor).await;
@@ -303,6 +335,98 @@ async fn local_pair_registration_follows_the_tunnel_lease() {
     for app in [plain, owner, successor] {
         app.remote_control.attach_router(Router::new());
     }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn explicit_start_takeover_keeps_pair_and_exchange_in_owner_and_stop_invalidates_codes() {
+    use serde_json::json;
+
+    let dir = crate::shared::test_dir("rc-cli-takeover-exchange");
+    let listen = |pid| {
+        let dir = &dir;
+        async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let app = backend(dir, listener.local_addr().unwrap().port());
+            app.remote_control.set_lease(OwnerLease::with_hooks(
+                dir.join("remote-control.owner"),
+                pid,
+                Arc::new(|_| true),
+            ));
+            app.remote_control.set_lease_poll(Duration::from_millis(20));
+            let ingress_router = auth::remote_routes()
+                .layer(axum::middleware::from_fn_with_state((app.clone(), None), auth::remote::admit))
+                .with_state(app.clone());
+            app.remote_control.attach_router(ingress_router);
+            let stop = CancellationToken::new();
+            let server = tokio::spawn(crate::shared::serve_local(
+                listener,
+                routes().with_state(app.clone()),
+                stop.clone(),
+                || {},
+            ));
+            (app, stop, server)
+        }
+    };
+
+    let (owner_a, stop_a, server_a) = listen(101).await;
+    let (owner_b, stop_b, server_b) = listen(202).await;
+
+    owner_a.remote_control.start_at_launch(&owner_a).await.unwrap();
+    let old_record_a = read_record(&dir).unwrap();
+    assert_eq!(old_record_a.port, owner_a.port);
+
+    // Process B explicitly starts Remote Control and takes over the lease and CLI pair target.
+    owner_b.remote_control.start(&owner_b, None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while owner_a.remote_control.is_tunnel_active() || owner_a.remote_control.ingress_port().is_some() {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .expect("losing process must tear down its tunnel and ingress");
+    assert_eq!(fs::read_to_string(dir.join("remote-control.owner")).unwrap(), "202");
+    assert!(request(&old_record_a, &Operation::Pair).await.is_err());
+
+    // `codenomad-rs pair` and the pairing exchange both stay in the owning process (B).
+    let record_b = read_record(&dir).unwrap();
+    assert_eq!(record_b.port, owner_b.port);
+    let pair_reply = request(&record_b, &Operation::Pair).await.unwrap();
+    let link = reqwest::Url::parse(pair_reply["url"].as_str().unwrap()).unwrap();
+    let origin = link.origin().ascii_serialization();
+    let host_header = link.host_str().unwrap().to_owned();
+    let code = link.fragment().unwrap().to_owned();
+    let ingress_port_b = owner_b.remote_control.ingress_port().unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let redeem = |port: u16, code: &str| {
+        client
+            .post(format!("http://127.0.0.1:{port}/api/remote-control/pair"))
+            .header(header::HOST, &host_header)
+            .header(header::ORIGIN, &origin)
+            .json(&json!({"code": code}))
+            .send()
+    };
+    let paired = redeem(ingress_port_b, &code).await.unwrap();
+    assert_eq!(paired.status(), StatusCode::OK);
+    assert!(paired.headers().get(header::SET_COOKIE).is_some());
+    assert_eq!(redeem(ingress_port_b, &code).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    // A code issued before Stop is invalid after Stop (even if started again).
+    let before_stop = request(&record_b, &Operation::Pair).await.unwrap();
+    let stale_code = reqwest::Url::parse(before_stop["url"].as_str().unwrap()).unwrap().fragment().unwrap().to_owned();
+    owner_b.remote_control.stop(&owner_b).await.unwrap();
+    assert!(!dir.join(RECORD).exists());
+    assert!(!dir.join("remote-control.owner").exists());
+    owner_b.remote_control.start(&owner_b, None).await.unwrap();
+    let restarted_port = owner_b.remote_control.ingress_port().unwrap();
+    assert_eq!(redeem(restarted_port, &stale_code).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    owner_b.remote_control.shutdown(&owner_b).await;
+    owner_a.remote_control.shutdown(&owner_a).await;
+    stop_b.cancel();
+    stop_a.cancel();
+    let _ = server_b.await;
+    let _ = server_a.await;
     let _ = fs::remove_dir_all(dir);
 }
 

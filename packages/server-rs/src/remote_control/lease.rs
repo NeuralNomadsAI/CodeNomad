@@ -53,6 +53,14 @@ impl OwnerLease {
         false
     }
 
+    /// Takes over the lease even when another live backend holds it.
+    pub fn acquire_takeover(&self) -> bool {
+        let Ok(_guard) = self.lock_mutex_file() else {
+            return false;
+        };
+        crate::auth::tls::write_private(&self.file, self.pid.to_string().as_bytes()).is_ok()
+    }
+
     /// Releases the lease only if this backend still owns it.
     pub fn release(&self) {
         let Ok(_guard) = self.lock_mutex_file() else {
@@ -76,6 +84,21 @@ impl OwnerLease {
         let lease = self.clone();
         tokio::task::spawn_blocking(move || {
             let acquired = lease.try_acquire();
+            (guard, acquired)
+        })
+        .await
+        .ok()
+    }
+
+    /// Non-blocking async wrapper around `acquire_takeover` that keeps `guard` held inside the
+    /// blocking task until the OS lock acquisition completes.
+    pub async fn acquire_takeover_guarded(
+        &self,
+        guard: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Option<(tokio::sync::OwnedMutexGuard<()>, bool)> {
+        let lease = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let acquired = lease.acquire_takeover();
             (guard, acquired)
         })
         .await

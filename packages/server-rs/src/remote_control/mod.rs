@@ -44,6 +44,7 @@ struct ActiveTunnel {
     hostname: String,
     url: String,
     session: Arc<dyn TunnelSession>,
+    watch_cancel: CancellationToken,
 }
 
 struct InFlightStart {
@@ -76,7 +77,11 @@ struct ManagerState {
 impl ManagerState {
     fn take_tunnel(&mut self) -> Option<Arc<ActiveTunnel>> {
         self.cli_pairing = None;
-        self.tunnel.take()
+        let tunnel = self.tunnel.take();
+        if let Some(active) = &tunnel {
+            active.watch_cancel.cancel();
+        }
+        tunnel
     }
 
     fn register_closing(&mut self, rx: watch::Receiver<bool>) -> (u64, Option<watch::Receiver<bool>>) {
@@ -226,6 +231,8 @@ pub struct Manager {
     api: Rw<Option<String>>,
     #[cfg(test)]
     prior_wait: Rw<Duration>,
+    #[cfg(test)]
+    lease_poll: Rw<Duration>,
 }
 
 impl Manager {
@@ -240,6 +247,8 @@ impl Manager {
             api: Rw::new(crate::config::remote_control_api()),
             #[cfg(test)]
             prior_wait: Rw::new(Duration::from_secs(15)),
+            #[cfg(test)]
+            lease_poll: Rw::new(Duration::from_millis(250)),
         }
     }
 
@@ -284,6 +293,17 @@ impl Manager {
         }
     }
 
+    fn lease_poll(&self) -> Duration {
+        #[cfg(test)]
+        {
+            *self.lease_poll.read().unwrap()
+        }
+        #[cfg(not(test))]
+        {
+            Duration::from_millis(250)
+        }
+    }
+
     pub fn attach_router(&self, router: axum::Router) {
         self.ingress.attach_router(router);
     }
@@ -293,14 +313,15 @@ impl Manager {
     }
 
     fn register_cli_pairing(&self, app: &Shared, state: &mut ManagerState) {
+        let lease = self.lease.read().unwrap().clone();
         if state.cli_pairing_enabled
             && state.enabled
             && state.tunnel.is_some()
             && state.cli_pairing.is_none()
-            && self.lease.read().unwrap().is_owner()
+            && lease.is_owner()
         {
             // The state lock keeps publication ordered with Stop and lease release.
-            match cli_pair::Registration::publish(&app.data, app.port) {
+            match cli_pair::Registration::publish(&lease, &app.data, app.port) {
                 Ok(registration) => state.cli_pairing = Some(registration),
                 Err(err) => eprintln!("Local pair command unavailable: {err}"),
             }
@@ -326,14 +347,14 @@ impl Manager {
         *self.prior_wait.write().unwrap() = timeout;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_lease_poll(&self, interval: Duration) {
+        *self.lease_poll.write().unwrap() = interval;
+    }
+
     pub fn is_tunnel_active(&self) -> bool {
         let state = self.state.lock().unwrap();
         state.enabled && state.tunnel.is_some()
-    }
-
-    pub fn tunnel_url(&self) -> Option<String> {
-        let state = self.state.lock().unwrap();
-        (state.enabled).then(|| state.tunnel.as_ref().map(|t| t.url.clone())).flatten()
     }
 
     pub(crate) fn with_active_tunnel<T>(&self, origin: &str, action: impl FnOnce() -> T) -> Option<T> {
@@ -351,12 +372,41 @@ impl Manager {
     }
 
     fn issue_cli_pairing(app: &Shared, state: &ManagerState) -> Result<Value, &'static str> {
+        if !app.remote_control.lease.read().unwrap().is_owner() {
+            return Err(cli_pair::NO_SERVER);
+        }
         let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
         let mut devices = devices.lock().unwrap();
         if devices.disabled_by_admin {
             return Err(REMOTE_CONTROL_DISABLED);
         }
         devices.issue_tunnel(Self::cli_tunnel_url(state)?).map_err(|_| "Pairing unavailable")
+    }
+
+    pub(crate) fn issue_tunnel_pairing(&self, app: &Shared) -> Result<Value, (Status, Value)> {
+        let Some(devices) = &app.devices else {
+            return Err((Status::SERVICE_UNAVAILABLE, json!({"error": "Service unavailable"})));
+        };
+        let state = self.state.lock().unwrap();
+        let owns = self.lease.read().unwrap().is_owner();
+        let tunnel_url = (state.enabled && !state.shutting_down && owns)
+            .then(|| state.tunnel.as_ref().map(|t| t.url.clone()))
+            .flatten();
+        let mut d = devices.lock().unwrap();
+        if d.disabled_by_admin {
+            return Err((
+                Status::FORBIDDEN,
+                json!({"error": REMOTE_CONTROL_DISABLED, "code": "remote_control_disabled"}),
+            ));
+        }
+        let base = if let Some(url) = tunnel_url {
+            url
+        } else if d.ingress {
+            d.origin.clone()
+        } else {
+            return Err((Status::CONFLICT, json!({"error": "Remote Control is not connected"})));
+        };
+        d.issue_tunnel(&base).map_err(|_| (Status::SERVICE_UNAVAILABLE, json!({"error": "Pairing unavailable"})))
     }
 
     pub fn tunnel_hostname(&self) -> Option<String> {
@@ -490,7 +540,7 @@ impl Manager {
             if d.disabled_by_admin {
                 return Err(StartError::Disabled);
             }
-            if state.enabled && d.starts_on_launch() && d.is_persisted() {
+            if state.enabled && d.starts_on_launch() && d.is_persisted() && self.lease.read().unwrap().is_owner() {
                 state.error = None;
                 Some(state.generation)
             } else {
@@ -551,21 +601,30 @@ impl Manager {
                             "Remote Control was stopped".into()
                         }));
                     }
-                    // Explicit Start proceeds even if another backend holds the launch lease; acquire
-                    // while `lease_guard` lives inside `spawn_blocking` so it stays serialized with release.
+                    // Explicit Start takes over the lease so only one backend bridges the route;
+                    // acquire while `lease_guard` lives inside `spawn_blocking` so it stays
+                    // serialized with release.
                     let lease = app_task.remote_control.lease.read().unwrap().clone();
                     let (lease_guard, acquired) = lease
-                        .try_acquire_guarded(lease_guard)
+                        .acquire_takeover_guarded(lease_guard)
                         .await
                         .ok_or_else(|| StartError::Failed("Remote Control lease task failed".into()))?;
+                    if !acquired {
+                        drop(lease_guard);
+                        let revert = !app_task.remote_control.state.lock().unwrap().enabled;
+                        if revert {
+                            let _ = devices::set_starts_on_launch_async(&devices_task, false).await;
+                        }
+                        return Err(StartError::Failed("Could not acquire the Remote Control launch lease".into()));
+                    }
                     let transition = {
                         let mut state = app_task.remote_control.state.lock().unwrap();
                         if state.shutting_down {
-                            Err((true, acquired && Self::is_idle(&state), false))
+                            Err((true, Self::is_idle(&state), false))
                         } else if caller_gone.is_cancelled()
                             || request.is_some_and(|id| state.cancelled_starts.contains_key(&id))
                         {
-                            Err((false, acquired && Self::is_idle(&state), !state.enabled))
+                            Err((false, Self::is_idle(&state), !state.enabled))
                         } else {
                             if !state.enabled {
                                 state.generation = state.generation.wrapping_add(1);
@@ -573,7 +632,8 @@ impl Manager {
                                 state.start_request = request;
                             }
                             state.error = None;
-                            if acquired {
+                            if state.tunnel.is_some() {
+                                state.cli_pairing = None;
                                 app_task.remote_control.register_cli_pairing(&app_task, &mut state);
                             }
                             Ok(state.generation)
@@ -615,6 +675,7 @@ impl Manager {
             let state = self.state.lock().unwrap();
             if state.shutting_down
                 || !state.enabled
+                || !self.lease.read().unwrap().is_owner()
                 || state.tunnel.as_ref().is_none_or(|t| t.id != tunnel.id)
                 || request.is_some_and(|id| state.cancelled_starts.contains_key(&id))
             {
@@ -887,7 +948,7 @@ impl Manager {
                 && tokio::time::timeout(wait_prior, prev.wait_for(|&done| done)).await.is_err()
             {
                 let msg = "Previous Remote Control start is still stopping".to_owned();
-                app.remote_control.record_start_failure(generation, &msg).await;
+                app.remote_control.record_start_failure(generation, Some(&msg)).await;
                 guard.finish(Err(msg)).await;
                 return;
             }
@@ -895,7 +956,7 @@ impl Manager {
                 && tokio::time::timeout(wait_prior, closing.wait_for(|&done| done)).await.is_err()
             {
                 let msg = "Previous Remote Control tunnel is still closing".to_owned();
-                app.remote_control.record_start_failure(generation, &msg).await;
+                app.remote_control.record_start_failure(generation, Some(&msg)).await;
                 guard.finish(Err(msg)).await;
                 return;
             }
@@ -929,6 +990,11 @@ impl Manager {
                 return Err("Remote Control was stopped".to_owned());
             }
         }
+        if !self.lease.read().unwrap().is_owner() {
+            let msg = "Remote Control was started in another process";
+            self.record_start_failure(generation, None).await;
+            return Err(msg.to_owned());
+        }
         let route = match &app.devices {
             Some(devices) => devices::route_async(devices).await,
             None => Err("Remote Control registry unavailable".to_owned()),
@@ -936,7 +1002,7 @@ impl Manager {
         let route = match route {
             Ok(route) => route,
             Err(err) => {
-                self.record_start_failure(generation, &err).await;
+                self.record_start_failure(generation, Some(&err)).await;
                 return Err(err);
             }
         };
@@ -944,7 +1010,7 @@ impl Manager {
             Ok(target) => target,
             Err(err) => {
                 let msg = err.to_string();
-                self.record_start_failure(generation, &msg).await;
+                self.record_start_failure(generation, Some(&msg)).await;
                 return Err(msg);
             }
         };
@@ -957,10 +1023,13 @@ impl Manager {
                 ingress_for_origin.set_origin(generation, Some(url));
             }
         });
-        let session = match opener(OpenRequest { route, target, api, on_origin, cancel }).await {
+        let lease_for_open = self.lease.read().unwrap().clone();
+        let owns_lease: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || lease_for_open.is_owner());
+        let session = match opener(OpenRequest { route, target, api, on_origin, owns_lease, cancel }).await {
             Ok(session) => session,
             Err(err) => {
-                self.record_start_failure(generation, &err).await;
+                let err_for_state = self.lease.read().unwrap().is_owner().then_some(err.as_str());
+                self.record_start_failure(generation, err_for_state).await;
                 return Err(err);
             }
         };
@@ -968,7 +1037,8 @@ impl Manager {
         let url = session.url().to_owned();
         let installed = {
             let mut state = self.state.lock().unwrap();
-            if state.shutting_down || state.generation != generation {
+            let owns = self.lease.read().unwrap().is_owner();
+            if state.shutting_down || state.generation != generation || !owns {
                 None
             } else {
                 state.next_tunnel_id = state.next_tunnel_id.wrapping_add(1);
@@ -978,6 +1048,7 @@ impl Manager {
                     hostname,
                     url: url.clone(),
                     session: session.clone(),
+                    watch_cancel: CancellationToken::new(),
                 });
                 self.ingress.set_origin(generation, Some(url));
                 state.tunnel = Some(active.clone());
@@ -988,20 +1059,45 @@ impl Manager {
         };
         let Some(active) = installed else {
             session.close().await;
+            if !self.lease.read().unwrap().is_owner() {
+                self.record_start_failure(generation, None).await;
+                return Err("Remote Control was started in another process".to_owned());
+            }
             return Err("Remote Control was stopped".to_owned());
         };
-        if let Some(closed_rx) = active.session.take_closed() {
-            let app = app.clone();
-            let active_id = active.id;
-            tokio::spawn(async move {
-                let err = closed_rx.await.ok().flatten();
-                app.remote_control.handle_tunnel_stopped(&app, active_id, err).await;
-            });
-        }
+        let closed_rx = active.session.take_closed();
+        let app = app.clone();
+        let active_id = active.id;
+        let lease = self.lease.read().unwrap().clone();
+        let poll = self.lease_poll();
+        let watch_stop = active.watch_cancel.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(poll);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.tick().await;
+            let mut closed = closed_rx;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = watch_stop.cancelled() => return,
+                    result = async { closed.as_mut().unwrap().await }, if closed.is_some() => {
+                        let err = result.ok().flatten();
+                        app.remote_control.handle_tunnel_stopped(&app, active_id, err, false).await;
+                        return;
+                    }
+                    _ = tick.tick() => {
+                        if !lease.is_owner() {
+                            app.remote_control.handle_tunnel_stopped(&app, active_id, None, true).await;
+                            return;
+                        }
+                    }
+                }
+            }
+        });
         Ok(active)
     }
 
-    async fn record_start_failure(&self, generation: u64, err: &str) {
+    async fn record_start_failure(&self, generation: u64, err: Option<&str>) {
         let still_current = {
             let mut state = self.state.lock().unwrap();
             if state.generation != generation {
@@ -1009,7 +1105,7 @@ impl Manager {
             } else {
                 if state.enabled {
                     state.enabled = false;
-                    state.error = Some(err.to_owned());
+                    state.error = err.map(str::to_owned);
                 }
                 true
             }
@@ -1019,23 +1115,35 @@ impl Manager {
         }
     }
 
-    async fn handle_tunnel_stopped(&self, app: &Shared, active_id: u64, err: Option<String>) {
+    async fn handle_tunnel_stopped(&self, app: &Shared, active_id: u64, err: Option<String>, lease_lost: bool) {
+        let _lifecycle = if lease_lost { Some(self.lifecycle_gate.clone().lock_owned().await) } else { None };
         let (close_tx, close_rx) = watch::channel(false);
         let _close_guard = CleanupGuard(close_tx);
         let stopped = {
             let mut state = self.state.lock().unwrap();
+            let owns = self.lease.read().unwrap().is_owner();
+            if lease_lost && owns {
+                return;
+            }
             if let Some(active) = state.tunnel.as_ref().filter(|t| t.id == active_id) {
                 let gen_id = active.generation;
-                state.take_tunnel();
+                let tunnel = state.take_tunnel();
                 state.enabled = false;
-                state.error = Some(err.unwrap_or_else(|| "Remote Control tunnel stopped".to_owned()));
+                state.start_request = None;
+                state.generation = state.generation.wrapping_add(1);
+                state.error = if lease_lost || !owns {
+                    None
+                } else {
+                    Some(err.unwrap_or_else(|| "Remote Control tunnel stopped".to_owned()))
+                };
                 let (close_id, prev_closing) = state.register_closing(close_rx);
-                Some((gen_id, close_id, prev_closing))
+                Some((gen_id, close_id, tunnel, prev_closing))
             } else {
                 None
             }
         };
-        let Some((stopped_gen, close_id, prev_closing)) = stopped else {
+        drop(_lifecycle);
+        let Some((stopped_gen, close_id, tunnel, prev_closing)) = stopped else {
             return;
         };
         if let Some(devices) = &app.devices {
@@ -1047,7 +1155,12 @@ impl Manager {
         if let Some(mut prev) = prev_closing {
             let _ = prev.wait_for(|&done| done).await;
         }
-        self.ingress.stop_up_to(stopped_gen).await;
+        let close_tunnel = async {
+            if lease_lost && let Some(tunnel) = tunnel {
+                tunnel.session.close().await;
+            }
+        };
+        tokio::join!(close_tunnel, self.ingress.stop_up_to(stopped_gen));
         self.state.lock().unwrap().finish_closing(close_id);
         Manager::release_lease_if_idle_async(app).await;
     }

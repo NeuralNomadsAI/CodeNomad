@@ -977,7 +977,13 @@ pub struct Direct {
 }
 pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
     let Some(devices) = &app.devices else { return crate::unavailable() };
-    let tunnel_url = app.remote_control.tunnel_url();
+    let input = if body.is_empty() { Ok(None) } else { serde_json::from_slice::<Option<Direct>>(&body) };
+    if let Ok(None) = input {
+        return match app.remote_control.issue_tunnel_pairing(&app) {
+            Ok(value) => Json(value).into_response(),
+            Err((status, body)) => (status, Json(body)).into_response(),
+        };
+    }
     let mut d = devices.lock().unwrap();
     if d.disabled_by_admin {
         return (
@@ -986,17 +992,8 @@ pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
         )
             .into_response();
     }
-    let input = if body.is_empty() { Ok(None) } else { serde_json::from_slice::<Option<Direct>>(&body) };
     let (origin, base) = match input {
-        Ok(None) => {
-            if let Some(url) = tunnel_url {
-                (None, url)
-            } else if d.ingress {
-                (None, d.origin.clone())
-            } else {
-                return reply(Status::CONFLICT, "Remote Control is not connected");
-            }
-        }
+        Ok(None) => unreachable!("handled above"),
         Ok(Some(body)) if body.origin.is_empty() || body.origin.encode_utf16().count() > 2048 => {
             return reply(Status::BAD_REQUEST, "Invalid direct pairing body");
         }

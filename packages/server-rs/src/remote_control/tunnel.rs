@@ -51,6 +51,8 @@ pub struct OpenRequest {
     pub api: Option<String>,
     /// Invoked once the public `https://<host>` origin is known, before bridge attach completes.
     pub on_origin: Arc<dyn Fn(String) + Send + Sync>,
+    /// Returns `true` while this process still owns `remote-control.owner`.
+    pub owns_lease: Arc<dyn Fn() -> bool + Send + Sync>,
     pub cancel: CancellationToken,
 }
 
@@ -123,6 +125,9 @@ pub(crate) async fn open_opentunnel(
     };
     let hostname = format!("{}.{}", req.route, identity.hostname);
     let url = format!("https://{hostname}");
+    if !(req.owns_lease)() {
+        return Err("Remote Control was started in another process".to_owned());
+    }
     (req.on_origin)(url.clone());
 
     // Plain TCP target, PROXY protocol explicitly disabled (None).
@@ -134,9 +139,21 @@ pub(crate) async fn open_opentunnel(
     let tunnel = client.connect(PROFILE, routes).map_err(|err| err.to_string())?;
     let events = tunnel.subscribe();
     let ready = tunnel.ready();
+    let owns_during_ready = req.owns_lease.clone();
+    let lease_lost = async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if !owns_during_ready() {
+                return;
+            }
+        }
+    };
     let ready_outcome = tokio::select! {
         biased;
         _ = req.cancel.cancelled() => Err("Remote Control was stopped".to_owned()),
+        _ = lease_lost => Err("Remote Control was started in another process".to_owned()),
         _ = tokio::time::sleep_until(deadline) => Err("Remote Control timed out while connecting".to_owned()),
         result = ready => result.map_err(|err| err.to_string()),
     };
@@ -144,29 +161,64 @@ pub(crate) async fn open_opentunnel(
         let _ = tunnel.close().await;
         return Err(err);
     }
-    Ok(Arc::new(OpentunnelSession::spawn(hostname, url, tunnel, events)) as Arc<dyn TunnelSession>)
+    if !(req.owns_lease)() {
+        let _ = tunnel.close().await;
+        return Err("Remote Control was started in another process".to_owned());
+    }
+    Ok(Arc::new(OpentunnelSession::spawn(hostname, url, tunnel, events, req.owns_lease)) as Arc<dyn TunnelSession>)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WatchStop {
+    Autonomous(Option<String>),
+    LeaseLost,
 }
 
 async fn wait_for_stop(
     events: &mut tokio::sync::broadcast::Receiver<opentunnel::Event>,
     status: impl Fn() -> (State, Option<String>),
-) -> Option<String> {
+    owns_lease: &(dyn Fn() -> bool + Send + Sync),
+) -> WatchStop {
+    if !owns_lease() {
+        return WatchStop::LeaseLost;
+    }
     let (state, last_error) = status();
     if state == State::Stopped {
-        return last_error;
+        return WatchStop::Autonomous(last_error);
     }
+    let mut lease_tick = tokio::time::interval(Duration::from_millis(250));
+    lease_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    lease_tick.tick().await;
     loop {
-        match events.recv().await {
-            Ok(opentunnel::Event::Stopped { error }) => return error,
-            Ok(_) => continue,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                let (state, last_error) = status();
-                if state == State::Stopped {
-                    return last_error;
+        tokio::select! {
+            biased;
+            _ = lease_tick.tick() => {
+                if !owns_lease() {
+                    return WatchStop::LeaseLost;
                 }
             }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                return status().1;
+            event = events.recv() => match event {
+                Ok(opentunnel::Event::Stopped { error }) => return WatchStop::Autonomous(error),
+                Ok(_) => {
+                    if !owns_lease() {
+                        return WatchStop::LeaseLost;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    if !owns_lease() {
+                        return WatchStop::LeaseLost;
+                    }
+                    let (state, last_error) = status();
+                    if state == State::Stopped {
+                        return WatchStop::Autonomous(last_error);
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    if !owns_lease() {
+                        return WatchStop::LeaseLost;
+                    }
+                    return WatchStop::Autonomous(status().1);
+                }
             }
         }
     }
@@ -187,6 +239,7 @@ impl OpentunnelSession {
         url: String,
         mut tunnel: opentunnel::Tunnel,
         mut events: tokio::sync::broadcast::Receiver<opentunnel::Event>,
+        owns_lease: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         let status = tunnel.status_watch();
         let (closed_tx, closed_rx) = oneshot::channel();
@@ -196,18 +249,25 @@ impl OpentunnelSession {
             // Observe autonomous stop via events without polling `tunnel.wait()` inside
             // `select!`: `wait()` takes the supervisor JoinHandle on first poll, which
             // would leave `tunnel.close()` unable to await bridge teardown.
-            let autonomous = tokio::select! {
+            let outcome = tokio::select! {
                 reason = wait_for_stop(&mut events, || {
                     let snap = tunnel.status();
                     (snap.state, snap.last_error)
-                }) => Some(reason),
+                }, owns_lease.as_ref()) => Some(reason),
                 _ = &mut close_rx => None,
             };
-            if let Some(event_err) = autonomous {
-                let wait_err = tunnel.wait().await.err().map(|e| e.to_string());
-                let _ = closed_tx.send(wait_err.or(event_err));
-            } else {
-                let _ = tunnel.close().await;
+            match outcome {
+                Some(WatchStop::Autonomous(event_err)) => {
+                    let wait_err = tunnel.wait().await.err().map(|e| e.to_string());
+                    let _ = closed_tx.send(wait_err.or(event_err));
+                }
+                Some(WatchStop::LeaseLost) => {
+                    let _ = tunnel.close().await;
+                    let _ = closed_tx.send(None);
+                }
+                None => {
+                    let _ = tunnel.close().await;
+                }
             }
             let _ = done_tx.send(true);
         });
@@ -259,20 +319,21 @@ mod tests {
         let (_tx, mut rx) = tokio::sync::broadcast::channel::<opentunnel::Event>(4);
         let reason = tokio::time::timeout(
             Duration::from_secs(1),
-            wait_for_stop(&mut rx, || (State::Stopped, Some("fast fatal exit".to_owned()))),
+            wait_for_stop(&mut rx, || (State::Stopped, Some("fast fatal exit".to_owned())), &|| true),
         )
         .await
         .expect("already-stopped tunnel must not block waiting for broadcast events");
-        assert_eq!(reason.as_deref(), Some("fast fatal exit"));
+        assert_eq!(reason, WatchStop::Autonomous(Some("fast fatal exit".to_owned())));
     }
 
     #[tokio::test]
     async fn wait_for_stop_receives_stopped_event() {
         let (tx, mut rx) = tokio::sync::broadcast::channel::<opentunnel::Event>(4);
         let _ = tx.send(opentunnel::Event::Stopped { error: Some("relay dropped".to_owned()) });
-        let reason = tokio::time::timeout(Duration::from_secs(1), wait_for_stop(&mut rx, || (State::Connected, None)))
-            .await
-            .expect("stopped event should resolve promptly");
-        assert_eq!(reason.as_deref(), Some("relay dropped"));
+        let reason =
+            tokio::time::timeout(Duration::from_secs(1), wait_for_stop(&mut rx, || (State::Connected, None), &|| true))
+                .await
+                .expect("stopped event should resolve promptly");
+        assert_eq!(reason, WatchStop::Autonomous(Some("relay dropped".to_owned())));
     }
 }
