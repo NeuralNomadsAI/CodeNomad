@@ -78,9 +78,9 @@ await withCodenomadRs({
   const childOf = (parent, permissions) =>
     client.session.create({ location, parentID: parent.id, ...(permissions ? { permissions } : {}) }, native)
   const configEdit = async rules => {
-    const after = events.length
     await writeFile(configPath, JSON.stringify({ permissions: rules }))
-    await observed("config.updated", undefined, after)
+    await wait(async () => (await client.config.get({ location }, native)).some(entry =>
+      entry.type === "document" && isDeepStrictEqual(entry.info.permissions, rules)), "root Location loads the edited permission rules")
   }
   const proxyFork = async session => (await request(fetch, `${a.proxyPath}/api/session/${session.id}/fork`, {
     method: "POST", body: {},
@@ -236,13 +236,16 @@ await withCodenomadRs({
   assert.ok(await recorded(directFork), "proxy fork is recorded before its response")
   await refuseRemoval(directFork)
   await assertEffect(directFork, "shell", deny.resource, "deny")
+  const history = async session =>
+    (await client.session.export({ sessionID: session.id }, native)).messages.map(({ id, ...message }) => message)
+  const sourceHistory = await history(directFork)
+  assert.ok(sourceHistory.some(message => message.type === "user" && message.text === "Permission mode fixture"))
   start = events.length
   const nativeFork = await client.session.fork({ sessionID: directFork.id }, native)
   await observed("session.forked", nativeFork.id, start)
   await wait(() => recorded(nativeFork), "native fork of an unowned copy recorded")
-  const forkAfterCopy = await load(nativeFork)
-  assert.ok(forkAfterCopy.time.updated > forkAfterCopy.time.created, "copying history advances the fork timestamp")
-  assert.deepEqual(forkAfterCopy.permissions, directFork.permissions)
+  assert.deepEqual(await history(nativeFork), sourceHistory, "the native fork copies the source messages")
+  assert.deepEqual(await perms(nativeFork), directFork.permissions)
   const additive = rule("shell", "echo additive fork refresh", "deny")
   await configEdit([...config, additive])
   await send(nativeFork)
