@@ -829,7 +829,7 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         rt.state.ui_zoom
     );
 
-    if !cfg!(target_os = "windows") {
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
         return;
     }
 
@@ -838,7 +838,7 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some("titlebar-app-logo"))
-        .expect("BA12 titlebar-app-logo must be mounted on Windows")
+        .expect("BA12 titlebar-app-logo must be mounted on Windows and Linux")
         .rect;
     let file_rect = rt
         .elements()
@@ -872,6 +872,24 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
     ] {
         assert!(rt.find(key).is_some(), "BA16 View menu must contain {key}");
     }
+    fn find_a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+            return Some(node);
+        }
+        node.get("children")?
+            .as_array()?
+            .iter()
+            .find_map(|child| find_a11y_node(child, key))
+    }
+    let view_tree = rt.accessibility_json();
+    let devtools_node = find_a11y_node(&view_tree, "titlebar-menu-devtools")
+        .expect("BA16 View menu must expose titlebar-menu-devtools in accessibility tree");
+    assert!(
+        !devtools_node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|state| state == "disabled")),
+        "BA16 View -> Developer Tools must be enabled on Windows and Linux: {devtools_node}"
+    );
     assert!(
         rt.find("titlebar-menu-palette").is_none(),
         "BA16 Command Palette must live under Window, not View"

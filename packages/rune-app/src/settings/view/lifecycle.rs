@@ -440,7 +440,7 @@ pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {
     if !s.retain_editor_on_native_close() {
         s.close(crate::settings::warn_save_failed);
         if let Some(request) = &s.close_request {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             request.preferences_guard.borrow_mut().take();
             if let Some(exit) = request.close_main_after.take() {
                 request.close_main_now.set(Some(exit));
@@ -456,7 +456,7 @@ pub(in crate::settings) fn save_warning(locale: &&'static str, cx: &mut Cx<&'sta
     settings_warning(locale, cx, "settings.preferenceSaveFailed")
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(in crate::settings) fn quit_blocked(locale: &&'static str, cx: &mut Cx<&'static str>) -> El {
     settings_warning(locale, cx, "rune.quitBlocked")
 }

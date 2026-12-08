@@ -64,7 +64,7 @@ Native keys are fixed and remain active even after you change or disable rendere
 | **Refresh** / **Force refresh** (Windows); **Reload** / **Force Reload** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Actual Size / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Full Screen | `F11` | `F11` | `Ctrl+Cmd+F` |
-| Developer Tools | `Ctrl+Alt+I` | — | — |
+| Developer Tools | `Ctrl+Alt+I` | `Ctrl+Alt+I` | — |
 
 In an ordinary web browser tab, browser-reserved defaults (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` and `Mod+V`) stay with the browser unless remapped in **Settings → Keyboard shortcuts** or run in an installed app window; inside the web composer, bare or Alt-only printable keys stay with text entry. If a binding never reaches CodeNomad, choose another combination rather than disabling security or changing OS-wide keys.
 

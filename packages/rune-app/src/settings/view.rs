@@ -2,7 +2,7 @@ mod general;
 mod lifecycle;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(super) use lifecycle::gallery_spec;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) use lifecycle::quit_blocked;
 pub(super) use lifecycle::{closed, focus, save_warning, spec};
 #[cfg(test)]
@@ -96,7 +96,7 @@ pub(crate) fn automation_window_fixture() -> rune::Runtime<Window> {
 
 #[derive(Default)]
 pub(super) struct CloseRequest {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub preferences_guard: RefCell<Option<std::fs::File>>,
     pub requested: Cell<bool>,
     pub guard_close: Cell<bool>,
@@ -110,7 +110,7 @@ pub(super) struct CloseRequest {
 #[derive(Clone, Copy)]
 pub(super) enum MainExit {
     Close,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Quit,
 }
 

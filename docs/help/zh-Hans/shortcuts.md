@@ -64,7 +64,7 @@
 | **刷新** / **强制刷新** (Windows); **重新加载** / **强制重新加载** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | 实际大小 / 缩放 | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | 全屏 | `F11` | `F11` | `Ctrl+Cmd+F` |
-| 开发者工具 | `Ctrl+Alt+I` | — | — |
+| 开发者工具 | `Ctrl+Alt+I` | `Ctrl+Alt+I` | — |
 
 在普通网页浏览器标签页中，浏览器保留的默认快捷键（`Mod+N`、`Mod+W`、`Mod+Shift+N`、`Mod+Shift+W`、`Mod+1`–`9`、`F5`、`F12` 和 `Mod+V`）仍归浏览器处理，除非在**设置 → 键盘快捷键**中重新映射或在已安装的应用窗口中运行；在网页输入框中，无修饰键或仅带 Alt 的可打印按键仍用于文本输入。绑定始终无法传到 CodeNomad 时，请选择其他组合，而非禁用安全功能或更改操作系统全局按键。
 

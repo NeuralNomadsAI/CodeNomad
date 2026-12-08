@@ -319,13 +319,13 @@ fn windows_menus_and_temporary_tab_strip() {
     });
     settle(&mut rt);
 
-    // on Windows native desktop, exact 5 Solid menus without redundant app-title text,
+    // on Windows and Linux native desktop, exact 5 Solid menus without redundant app-title text,
     // and Edit menu preserves composer focus, enables Cut/Copy/Paste/Select All, and never
     // mutates composer draft when another input outside the composer is focused.
-    if cfg!(target_os = "windows") {
+    if cfg!(any(target_os = "windows", target_os = "linux")) {
         assert!(
             rt.find("app-title").is_none(),
-            "Windows menu bar must omit redundant app-title text before menus"
+            "Windows and Linux menu bar must omit redundant app-title text before menus"
         );
         for key in [
             "window.menu.file",

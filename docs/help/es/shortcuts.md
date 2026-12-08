@@ -64,7 +64,7 @@ Las teclas nativas son fijas y siguen activas aunque cambies o desactives los at
 | **Actualizar** / **Forzar actualización** (Windows); **Recargar** / **Forzar recarga** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Tamaño real / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Pantalla completa | `F11` | `F11` | `Ctrl+Cmd+F` |
-| Herramientas de desarrollo | `Ctrl+Alt+I` | — | — |
+| Herramientas de desarrollo | `Ctrl+Alt+I` | `Ctrl+Alt+I` | — |
 
 En una pestaña normal del navegador web, los atajos reservados del navegador (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` y `Mod+V`) siguen perteneciendo al navegador salvo que los reasignes en **Configuración → Atajos de teclado** o uses una ventana de aplicación instalada; dentro del editor web, las teclas imprimibles sin modificadores o solo con Alt permanecen en la edición de texto. Si una asignación nunca llega a CodeNomad, elige otra combinación en lugar de desactivar seguridad o cambiar teclas de todo el sistema operativo.
 

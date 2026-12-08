@@ -17,7 +17,7 @@ struct Current {
     suppress_initial_focus: bool,
     quit_profile: bool,
     quit_watch: Option<mpsc::Sender<()>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     quit_guard: Option<std::fs::File>,
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn enter() -> bool {
             suppress_initial_focus,
             quit_profile: false,
             quit_watch: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             quit_guard: None,
         });
     }
@@ -243,14 +243,14 @@ pub(crate) fn profile_directory() -> Option<PathBuf> {
     Some(CURRENT.lock().ok()?.as_ref()?.window.profile.clone())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn guard_preferences() -> crate::history::Result<Option<std::fs::File>> {
     profile_directory()
         .map(|profile| super::storage::windows::preferences_exit_guard(&profile, false))
         .transpose()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn guard_profile_quit() -> bool {
     let Ok(mut current) = CURRENT.lock() else {
         return false;

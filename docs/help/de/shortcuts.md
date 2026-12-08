@@ -64,7 +64,7 @@ Native Tasten sind fest und bleiben auch nach dem Ändern oder Deaktivieren der 
 | **Aktualisieren** / **Aktualisierung erzwingen** (Windows); **Neu laden** / **Neu laden erzwingen** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Originalgröße / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Vollbild | `F11` | `F11` | `Ctrl+Cmd+F` |
-| Entwicklerwerkzeuge | `Ctrl+Alt+I` | — | — |
+| Entwicklerwerkzeuge | `Ctrl+Alt+I` | `Ctrl+Alt+I` | — |
 
 In einem normalen Browser-Tab bleiben vom Browser reservierte Kürzel (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` und `Mod+V`) beim Browser, sofern Sie sie nicht in **Einstellungen → Tastenkürzel** umbelegen oder CodeNomad in einem installierten App-Fenster ausführen; im Web-Eingabefeld bleiben druckbare Tasten ohne Modifikator oder nur mit Alt bei der Texteingabe. Erreicht eine Belegung CodeNomad nie, wählen Sie eine andere Kombination, statt Sicherheit abzuschalten oder OS-weite Tasten zu ändern.
 
