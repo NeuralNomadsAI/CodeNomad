@@ -805,7 +805,9 @@ impl Editor {
                         &self.draft,
                         t("settings.configFiles.title"),
                         "",
-                        waiting || !writable || self.confirm.is_some(),
+                        waiting
+                            || !(writable || self.conflict && readable)
+                            || self.confirm.is_some(),
                         move |s| &mut edit(s).draft,
                         move |s, _| {
                             let editor = edit(s);

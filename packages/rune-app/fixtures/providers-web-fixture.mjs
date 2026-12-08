@@ -54,7 +54,8 @@ const fixtureSearchKey = 'tavily-fixture-only'
 const configPath = '/api/config-files'
 const configFile = `${configPath}/opencode-global-config-jsonc/content`
 const configOther = `${configPath}/opencode-global-config/content`
-let configContent = '{\r\n  // comment\r\n}\r\n', configWrites = 0, hideWhitespace = true
+let configContent = '{\r\n  // comment\r\n}\r\n', configWrites = 0, configReads = 0, hideWhitespace = true
+let configVersion = 'a'.repeat(64)
 let environmentVariables = {}, secureEnvVars = []
 let contrast = 'on', permissions = 'autonomous', locale = 'en'
 let showMessageTimeline, scrollControlsInTimelineCorner, diffViewMode, autoExpandActiveSubsessions, followUpBehavior
@@ -120,12 +121,18 @@ const server = createServer(async (req,res) => {
       if (p === configFile && req.method === 'PUT') {
         let body = ''
         for await (const chunk of req) body += chunk
+        const {contents,expectedVersion} = JSON.parse(body)
+        if (expectedVersion !== configVersion) return res.writeHead(409).end()
         configWrites++
-        configContent = JSON.parse(body).contents
-        return res.writeHead(204).end()
+        configContent = contents
+        configVersion = 'b'.repeat(64)
+        return res.writeHead(204,{etag:`"${configVersion}"`}).end()
       }
-      if (p === configFile) return json({id:'opencode-global-config-jsonc',contents:configContent,exists:true})
-      if (p === configOther) return json({id:'opencode-global-config',contents:'',exists:false})
+      if (p === configFile) {
+        configReads++
+        return json({id:'opencode-global-config-jsonc',contents:configContent,exists:true,version:configVersion})
+      }
+      if (p === configOther) return json({id:'opencode-global-config',contents:'',exists:false,version:'0'.repeat(64)})
     }
     if (p === '/api/opencode/update') {
       opencodeRequests.push(`${req.method}${url.search}`)
@@ -544,6 +551,7 @@ try {
     await page.route(`**${configFile}`, async route => {
       if (route.request().method() !== 'PUT') return route.continue()
       const response = await route.fetch({maxRetries:0})
+      if (response.status() === 409) return route.fulfill({response})
       assert.equal(response.status(),204)
       await route.abort('failed')
     })
@@ -694,44 +702,70 @@ try {
   }
 
   async function checkConfigFiles() {
+    const section = async name => {
+      await page.getByRole('combobox',{name:'Settings sections',exact:true}).press('Enter')
+      await page.getByRole('option',{name,exact:true}).press('Enter')
+    }
+    const chooseOtherFile = async () => {
+      await page.getByRole('combobox',{name:'File',exact:true}).press('Enter')
+      await page.getByRole('option',{name:'OpenCode Global Config — ~/.config/opencode/opencode.json',exact:true}).press('Enter')
+    }
     await click('Settings')
-    await radio('Config Files').press('Enter')
-    await visible('~/.config/opencode/opencode.jsonc')
-    await fillField('Config Files','{\n  // edited\n  "key": invalid\n}\n')
+    await section('Config Files')
+    const draft = '{ "my draft": true }\n'
+    await fillField('Config Files',draft)
+    configVersion = 'c'.repeat(64)
+    configContent = '{\r\n  "external": true\r\n}\r\n'
+    await page.getByRole('button',{name:'Save',exact:true}).press('Enter')
+    await visible('The file changed on disk. Your draft was kept.')
+    const editor = page.locator('textarea:focus').and(page.getByRole('textbox',{name:'Config Files',exact:true}))
+    if (!await editor.count()) await page.touchscreen.tap(96,182)
+    await editor.waitFor()
+    await page.keyboard.press('Control+a')
+    assert.equal(await editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),draft)
+    assert.equal(configWrites,0)
+    assert.equal(configContent,'{\r\n  "external": true\r\n}\r\n')
+    await page.getByRole('button',{name:'Reload',exact:true}).press('Enter')
+    await visible('Discard unsaved changes before continuing?')
+    await page.getByRole('button',{name:'Discard changes',exact:true}).press('Enter')
+
+    await mirrorTextbox('Config Files').waitFor({state:'attached'})
+    if (!await editor.count()) await page.touchscreen.tap(96,182)
+    await editor.fill('{\n  // edited\n  "key": invalid\n}\n')
     await visible('Unsaved changes')
     await visible('Syntax error on line 3')
-    await radio('OpenCode Global Config').press('Enter')
+    await chooseOtherFile()
     await visible('Discard unsaved changes before continuing?')
     await page.getByRole('button',{name:'Keep editing',exact:true}).press('Enter')
     await visible('Unsaved changes')
+    const beforeReads = configReads
     await page.getByRole('button',{name:'Save',exact:true}).press('Enter')
     await visible('Config file saved.')
     assert.equal(configWrites,1)
+    assert.equal(configReads,beforeReads+1,'A lost save receipt must be confirmed by one GET')
     assert.equal(configContent,'{\r\n  // edited\r\n  "key": invalid\r\n}\r\n')
-    await radio('OpenCode Global Config').press('Enter')
-    await visible('File will be created on save')
-    await radio('Advanced').press('Enter')
-    const whitespace = page.getByRole('switch',{name:'Hide whitespace-only changes',exact:true})
+    await section('Advanced')
+    const whitespace = page.getByRole('checkbox',{name:'Hide whitespace-only changes',exact:true})
     assert.equal(await whitespace.getAttribute('aria-checked'),'true')
     await whitespace.press('Enter')
-    await page.getByRole('switch',{name:'Hide whitespace-only changes',checked:false,exact:true}).waitFor({state:'attached'})
+    await page.getByRole('checkbox',{name:'Hide whitespace-only changes',checked:false,exact:true}).waitFor({state:'attached'})
     assert.deepEqual(writes,[{settings:{hideDiffWhitespaceChanges:false}}])
     assert.equal(await page.getByRole('button',{name:'Focus existing window on second launch',exact:true}).count(),0)
-    assert.deepEqual(await page.getByRole('switch').allTextContents(),[
+    assert.deepEqual(await page.getByRole('checkbox').allTextContents(),[
       'Auto-cleanup blank sessions',
       'Keep subagent idle markers',
       'Provider credit balance',
       'Hide whitespace-only changes',
       'Hold long assistant replies',
     ])
-    for (const setting of await page.getByRole('switch').all()) {
+    for (const setting of await page.getByRole('checkbox').all()) {
       assert.equal(await setting.getAttribute('aria-disabled'),null)
     }
     const info = page.getByRole('button',{name:'Hold long assistant replies',exact:true})
     assert.equal(await info.getAttribute('aria-description'),'Stop following automatically when a streaming reply grows beyond the viewport.')
     await info.press('Enter')
     assert.deepEqual(writes,[{settings:{hideDiffWhitespaceChanges:false}}])
-    await page.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')
+    await page.getByRole('button',{name:'Environment Variables',exact:true}).press('Enter')
     await page.getByRole('button',{name:'Show value',exact:true}).press('Enter')
     await fillField('Variable name','CN_FIXTURE')
     // Move directly from the name to the value on Rune's input bridge.
@@ -748,7 +782,7 @@ try {
     assert.equal(await valueMirror.evaluate(el => el.textContent?.includes('fixture') || [...el.attributes].some(attr => attr.value.includes('fixture'))),false,'Blurred password mirror must not expose secret value')
     assert(!(await page.locator('[data-rune-a11y]').innerText()).includes('fixture'),'Mirror must never expose secret value')
     await page.getByRole('button',{name:'Add variable',exact:true}).press('Enter')
-    await page.getByRole('button',{name:'Environment Variables (1 variable)',exact:true}).waitFor({state:'attached'})
+    await page.getByRole('button',{name:'CN_FIXTURE',exact:true}).waitFor({state:'attached'})
     assert.deepEqual(secureEnvVars,['CN_FIXTURE'])
     assert.deepEqual(writes,[{settings:{hideDiffWhitespaceChanges:false}}])
     console.log(JSON.stringify({fixture:'config-files',configWrites,hideWhitespace,environmentStored:true}))
