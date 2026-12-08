@@ -26,8 +26,12 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+pub(crate) mod invitations;
+use invitations::{Attribution, Invitation};
 
 pub const COOKIE: &str = "__Host-codenomad_device";
 pub fn clear_cookie() -> String {
@@ -35,6 +39,11 @@ pub fn clear_cookie() -> String {
 }
 const INVALID: &str = "This pairing link is invalid, already used or expired";
 const TOUCH_INTERVAL: Duration = Duration::from_secs(600);
+const INVITATION_FULL: &str = "Device limit reached; revoke a paired device before using this invitation";
+const PAIRING_RATE_LIMITED: &str = "Pairing rate limited";
+const INVITATION_LOOKUP_LIMIT: usize = 2;
+const MAX_DEVICES: usize = 32;
+const MAX_REGISTRY_BYTES: usize = 65536;
 type Fail = Box<dyn std::error::Error>;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,12 +59,17 @@ struct Device {
     push_epoch: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     server: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invitation: Option<Attribution>,
 }
 impl Device {
     fn public(&self) -> Value {
         let mut r = json!({"id":self.id,"name":self.name,"createdAt":self.created_at,"lastSeenAt":self.last_seen_at});
         if let Some(origin) = &self.origin {
             r["origin"] = json!(origin);
+        }
+        if let Some(invitation) = &self.invitation {
+            r["invitationName"] = json!(invitation.name);
         }
         r
     }
@@ -79,6 +93,8 @@ struct Document {
     tunnel_push_epoch: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     previews: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    invitations: Vec<Invitation>,
 }
 impl Document {
     /// Disk owns membership. Newer touches only update credentials still present on disk.
@@ -94,8 +110,7 @@ impl Document {
     }
 
     fn add_device(&mut self, device: Device) -> Option<Uuid> {
-        self.devices.retain(Device::live);
-        let evicted = if self.devices.len() >= 32 {
+        let evicted = if self.devices.len() >= MAX_DEVICES {
             let cutoff = Utc::now() - TOUCH_INTERVAL;
             // A sibling backend can still have an unflushed touch for any recent device.
             let index = self
@@ -120,6 +135,11 @@ struct Pairing {
     origin: Option<String>,
     id: Option<Uuid>,
 }
+struct PreparedDevice {
+    device: Device,
+    token: String,
+    invitation_hash: Option<String>,
+}
 pub struct Devices {
     file: PathBuf,
     doc: Document,
@@ -136,6 +156,7 @@ pub struct Devices {
     failures: u32,
     reset: Instant,
     persist_gate: Arc<tokio::sync::Mutex<()>>,
+    invitation_lookups: Arc<Semaphore>,
 }
 fn entropy<const N: usize>() -> Result<[u8; N], Fail> {
     let mut b = [0; N];
@@ -147,6 +168,12 @@ fn hash(s: &str) -> [u8; 32] {
 }
 fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn pairing_link(base: &str, code: &str, expires_at: String) -> Value {
+    json!({"url": format!("{base}/remote-pair#{code}"), "expiresAt": expires_at})
+}
+fn valid_code_format(code: &str) -> bool {
+    code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 pub fn direct_origin(origin: &str) -> bool {
     reqwest::Url::parse(origin).is_ok_and(|url|url.scheme()=="https" && url.host_str().is_some_and(|host| {
@@ -271,48 +298,26 @@ impl Devices {
         ingress: bool,
         disabled_by_admin: bool,
     ) -> Result<Self, Fail> {
-        let (doc, persisted) = match fs::File::open(&file) {
-            Ok(f) => {
-                let mut data = Vec::new();
-                f.take(65537).read_to_end(&mut data)?;
-                if data.len() > 65536 {
-                    return Err("Device registry exceeds limit".into());
-                }
-                (serde_json::from_slice(&data)?, true)
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => (
+        let (doc, persisted) = match Self::read_disk(&file)? {
+            Some(doc) => (doc, true),
+            None => (
                 Document { version: 1, route: format!("codenomad-{}", hex(&entropy::<6>()?)), ..Default::default() },
                 false,
             ),
-            Err(e) => return Err(e.into()),
         };
-        if doc.version != 1
-            || doc.devices.len() > 32
-            || doc.route.is_empty()
-            || doc.route.len() > 63
-            || !doc.route.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || doc.devices.iter().any(|d| {
-                d.token_hash.len() != 64
-                    || !d.token_hash.bytes().all(|b| b.is_ascii_hexdigit())
-                    || DateTime::parse_from_rfc3339(&d.last_seen_at).is_err()
-                    || DateTime::parse_from_rfc3339(&d.created_at).is_err()
-                    || d.name.is_empty()
-                    || d.name.encode_utf16().count() > 80
-            })
-        {
-            return Err("Invalid device registry; left unchanged".into());
-        }
         Ok(Self::new(file, doc, persisted, origin, origins, ingress, disabled_by_admin))
     }
     fn new(
         file: PathBuf,
-        doc: Document,
+        mut doc: Document,
         persisted: bool,
         origin: String,
         origins: Vec<String>,
         ingress: bool,
         disabled_by_admin: bool,
     ) -> Self {
+        // Invitation decisions use the registry file, including after a lease handoff.
+        doc.invitations.clear();
         let (tokens, written, reset) = (HashMap::new(), HashMap::new(), Instant::now());
         Self {
             file,
@@ -330,11 +335,12 @@ impl Devices {
             failures: 0,
             reset,
             persist_gate: Arc::new(tokio::sync::Mutex::new(())),
+            invitation_lookups: Arc::new(Semaphore::new(INVITATION_LOOKUP_LIMIT)),
         }
     }
     fn valid_doc(doc: &Document) -> bool {
         doc.version == 1
-            && doc.devices.len() <= 32
+            && doc.devices.len() <= MAX_DEVICES
             && !doc.route.is_empty()
             && doc.route.len() <= 63
             && doc.route.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -345,14 +351,16 @@ impl Devices {
                     && DateTime::parse_from_rfc3339(&d.created_at).is_ok()
                     && !d.name.is_empty()
                     && d.name.encode_utf16().count() <= 80
+                    && d.invitation.as_ref().is_none_or(|i| invitations::valid_name(&i.name))
             })
+            && invitations::valid_registry(&doc.invitations)
     }
     fn read_disk(file: &Path) -> Result<Option<Document>, Fail> {
         match fs::File::open(file) {
             Ok(f) => {
                 let mut data = Vec::new();
-                f.take(65537).read_to_end(&mut data)?;
-                if data.len() > 65536 {
+                f.take((MAX_REGISTRY_BYTES + 1) as u64).read_to_end(&mut data)?;
+                if data.len() > MAX_REGISTRY_BYTES {
                     return Err("Device registry exceeds limit".into());
                 }
                 let doc: Document = serde_json::from_slice(&data)?;
@@ -380,6 +388,12 @@ impl Devices {
         if !self.pending_revocations.is_empty() {
             doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
         }
+        let removed: Vec<_> =
+            self.tokens.keys().copied().filter(|id| !doc.devices.iter().any(|d| d.id == *id)).collect();
+        for id in removed {
+            self.drop_principal(id);
+        }
+        doc.invitations.clear();
         self.doc = doc;
     }
     #[cfg(test)]
@@ -479,11 +493,10 @@ impl Devices {
         let code = URL_SAFE_NO_PAD.encode(entropy::<24>()?);
         let expires_at =
             (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let url = format!("{base}/remote-pair#{code}");
         let id = origin.is_none().then(Uuid::new_v4);
         self.pairing =
             Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id });
-        let mut reply = json!({"url":url,"expiresAt":expires_at});
+        let mut reply = pairing_link(base, &code, expires_at);
         if let Some(id) = id {
             reply["id"] = json!(id);
         }
@@ -496,7 +509,7 @@ impl Devices {
         origin: Option<&str>,
         tunnel_active: bool,
         server: bool,
-    ) -> Result<Option<(Device, Value, String)>, Fail> {
+    ) -> Result<Option<PreparedDevice>, Fail> {
         // Administrator policy or a pending revocation write: pairing is unavailable, not a bad code.
         if self.disabled_by_admin || self.revocation_locked {
             return Err("pairing unavailable".into());
@@ -506,18 +519,23 @@ impl Devices {
             Some(origin) if !self.origins.iter().any(|o| o == origin) || !direct_origin(origin) => return Ok(None),
             _ => {}
         }
-        if !self.pairing.as_ref().is_some_and(|p| {
-            p.origin.as_deref() == origin && p.until > Instant::now() && bool::from(p.hash.ct_eq(&hash(code)))
+        let hashed = hash(code);
+        let invitation_hash = if self.pairing.as_ref().is_some_and(|p| {
+            p.origin.as_deref() == origin && p.until > Instant::now() && bool::from(p.hash.ct_eq(&hashed))
         }) {
+            self.pairing = None;
+            None
+        } else if origin.is_none() && valid_code_format(code) {
+            Some(hex(&hashed))
+        } else {
             return Ok(None);
-        }
-        self.pairing = None;
+        };
         self.prune();
         let token = URL_SAFE_NO_PAD.encode(entropy::<32>()?);
         let now = crate::now();
         let visible: String = name.chars().filter(|c| !c.is_ascii_control()).collect();
         let name = String::from_utf16_lossy(&visible.trim().encode_utf16().take(80).collect::<Vec<_>>());
-        let d = Device {
+        let device = Device {
             id: Uuid::new_v4(),
             name: if name.is_empty() { "Device".into() } else { name },
             token_hash: hex(&hash(&token)),
@@ -526,9 +544,9 @@ impl Devices {
             origin: origin.map(str::to_owned),
             push_epoch: None,
             server,
+            invitation: None,
         };
-        let public = d.public();
-        Ok(Some((d, public, token)))
+        Ok(Some(PreparedDevice { device, token, invitation_hash }))
     }
     #[cfg(test)]
     fn exchange(
@@ -539,10 +557,11 @@ impl Devices {
         tunnel_active: bool,
         server: bool,
     ) -> Result<Option<(Value, String, Option<Uuid>)>, Fail> {
-        let Some((d, public, token)) = self.prepare_exchange(code, name, origin, tunnel_active, server)? else {
+        let Some(prepared) = self.prepare_exchange(code, name, origin, tunnel_active, server)? else {
             return Ok(None);
         };
-        let evicted = self.mutate_persisted(|doc| doc.add_device(d))?;
+        let token = prepared.token.clone();
+        let (public, evicted) = self.mutate_persisted(|doc| register_device(doc, prepared))??;
         if let Some(id) = evicted {
             self.drop_principal(id);
         }
@@ -557,6 +576,21 @@ impl Devices {
         self.failures = self.failures.saturating_add(1);
         (self.failures > 10).then(|| self.reset.saturating_duration_since(now).as_millis().div_ceil(1000).max(1) as u64)
     }
+}
+
+fn register_device(doc: &mut Document, prepared: PreparedDevice) -> Result<(Value, Option<Uuid>), &'static str> {
+    let PreparedDevice { mut device, invitation_hash, .. } = prepared;
+    doc.devices.retain(Device::live);
+    if let Some(hashed) = invitation_hash {
+        let invite = doc.invitations.iter_mut().find(|i| i.matches(&hashed)).ok_or(INVALID)?;
+        if doc.devices.len() >= MAX_DEVICES {
+            return Err(INVITATION_FULL);
+        }
+        device.invitation = Some(invite.consume());
+    }
+    let public = device.public();
+    let evicted = doc.add_device(device);
+    Ok((public, evicted))
 }
 
 fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
@@ -579,16 +613,36 @@ fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
 }
 
 fn persist_doc(file: &Path, doc: &Document) -> Result<(), Fail> {
-    Ok(write_private(file, format!("{}\n", serde_json::to_string_pretty(doc)?).as_bytes())?)
+    let mut bytes = serde_json::to_vec_pretty(doc)?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_REGISTRY_BYTES {
+        return Err("Device registry exceeds limit".into());
+    }
+    Ok(write_private(file, &bytes)?)
 }
 
 /// Serializes writes across backends and offloads the blocking file lock and disk I/O off Tokio
 /// workers inside a detached task holding an owned `persist_gate` guard so caller cancellation
 /// never releases the gate early or leaves memory out of sync with disk.
-async fn mutate_persisted_async<R, F>(devices: &Arc<Lock<Devices>>, update: F) -> Result<R, String>
+async fn mutate_persisted_async<R, F>(
+    devices: &Arc<Lock<Devices>>,
+    update: F,
+) -> Result<Result<R, &'static str>, String>
 where
     R: Send + 'static,
-    F: FnOnce(&mut Document) -> R + Send + 'static,
+    F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
+{
+    access_persisted_async(devices, true, update).await
+}
+
+async fn access_persisted_async<R, F>(
+    devices: &Arc<Lock<Devices>>,
+    write: bool,
+    update: F,
+) -> Result<Result<R, &'static str>, String>
+where
+    R: Send + 'static,
+    F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
 {
     let devices = devices.clone();
     tokio::spawn(async move {
@@ -601,7 +655,7 @@ where
         let pending_for_task = pending_ids.clone();
         let live = devices.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<(Document, R), String> {
+            let res = (|| -> Result<Result<(Option<Document>, R), &'static str>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
@@ -611,21 +665,29 @@ where
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                let result = update(&mut doc);
-                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                Ok((doc, result))
+                let result = match update(&mut doc) {
+                    Ok(result) => result,
+                    Err(reason) => return Ok(Err(reason)),
+                };
+                if write {
+                    persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                }
+                Ok(Ok((write.then_some(doc), result)))
             })();
             (io, res)
         })
         .await
         .map_err(|e| format!("Device registry task failed: {e}"))?;
-        let (doc, result) = outcome?;
-        {
+        let (doc, result) = match outcome? {
+            Ok(saved) => saved,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        if let Some(doc) = doc {
             let mut d = devices.lock().unwrap();
             d.apply_persisted_doc(doc, &pending_ids, true);
         }
         drop(io);
-        Ok(result)
+        Ok(Ok(result))
     })
     .await
     .map_err(|e| format!("Device registry task failed: {e}"))?
@@ -689,7 +751,7 @@ pub async fn route_async(devices: &Arc<Lock<Devices>>) -> Result<String, String>
             return Ok(d.doc.route.clone());
         }
     }
-    mutate_persisted_async(devices, |doc| doc.route.clone()).await
+    Ok(mutate_persisted_async(devices, |doc| Ok(doc.route.clone())).await??)
 }
 
 pub async fn authenticate_async(
@@ -770,23 +832,45 @@ async fn exchange_async(
     origin: Option<&str>,
     tunnel_active: bool,
     server: bool,
-) -> Result<Option<(Value, String)>, String> {
-    let prepared = {
+) -> Result<Result<Option<(Value, String)>, &'static str>, String> {
+    let (prepared, permit) = {
         let mut d = devices.lock().unwrap();
-        d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
-    };
-    let Some((device, public, token)) = prepared else {
-        return Ok(None);
+        let Some(prepared) =
+            d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
+        else {
+            return Ok(Ok(None));
+        };
+        let permit = if prepared.invitation_hash.is_some() {
+            match d.invitation_lookups.clone().try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => return Ok(Err(PAIRING_RATE_LIMITED)),
+            }
+        } else {
+            None
+        };
+        (prepared, permit)
     };
     let app = app.clone();
     let devices = devices.clone();
     tokio::spawn(async move {
-        let evicted = mutate_persisted_async(&devices, move |doc| doc.add_device(device)).await?;
+        // A dropped request leaves its registry work running; the work owns the slot.
+        let _permit = permit;
+        let (public, token, evicted) = match mutate_persisted_async(&devices, move |doc| {
+            let token = prepared.token.clone();
+            let (public, evicted) = register_device(doc, prepared)?;
+            Ok((public, token, evicted))
+        })
+        .await?
+        {
+            Ok(paired) => paired,
+            Err(INVALID) => return Ok(Ok(None)),
+            Err(reason) => return Ok(Err(reason)),
+        };
         if let Some(id) = evicted {
             devices.lock().unwrap().drop_principal(id);
             app.previews.revoke_device(id);
         }
-        Ok(Some((public, token)))
+        Ok(Ok(Some((public, token))))
     })
     .await
     .map_err(|e| format!("Device pairing task failed: {e}"))?
@@ -804,8 +888,9 @@ pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     let saved = tokio::spawn(async move {
         mutate_persisted_async(&devices, move |doc| {
             doc.previews = (!enabled).then_some(false);
+            Ok(())
         })
-        .await?;
+        .await??;
         if !enabled {
             app_task.previews.revoke_devices();
         }
@@ -901,9 +986,10 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
     let persisted = tokio::spawn(async move {
         let ok = mutate_persisted_async(&devices, move |disk| {
             disk.devices.retain(|x| x.id != id);
+            Ok(())
         })
         .await
-        .is_ok();
+        .is_ok_and(|result| result.is_ok());
         if !ok {
             {
                 let mut d = devices.lock().unwrap();
@@ -935,14 +1021,13 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let hostname =
         value["hostName"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255);
     let valid_server = !invalid_json
-        && code.is_some_and(|code| {
-            code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        })
+        && code.is_some_and(valid_code_format)
         && hostname.is_some()
         && value.as_object().is_some_and(|o| o.len() == 2);
     let tunnel_active = app.remote_control.is_tunnel_active();
     let devices = app.devices.as_ref().unwrap();
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
+    let mut lookup_busy = false;
     if let Some(code) = code {
         let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
         match exchange_async(
@@ -956,7 +1041,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
         )
         .await
         {
-            Ok(Some((device, token))) => {
+            Ok(Ok(Some((device, token)))) => {
                 let no_store = (header::CACHE_CONTROL, "no-store".to_owned());
                 if server {
                     return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
@@ -964,16 +1049,18 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
                 let cookie = format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000");
                 return ([no_store, (header::SET_COOKIE, cookie)], Json(json!({"device": device}))).into_response();
             }
+            Ok(Err(PAIRING_RATE_LIMITED)) => lookup_busy = true,
+            Ok(Err(reason)) => return reply(Status::CONFLICT, reason),
             Err(_) => return reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
             _ => {}
         }
     }
-    let rate_limit = if server || !channel.ingress { devices.lock().unwrap().failure() } else { None };
+    let rate_limit = devices.lock().unwrap().failure().or(lookup_busy.then_some(1));
     let mut failure = if let Some(seconds) = rate_limit {
         (
             Status::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, seconds.to_string())],
-            Json(json!({"error":"Pairing rate limited"})),
+            Json(json!({"error":PAIRING_RATE_LIMITED})),
         )
             .into_response()
     } else if server && !valid_server {
@@ -1038,6 +1125,7 @@ mod tests {
                 origin: None,
                 push_epoch: None,
                 server: false,
+                invitation: None,
             }
         };
         let mut doc = Document { devices: (1..=32).map(make_device).collect(), ..Default::default() };
@@ -1138,12 +1226,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
-    async fn revoking_and_evicting_devices_revokes_previews() {
-        let dir = std::env::temp_dir().join(format!("cn-devices-revoke-preview-{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        let origin = "https://192.168.1.50:9898".to_owned();
-        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+    fn test_app(dir: &Path, devices: Arc<Lock<Devices>>) -> Shared {
         let auth = crate::auth::Auth::new(crate::auth::Settings {
             username: "fixture".into(),
             password: None,
@@ -1161,11 +1244,11 @@ mod tests {
             dir.join("config.yaml").to_str().unwrap(),
         ));
         let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
-        let app = Arc::new(crate::App::new(
+        Arc::new(crate::App::new(
             auth,
             0,
-            dir.clone(),
-            dir.clone(),
+            dir.to_owned(),
+            dir.to_owned(),
             false,
             settings,
             Value::Null,
@@ -1173,7 +1256,69 @@ mod tests {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-        ));
+        ))
+    }
+
+    #[tokio::test]
+    async fn invitation_lookup_overflow_does_not_wait_on_the_registry() {
+        let dir = crate::shared::test_dir("invite-lookup-limit");
+        let origin = "https://example.test";
+        let devices = open_ingress_for_test(&dir, origin.into());
+        let app = test_app(&dir, devices.clone());
+        let link = invitations::create(&devices, origin, "Ada".into(), 7).await.unwrap();
+        let url = reqwest::Url::parse(link["url"].as_str().unwrap()).unwrap();
+        let (gate, lookups) = {
+            let d = devices.lock().unwrap();
+            (d.persist_gate.clone(), d.invitation_lookups.clone())
+        };
+        let held = gate.lock_owned().await;
+        let attempt = |code: &str| {
+            let channel = Channel {
+                origin: origin.into(),
+                origins: Arc::from(vec![origin.into()]),
+                ingress: true,
+                socket: CancellationToken::new(),
+                principal: Default::default(),
+            };
+            let req = Request::post("/api/remote-control/pair")
+                .body(axum::body::Body::from(json!({"code": code}).to_string()))
+                .unwrap();
+            exchange(State(app.clone()), Extension(channel), req)
+        };
+        let wrong = "A".repeat(32);
+        for _ in 0..INVITATION_LOOKUP_LIMIT {
+            let mut pending = Box::pin(attempt(&wrong));
+            assert!(futures_util::poll!(pending.as_mut()).is_pending());
+            // Cancel the requester while its detached lookup is waiting for the registry.
+        }
+        let response = tokio::time::timeout(Duration::from_secs(2), attempt(&wrong)).await.unwrap();
+        assert_eq!(response.status(), Status::TOO_MANY_REQUESTS);
+        assert!(response.headers().contains_key(header::RETRY_AFTER));
+
+        drop(held);
+        drop(
+            tokio::time::timeout(Duration::from_secs(2), lookups.acquire_many(INVITATION_LOOKUP_LIMIT as u32))
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        {
+            let mut d = devices.lock().unwrap();
+            for _ in 0..11 {
+                d.failure();
+            }
+        }
+        assert_eq!(attempt(url.fragment().unwrap()).await.status(), Status::OK);
+        drop(app);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn revoking_and_evicting_devices_revokes_previews() {
+        let dir = crate::shared::test_dir("devices-revoke-preview");
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let app = test_app(&dir, devices);
 
         // 1. Explicit revocation increments the device's preview logout epoch.
         let revoked_id = {
@@ -1222,6 +1367,7 @@ mod tests {
                         origin: Some(origin.clone()),
                         push_epoch: None,
                         server: false,
+                        invitation: None,
                     });
                 }
             })

@@ -2071,6 +2071,7 @@
   "remoteControl.devices.revoke": "हटाउनुहोस्",
   "remoteControl.devices.title": "जोडिएका उपकरणहरू",
   "remoteControl.devices.tunnel": "रिमोट कन्ट्रोल",
+  "remoteControl.devices.viaInvitation": "{name} निमन्त्रणामार्फत",
   "remoteControl.direct.newLink": "HTTPS जोडी लिंक बनाउनुहोस्",
   "remoteControl.direct.origin": "HTTPS ठेगाना",
   "remoteControl.direct.title": "प्रत्यक्ष HTTPS जोडी",

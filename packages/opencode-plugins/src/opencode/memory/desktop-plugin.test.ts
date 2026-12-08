@@ -23,7 +23,7 @@ async function until(predicate: () => boolean, label: string) {
   }
 }
 
-async function fixture(t: test.TestContext, { enabled = true } = {}) {
+async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-memory-plugin-"))
   const previous = Object.fromEntries(["LOCALAPPDATA", "XDG_RUNTIME_DIR", "WSL_DISTRO_NAME"].map(key => [key, process.env[key]]))
   process.env.LOCALAPPDATA = root
@@ -47,9 +47,9 @@ async function fixture(t: test.TestContext, { enabled = true } = {}) {
   let instructionStatus = 204
   let beforeProbe = async () => {}, beforeContext = async () => {}
   let beforeInstruction = async (_kind: string) => {}
-  const registration = createAutomationBridgeRegistration("http://127.0.0.1")
+  const registrations = Array.from({ length: backendCount }, () => createAutomationBridgeRegistration("http://127.0.0.1"))
   app.post(AUTOMATION_BRIDGE_PATH, async (request, reply) => {
-    assert.equal(request.headers["x-codenomad-automation-token"], registration.token)
+    assert(registrations.some(registration => registration.token === request.headers["x-codenomad-automation-token"]))
     const body = request.body as { mode: string; sessionID: string; command: unknown }
     if (body.mode === "memory-probe") {
       probes++
@@ -59,6 +59,7 @@ async function fixture(t: test.TestContext, { enabled = true } = {}) {
     if (body.mode === "memory-context") {
       contexts.push(body.sessionID)
       await beforeContext()
+      if (!owned) return reply.code(400).send({ code: "invalid" })
       return context === "unavailable" ? reply.code(503).send({ code: "unreadable" }) : { result: context }
     }
     assert.equal(body.mode, "memory-input")
@@ -67,7 +68,8 @@ async function fixture(t: test.TestContext, { enabled = true } = {}) {
     return reply.code(response.status).send(response.body)
   })
   const url = await app.listen({ host: "127.0.0.1", port: 0 })
-  const remove = await publishAutomationBridge({ ...registration, url: `${url}${AUTOMATION_BRIDGE_PATH}` })
+  const remove = await Promise.all(registrations.map(registration =>
+    publishAutomationBridge({ ...registration, url: `${url}${AUTOMATION_BRIDGE_PATH}` })))
   const presence = path.join(root, "presence")
   await mkdir(presence)
   const lease = path.join(presence, `${randomUUID()}.lease`)
@@ -87,7 +89,7 @@ async function fixture(t: test.TestContext, { enabled = true } = {}) {
     reload: async () => { reloads++ },
   } } as never) as () => Promise<void>
   t.after(async () => {
-    await cleanup(); await remove(); await app.close()
+    await cleanup(); await Promise.all(remove.map(dispose => dispose())); await app.close()
     for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
     await rm(root, { recursive: true, force: true })
   })
@@ -161,6 +163,7 @@ test("awaited prompt hook resolves each native child's own context, removes only
   const f = await fixture(t)
   await f.prompt("ses_native_child")
   assert.deepEqual(f.contexts, ["ses_native_child"])
+  assert.equal(f.probes(), 0, "a sole backend checks ownership in the child's context request")
   assert.deepEqual(f.instructions, [{ sessionID: "ses_native_child", key: "codenomad.memory", value: "MEMORY TITLES" }])
   f.setContext({ supported: true, value: null })
   await f.prompt("ses_native_child")
@@ -180,6 +183,7 @@ test("awaited prompt hook resolves each native child's own context, removes only
 
 test("native prompt hooks tolerate failed memory puts and removals without replaying a put", async t => {
   const f = await fixture(t)
+  const warn = t.mock.method(console, "warn", () => {})
   f.setInstructionStatus(503)
   await f.prompt("ses_native_child")
   assert.deepEqual(f.instructions, [
@@ -189,6 +193,11 @@ test("native prompt hooks tolerate failed memory puts and removals without repla
   f.setContext({ supported: true, value: null })
   await f.prompt("ses_native_child")
   assert.equal(f.instructions.length, 3, "disabled cleanup is attempted once even when it fails")
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ["codenomad.memory: instruction publication failed"],
+    ["codenomad.memory: instruction cleanup failed"],
+    ["codenomad.memory: instruction publication failed"],
+  ])
 })
 
 test("agent-facing errors preserve capacity titles and never replay uncertain writes", async t => {
@@ -226,7 +235,8 @@ test("cancelling the tool during ownership discovery sends zero memory-input mut
 
 for (const stage of ["probe", "context", "put", "remove", "cleanup"] as const) {
   test(`native prompt admission bounds a hanging ${stage} with the same memory budget`, async t => {
-    const f = await fixture(t)
+    const f = await fixture(t, { backendCount: stage === "probe" ? 2 : 1 })
+    const warn = t.mock.method(console, "warn", () => {})
     let reached!: () => void, release!: () => void
     const started = new Promise<void>(resolve => { reached = resolve })
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -249,6 +259,10 @@ for (const stage of ["probe", "context", "put", "remove", "cleanup"] as const) {
       await new Promise<void>(resolve => setImmediate(resolve))
       assert.equal(f.instructions.length, count, "expired hooks never issue a late put/cleanup")
       assert.equal(count, stage === "probe" || stage === "context" ? 0 : stage === "cleanup" ? 2 : 1)
+      const message = stage === "probe" || stage === "context"
+        ? "codenomad.memory: context retrieval timed out"
+        : "codenomad.memory: instruction publication timed out"
+      assert.deepEqual(warn.mock.calls.at(-1)?.arguments, [message])
     } finally { release(); t.mock.timers.reset() }
   })
 }

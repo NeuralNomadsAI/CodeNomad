@@ -2071,6 +2071,7 @@
   "remoteControl.devices.revoke": "Revoke",
   "remoteControl.devices.title": "Paired devices",
   "remoteControl.devices.tunnel": "Remote Control",
+  "remoteControl.devices.viaInvitation": "via invitation {name}",
   "remoteControl.direct.newLink": "Create HTTPS pairing link",
   "remoteControl.direct.origin": "HTTPS address",
   "remoteControl.direct.title": "Direct HTTPS pairing",

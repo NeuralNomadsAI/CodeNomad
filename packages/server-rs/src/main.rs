@@ -67,8 +67,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
             Ok(host::cli::Command::Serve(launch)) => *launch,
-            Ok(host::cli::Command::Pair(location)) => {
-                if let Err(message) = remote_control::cli_pair::command(&location).await {
+            Ok(host::cli::Command::Pair(location, operation)) => {
+                if let Err(message) = remote_control::cli_pair::command(&location, operation).await {
                     eprintln!("error: {message}");
                     std::process::exit(1);
                 }

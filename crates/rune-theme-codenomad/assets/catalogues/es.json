@@ -2071,6 +2071,7 @@
   "remoteControl.devices.revoke": "Revocar",
   "remoteControl.devices.title": "Dispositivos emparejados",
   "remoteControl.devices.tunnel": "Control remoto",
+  "remoteControl.devices.viaInvitation": "mediante la invitación {name}",
   "remoteControl.direct.newLink": "Crear enlace de emparejamiento HTTPS",
   "remoteControl.direct.origin": "Dirección HTTPS",
   "remoteControl.direct.title": "Emparejamiento HTTPS directo",
