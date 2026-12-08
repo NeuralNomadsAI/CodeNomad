@@ -12,11 +12,15 @@ selected Files mode and reapplies it after restart
 
 Explicit commits use the host Git hooks and signing configuration within
 bounded Git operations (`packages/server-rs/src/git/user_command.rs`,
-`packages/server-rs/src/git/mod.rs`). A hook or signing failure keeps the
-commit draft, reports the error in the original checkout view and triggers
-a Changes refresh (`packages/rune-app/src/git/settle.rs`).
+`packages/server-rs/src/git/mod.rs`). A failed commit leaves its draft
+intact and triggers a Changes refresh. Rune reports the failure only if
+the original checkout and tree epoch are still current
+(`packages/rune-app/src/git/settle.rs`).
 
-Each browsed checkout keeps its own commit-message draft in the project tab.
+The checkout picker stays usable during a commit. Switching checkouts
+stashes the typed commit draft with the previous checkout and loads the
+destination's draft or an empty field (`packages/rune-app/src/git/mod.rs`,
+`packages/rune-app/src/git/view/worktrees.rs`).
 Commit from the checkout root when staged changes lie outside the opened
 subfolder. A subfolder commit checks one index tree against HEAD, including
 submodule changes, then publishes that exact tree with an expected-old ref

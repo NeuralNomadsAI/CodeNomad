@@ -32,9 +32,10 @@ window. A matching live backend record outside the window yields the Open
 elsewhere indicator.
 
 The tab strip's **+** context action opens the searchable **New Instance**
-launcher; with **+** focused, Down, Menu and Shift+F10 also open it. It offers
-**Temporary** when available. Both Recent tabs and the New Instance launcher
-exclude registered temporary folders (`packages/rune-app/src/workspace/state/strip.rs`,
+launcher; with **+** focused, Down, Alt+Down, Menu and Shift+F10 also open
+it. It offers **Temporary** when available. Both Recent tabs and the New
+Instance launcher exclude registered temporary folders
+(`packages/rune-app/src/workspace/state/strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
 Eligible explicit local/direct opens update `ui.recentFolders` with timestamps;
@@ -126,10 +127,11 @@ During discard the closing tab yields to a neighbor. On an ordinary quiet
 refusal, Rune restores the tab and offers
 Keep/Discard/Cancel if the neighbor is idle and the dialog can open. It
 reports the failure if the neighbor is busy or another modal owns the window.
-Authentication failures restore the tab and request sign-in; a missing
-occurrence is detached, preserving in-memory work if present. Confirmed
-discard purges the temporary project's drafts, as does a stop marked deleted
-without folder retention. A stop that retains the folder
+Authentication failures restore the tab and request sign-in. If the
+workspace record is missing and the tab has in-memory-only work, Rune
+clears the dead binding and restores the tab. Otherwise it detaches locally.
+Confirmed discard purges the temporary project's drafts, as does a stop
+marked deleted without folder retention. A stop that retains the folder
 preserves drafts and leaves the tab open if it holds in-memory-only work,
 such as attachments, unsaved file edits or pending Form drafts. Whole-window
 release retains the folder; open temporary tabs restore with their temporary

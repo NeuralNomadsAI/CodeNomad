@@ -83,6 +83,12 @@ Confirmed deletion recovers unsent text and attachments together. An active
 editor can defer transfer until leaving the conversation. Recovery places
 the bundle in the new-conversation slot if free, otherwise in a separate
 recoverable local draft; it preserves sibling drafts and clear authority.
+When creating a blank conversation, Rune adopts the new-conversation draft
+if present, otherwise the first queued recovery by draft key. If the
+new-conversation slot is free across matching tabs, Rune promotes the next
+queued bundle into it (`packages/rune-app/src/workspace/state/drafts/deletion.rs`,
+`packages/rune-app/src/workspace/state/drafts/closed.rs`).
+
 When closing a tab and keeping its drafts, Rune drains queued confirmations,
 captures the draft state, then processes deletion recovery. This keeps a
 confirmed prompt from resurfacing as an unsent draft

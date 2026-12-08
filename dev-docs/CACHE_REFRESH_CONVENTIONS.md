@@ -48,6 +48,14 @@ read; an incomplete hint dirties the entry. Automations coalesces shell-exit
 hints and can read again after 1.5 seconds if settlement output is still pending.
 Keep those refreshes with the visible Status owner.
 
+For Provider Usage, a same-directory `provider.updated` keeps the displayed
+quota and coalesces one follow-up if a read is in flight. Credential updates
+and switches, `integration.updated`, `config.updated` and `server.connected`
+revoke quota authority and clear the display
+(`crates/codenomad-client/src/stream/routing.rs`,
+`crates/codenomad-client/src/provider_usage.rs`,
+`packages/rune-app/src/shell/status_usage.rs`).
+
 ### Client-state capture checkpoints
 
 Rune's window snapshot waits for 250 ms of quiet. Explicit flush captures the
