@@ -12,6 +12,7 @@ import type { MissionPreparationOptions } from "./preparation-input"
 export interface NativeMissionSession extends MissionExecution {
   id: string
   parentID?: string
+  fork?: { sessionID: string }
   projectID: string
   title?: string
   metadata?: SessionMetadata

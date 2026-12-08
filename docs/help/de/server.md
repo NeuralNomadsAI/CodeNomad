@@ -1,12 +1,12 @@
 # Eigenständiger Server
 
-Betreiben Sie `codenomad-rs` dort, wo Ihre Projekte und Werkzeuge liegen, und verbinden Sie sich dann über einen WebAssembly-Browser-Arbeitsbereich, die Android-App oder einen Desktop-Client.
+Betreiben Sie `codenomad-rs` dort, wo Ihre Projekte und Werkzeuge liegen, und verbinden Sie sich dann über einen WebAssembly-Browser-Arbeitsbereich, die Android- oder iOS-App oder einen Desktop-Client.
 
 Browser- und Mobilzugriff verlagern die Ausführung nicht vom Host.
 
 ## Host vorbereiten {#prerequisites}
 
-1. Bauen oder beschaffen Sie die `codenomad-rs`-Programmdatei zusammen mit ihrem `public/`-WebAssembly-UI-Bundle (siehe [Aus Quellcode bauen](support.md#build-from-source)). Zum Ausführen von `codenomad-rs` ist auf dem Host keine Node.js-Laufzeit erforderlich.
+1. Entpacken Sie das vollständige Serverarchiv oder [bauen Sie den Server aus dem Quellcode](support.md#build-from-source) und legen Sie `public/` (WebAssembly-Oberfläche) und `plugins/` (mitgelieferte OpenCode-Plug-ins) neben `codenomad-rs` ab. Zum Ausführen von `codenomad-rs` ist auf dem Host keine Node.js-Laufzeit erforderlich.
 2. Stellen Sie Git im **PATH des Backend-Prozesses** bereit. Git allein in WSL genügt für ein Windows-Backend nicht.
 3. Installieren oder wählen Sie OpenCode: **2.4.2** ist das erforderliche Minimum (**2.4.5** empfohlen). Siehe [OpenCode-Einrichtung](opencode.md).
 4. Wählen Sie den Startordner des Servers oder übergeben Sie `--workspace-root` ausdrücklich.
@@ -17,29 +17,29 @@ Ohne Git bleiben Unterhaltungen nur im ausdrücklich geöffneten physischen Ordn
 
 Wie Sie einen Headless-Server mit gekoppelten Geräten betreiben, erfahren Sie unter [Fernsteuerung](remote-control.md#headless-server).
 
-Starten Sie `codenomad-rs` im Vordergrund mit einem einmaligen lokalen Ersteinrichtungstoken, statt ein Passwort im Shell-Verlauf zu hinterlassen:
+Starten Sie die entpackte Programmdatei aus Ihrem Arbeitsbereichsverzeichnis über ihren vollständigen Pfad mit einem einmaligen lokalen Ersteinrichtungstoken. Ersetzen Sie den Beispielpfad unten; verwenden Sie in Windows PowerShell `& "C:\path\to\codenomad-rs.exe"`:
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 Standardmäßig liefert `codenomad-rs` das WebAssembly-UI-Bundle aus `public/` neben der Programmdatei aus (oder aus `Contents/Resources/public` innerhalb eines macOS-`.app`-Bundles). Übergeben Sie `--ui-dir <path>`, um auf ein anderes UI-Bundle-Verzeichnis zu verweisen.
 
-1. Öffnen Sie die ausgegebene **Remote Connection URL** (oder **Local Connection URL**) in einem Browser auf dem Host. Schließen Sie die [lokale Ersteinrichtung](security.md) mit dem ausgegebenen `CODENOMAD_BOOTSTRAP_TOKEN` ab und speichern Sie dann ein dauerhaftes Serverpasswort.
+1. Öffnen Sie `<Local Connection URL>/auth/token#<token>` in einem Browser auf dem Host. Verwenden Sie die ausgegebene **Local Connection URL** und ersetzen Sie `<token>` durch den Wert hinter `CODENOMAD_BOOTSTRAP_TOKEN:`. [Speichern Sie anschließend ein dauerhaftes Serverpasswort](security.md).
 2. Lassen Sie bei späteren Starts `--generate-token` weg; alternativ übergeben Sie bei jedem Start `CODENOMAD_SERVER_PASSWORD`.
-3. Prüfen Sie mit `codenomad-rs --help` die Optionen der installierten Programmdatei.
+3. Rufen Sie die Programmdatei über denselben Pfad mit `--help` auf, um ihre Optionen zu sehen.
 
 `codenomad-rs` läuft im Vordergrund. Terminal-Schließen oder Ctrl+C stoppt dieses Backend und dessen Fernsteuerungsverbindung. Für unbeaufsichtigte Verfügbarkeit führen Sie denselben Befehl über Ihre OS-Prozess-/Dienstverwaltung mit expliziter Konfiguration, Arbeitsverzeichnis, Umgebung und Neustartrichtlinie aus. Schreiben Sie keine Geheimnisse in Dienstlogs oder öffentliche Unit-Dateien.
 
-Browser-Schließen stoppt kein separat laufendes eigenständiges Backend. Das Schließen eines Projekt-Tabs entfernt die CodeNomad-Verbindung dieses Projekts, aber Sitzungen laufen in OpenCode weiter; öffnen Sie das Projekt erneut, um sie wiederzufinden. Das Schließen eines ganzen Fensters, Beenden oder Neuladen bewahrt Projektverbindungen für die Wiederherstellung. Auch Backend-Ende lässt den OpenCode-Dienst laufen. Backend-abhängige Funktionen fehlen bis zur Rückkehr von CodeNomad; die separate Lebensdauer nativer Planung erläutert [Missionen](missions.md).
+Beim Schließen des Browsers läuft der eigenständige Server weiter. Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versucht im Hintergrund, seinen Arbeitsbereichseintrag auf dem Server zu löschen. **Vorherigen Zustand wiederherstellen** öffnet Tabs anhand des gespeicherten Clientzustands. Beim Verlassen einer Browserseite kann Rune diesen Zustand speichern und im Hintergrund die Löschung alter Arbeitsbereichseinträge anfordern. OpenCode-Sitzungen laufen auch weiter, wenn das CodeNomad-Backend beendet wird. Backendabhängige Funktionen sind erst wieder verfügbar, wenn CodeNomad zurückkehrt; zur unabhängigen nativen Planung siehe [Missionen](missions.md).
 
 ## Adressen und Ports {#addresses}
 
-Beim Start werden **Local Connection URL** und **Remote Connection URL** ausgegeben. Verwenden Sie ausgegebenes Schema und Port, keine geratene Adresse. Eine Loopback-URL (`127.0.0.1` / `localhost`) ist nur auf diesem Rechner erreichbar; eine ausgegebene LAN-Adresse benötigt weiterhin Routing und Firewallzugriff.
+Beim Start werden **Local Connection URL** und **Remote Connection URL** ausgegeben. Im reinen HTTP-Betrieb ist **Remote Connection URL** ein `localhost`-Alias für den Loopback-Listener. Verwenden Sie das ausgegebene Schema und den Port. Loopback-Adressen sind nur auf dem Host erreichbar; LAN-Adressen benötigen Routing und Firewallzugriff.
 
-HTTPS bevorzugt Port **9898**, HTTP **9899**. Ohne Portüberschreibung wird bei belegtem bevorzugtem Port ein OS-zugewiesener Port verwendet. Ein expliziter Nichtnull-Port weicht nicht aus; `0` fordert einen OS-zugewiesenen Port. Ports akzeptieren Ganzzahlen von 0 bis 65535.
+HTTPS bevorzugt Port **9898**. Der private HTTP-Listener verwendet standardmäßig einen vom Betriebssystem zugewiesenen Port und bevorzugt **9899** nur, wenn HTTP ausdrücklich aktiviert ist. Ohne Portvorgabe weist das Betriebssystem einen anderen Port zu, wenn der bevorzugte belegt ist. Ein ausdrücklich angegebener Port ungleich null hat keinen Ersatz; `0` fordert einen vom Betriebssystem zugewiesenen Port an. Zulässig sind Ganzzahlen von 0 bis 65535.
 
-Listenerfreigabe, Zertifikate, VPN/SSH und Reverse-Proxys erläutert [Direkter Fernzugriff](remote-access.md). Für Zugriff ohne eingehenden Port verwenden Sie [Fernsteuerung](remote-control.md).
+Informationen zur Bindung, zu Zertifikaten und zur Gerätekopplung finden Sie unter [Direkter Fernzugriff](remote-access.md). Verwenden Sie für den Zugriff ohne eingehenden Port die [Fernsteuerung](remote-control.md).
 
 ## Öffentliche CLI-Referenz {#cli-reference}
 
@@ -54,10 +54,10 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `-h, --help` | — | Hilfe ausgeben und beenden. |
 | `-v, --version` | — | Serverversion ausgeben und beenden. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` wird auf IPv4-Loopback normalisiert. Muss eine IP-Adresse sein; IPv6-Zonenkennungen werden abgelehnt. HTTP bindet immer nur an `127.0.0.1`. |
-| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-Listener. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; Loopback-HTTP-Listener (nur `127.0.0.1`). Mindestens ein Listener muss aktiviert sein. |
+| `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-Listener. Mindestens eines der Protokolle HTTPS oder HTTP muss aktiviert sein. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; mit `true` lässt sich der Loopback-HTTP-Port wählen. Andernfalls weist das Betriebssystem dem privaten Listener einen Port zu. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` bevorzugt; `0` automatisch. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` bevorzugt; `0` automatisch. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Legt bei ausdrücklich aktiviertem HTTP den Port fest; `9899` bevorzugt, `0` automatisch. Ein ungültiger Wert verhindert den Start auch mit `--http=false`. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Nicht gesetzt; privater PEM-Schlüssel, benötigt `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Nicht gesetzt; PEM-Zertifikat, benötigt `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Nicht gesetzt; optionale PEM-CA-Kette für bereitgestellte Zertifikate. |
@@ -65,8 +65,8 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | Prozessarbeitsverzeichnis; lokales absolutes Verzeichnis als Wurzel zum Öffnen von Arbeitsbereichen. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; erlaubt das Durchsuchen des gesamten Dateisystems. Keine Agenten-Sandbox-Einstellung. |
 | `--config <path>` | `CLI_CONFIG` | Aufgelöster aktiver Standard: `~/.config/codenomad/config.yaml`. Akzeptiert Verzeichnis oder YAML-Datei für expliziten Speicherort. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | Aus CLI-Kompatibilitätsgründen akzeptiert (`trace`, `debug`, `info`, `warn`, `error`). |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Aus CLI-Kompatibilitätsgründen akzeptiert. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | Mindeststufe für das Serverprotokoll: `trace`, `debug`, `info` (Standard), `warn`, `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Serverprotokolldatei; standardmäßig `logs/server.log` im Konfigurationsverzeichnis. `stdout` deaktiviert die Dateiprotokollierung. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; Laufzeit-Authentifizierungsbenutzername. Eine gespeicherte Auth-Datei behält ihren Benutzernamen ohne Laufzeit-Passwortüberschreibung. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Nicht gesetzt; reines Laufzeitpasswort mit Vorrang vor der verwalteten Auth-Datei. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; Zeichen außer Buchstaben, Ziffern, `_` und `-` werden `_`. |
@@ -76,12 +76,12 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Gibt einen einmal nutzbaren Einladungslink und einen QR-Code im Terminal aus. Standard: 7 Tage, zulässig: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | Listet Namen, Erstellungs- und Ablaufdaten, Nutzungsstatus und letzte Nutzung der Einladungen auf. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Widerruft eine Einladung. Mit `--with-devices` wird auch der Zugriff des damit gekoppelten Geräts widerrufen. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; deaktiviert Direkt-Listener-Authentifizierung. Gefährlich: siehe [Sicherheit](security.md). Fernsteuerung benötigt weiterhin Gerätekopplung. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät. Siehe [Sicherheit](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` neben der Programmdatei (oder `Contents/Resources/public` in einem macOS-`.app`-Bundle); eine explizite Überschreibung liefert dieses WebAssembly-UI-Bundle aus. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Nicht gesetzt; UI über den lokalen HTTP-Listener weiterleiten. Für Entwicklung `--https=false --http=true` verwenden; der HTTPS-Listener leitet die Entwicklungs-UI nicht weiter. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aus CLI-Kompatibilitätsgründen akzeptiert; `codenomad-rs` liefert seine gebündelte oder per `--ui-dir` angegebene UI direkt aus. |
 
-`--launch` (`CLI_LAUNCH`) wird von `codenomad-rs` nicht unterstützt und beendet sich bei Angabe mit einem Fehler. Verwenden Sie `--upgrade [stable|preview|alpha]` (oder `codenomad-rs upgrade [stable|preview|alpha] [--check]`), um eine eigenständige `codenomad-rs`-Installation direkt über die signierte `latest-rune.json` zu aktualisieren.
+`--launch` (`CLI_LAUNCH`) wird von `codenomad-rs` nicht unterstützt und beendet sich bei Angabe mit einem Fehler. Verwenden Sie `--upgrade [stable|preview|alpha]` (oder `codenomad-rs upgrade [stable|preview|alpha] [--check]`) für ein portables Serverarchiv. Das Update ersetzt die Programmdatei, `public/` und `plugins/` im Verzeichnis der Programmdatei. `--check` ist bei laufendem Server möglich. Stoppen Sie den Server vor dem Update und starten Sie ihn danach erneut. Beide Modi benötigen den beim Build eingebetteten öffentlichen Update-Schlüssel (`TAURI_UPDATER_PUBKEY`); ein aus Quellcode erstellter oder unsignierter Preview-Build ohne diesen Schlüssel bricht vor der Prüfung ab. Für stabile Versionen ist die separate Manifestsignatur `latest-rune.json.sig` erforderlich; bei Vorabversionen wird sie geprüft, wenn sie vorhanden ist. Die Archivsignatur wird auf jedem Kanal vor der Installation geprüft.
 
 ### Zusätzliche Bereitstellungsumgebung {#deployment-environment}
 
@@ -89,8 +89,8 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | --- | --- |
 | `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; Repository für Release-Angebote. |
 | `CODENOMAD_REMOTE_CONTROL_API` | Nicht gesetzt: gehostete OpenTunnel-API. Setzen Sie einen `http`-/`https`-Ursprung für ein selbst gehostetes Relay. |
-| `CODENOMAD_REMOTE_CONTROL` | Nicht gesetzt: Benutzer können die Fernsteuerung starten. `disabled`: von einem Administrator ausgeschaltet ([Richtlinie](remote-control.md#administrator-policy)); nicht gesetzt oder leer bedeutet keine Richtlinie, jeder andere Wert (auch Leerzeichen) verhindert den Start. |
-| `CODENOMAD_LOCKED_HOST` | Nicht gesetzt oder leer: `--host` gilt; nur Leerzeichen verhindern den Start. Eine IP-Adresse: Der Server lauscht dort, unabhängig von `--host`, `CLI_HOST` oder dem Abhörschalter ([Richtlinie](remote-access.md#administrator-policy)). |
+| `CODENOMAD_REMOTE_CONTROL` | Nicht gesetzt oder leer: keine Administratorrichtlinie. `disabled` deaktiviert die Fernsteuerung ([Richtlinie](remote-control.md#administrator-policy)); Groß-/Kleinschreibung und Leerraum am Anfang oder Ende werden ignoriert. Andere Werte, auch reiner Leerraum, verhindern den Start. |
+| `CODENOMAD_LOCKED_HOST` | Nicht gesetzt oder leer: keine Adressvorgabe; reiner Leerraum verhindert den Start. Eine fest vorgegebene Adresse hat Vorrang vor `--host`, `CLI_HOST` und dem Schalter für die Listener-Adresse ([Richtlinie](remote-access.md#administrator-policy)). HTTP bleibt auf `127.0.0.1`; eine Vorgabe außerhalb der Loopback-Adresse wie `0.0.0.0` verhindert den Start des eigenständigen Servers im reinen HTTP-Betrieb. |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Positive Ganzzahlen in Sekunden für den Ablauf direkter Sitzungen (Standard: `86400` bei Inaktivität, `604800` absolut). |
 | `NODE_EXTRA_CA_CERTS` | Optionale zusätzliche PEM-CA-Datei, die für die Upstream-HTTPS-Prüfung von SideCars geladen und beim Start eines fehlenden OpenCode-Daemons übergeben wird. Ändert keinen bereits laufenden Daemon. |
 
@@ -107,7 +107,7 @@ Die folgenden Standardpfade verwenden das Home des Backend-Benutzers. Ein expliz
 | Erzeugte TLS-Zertifikate und private Schlüssel | `tls/` unter der Konfigurationsbasis. |
 | Fernsteuerungsroute, Aktivierungsauswahl und Geräte-Hashes | `remote-control-devices.json` unter der Konfigurationsbasis. |
 | Register und Ordner temporärer Arbeitsbereiche | `temporary-workspaces.json` und `temporary-workspaces/` unter dieser Basis. |
-| Installierte Panel-Erweiterungen und Berechtigungsbelege | `panel-extensions/` und `permission-receipts/` unter dieser Basis. |
+| Installierte HTML-Panel-Erweiterungen und Berechtigungsbelege | `panel-extensions.json` und `permission-receipts/` unter dieser Basis. |
 | OpenCode-Unterhaltungen, Nachrichten, Dienstregistrierung und Anbieterverbindungen | OpenCodes eigener globaler Speicher auf dem Ausführungshost, nicht das CodeNomad-Instanzverzeichnis. |
 | Desktop-Wiederherstellungszustand | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` unter Windows, `~/Library/Application Support/CodeNomad/rune` unter macOS, `~/.local/share/CodeNomad/rune` unter Linux); Profil-/Fensterumfang siehe [Desktop](desktop.md). |
 
@@ -119,8 +119,8 @@ Wiederverbindung erlaubt kein erneutes Senden, Löschen, Antworten oder andere �
 
 ## Wartung und Updates {#maintenance}
 
-Verwenden Sie bewusst einen separaten `--config`-Pfad, wenn Sie isolierte CodeNomad-Einstellungen benötigen; eine andere Programmdatei auszuführen isoliert keinen gemeinsamen OpenCode-Speicher. **Einstellungen → Info → Updates → Update-Kanal** steuert angebotene Releases, nicht die Backend-Datenidentität oder die installierte Programmdatei.
+Verwenden Sie für `--config` ein eigenes Verzeichnis, um CodeNomad-Daten zu trennen. Verschiedene YAML-Dateinamen im selben Verzeichnis verwenden gemeinsam `state.yaml`, `instances/`, `auth.json` und `remote-control-devices.json`. Der OpenCode-Speicher bleibt gemeinsam. **Einstellungen → Info → Updates → Update-Kanal** steuert die Update-Angebote in der App. Der eigenständige Befehl `upgrade` verwendet zuerst sein Kanalargument, dann einen gültigen Wert aus `CODENOMAD_UPDATE_FEED` und schließlich die installierte Versionsbezeichnung.
 
-Um eine eigenständige `codenomad-rs`-Bereitstellung zu aktualisieren, stoppen Sie den laufenden Prozess, ersetzen die `codenomad-rs`-Programmdatei und ihr `public/`-WebAssembly-UI-Bundle (oder bauen beides aus dem Quellcode neu) und starten mit Ihrer vorgesehenen Konfiguration und Ihren Flags neu. Das Aktualisieren von `codenomad-rs` startet oder aktualisiert den gemeinsamen OpenCode-Dienst nicht.
+Stoppen Sie für ein manuelles Update eines portablen Servers den laufenden Prozess. Ersetzen Sie die Programmdatei `codenomad-rs` und ihre Verzeichnisse `public/` und `plugins/` gemeinsam durch die Dateien derselben Version, oder bauen Sie alle drei Komponenten aus demselben Quellcode-Stand. Starten Sie den Server mit der vorgesehenen Konfiguration und den gewünschten Optionen. Der gemeinsame OpenCode-Dienst läuft mit seiner aktuellen Version weiter. Verwenden Sie bei einer [signierten Benutzerdienstinstallation](../../../packages/server-rs/install/README.md) das Update-Verfahren des Dienstes, das Versionen nebeneinander installiert. Lassen Sie die aktive Version und das Rollback-Ziel unverändert: Führen Sie dort keine direkten Updates durch und ersetzen Sie keine Dateien manuell.
 
 Siehe [Updates](updates.md) für Desktop- und Android-Wartung, [Aus Quellcode bauen](support.md#build-from-source) für Build-Befehle und [Anbieter](providers.md) für die Anbieterplannutzung.
