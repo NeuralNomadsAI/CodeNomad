@@ -100,9 +100,10 @@ reprojects the rows, cancels the old Changes read and invalidates the
 checked index. Commit and discard confirmation require a current index
 check; stage and unstage can use the reprojected rows while status refreshes
 (`packages/rune-app/src/git/mod.rs`, `packages/rune-app/src/git/actions.rs`).
-Rust runs one `--numstat -z --ignore-all-space`
-read after ordinary unstaged numstat when requested. A supported modified
-tracked text file is flagged only when Git omits it from that read. A returned
+When requested, Rust runs `--numstat -z --ignore-all-space` after the ordinary
+unstaged numstat. These separate Git reads can see different file states if
+an edit lands between them. A supported modified tracked text file is flagged
+only when Git omits it from the whitespace pass. A returned
 `0 0` record, staged changes and unmerged or unsupported cases remain visible.
 Detection errors fail open. In the diff reader the same option ignores edge
 spaces and tabs on nonempty sides; the reader distinguishes whitespace-only

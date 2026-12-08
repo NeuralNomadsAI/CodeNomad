@@ -145,10 +145,12 @@ For a move with a payload destination directory and no `workspaceID` in
 that Location, the relay sends to owners of the resolved local event location,
 verified destination owners, and remembered recipients. It resolves the event
 location from the envelope or, when unresolved, a native point read of the
-session. The relay remembers verified destination owners for the next move
-and forgets recipients when delivering a move whose destination they do not
-own. Outside this move path, a foreign native workspace scope can trigger
-a resync for remembered recipients in place of move delivery. Moves and
+session. The relay remembers verified destination owners for the next move.
+It forgets a recipient on delivery if destination ownership is rejected or
+unavailable. The relay requests a resync on lookup failure only for a
+workspace that did not receive the move. Outside this move path, a foreign
+native workspace scope can trigger a resync for remembered recipients in
+place of move delivery. Moves and
 deletes retain per-session order; stream generation fences ownership checks
 (`packages/server-rs/src/events/bridge/delivery.rs`).
 

@@ -141,9 +141,12 @@ continuations and cancel obsolete reads. Conversation scope retains its literal 
 The broker returns HTTP 400 when its own continuation cursor fails validation.
 An expired native continuation, a changed native horizon or a missing native
 ranked method during continuation can produce `status: "restart_required"`.
-Rune handles both HTTP 400 on continuation and that status as a restart:
-**Start fresh search** discards the cursor and keeps the query and options.
-Ordinary transport/read failures retain **Retry** and the current cursor.
+On continuation, the client maps HTTP 400, `unsupported` and
+`blocked: unsupported_storage` to `restart_required`. Rune offers
+**Start fresh search** for that status, discarding the cursor and keeping
+the query and options. Other blocked reasons and transport/read failures
+remain errors with **Retry** and the current cursor
+(`crates/codenomad-client/src/search/mod.rs`).
 Rune's result excerpts, preview and destination use shared literal or ranked
 highlighting (`crates/rune-theme-codenomad/src/timeline/search.rs`). Keep
 preview and navigation reads scoped to the selected result.

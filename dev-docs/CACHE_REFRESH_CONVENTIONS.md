@@ -81,8 +81,10 @@ five-second cooldown (`packages/rune-app/src/settings/stats.rs`).
 
 ### Event relay ordering and recovery
 
-`packages/server-rs/src/events/bridge/` orders per-session routing, including
-moves and deletes. Unrelated sessions can proceed independently. Ownership
+`packages/server-rs/src/events/bridge/` routes events FIFO by session,
+including moves and deletes, then falls back to PTY, Shell or Form ID, or
+to the envelope Location (directory and `workspaceID`). Delivery has a
+separate FIFO queue per workspace and routing key. Ownership
 uses registered-only checkout evidence, fenced by worktree invalidations
 and source/recipient lifetime. `server.connected` carries an opaque daemon
 token that survives verified same-source reconnects and changes on replacement.
