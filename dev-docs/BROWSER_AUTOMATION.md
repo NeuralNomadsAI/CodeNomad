@@ -103,6 +103,11 @@ A saved server's SideCars use the same transport. While a blank tab browses a sa
 
 Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/native.rs`). On desktop engines restricted mode keeps the ordinary preview browser policy for context menus, clipboard, link dragging, status bar, link previews and developer tools. Printing and page dialogs also keep their ordinary preview policy on engines that support them. A content address that reaches a context menu, the clipboard or a printout only loads from this machine while its capability lives. See [Preview permissions](#preview-permissions) for each engine's permission behavior. On desktop a link that opens a new window goes to the system browser unless it names a content address. WebView2 requires a user gesture, and WKWebView and WebKitGTK disable automatic JavaScript popups in restricted previews. Downloads follow the ordinary desktop preview policy; Android suppresses new windows and downloads in restricted previews. Agent snapshots and supported page operations stay available through the hold-scoped channel. Agent diagnostics are available only on Windows WebView2 (`crates/codenomad-desktop-webview/src/windows_impl.rs`, `linux_impl.rs`, `macos_impl.rs`).
 
+On Windows, restricted `OfflineHtml` documents use tighter WebView2 settings:
+default context menus and script dialogs are disabled, along with autofill,
+password autosave and browser accelerator keys when the corresponding
+WebView2 settings interfaces are available (`crates/codenomad-desktop-webview/src/windows_impl.rs`).
+
 The preview source gate rejects requests carrying the `Service-Worker` header
 before upstream dispatch (`packages/server-rs/src/previews/mod.rs`).
 `Service-Worker-Allowed` stays outside the response allowlist. An expired
