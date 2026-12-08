@@ -639,6 +639,7 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         // Direct access disclosure auto-opens when listeningMode == "all".
         assert!(rt.find("remote-listening-mode-switch").is_some());
         assert!(find_text(&tree, "http://127.0.0.1:9898"));
+        assert!(rt.find("remote-address-qr-http://127.0.0.1:9898").is_none());
         assert!(find_text(&tree, LAN));
         assert!(!find_text(&tree, INTERNAL));
         assert!(find_text(
@@ -762,6 +763,89 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         assert!(requests.iter().any(|(m, p, b)| m == "PATCH"
             && p == "/api/storage/config/server"
             && b.contains("\"local\"")));
+    });
+}
+
+#[test]
+fn direct_pairing_discards_a_removed_origin_and_closes_the_menu_on_refresh() {
+    platform::block_on(async {
+        const LAN: &str = "https://192.168.1.42:9899";
+        const SECONDARY: &str = "https://172.20.0.1:9899";
+        let expiry = future_expiry();
+        let origins = Arc::new(Mutex::new(vec![LAN, SECONDARY]));
+        let origin_list = origins.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let value = match (method, path) {
+                ("GET", "/api/remote-control/status") => json!({
+                    "manageable": true,
+                    "directOrigins": *origin_list.lock().unwrap(),
+                }),
+                ("GET", "/api/remote-control/devices") => json!({"devices": []}),
+                ("GET", "/api/meta") => json!({"localRequest": true}),
+                ("GET", "/api/auth/status") => json!({"authenticated": true}),
+                ("POST", "/api/remote-control/pairings") => json!({
+                    "url": format!("{LAN}/remote-pair#abcdefghijklmnopqrstuv"),
+                    "expiresAt": expiry,
+                }),
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "ready", |h| h.remote.snapshot_verified).await;
+        click(&mut rt, "remote-direct-origin-trigger");
+        click(&mut rt, "option1");
+        assert!(find_text(
+            &rt.accessibility_json(),
+            &format!("Create HTTPS pairing link · {SECONDARY}")
+        ));
+
+        // A passive refresh can begin while the menu is open.
+        click(&mut rt, "remote-direct-origin-trigger");
+        assert!(rt.find("option1").is_some());
+        *origins.lock().unwrap() = vec![LAN];
+        let refresh = |rt: &mut Runtime<Harness>| {
+            rt.update(|h, _| {
+                let prefs = h.shared.borrow();
+                let backend = prefs.backend.as_ref().unwrap();
+                h.remote.start(
+                    &prefs,
+                    backend,
+                    &h.wake,
+                    Action::Refresh { explicit: false },
+                );
+            });
+        };
+        refresh(&mut rt);
+        pump(&mut rt, "secondary origin removed", |h| {
+            h.remote.flight.is_none()
+        })
+        .await;
+        assert!(rt.find("remote-direct-origin-content").is_none());
+        assert!(find_text(
+            &rt.accessibility_json(),
+            &format!("Create HTTPS pairing link · {LAN}")
+        ));
+
+        *origins.lock().unwrap() = vec![LAN, SECONDARY];
+        refresh(&mut rt);
+        pump(&mut rt, "secondary origin returned", |h| {
+            h.remote.flight.is_none()
+        })
+        .await;
+        assert!(rt.find("remote-direct-origin-content").is_none());
+        click(&mut rt, "remote-direct-new-link");
+        pump(&mut rt, "paired on the default origin", |h| {
+            h.remote.pairing.is_some()
+        })
+        .await;
+        assert!(server.log.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "POST"
+                && p == "/api/remote-control/pairings"
+                && serde_json::from_str::<Value>(body).unwrap()["origin"] == LAN
+        }));
     });
 }
 

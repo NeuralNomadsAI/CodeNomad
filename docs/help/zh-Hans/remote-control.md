@@ -43,8 +43,6 @@
 
 设备通过 **已配对设备** 中其名称下方的 HTTPS 地址连接。停止隧道不会停用直接 HTTPS 链接或设备。如果配对过期或已撤销，请创建新链接重新配对。
 
-参阅[可用功能](#remote-surface)，其中包括 SideCar 内容的 HTTPS 直连例外。
-
 ## 管理配对设备 {#paired-devices}
 
 1. 在主机返回**设置 → 远程访问 → 远程控制**。
@@ -88,7 +86,7 @@
 | 远程控制状态 | 配对设备可读；管理不可用。启动/停止、创建配对、设备列表和撤销保留在主机访问路径上。 |
 | 已保存的服务器和后端中继 | 已配对客户端可使用和管理已保存服务器。要通过网络连接到另一台 CodeNomad 服务器，请使用其 HTTPS 配对链接。 |
 | 桌面远程窗口及窗口代理 | 仅限主机（`/api/remote-proxy/`）。 |
-| SideCar 内容和 WebSocket（`/sidecars/`） | 隧道不可用。请使用环回连接，或在主机上启用 [SideCar 的 HTTPS 直连访问](browser-sidecars.md#register-sidecar)。 |
+| SideCar 内容和 WebSocket（`/sidecars/`） | 仅限主机回环连接。 |
 | SideCar 注册（`/api/sidecars`） | 已配对设备和本地客户端均可使用。 |
 | 网页预览内容 | [打开会话浏览器](browser-sidecars.md#session-browser) |
 | 自动化桥接 | 不可用（`/api/opencode-plugin/`）。原生桌面能力不会变成浏览器能力。 |

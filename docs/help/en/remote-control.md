@@ -43,8 +43,6 @@ The link follows the same five-minute, one-use rules and replaces any unused lin
 
 The device connects through the HTTPS address shown under its name in **Paired devices**. Stopping Remote Control leaves direct HTTPS links and devices active. If the pairing expires or is revoked, create a fresh link and pair again.
 
-See [available surfaces](#remote-surface), including the direct HTTPS opt-in for SideCar content. Pairing grants no loopback privileges.
-
 ## Manage paired devices {#paired-devices}
 
 1. On the host, return to **Settings → Remote Access → Remote Control**.
@@ -88,7 +86,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Remote Control status | Readable by a paired device; management is unavailable. Start/Stop, pairing creation, device list and revocation stay on the host access path. |
 | Saved servers and backend relay | Paired clients can use and manage host-saved servers when the feature and host capabilities allow it. See [saved servers](remote-access.md#saved-servers). |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
-| SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |
+| SideCar content and WebSockets (`/sidecars/`) | Host loopback only. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
 | Automation bridge | Unavailable (`/api/opencode-plugin/`). Native desktop capabilities do not become browser capabilities. |

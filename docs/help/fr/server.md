@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 Par défaut, `codenomad-rs` sert le paquet d’interface WebAssembly depuis `public/` à côté du binaire (ou `Contents/Resources/public` dans un paquet `.app` macOS). Passez `--ui-dir <path>` pour cibler un autre répertoire de paquet d’interface.
 
-1. Ouvrez la **Remote Connection URL** (ou la **Local Connection URL**) affichée dans un navigateur sur l’hôte. Effectuez l’[initialisation locale](security.md) avec le `CODENOMAD_BOOTSTRAP_TOKEN` affiché, puis enregistrez un mot de passe serveur permanent.
+1. Ouvrez la **Local Connection URL** affichée dans un navigateur sur l’hôte. Effectuez l’[initialisation locale](security.md) avec le `CODENOMAD_BOOTSTRAP_TOKEN` affiché, puis enregistrez un mot de passe serveur permanent.
 2. Aux démarrages suivants, omettez `--generate-token` ; sinon, fournissez `CODENOMAD_SERVER_PASSWORD` à chaque démarrage.
 3. Utilisez `codenomad-rs --help` pour consulter les options du binaire installé.
 
@@ -39,7 +39,7 @@ Le démarrage affiche **Local Connection URL** et **Remote Connection URL**. Uti
 
 HTTPS privilégie le port **9898** et HTTP le port **9899**. Sans remplacement du port, si le port préféré est occupé, un port attribué par le système est utilisé. Un port explicite non nul n’a pas de solution de repli ; `0` demande un port attribué par le système. Les ports acceptent les entiers de 0 à 65535.
 
-Pour l’exposition de l’écoute, les certificats, VPN/SSH et les proxys inverses, consultez [Accès distant direct](remote-access.md). Pour un accès sans port entrant, consultez [Contrôle à distance](remote-control.md).
+Consultez [Accès distant direct](remote-access.md) pour l’écoute, les certificats et l’appairage d’un autre appareil. Pour accéder sans port entrant, utilisez le [Contrôle à distance](remote-control.md).
 
 ## Référence CLI publique {#cli-reference}
 
@@ -76,7 +76,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Affiche dans un terminal un lien d’invitation à usage unique et un QR code. Par défaut : 7 jours ; de 1 à 30. |
 | `pair --invites` | `CLI_CONFIG` | Liste les noms, les dates de création et d’expiration, l’état et la dernière utilisation des invitations. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Révoque une invitation. Ajoutez `--with-devices` pour révoquer aussi l’accès de l’appareil qu’elle a appairé. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false` ; désactive l’authentification de l’écoute directe. Dangereux : voir [Sécurité](security.md). Le Contrôle à distance exige toujours l’appairage de l’appareil. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false` ; ignore la connexion sur la boucle locale. Le HTTPS direct et le Contrôle à distance exigent l’appairage. Voir [Sécurité](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` à côté du binaire (ou `Contents/Resources/public` dans un paquet `.app` macOS) ; un remplacement explicite sert ce paquet d’interface WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Non défini ; relaie l’interface via l’écoute HTTP locale. Pour le développement, utilisez `--https=false --http=true` ; l’écoute HTTPS ne relaie pas l’interface de développement. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Acceptées pour la compatibilité CLI ; `codenomad-rs` sert directement son interface intégrée ou celle indiquée par `--ui-dir`. |

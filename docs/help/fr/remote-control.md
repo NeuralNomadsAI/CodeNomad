@@ -43,8 +43,6 @@ Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace
 
 L’appareil se connecte via l’adresse HTTPS affichée sous son nom dans **Appareils appairés**. Arrêter le tunnel laisse les liens et appareils HTTPS directs actifs. Si l’appairage expire ou est révoqué, créez un nouveau lien et appairez de nouveau l’appareil.
 
-Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS directe pour le contenu SideCar.
-
 ## Gérer les appareils appairés {#paired-devices}
 
 1. Sur l’hôte, revenez à **Paramètres → Accès distant → Contrôle à distance**.
@@ -88,7 +86,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | État du Contrôle à distance | Lisible par un appareil appairé ; la gestion est indisponible. Démarrage/arrêt, création d’appairage, liste et révocation des appareils restent sur le chemin d’accès de l’hôte. |
 | Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés. Pour joindre un autre serveur CodeNomad via le réseau, utilisez son lien d’appairage HTTPS. |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
-| Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
+| Contenu SideCar et WebSockets (`/sidecars/`) | Boucle locale de l’hôte uniquement. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
 | Pont d’automatisation | Indisponible (`/api/opencode-plugin/`). Les capacités natives de bureau ne deviennent pas des capacités navigateur. |

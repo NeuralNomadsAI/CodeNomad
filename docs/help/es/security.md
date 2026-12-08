@@ -19,7 +19,7 @@ Prefiere un secreto protegido del entorno/servicio a insertar una contraseña en
 
 1. Inicia localmente sin un valor de contraseña de ejecución. Para inicializar en loopback sin configurar antes un certificado, usa `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. En el equipo del backend, abre `/auth/token` en la **Local Connection URL** indicada y envía el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. No compartas esa salida.
-3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor**.
+3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor (solo en este equipo)**.
 4. Elige **Configurar contraseña**, rellena **Nueva contraseña** y **Confirmar contraseña** con al menos ocho caracteres y elige **Guardar contraseña**.
 5. En el siguiente inicio, omite `--generate-token` y usa la contraseña guardada en la conexión de bucle local del equipo anfitrión.
 
@@ -35,7 +35,7 @@ El inicio de sesión local crea una sesión opaca en memoria del backend y una c
 
 Cerrar sesión revoca la sesión directa actual. Cambiar correctamente la contraseña en el anfitrión revoca todas las sesiones locals de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Ajusta estos límites con `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el backend. Los dispositivos de Control remoto se revocan por separado.
 
-Los dispositivos se autentican en el origen HTTPS donde se vincularon. **Abrir SideCars por HTTPS** permite el acceso a los navegadores vinculados directamente con el servidor.
+Los dispositivos se autentican en el origen HTTPS donde se vincularon. Consulta [Acceso remoto directo](remote-access.md) para configurar la escucha y los certificados.
 
 Si sospechas una intrusión:
 

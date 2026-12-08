@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın yanındaki `public/` dizininden (veya macOS `.app` paketi içinde `Contents/Resources/public` dizininden) sunar. Başka bir arayüz paketi dizinine yönlendirmek için `--ui-dir <path>` iletin.
 
-1. Yazdırılan **Remote Connection URL** (veya **Local Connection URL**) adresini ana bilgisayardaki bir tarayıcıda açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel ilk kurulumu](security.md) tamamlayın, ardından kalıcı bir sunucu parolası kaydedin.
+1. Yazdırılan **Local Connection URL** adresini ana bilgisayardaki bir tarayıcıda açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel ilk kurulumu](security.md) tamamlayın, ardından kalıcı bir sunucu parolası kaydedin.
 2. Sonraki başlatmalarda `--generate-token` bayrağını atlayın; alternatif olarak her başlatmada `CODENOMAD_SERVER_PASSWORD` sağlayın.
 3. Kurulu ikili dosyanın seçeneklerini incelemek için `codenomad-rs --help` kullanın.
 
@@ -39,7 +39,7 @@ Başlangıç, **Local Connection URL** ve **Remote Connection URL** adreslerini 
 
 HTTPS **9898**, HTTP **9899** portunu tercih eder. Port belirtilmemişse tercih edilen port doluyken işletim sisteminin atadığı porta geçilir. Açıkça belirtilmiş sıfır olmayan port başka porta geçmez; `0` işletim sisteminin port atamasını ister. Portlar 0 ile 65535 arasında tam sayı kabul eder.
 
-Dinleyicinin erişimi, sertifikalar, VPN/SSH ve ters proxy'ler için [Doğrudan uzaktan erişim](remote-access.md) kullanın. Gelen bağlantı noktası olmadan erişim için [Uzaktan Kontrol](remote-control.md) kullanın.
+Dinleme, sertifikalar ve başka bir cihazı eşleştirme için [Doğrudan uzaktan erişim](remote-access.md) sayfasına bakın. Gelen bağlantı noktası açmadan erişmek için [Uzaktan Kontrol](remote-control.md) kullanın.
 
 ## Genel CLI referansı {#cli-reference}
 
@@ -76,7 +76,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Terminalde tek kullanımlık davet bağlantısı ve QR kodu yazdırır. Varsayılan: 7 gün; aralık: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | Davetlerin adlarını, oluşturulma ve sona erme tarihlerini, kullanım durumunu ve son kullanım zamanını listeler. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Bir daveti iptal eder. Eşleştirilen cihazın erişimini de iptal etmek için `--with-devices` ekleyin. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; doğrudan dinleyici kimlik doğrulamasını devre dışı bırakır. Tehlikeli: bkz. [Güvenlik](security.md). Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; geri döngüde oturum açmayı atlar. Doğrudan HTTPS ve Uzaktan Kontrol için cihaz eşleştirme gerekir. Bkz. [Güvenlik](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | İkili dosyanın yanındaki `public/` (veya macOS `.app` paketinde `Contents/Resources/public`); açık bir geçersiz kılma o WebAssembly arayüz paketini sunar. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |

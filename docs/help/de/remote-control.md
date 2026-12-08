@@ -43,8 +43,6 @@ Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jede
 
 Das Gerät verbindet sich über die unter seinem Namen in **Gekoppelte Geräte** angezeigte HTTPS-Adresse. Direkte HTTPS-Links und Geräte bleiben aktiv, wenn der Tunnel stoppt. Erstellen Sie nach Ablauf oder Widerruf einen neuen Link und koppeln Sie erneut.
 
-Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HTTPS-Ausnahme für SideCar-Inhalte.
-
 ## Gekoppelte Geräte verwalten {#paired-devices}
 
 1. Kehren Sie auf dem Host zu **Einstellungen → Remote-Zugriff → Fernsteuerung** zurück.
@@ -88,7 +86,7 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
 | Gespeicherte Server und Backend-Relay | Gekoppelte Clients können gespeicherte Server nutzen und verwalten. Verwenden Sie für die Netzwerkverbindung zu einem anderen CodeNomad-Server dessen HTTPS-Kopplungslink. |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
-| SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
+| SideCar-Inhalte und WebSockets (`/sidecars/`) | Nur über Loopback auf dem Host. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
 | Automatisierungsbrücke | Nicht verfügbar (`/api/opencode-plugin/`). Native Desktop-Fähigkeiten werden nicht zu Browserfähigkeiten. |

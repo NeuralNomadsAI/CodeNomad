@@ -54,7 +54,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Allowed origins {#upgrading}
 
-Pair on the exact address shown in the **HTTPS address** picker. A device's pairing applies to that origin (scheme, host and port). Use the loopback connection for password sign-in, token bootstrap and Remote Control management. See [SideCars](browser-sidecars.md#register-sidecar) for the host's direct HTTPS opt-in.
+Pair on the exact address shown in the **HTTPS address** picker. A device's pairing applies to that origin (scheme, host and port). Use the loopback connection for password sign-in, token bootstrap and Remote Control management.
 
 ## Configure trusted TLS {#tls}
 

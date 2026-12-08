@@ -19,7 +19,7 @@ Bevorzugen Sie geschützte Umgebungs-/Dienstgeheimnisse gegenüber Passwörtern 
 
 1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. Öffnen Sie auf dem Backend-Rechner `/auth/token` an der ausgegebenen **Local Connection URL** und übermitteln Sie den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Teilen Sie diese Ausgabe nicht.
-3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Server-Passwort**.
+3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort (nur auf diesem Computer)**.
 4. Wählen Sie **Passwort festlegen**, füllen Sie **Neues Passwort** und **Passwort bestätigen** mit mindestens acht Zeichen aus und wählen Sie **Passwort speichern**.
 5. Lassen Sie beim nächsten Start `--generate-token` weg und verwenden Sie das gespeicherte Passwort über die Loopback-Verbindung des Hosts.
 
@@ -35,7 +35,7 @@ Direkte Anmeldung erzeugt eine undurchsichtige Backend-Sitzung im Arbeitsspeiche
 
 Abmelden widerruft die aktuelle lokale Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
 
-Gekoppelte Geräte authentifizieren sich an ihrem HTTPS-Kopplungsursprung. **SideCars über HTTPS öffnen** gewährt direkt auf diesem Server gekoppelten Browsern Zugriff.
+Gekoppelte Geräte authentifizieren sich an ihrem HTTPS-Kopplungsursprung. Siehe [Direkter Fernzugriff](remote-access.md) für Hinweise zur Bindung und zu Zertifikaten.
 
 Bei Kompromittierungsverdacht:
 

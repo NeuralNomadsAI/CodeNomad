@@ -19,7 +19,7 @@ command argument वा shell history मा password राख्नुभन�
 
 1. runtime password override बिना स्थानीय start गर्नुहोस्। पहिले certificate setup नगरी loopback bootstrap का लागि `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` प्रयोग गर्नुहोस्।
 2. backend machine मा छापिएको **Local Connection URL** को `/auth/token` खोलेर `CODENOMAD_BOOTSTRAP_TOKEN:` पछि छापिएको मान बुझाउनुहोस्। त्यो output नबाँड्नुहोस्।
-3. **सेटिङहरू → रिमोट पहुँच → प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत) → सर्भर पासवर्ड** खोल्नुहोस्।
+3. **सेटिङहरू → रिमोट पहुँच → प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत) → सर्भर पासवर्ड (यो कम्प्युटरमा मात्र)** खोल्नुहोस्।
 4. **पासवर्ड सेट गर्नुहोस्** रोजी **नयाँ पासवर्ड** र **पासवर्ड पुष्टि गर्नुहोस्** मा कम्तीमा आठ character भरेर **पासवर्ड बचत गर्नुहोस्**।
 5. अर्को पटक सुरु गर्दा `--generate-token` नराख्नुहोस् र होस्टको लुपब्याक जडानमा सुरक्षित पासवर्ड प्रयोग गर्नुहोस्।
 
@@ -35,7 +35,7 @@ direct sign-in ले opaque in-memory backend session र `codenomad_session` c
 
 logout ले हालको स्थानीय सेसन रद्द गर्छ। host मा password सफलतापूर्वक बदल्दा त्यस प्रयोगकर्ताका सबै स्थानीय सेसन, हालको समेत, रद्द हुन्छन्; फेरि sign-in गर्नुहोस्। authenticated request नभएको 24 घण्टा वा सिर्जनादेखि सात दिनमा session म्याद सकिन्छ। सीमा बदल्न backend सुरु गर्नुअघि `CODENOMAD_SESSION_IDLE_SECONDS` र `CODENOMAD_SESSION_ABSOLUTE_SECONDS` धनात्मक पूर्णाङ्क सेकेन्डमा सेट गर्नुहोस्। Remote Control device छुट्टै रद्द गरिन्छन्।
 
-जोडा बनेका उपकरणले जोडा बनेको HTTPS ओरिजिनमै प्रमाणीकरण गर्छन्। **HTTPS मार्फत SideCars खोल्नुहोस्** ले सर्भरमै प्रत्यक्ष जोडा बनेका ब्राउजरलाई पहुँच दिन्छ।
+जोडा बनेका उपकरणले जोडा बनेको HTTPS ओरिजिनमै प्रमाणीकरण गर्छन्। लिस्नर र प्रमाणपत्र सेट गर्न [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्।
 
 compromise शङ्का भए:
 

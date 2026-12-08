@@ -19,7 +19,7 @@ Préférez un secret d’environnement/de service protégé plutôt qu’un mot 
 
 1. Démarrez localement sans remplacement de mot de passe d’exécution. Pour initialiser en boucle locale avant de configurer un certificat, utilisez `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. Sur la machine du backend, ouvrez `/auth/token` à la **Local Connection URL** affichée et soumettez la valeur après `CODENOMAD_BOOTSTRAP_TOKEN:`. Ne partagez pas cette sortie.
-3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur**.
+3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur (sur cet ordinateur uniquement)**.
 4. Choisissez **Définir le mot de passe**, remplissez **Nouveau mot de passe** et **Confirmer le mot de passe** avec au moins huit caractères, puis choisissez **Enregistrer le mot de passe**.
 5. Au prochain démarrage, omettez `--generate-token` et utilisez le mot de passe enregistré sur la connexion de boucle locale de l’hôte.
 
@@ -35,7 +35,7 @@ La connexion locale crée une session opaque en mémoire du backend et un cookie
 
 La déconnexion révoque la session locale courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
 
-Les appareils s’authentifient sur leur origine HTTPS d’appairage. L’option **Ouvrir les SideCars en HTTPS** permet l’accès aux navigateurs appairés directement sur le serveur.
+Les appareils s’authentifient sur leur origine HTTPS d’appairage. Voir [Accès distant direct](remote-access.md) pour l’écoute et les certificats.
 
 En cas de compromission suspectée :
 

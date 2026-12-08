@@ -43,8 +43,6 @@ Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmaya
 
 Cihaz, **Eşleştirilmiş cihazlar** bölümünde adının altında görünen HTTPS adresinden bağlanır. Tüneli durdurmak doğrudan HTTPS bağlantılarını ve cihazlarını etkilemez. Eşleştirmenin süresi dolarsa veya iptal edilirse yeni bağlantı oluşturup tekrar eşleştirin.
 
-SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özelliklere](#remote-surface) bakın.
-
 ## Eşleştirilmiş cihazları yönetin {#paired-devices}
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesine dönün.
@@ -88,7 +86,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Uzaktan Kontrol durumu | Eşleştirilmiş bir cihaz tarafından okunabilir; yönetim mevcut değildir. Başlat/Durdur, eşleştirme oluşturma, cihaz listesi ve iptal etme, ana bilgisayar erişim yolunda kalır. |
 | Kayıtlı sunucular ve arka uç aktarımı | Eşleştirilmiş istemciler kayıtlı sunucuları kullanabilir ve yönetebilir. Ağ üzerinden başka bir CodeNomad sunucusuna bağlanmak için o sunucunun HTTPS eşleştirme bağlantısını kullanın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
-| SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Tünel üzerinden kullanılamaz. Loopback kullanın veya ana bilgisayarda [SideCar için doğrudan HTTPS erişimini](browser-sidecars.md#register-sidecar) etkinleştirin. |
+| SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Yalnızca ana bilgisayarın geri döngüsünde. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
 | Otomasyon köprüsü | Kullanılamaz (`/api/opencode-plugin/`). Native masaüstü yetenekleri tarayıcı yeteneğine dönüşmez. |

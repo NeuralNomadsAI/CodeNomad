@@ -43,8 +43,6 @@ link **पाँच मिनेट** मान्य हुन्छ र **ए�
 
 उपकरण **जोडिएका उपकरणहरू** मा आफ्नो नाममुनि देखिएको HTTPS ठेगानाबाट जोडिन्छ। टनेल रोक्दा प्रत्यक्ष HTTPS लिङ्क र उपकरण सक्रिय रहन्छन्। जोडाको म्याद सकिए वा रद्द भए नयाँ लिङ्क बनाएर फेरि जोडा बनाउनुहोस्।
 
-[उपलब्ध सुविधा](#remote-surface) हेर्नुहोस्।
-
 ## paired device व्यवस्थापन {#paired-devices}
 
 1. host मा **सेटिङहरू → रिमोट पहुँच → रिमोट कन्ट्रोल** फर्कनुहोस्।
@@ -88,7 +86,7 @@ paired device ले समान ownership जाँचअन्तर्गत
 | Remote Control status | paired device ले पढ्न सक्छ; management अनुपलब्ध। Start/Stop, pairing सिर्जना, device सूची र revocation host access path मै रहन्छन्। |
 | बचत गरिएका सर्भर र ब्याकएन्ड रिले | जोडा बनेका क्लाइन्टले सुरक्षित गरिएका सर्भर प्रयोग र व्यवस्थापन गर्न सक्छन्। नेटवर्कबाट अर्को CodeNomad सर्भरमा जोडिन त्यसको HTTPS जोडा लिङ्क प्रयोग गर्नुहोस्। |
 | desktop remote window र window proxy | होस्टमा मात्र (`/api/remote-proxy/`)। |
-| SideCar सामग्री र WebSocket (`/sidecars/`) | टनेलबाट उपलब्ध छैन। Loopback प्रयोग गर्नुहोस् वा होस्टमा [SideCar को प्रत्यक्ष HTTPS पहुँच](browser-sidecars.md#register-sidecar) खोल्नुहोस्। |
+| SideCar सामग्री र WebSocket (`/sidecars/`) | होस्टको लुपब्याकमा मात्र। |
 | SideCar दर्ता (`/api/sidecars`) | जोडा बनेका उपकरण र स्थानीय क्लाइन्टका लागि उपलब्ध। |
 | वेब पूर्वावलोकन सामग्री | [सत्र ब्राउजर खोल्नुहोस्](browser-sidecars.md#session-browser) |
 | automation bridge | अनुपलब्ध (`/api/opencode-plugin/`)। native desktop क्षमता browser क्षमता बन्दैनन्। |

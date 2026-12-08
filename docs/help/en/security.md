@@ -19,7 +19,7 @@ Prefer a protected environment/service secret over embedding a password in comma
 
 1. Start locally without a runtime password override. To bootstrap on loopback without a certificate setup first, use `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. On the backend machine, open `/auth/token` at the printed **Local Connection URL**, and submit the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Do not share that output.
-3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password**.
+3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password (this machine only)**.
 4. Choose **Set password**, fill **New password** and **Confirm password** with at least eight characters, then choose **Save password**.
 5. On the next launch, omit `--generate-token` and use the saved password on the host's loopback connection.
 
@@ -35,7 +35,7 @@ Local sign-in creates an opaque in-memory backend session and a `codenomad_sessi
 
 Logout revokes the current local session. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 
-Paired devices authenticate on the HTTPS origin where they paired. The host's **Open SideCars over HTTPS** setting admits browsers paired directly on that server; enable it only if those devices may use your SideCar services. See [Direct remote access](remote-access.md) for listener and certificate settings.
+Paired devices authenticate on the HTTPS origin where they paired. See [Direct remote access](remote-access.md) for listener and certificate settings.
 
 For suspected compromise:
 

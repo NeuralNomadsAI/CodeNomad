@@ -43,8 +43,6 @@ El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cu
 
 El dispositivo se conecta por la dirección HTTPS que aparece bajo su nombre en **Dispositivos emparejados**. Detener el túnel deja activos los enlaces y dispositivos HTTPS directos. Si la vinculación caduca o se revoca, crea otro enlace y vuelve a vincular el dispositivo.
 
-Consulta las [funciones disponibles](#remote-surface), incluida la excepción de HTTPS directo para el contenido de SideCar.
-
 ## Gestionar dispositivos emparejados {#paired-devices}
 
 1. En el equipo anfitrión, vuelve a **Configuración → Acceso remoto → Control remoto**.
@@ -88,7 +86,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Estado de Control remoto | Legible para un dispositivo emparejado; la gestión no está disponible. Iniciar/Detener, crear emparejamientos, la lista de dispositivos y la revocación permanecen en la vía de acceso del anfitrión. |
 | Servidores guardados y relé del backend | Los clientes vinculados pueden usar y gestionar los servidores guardados. Para conectarte a otro servidor CodeNomad por la red, usa su enlace de vinculación HTTPS. |
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
-| Contenido y WebSockets de SideCar (`/sidecars/`) | No disponibles a través del túnel. Usa el bucle local o activa el [acceso HTTPS directo a SideCars](browser-sidecars.md#register-sidecar) en el anfitrión. |
+| Contenido y WebSockets de SideCar (`/sidecars/`) | Solo en el bucle local del anfitrión. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
 | Puente de automatización | No disponible (`/api/opencode-plugin/`). Las capacidades nativas de escritorio no se convierten en capacidades del navegador. |

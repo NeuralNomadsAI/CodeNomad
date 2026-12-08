@@ -19,7 +19,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 1. Çalışma zamanı parola geçersiz kılması olmadan yerel olarak başlatın. Önce sertifika kurmadan loopback üzerinden ilk kurulum yapmak için `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` komutunu kullanın.
 2. Arka uç makinesinde yazdırılan **Local Connection URL** adresinde `/auth/token` yolunu açıp `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri gönderin. Bu çıktıyı paylaşmayın.
-3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi** öğesini açın.
+3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi (yalnızca bu bilgisayarda)** öğesini açın.
 4. **Şifre belirle** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarına en az sekiz karakter girip **Şifreyi kaydet** eylemini seçin.
 5. Sonraki açılışta `--generate-token` kullanmayın; kayıtlı parolayı ana makinenin geri döngü bağlantısında kullanın.
 
@@ -35,7 +35,7 @@ Doğrudan giriş, arka uç belleğinde opak bir oturum ve `codenomad_session` ç
 
 Çıkış, mevcut yerel oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm yerel oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
 
-Eşleştirilmiş cihazlar, eşleştikleri HTTPS kaynağında kimlik doğrular. **SideCars'ı HTTPS üzerinden aç** sunucuyla doğrudan eşleştirilmiş tarayıcılara erişim sağlar.
+Eşleştirilmiş cihazlar, eşleştikleri HTTPS kaynağında kimlik doğrular. Dinleme ve sertifika ayarları için [Doğrudan uzaktan erişim](remote-access.md) sayfasına bakın.
 
 Yetkisiz erişimden şüpheleniyorsanız:
 

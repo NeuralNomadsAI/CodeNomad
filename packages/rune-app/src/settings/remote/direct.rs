@@ -249,11 +249,9 @@ impl DirectAccess {
                     match reply.meta {
                         Ok(meta) if verified => {
                             self.address_qrs.retain(|url, _| {
-                                meta.local_url.as_ref() == Some(url)
-                                    || meta
-                                        .addresses
-                                        .iter()
-                                        .any(|address| address.remote_url == *url)
+                                meta.addresses.iter().any(|address| {
+                                    address.scope != "loopback" && address.remote_url == *url
+                                })
                             });
                             self.meta = Some(meta);
                             self.meta_verified = true;
@@ -681,11 +679,6 @@ impl DirectAccess {
         let body = col()
             .full_width()
             .separate(Space::Md)
-            .child(
-                text(t("remoteAccess.direct.help"))
-                    .text_role(TextRole::Small)
-                    .wrap(),
-            )
             .child(self.listening_card(shared, available, access))
             .child(self.password_card(shared, available, access, edit))
             .child(self.addresses_card(shared, available, access));
@@ -880,19 +873,11 @@ impl DirectAccess {
         access: fn(&mut S) -> Option<&mut Remote>,
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
-        let mut card = col()
-            .full_width()
-            .separate(Space::Sm)
-            .child(
-                text(t("remoteAccess.sections.serverPassword.label"))
-                    .text_role(TextRole::Title)
-                    .role("heading"),
-            )
-            .child(
-                text(t("remoteAccess.sections.serverPassword.help"))
-                    .text_role(TextRole::Small)
-                    .wrap(),
-            );
+        let mut card = col().full_width().separate(Space::Sm).child(
+            text(t("remoteAccess.sections.serverPassword.label"))
+                .text_role(TextRole::Title)
+                .role("heading"),
+        );
 
         let Some(auth) = self.auth.as_ref().filter(|a| a.authenticated) else {
             let message = self
@@ -1059,6 +1044,7 @@ impl DirectAccess {
             card = card.child(self.address_row(
                 url,
                 t("remoteAccess.address.scope.loopback"),
+                false,
                 shared,
                 available,
                 access,
@@ -1114,27 +1100,52 @@ impl DirectAccess {
             address.family.to_uppercase(),
             address.ip
         );
-        self.address_row(&address.remote_url, &meta, shared, available, access)
+        self.address_row(
+            &address.remote_url,
+            &meta,
+            address.scope != "loopback",
+            shared,
+            available,
+            access,
+        )
     }
 
     fn address_row<S: 'static>(
         &self,
         url: &str,
         subtitle: &str,
+        can_show_qr: bool,
         shared: &Rc<RefCell<Preferences>>,
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
         let open_url = url.to_owned();
         let copy_url = url.to_owned();
-        let qr_url = url.to_owned();
         let copy_shared = shared.clone();
         let open_label = t("remoteAccess.address.open");
-        let matrix = self.address_qrs.get(url);
-        let qr_label = t(if matrix.is_some() {
-            "remoteAccess.address.hideQr"
+        let matrix = if can_show_qr {
+            self.address_qrs.get(url)
         } else {
-            "remoteAccess.address.showQr"
+            None
+        };
+        let toggle_qr = can_show_qr.then(|| {
+            let qr_url = url.to_owned();
+            let label = t(if matrix.is_some() {
+                "remoteAccess.address.hideQr"
+            } else {
+                "remoteAccess.address.showQr"
+            });
+            chrome::secondary_action(label, false, move |s: &mut S| {
+                if let Some(state) = access(s)
+                    && state.direct.address_qrs.remove(&qr_url).is_none()
+                    && let Some(matrix) = qr::encode(&qr_url)
+                {
+                    state.direct.address_qrs.insert(qr_url.clone(), matrix);
+                }
+            })
+            .label(&format!("{label} · {url}"))
+            .expanded(matrix.is_some())
+            .key(format!("remote-address-qr-{url}"))
         });
         let copy_label = t(if self.address_copy.copied(url) {
             "remoteControl.pairing.copied"
@@ -1201,19 +1212,7 @@ impl DirectAccess {
                         )
                         .label(&format!("{copy_label} · {url}")),
                     )
-                    .child(
-                        chrome::secondary_action(qr_label, false, move |s: &mut S| {
-                            if let Some(state) = access(s)
-                                && state.direct.address_qrs.remove(&qr_url).is_none()
-                                && let Some(matrix) = qr::encode(&qr_url)
-                            {
-                                state.direct.address_qrs.insert(qr_url.clone(), matrix);
-                            }
-                        })
-                        .label(&format!("{qr_label} · {url}"))
-                        .expanded(matrix.is_some())
-                        .key(format!("remote-address-qr-{url}")),
-                    ),
+                    .children(toggle_qr),
             )
             .children(matrix.map(|matrix| {
                 chrome::qr::code(
