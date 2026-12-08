@@ -199,11 +199,22 @@ struct PendingDiscard {
     focus_order: Option<(Vec<Id>, usize)>,
 }
 
+pub(super) struct CachedChoices {
+    pub(super) revision: u64,
+    pub(super) repository: Repository,
+    pub(super) detached: String,
+    pub(super) trees_ptr: usize,
+    pub(super) trees_len: usize,
+    pub(super) choices: Vec<(String, String)>,
+    pub(super) labels: Vec<String>,
+}
+
 pub(crate) struct Ui {
     backend: Backend,
     root: Option<String>,
     inventory: Option<Worktrees>,
     inventory_revision: u64,
+    choices_cache: std::cell::RefCell<Option<CachedChoices>>,
     slug: String,
     session_slug: String,
     workspace_preview: bool,
@@ -259,6 +270,7 @@ impl Ui {
             root,
             inventory: None,
             inventory_revision: 0,
+            choices_cache: std::cell::RefCell::new(None),
             slug: "root".into(),
             session_slug: "root".into(),
             workspace_preview: false,

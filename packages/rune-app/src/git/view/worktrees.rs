@@ -34,49 +34,59 @@ fn choices(ui: &Ui) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
-    let (choices, labels, current, has_any) = if ui.picker {
-        let mut choices = choices(ui);
-        if ui.slug == "root"
-            && !choices.iter().any(|(_, slug)| slug == &ui.slug)
-            && let Some(directory) = ui.root.as_deref()
-        {
-            choices.insert(0, (basename(directory).into(), ui.slug.clone()));
-        }
-        let labels: Vec<_> = choices.iter().map(|(label, _)| label.clone()).collect();
-        let current = choices
-            .iter()
-            .find(|(_, slug)| slug == &ui.slug)
-            .map(|(label, _)| label.clone());
-        let has_any = !labels.is_empty();
-        (choices, labels, current, has_any)
+fn cached_choices(ui: &Ui) -> std::cell::Ref<'_, git::CachedChoices> {
+    let repository = ui.repository();
+    let detached = t("gitPanel.detached");
+    let (trees_ptr, trees_len) = ui.inventory.as_ref().map_or((0, 0), |list| {
+        (list.trees.as_ptr() as usize, list.trees.len())
+    });
+    let hit = ui.choices_cache.borrow().as_ref().is_some_and(|cached| {
+        cached.revision == ui.inventory_revision
+            && cached.repository == repository
+            && cached.trees_ptr == trees_ptr
+            && cached.trees_len == trees_len
+            && cached.detached == detached
+    });
+    if !hit {
+        let choices = choices(ui);
+        let labels = choices.iter().map(|(label, _)| label.clone()).collect();
+        *ui.choices_cache.borrow_mut() = Some(git::CachedChoices {
+            revision: ui.inventory_revision,
+            repository,
+            detached: detached.to_owned(),
+            trees_ptr,
+            trees_len,
+            choices,
+            labels,
+        });
+    }
+    std::cell::Ref::map(ui.choices_cache.borrow(), |slot| {
+        slot.as_ref().expect("choices_cache populated above")
+    })
+}
+
+pub(in crate::git) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
+    let cached = cached_choices(ui);
+    let root_fallback = (ui.slug == "root"
+        && !cached.choices.iter().any(|(_, slug)| slug == "root"))
+    .then(|| ui.root.as_deref().map(|dir| basename(dir).to_owned()))
+    .flatten();
+    let fallback_labels: Vec<String>;
+    let labels: &[String] = if let Some(ref root_name) = root_fallback {
+        let mut combined = Vec::with_capacity(cached.labels.len() + 1);
+        combined.push(root_name.clone());
+        combined.extend(cached.labels.iter().cloned());
+        fallback_labels = combined;
+        &fallback_labels
     } else {
-        let current = ui
-            .inventory
-            .as_ref()
-            .and_then(|list| {
-                list.trees
-                    .iter()
-                    .find(|tree| !tree.missing && tree.slug == ui.slug)
-                    .map(|tree| format_choice_label(ui, tree))
-            })
-            .or_else(|| {
-                (ui.slug == "root")
-                    .then(|| ui.root.as_deref().map(|dir| basename(dir).to_owned()))
-                    .flatten()
-            });
-        let has_any = ui
-            .inventory
-            .as_ref()
-            .is_some_and(|list| list.trees.iter().any(|tree| !tree.missing))
-            || current.is_some();
-        let labels = if has_any {
-            current.iter().cloned().collect()
-        } else {
-            Vec::new()
-        };
-        (Vec::new(), labels, current, has_any)
+        &cached.labels
     };
+    let current = cached
+        .choices
+        .iter()
+        .find(|(_, slug)| slug == &ui.slug)
+        .map(|(label, _)| label.as_str())
+        .or(root_fallback.as_deref());
     let local_scope = ui.scope.clone();
     let close_scope = local_scope.clone();
     let select = move |s: &mut State, label: &str, tx: &mut Tx| {
@@ -91,21 +101,34 @@ pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
         let had_preview = git::has_preview(s);
         if let Some(ui) = &mut s.git.owner {
             ui.picker = false;
-            if let Some((_, slug)) = choices.iter().find(|(v, _)| v == label) {
-                ui.select_tree(slug.clone());
+            let slug = {
+                let cached = cached_choices(ui);
+                cached
+                    .choices
+                    .iter()
+                    .find(|(v, _)| v == label)
+                    .map(|(_, slug)| slug.clone())
+                    .or_else(|| {
+                        (ui.slug == "root"
+                            && ui.root.as_deref().is_some_and(|dir| basename(dir) == label))
+                        .then(|| "root".to_owned())
+                    })
+            };
+            if let Some(slug) = slug {
+                ui.select_tree(slug);
             }
         }
         git::binding::sync_files(s);
         git::restore_reading_if_closed(s, had_preview, tx);
     };
     theme::worktree_picker(
-        &labels,
-        current.as_deref(),
+        labels,
+        current,
         t("gitPanel.worktree"),
         ui.tree().map(|tree| tree.directory.as_str()),
         width,
         ui.picker,
-        !has_any || !ui.online,
+        labels.is_empty() || !ui.online,
         {
             let scope = ui.scope.clone();
             move |s: &mut State| {
@@ -455,32 +478,33 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
         .unwrap_or_else(rune::el);
     }
 
-    let (labels, selected) = if open {
-        let entries = if ui.inventory.is_some() {
-            choices(ui)
-        } else {
-            ui.placement_picker.clone().unwrap_or_default()
-        };
-        let labels: Vec<_> = entries.iter().map(|(label, _)| label.clone()).collect();
-        let selected = entries
+    let cached_ref;
+    let fallback_labels: Vec<String>;
+    let fallback_selected: Option<String>;
+    let (labels, selected): (&[String], Option<&str>) = if ui.inventory.is_some() {
+        cached_ref = cached_choices(ui);
+        let selected = cached_ref
+            .choices
+            .iter()
+            .find(|(_, slug)| slug == &ui.session_slug)
+            .map(|(label, _)| label.as_str());
+        (&cached_ref.labels, selected)
+    } else if open {
+        let entries = ui.placement_picker.as_deref().unwrap_or(&[]);
+        fallback_labels = entries.iter().map(|(label, _)| label.clone()).collect();
+        fallback_selected = entries
             .iter()
             .find(|(_, slug)| slug == &ui.session_slug)
             .map(|(label, _)| label.clone());
-        (labels, selected)
+        (&fallback_labels, fallback_selected.as_deref())
     } else {
-        let selected = ui.inventory.as_ref().and_then(|list| {
-            list.trees
-                .iter()
-                .find(|tree| !tree.missing && tree.slug == ui.session_slug)
-                .map(|tree| format_choice_label(ui, tree))
-        });
-        let labels = selected.iter().cloned().collect();
-        (labels, selected)
+        fallback_labels = Vec::new();
+        (&fallback_labels, None)
     };
     let name = t("sessionList.sort.worktree");
     theme::session_worktree_picker(
-        &labels,
-        selected.as_deref(),
+        labels,
+        selected,
         name,
         t("instanceShell.worktree.unavailable"),
         open,
@@ -491,7 +515,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 && let Some(ui) = &mut s.git.owner
             {
                 if ui.placement_picker.take().is_none() {
-                    ui.placement_picker = Some(choices(ui));
+                    let initial = cached_choices(ui).choices.clone();
+                    ui.placement_picker = Some(initial);
                     ui.dirty(&[git::Lane::Worktrees]);
                     ui.demand();
                 }
@@ -511,15 +536,21 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
             let chosen = s.git.owner.as_mut().and_then(|ui| {
                 let current = ui.session_slug.clone();
                 let snapshot = ui.placement_picker.take();
-                let list = if ui.inventory.is_some() {
-                    choices(ui)
+                if ui.inventory.is_some() {
+                    cached_choices(ui)
+                        .choices
+                        .iter()
+                        .find(|(name, _)| name == label)
+                        .map(|(_, slug)| slug.clone())
+                        .filter(|slug| *slug != current)
                 } else {
-                    snapshot.unwrap_or_default()
-                };
-                list.into_iter()
-                    .find(|(name, _)| name == label)
-                    .map(|(_, slug)| slug)
-                    .filter(|slug| *slug != current)
+                    snapshot
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|(name, _)| name == label)
+                        .map(|(_, slug)| slug)
+                        .filter(|slug| *slug != current)
+                }
             });
             if let Some(slug) = chosen {
                 launcher::place(s, slug);

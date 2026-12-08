@@ -53,6 +53,7 @@ impl Ui {
             {
                 self.stopped = true;
                 self.inventory = None;
+                self.inventory_revision = self.inventory_revision.wrapping_add(1);
                 self.checkout_drafts.clear();
                 self.reset_tree(None);
                 self.demand();

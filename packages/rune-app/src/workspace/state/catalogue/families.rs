@@ -183,11 +183,20 @@ pub(super) fn rows(
 
 struct OwnedPaths {
     exact: HashSet<(bool, String)>,
-    tree_prefixes: Vec<String>,
+    tree_prefixes: Vec<(bool, String)>,
 }
 
 fn exact_key(path: &str) -> Option<(bool, String)> {
     server_path_comparison_key(path).map(|key| (path.starts_with('/'), key.into_owned()))
+}
+
+fn prefix_key(path: &str) -> Option<(bool, String)> {
+    let (is_posix, key) = exact_key(path)?;
+    if is_posix && key.is_empty() {
+        Some((true, "/".to_owned()))
+    } else {
+        Some((is_posix, key))
+    }
 }
 
 impl OwnedPaths {
@@ -202,17 +211,19 @@ impl OwnedPaths {
             if let Some(key) = exact_key(&tree.directory) {
                 exact.insert(key);
             }
-            let dir = normalize_dir_for_prefix(&tree.directory);
-            if !dir.is_empty() && seen_prefixes.insert(dir.clone()) {
-                tree_prefixes.push(dir);
+            if let Some(prefix) = prefix_key(&tree.directory)
+                && seen_prefixes.insert(prefix.clone())
+            {
+                tree_prefixes.push(prefix);
             }
             if let Some(service) = tree.service_directory.as_deref() {
                 if let Some(key) = exact_key(service) {
                     exact.insert(key);
                 }
-                let svc = normalize_dir_for_prefix(service);
-                if !svc.is_empty() && seen_prefixes.insert(svc.clone()) {
-                    tree_prefixes.push(svc);
+                if let Some(prefix) = prefix_key(service)
+                    && seen_prefixes.insert(prefix.clone())
+                {
+                    tree_prefixes.push(prefix);
                 }
             }
         }
@@ -232,11 +243,13 @@ impl OwnedPaths {
         if self.matches_exact(directory) {
             return true;
         }
-        let target = normalize_dir_for_prefix(directory);
-        if target.is_empty() {
+        let Some((target_posix, target)) = prefix_key(directory) else {
             return false;
-        }
-        self.tree_prefixes.iter().any(|root| {
+        };
+        self.tree_prefixes.iter().any(|(root_posix, root)| {
+            if *root_posix != target_posix {
+                return false;
+            }
             if root == "/" {
                 target.starts_with('/')
             } else {
@@ -245,21 +258,6 @@ impl OwnedPaths {
                     .is_some_and(|rest| rest.starts_with('/'))
             }
         })
-    }
-}
-
-fn normalize_dir_for_prefix(path: &str) -> String {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let normalized = trimmed.replace('\\', "/");
-    let stripped = normalized.trim_end_matches('/');
-    let base = if stripped.is_empty() { "/" } else { stripped };
-    if base.as_bytes().get(1) == Some(&b':') || base.starts_with("//") {
-        base.to_ascii_lowercase()
-    } else {
-        base.to_owned()
     }
 }
 
@@ -527,5 +525,62 @@ mod tests {
             selected_child_ids.contains(&"child-moved-away"),
             "selected child must remain accessible even outside served directories"
         );
+    }
+
+    #[test]
+    fn owned_paths_edge_cases_unc_posix_case_backslash_and_prefix_boundary() {
+        let unc_wt = Worktree {
+            head: None,
+            slug: "unc".into(),
+            label: None,
+            directory: r"\\Server\Share\Repo".into(),
+            service_directory: None,
+            branch: None,
+            missing: false,
+        };
+        let posix_wt = Worktree {
+            head: None,
+            slug: "posix".into(),
+            label: None,
+            directory: "/Work/Repo".into(),
+            service_directory: Some(r"/work/a\b".into()),
+            branch: None,
+            missing: false,
+        };
+        let prefix_wt = Worktree {
+            head: None,
+            slug: "wt".into(),
+            label: None,
+            directory: "/a/wt".into(),
+            service_directory: None,
+            branch: None,
+            missing: false,
+        };
+        let owned = OwnedPaths::new(r"\\Server\Share\Opened", &[unc_wt, posix_wt, prefix_wt]);
+
+        // Windows UNC matches case-insensitively with slash normalization, never POSIX `//`.
+        assert!(owned.matches_exact(r"\\server\SHARE\opened\"));
+        assert!(owned.matches_exact(r"\\server/share/repo"));
+        assert!(owned.is_served(r"\\server\share\repo\sub"));
+        assert!(!owned.matches_exact("//server/share/opened"));
+        assert!(!owned.matches_exact("//server/share/repo"));
+        assert!(!owned.is_served("//server/share/repo/sub"));
+
+        // POSIX preserves case and literal backslashes.
+        assert!(owned.matches_exact("/Work/Repo"));
+        assert!(owned.is_served("/Work/Repo/sub"));
+        assert!(!owned.matches_exact("/work/repo"));
+        assert!(!owned.is_served("/work/repo/sub"));
+        assert!(owned.matches_exact(r"/work/a\b"));
+        assert!(owned.is_served(r"/work/a\b/sub"));
+        assert!(!owned.matches_exact("/work/a/b"));
+        assert!(!owned.is_served("/work/a/b/sub"));
+
+        // Prefix containment enforces a segment boundary (`/a/wt` must not match `/a/wt2`).
+        assert!(owned.matches_exact("/a/wt"));
+        assert!(owned.is_served("/a/wt/nested"));
+        assert!(!owned.matches_exact("/a/wt2"));
+        assert!(!owned.is_served("/a/wt2"));
+        assert!(!owned.is_served("/a/wt2/nested"));
     }
 }

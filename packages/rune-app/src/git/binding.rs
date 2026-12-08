@@ -709,6 +709,7 @@ pub(crate) fn fixture_inventory(s: &mut State, worktrees: codenomad_client::git:
     if let Some(ui) = &mut s.git.owner {
         ui.online = true;
         ui.inventory = Some(worktrees);
+        ui.inventory_revision = ui.inventory_revision.wrapping_add(1);
     }
 }
 
