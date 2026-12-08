@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex, Weak};
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Delivery, set_badge};

@@ -815,7 +815,6 @@ version = "0.1.0"
 dependencies = [
  "async-lock",
  "base64 0.22.1",
- "block2 0.5.1",
  "codenomad-client",
  "codenomad-desktop-updater",
  "codenomad-desktop-webview",
@@ -829,14 +828,13 @@ dependencies = [
  "icu_locale_core",
  "js-sys",
  "libc",
- "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
- "objc2-user-notifications",
  "percent-encoding",
  "reqwest",
  "rune",
  "rune-kit",
+ "rune-notify",
  "rune-theme-codenomad",
  "serde_json",
  "sys-locale",
@@ -2776,7 +2774,7 @@ version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
 dependencies = [
- "proc-macro-crate 1.3.1",
+ "proc-macro-crate 2.0.2",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -4475,6 +4473,22 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/NeuralNomadsAI/rune?rev=f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330#f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330#f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "block2 0.6.2",
+ "futures-lite",
+ "objc2 0.6.5",
+ "windows",
+ "windows-core",
+ "windows-registry",
+ "zbus",
+]
 
 [[package]]
 name = "rune-psychoscript"
