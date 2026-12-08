@@ -135,12 +135,14 @@ impl Drop for Fixture {
 #[tokio::test]
 async fn device_approval_saved_server_approves_and_redeems_only_on_the_server_pairing_channel() {
     let fx = Fixture::new(true).await;
+    let devices = fx.app.devices.as_ref().unwrap();
+    let invitation = auth::devices::invitations::create(devices, &fx.origin, "Family".into(), 7).await.unwrap();
     let server_pair = |code: &str| {
         fx.at(Method::POST, "/api/remote-control/server-pair")
             .header("x-codenomad-server-pairing", "1")
             .json(&json!({"code":code,"hostName":"Family relay"}))
     };
-    let first = server_pair(fx.first_link.split_once('#').unwrap().1)
+    let first = server_pair(invitation["url"].as_str().unwrap().split_once('#').unwrap().1)
         .send()
         .await
         .unwrap()
@@ -149,6 +151,7 @@ async fn device_approval_saved_server_approves_and_redeems_only_on_the_server_pa
         .json::<Value>()
         .await
         .unwrap();
+    assert_eq!(first["device"]["invitationName"], "Family");
     let cookie = |receipt: &Value| format!("{}={}", auth::devices::COOKIE, receipt["credential"].as_str().unwrap());
     let approver = cookie(&first);
     let paired = |method: Method, path: &str| {
@@ -202,6 +205,9 @@ async fn device_approval_saved_server_approves_and_redeems_only_on_the_server_pa
     );
     let receipt = server_pair(proof).send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
     assert_eq!(receipt["device"]["approvedBy"], "CodeNomad · Family relay");
+    let invites = auth::devices::invitations::list(devices).await.unwrap();
+    assert_eq!(invites[0]["name"], "Family");
+    assert_eq!(invites[0]["useCount"], 1);
     assert_eq!(server_pair(proof).send().await.unwrap().status(), Status::UNAUTHORIZED);
     assert_eq!(fx.claim(&request["proof"]).await.status(), Status::GONE);
     let new_device = Client::builder().no_proxy().build().unwrap();

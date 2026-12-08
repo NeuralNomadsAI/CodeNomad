@@ -25,6 +25,7 @@ pub(in crate::settings::preferences) enum Choice {
     Environment,
     NotificationRoute(Category, Destination),
     NotificationsFocused,
+    IconSessionStatus,
     Mode,
     Palette(bool),
     PaletteMutation,
@@ -178,6 +179,9 @@ impl Choice {
             }
             Self::NotificationsFocused => {
                 patch["settings"]["osNotificationsAllowWhenVisible"] = json!(value == "true");
+            }
+            Self::IconSessionStatus => {
+                patch["settings"]["iconShowsSessionStatus"] = json!(value == "true");
             }
             Self::GeneralBehavior(toggle) => {
                 patch["settings"][toggle.key()] = toggle.json_value(value == "true");
@@ -351,6 +355,9 @@ impl Choice {
             }
             Self::NotificationsFocused => {
                 snapshot["settings"]["osNotificationsAllowWhenVisible"] == (value == "true")
+            }
+            Self::IconSessionStatus => {
+                snapshot["settings"]["iconShowsSessionStatus"] == (value == "true")
             }
             Self::GeneralBehavior(toggle) => {
                 snapshot["settings"][toggle.key()] == toggle.json_value(value == "true")

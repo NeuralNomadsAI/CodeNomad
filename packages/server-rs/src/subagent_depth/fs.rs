@@ -2,10 +2,16 @@
 //! and the prepared temporary file, lock directory and verified rename.
 use super::{DocError, Document, Style};
 use std::io::{ErrorKind, Read};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 const MAX: u64 = 4 * 1024 * 1024;
 type R<T> = Result<T, DocError>;
+
+fn checked(path: &str) -> R<std::borrow::Cow<'_, Path>> {
+    crate::bench::checked_fixture_path(Path::new(path))
+        .map_err(|_| DocError::Filesystem("OpenCode configuration path escapes the private fixture root"))
+}
 
 fn resolve(current: &str, depth: usize, seen: &mut Vec<String>) -> R<String> {
     if depth >= 16 {
@@ -46,6 +52,9 @@ fn resolve(current: &str, depth: usize, seen: &mut Vec<String>) -> R<String> {
 }
 /// `resolveHostWriteDestination`.
 pub fn destination(requested: &str) -> R<String> {
+    if crate::bench::isolated_opencode() {
+        return Ok(checked(requested)?.to_string_lossy().into_owned());
+    }
     resolve(&Style::host().normalize(requested), 0, &mut Vec::new())
 }
 pub fn inspect(requested: &str) -> R<(String, bool)> {
@@ -74,7 +83,8 @@ fn mode(m: &std::fs::Metadata) -> u32 {
     }
 }
 fn read_bounded(path: &str) -> Result<(Vec<u8>, u32), ReadError> {
-    let meta = std::fs::metadata(path).map_err(|e| ReadError::Io(e.kind()))?;
+    let path = checked(path).map_err(ReadError::Doc)?;
+    let meta = std::fs::metadata(&path).map_err(|e| ReadError::Io(e.kind()))?;
     if !meta.is_file() {
         return Err(ReadError::Doc(DocError::Filesystem("OpenCode configuration target is not a file")));
     }
@@ -158,6 +168,7 @@ struct Lock {
 /// Non-blocking, nofollow, bounded read of the 32-hex lock owner nonce so `Lock::verify`
 /// can never block under global workspace/connection guards if `owner` is swapped for a FIFO.
 fn read_lock_owner(path: &str) -> Option<String> {
+    checked(path).ok()?;
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
         return None;
@@ -206,6 +217,7 @@ impl Lock {
 }
 fn acquire(write: &str) -> R<Lock> {
     let path = format!("{write}.codenomad-plugin-controls.lock");
+    checked(&path)?;
     let nonce = hex(16)?;
     let deadline = Instant::now() + Duration::from_secs(2);
     let unable = DocError::Filesystem("Unable to lock OpenCode configuration");
@@ -359,6 +371,7 @@ fn access_writable(path: &str) -> bool {
 /// A caller may await a durable attempt while holding the exact replacement.
 /// Dropping the prepared edit discards its temporary bytes without publishing them.
 pub(crate) fn prepare(d: &Document, updated: &[u16]) -> R<Prepared> {
+    checked(&d.write)?;
     let style = Style::host();
     let failed = DocError::Filesystem("Unable to atomically replace OpenCode configuration");
     let temporary = format!("{}.{}.{}.tmp", d.write, std::process::id(), hex(8)?);

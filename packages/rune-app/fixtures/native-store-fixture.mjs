@@ -8,7 +8,8 @@ import {privateEnvironment} from './private-profile.mjs'
 import {clientBinary,serverBinary,requireTestSupport} from './fixture-binaries.mjs'
 import {preparePruning} from '../../../scripts/perf/pruning.mjs'
 import {privatePath} from '../../../scripts/perf/isolation.mjs'
-import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {fixtureChildPid,spawnFixtureChild,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {assertNoSystemOpenCodeConfig,attestNative,ensurePrivateGitRepo} from './live-access.mjs'
 import {createAttestedFetch,createAttestedRelay,createStreamRedactor,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable,resolveWorktreePackage,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {onFixtureSignal,registerFixtureChild,rustOrigin} from './fixture-host.mjs'
@@ -18,8 +19,9 @@ const {values}=parseArgs({options:{opencode:{type:'string'}}})
 const opencodeExecutable=resolveLocalExecutable(values.opencode,'OpenCode binary')
 await assertNoSystemOpenCodeConfig()
 const repository=path.resolve(import.meta.dirname,'../../..')
-const root=privatePath(path.join(repository,'scripts/perf/run',`trial-rune-store-${randomUUID()}`))
-await mkdir(root,{recursive:true})
+const artifacts=privatePath(path.join(repository,'scripts/perf/run'))
+await mkdir(artifacts,{recursive:true})
+const root=createFixtureRoot(path.join(artifacts,`trial-rune-store-${randomUUID()}`))
 const project=path.join(root,'project'),config=path.join(root,'opencode-config')
 await mkdir(project);await mkdir(config)
 const suffix=process.platform==='win32'?'.exe':''
@@ -34,7 +36,6 @@ const baseEnv={...await privateEnvironment(root),OPENCODE_TEST_HOME:path.join(ro
   OPENCODE_CONFIG_DIR:config,OPENCODE_DB:path.join(root,'opencode.db'),
   OPENCODE_CONFIG_PROJECT_DISABLE:'1',OPENCODE_DISABLE_PROJECT_CONFIG:'1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_AUTOUPDATE:'true',
   OPENCODE_CONFIG_CONTENT:'{}',
-  GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(root,'empty.gitconfig'),GIT_TEMPLATE_DIR:'',GIT_CEILING_DIRECTORIES:root,
   ProgramData:path.join(root,'ProgramData'),npm_config_userconfig:path.join(root,'npmrc'),
   npm_config_globalconfig:path.join(root,'global-npmrc'),npm_config_cache:path.join(root,'npm-cache')}
 const opencodeEnv={...baseEnv,OPENCODE_SERVER_PASSWORD:opencodePassword}
@@ -46,7 +47,8 @@ let pruning,native,server,client,failure,rustPassword,attested,rustFetch
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const group=process.platform!=='win32'
 function launch(name,binary,args,childEnv,cwd=root,redact=[]){
-  const child=spawnFixtureChild(binary,args,{cwd,env:withoutFixtureProxy(childEnv),detached:group,windowsHide:true,stdio:['pipe','pipe','pipe']})
+  const spawn=name==='rust'?spawnRustFixtureChild:spawnFixtureChild
+  const child=spawn(binary,args,{cwd,fixtureRoot:root,env:withoutFixtureProxy(childEnv),detached:group,windowsHide:true,stdio:['pipe','pipe','pipe']})
   const outRedactor=createStreamRedactor(redact)
   const errRedactor=createStreamRedactor(redact)
   const appendOut=chunk=>{if(chunk){stdouts[name]=(stdouts[name]+chunk).slice(-1048576);logs[name]=(logs[name]+chunk).slice(-1048576)}}
@@ -111,7 +113,7 @@ try{
   const daemon=launch('opencode',opencodeExecutable,['serve','--hostname','127.0.0.1','--port','0','--print-logs'],opencodeEnv,project,[opencodePassword])
   const endpoint=await origin(daemon)
   const opencodePid=await fixtureChildPid(daemon.child)
-  attested=await attestNative(endpoint,daemon.child,opencodeAuthorization,fixtureFetch,opencodePid)
+  attested=await attestNative(endpoint,daemon.child,opencodeAuthorization,fixtureFetch,opencodePid,undefined,root)
   const {send}=attested
   native=OpenCode.make({baseUrl:endpoint,fetch:(url,init)=>send(new Request(url,init))})
   const info=await native.server.info()

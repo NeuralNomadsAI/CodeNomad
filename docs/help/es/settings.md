@@ -107,7 +107,7 @@ Por defecto, **Una sesión espera tu respuesta** y **Una sesión ha terminado** 
 
 El permiso del navegador/sistema operativo pertenece al dispositivo y al origen de la aplicación; una preferencia guardada no puede anular una denegación. Si está bloqueado, activa las notificaciones en los ajustes del navegador o sistema operativo y vuelve aquí. Los entornos no compatibles, incluida la aplicación de Android, mantienen desactivadas la columna **Sistema** y **Notificar cuando la app tenga el foco** (las notificaciones en la aplicación y el historial siguen funcionando).
 
-El recuento de no leídos de la campana/historial, que solo cuenta las notificaciones dirigidas a Historial, controla el punto del favicon del navegador y el indicador nativo de la aplicación.
+El recuento de no leídos de la campana/historial, que solo cuenta las notificaciones dirigidas a Historial, controla el punto del favicon del navegador y el indicador nativo de la aplicación. Ver una conversación marca sus notificaciones como leídas. En **Icono de la aplicación**, **Mostrar el estado de las conversaciones** hace que el icono cuente en su lugar las conversaciones que esperan una respuesta o que terminaron sin haberse visto; en Windows, el botón de la barra de tareas muestra además una barra ámbar mientras una espera y una barra en movimiento mientras una trabaja.
 
 Si el sistema admite acciones de notificación, al hacer clic en una notificación se muestra la conversación si sigue abierta. Que la ventana pase al primer plano depende del entorno de escritorio.
 

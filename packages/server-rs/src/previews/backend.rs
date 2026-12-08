@@ -352,6 +352,9 @@ impl Owners {
 
     fn forward(&self, id: &str, dest: &Destination) -> Result<Option<Arc<ssh::Tunnel>>, ssh::Error> {
         let Some(host) = &dest.ssh else { return Ok(None) };
+        if crate::bench::isolated_opencode() {
+            return Err(ssh::Error::Unavailable);
+        }
         let mut tunnels = self.tunnels.lock().unwrap();
         if self.closed.is_cancelled() {
             return Err(ssh::Error::Network);

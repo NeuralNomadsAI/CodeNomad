@@ -26,6 +26,21 @@ impl Preferences {
             .unwrap_or_else(|| notification_routing::allow_focused(self.saved(Owner::Config)))
     }
 
+    /// The app icon shows conversation status instead of the unread notification count.
+    pub(in crate::settings) fn icon_session_status(&self) -> bool {
+        self.notification_value(Choice::IconSessionStatus)
+            .unwrap_or_else(|| {
+                self.saved(Owner::Config)
+                    .is_some_and(|config| config["settings"]["iconShowsSessionStatus"] == true)
+            })
+    }
+
+    pub(in crate::settings) fn set_icon_session_status(&mut self, enabled: bool) {
+        if self.icon_session_status() != enabled {
+            self.stage_notification(Choice::IconSessionStatus, enabled);
+        }
+    }
+
     pub(in crate::settings) fn set_notification_route(
         &mut self,
         category: Category,

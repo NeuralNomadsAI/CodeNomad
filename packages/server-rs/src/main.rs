@@ -67,8 +67,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
             Ok(host::cli::Command::Serve(launch)) => *launch,
-            Ok(host::cli::Command::Pair(location)) => {
-                if let Err(message) = remote_control::cli_pair::command(&location).await {
+            Ok(host::cli::Command::Pair(location, operation)) => {
+                if let Err(message) = remote_control::cli_pair::command(&location, operation).await {
                     eprintln!("error: {message}");
                     std::process::exit(1);
                 }
@@ -112,6 +112,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     if !root.to_str().is_some_and(files::paths::local_absolute) {
         return Err("Workspace root must be a local absolute path".into());
     }
+    bench::attest_fixture_daemon().await?;
     let auth = if launch.remote_control {
         auth::Auth::for_remote_control(launch.auth)?
     } else {
@@ -261,7 +262,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         }
         tokio::spawn(tls.serve(remote_router, shutdown.clone()))
     });
-    let cli_pairing = launch.serve && !bench::native_endpoint_set();
+    let cli_pairing = launch.serve && !bench::fixture_requested();
     let ui = Arc::new(launch.ui);
     tokio::spawn(sidecars::probe(state.clone()));
     let local = routes

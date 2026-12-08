@@ -10,6 +10,14 @@ Remote Control lets a paired browser or desktop client use your running CodeNoma
 
 Open the printed link on one device. Run `./codenomad-rs pair` for another one-use link.
 
+Run `./codenomad-rs pair --invite --name Ada` in a terminal to create a named invitation.
+
+### Invite someone {#invite-someone}
+
+An invitation pairs one device through the tunnel and lasts seven days by default (`--days N`: 1–30). Share the link privately, like a password. They can scan the QR code or paste the link into CodeNomad. If 32 devices are already paired, revoke one before using the invitation.
+
+Use `pair --invites` to see which invitations have been used and when. Use `pair --revoke-invite Ada` to revoke an invitation; add `--with-devices` to also revoke the device it paired.
+
 ## Start and pair {#start-and-pair}
 
 1. On the host, open **Settings → Remote Access**.
@@ -50,7 +58,7 @@ See [available surfaces](#remote-surface), including the direct HTTPS exception 
 2. Review **Paired devices** and their **Last seen** time. Each device is named after the platform and browser that paired it, such as `iPhone · Safari`.
 3. Choose **Revoke** for a device that should no longer connect. If it shows **Revocation pending**, retry **Revoke** before restarting the host.
 
-Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, pairing with a new link replaces the least recently seen device and closes its connections.
+Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Revoke a device before using an invitation or approving a new device.
 
 Clearing site data, switching browser profiles or using private browsing can require pairing again.
 

@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    cmp::Reverse,
+    time::{Duration, Instant},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -27,8 +30,8 @@ pub(super) struct Tab<'a> {
     registration: Option<String>,
     target: Option<String>,
     window: Option<Uuid>,
-    open_window: Option<Uuid>,
-    ambiguous: bool,
+    // Outer None refuses open; Some(None) names the native parent channel.
+    open_window: Option<Option<Uuid>>,
     details: Value,
     diagnostics: Diagnostics,
     diagnostics_tab: String,
@@ -51,7 +54,6 @@ impl<'a> Tab<'a> {
             target: None,
             window: None,
             open_window: None,
-            ambiguous: false,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
             diagnostics_tab: String::new(),
@@ -61,55 +63,64 @@ impl<'a> Tab<'a> {
     pub(super) async fn refresh(&mut self, owners: &[String]) {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let session = self.session;
-        let mut order: Vec<_> = windows.iter().map(|(id, _)| *id).collect();
+        let order: Vec<_> = windows.iter().map(|(id, _)| *id).collect();
         let parent = legacy;
         let mut probes: FuturesUnordered<_> = windows
             .into_iter()
             .map(|(id, window)| (Some(id), Some(window)))
             .chain(parent.then_some((None, None)))
-            .map(|(id, window)| async move {
-                let result = if let Some(window) = window {
+            .enumerate()
+            .map(|(rank, (id, window))| async move {
+                let result = if let Some(window) = &window {
                     window.call("browser.probe", json!({"sessionID":session,"workspaceIDs":owners}), PROBE).await
                 } else {
                     native_preview("browser.probe", session, json!({"workspaceIDs":owners}), PROBE).await
                 };
-                (id, result)
+                (id, rank, window.map_or(0, |window| window.last_used()), result)
             })
             .collect();
         let mut next = None;
         let mut admitted = Vec::new();
-        self.ambiguous = false;
-        while let Some((id, result)) = probes.next().await {
+        let mut missing_probe = false;
+        let mut parent_admitted = false;
+        while let Some((id, rank, last_used, result)) = probes.next().await {
             let Ok(value) = result else {
+                missing_probe = true;
                 continue;
             };
-            if let Some(id) = id
-                && value["owns"] == true
-            {
-                admitted.push(id);
+            match id {
+                Some(id) if value["owns"] == true => admitted.push(id),
+                None if value["owns"] != false => parent_admitted = true,
+                _ => {}
             }
-            if value["available"] == true
-                && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512)
-            {
-                if next.is_some() {
-                    self.ambiguous = true;
-                    next = None;
-                    break;
+            if value["hasPreview"] == true || value["available"] == true {
+                let available = value["available"] == true
+                    && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512);
+                let priority = (available, value["activePreview"] == true, last_used, Reverse(rank));
+                if next.as_ref().is_none_or(|(best, _, _)| priority > *best) {
+                    next = Some((priority, id, value));
                 }
-                next = Some((id, value));
             }
         }
         drop(probes);
-        self.open_window = order.drain(..).find(|id| admitted.contains(id));
-        let Some((window, next)) = next else {
+        self.open_window = next.as_ref().map(|(_, id, _)| *id).or_else(|| {
+            if missing_probe {
+                return None;
+            }
+            order.into_iter().find(|id| admitted.contains(id)).map(Some).or_else(|| parent_admitted.then_some(None))
+        });
+        let Some(((true, ..), window, next)) = next else {
             self.target = None;
             self.window = None;
             return;
         };
         let registration = next["registration"].as_str();
-        if self.registration.as_deref() != registration && self.registration.is_some() {
+        if self.registration.as_deref() != registration && self.registration.is_some()
+            || self.target.is_some() && self.window != window
+        {
             self.id = tab_id();
             self.details = Value::Null;
+            self.target = None;
         }
         self.registration = registration.map(str::to_owned);
         self.window = window;
@@ -147,10 +158,11 @@ impl<'a> Tab<'a> {
     async fn dispatch(&self, command: Value, owners: &[String]) -> Result<Value, String> {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let opening = command["action"] == "open";
-        if self.ambiguous {
-            return Err("Several visible previews match this session".into());
-        }
-        let id = if opening && self.target.is_none() { self.open_window } else { self.window };
+        let id = if opening {
+            self.open_window.ok_or("Could not verify the session's preview owner. Reconnect its project and retry.")?
+        } else {
+            self.window
+        };
         let chosen = id.and_then(|id| windows.iter().find(|(candidate, _)| *candidate == id));
         if let Some((_, window)) = chosen {
             let mut params = json!({"sessionID":self.session,"workspaceIDs":owners,"command": command});
@@ -304,7 +316,7 @@ impl<'a> Tab<'a> {
         let condition = action["condition"].as_str().unwrap_or("");
         let tab = self.id.clone();
         let started = Instant::now();
-        let gone_err = || failure("operation_failed", "This tab is no longer shown. Call browser.tabs.list({}).");
+        let gone_err = || failure("operation_failed", "This tab is no longer available. Call browser.tabs.list({}).");
 
         match condition {
             "delay" => {
@@ -423,7 +435,7 @@ impl<'a> Tab<'a> {
             })
         }) {
             let hint = match (kind, key.as_str()) {
-                ("tabs.open", "focus") => "Omit focus: false to open the preview in the foreground.",
+                ("tabs.open", "focus") => "Omit focus: false. The preview opens without switching conversations.",
                 ("tabs.open" | "navigate", _) => URL_GUIDANCE,
                 ("click", _) => "Use click({tabID, ref}) for one left click.",
                 ("press", _) => PRESS_GUIDANCE,
@@ -448,7 +460,7 @@ impl<'a> Tab<'a> {
             {
                 return failure(
                     "operation_failed",
-                    "No matching tab is shown. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
+                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
                 );
             }
             if !matches!(kind, "navigate" | "wait")
@@ -625,7 +637,7 @@ impl<'a> Tab<'a> {
                 || done["registration"].as_str() != self.registration.as_deref()
                 || done["target"].as_str().is_some_and(|target| Some(target) != self.target.as_deref())
             {
-                return failure("document_changed", "The preview that loaded is no longer shown.");
+                return failure("document_changed", "The preview that loaded is no longer available.");
             }
             if kind == "tabs.open" {
                 self.id = tab_id();
@@ -634,7 +646,7 @@ impl<'a> Tab<'a> {
             // Input that moved the page on (followed link, submitted form) succeeded (#1762).
             self.refresh(owners).await;
             if self.target.is_none() || self.id != prev_tab_id {
-                return failure("operation_failed", "This tab is no longer shown. Call browser.tabs.list({}).");
+                return failure("operation_failed", "This tab is no longer available. Call browser.tabs.list({}).");
             }
             return success(self.tab());
         }
@@ -1027,7 +1039,7 @@ pub(super) fn matches_url(url: &str, pattern: &str) -> bool {
 
 fn unsupported(action: &str) -> Value {
     let hint = match action {
-        "target inspection" => return unavailable(action, "Use snapshot or find to inspect the visible preview."),
+        "target inspection" => return unavailable(action, "Use snapshot or find to inspect the session's preview."),
         "evaluate" => {
             "Use snapshot or find to inspect the page. Evaluation requires a direct Windows Rune (WebView2) preview."
         }

@@ -4,7 +4,7 @@
 
 The non-modal transcript search window (Ctrl/Cmd+F or the header toggle) can
 query the entire session or workspace. Conversation scope uses a literal phrase
-and chronological result pages. Workspace scope sends one debounced ranked request
+and newest-first result pages. Workspace scope sends one debounced ranked request
 and displays up to 40 results in returned order, with all query terms highlighted.
 Opening a ranked result in its conversation carries those term highlights to the
 destination transcript. The command palette's
@@ -73,7 +73,7 @@ edits/deletes/moves can affect later pages, and different locations start at
 different times.
 
 Conversation search is literal and case-insensitive, with one matching excerpt per message
-(up to 320 characters), in stored row order. It searches text, reasoning, tool
+(up to 320 characters), in descending native sequence order. It searches text, reasoning, tool
 names/arguments/text output/errors and readable native user/system/synthetic/
 skill/shell/compaction text, skipping attachments and opaque continuation state.
 With the technical-content switch off, SQLite reads/parses the stored JSON

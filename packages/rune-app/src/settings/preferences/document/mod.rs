@@ -728,6 +728,7 @@ impl Document {
                 | Choice::Environment
                 | Choice::NotificationRoute(..)
                 | Choice::NotificationsFocused
+                | Choice::IconSessionStatus
                 | Choice::Shortcut(_)
                 | Choice::ShortcutReset
                 | Choice::OpenCodeBinary

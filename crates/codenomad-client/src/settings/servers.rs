@@ -89,7 +89,7 @@ impl ServerError {
             Some("pairing_expired") => Self::PairingExpired,
             Some("pairing_rate_limited") => Self::PairingRateLimited,
             Some("pairing_unavailable") => Self::PairingUnavailable,
-            Some("approval_full") => Self::PairingFull,
+            Some("approval_full" | "invitation_full") => Self::PairingFull,
             Some("in_use") => Self::InUse,
             Some("invalid_server") => Self::Unreachable,
             Some("ssh_unavailable") => Self::SshUnavailable,

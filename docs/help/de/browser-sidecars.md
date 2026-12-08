@@ -14,7 +14,7 @@ Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öf
 
 Die Seite der nativen Vorschau bleibt erhalten, wenn Sie zum Chat zurückkehren oder sie im selben Fenster verschieben.
 
-Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie erneut **Schwebendes Fenster** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Die Agenten-Browser-Automatisierung bleibt verbunden, solange das schwebende Fenster angezeigt wird und nicht minimiert ist. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar.
+Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie erneut **Schwebendes Fenster** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Agenten können die Vorschau auch bei minimiertem Fenster verwenden. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar.
 
 Jede Registerkarte speichert ihre Chat-/Vorschauwahl; die Sitzung speichert gemeinsame URL, Viewport-Vorlage und Verlauf. Gespeicherte Seiten laden erst beim ausdrücklichen erneuten Öffnen des Sitzungsbrowsers. Gespeichert werden URLs und ein Zeiger; aktive Formulare, DOM, POST-Inhalte und JavaScript-Speicher enden mit dem Dokument. Der Verlauf ist auf 32 URLs je Sitzung und ein gemeinsames Fensterbudget begrenzt; ältere Einträge können gekürzt werden. Eine wiederhergestellte URL kann neu geladen werden.
 
@@ -34,9 +34,11 @@ Wird der Neustart abgebrochen, listen Sie die offenen Fenster mit `codenomad.ins
 
 Native Vorschauen teilen Cookies, Anmeldungen und Websitespeicher über Projekte/Sitzungen innerhalb derselben Desktop-Engine und desselben Profil-/Konfigurationsbereichs, getrennt vom vertrauenswürdigen CodeNomad-Renderer. Abmelden von einer Website in einer Vorschau betrifft andere Vorschauen desselben Speichers. Dokumente, Formulare, Sitzungsspeicher, Navigationsverläufe und Automatisierungszuordnungen gehören jeweils zur Sitzung.
 
-Jede Sitzung hat eine native Vorschau. Zeigt eine doppelte Registerkarte **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um dorthin zu wechseln, oder **Hier öffnen**, um die Vorschau im selben Fenster zu verschieben. Die bisherige Registerkarte zeigt dann dieselbe Meldung. Nach dem Schließen der Registerkarte mit der Vorschau lässt sie sich in einer anderen öffnen.
+Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau enthalten. Zeigt eine doppelte Registerkarte **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um dorthin zu wechseln, oder **Hier öffnen**, um die Vorschau im selben Fenster zu verschieben. Die bisherige Registerkarte zeigt dann dieselbe Meldung. Nach dem Schließen der Registerkarte mit der Vorschau lässt sie sich in einer anderen öffnen.
 
-Solange ein Desktop-Fenster eine Unterhaltung zeigt, können ihre Agenten deren sichtbare native Vorschau mit den Browser-Werkzeugen von OpenCode öffnen, darin navigieren und einen Snapshot davon erstellen (OpenCode 2.4 oder neuer). Der Agent öffnet die Vorschau in der Registerkarte, der sie gehört, oder sonst in der zuletzt für die Sitzung verwendeten Registerkarte. Seitenaktionen gelten für die sichtbare native Vorschau. Seiten laden wie in der sichtbaren Vorschau über das Netzwerk dieses Computers; `localhost` ist also dieser Computer, auch wenn OpenCode in WSL läuft.
+Gibt es in mehreren Fenstern eine Vorschau für dieselbe Sitzung, bevorzugt die Automatisierung zuerst eine verfügbare Seite, dann eine aktive Vorschau und schließlich das zuletzt von ihr verwendete Fenster.
+
+Solange das Projekt in der Desktop-App verbunden ist, können Agenten die Vorschau ihrer Sitzung mit den Browser-Werkzeugen von OpenCode (ab 2.4) öffnen, darin navigieren und Snapshots erstellen. Beim Wechsel des Projekts oder der Unterhaltung bleibt dieselbe Seite geöffnet. Unter Windows sind Eingaben und PNG-Aufnahmen auch im Hintergrund möglich. Falls WebView2 bei ausgeblendeter Vorschau einen Vorgang ablehnt, blenden Sie die Vorschau ein und prüfen Sie die Seite, bevor Sie es erneut versuchen. In einer lokalen Vorschau bezeichnet `localhost` diesen Computer, auch wenn OpenCode in WSL läuft.
 
 Vor einer Aktion oder Aufnahme erstellt der Agent einen Snapshot der Vorschau. Ändert sich die Vorschau, bricht der Befehl ab, statt eine andere Vorschau zu verwenden.
 
@@ -44,8 +46,8 @@ Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular 
 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |
-| Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Sichtbare Sitzungsvorschau öffnen, darin navigieren und einen Snapshot erstellen. Bei direkt geladener Vorschau JavaScript (`browser.evaluate`) auf der Hauptseite oder für ein referenziertes Element ausführen. | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
-| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren und Snapshot für die sichtbare zugehörige Sitzungsvorschau | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
+| Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Öffnen, Navigieren, Snapshots, native Eingabe, PNG-Aufnahmen und Upload über Dateifelder. JavaScript (`browser.evaluate`) ist in direkten Vorschauen verfügbar. | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
+| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren, Snapshots und Auswahl per Skript. Native Maus- und Tastatureingaben, PNG-Aufnahmen, Datei-Uploads und JavaScript-Auswertung sind nicht verfügbar. | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
 | Android-App | Eingebettete Android-WebView-Vorschau | Kein lokales Desktop-Vorschauziel | Passt sich dem verfügbaren Vorschaubereich an |
 | Webbrowser / Remote-Ansicht | Iframe-Fallback | Kein lokales Desktop-Vorschauziel | Nur Abmessungen |
 

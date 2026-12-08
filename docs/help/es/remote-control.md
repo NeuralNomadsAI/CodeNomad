@@ -10,6 +10,14 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 
 Abre el enlace que se muestra en un dispositivo. Ejecuta `./codenomad-rs pair` para generar otro enlace de un solo uso.
 
+Ejecuta `./codenomad-rs pair --invite --name Ada` en una terminal para crear una invitación con nombre.
+
+### Invitar a alguien {#invite-someone}
+
+Una invitación empareja un dispositivo a través del túnel y dura siete días por defecto (`--days N`: 1–30). Comparte el enlace en privado, como una contraseña. La persona invitada puede escanear el código QR o pegar el enlace en CodeNomad. Si ya hay 32 dispositivos emparejados, revoca uno antes de usar la invitación.
+
+Usa `pair --invites` para ver qué invitaciones se usaron y cuándo. Usa `pair --revoke-invite Ada` para revocar una invitación; añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella.
+
 ## Iniciar y emparejar {#start-and-pair}
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto**.
@@ -50,7 +58,7 @@ Consulta las [funciones disponibles](#remote-surface), incluida la excepción de
 2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Cada dispositivo recibe el nombre de la plataforma y el navegador que lo emparejaron, como `iPhone · Safari`.
 3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
 
-La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un emparejamiento con un enlace nuevo reemplaza el dispositivo con actividad más antigua y cierra sus conexiones.
+La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. Revoca el acceso de un dispositivo antes de usar una invitación o aprobar un dispositivo nuevo.
 
 Borrar los datos del sitio, cambiar de perfil de navegador o usar navegación privada puede exigir emparejarse de nuevo.
 

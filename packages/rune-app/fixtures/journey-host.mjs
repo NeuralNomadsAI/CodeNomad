@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {mkdir, mkdtemp, realpath, rm, writeFile} from 'node:fs/promises'
+import {mkdir, realpath, rm, writeFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import path from 'node:path'
 import {privatePath, runDirectory} from '../../../scripts/perf/isolation.mjs'
+import {temporaryFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {createAttestedRelay,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD} from '../../../scripts/native-fixture-http.mjs'
 import {acquireProfileLock, assertNoSystemOpenCodeConfig, attestNative} from './live-access.mjs'
 import {privateEnvironment} from './private-profile.mjs'
-import {launchFixture,onFixtureSignal,rustOrigin} from './fixture-host.mjs'
+import {launchFixture,launchRustFixture,onFixtureSignal,rustOrigin} from './fixture-host.mjs'
 
 export const title = 'Rune private journey'
 export const filename = 'journey.txt'
@@ -57,7 +58,7 @@ async function modelServer(project, marker) {
 export async function withJourneyHost({cli,rust,web,mode},report,run){
   await assertNoSystemOpenCodeConfig()
   await mkdir(runDirectory,{recursive:true})
-  const profile=await mkdtemp(privatePath(path.join(runDirectory,'trial-rune-journey-')))
+  const profile=temporaryFixtureRoot(privatePath(path.join(runDirectory,'trial-rune-journey-')))
   const project=path.join(profile,'project')
   const privatePassword=randomUUID(), password=randomUUID(), marker=randomUUID()
   let lock, native, server, pruning, model, attested, nativeRelay
@@ -66,8 +67,6 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
     lock=await acquireProfileLock(path.join(profile,'running.lock'))
     await mkdir(project)
     const env=await privateEnvironment(profile)
-    env.GIT_CONFIG_NOSYSTEM='1'
-    env.GIT_CONFIG_GLOBAL=path.join(profile,'empty.gitconfig')
     assertPrivateChild(env)
     const git=(...args)=>execFileSync('git',args,{cwd:project,env,windowsHide:true,timeout:10000,encoding:'utf8'}).trim()
     git('init','-q')
@@ -104,7 +103,7 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
           settings:{baseURL:`http://127.0.0.1:${model.port}/v1`,apiKey:marker},models:{journey:{}}}},
       }),
     }
-    native=launchFixture(await realpath(cli),['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,gate:true,redact:[privatePassword,password,marker],env:assertPrivateChild({
+    native=launchFixture(await realpath(cli),['serve','--hostname','127.0.0.1','--port','0','--print-logs'],{cwd:project,fixtureRoot:profile,gate:true,redact:[privatePassword,password,marker],env:assertPrivateChild({
       ...env,ProgramData:programData,
       npm_config_userconfig:path.join(profile,'empty.npmrc'),npm_config_globalconfig:path.join(profile,'empty-global.npmrc'),
       npm_config_cache:path.join(profile,'npm-cache'),
@@ -130,13 +129,13 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
       }
       try{await rm(profile,{recursive:true,force:true,maxRetries:4,retryDelay:100});report.profileRemoved=true}catch{}
     })
-    attested=await attestNative(daemon,native.child,authorization,fixtureFetch,pid)
+    attested=await attestNative(daemon,native.child,authorization,fixtureFetch,pid,undefined,profile)
     report.openCodePID=pid
     await pruning.activate({project,url:daemon,authorization,send:attested.send},()=>assert.equal(native.child.exitCode,null))
     nativeRelay=await createAttestedRelay(daemon,pid,{requireClientAttestation:true,injectAuthorization:authorization})
     const ownedRust={CNRS_FIXTURE_PASSWORD:RELAY_PLACEHOLDER_PASSWORD,CNRS_SERVER_PASSWORD:password}
     try{
-      server=launchFixture(rust,[profile,path.join(profile,'backend.json'),'0','fixture-only'],{cwd:profile,shutdown:'shutdown\n',redact:secrets,env:assertPrivateChild({
+      server=launchRustFixture(rust,[profile,path.join(profile,'backend.json'),'0','fixture-only'],{cwd:profile,shutdown:'shutdown\n',redact:secrets,env:assertPrivateChild({
         ...env,...ownedRust,CNRS_FIXTURE_URL:nativeRelay.origin,CNRS_FIXTURE_STDIN_STOP:'1',
         ...(mode==='web'?{CNRS_FIXTURE_UI_DIR:web}:{}),
       },ownedRust)})

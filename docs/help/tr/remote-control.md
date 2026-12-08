@@ -10,6 +10,14 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 
 Yazdırılan bağlantıyı bir cihazda açın. Başka bir tek kullanımlık bağlantı için `./codenomad-rs pair` komutunu çalıştırın.
 
+Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
+
+### Birini davet edin {#invite-someone}
+
+Bir davet tünel üzerinden tek bir cihazı eşleştirir ve varsayılan olarak yedi gün geçerlidir (`--days N`: 1–30). Bağlantıyı parola gibi, özel olarak paylaşın. Davetli QR kodunu tarayabilir veya bağlantıyı CodeNomad’a yapıştırabilir. Zaten 32 cihaz eşleştirildiyse daveti kullanmadan önce birinin erişimini iptal edin.
+
+Hangi davetlerin ne zaman kullanıldığını görmek için `pair --invites` komutunu kullanın. Daveti iptal etmek için `pair --revoke-invite Ada` komutunu çalıştırın. Davetle eşleştirilen cihazın erişimini de iptal etmek için `--with-devices` ekleyin.
+
 ## Başlatın ve eşleştirin {#start-and-pair}
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın.
@@ -50,7 +58,7 @@ SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özellikl
 2. **Eşleştirilmiş cihazlar** ve **Son görülme** zamanlarını inceleyin. Her cihaz, onu eşleştiren platform ve tarayıcıya göre adlandırılır; örneğin `iPhone · Safari`.
 3. Artık bağlanmaması gereken cihaz için **İptal et** eylemini seçin. **İptal beklemede** görünüyorsa ana makineyi yeniden başlatmadan önce tekrar **İptal et** seçeneğini kullanın.
 
-İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, yeni bağlantıyla eşleştirme en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır.
+İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, standart eşleştirme bağlantısı en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır. Davet kullanmadan veya yeni bir cihazı onaylamadan önce bir cihazın erişimini iptal edin.
 
 Site verilerini temizlemek, tarayıcı profillerini değiştirmek veya özel taramayı kullanmak yeniden eşleştirme gerektirebilir.
 

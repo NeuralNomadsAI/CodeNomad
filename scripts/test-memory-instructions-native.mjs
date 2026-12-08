@@ -2,7 +2,8 @@
 // and their delivery on the first model call, including native children and synthetic input.
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { createServer } from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -17,7 +18,7 @@ import { spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-g
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
-const root = await mkdtemp(path.join(await fixtureParent(), "memory-instructions-"))
+const root = temporaryFixtureRoot(path.join(await fixtureParent(), "memory-instructions-"))
 const config = path.join(root, "config"), state = path.join(root, "state.json"), plugin = path.join(root, "memory-proof")
 await mkdir(config)
 await mkdir(plugin)
@@ -65,7 +66,7 @@ const env = await fixtureEnvironment(root, {
 let output = "", spawnError
 const releaseAutomation = await installDesktopPluginPresence("automation", automation.outputFiles[0].contents,
   { config, data: path.join(root, "plugin-data") })
-const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.on("error", error => { spawnError = error })
 child.stdout.on("data", data => { output += data }); child.stderr.on("data", data => { output += data })

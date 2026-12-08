@@ -6,7 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import path from 'node:path'
 import {prepareLive} from './live-session.mjs'
 import {args,privateManifest,requirePrivateCli,withNative} from './live-access.mjs'
-import {launchFixture,rustOrigin} from './fixture-host.mjs'
+import {launchFixture,launchRustFixture,rustOrigin} from './fixture-host.mjs'
 import {createAttestedFetch,createAttestedRelay,RELAY_PLACEHOLDER_PASSWORD} from '../../../scripts/native-fixture-http.mjs'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 requirePrivateCli();requireTestSupport()
@@ -21,7 +21,7 @@ assert.deepEqual(current.permissions,[{action:'*',resource:'*',effect:'deny'}])
 const rustPassword=randomUUID()
 const env={...live.runtimeEnv,CNRS_FIXTURE_URL:live.relay,CNRS_FIXTURE_PASSWORD:live.relayPassword,
   CNRS_SERVER_PASSWORD:rustPassword,CNRS_FIXTURE_STDIN_STOP:'1'}
-const server=launchFixture(serverBinary,
+const server=launchRustFixture(serverBinary,
   [path.dirname(project),path.join(profile,'backend.json'),'0','existing-opencode'],{cwd:profile,env,shutdown:'shutdown\n',redact:[live.password,rustPassword]})
 live.allowRelayClient(server.pid(),server.closed)
 let child

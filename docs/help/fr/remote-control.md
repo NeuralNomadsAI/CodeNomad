@@ -10,6 +10,14 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 
 Ouvrez le lien affiché sur un appareil. Exécutez `./codenomad-rs pair` pour obtenir un autre lien à usage unique.
 
+Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
+
+### Inviter quelqu’un {#invite-someone}
+
+Une invitation appaire un appareil via le tunnel et reste valable sept jours par défaut (`--days N` : de 1 à 30). Partagez le lien en privé, comme un mot de passe. La personne invitée peut scanner le QR code ou coller le lien dans CodeNomad. Si 32 appareils sont déjà appairés, révoquez l’accès de l’un d’eux avant d’utiliser l’invitation.
+
+Utilisez `pair --invites` pour voir quelles invitations ont été utilisées et quand. Utilisez `pair --revoke-invite Ada` pour révoquer une invitation ; ajoutez `--with-devices` pour révoquer aussi l’accès de l’appareil qu’elle a appairé.
+
 ## Démarrer et appairer {#start-and-pair}
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant**.
@@ -50,7 +58,7 @@ Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS dire
 2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
-La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un appairage avec un nouveau lien remplace l’appareil vu le moins récemment et ferme ses connexions.
+La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Révoquez l’accès d’un appareil avant d’utiliser une invitation ou d’approuver un nouvel appareil.
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 

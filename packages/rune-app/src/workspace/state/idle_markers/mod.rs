@@ -13,8 +13,8 @@ mod tracker;
 #[cfg(test)]
 pub(crate) use api::fixture_session_marker;
 pub(crate) use api::{
-    clear_session_badge, session_badge_state, session_children_ids, session_parent_id,
-    session_parent_version,
+    clear_session_badge, publish_icon_status, session_badge_state, session_children_ids,
+    session_parent_id, session_parent_version, viewed_session,
 };
 pub(super) use poll::poll;
 
@@ -173,4 +173,14 @@ pub(crate) struct Tracker {
     reconciled_own_forms_rev: u64,
     reconciled_external_requests_rev: u64,
     settled_requests: crate::agent::SettledRequests,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+impl Tracker {
+    pub(super) fn live_sessions(&self) -> impl Iterator<Item = &str> {
+        self.sessions
+            .iter()
+            .filter(|(_, marker)| marker.has_live_activity())
+            .map(|(id, _)| id.as_str())
+    }
 }

@@ -1,5 +1,7 @@
 //! Short-lived tunnel pairing requests. Only the requester gets the code and claim proof.
-use super::{Device, Devices, Document, Duration, Instant, Status, Uuid, device_cookie, device_name, entropy, hash};
+use super::{
+    Device, Devices, Document, Duration, Instant, MAX_DEVICES, Status, Uuid, device_cookie, device_name, entropy, hash,
+};
 use crate::{
     Shared,
     auth::{Principal, remote::DeviceAdmission, tls::Channel},
@@ -209,7 +211,7 @@ async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel
         let mut d = devices.lock().unwrap();
         if !available(&d) || !d.doc.devices.iter().any(|d| d.origin.is_none() && d.live()) {
             Err(Refusal::Unavailable)
-        } else if d.paired_count() >= 32 {
+        } else if d.paired_count() >= MAX_DEVICES {
             Err(Refusal::Full)
         } else {
             let name = device_name(agent);

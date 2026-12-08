@@ -239,6 +239,8 @@ fn refuse_directory(plugin: &Path) -> io::Result<()> {
 /// link's target). A directory link that Windows cannot rename over is removed
 /// with `rmdir`, which never removes a regular file or a link's target.
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let checked = crate::bench::checked_fixture_path(path)?;
+    let path = checked.as_ref();
     refuse_directory(path)?;
     let temp = temporary(path);
     let result = (|| {
@@ -287,6 +289,8 @@ fn transient(error: &io::Error) -> bool {
 /// Publish or repair `plugin` so that it holds exactly `bundle`, within the
 /// bounded passes; transient locks back off, other failures are final.
 pub fn install(plugin: &Path, bundle: &[u8], hash: &str) -> io::Result<Identity> {
+    let checked = crate::bench::checked_fixture_path(plugin)?;
+    let plugin = checked.as_ref();
     let mut reason = "payload unavailable";
     let mut failure = None;
     for wait in REPAIR_DELAYS_MS {
@@ -324,6 +328,8 @@ pub fn install(plugin: &Path, bundle: &[u8], hash: &str) -> io::Result<Identity>
 /// Recheck before the shim may point at the payload; another installer may
 /// have published the same bytes meanwhile.
 pub fn assert_unchanged(plugin: &Path, identity: &mut Identity, bundle: &[u8], hash: &str) -> io::Result<()> {
+    let checked = crate::bench::checked_fixture_path(plugin)?;
+    let plugin = checked.as_ref();
     if let Some((named, meta)) = named_identity(plugin)?
         && single_file(&named, &meta)
         && named.size == bundle.len() as u64

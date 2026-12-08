@@ -22,7 +22,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{admission, launch};
-use crate::{Shared, bench, shared::fastify};
+use crate::{Shared, shared::fastify};
 use layout::Prefix;
 use legacy::LegacyConsent;
 
@@ -109,7 +109,7 @@ async fn probe_version_until<F: std::future::Future<Output = ()>>(
         }
     }
     let Ok(spec) = launch::spec(binary, &["--version"]) else { return Probed::Failed };
-    let mut command = tokio::process::Command::new(&spec.command);
+    let mut command = crate::bench::command(&spec.command);
     #[cfg(windows)]
     for arg in &spec.args {
         if spec.verbatim {
@@ -125,7 +125,7 @@ async fn probe_version_until<F: std::future::Future<Output = ()>>(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = match command.kill_on_drop(true).spawn() {
+    let mut child = match crate::bench::spawn(command.kill_on_drop(true)) {
         Ok(child) => child,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Probed::Missing,
         Err(_) => return Probed::Failed,
@@ -284,7 +284,7 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
         let staging = prefix.staging()?;
         let staged = stage(prefix, &target, &staging).await;
         let swapped = staged.and_then(|names| Ok(layout::swap(prefix, &staging.join("cli"), &staging).map(|_| names)?));
-        let _ = std::fs::remove_dir_all(&staging);
+        let _ = layout::remove_install_tree(&staging);
         swapped?
     };
     layout::publish_commands(prefix, &names)?;
@@ -292,9 +292,7 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
     if !verified.as_deref().is_some_and(|v| package::exact(v) && !newer(&target, v)) {
         return Err(Error::failed("Installed OpenCode version verification failed"));
     }
-    if !bench::skip_user_path() {
-        layout::register_path(&prefix.commands()).await?;
-    }
+    layout::register_path(&prefix.commands()).await?;
     Ok(installed(prefix))
 }
 
@@ -307,7 +305,7 @@ pub async fn rollback() -> Result<Installed, Error> {
     };
     let staging = prefix.staging()?;
     let restored = layout::roll_back(&prefix, &staging);
-    let _ = std::fs::remove_dir_all(&staging);
+    let _ = layout::remove_install_tree(&staging);
     restored?;
     if probe(&prefix.binary().to_string_lossy()).await.ok().flatten().as_deref() != Some(previous.as_str()) {
         return Err(Error::failed("Restored OpenCode version verification failed"));
@@ -337,11 +335,11 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
     let client = config.client()?;
     let cli = package::manifest(&package::packument(&client, &config, package::CLI).await?, package::CLI, version)?;
     let tarball = staging.join("cli.tgz");
-    package::download(&client, &config, &cli, &tarball).await?;
+    let verified = package::download(&client, &config, &cli, &tarball).await?;
     let root = staging.join("cli");
     let failed = |_| Error::failed("Cannot write the OpenCode package");
-    std::fs::create_dir_all(root.join("bin")).map_err(failed)?;
-    package::extract(&tarball, &[("package.json", &root.join("package.json"))])?;
+    layout::create_install_dirs(&root.join("bin")).map_err(failed)?;
+    package::extract(verified, &[("package.json", &root.join("package.json"))])?;
     let manifest: Value = serde_json::from_slice(&std::fs::read(root.join("package.json")).map_err(failed)?)
         .map_err(|_| Error::failed("Invalid OpenCode package manifest"))?;
     if manifest["name"] != package::CLI || manifest["version"] != version {
@@ -361,12 +359,13 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
         let attempt = async {
             let manifest = package::manifest(&package::packument(&client, &config, &name).await?, &name, pinned)?;
             let file = staging.join(format!("{short}.tgz"));
-            package::download(&client, &config, &manifest, &file).await?;
+            let verified = package::download(&client, &config, &manifest, &file).await?;
             let folder = root.join("node_modules").join("@opencode").join(short);
-            std::fs::create_dir_all(folder.join("bin")).map_err(|_| "Cannot write the OpenCode package".to_owned())?;
+            layout::create_install_dirs(&folder.join("bin"))
+                .map_err(|_| "Cannot write the OpenCode package".to_owned())?;
             let binary = folder.join(source);
-            package::extract(&file, &[("package.json", &folder.join("package.json")), (source, &binary)])?;
-            let _ = std::fs::remove_file(&file);
+            package::extract(verified, &[("package.json", &folder.join("package.json")), (source, &binary)])?;
+            let _ = layout::unlink_install(&file);
             layout::link_or_copy(&binary, &root.join(layout::BIN))?;
             Ok::<_, String>(())
         };
@@ -379,8 +378,8 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
         if probe(&root.join(layout::BIN).to_string_lossy()).await.ok().flatten().as_deref() == Some(version) {
             return Ok(names);
         }
-        let _ = std::fs::remove_file(root.join(layout::BIN));
-        let _ = std::fs::remove_dir_all(root.join("node_modules"));
+        let _ = layout::unlink_install(&root.join(layout::BIN));
+        let _ = layout::remove_install_tree(&root.join("node_modules"));
     }
     let names = tried.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(" or ");
     Err(Error::failed(format!("Failed to install OpenCode. Try manually installing {names}.")))

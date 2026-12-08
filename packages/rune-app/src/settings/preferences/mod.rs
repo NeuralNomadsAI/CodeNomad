@@ -483,7 +483,7 @@ fn is_advanced(choice: Choice) -> bool {
 fn is_notification(choice: Choice) -> bool {
     matches!(
         choice,
-        Choice::NotificationRoute(..) | Choice::NotificationsFocused
+        Choice::NotificationRoute(..) | Choice::NotificationsFocused | Choice::IconSessionStatus
     )
 }
 

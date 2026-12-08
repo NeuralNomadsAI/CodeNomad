@@ -70,7 +70,7 @@ pub(super) async fn decide(
                 }
                 return Err(limit.or(exhausted.then_some(60)).map_or(Refusal::Incorrect, Refusal::Limited));
             }
-            if doc.devices.iter().filter(|d| d.live()).count() >= 32 {
+            if doc.devices.iter().filter(|d| d.live()).count() >= MAX_DEVICES {
                 d.approvals.finish(id, None);
                 return Err(Refusal::Full);
             }

@@ -14,6 +14,8 @@ With HTTPS enabled, `--host 0.0.0.0` or `--host ::` listens on all interfaces fo
 
 Use `serve --generate-token` to set up a local password on first launch, or `serve --remote-control` for passwordless headless access through paired devices. Run `codenomad-rs pair` for another one-use link, or [approve another device from a paired one](../../docs/help/en/remote-control.md#add-device-from-paired-one).
 
+Use `pair --invite --name <label> [--days N]` to create a one-use tunnel invitation valid for 7 days by default (1–30). `pair --invites` lists invitation dates and use; `pair --revoke-invite <name> [--with-devices]` revokes the invitation and optionally its paired device. Run these commands on the tunnel host as the server user with the same configuration.
+
 `serve` reads `server.opencodeBinary` from the selected profile at startup. A saved custom executable takes precedence over automatic discovery; an empty selection, `opencode` or `opencode2` uses discovery.
 
 The HTTPS listener serves the selected static UI bundle (Solid or Rune) to paired browsers. Solid’s non-HTML assets, including the PWA manifest, can be fetched without a device cookie. Both bundles use the same static encoding negotiation as the local listener.

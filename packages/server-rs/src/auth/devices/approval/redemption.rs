@@ -18,6 +18,9 @@ pub(in crate::auth::devices) async fn exchange_saved_grant(
                 && receipt.approved.is_some()
                 && receipt.ticket.matches(&proof, channel, Instant::now())
         })?;
+        if !available(&d) {
+            return Some(Refusal::Unavailable.into_response());
+        }
         d.approvals.receipts.remove(index)?
     };
     Some(match redeem(app, channel.clone(), receipt).await {
@@ -37,12 +40,15 @@ pub(super) async fn redeem(app: &Shared, channel: Channel, receipt: Receipt) -> 
             return Err(Refusal::Expired);
         }
         let d = app.devices.as_ref().unwrap().lock().unwrap();
+        if !available(&d) {
+            return Err(Refusal::Unavailable);
+        }
         if principal.live().is_err() || !current_approver(app, &d, approver) {
             return Err(Refusal::Unauthorized);
         }
         let approved_by = persisted_approver(doc, approver.id)?.name.clone();
         doc.devices.retain(Device::live);
-        if doc.devices.len() >= 32 {
+        if doc.devices.len() >= MAX_DEVICES {
             return Err(Refusal::Full);
         }
         let (device, token) =
