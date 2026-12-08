@@ -270,6 +270,59 @@ fn score(search: &Search, target: &mut Target) -> Option<f64> {
     }
 }
 
+/// Fast zero-allocation membership check matching `single(search, &text.to_lowercase()).is_some()`.
+pub fn matches(search: &Search, text: &str) -> bool {
+    if search.farzher {
+        return true;
+    }
+    if search.empty || text.is_empty() {
+        return false;
+    }
+    if !text.is_ascii() {
+        return single(search, &text.to_lowercase()).is_some();
+    }
+    let bytes = text.as_bytes();
+    let mut bitflags = 0u32;
+    for &b in bytes {
+        let code = b.to_ascii_lowercase() as u32;
+        if code == 32 {
+            continue;
+        }
+        let bit = match code {
+            97..=122 => code - 97,
+            48..=57 => 26,
+            _ => 30,
+        };
+        bitflags |= 1 << bit;
+    }
+    if search.bitflags & bitflags != search.bitflags {
+        return false;
+    }
+    if search.contains_space {
+        !search.spaces.is_empty() && search.spaces.iter().all(|part| ascii_subsequence(&part.codes, bytes))
+    } else {
+        ascii_subsequence(&search.main.codes, bytes)
+    }
+}
+
+fn ascii_subsequence(codes: &[u32], bytes: &[u8]) -> bool {
+    let Some((&first, rest)) = codes.split_first() else {
+        return false;
+    };
+    let mut si = 0;
+    let mut want = first;
+    for &b in bytes {
+        if b.to_ascii_lowercase() as u32 == want {
+            if si == rest.len() {
+                return true;
+            }
+            want = rest[si];
+            si += 1;
+        }
+    }
+    false
+}
+
 /// `fuzzysort.single(search, target)`: the score, `None` for NULL.
 pub fn single(search: &Search, text: &str) -> Option<f64> {
     if search.farzher {
@@ -397,7 +450,13 @@ mod tests {
         for case in cases["single"].as_array().unwrap() {
             let (query, target) = (case[0].as_str().unwrap(), pool[case[1].as_u64().unwrap() as usize]);
             let expected = case[2].as_str().map(str::to_owned);
-            assert_eq!(single(&search(query), target).map(bits), expected, "single({query:?}, {target:?})");
+            let prepared = search(query);
+            assert_eq!(single(&prepared, target).map(bits), expected, "single({query:?}, {target:?})");
+            assert_eq!(
+                matches(&prepared, target),
+                single(&prepared, &target.to_lowercase()).is_some(),
+                "matches({query:?}, {target:?})"
+            );
             count += 1;
         }
         for case in cases["go"].as_array().unwrap() {
@@ -427,5 +486,29 @@ mod tests {
         assert_eq!(single(&search("doesnt exist"), "target"), None);
         let ranked = go(&search("mr"), ["Monitor.cpp", "MeshRenderer.cpp"], 0);
         assert_eq!(ranked, vec![(1, -33.0), (0, -23009.0)]);
+    }
+
+    #[test]
+    fn fast_matches_agrees_with_single_on_edge_cases() {
+        let cases = [
+            ("", "src/main.rs"),
+            ("   ", "src/main.rs"),
+            ("farzher", "anything"),
+            ("src main", "src/Main.rs"),
+            ("main src", "src/Main.rs"),
+            ("src missing", "src/Main.rs"),
+            ("café", "docs/Café.md"),
+            ("CAFÉ", "docs/café.md"),
+            ("é", "ascii/only.rs"),
+            ("a", ""),
+        ];
+        for (query, target) in cases {
+            let prepared = search(query);
+            assert_eq!(
+                matches(&prepared, target),
+                single(&prepared, &target.to_lowercase()).is_some(),
+                "matches({query:?}, {target:?})"
+            );
+        }
     }
 }

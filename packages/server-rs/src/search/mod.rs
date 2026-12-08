@@ -145,23 +145,44 @@ fn identity(dir: &Path) -> Option<String> {
     Some(if cfg!(windows) { real.to_lowercase() } else { real })
 }
 
-/// `Dirent.isDirectory()`: libuv reports every Windows reparse point as a link.
-fn dirent_directory(entry: &std::fs::DirEntry) -> bool {
+fn is_ignored_dir(name: &str) -> bool {
+    IGNORED_DIRECTORIES.iter().any(|ignored| name.eq_ignore_ascii_case(ignored))
+}
+
+enum DirEntryKind {
+    Dir(Option<std::fs::Metadata>),
+    File(Option<std::fs::Metadata>),
+    Follow,
+}
+
+/// Classify a directory entry without extra `stat` syscalls for regular files and directories,
+/// while forcing a `metadata` follow for symlinks and Windows reparse points (matching `fs.stat`).
+fn classify_entry(entry: &std::fs::DirEntry) -> DirEntryKind {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        entry.metadata().is_ok_and(|m| m.file_attributes() & 0x10 != 0 && m.file_attributes() & 0x400 == 0)
+        match entry.metadata() {
+            Ok(meta) if meta.file_attributes() & 0x400 != 0 => DirEntryKind::Follow,
+            Ok(meta) if meta.file_attributes() & 0x10 != 0 => DirEntryKind::Dir(Some(meta)),
+            Ok(meta) => DirEntryKind::File(Some(meta)),
+            Err(_) => DirEntryKind::Follow,
+        }
     }
     #[cfg(not(windows))]
-    entry.file_type().is_ok_and(|t| t.is_dir())
+    match entry.file_type() {
+        Ok(t) if t.is_symlink() => DirEntryKind::Follow,
+        Ok(t) if t.is_dir() => DirEntryKind::Dir(None),
+        Ok(t) if t.is_file() => DirEntryKind::File(None),
+        _ => DirEntryKind::Follow,
+    }
 }
 
 /// Directory entries in `readdir` order: libuv sorts them on Unix (`strcmp`).
-fn read_names(dir: &Path) -> Option<Vec<(std::ffi::OsString, bool)>> {
+fn read_names(dir: &Path) -> Option<Vec<(std::ffi::OsString, DirEntryKind)>> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dir).ok()? {
         let entry = entry.ok()?;
-        names.push((entry.file_name(), dirent_directory(&entry)));
+        names.push((entry.file_name(), classify_entry(&entry)));
     }
     #[cfg(unix)]
     {
@@ -185,24 +206,44 @@ fn collect(root: &Path, query: &str, filter: &str) -> Vec<Entry> {
         }
         let branch = Rc::new(Branch { identity: real, parent: ancestors });
         let Some(names) = read_names(&absolute_dir) else { continue };
-        for (os_name, dirent_dir) in names {
+        for (os_name, entry_kind) in names {
             // Node decodes an unpaired surrogate to U+FFFD and its `stat` then fails.
             let Some(name) = os_name.to_str() else { continue };
-            let ignored = IGNORED_DIRECTORIES.contains(&name.to_lowercase().as_str());
-            let relative = if relative_dir.is_empty() { name.to_owned() } else { format!("{relative_dir}/{name}") };
-            if dirent_dir && ignored {
+            let ignored = is_ignored_dir(name);
+            if matches!(entry_kind, DirEntryKind::Dir(_)) && ignored {
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(absolute_dir.join(&os_name)) else { continue };
-            let is_dir = meta.is_dir();
+            let (is_dir, meta_opt) = match entry_kind {
+                DirEntryKind::Dir(meta) => (true, meta),
+                DirEntryKind::File(meta) => (false, meta),
+                DirEntryKind::Follow => {
+                    let Ok(meta) = std::fs::metadata(absolute_dir.join(&os_name)) else { continue };
+                    (meta.is_dir(), Some(meta))
+                }
+            };
+            let relative = if relative_dir.is_empty() { name.to_owned() } else { format!("{relative_dir}/{name}") };
             if is_dir && !ignored {
                 queue.push((relative.clone(), Some(branch.clone())));
             }
             let kind = if is_dir { "directory" } else { "file" };
-            let path = normalize_relative(&relative);
-            if !(filter == "all" || kind == filter) || fuzzy::single(&prepared, &path.to_lowercase()).is_none() {
+            if !(filter == "all" || kind == filter) {
                 continue;
             }
+            let path = if !relative.is_empty()
+                && !relative.contains('\\')
+                && !relative.starts_with("./")
+                && !relative.starts_with('/')
+            {
+                relative
+            } else {
+                normalize_relative(&relative)
+            };
+            if !fuzzy::matches(&prepared, &path) {
+                continue;
+            }
+            let Some(meta) = meta_opt.or_else(|| std::fs::metadata(absolute_dir.join(&os_name)).ok()) else {
+                continue;
+            };
             entries.push(Entry {
                 name: name.to_owned(),
                 absolute_path: resolve(root, if path == "." { "" } else { &path }),
