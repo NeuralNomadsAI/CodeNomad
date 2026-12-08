@@ -558,8 +558,9 @@ pub async fn diff(
         working_tree_side(w.path.clone(), p.clone(), bound).await?
     };
     let output = tokio::task::spawn_blocking(move || {
-        let before = before.filter(|bytes| !linked || before_link || std::str::from_utf8(bytes).is_ok());
-        let after = after.filter(|bytes| !linked || after_link || std::str::from_utf8(bytes).is_ok());
+        let is_text = |bytes: &[u8]| !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok();
+        let before = before.filter(|bytes| !linked || before_link || is_text(bytes));
+        let after = after.filter(|bytes| !linked || after_link || is_text(bytes));
         super::sides(&mut output, image, before, after);
         output
     })

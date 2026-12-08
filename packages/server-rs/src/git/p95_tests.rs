@@ -274,7 +274,7 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
 async fn staged_link_with_image_extension_is_previewed_as_text() {
     let _serial = test_git_serial().await;
     let f = setup_repo("git-preview-image-link").await;
-    std::fs::write(f.root.join("logo.png"), b"\x89PNG\0binary image").unwrap();
+    std::fs::write(f.root.join("logo.png"), b"binary\0image").unwrap();
     std::fs::write(f.root.join("target"), "art/logo.png").unwrap();
     raw_git(&f.root, &["add", "logo.png"]);
     raw_git(&f.root, &["commit", "-qm", "regular image"]);
