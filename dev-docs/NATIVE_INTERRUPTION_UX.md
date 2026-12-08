@@ -58,6 +58,8 @@ dock's controls reachable.
 `GET /api/workspaces/:id/pending-requests` uses
 `packages/server-rs/src/sessions/pending.rs` and the bundled plugin's
 `packages/opencode-plugins/src/opencode/session-pruning/pending-snapshot.ts`.
+The query requires at least one `directories` value; each
+`optionalDirectories` value must also appear in `directories`.
 The broker uses one owned bootstrap Location to query existing native
 Locations through `codenomad.pending-requests/snapshot`. A warm bootstrap on
 the same endpoint skips activation. A declared missing or unavailable RPC

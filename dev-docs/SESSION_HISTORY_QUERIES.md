@@ -45,9 +45,15 @@ For session-scoped queries, the plugin binds the SQL read to the session's
 actual project (`history-database.ts`, `history-content.ts`). The broker
 rechecks the session's `location.directory` and `location.workspaceID` around
 the native call (`packages/server-rs/src/sessions/history_search.rs`).
-Workspace queries enumerate the validated local worktree inventory, preserving
-execution-host paths, and scan directory descendants without duplicate nested
-worktree scans. They use directory-only Locations: for a non-root target,
+Workspace queries start from the opened folder and enumerate the validated
+worktree inventory for Git projects, preserving execution-host paths and
+deduplicating nested roots. A verified non-Git folder or a missing Git
+executable bypasses worktree enumeration. The non-Git proof admits
+descendants of the opened folder; the Git-missing path admits only the
+opened folder
+(`packages/server-rs/src/worktrees/ownership/mod.rs`,
+`packages/server-rs/src/sessions/history_search.rs`).
+Queries use directory-only Locations: for a non-root target,
 the native Location must echo the exact directory with `workspaceID` absent.
 The plugin binds an absent workspace ID to SQL `NULL` (`history-content.ts`).
 Workspace scans include the current native project and migrated `global`
@@ -109,11 +115,11 @@ retaining highlights and respecting the message-content filters.
 ### Workspace ranked broker and UI
 
 The ranked route uses the authenticated shared connection and its current-client
-fence. It enumerates validated execution-host worktree directories, deduplicates
-nested roots and checks every contributing native location through the same
-request-local ownership helper as literal history. Deletion snapshots include
-service paths and resolved worktree identities, including WSL identities; root,
-connection, deletion and request-cancellation checks fence asynchronous reads.
+fence. It shares directory selection and per-contributor ownership checks
+with literal history, including the non-Git and Git-missing paths. Deletion
+snapshots include service paths and resolved worktree identities, including
+WSL identities; root, connection, deletion and request-cancellation checks
+fence asynchronous reads.
 Before publication every contributing location is revalidated and all displayed
 counts are reconstructed from owned provenance. Native titles, locations, session
 provenance and technical cap sources stay inside the broker.

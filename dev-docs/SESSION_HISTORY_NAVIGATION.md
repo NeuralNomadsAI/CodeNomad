@@ -38,7 +38,9 @@ The bundled plugin implements these operations in
   skipped; a requested body over 16 MiB blocks the request with
   `unsupported_storage`. The reader yields between projected messages.
 - `navigation-store.ts` reconstructs up to 200 native messages by `seq` for
-  `around`, `before`, `after`, `oldest` or `latest`. An around window can
+  `around`, `before`, `after`, `oldest` or `latest`. Undo-boundary lookup,
+  anchor selection and message reconstruction share one SQLite read
+  transaction and snapshot across yields. An around window can
   contain 80 predecessors and 120 rows starting at the target. Neighbor
   windows overlap by up to 16 rows, with fewer possible under the attachment
   reference budget. Staged undo excludes the boundary and everything

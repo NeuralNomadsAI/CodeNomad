@@ -31,7 +31,9 @@ when a section is collapsed. A bulk stage or unstage can therefore include
 hidden files. Counts cover the entire filtered inventory. Pins survive
 selection and preview changes while their row remains in the inventory.
 After removal, row focus prefers the same file, a following row or Show
-more, then a preceding row or the section header (`packages/rune-app/src/git/changes.rs`,
+more, then a preceding row or the section header. With no bound conversation,
+focus goes directly to that section's header
+(`packages/rune-app/src/git/binding.rs`, `packages/rune-app/src/git/changes.rs`,
 `packages/rune-app/src/git/view/changes_panel.rs`).
 
 ## Folders without a repository

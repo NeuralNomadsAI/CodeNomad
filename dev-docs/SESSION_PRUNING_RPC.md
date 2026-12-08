@@ -69,9 +69,16 @@ The fixed brokers capture the published workspace record, native root Location,
 connection object and monotone deletion/display fences before preparation. Session
 descriptors supply session-scoped directories; history pages authorize their selected
 inventory directory, and ranked history prepares each queried directory on every
-continuation. Session and directory ownership are revalidated after preparation and
-after native IO. The navigation outline retains its `outlineLayout` to `outline`
-adaptation exclusively for `rpc.method_not_found`.
+continuation. Session and directory ownership are revalidated after preparation
+and before publishing history data. Ranked pages require a post-RPC check of
+the queried directory. A valid non-ranked response such as `restart_required`
+or `blocked` skips that
+directory check and is returned after rechecking root ownership and the
+captured connection and deletion fences
+(`packages/server-rs/src/sessions/history_search.rs`,
+`packages/server-rs/src/sessions/history_search/ranked.rs`).
+The navigation outline retains its `outlineLayout` to `outline` adaptation
+exclusively for `rpc.method_not_found`.
 
 History navigation has separate 15-second budgets for reading the request
 body and preparing the response. The materialized response stream has its
@@ -253,7 +260,11 @@ database can each create one, and the lookup then picks the newest.
 The panel script broker maps `conversation.status`, `conversation.open` and
 `conversation.startNew` to the fixed `imagesConversation` RPC. It uses the
 displayed session's owned directory, or the workspace's native directory for
-an empty selection. Open/New supplies the Design title. The fixed RPC helper
+an empty selection. If the read-only status lookup receives a declared
+`rpc.unavailable` and the backend has a strict readiness lease, the broker
+prepares that Location under the deletion fence, rechecks placement and
+the panel grant, and retries the lookup once within the route deadline.
+Open/New supplies the Design title. The fixed RPC helper
 uses `permission_mode::new_root` and adds its rule block to the outgoing RPC
 when the Supervised preference supplies one. The plugin passes that block to
 native creation and the broker returns the resolved session identity for

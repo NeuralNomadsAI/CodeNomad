@@ -124,6 +124,13 @@ session placement and rechecks the physical directory identity and live
 checkout. A change to the target blocks dispatch
 (`packages/server-rs/src/opencode/proxy/mutation.rs`).
 
+Directories named by prompt inputs have a separate ownership fence, including
+prospective subfolders. The proxy resolves them again before admission,
+includes their checkout keys in the deletion permit, and rechecks the
+resolved paths and captured ownership authority before forwarding
+(`packages/server-rs/src/opencode/proxy/mutation.rs`,
+`packages/server-rs/src/opencode/proxy/dispatch.rs`).
+
 The Rust proxy returns exact registered placement on an opted-in session GET.
 A proven foreign placement uses `session_located_elsewhere`; a failed
 ownership probe stays an error. For catalogue projection, Rune uses the
