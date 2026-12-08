@@ -1380,15 +1380,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && !event.mods.logo
         && matches!(&event.key, Key::Text(text) if text == "!")
     {
-        #[cfg(target_arch = "wasm32")]
-        super::web_bang::clear();
-        s.composer.shell_mode = true;
-        s.composer.agent_picker = None;
-        s.composer.thinking_picker = None;
-        s.composer.builtin_slash.notice = None;
-        s.composer.mark_edited();
-        s.composer.picker.reset();
-        layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
+        enter_shell_mode(s, tx);
         return true;
     }
     if !s.composer.shell_mode

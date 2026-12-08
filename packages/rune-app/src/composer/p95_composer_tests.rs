@@ -765,6 +765,80 @@ fn builtin_undo_prefill_preserves_recall_attachments_and_busy_device() {
 }
 
 #[test]
+fn btw_stays_open_across_transient_disconnects() {
+    let gate = Arc::new(Mutex::new(false));
+    let gate_c = Arc::clone(&gate);
+    let mock = spawn_mock(6, move |req, _| {
+        if req.contains("/api/speech/capabilities") {
+            return (404, "{}".into());
+        }
+        if req.contains("/generate ") {
+            let start = Instant::now();
+            while !*gate_c.lock().unwrap() && start.elapsed() < Duration::from_secs(3) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            return (200, json!({"text": "Kept answer"}).to_string());
+        }
+        (404, "{}".into())
+    });
+
+    let (mut rt, _) = bound_runtime(&mock.base, (1280.0, 800.0));
+    *gate.lock().unwrap() = true;
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("/btw explain this");
+        send(s, tx, false);
+    });
+    wait_until(&mut rt, |s| !s.composer.aside.pending());
+    rt.frame(0.02);
+    assert!(rt.state.composer.aside.open);
+    assert_eq!(rt.state.composer.aside.question.text, "explain this");
+    assert_eq!(rt.state.composer.aside.answer, "Kept answer");
+
+    // Transient SSE disconnect / reconnect must keep /btw open with question and answer intact.
+    rt.update(|s, _| {
+        s.stream_offline = true;
+        s.phase = Phase::StreamDisconnected { running: false };
+    });
+    rt.frame(0.02);
+    assert!(rt.state.composer.aside.open);
+    assert_eq!(rt.state.composer.aside.question.text, "explain this");
+    assert_eq!(rt.state.composer.aside.answer, "Kept answer");
+
+    rt.update(|s, _| {
+        s.phase = Phase::Reconnecting;
+    });
+    rt.frame(0.02);
+    assert!(rt.state.composer.aside.open);
+    assert_eq!(rt.state.composer.aside.answer, "Kept answer");
+
+    // A pending /btw request during a transient disconnect is canceled while keeping the window open.
+    *gate.lock().unwrap() = false;
+    rt.update(|s, tx| {
+        s.stream_offline = false;
+        s.phase = Phase::Ready;
+        s.composer.aside.question = TextEdit::new("second question");
+        super::btw::ask(s, tx);
+    });
+    assert!(rt.state.composer.aside.pending());
+    rt.update(|s, _| {
+        s.stream_offline = true;
+        s.phase = Phase::StreamDisconnected { running: false };
+    });
+    rt.frame(0.02);
+    assert!(rt.state.composer.aside.open);
+    assert!(!rt.state.composer.aside.pending());
+    assert_eq!(rt.state.composer.aside.question.text, "second question");
+    *gate.lock().unwrap() = true;
+
+    // Terminal phase failure still closes and resets /btw.
+    rt.update(|s, _| {
+        s.phase = Phase::Failed;
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.composer.aside.open);
+}
+
+#[test]
 fn btw_pending_keeps_draft_on_second_question_and_voice_menu_enables_setup_only() {
     let gate = Arc::new(Mutex::new(false));
     let gate_c = Arc::clone(&gate);
