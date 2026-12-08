@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import path from "node:path"
 import test from "node:test"
 import { locationKey } from "./native-scale-events.mjs"
-import { readPages } from "./native-scale-probes.mjs"
+import { readPages, shellSucceeded } from "./native-scale-probes.mjs"
 
 function fixturePages(...pages) {
   const errors = [], routes = []
@@ -68,4 +68,16 @@ test("linked listing rejects a missing continuation and requires seeded roots on
   const result = await readPages(missingRoot.read, "linked", "/sessions", { limit: 1 }, options)
   assert.deepEqual(result.missing, ["ses_root"])
   assert.match(missingRoot.errors[0], /omitted expected roots/)
+})
+
+test("a lost shell acknowledgement can be reconciled only from the exact successful command", () => {
+  const attempt = { command: "echo scale-1-marker", token: "scale-1-marker", acknowledgementError: "fetch failed" }
+  const shell = { command: attempt.command, status: "exited", exit: 0 }
+  const output = { output: "scale-1-marker\r\n" }
+  assert.equal(shellSucceeded(attempt, shell, output), true, "native terminal event")
+  assert.equal(shellSucceeded(attempt, { ...shell, output }), true, "durable transcript")
+  assert.equal(shellSucceeded(attempt, { ...shell, command: "echo scale-2-marker" }, output), false)
+  assert.equal(shellSucceeded(attempt, { ...shell, exit: 1 }, output), false)
+  assert.equal(shellSucceeded(attempt, shell, { output: "scale-1-marker-extra\n" }), false)
+  assert.equal(shellSucceeded(attempt, undefined), false)
 })

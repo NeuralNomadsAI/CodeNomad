@@ -9,7 +9,7 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { powershellBin, psSystemBin } from "./native-fixture-process.mjs"
 import { compareEvents, locationKey, observeRetry, sessionLocations, streamWindows } from "./native-scale-events.mjs"
-import { assertCursor, readPages } from "./native-scale-probes.mjs"
+import { assertCursor, readPages, shellSucceeded } from "./native-scale-probes.mjs"
 import { now, sseReader } from "./perf/lib.mjs"
 
 const { positionals: [cli, ...extra], values } = parseArgs({
@@ -532,23 +532,51 @@ async function runCase(fixture, report, metrics, attempts) {
         }
       }
       if (round === 0) {
+        const issued = new Map()
+        const ended = (id, attempt) => {
+          const result = native.shells.get(id)?.data
+          return shellSucceeded(attempt, result?.shell, result?.output)
+        }
         await parallel(roots, 6, async (id, index) => {
           if (quarantined.has(id)) return
-          const token = `native-scale-${index}`
+          const token = `native-scale-${index}-${randomUUID()}`
+          const attempt = { token, command: `echo ${token}` }
+          issued.set(id, attempt)
           try {
-            await client.session.shell({ sessionID: id, command: `echo ${token}` }, { signal })
+            await client.session.shell({ sessionID: id, command: attempt.command }, { signal })
             report.load.shellsAccepted++
           } catch (error) {
-            quarantined.add(id)
-            metrics.fail("native/shell", { id, error: String(error) })
+            attempt.acknowledgementError = String(error)
           }
         })
         try {
-          await wait(() => native.shells.size >= report.load.shellsAccepted, "native shells settle", 20_000)
-        } catch (error) { metrics.fail("native/shell-terminal", { error: String(error) }) }
-        report.load.shellsCompleted = roots.filter((id, index) =>
-          native.shells.get(id)?.data.output?.output?.includes(`native-scale-${index}`)).length
-        for (const id of roots) if (!native.shells.has(id)) quarantined.add(id)
+          await wait(() => [...issued].every(([id, attempt]) => ended(id, attempt)), "native shells settle", 20_000)
+        } catch {
+          signal.throwIfAborted()
+        }
+        await parallel([...issued], 6, async ([id, attempt]) => {
+          let recoveredFromHistory = false, historyError
+          if (!ended(id, attempt)) {
+            // A lost acknowledgement is not proof the shell failed to run. Read its transcript; never replay the command.
+            try {
+              const { data } = await client.message.list({ sessionID: id, limit: 16, order: "desc" }, {
+                signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+              })
+              recoveredFromHistory = data.some(message => message.type === "shell" && shellSucceeded(attempt, message))
+            } catch (error) { historyError = String(error) }
+          }
+          if (recoveredFromHistory || ended(id, attempt)) {
+            report.load.shellsCompleted++
+            if (attempt.acknowledgementError) {
+              report.load.shellsReconciled.push({ id, error: attempt.acknowledgementError,
+                evidence: recoveredFromHistory ? "native-history" : "native-event" })
+            }
+          } else {
+            quarantined.add(id)
+            metrics.fail("native/shell-terminal", { id, error: "No successful native shell result matched the issued command",
+              acknowledgementError: attempt.acknowledgementError, historyError })
+          }
+        })
       }
       if (round < rounds - 1 && !crashed) {
         for (const [index, id] of roots.entries()) {
@@ -629,7 +657,7 @@ async function runCase(fixture, report, metrics, attempts) {
 
 for (const count of counts) {
   const report = { count, rounds, subscribers, requestMs, failures: [], resources: [], samples: [], load: {
-    promptsAccepted: 0, promptsCompleted: 0, shellsAccepted: 0, shellsCompleted: 0,
+    promptsAccepted: 0, promptsCompleted: 0, shellsAccepted: 0, shellsCompleted: 0, shellsReconciled: [],
     movesAttempted: 0, movesAcknowledged: 0, movesConfirmed: 0,
     peakActiveIDs: 0, partialActivePages: 0, providerPeak: 0, activeTraversals: [],
   } }

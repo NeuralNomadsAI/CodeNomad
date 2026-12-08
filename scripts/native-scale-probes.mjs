@@ -5,6 +5,11 @@ export function assertCursor(cursor) {
   assert(typeof cursor === "string" && cursor.length > 0, "Expected a continuation cursor")
 }
 
+export function shellSucceeded({ command, token }, shell, output = shell?.output) {
+  return shell?.command === command && shell.status === "exited" && shell.exit === 0 &&
+    typeof output?.output === "string" && output.output.trim() === token
+}
+
 export async function readPages(read, name, route, filters, { expected = [], linkedDirectory, stillExpected = () => true } = {}) {
   const active = filters.paginated === 1
   const pageLimit = active ? 16 : 20

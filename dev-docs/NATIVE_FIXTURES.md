@@ -283,6 +283,10 @@ traversal incomplete. Session lists verify expected fixture roots across
 continuations, and every acknowledged family move is verified through native
 reads.
 
+The fake provider keeps idle connections open until teardown. A lost shell
+acknowledgement is reconciled against the exact command and output token in
+the native terminal event or transcript; the command is never replayed.
+
 Each CodeNomad subscriber's durable events are compared with an independent
 native stream during verified overlap for owned Locations. A known session's
 placement supplies the Location when its event omits it. Live text deltas are
