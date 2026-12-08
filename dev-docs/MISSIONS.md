@@ -124,7 +124,8 @@ can use `mission.prepare`, including descendants and task actors.
   (`inspect({ missionID })`, `inspect({ list: true })`). The stable
   `coordinatorSessionId` field names the actual author session, including a descendant;
   `missionId` records the source from native membership or bounded native ancestry when
-  available. Ordinary roots, coordinators, current or historical task actors and
+  available. Forked conversations use their own membership and native ancestry;
+  preparation ignores copied Mission markers. Ordinary roots, coordinators, current or historical task actors and
   descendants share the author admission. Native control and the backend independently
   validate project and placement; ambiguous ownership is refused. A launch that repeats
   or names an event is refused with `use-mission-program`: `mission.program` saves it.
@@ -147,7 +148,10 @@ candidate answers this exact task, and the gate still verifies it. Never infer
 candidates from free text, titles or timing.
 `mission.briefing` treats requestID `"auto"` as `auto:<revision>` and may omit
 `basedOnRevision`: the server then uses the current revision, or refuses a
-different summary when the latest automatic briefing is still the last event. One replacement task may merge several retired tasks; it names one
+different summary when the latest automatic briefing is still the last event.
+Explicit new `request-update` IDs reserve `auto` and the `auto:` prefix for milestones.
+Saved request receipts remain readable under their original IDs.
+One replacement task may merge several retired tasks; it names one
 of them in `replacesTaskKey`.
 
 ## Mission profile selection and creation recovery
@@ -824,6 +828,10 @@ Once a report is saved, the report call succeeds even when its notification fail
 
 The authenticated owning backend reconciles saved actor locations and checks native activity, bounded descendant inboxes and inventory, uncorrelated running Shells and applicable (including global) Forms and permissions before preparation and again after applying the fresh full profile environment. Recovery never changes the plan. Incomplete/failed reads fail closed; unknown Shell ownership and running descendants block the nudge. The bridge exposes only fixed, redacted recovery error codes. The response `admitted: true` acknowledges admission only. These bounded checks are separate reads, so native state can change between them, and recovery cancels nothing.
 
+A pending project-control recovery receipt at the exact, still-failed Mission
+revision settles as refused when read. A coordinator nudge requires a reopen
+at a newer revision; the read sends nothing and releases later controls.
+
 ### Snapshots, journal locking and map routes
 
 Snapshots are authoritative reconstructions of the journal. RPC events are only invalidations; the UI always reloads its list after reconnect because native event subscriptions are live-only.
@@ -1298,6 +1306,14 @@ terminal Stop are adjacent. `POST /api/workspaces/:id/missions/:missionID/contro
 brokers the typed `lifecycle` RPC (`action: start | pause | stop`, `requestId`,
 `expectedRevision`).
 
+Rune's **Start automatically** submits Play through the same window lifecycle
+controller after a fresh creation acknowledgement. The accepted creation task
+submits it even if the submitting panel closes or the user switches tabs. The editor closes on creation;
+the selected Mission shows any refusal or uncertainty and keeps the original
+unconfirmed Play identity for status readback. Creation receipt recovery only
+selects the Mission; Play stays explicit. A confirmed deletion releases the
+window's lifecycle intent even when the submitting panel has closed.
+
 The product entry acquires the unified document's conditional storage from the
 current native RPC invocation. New document creation checks `documentCapabilities`.
 Journal-only missions retain their immediate Play/Pause/Stop, edits, declarations,
@@ -1526,7 +1542,7 @@ A programmed Mission (the "calendar" of this code) is, to its user, one Mission 
 - The tool accepts only a message named `msg_<automationID>_<run>` in a carrier conversation; the Automation ID is the calendar's identity and the run number makes a repeated run idempotent (`requestID` `calendar_<automationID>_<run>`).
 - `codenomad-missions/calendar-v1/<project>/<calendar>` (the Automation's own ID when it names no calendar) holds, for all the calendar's Automations: its current launch, the coordinator conversation, the dates and outcomes of its last twenty launches and its event checkpoints. While the current launch is `active` (including paused or waiting for its final report), a later run launches nothing and answers `waiting`; a launch whose start did not finish is started by the run that finds it.
 - Until its first launch a programmed Mission is an ordinary prepared Mission, created with the programming and named by `prepared` in the `args`: it has its line in the list and can be played by hand. The first launch starts it instead of creating one; if a person started, ended or removed it, it is treated as the previous launch.
-- A new launch replaces the previous one once it exists: the new Mission is created prepared in the same coordinator conversation and recorded, the previous one's date and outcome join the history and its Mission is deleted without deleting any conversation (a removal that fails is tried again by the next launch and never holds this one), then the new Mission is started. A launch nothing can create fails its run and leaves the programmed Mission as it was. That conversation is the one the `args` name, else the one the previous launches used, else a new one: the first that can coordinate.
+- A new launch replaces the previous one once it exists: the new Mission is created prepared and recorded, and the previous launch's date and outcome join the history. Retirement reads check the newest predecessor first, with up to 5 seconds per read and a shared 10-second budget per launch attempt. A positively active Mission holds the replacement prepared until another occurrence checks it; unreadable or failed cleanup stays queued. A later observed terminal outcome updates that launch's history, keyed internally by Mission ID. Retirement preserves every conversation. A launch nothing can create fails its run and leaves the programmed Mission as it was. Its coordinator conversation is the one the `args` name, else the one the previous launches used, else a new one: the first that can coordinate.
 - `when` lists up to eight events (`missionCalendarEventsSchema`: local branch commits, changed files, remote branch commits, repository activity and the GitHub events), read by the source readers of `missions/` with this machine's own Git and forge access. Any one changed since its checkpoint is news; an event's first read only records where it stands. A run without news answers `idle` and asks nothing of Missions. An active Mission leaves the events unread, so their news launches again once it ends.
 - A Code Mode program's graph has no Mission storage, so each step goes through this service's own HTTP RPC (`create`, `lifecycle`, `mission`, `delete`), found by the default registration file of this very process, as CodeNomad's Create and Play do.
 - Each step that needs Missions keeps them registered while it runs; the Mission it starts then retains the registration. Failures surface as fixed `mission-calendar-*` codes in the Automation's last output. Events that cannot be read are no failure, since OpenCode pauses an Automation after three failed runs: the run answers `unread`, changes nothing, and the next run reads them.

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import test from "node:test"
 import { MissionControl, MissionControlError } from "./control"
 import type { MissionInputTransport, MissionSessionAdapter, NativeMissionSession } from "./control-types"
 import { MISSION_JOURNAL_STORAGE_PREFIX, MissionJournal, parseMissionEvent, type MissionStorage } from "./journal"
 import { reduceMissionEvents, type MissionEvent, type MissionJsonValue } from "./model"
+import { projectMissionController } from "./project-control"
 
 class MemoryStorage implements MissionStorage {
   readonly values = new Map<string, MissionJsonValue>()
@@ -108,6 +110,39 @@ test("a failed mission whose coordinator joined another active mission is not re
   assert.equal(missions.find(mission => mission.id === other.id)?.status, "active")
   assert.equal(f.synthetics.length, 0)
   assert.equal((await f.events()).filter(event => event.type === "mission.reopened").length, 0)
+})
+
+test("pending recovery receipts for an unchanged failed mission release later controls", async () => {
+  for (const readFirst of [true, false]) {
+    const f = fixture()
+    await f.start()
+    const failed = (await f.finish("failed")).mission
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex")
+    const prefix = `codenomad-mission-project-controls/v1/${hash(failed.projectID)}/${hash(failed.id)}/`
+    const requestID = "original-recovery", key = `${prefix}${hash(requestID)}`
+    const identity = { missionID: failed.id, expectedRevision: failed.revision }
+    const stored = { state: "pending", command: { tool: "control", input: { ...identity, action: "recover-coordinator", requestID } } }
+    await f.storage.set(key, stored)
+    await f.storage.set(`${prefix}pending`, key)
+    await f.storage.set(`${prefix}recovery-${hash(JSON.stringify([failed.revision, "recover-coordinator", null]))}`, stored)
+    const controller = projectMissionController({ projectID: failed.projectID, directory: "/repo", storage: f.storage, control: f.control,
+      current: () => {}, verify: async () => ({ verified: true }), update: async () => assert.fail() })
+    const run = (action: string, id: string, expectedRevision = failed.revision) => controller({
+      principal: { kind: "agent", sessionID: coordinator }, projectID: failed.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
+      command: { tool: "control", input: { ...identity, action, requestID: id, expectedRevision } },
+    })
+
+    if (readFirst) {
+      assert.equal((await run("read", requestID)).receipt?.state, "refused")
+      assert.equal(f.synthetics.length, 0)
+    }
+    assert.equal((await run("recover-coordinator", "new-recovery")).receipt?.state, "completed")
+    assert.equal((await run("read", requestID)).receipt?.state, "refused")
+    assert.equal(f.synthetics.length, 1)
+
+    await f.storage.set(key, stored)
+    assert.equal((await run("read", requestID)).receipt?.state, "pending", "a newer revision cannot prove the original send had no effect")
+  }
 })
 
 test("a reopen event resumes only a failure at its exact revision, and a later Stop ends the resumed mission", async () => {
