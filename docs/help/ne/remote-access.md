@@ -30,7 +30,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 | Launch/mode | HTTP bind | HTTPS bind |
 | --- | --- | --- |
 | Standalone, HTTPS मात्र (default) | निजी loopback listener मात्र | `--host` |
-| Standalone, HTTP मात्र | LAN/wildcard ठेगानासमेत **`--host`** | सक्षम छैन |
+| Standalone, HTTP मात्र | `127.0.0.1` मात्र | सक्षम छैन |
 | Standalone, दुवै listener | `127.0.0.1`, `--host` जे भए पनि | `--host` |
 | नेटिभ desktop backend | host-internal listener समेत HTTP `127.0.0.1` मै रहन्छ | HTTPS enabled हुँदा `--host` |
 
@@ -56,7 +56,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## अनुमति प्राप्त ओरिजिनहरू {#upgrading}
 
-होस्टनामको उपनाम, रिभर्स प्रोक्सी वा छुट्टै होस्टमा रहेको UI का लागि ब्याकएन्डमा `CODENOMAD_ALLOWED_ORIGINS` मा विश्वास गरिएका UI ओरिजिनहरू (स्किम, होस्टनाम र पोर्ट) राख्नुहोस्। नेटिभ LAN क्लाइन्टले परिवर्तन गर्ने अनुरोधमा अनुमति प्राप्त `Origin` हेडर पठाउनुपर्छ। यी HTTPS ओरिजिनबाट टनेलबिना उपकरण जोडी बनाउन पनि सकिन्छ; [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)।
+सर्भरले देखाएको HTTPS ठेगाना प्रयोग गरेर [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)। रिभर्स प्रोक्सीले HTTPS लिस्नरसँग जोडिएर देखाइएको ठेगानासँग मिल्ने `Host` र `Origin` हेडर पठाउनुपर्छ।
 
 UI छुट्टै होस्टमा भए सर्भर अद्यावधिक गर्नुअघि UI तैनाथ गर्नुहोस् र खुला ट्याब तथा विन्डो पुनः लोड गर्नुहोस्। सर्भरले UI उपलब्ध गराउँछ भने अद्यावधिकपछि पुनः लोड गर्नुहोस्।
 

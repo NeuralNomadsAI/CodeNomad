@@ -30,7 +30,7 @@ Esto cambia el modo de escucha directa del anfitrión, no un proyecto ni Control
 | Inicio/modo | HTTP escucha en | HTTPS escucha en |
 | --- | --- | --- |
 | Independiente, solo HTTPS (predeterminado) | Solo el listener privado de loopback | `--host` |
-| Independiente, solo HTTP | **`--host`**, incluida una dirección LAN/comodín | No activado |
+| Independiente, solo HTTP | Solo `127.0.0.1` | No activado |
 | Independiente, ambos listeners | `127.0.0.1` independientemente de `--host` | `--host` |
 | Backend nativo de escritorio | Su listener HTTP permanece en `127.0.0.1`, incluido su listener interno del anfitrión | `--host` cuando HTTPS está activado |
 
@@ -56,7 +56,7 @@ Un administrador puede fijar la dirección de escucha: define `CODENOMAD_LOCKED_
 
 ## Orígenes permitidos {#upgrading}
 
-Para un alias de nombre de host, un proxy inverso o una interfaz alojada por separado, configura `CODENOMAD_ALLOWED_ORIGINS` en el backend con los orígenes de confianza de la interfaz (esquema, nombre de host y puerto). Los clientes nativos de la LAN deben enviar una cabecera `Origin` permitida en las solicitudes de modificación. Sus orígenes HTTPS también permiten al anfitrión emparejar dispositivos sin el túnel; consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
+Usa una dirección HTTPS anunciada por el servidor y [empareja por HTTPS directo](remote-control.md#direct-https). Un proxy inverso debe conectarse al puerto HTTPS y reenviar `Host` y `Origin` que correspondan a una de las direcciones anunciadas.
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 

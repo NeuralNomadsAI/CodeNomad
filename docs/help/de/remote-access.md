@@ -30,7 +30,7 @@ Dies ändert den direkten Abhörmodus des Hosts, nicht ein Projekt und nicht die
 | Start/Modus | HTTP bindet an | HTTPS bindet an |
 | --- | --- | --- |
 | Eigenständig, nur HTTPS (Standard) | Nur privater Loopback-Listener | `--host` |
-| Eigenständig, nur HTTP | **`--host`**, einschließlich LAN-/Wildcard-Adresse | Nicht aktiviert |
+| Eigenständig, nur HTTP | Nur `127.0.0.1` | Nicht aktiviert |
 | Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
 | Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
 
@@ -56,7 +56,7 @@ Ein Administrator kann die Abhöradresse festlegen: Setzen Sie `CODENOMAD_LOCKED
 
 ## Erlaubte Ursprünge {#upgrading}
 
-Setzen Sie für einen Hostnamen-Alias, Reverse-Proxy oder eine separat gehostete Oberfläche `CODENOMAD_ALLOWED_ORIGINS` im Backend auf die vertrauenswürdigen Origins der Oberfläche (Schema, Hostname und Port). Native LAN-Clients müssen bei schreibenden Anfragen einen erlaubten `Origin`-Header mitsenden. Seine HTTPS-Origins erlauben dem Host außerdem, Geräte ohne Tunnel zu koppeln; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
+Verwenden Sie eine vom Server angezeigte HTTPS-Adresse und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https). Ein Reverse-Proxy muss den HTTPS-Listener erreichen und `Host` und `Origin` passend zu einer angezeigten Adresse weiterleiten.
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 

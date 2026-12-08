@@ -1198,12 +1198,8 @@ fn add_server_profile(
     profiles: &mut Vec<RemoteServerProfile>,
     mut profile: RemoteServerProfile,
 ) -> Result<(), ServerError> {
-    if profiles.iter().any(|saved| saved.id == profile.id) {
-        return Err(ServerError::Conflict);
-    }
     stamp_profile_timestamps(&mut profile.extra, &current_iso_timestamp());
-    profiles.push(profile);
-    Ok(())
+    servers::append_profile(profiles, profile)
 }
 
 fn apply_server_edit(

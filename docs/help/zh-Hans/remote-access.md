@@ -30,7 +30,7 @@
 | 启动/模式 | HTTP 绑定到 | HTTPS 绑定到 |
 | --- | --- | --- |
 | 独立，仅 HTTPS（默认） | 仅私有回环监听器 | `--host` |
-| 独立，仅 HTTP | **`--host`**，包括局域网/通配地址 | 未启用 |
+| 独立，仅 HTTP | 仅 `127.0.0.1` | 未启用 |
 | 独立，双监听器 | `127.0.0.1`，不受 `--host` 影响 | `--host` |
 | 原生桌面后端 | HTTP 监听器始终在 `127.0.0.1`，包括宿主内部监听器 | 启用 HTTPS 时为 `--host` |
 
@@ -56,7 +56,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 允许的来源 {#upgrading}
 
-使用主机名别名、反向代理或单独托管的界面时，请在后端设置 `CODENOMAD_ALLOWED_ORIGINS`，列出可信的界面来源（协议、主机名和端口）。 局域网原生客户端必须在修改请求中提供允许的 `Origin` 请求头。 其 HTTPS 来源还允许主机在没有隧道的情况下配对设备；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+使用服务器公布的 HTTPS 地址[通过直接 HTTPS 配对](remote-control.md#direct-https)。反向代理必须连接 HTTPS 监听器，并转发与公布地址匹配的 `Host` 和 `Origin` 请求头。
 
 如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
 

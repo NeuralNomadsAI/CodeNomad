@@ -30,7 +30,7 @@ Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contr�
 | Lancement/mode | HTTP écoute sur | HTTPS écoute sur |
 | --- | --- | --- |
 | Autonome, HTTPS seul (défaut) | Écoute privée en boucle locale uniquement | `--host` |
-| Autonome, HTTP seul | **`--host`**, y compris une adresse LAN/générique | Non activé |
+| Autonome, HTTP seul | `127.0.0.1` uniquement | Non activé |
 | Autonome, les deux écoutes | `127.0.0.1` quel que soit `--host` | `--host` |
 | Backend de bureau natif | Son écoute HTTP reste sur `127.0.0.1`, y compris son écoute interne à l’hôte | `--host` quand HTTPS est activé |
 
@@ -56,7 +56,7 @@ Un administrateur peut fixer l’adresse d’écoute : définissez `CODENOMAD_LO
 
 ## Origines autorisées {#upgrading}
 
-Pour un alias de nom d’hôte, un proxy inverse ou une interface hébergée séparément, définissez `CODENOMAD_ALLOWED_ORIGINS` sur le backend avec les origines de confiance de l’interface (protocole, nom d’hôte et port). Les clients natifs du LAN doivent fournir un en-tête `Origin` autorisé pour les requêtes de modification. Ses origines HTTPS permettent aussi à l’hôte d’appairer des appareils sans le tunnel ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
+Utilisez une adresse HTTPS annoncée par le serveur et [appairez en HTTPS direct](remote-control.md#direct-https). Un proxy inverse doit accéder au port HTTPS et transmettre les en-têtes `Host` et `Origin` correspondant à une adresse annoncée.
 
 Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
 

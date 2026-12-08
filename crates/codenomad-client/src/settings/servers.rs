@@ -596,6 +596,18 @@ pub async fn probe(
         .to_owned())
 }
 
+/// Add a new profile without replacing an existing identity.
+pub fn append_profile(
+    profiles: &mut Vec<RemoteServerProfile>,
+    profile: RemoteServerProfile,
+) -> std::result::Result<(), ServerError> {
+    if profiles.iter().any(|saved| saved.id == profile.id) {
+        return Err(ServerError::Conflict);
+    }
+    profiles.push(profile);
+    Ok(())
+}
+
 /// Read the latest `Owner::State` document, apply `mutate` to `remoteServers`, and persist it.
 /// A revision returned by the host makes the write conditional on that exact list.
 pub async fn mutate_profiles<F>(
