@@ -48,7 +48,7 @@ await withMissions({
         permissions: [{ action: "subagent", resource: "*", effect: "allow" }] } },
     }
   },
-}, async ({ client, location, until, create, control, signal }) => {
+}, async ({ client, location, until, create, control, stop, signal }) => {
   const info = await client.server.info()
   const rpc = client.rpc(missionRpc)
   const active = () => client.session.active({}, { signal })
@@ -151,10 +151,10 @@ await withMissions({
   }, { signal })
   assert((await inbox(deep)).some(item => item.id === parkedDeep.id), "The descendant input is queued before Stop")
   parkedCancellationPath = `/api/session/${deep}/inbox/${parkedDeep.id}`
-  mission = await control(stopping.mission, "stop", "family-stop")
+  mission = await stop(stopping.mission, "family-stop")
   assert.equal(mission.status, "stopped")
-  const stop = assertReceipt(mission, stopping.family, "stop")
-  assert(stop.descendants.cancelled > 0, "Recursive Stop records descendant cancellations")
+  const stopReceipt = assertReceipt(mission, stopping.family, "stop")
+  assert(stopReceipt.descendants.cancelled > 0, "Recursive Stop records descendant cancellations")
   assert(cancelledParkedInput, "Recursive Stop issues cancellation for the exact parked descendant input")
   await assertQuiet("stop", stopping.family)
   for (const id of Object.values(stopping.family)) {

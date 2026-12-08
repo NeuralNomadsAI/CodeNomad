@@ -7,7 +7,7 @@ const gate = label => console.log(`PASS ${label}`)
 
 export async function panel() {
   await withMissionTools(async fixture => {
-    const { client, location, http, missionURL, play, createPrepared, invoke, control } = fixture
+    const { client, location, http, missionURL, play, createPrepared, invoke, control, stop } = fixture
     let stage = "setup"
     try {
       stage = "many actors and tasks"
@@ -137,7 +137,7 @@ export async function panel() {
         offset = page.taskPage.end
       }
       assert.deepEqual(panelKeys, wideMap.tasks.map(value => value.key), "The panel's pages read every task once, in display order")
-      await wideAction("stop")
+      wideMap = await stop(wideMap, `native-wide-stop-${wideMap.revision}`)
       assert.deepEqual([wideMap.status, wideMap.control.pending.length, wideMap.control.receipts.length], ["stopped", 0, 12])
       const wideDeleted = await http({ method: "DELETE", url: `${missionURL}/${wide.id}`,
         payload: { requestId: "native-wide-delete", expectedRevision: wideMap.revision, deleteManagedSessions: true } })

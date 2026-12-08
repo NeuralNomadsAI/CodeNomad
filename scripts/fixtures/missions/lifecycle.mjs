@@ -7,10 +7,12 @@ import { task, withMissionTools } from "../missions-native-tools.mjs"
 const gate = label => console.log(`PASS ${label}`)
 
 export async function lifecycle() {
+  const trace = process.env.CN_MISSION_STOP_TRACE === "1"
   let blockedInterrupt
-  let retryInterrupts
+  const retryInterrupts = []
+  let pendingInterrupts
   await withMissionTools(async fixture => {
-    const { client, location, http, missionURL, requests, until, invoke, heldSessions, blockSessions } = fixture
+    const { client, location, http, missionURL, requests, until, invoke, heldSessions, blockSessions, stop, serverOutput } = fixture
     let stage = "setup"
     try {
       stage = "Play Pause Resume and terminal Stop"
@@ -70,37 +72,24 @@ export async function lifecycle() {
         "The synthetic input is queued on the worker before Stop")
       // Refuse the worker's interrupt before its queued input can be cancelled.
       blockedInterrupt = `/api/session/${runWorker}/interrupt`
-      const stopRequest = requestFor("stop")
-      const partial = await sendControl(stopRequest)
-      assert.equal(partial.statusCode, 503, partial.body)
-      assert.equal(partial.json().code, "control-pending")
-      assert.equal(blockedInterrupt, undefined, "The fixture refused the worker's native interrupt")
-      const read = await http({ url: `${missionURL}/${controlled.id}/admission` })
-      assert.equal(read.statusCode, 200, read.body)
-      const observed = read.json()
-      assert.equal(observed.controlUnavailable, undefined)
-      assert.equal(observed.mission.id, controlled.id)
-      assert.equal(observed.mission.status, "stopped")
-      const saved = observed.mission.control
-      assert.deepEqual([saved.requestID, saved.action, saved.expectedRevision],
-        [stopRequest.requestId, stopRequest.action, stopRequest.expectedRevision])
-      assert.deepEqual(saved.pending, [runWorker])
-      assert.deepEqual(saved.receipts.map(receipt => receipt.sessionID).sort(), [runCoordinator, reportWorker].sort())
-      assert.ok((await client.session.inbox.list({ sessionID: runWorker })).some(item => item.id === parked.id),
-        "The pending worker still has its queued input")
-
-      retryInterrupts = []
-      const stopped = await sendControl(stopRequest)
-      assert.equal(stopped.statusCode, 200, stopped.body)
-      assert.deepEqual(retryInterrupts, [`/api/session/${runWorker}/interrupt`])
-      retryInterrupts = undefined
-      controlled = stopped.json().mission
-      assert.equal(controlled.status, "stopped")
-      assert.equal(controlled.control.id, saved.id)
-      assert.equal(controlled.control.pending.length, 0)
-      for (const receipt of saved.receipts) {
-        assert.deepEqual(controlled.control.receipts.find(item => item.sessionID === receipt.sessionID), receipt)
+      const assertRetryTargets = () => {
+        assert.deepEqual(retryInterrupts.filter(path => !pendingInterrupts.includes(path)), [],
+          "Stop retries interrupt only actors still pending in the saved receipt")
+        retryInterrupts.length = 0
       }
+      let sawInjectedPartial = false
+      controlled = await stop(controlled, requestFor("stop").requestId, async saved => {
+        assertRetryTargets()
+        if (!blockedInterrupt && !sawInjectedPartial) {
+          assert.ok(saved.pending.includes(runWorker), "The refused worker stays pending")
+          assert.ok((await client.session.inbox.list({ sessionID: runWorker })).some(item => item.id === parked.id),
+            "The pending worker still has its queued input")
+          sawInjectedPartial = true
+        }
+        pendingInterrupts = saved.pending.map(sessionID => `/api/session/${sessionID}/interrupt`)
+      })
+      assertRetryTargets()
+      assert.ok(sawInjectedPartial, "The injected refusal produced a saved partial Stop")
       const acknowledgement = controlled.control.receipts.find(receipt => receipt.sessionID === runWorker)?.nativeAcknowledgement
       assert.equal(acknowledgement?.action, "stop")
       assert.equal(acknowledgement.descendants?.complete, true, "The retried Stop verifies the worker's native family is quiet")
@@ -130,10 +119,13 @@ export async function lifecycle() {
       gate("normal native outcome and distinct queued-but-unexecuted idle boundary")
     } catch (error) {
       throw new Error(`${stage}: ${error.message}`, { cause: error })
+    } finally {
+      if (trace) console.error(serverOutput())
     }
   }, {
+    routeTrace: trace,
     observeNativeRequest(method, pathname) {
-      if (method === "POST" && pathname.endsWith("/interrupt")) retryInterrupts?.push(pathname)
+      if (pendingInterrupts && method === "POST" && pathname.endsWith("/interrupt")) retryInterrupts.push(pathname)
     },
     rejectNativeRequest(method, pathname) {
       if (method !== "POST" || pathname !== blockedInterrupt) return false

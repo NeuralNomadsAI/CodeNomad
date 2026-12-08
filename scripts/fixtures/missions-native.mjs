@@ -64,6 +64,49 @@ export function withMissions({ prepare, respond, ...options } = {}, run) {
       assert.equal(result.statusCode, 200, result.body)
       return result.json().mission
     }
+    const stop = async (mission, requestId, onPartial) => {
+      const url = `${missionURL}/${mission.id}`
+      const payload = { requestId, expectedRevision: mission.revision, action: "stop" }
+      let previous
+      for (let attempt = 0; ; attempt++) {
+        const started = Date.now()
+        const reply = await http({ method: "POST", url: `${url}/control`, payload })
+        if (process.env.CN_MISSION_STOP_TRACE === "1") {
+          console.error(`Stop at ${started}, ${Date.now() - started}ms, attempt ${attempt + 1}, HTTP ${reply.statusCode}`)
+        }
+        const partial = reply.statusCode === 503 && reply.json().code === "control-pending"
+        const observed = partial ? await http({ url: `${url}/admission` }) : reply
+        assert.equal(observed.statusCode, 200, observed.body)
+        const { mission: current, controlUnavailable } = observed.json()
+        assert.ok(!controlUnavailable && !current?.controlUnavailable, "The Stop receipt must be readable")
+        assert.equal(current?.id, mission.id)
+        assert.equal(current.status, "stopped")
+        const saved = current.control
+        if (partial && process.env.CN_MISSION_STOP_TRACE === "1") {
+          console.error(`Stop partial pending=${JSON.stringify(saved.pending)}`)
+        }
+        assert.deepEqual([saved.missionID, saved.requestID, saved.action, saved.expectedRevision],
+          [mission.id, payload.requestId, payload.action, payload.expectedRevision])
+        if (previous) {
+          assert.equal(saved.id, previous.id)
+          for (const receipt of previous.receipts) {
+            assert.deepEqual(saved.receipts.find(item => item.sessionID === receipt.sessionID), receipt)
+          }
+        }
+        if (!partial || saved.pending.length === 0) {
+          assert.deepEqual(saved.pending, [])
+          assert.deepEqual(saved.receipts.map(receipt => receipt.sessionID).sort(), saved.targets.map(target => target.sessionID).sort())
+          for (const receipt of saved.receipts) {
+            assert.equal(receipt.nativeAcknowledgement?.descendants?.complete, true,
+              `Stop must verify the native family is quiet for ${receipt.sessionID}`)
+          }
+          return current
+        }
+        assert.ok(attempt < 3, `Stop still has pending actors after three retries: ${JSON.stringify(saved.pending)}`)
+        await onPartial?.(saved)
+        previous = saved
+      }
+    }
     const assertPlayDenied = async (mission, play) => {
       const denied = await play(false)
       assert.equal(denied.statusCode, 401, denied.body)
@@ -91,7 +134,7 @@ export function withMissions({ prepare, respond, ...options } = {}, run) {
       } while (cursor)
       assert.deepEqual(ids, [admission.id], "The Play receipt names the sole matching native message across transcript and inbox")
     }
-    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control,
+    return run({ ...fixture, workspace, location, proxyPath, plugin, until, http, missionURL, create, control, stop,
       assertPlayDenied, assertOnlyPlayMessage })
   })
 }

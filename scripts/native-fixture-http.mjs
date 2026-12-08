@@ -788,6 +788,14 @@ export async function createAttestedRelay(targetOrigin,pid,options){
   const server=(requireClientAttestation ? fixtureEndpoint : createServer)(async(req,res)=>{
     const url=relayTarget(req,res,base.origin)
     if(!url)return
+    const trace=process.env.CN_MISSION_STOP_TRACE==="1" && requireClientAttestation
+    const started=Date.now()
+    let phase="client attestation"
+    let authorized,dialed
+    if(trace)res.once('close',()=>{
+      if(url.pathname==='/api/event')return
+      console.error(`relay at ${Date.now()} ${req.method} ${url.pathname}${url.pathname==='/api/session'?url.search:''} ${Date.now()-started}ms ${res.writableFinished?res.statusCode:`closed during ${phase}`} client=${authorized-started}ms dial=${dialed-started}ms`)
+    })
     if(requireClientAttestation){
       req.pause()
       const ok=await clientGate.verify(req.socket)
@@ -804,7 +812,9 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       res.end('Attested relay token required')
       return
     }
+    if(trace)authorized=Date.now()
     if(onRequest){
+      phase="fixture interception"
       try{
         if(await onRequest(req,res,url)===false||res.destroyed||req.socket.destroyed)return
       }catch{res.destroy();return}
@@ -815,6 +825,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       headers.cookie=substitutePlaceholderCookies(headers.cookie,relayCookieMap)
     }
     const handleResponse=response=>{
+      phase="upstream body"
       if(response.statusCode>=300&&response.statusCode<400){
         response.destroy()
         if(!res.headersSent)res.writeHead(502)
@@ -852,8 +863,13 @@ export async function createAttestedRelay(targetOrigin,pid,options){
         return
       }
     }
+    phase="upstream attestation"
     const upstream=httpRequest(url,{agent,method:req.method,headers},handleResponse)
-    upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()})
+    if(trace)upstream.once('socket',()=>{phase="upstream response";dialed=Date.now()})
+    upstream.on('error',error=>{
+      if(trace&&!res.destroyed)console.error(`relay at ${Date.now()} ${req.method} ${url.pathname} ${phase}: ${error.message}`)
+      if(!res.headersSent)res.writeHead(502);res.end()
+    })
     req.on('aborted',()=>upstream.destroy())
     res.on('close',()=>upstream.destroy())
     if(req.readableEnded)upstream.end()
