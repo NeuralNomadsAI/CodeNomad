@@ -8,6 +8,49 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[test]
+fn device_approval_sends_the_typed_code_and_keeps_refusal_separate() {
+    let path = "/api/remote-control/device-requests";
+    let id = "08679712-4ca6-48fb-b6cc-ac699c640f11";
+    let server = Server::start(vec![
+        reply(
+            &format!("GET {path}"),
+            None,
+            200,
+            json!({
+                "pending":{"id":id,"device":"Android · CodeNomad","createdAt":"2026-12-07T01:00:00Z"},
+                "devices":[{"id":"device-1","name":"Android · Chrome","lastSeenAt":"2026-12-07T01:00:00Z","approvedBy":"Linux · Firefox"}]
+            }),
+        ),
+        reply(
+            &format!("POST {path}/decision"),
+            Some(json!({"action":"approve","id":id,"code":"ZZ22AF"})),
+            422,
+            json!({"code":"approval_bad_code"}),
+        ),
+        reply(
+            &format!("POST {path}/decision"),
+            Some(json!({"action":"refuse","id":id})),
+            204,
+            Value::Null,
+        ),
+    ]);
+    run(async {
+        let b = Backend::unauthenticated(&server.address).unwrap();
+        let snap = crate::device_approval::snapshot(&b).await.unwrap();
+        assert_eq!(snap.pending.unwrap().id, id);
+        assert_eq!(
+            snap.devices[0].approved_by.as_deref(),
+            Some("Linux · Firefox")
+        );
+        assert_eq!(
+            crate::device_approval::decide(&b, id, Some("ZZ22AF")).await,
+            Err(crate::device_approval::Error::Incorrect)
+        );
+        assert_eq!(crate::device_approval::decide(&b, id, None).await, Ok(()));
+    });
+}
+
 struct Reply {
     request: String,
     body: Option<Value>,

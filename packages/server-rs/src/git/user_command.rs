@@ -33,7 +33,7 @@ async fn kill_group_and_reap(group_guard: &mut KillOnDrop, child: &mut tokio::pr
     let _ = child.kill().await;
 }
 
-fn command(dir: &Path, args: &[&str]) -> Command {
+pub(super) fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = crate::bench::command("git");
     command
         .current_dir(dir)

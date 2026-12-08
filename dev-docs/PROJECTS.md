@@ -101,10 +101,11 @@ an ordinary recent project. Explicit **Discard** targets only a registered
 child. It refuses overlapping tabs, running conversations and families with
 descendants in another folder. Before deleting any conversation, it reserves
 the deletion root against new opens and checks the folder's recorded identity
-and tree for replacement or nested mounts. It removes sessions deepest-first
-and closes the workspace record before attempting folder removal. If that
-fails, the registry entry remains and the sessions and workspace record
-are already gone
+and tree for replacement or nested mounts. It removes sessions deepest-first,
+then removes the folder before closing the workspace record. A folder removal
+failure keeps the occurrence and registry entry available for retry; the
+sessions have already been deleted. If registry cleanup fails after folder
+removal, the server reports the workspace as gone
 (`packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
 If opening a new temporary project fails or is cancelled, Rune asks the

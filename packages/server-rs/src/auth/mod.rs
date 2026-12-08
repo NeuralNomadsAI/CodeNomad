@@ -45,6 +45,7 @@ pub fn remote_routes() -> Router<Shared> {
         .route("/api/remote-control/pair", post(devices::exchange))
         .route("/api/remote-control/server-pair", post(devices::exchange))
         .route("/remote-pair", get(devices::page))
+        .merge(devices::approval::routes())
 }
 /// Device management, bootstrap and password pages, served on the loopback listener only.
 pub fn local_routes() -> Router<Shared> {

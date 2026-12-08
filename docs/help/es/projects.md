@@ -68,7 +68,7 @@ Al recargar, las pestañas remotas conservan su orden, selección y borradores. 
 
 Una pestaña temporal sin usar, sin conversación, archivo ni borrador sin enviar, se descarta silenciosamente al cerrarla. Las pestañas temporales abiertas participan en la restauración normal al iniciar.
 
-Descartar se rechaza mientras haya una conversación en ejecución o la carpeta esté abierta en otra pestaña/ventana. Detén la ejecución y cierra antes las otras vistas. Si el descarte falla, permanece temporal: resuelve el problema indicado y reintenta en lugar de eliminar manualmente un directorio padre.
+Descartar se rechaza mientras haya una conversación en ejecución o la carpeta esté abierta en otra pestaña/ventana. Detén la ejecución y cierra antes las otras vistas. Si no se pudo eliminar la carpeta, resuelve el problema indicado y vuelve a intentarlo. La escritura del registro puede fallar después de eliminar la carpeta y la entrada del espacio de trabajo; en ese caso ya no hay un espacio de trabajo sobre el que reintentar.
 
 ## Seleccionar o crear un worktree {#select-create-worktree}
 

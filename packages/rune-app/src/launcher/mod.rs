@@ -1,4 +1,6 @@
 //! One serialized opening action at a time; HTTP never runs on the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+mod access_request;
 pub(crate) mod clone;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod cold_switch_tests;
@@ -157,6 +159,8 @@ pub struct Launcher {
     pub connection: Option<Backend>,
     pub(crate) authentication_required: bool,
     pub(crate) password_required: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    access_request: access_request::AccessRequest,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) saved_pairing_origin: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -430,7 +434,7 @@ impl Launcher {
         };
         let mut launcher = Self::with_boot(wake.clone(), boot);
         #[cfg(not(target_arch = "wasm32"))]
-        if !has_explicit_backend && launcher.boot.is_none() {
+        if launcher.boot.is_none() {
             connection::restore_saved_pairing(&mut launcher);
         }
         launcher.github_stars = github_stars::GithubStars::start(wake);
@@ -458,6 +462,8 @@ impl Launcher {
             connection: None,
             authentication_required: false,
             password_required: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            access_request: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             saved_pairing_origin: None,
             #[cfg(not(target_arch = "wasm32"))]

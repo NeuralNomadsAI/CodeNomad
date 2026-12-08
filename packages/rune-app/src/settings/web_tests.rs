@@ -9,7 +9,7 @@ use crate::State;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::layout;
 
-fn inline_runtime(size: (f32, f32)) -> Runtime<State> {
+pub(super) fn inline_runtime(size: (f32, f32)) -> Runtime<State> {
     let mut state = crate::init();
     state.window_size = [size.0, size.1];
     {

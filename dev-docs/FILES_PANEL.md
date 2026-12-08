@@ -11,10 +11,17 @@ selected Files mode and reapplies it after restart
 `packages/rune-app/src/workspace/state/panel_state.rs`).
 
 Explicit commits use the host Git hooks and signing configuration within
-the Git mutation deadline (`packages/server-rs/src/git/user_command.rs`,
+bounded Git operations (`packages/server-rs/src/git/user_command.rs`,
 `packages/server-rs/src/git/mod.rs`). A hook or signing failure keeps the
 commit draft, reports the error in the original checkout view and triggers
 a Changes refresh (`packages/rune-app/src/git/settle.rs`).
+
+Each browsed checkout keeps its own commit-message draft in the project tab.
+Commit from the checkout root when staged changes lie outside the opened
+subfolder. A subfolder commit checks one index tree against HEAD, including
+submodule changes, then publishes that exact tree with an expected-old ref
+update. Changes after the snapshot stay out of the commit
+(`packages/server-rs/src/git/scoped_commit.rs`).
 
 ## Large inventories
 
@@ -132,11 +139,17 @@ only when Git omits it from the whitespace pass. A returned
 `0 0` record, staged changes and unmerged or unsupported cases remain visible.
 Detection errors fail open. In the diff reader the same option ignores edge
 spaces and tabs on nonempty sides; the reader distinguishes whitespace-only
-and line-ending/BOM-only changes. Staging and committing use ordinary
-`git add` and `git commit`; Git applies configured clean filters and newline
-normalization during staging
+and line-ending/BOM-only changes. Staging uses ordinary `git add`, with
+configured clean filters and newline normalization. Checkout-root commits
+use `git commit`
 (`packages/server-rs/src/git/mod.rs`, `packages/server-rs/src/git/status_read.rs`,
 `packages/rune-app/src/git/changes.rs`, `packages/rune-app/src/git/diff.rs`).
+
+Staged discard confirmation and validation use the unfiltered inventory so
+the warning includes affected unstaged edits hidden by the preference.
+The request supplies the confirmed unstaged paths. The server verifies both
+index and worktree scope before restoring and refuses an obstructing parent
+(`packages/rune-app/src/git/actions.rs`, `packages/server-rs/src/git/discard.rs`).
 
 ## Backend boundaries
 
@@ -204,6 +217,10 @@ normalization during staging
   side for a root commit), preserving rename paths. Image diffs use exact
   historical bytes from Git; gitlinks show object IDs
   (`packages/server-rs/src/git/history.rs`).
+- Changes paths are relative to the browsed folder, including subfolders.
+  Commits paths are relative to the checkout root. Git paths retain literal
+  backslashes on Unix. Stage and unstage use `/literal` routes for paths with
+  edge whitespace or backslashes (`crates/codenomad-client/src/git.rs`).
 
 ## Agent conventions
 
