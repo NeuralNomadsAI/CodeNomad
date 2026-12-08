@@ -140,9 +140,13 @@ ownership probe stays an error. For catalogue projection, Rune uses the
 opened folder and exact host or service worktree paths to find family roots.
 An explicitly selected session can also establish its family's root.
 Served or selected children retain their ancestor chain in the projected
-family. A partial page keeps known worktree rows; an authoritative departure
-clears its display projection and preserves drafts. See `crates/codenomad-client/src/catalog/` and
-`packages/rune-app/src/workspace/state/catalogue/`.
+family. A partial page keeps known worktree rows. When worktree inventory
+fails, Rune keeps known linked rows even if the fallback directory listing
+is complete. A passive refresh clears the separate linked rows only when a
+complete, authoritative listing covers linked conversations
+(`packages/rune-app/src/workspace/state/catalogue.rs`,
+`packages/rune-app/src/launcher/sessions.rs`). An authoritative departure
+clears the affected conversation's display projection and preserves drafts.
 
 For a move with a payload destination directory and no `workspaceID` in
 that Location, the relay sends to owners of the resolved local event location,

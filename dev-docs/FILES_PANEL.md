@@ -18,10 +18,12 @@ draft and triggers a Changes refresh. Rune reports the failure only if
 the original checkout and tree epoch are still current
 (`packages/rune-app/src/git/settle.rs`).
 
-The checkout picker stays usable during a commit. Opening it revalidates the
-checkout list while keeping the current choices available. Switching checkouts
-stashes the typed commit draft with the previous checkout and loads the
-destination's draft or an empty field (`packages/rune-app/src/git/mod.rs`,
+Opening the checkout picker requests a refresh while keeping the current
+choices available. During a commit, the picker uses the existing inventory
+and defers the refresh until the mutation settles
+(`packages/rune-app/src/git/refresh.rs`). Switching checkouts stashes the
+typed commit draft with the previous checkout and loads the destination's
+draft or an empty field (`packages/rune-app/src/git/mod.rs`,
 `packages/rune-app/src/git/view/worktrees.rs`).
 Commit from the checkout root when staged changes lie outside the opened
 subfolder. A subfolder commit checks one index tree against HEAD (the empty

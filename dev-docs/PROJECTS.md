@@ -100,9 +100,10 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
 The backend registers CodeNomad-created direct children of the
 `temporary-workspaces` directory. **Keep** unregisters the folder and makes it
 an ordinary recent project. Explicit **Discard** targets only a registered
-child. It refuses overlapping tabs, running conversations and families with
-descendants in another folder. Before deleting any conversation, it reserves
-the deletion root against new opens and checks the folder's recorded identity
+child. The tab check covers other tabs opened at that folder or below it.
+Running conversations and families with descendants in another folder also
+block discard. Before deleting any conversation, the server reserves the
+deletion root against new opens and checks the folder's recorded identity
 and tree for replacement or nested mounts. It removes sessions deepest-first,
 then removes the folder before closing the workspace record. A folder removal
 failure keeps the occurrence and registry entry available for retry; the
@@ -119,10 +120,12 @@ removes only an empty registered direct child with matching identity
 `packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
 Rune silently tries `onlyIfEmpty` for an untouched temporary tab and offers
-Keep/Discard/Cancel for a touched tab. The backend refuses `onlyIfEmpty` if
-native inventory finds conversations in the folder or the verified folder
-contains entries. It checks identity and removes the empty directory through
-the registry root handle before releasing the workspace record
+Keep/Discard/Cancel for a touched tab. The dialog focuses **Cancel** when it
+opens. Enter cancels unless **Keep** or **Discard** has focus
+(`packages/rune-app/src/shell/temporary/mod.rs`). The backend refuses
+`onlyIfEmpty` if native inventory finds conversations in the folder or the
+verified folder contains entries. It checks identity and removes the empty
+directory through the registry root handle before releasing the workspace record
 (`packages/server-rs/src/temporary_workspaces/handlers.rs`).
 During discard the closing tab yields to a neighbor. On an ordinary quiet
 refusal, Rune restores the tab and offers
