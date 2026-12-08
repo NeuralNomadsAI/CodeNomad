@@ -3,7 +3,7 @@
 //! and unbounded archive expansion.
 
 use std::{
-    fs::{self, File},
+    fs::{self, OpenOptions},
     io::{self, Cursor, Read},
     path::{Component, Path, PathBuf},
 };
@@ -72,7 +72,11 @@ fn extract_zip(bytes: &[u8], dest: &Path) -> Result<(), String> {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
         }
-        let mut out = File::create(&out_path).map_err(|e| format!("create {}: {e}", rel.display()))?;
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&out_path)
+            .map_err(|e| format!("create {}: {e}", rel.display()))?;
         let written = copy_bounded(&mut entry, &mut out, MAX_UNPACKED_BYTES.saturating_sub(total))
             .map_err(|e| format!("extract {}: {e}", rel.display()))?;
         total = total.checked_add(written).filter(|n| *n <= MAX_UNPACKED_BYTES).ok_or("archive exceeds size limit")?;
@@ -93,6 +97,7 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
     let mut total = 0u64;
     let mut next_long_name: Option<String> = None;
     let mut pax_path: Option<String> = None;
+    let mut pax_size: Option<u64> = None;
 
     loop {
         if !read_exact_or_eof(&mut reader, &mut header).map_err(|e| format!("tar read error: {e}"))? {
@@ -106,16 +111,16 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
             return Err("tar archive exceeds maximum entry count".into());
         }
         verify_tar_checksum(&header)?;
-        let size = parse_tar_octal(&header[124..136])?;
+        let raw_size = parse_tar_octal(&header[124..136])?;
         let mode = parse_tar_octal(&header[100..108])? as u32;
         let typeflag = header[156];
-        let pad = (TAR_BLOCK - (size as usize % TAR_BLOCK)) % TAR_BLOCK;
 
         if typeflag == b'L' {
-            if size as usize > MAX_EXTENDED_HEADER {
+            if raw_size > MAX_EXTENDED_HEADER as u64 {
                 return Err("tar GNU longname header exceeds limit".into());
             }
-            let mut data = vec![0u8; size as usize];
+            let pad = ((TAR_BLOCK as u64 - (raw_size % TAR_BLOCK as u64)) % TAR_BLOCK as u64) as usize;
+            let mut data = vec![0u8; raw_size as usize];
             reader.read_exact(&mut data).map_err(|e| format!("tar longname read: {e}"))?;
             skip_bytes(&mut reader, pad)?;
             while data.last() == Some(&0) {
@@ -125,18 +130,21 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
             continue;
         }
         if typeflag == b'x' || typeflag == b'g' {
-            if size as usize > MAX_EXTENDED_HEADER {
+            if raw_size > MAX_EXTENDED_HEADER as u64 {
                 return Err("tar PAX header exceeds limit".into());
             }
-            let mut data = vec![0u8; size as usize];
+            let pad = ((TAR_BLOCK as u64 - (raw_size % TAR_BLOCK as u64)) % TAR_BLOCK as u64) as usize;
+            let mut data = vec![0u8; raw_size as usize];
             reader.read_exact(&mut data).map_err(|e| format!("tar PAX read: {e}"))?;
             skip_bytes(&mut reader, pad)?;
             if typeflag == b'x' {
-                pax_path = parse_pax_path(&data)?;
+                parse_pax_records(&data, &mut pax_path, &mut pax_size)?;
             }
             continue;
         }
 
+        let size = pax_size.take().unwrap_or(raw_size);
+        let pad = ((TAR_BLOCK as u64 - (size % TAR_BLOCK as u64)) % TAR_BLOCK as u64) as usize;
         let raw_name = if let Some(path) = pax_path.take() {
             next_long_name = None;
             path
@@ -149,11 +157,11 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
 
         match typeflag {
             b'5' => {
+                if size != 0 {
+                    return Err("tar directory entry has non-zero payload".into());
+                }
                 if !rel.as_os_str().is_empty() {
                     fs::create_dir_all(dest.join(&rel)).map_err(|e| format!("mkdir {}: {e}", rel.display()))?;
-                }
-                if size > 0 {
-                    skip_bytes(&mut reader, size as usize + pad)?;
                 }
             }
             b'0' | 0 => {
@@ -164,7 +172,11 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
                 if let Some(parent) = out_path.parent() {
                     fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
                 }
-                let mut out = File::create(&out_path).map_err(|e| format!("create {}: {e}", rel.display()))?;
+                let mut out = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&out_path)
+                    .map_err(|e| format!("create {}: {e}", rel.display()))?;
                 let remaining = MAX_UNPACKED_BYTES.saturating_sub(total);
                 if size > remaining {
                     return Err("tar archive exceeds unpacked size limit".into());
@@ -257,25 +269,26 @@ fn parse_tar_name(header: &[u8; TAR_BLOCK]) -> Result<String, String> {
     Ok(if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") })
 }
 
-fn parse_pax_path(data: &[u8]) -> Result<Option<String>, String> {
-    let text = std::str::from_utf8(data).map_err(|_| "non-UTF-8 PAX header")?;
-    let mut rest = text;
-    let mut path = None;
+fn parse_pax_records(data: &[u8], path: &mut Option<String>, size: &mut Option<u64>) -> Result<(), String> {
+    let mut rest = data;
     while !rest.is_empty() {
-        let Some((len_str, after_space)) = rest.split_once(' ') else {
+        let Some(space) = rest.iter().position(|&b| b == b' ') else {
             return Err("malformed PAX record".into());
         };
+        let len_str = std::str::from_utf8(&rest[..space]).map_err(|_| "invalid PAX length")?;
         let total_len: usize = len_str.parse().map_err(|_| "invalid PAX length")?;
-        if total_len <= len_str.len() + 1 || total_len > rest.len() {
+        if total_len <= space + 1 || total_len > rest.len() {
             return Err("PAX record length out of bounds".into());
         }
-        let body_len = total_len - len_str.len() - 1;
-        let record = &after_space[..body_len];
-        let trimmed = record.strip_suffix('\n').unwrap_or(record);
-        if let Some(value) = trimmed.strip_prefix("path=") {
-            path = Some(value.to_owned());
+        let body = &rest[space + 1..total_len];
+        let record = body.strip_suffix(b"\n").unwrap_or(body);
+        if let Some(value) = record.strip_prefix(b"path=") {
+            *path = Some(std::str::from_utf8(value).map_err(|_| "non-UTF-8 PAX path")?.to_owned());
+        } else if let Some(value) = record.strip_prefix(b"size=") {
+            let text = std::str::from_utf8(value).map_err(|_| "non-UTF-8 PAX size")?;
+            *size = Some(text.parse().map_err(|_| "invalid PAX size")?);
         }
         rest = &rest[total_len..];
     }
-    Ok(path)
+    Ok(())
 }
