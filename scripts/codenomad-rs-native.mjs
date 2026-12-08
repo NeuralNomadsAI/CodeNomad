@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants, accessSync, realpathSync } from "node:fs"
 import { access, mkdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createAttestedRelay, fixtureTarget, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { assertFixtureRegistry } from "./native-fixture-environment.mjs"
@@ -14,6 +16,7 @@ import { sseReader } from "./perf/lib.mjs"
 const repo = path.resolve(import.meta.dirname, "..")
 const bundles = path.join(repo, "packages/opencode-plugins/dist/plugins")
 const executable = `codenomad-rs${process.platform === "win32" ? ".exe" : ""}`
+const execFileAsync = promisify(execFile)
 const postJson = body => ({
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -30,7 +33,7 @@ async function settleCleanup(tasks) {
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
+  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
   deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, onNativeRequest, afterShutdown, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
@@ -93,7 +96,7 @@ export async function withCodenomadRs({
       const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
         requireClientAttestation: true,
         injectAuthorization: authorization,
-        onRequest: onNativeRequest,
+        onRequest: onNativeRequest && ((request, _response, url) => onNativeRequest(request.method, url, request)),
       })
       const password = randomUUID()
       const identity = path.join(root, backendCount++ === 0 ? "identity.json" : `${randomUUID()}.json`)
@@ -220,14 +223,26 @@ export async function withCodenomadRs({
           return raw(target, { ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]) })
         }
         return Object.assign(backend, { fetch, openWorkspace, subscribeEvents, unauthenticated, pid, data,
-          backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR })
+          backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR,
+          stopServer: stop, serverOutput: host.output })
       } catch (error) {
         await stop()
         throw error
       }
     }
     try {
+      if (beforeServer) {
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)])
+        callback = Promise.resolve().then(() => beforeServer({ client, root, signal }))
+        await callback
+      }
       const backend = deferBackend ? {} : await startBackend()
+      const git = async (directory, ...args) => {
+        const { stdout } = await execFileAsync("git", ["-c", "core.hooksPath=", ...args], {
+          cwd: fixturePath(root, directory), env, windowsHide: true, timeout: 15_000, signal: lifetime.signal,
+        })
+        return stdout.trim()
+      }
       callback = Promise.resolve().then(() => run({
         ...backend, root, fetchNative(route, init = {}) {
           const target = fixtureTarget(route, connection.endpoint.url)
@@ -242,7 +257,7 @@ export async function withCodenomadRs({
           const { url, auth: { password } } = connection.endpoint
           await writeFixtureServiceRegistration(env, { url, pid, version, password })
           return { url, password }
-        }, env, daemonLog, client, requests, requestKind, startBackend, signal: lifetime.signal,
+        }, env, daemonLog, client, requests, requestKind, startBackend, git, signal: lifetime.signal,
         outputFiles: () => [...daemonOutputFiles, ...backendOutputs.flatMap(output => output.files)],
       }))
       return await Promise.race([eventsFailed, callback])

@@ -21,7 +21,15 @@
     "test:native:integrations-recognition": "node scripts/test-integrations-recognition-native.mjs",
     "test:native:integrations-host-install": "node scripts/test-integrations-host-install-native.mjs",
     "test:native:automation": "node scripts/test-automation-native.mjs",
-    "test:native:memory-tool": "node scripts/test-memory-tool-native.mjs"
+    "test:native:memory-tool": "node scripts/test-memory-tool-native.mjs",
+    "test:native:opencode-install": "node scripts/test-opencode-install-native.mjs",
+    "test:native:opencode-replacement": "node scripts/test-opencode-legacy-replacement-native.mjs",
+    "test:native:opencode-upgrade": "node scripts/test-opencode-upgrade-native.mjs",
+    "test:native:opencode-reload": "node scripts/test-opencode-reload-native.mjs",
+    "test:native:opencode-location": "node scripts/test-opencode-location-native.mjs",
+    "test:native:event-relay": "node scripts/test-native-event-relay.mjs",
+    "test:native:login-start-linux": "node scripts/test-opencode-login-start-linux-native.mjs",
+    "test:native:login-start-windows": "node scripts/test-opencode-login-start-windows-native.mjs"
   },
   "dependencies": {
     "7zip-bin": "^5.2.0",

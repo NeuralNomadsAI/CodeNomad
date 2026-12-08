@@ -220,19 +220,25 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       requests.push(request)
       const kind = req.headers["x-codenomad-fixture-kind"]
       if (kind) kinds.set(request, kind)
-      const scripted = await respond?.(request, kind)
-      const firstDelta = scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }
+      const scripted = await respond?.(request, kind) ?? { role: "assistant", content: "FIXTURE_ANSWER" }
       if (!request.stream) {
         res.setHeader("Content-Type", "application/json")
         res.end(JSON.stringify({ id: "fixture", object: "chat.completion", model: "fixture",
-          choices: [{ index: 0, message: firstDelta, finish_reason: "stop" }] }))
+          choices: [{ index: 0, message: scripted, finish_reason: "stop" }] }))
         return
       }
       res.setHeader("Content-Type", "text/event-stream")
-      for (const [delta, finish_reason] of [[firstDelta, null], [{}, firstDelta.tool_calls ? "tool_calls" : "stop"]]) {
+      const deltas = scripted[Symbol.asyncIterator] ? scripted : [scripted]
+      const write = (delta, finish_reason) => {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
       }
+      let tools = false
+      for await (const delta of deltas) {
+        tools ||= !!delta.tool_calls
+        write(delta, null)
+      }
+      write({}, tools ? "tool_calls" : "stop")
       res.end("data: [DONE]\n\n")
     } catch (error) { providerError = error; res.destroy(error) }
   })

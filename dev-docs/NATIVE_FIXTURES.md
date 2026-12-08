@@ -75,13 +75,18 @@ discarding the profile and exiting.
   authenticated Rust backend with an independent identity, data directory and daemon relay;
   `stop()` closes that backend's relay and process. `distinctBackendConfig: true` tests
   discovery against an already-running daemon with different configuration paths.
-- `onNativeRequest` observes Rust-to-daemon traffic after relay attestation. `fetchNative` uses the
+- `onNativeRequest(method, url, request)` can observe or hold an attested Rust request before
+  forwarding it to the private daemon. Keep each hold bounded and release it in teardown. `fetchNative` uses the
   same owned, location-bounded transport as the SDK. Native event streams follow the subscriber's
   abort signal; ordinary requests use a total deadline. `registerService()` publishes the attested
   daemon in the fixture's private service-registration directory for host discovery.
 - `afterShutdown({ root })` inspects final logs after the owned processes stop and their complete
   stdout and stderr captures are flushed to private `.log` files. `outputFiles()` lists the
   harness-owned capture files during the run, before the private profile is removed.
+- `beforeServer({ client, root, signal })` establishes native baseline observations before
+  the Rust backend starts. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
+  `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
+  `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -141,3 +146,64 @@ for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
 to its absolute executable path before running the fixture. On other platforms it defaults
 to `/usr/bin/python3`. `integrations-host-install` takes a second absolute argument: the read-only checkout
 containing the built `packages/integration-kit` package.
+
+### OpenCode runtime
+
+Run each case separately. Pass the approved private executable as `<cli>`:
+
+```sh
+npm run test:native:opencode-install
+npm run test:native:opencode-replacement -- <cli>
+npm run test:native:opencode-upgrade
+npm run test:native:opencode-reload -- <cli>
+npm run test:native:opencode-location -- <cli>
+npm run test:native:event-relay -- <cli>
+```
+
+The worktree and relay cases are also Cargo integration tests. Set
+`CODENOMAD_NATIVE_CLI` to `<cli>` and run
+`cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml --test real_opencode -- --ignored --test-threads=1`.
+
+The install fixtures download published tarballs from the public npm registry,
+verify their published SHA-512 digests and serve those bytes from a private loopback registry.
+The installer CLI uses an empty tools directory on PATH for a fresh install,
+then checks discovery with the installed command directory on PATH. The POSIX check
+sources its private shell profile. The Windows check records the user PATH registration
+request in the private fixture root and maps the actual installed executable for the repair preflight.
+Replacement seeds the OpenCode 1.x package using npm with scripts disabled, then
+runs its verified postinstall to select the platform image;
+`CODENOMAD_FIXTURE_NPM_CLI` selects `npm-cli.js` if it is installed separately from Node.
+
+The injected daemon supports explicit in-process configuration reload through its attested
+connection. The upgrade fixture uses the normal CLI lifecycle with a private home and service
+port, and attests each native client against its own daemon process. It covers the live package
+swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
+
+### Login-start
+
+Run the login-start fixture from one disposable account at a time per machine.
+
+Run only in a disposable VM, as a fresh `cn-native-fixture` account (an optional
+`-<suffix>` is allowed), with the account name in `~/.codenomad-login-fixture`.
+Start with an absent task/unit and absent or empty OpenCode config and state
+directories. Linux records the planned unit and port before installation so
+`cleanup` can recover an incomplete install.
+Cleanup does not restore the disposable account's CodeNomad automation registry.
+
+```sh
+npm run test:native:login-start-windows -- <absolute-cli>
+npm run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
+npm run test:native:login-start-linux -- install <absolute-cli>
+npm run test:native:login-start-linux -- run <absolute-cli>
+```
+
+On Windows, run from the disposable account's interactive session. For WSL,
+start the dedicated distro with the same marked default user and the native CLI
+under that user's home before running the fixture. The fixture checks the marker
+through the running distro's share and leaves it running. To recover an interrupted
+Windows run, put `--cleanup` before the same CLI arguments. The receipt is written
+before configuring the port, and only one run can hold the account's lock.
+Run `--cleanup` before using the disposable account for anything else.
+On Linux, disable linger before the test and end the account's last login session
+between `install` and `run`. If interrupted between phases, use `cleanup` in place
+of `run` to remove the test unit and restore the service profile.

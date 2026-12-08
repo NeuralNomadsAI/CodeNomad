@@ -47,10 +47,10 @@ export function auditNative() {
   const calls = []
   return {
     calls,
-    observe(request, _response, url) {
-      const call = { method: request.method, route: url.pathname }
+    observe(method, url, request) {
+      const call = { method, route: url.pathname }
       calls.push(call)
-      if (request.method !== "POST" || !url.pathname.startsWith("/api/rpc/")) return
+      if (method !== "POST" || !url.pathname.startsWith("/api/rpc/")) return
       let raw = ""
       request.setEncoding("utf8").on("data", chunk => { raw += chunk }).on("end", () => { call.body = raw })
     },
