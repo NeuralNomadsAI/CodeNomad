@@ -174,7 +174,8 @@ impl OutputDialogState {
             let shell_id = self.shell.id.clone();
             let cursor = self.cursor;
             platform::spawn(async move {
-                let Some(_permit) = gate.background(&cancel_rx).await else {
+                // The open window is what the person watches: don't queue it behind scans.
+                let Some(_permit) = gate.visible(&cancel_rx).await else {
                     return;
                 };
                 let Some(outcome) = platform::reads::cancellable(

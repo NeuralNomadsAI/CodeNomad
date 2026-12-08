@@ -322,6 +322,7 @@ pub fn shell_output_dialog<S: 'static>(
         position,
         toolbar_actions,
         body,
+        true,
         on_close,
     ));
 }
