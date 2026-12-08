@@ -60,7 +60,7 @@ pub(crate) async fn apply(
     let id = workspace.id.to_string();
     let inventory = catalogue(&app, &workspace, false).await?;
     let source = owner(&inventory, &expected.location).ok_or_else(|| conflict("The source checkout changed"))?;
-    let _hold = crate::worktrees::fence::enter(&[crate::worktrees::fence::identity(source.registered())])
+    let hold = crate::worktrees::fence::enter(&[crate::worktrees::fence::identity(source.registered())])
         .ok_or_else(|| conflict("The source worktree is being removed"))?;
     if expected.worktree.as_deref() == Some(source.slug.as_str()) {
         return Ok(json!({"status":"current"}));
@@ -80,6 +80,10 @@ pub(crate) async fn apply(
     };
     let revision = target.ensure_branch(checkout, admit).await?;
     admit().await?;
+    // Release the source checkout fence before `create_owned` and `place_owned` so `place_owned`'s
+    // repository topology lock cannot AB-BA deadlock with `remove_owned`, which locks topology
+    // first and then drains the checkout fence.
+    drop(hold);
     let slug = if let Some(tree) = expected.worktree {
         tree
     } else {
@@ -98,7 +102,10 @@ pub(crate) async fn apply(
             row["slug"].as_str().ok_or_else(|| conflict("The worktree could not be verified"))?.to_owned()
         }
     };
+    let verify_hold = crate::worktrees::fence::enter(&[crate::worktrees::fence::identity(source.registered())])
+        .ok_or_else(|| conflict("The source worktree is being removed"))?;
     admit().await?;
+    drop(verify_hold);
     let _ = place_owned(
         app.clone(),
         id,

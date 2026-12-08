@@ -255,6 +255,43 @@ async fn family_matches(app: &App, project: &str, members: &[Value], target: Opt
     Ok(true)
 }
 
+/// Verify no unknown project descendant of `members` currently sits at `dir`,
+/// so a cascading `Session.move` from `dir` cannot silently relocate an untracked session.
+pub(super) async fn no_unexpected_descendants<T: std::borrow::Borrow<Value>>(
+    app: &App,
+    project: &str,
+    members: &[T],
+    dir: &str,
+) -> Result<bool, Error> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
+    let known: HashSet<&str> = members.iter().map(|m| row_id(m.borrow())).collect::<Result<_, _>>()?;
+    for batch in members.chunks(8) {
+        let mut pending = FuturesUnordered::new();
+        for member in batch {
+            let id = row_id(member.borrow())?;
+            let endpoint = &endpoint;
+            let known = &known;
+            pending.push(async move {
+                let actual = session_pages(app, endpoint, project, Some(id), deadline).await?;
+                for row in &actual {
+                    let child_id = row_id(row)?;
+                    if !known.contains(child_id) && directory(row)? == dir {
+                        return Ok(false);
+                    }
+                }
+                Ok::<_, Error>(true)
+            });
+        }
+        while let Some(ok) = pending.next().await {
+            if !ok? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub(super) async fn move_members(
     app: &App,
     w: &Workspace,
@@ -349,6 +386,7 @@ pub(super) async fn move_members(
             // Restore in ancestry order (parent before child) so each restored ancestor is never
             // disturbed by later child moves, and any same-location descendant cascaded by an
             // ancestor is either already restored or repaired cleanly on its own turn.
+            inactive(app, members).await?;
             let mut allowed_from = HashSet::from([target.service.as_str()]);
             for (member, original_owner) in members.iter().zip(&original_owners) {
                 let id = row_id(member)?;
@@ -367,6 +405,10 @@ pub(super) async fn move_members(
                     || !allowed_from.contains(current_dir)
                     || !verified_owner.is_some_and(|current| original_owner.same_destination(current))
                 {
+                    return Err(conflict("Session move requires manual recovery"));
+                }
+                inactive(app, members).await?;
+                if !no_unexpected_descendants(app, &cat.project, members, current_dir).await? {
                     return Err(conflict("Session move requires manual recovery"));
                 }
                 native_move(app, id, old).await?;
@@ -457,8 +499,19 @@ pub(super) async fn place_owned(
 }
 
 pub(super) fn within(target: &Tree, candidate: &str) -> bool {
+    if !crate::files::paths::local_absolute(candidate) {
+        return false;
+    }
+    let style = crate::files::node_path::Style::host();
+    let root = target.registered();
+    if root.to_str().is_some_and(|root| style.contains(root, candidate)) {
+        return true;
+    }
     let path = Path::new(candidate);
-    path.starts_with(target.registered()) || dunce::canonicalize(path).is_ok_and(|p| p.starts_with(target.registered()))
+    path.starts_with(root)
+        || dunce::canonicalize(path).is_ok_and(|p| {
+            p.starts_with(root) || root.to_str().zip(p.to_str()).is_some_and(|(r, p)| style.contains(r, p))
+        })
 }
 
 pub(super) fn owner<'a>(cat: &'a Catalogue, dir: &str) -> Option<&'a Tree> {
