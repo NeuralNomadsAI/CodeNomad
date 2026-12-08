@@ -106,6 +106,8 @@ If a client reports a certificate warning, stop and check the hostname, SANs, tr
 
 Paired clients can use and manage the same saved servers as local clients. Use the destination server's HTTPS pairing link for a direct network connection, or forward to its loopback HTTP listener with a saved SSH server.
 
+If Rune says **Not a pairing link for this server.**, copy the complete pairing link for the server you selected.
+
 In **Settings → Servers**, paste an address or pairing link into **Server address or link**, or type it and press Enter. This saves the server without opening a project. **Edit server** changes its **URL** or optional **Name**; renaming with the same URL and TLS policy works offline. After confirmation, **Remove** closes that server's tabs in this window and removes its recent shortcuts. For temporary projects, choose **Keep** or **Discard**; discarding deletes their files and conversations. Other projects and conversations remain on the server.
 
 The CodeNomad host needs OpenSSH, and CodeNomad must already be running at the destination. In **Settings → Servers**, choose **Add SSH server**. For **URL**, use the destination's printed **Local Connection URL** (`http://127.0.0.1:<port>`). Enter the SSH host or alias in **SSH host (optional)** and choose **Save**. OpenSSH requires key authentication and a verified host key in `known_hosts`.

@@ -52,6 +52,7 @@ pub enum ServerError {
     PinMismatch,
     Auth,
     PairingExpired,
+    PairingLinkInvalid,
     PairingRateLimited,
     PairingUnavailable,
     PairingFull,
@@ -76,6 +77,7 @@ impl ServerError {
             Self::PinMismatch => "remoteBrowse.tlsPinMismatch",
             Self::Auth => "authRecovery.credentials",
             Self::PairingExpired => "remoteBrowse.pairingExpired",
+            Self::PairingLinkInvalid => "remoteBrowse.pairingLinkInvalid",
             Self::PairingRateLimited => "remoteBrowse.pairingRateLimited",
             Self::PairingUnavailable => "remoteBrowse.pairingUnavailable",
             Self::PairingFull => "remoteControl.approval.full",
@@ -101,6 +103,7 @@ impl ServerError {
             Some("tls_pin_mismatch") => Self::PinMismatch,
             Some("auth" | "needs_credentials") => Self::Auth,
             Some("pairing_expired") => Self::PairingExpired,
+            Some("pairing_link_invalid") => Self::PairingLinkInvalid,
             Some("pairing_rate_limited") => Self::PairingRateLimited,
             Some("pairing_unavailable") => Self::PairingUnavailable,
             Some("approval_full" | "invitation_full") => Self::PairingFull,
@@ -799,6 +802,18 @@ pub async fn list_ssh_hosts(backend: &Backend) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_and_refused_pairing_links_have_distinct_messages() {
+        assert_eq!(
+            ServerError::from_code(Some("pairing_link_invalid")).error_key(),
+            "remoteBrowse.pairingLinkInvalid"
+        );
+        assert_eq!(
+            ServerError::from_code(Some("pairing_expired")).error_key(),
+            "remoteBrowse.pairingExpired"
+        );
+    }
 
     #[test]
     fn a_pinned_link_round_trips_as_a_profile_without_its_code() {

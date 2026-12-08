@@ -233,12 +233,42 @@ async fn allowed_origins_use_direct_https_admission_and_pairing() {
     assert_eq!(page, format!("{ALIAS}/remote-pair"));
     let redeem =
         |code: &str| post("/api/remote-control/pair", HOST).header("origin", ALIAS).json(&json!({"code": code}));
+    let server_pair = |code: &str| {
+        post("/api/remote-control/server-pair", "second.example.com:8443")
+            .header("x-codenomad-server-pairing", "1")
+            .json(&json!({"code": code, "hostName": "fixture"}))
+    };
+    let wrong = "wrong-pairing-code-0000000000000";
+    for response in [redeem(wrong).send().await.unwrap(), server_pair(code).send().await.unwrap()] {
+        assert_eq!(response.status(), 401);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"This pairing link is invalid, already used or expired"})
+        );
+    }
     let paired = redeem(code).send().await.unwrap();
     assert_eq!(paired.status(), 200);
     assert_eq!(paired.headers()["access-control-allow-origin"], ALIAS);
     let cookie = device_cookie(&paired);
     let device = paired.json::<Value>().await.unwrap();
     let cookie = cookie.as_str();
+    assert_eq!(redeem(code).send().await.unwrap().status(), 401);
+    let log = fs::read_to_string(server.config.join("logs/server.log")).unwrap();
+    let refusals = log
+        .lines()
+        .filter_map(|line| line.split_once(" [INFO] [remote-control] Pairing refused: ").map(|(_, details)| details))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refusals,
+        [
+            format!("channel={ALIAS} reason=code mismatch"),
+            format!("channel={OTHER_HTTPS} reason=other channel"),
+            format!("channel={ALIAS} reason=no pending link"),
+        ]
+    );
+    assert!(!log.contains(code));
+    assert!(!log.contains(wrong));
+    assert!(!log.contains(cookie));
     for (host, expected) in [(HOST, true), ("second.example.com:8443", false)] {
         let status = get(status_path, host).header("cookie", cookie).send().await.unwrap();
         assert_eq!(status.json::<Value>().await.unwrap()["authenticated"], expected, "{host}");

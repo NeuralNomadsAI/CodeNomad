@@ -498,7 +498,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                         code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
                     })
                 else {
-                    return Some(endpoint_error(Status::CONFLICT, "pairing_expired"));
+                    return Some(endpoint_error(Status::CONFLICT, "pairing_link_invalid"));
                 };
                 dest.tls_pin = pin;
                 (None, Some(code.to_owned()))

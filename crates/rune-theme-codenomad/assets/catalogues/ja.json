@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: 新しいペアリングリンクを貼り付けてください。",
   "remoteBrowse.pairingExpired": "ペアリングリンクが無効か期限切れです。",
   "remoteBrowse.pairingLink": "新しいペアリングリンク",
+  "remoteBrowse.pairingLinkInvalid": "このサーバーのペアリングリンクではありません。",
   "remoteBrowse.pairingRateLimited": "ペアリングの試行が多すぎます。後でもう一度試してください。",
   "remoteBrowse.pairingUnavailable": "サーバー側のリモートコントロールのペアリングは利用できません。",
   "remoteBrowse.secretEntryForbidden": "認証情報を入力するには HTTPS またはリモートコントロールを使用してください。",

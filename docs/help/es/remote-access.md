@@ -106,6 +106,8 @@ Si un cliente muestra una advertencia de certificado, detente y comprueba el nom
 
 Los clientes vinculados pueden usar y gestionar los mismos servidores guardados que los locales. Para una conexión directa por red, usa el enlace de vinculación HTTPS del servidor de destino. Para acceder a su escucha HTTP en bucle local, usa un servidor SSH guardado.
 
+Si Rune muestra **No es un enlace de emparejamiento para este servidor.**, copia el enlace completo del servidor que seleccionaste.
+
 En **Configuración → Servidores**, pega una dirección o enlace de emparejamiento en **Dirección o enlace del servidor**, o escríbelo y pulsa Intro. Esto guarda el servidor sin abrir un proyecto. **Editar servidor** cambia la **URL** o el **Nombre** opcional; renombrar con la misma URL y política TLS funciona sin conexión. Tras confirmar, **Eliminar** cierra las pestañas de ese servidor en esta ventana y quita sus accesos recientes. Para los proyectos temporales, elige **Conservar** o **Descartar**; **Descartar** borra sus archivos y conversaciones. Los demás proyectos y conversaciones siguen en el servidor.
 
 El anfitrión de CodeNomad necesita OpenSSH y CodeNomad debe estar en ejecución en el destino. En **Configuración** → **Servidores**, elige **Añadir servidor SSH**. En **URL**, introduce la **Local Connection URL** indicada en el destino (`http://127.0.0.1:<port>`). Introduce el host SSH o alias en **Host SSH (opcional)** y elige **Guardar**. OpenSSH necesita autenticación por clave y una clave de host verificada en `known_hosts`.

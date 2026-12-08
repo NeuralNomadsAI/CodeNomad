@@ -140,7 +140,7 @@ struct Pairing {
 struct PreparedDevice {
     device: Device,
     token: String,
-    invitation_hash: Option<String>,
+    invitation_lookup: Option<(String, &'static str)>,
 }
 pub struct Devices {
     file: PathBuf,
@@ -531,30 +531,38 @@ impl Devices {
         origin: Option<&str>,
         tunnel_active: bool,
         server: bool,
-    ) -> Result<Option<PreparedDevice>, Fail> {
+    ) -> Result<Result<PreparedDevice, &'static str>, Fail> {
         // Administrator policy or a pending revocation write: pairing is unavailable, not a bad code.
         if self.disabled_by_admin || self.revocation_locked {
             return Err("pairing unavailable".into());
         }
         match origin {
-            None if !(tunnel_active || self.ingress) => return Ok(None),
-            Some(origin) if !self.origins.iter().any(|o| o == origin) || !direct_origin(origin) => return Ok(None),
+            None if !(tunnel_active || self.ingress) => return Ok(Err("channel not active")),
+            Some(origin) if !self.origins.iter().any(|o| o == origin) || !direct_origin(origin) => {
+                return Ok(Err("channel not active"));
+            }
             _ => {}
         }
         let hashed = hash(code);
-        let invitation_hash = if self.pairing.as_ref().is_some_and(|p| {
-            p.origin.as_deref() == origin && p.until > Instant::now() && bool::from(p.hash.ct_eq(&hashed))
-        }) {
-            self.pairing = None;
-            None
-        } else if origin.is_none() && valid_code_format(code) {
-            Some(hex(&hashed))
-        } else {
-            return Ok(None);
+        let refusal = match &self.pairing {
+            Some(p) if !bool::from(p.hash.ct_eq(&hashed)) => Some("code mismatch"),
+            Some(p) if p.origin.as_deref() != origin => Some("other channel"),
+            Some(p) if p.until <= Instant::now() => Some("expired"),
+            Some(_) => None,
+            None => Some("no pending link"),
+        };
+        let invitation_lookup = match refusal {
+            None => {
+                self.pairing = None;
+                None
+            }
+            // An unrecognized invitation code is indistinguishable from a failed link.
+            Some(reason) if origin.is_none() && valid_code_format(code) => Some((hex(&hashed), reason)),
+            Some(reason) => return Ok(Err(reason)),
         };
         self.prune();
         let (device, token) = make_device(name, origin, server, None)?;
-        Ok(Some(PreparedDevice { device, token, invitation_hash }))
+        Ok(Ok(PreparedDevice { device, token, invitation_lookup }))
     }
 
     #[cfg(test)]
@@ -566,7 +574,7 @@ impl Devices {
         tunnel_active: bool,
         server: bool,
     ) -> Result<Option<(Value, String, Option<Uuid>)>, Fail> {
-        let Some(prepared) = self.prepare_exchange(code, name, origin, tunnel_active, server)? else {
+        let Ok(prepared) = self.prepare_exchange(code, name, origin, tunnel_active, server)? else {
             return Ok(None);
         };
         let token = prepared.token.clone();
@@ -613,10 +621,20 @@ fn make_device(
 }
 
 fn register_device(doc: &mut Document, prepared: PreparedDevice) -> Result<(Value, Option<Uuid>), &'static str> {
-    let PreparedDevice { mut device, invitation_hash, .. } = prepared;
+    let PreparedDevice { mut device, invitation_lookup, .. } = prepared;
     doc.devices.retain(Device::live);
-    if let Some(hashed) = invitation_hash {
-        let invite = doc.invitations.iter_mut().find(|i| i.matches(&hashed)).ok_or(INVALID)?;
+    if let Some((hashed, mut refusal)) = invitation_lookup {
+        let invite = doc.invitations.iter_mut().find(|invite| {
+            if !invite.matches_hash(&hashed) {
+                return false;
+            }
+            if let Some(reason) = invite.unusable_reason() {
+                refusal = reason;
+                return false;
+            }
+            true
+        });
+        let invite = invite.ok_or(refusal)?;
         if doc.devices.len() >= MAX_DEVICES {
             return Err(INVITATION_FULL);
         }
@@ -879,15 +897,14 @@ async fn exchange_async(
     origin: Option<&str>,
     tunnel_active: bool,
     server: bool,
-) -> Result<Result<Option<(Value, String)>, &'static str>, String> {
+) -> Result<Result<(Value, String), &'static str>, String> {
     let (prepared, permit) = {
         let mut d = devices.lock().unwrap();
-        let Some(prepared) =
-            d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
-        else {
-            return Ok(Ok(None));
+        let prepared = match d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())? {
+            Ok(prepared) => prepared,
+            Err(reason) => return Ok(Err(reason)),
         };
-        let permit = if prepared.invitation_hash.is_some() {
+        let permit = if prepared.invitation_lookup.is_some() {
             match d.invitation_lookups.clone().try_acquire_owned() {
                 Ok(permit) => Some(permit),
                 Err(_) => return Ok(Err(PAIRING_RATE_LIMITED)),
@@ -910,14 +927,13 @@ async fn exchange_async(
         .await?
         {
             Ok(paired) => paired,
-            Err(INVALID) => return Ok(Ok(None)),
             Err(reason) => return Ok(Err(reason)),
         };
         if let Some(id) = evicted {
             devices.lock().unwrap().drop_principal(id);
             app.previews.revoke_device(id);
         }
-        Ok(Ok(Some((public, token))))
+        Ok(Ok((public, token)))
     })
     .await
     .map_err(|e| format!("Device pairing task failed: {e}"))?
@@ -1074,8 +1090,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let tunnel_active = app.remote_control.is_tunnel_active();
     let devices = app.devices.as_ref().unwrap();
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
-    let mut lookup_busy = false;
-    if let Some(code) = code {
+    let reason = if let Some(code) = code {
         if server && let Some(response) = approval::exchange_saved_grant(&app, &channel, code).await {
             return response;
         }
@@ -1091,7 +1106,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
         )
         .await
         {
-            Ok(Ok(Some((device, token)))) => {
+            Ok(Ok((device, token))) => {
                 let no_store = (header::CACHE_CONTROL, "no-store".to_owned());
                 if server {
                     return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
@@ -1099,7 +1114,6 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
                 let cookie = device_cookie(&token);
                 return ([no_store, (header::SET_COOKIE, cookie)], Json(json!({"device": device}))).into_response();
             }
-            Ok(Err(PAIRING_RATE_LIMITED)) => lookup_busy = true,
             Ok(Err(INVITATION_FULL)) => {
                 return (
                     Status::CONFLICT,
@@ -1108,17 +1122,19 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
                 )
                     .into_response();
             }
-            Ok(Err(_)) | Err(_) => {
+            Ok(Err(reason)) => reason,
+            Err(_) => {
                 return (
                     [(header::CACHE_CONTROL, "no-store")],
                     reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
                 )
                     .into_response();
             }
-            _ => {}
         }
-    }
-    let rate_limit = devices.lock().unwrap().failure().or(lookup_busy.then_some(1));
+    } else {
+        "invalid code format"
+    };
+    let rate_limit = devices.lock().unwrap().failure().or((reason == PAIRING_RATE_LIMITED).then_some(1));
     let mut failure = if let Some(seconds) = rate_limit {
         (
             Status::TOO_MANY_REQUESTS,
@@ -1131,12 +1147,17 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     } else if invalid_json {
         reply(Status::BAD_REQUEST, "Invalid pairing body")
     } else {
+        log_pairing_refusal(&channel, reason);
         reply(Status::UNAUTHORIZED, INVALID)
     };
     if server {
         failure.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     }
     failure
+}
+fn log_pairing_refusal(channel: &Channel, reason: &'static str) {
+    let channel = if channel.ingress { "tunnel" } else { &channel.origin };
+    crate::host::log_file::info("remote-control", &format!("Pairing refused: channel={channel} reason={reason}"));
 }
 fn device_cookie(token: &str) -> String {
     format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000")
@@ -1219,11 +1240,12 @@ mod tests {
         );
         let until = Instant::now() - Duration::from_secs(1);
         devices.pairing = Some(Pairing { hash: hash("fixture"), until, origin: None, id: None });
-        assert!(devices.exchange("fixture", "Device".into(), None, true, false).unwrap().is_none());
+        assert!(matches!(devices.prepare_exchange("fixture", "Device".into(), None, true, false), Ok(Err("expired"))));
         devices.pairing.as_mut().unwrap().until = Instant::now() + Duration::from_secs(1);
-        assert!(
-            devices.exchange("fixture", "Device".into(), Some("https://other.invalid"), true, false).unwrap().is_none()
-        );
+        assert!(matches!(
+            devices.prepare_exchange("fixture", "Device".into(), Some("https://other.invalid"), true, false),
+            Ok(Err("channel not active"))
+        ));
         assert!(devices.doc.devices.is_empty());
         assert!(devices.pairing.is_some());
         // Administrator policy or a pending revocation fails the exchange (the handler answers

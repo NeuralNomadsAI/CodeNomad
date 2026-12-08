@@ -106,6 +106,8 @@ Bir istemci bir sertifika uyarısı bildirirse, durdurun ve ana bilgisayar adın
 
 Eşleştirilmiş ve yerel istemciler aynı kayıtlı sunucuları kullanabilir ve yönetebilir. Ağ üzerinden doğrudan bağlanmak için hedef sunucunun HTTPS eşleştirme bağlantısını kullanın. Hedefin geri döngü HTTP dinleyicisine ulaşmak için kayıtlı bir SSH sunucusu kullanın.
 
+Rune **Bu, bu sunucuya ait bir eşleştirme bağlantısı değil.** uyarısını gösterirse seçtiğiniz sunucunun eşleştirme bağlantısının tamamını kopyalayın.
+
 **Ayarlar → Sunucular** bölümünde **Sunucu adresi veya bağlantısı** alanına adres ya da eşleştirme bağlantısı yapıştırın veya yazıp Enter tuşuna basın. Bu işlem proje açmadan sunucuyu kaydeder. **Sunucuyu düzenle**, **URL** veya isteğe bağlı **Ad** alanını değiştirir; aynı URL ve TLS ilkesiyle ad değiştirme çevrimdışı çalışır. Onaydan sonra **Kaldır**, bu pencerede o sunucunun sekmelerini kapatır ve son kullanılan kısayollarını kaldırır. Geçici projeler için **Sakla** veya **At** seçeneğini kullanın; **At**, dosyalarını ve sohbetlerini siler. Diğer projeler ve sohbetler sunucuda kalır.
 
 CodeNomad ana bilgisayarında OpenSSH gerekir; hedefte CodeNomad zaten çalışıyor olmalıdır. **Ayarlar** → **Sunucular** bölümünde **SSH sunucusu ekle** seçeneğini kullanın. **URL** alanına hedefte gösterilen **Local Connection URL** adresini (`http://127.0.0.1:<port>`) yazın. SSH ana bilgisayarını veya takma adını **SSH sunucusu (isteğe bağlı)** alanına girin ve **Kaydet** seçeneğini kullanın. OpenSSH, anahtar doğrulaması ve `known_hosts` içinde doğrulanmış bir ana makine anahtarı gerektirir.

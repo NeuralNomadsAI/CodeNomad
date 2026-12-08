@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name} : collez un nouveau lien d’appairage.",
   "remoteBrowse.pairingExpired": "Lien d’appairage invalide ou expiré.",
   "remoteBrowse.pairingLink": "Nouveau lien d’appairage",
+  "remoteBrowse.pairingLinkInvalid": "Ce lien n’est pas un lien d’appairage pour ce serveur.",
   "remoteBrowse.pairingRateLimited": "Trop de tentatives d’appairage. Réessayez plus tard.",
   "remoteBrowse.pairingUnavailable": "Appairage du Contrôle à distance côté serveur indisponible.",
   "remoteBrowse.secretEntryForbidden": "Utilisez HTTPS ou le Contrôle à distance pour saisir des identifiants.",
