@@ -5,7 +5,7 @@ use axum::{
     body::Body,
     extract::{Path, Query, State},
     http::{HeaderValue, Method, Request, StatusCode, header},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,6 +26,11 @@ struct FakeState {
     task_status: String,
     /// Bytes added to the project snapshot, as a project with many Missions has.
     snapshot_padding: usize,
+    snapshot_calls: usize,
+    hold_owner: Option<Arc<tokio::sync::Notify>>,
+    control_action: Option<&'static str>,
+    slow_owner: bool,
+    queued: Vec<Value>,
 }
 
 async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::net::SocketAddr {
@@ -53,9 +58,22 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
             "/api/session/{id}",
             get({
                 let d = dir.clone();
-                move |Path(id): Path<String>| {
+                move |State(st): State<Arc<Mutex<FakeState>>>, Path(id): Path<String>| {
                     let d = d.clone();
                     async move {
+                        if id == "ses_co" {
+                            let (held, slow) = {
+                                let mut state = st.lock().unwrap();
+                                (state.hold_owner.take(), std::mem::take(&mut state.slow_owner))
+                            };
+                            if let Some(entered) = held {
+                                entered.notify_one();
+                                std::future::pending::<()>().await;
+                            }
+                            if slow {
+                                tokio::time::sleep(Duration::from_secs(5)).await;
+                            }
+                        }
                         let parent = if matches!(id.as_str(), "ses_child" | "ses_sub") { json!("ses_co") } else { Value::Null };
                         Json(json!({
                             "data": {
@@ -133,7 +151,19 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
         .route("/api/session/active", get(|| async { Json(json!({ "data": {} })) }))
         .route(
             "/api/session/{id}/inbox",
-            get(|| async { Json(json!({ "data": [] })) }),
+            get(|State(st): State<Arc<Mutex<FakeState>>>, Path(id): Path<String>| async move {
+                let queued = if id == "ses_co" { st.lock().unwrap().queued.clone() } else { vec![] };
+                Json(json!({ "data": queued }))
+            }),
+        )
+        .route(
+            "/api/session/ses_co/inbox/{id}",
+            delete(|State(st): State<Arc<Mutex<FakeState>>>, Path(id): Path<String>| async move {
+                let mut state = st.lock().unwrap();
+                let index = state.queued.iter().position(|item| item["id"] == id).unwrap();
+                state.queued.remove(index);
+                Json(json!({ "ok": true }))
+            }),
         )
         .route(
             "/api/session/{id}/interrupt",
@@ -163,9 +193,10 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                         let input = body["input"].clone();
                         match method.as_str() {
                             "snapshot" => {
-                                let (status, extra, padding) = {
-                                    let g = st.lock().unwrap();
-                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding))
+                                let (status, extra, padding, action) = {
+                                    let mut g = st.lock().unwrap();
+                                    g.snapshot_calls += 1;
+                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding), g.control_action)
                                 };
                                 let mut tasks = vec![json!({
                                     "key": "task-a",
@@ -186,8 +217,13 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                                             "projectCanonical": d,
                                             "template": "custom",
                                             "taskMode": "native",
-                                            "status": "active",
-                                            "runState": "running",
+                                            "status": if action == Some("stop") { "stopped" } else { "active" },
+                                            "runState": match action { Some("stop") => "stopped", Some("pause") => "paused", _ => "running" },
+                                            "control": action.map(|action| json!({
+                                                "id": format!("op_{action}"), "action": action, "requestID": format!("requested_{action}"),
+                                                "expectedRevision": 3, "pending": ["ses_co"],
+                                                "targets": [{"sessionID": "ses_co", "location": { "directory": d }}]
+                                            })),
                                             "revision": 3,
                                             "coordinatorSessionId": "ses_co",
                                             "actors": [{ "sessionId": "ses_co", "location": { "directory": d } }],
@@ -321,6 +357,32 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     // 1. configurations
     let configs = bridge_call(&app, &secret, json!({"kind":"configurations","input":{}})).await.unwrap();
     assert_eq!(configs["result"], json!([]));
+    let controls = ["pause", "stop"].map(|action| {
+        (
+            json!({"kind":"lifecycle","input":{
+                "missionID":"msn_test", "operationID":action, "sessionID":"ses_co"
+            }}),
+            11,
+        )
+    });
+    for (command, seconds) in [(json!({"kind":"configurations","input":{}}), 5)].into_iter().chain(controls) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        state.lock().unwrap().hold_owner = Some(entered.clone());
+        let response = bridge_call(&app, &secret, command);
+        tokio::pin!(response);
+        tokio::select! {
+            ready = tokio::time::timeout(Duration::from_secs(3), entered.notified()) => ready.unwrap(),
+            _ = &mut response => panic!("bridge request settled before the ownership lookup"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        tokio::time::resume();
+        let response = tokio::time::timeout(Duration::from_secs(1), response).await.expect("ownership deadline elapsed");
+        assert_eq!(response.unwrap_err().0, StatusCode::BAD_GATEWAY);
+        let observed = state.lock().unwrap();
+        assert_eq!(observed.snapshot_calls, 0, "expired ownership must prevent lifecycle admission");
+        assert!(observed.interrupted.is_empty());
+    }
 
     // 2. settings: read, save, conflict on stale expectation, invalid input -> 200 refused
     let read_pref = bridge_call(
@@ -364,13 +426,10 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     assert_eq!(pb["result"]["taskMode"], "independent");
     assert_eq!(pb["result"]["playbook"]["id"], "custom");
 
-    let coords = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"project-read","input":{"kind":"sources","source":"coordinators"}}),
-    )
-    .await
-    .unwrap();
+    let coords =
+        bridge_call(&app, &secret, json!({"kind":"project-read","input":{"kind":"sources","source":"coordinators"}}))
+            .await
+            .unwrap();
     assert_eq!(coords["result"]["sources"], json!([{"id":"ses_co","title":"Coordinator"}]));
 
     let panel = bridge_call(
@@ -408,9 +467,7 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     let mut signed = unsigned.clone();
     signed["proof"] = json!(sign(&unsigned, &secret));
 
-    let verified = bridge_call(&app, &secret, json!({"kind":"project-control-verify","input":signed}))
-        .await
-        .unwrap();
+    let verified = bridge_call(&app, &secret, json!({"kind":"project-control-verify","input":signed})).await.unwrap();
     assert_eq!(verified["result"], json!({"verified":true}));
 
     let updated = bridge_call(&app, &secret, json!({"kind":"project-update","input":signed})).await.unwrap();
@@ -425,30 +482,61 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     let read = super::reads::admission(axum::extract::State(app.clone()), Path((wid.to_string(), "msn_test".into())))
         .await
         .unwrap();
-    let read: Value = serde_json::from_slice(&axum::body::to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let read: Value =
+        serde_json::from_slice(&axum::body::to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_ne!(read["available"], false, "the admission read narrows a large project snapshot: {read}");
-    let intr = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}),
-    )
-    .await
-    .unwrap();
+    let intr =
+        bridge_call(&app, &secret, json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}))
+            .await
+            .unwrap();
     assert_eq!(intr["result"]["complete"], true);
     assert_eq!(intr["result"]["sessions"][0]["sessionID"], "ses_child");
     assert_eq!(intr["result"]["sessions"][0]["interrupted"], true);
     assert_eq!(state.lock().unwrap().interrupted, vec!["ses_child"]);
 
     state.lock().unwrap().task_status = "in-progress".into();
-    let refused = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}),
-    )
-    .await
-    .unwrap_err();
+    let refused =
+        bridge_call(&app, &secret, json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}))
+            .await
+            .unwrap_err();
     assert_eq!(refused.0, StatusCode::CONFLICT);
     assert_eq!(refused.1.0["code"], "task-not-retired");
+
+    for action in ["pause", "stop"] {
+        {
+            let mut state = state.lock().unwrap();
+            state.snapshot_padding = 0;
+            state.control_action = Some(action);
+            state.slow_owner = true;
+            state.interrupted.clear();
+            if action == "stop" {
+                state.queued.push(json!({
+                    "id": "inbox_mission", "type": "user",
+                    "payload": {"metadata": {"codenomad.mission": {"missionID": "msn_test"}}}
+                }));
+            }
+        }
+        let control = bridge_call(
+            &app,
+            &secret,
+            json!({"kind":"lifecycle","input":{
+                "missionID":"msn_test", "operationID":format!("op_{action}"), "sessionID":"ses_co"
+            }}),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{action} must dispatch after the five-second ownership lookup: {error:?}"));
+        let acknowledgement = &control["result"]["nativeAcknowledgement"];
+        assert_eq!(acknowledgement["action"], action);
+        assert_eq!(acknowledgement["disposition"], "interrupt-observed");
+        let observed = state.lock().unwrap();
+        assert_eq!(observed.interrupted, ["ses_co"]);
+        if action == "stop" {
+            assert_eq!(acknowledgement["cancellations"], json!([
+                {"inboxID": "inbox_mission", "disposition": "native-acknowledged"}
+            ]));
+            assert!(observed.queued.is_empty());
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -559,9 +647,8 @@ async fn m8_bridge_child_agent_holds_provenance_and_refusals() {
         json!({"verified":true})
     );
     assert_eq!(
-        bridge_call_as(&app, &secret, "ses_sub", json!({"kind":"project-update","input":child_signed}))
-            .await
-            .unwrap()["result"]["admitted"],
+        bridge_call_as(&app, &secret, "ses_sub", json!({"kind":"project-update","input":child_signed})).await.unwrap()
+            ["result"]["admitted"],
         true
     );
 
@@ -695,13 +782,10 @@ async fn m8_bridge_child_agent_holds_provenance_and_refusals() {
         "status": "in-progress",
         "executionMode": { "kind": "native", "parentTaskKey": null, "reuseFromTaskKey": "task-a" }
     }));
-    let reused = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}),
-    )
-    .await
-    .unwrap_err();
+    let reused =
+        bridge_call(&app, &secret, json!({"kind":"interrupt","input":{"missionID":"msn_test","taskKey":"task-a"}}))
+            .await
+            .unwrap_err();
     assert_eq!(reused.0, StatusCode::CONFLICT);
     assert_eq!(reused.1.0["code"], "task-reused");
 
