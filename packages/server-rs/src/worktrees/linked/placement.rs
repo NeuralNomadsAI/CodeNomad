@@ -499,19 +499,8 @@ pub(super) async fn place_owned(
 }
 
 pub(super) fn within(target: &Tree, candidate: &str) -> bool {
-    if !crate::files::paths::local_absolute(candidate) {
-        return false;
-    }
-    let style = crate::files::node_path::Style::host();
-    let root = target.registered();
-    if root.to_str().is_some_and(|root| style.contains(root, candidate)) {
-        return true;
-    }
     let path = Path::new(candidate);
-    path.starts_with(root)
-        || dunce::canonicalize(path).is_ok_and(|p| {
-            p.starts_with(root) || root.to_str().zip(p.to_str()).is_some_and(|(r, p)| style.contains(r, p))
-        })
+    path.starts_with(target.registered()) || dunce::canonicalize(path).is_ok_and(|p| p.starts_with(target.registered()))
 }
 
 pub(super) fn owner<'a>(cat: &'a Catalogue, dir: &str) -> Option<&'a Tree> {

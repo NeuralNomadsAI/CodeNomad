@@ -31,8 +31,7 @@ pub async fn create(
     Json(input): Json<Create>,
 ) -> Result<(Status, Json<Value>), Error> {
     let branch = input.slug.trim();
-    if branch.is_empty()
-        || branch == "root"
+    if branch == "root"
         || branch.starts_with('-')
         || branch.len() > 120
         || !crate::opencode::valid_id(branch)
@@ -297,41 +296,30 @@ pub(super) async fn create_owned(
             Err(err) => Err(err),
         }
     };
-    let rollback_created = || async {
+    let confirmed = read_catalogue_once_retry().await?;
+    let checkout = confirmed
+        .by_registered(service)
+        .filter(|t| t.slug != "root" && t.head.as_deref() == Some(&rev))
+        .ok_or_else(|| native_error())?;
+    let args = if existing { vec!["switch", "--", branch] } else { vec!["switch", "-c", branch] };
+    if git(checkout.registered(), &args).await.is_err() {
         let rollback_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        delete_worktree_at(&app, &endpoint, &catalogue.project, service, false, rollback_deadline).await
-    };
-    let verify = async {
-        let confirmed = read_catalogue_once_retry().await?;
-        let checkout = confirmed
-            .by_registered(service)
-            .filter(|t| t.slug != "root" && t.head.as_deref() == Some(&rev))
-            .ok_or_else(|| native_error())?;
-        let args = if existing { vec!["switch", "--", branch] } else { vec!["switch", "-c", branch] };
-        if git(checkout.registered(), &args).await.is_err() {
-            return Err(conflict("Unable to attach the branch"));
-        }
-        // Retry the final inventory read once ONLY on `WorktreeConfigChangedError` so a newly created
-        // and attached worktree is not falsely reported as failed (TS `native-worktrees.ts:256-264`).
-        let updated = read_catalogue_once_retry().await?;
-        let row = updated
-            .by_registered(service)
-            .filter(|r| {
-                r.branch.as_deref() == Some(branch)
-                    && expected_revision.as_ref().is_none_or(|expected| r.head.as_ref() == Some(expected))
-            })
-            .ok_or_else(|| native_error())?
-            .public();
-        Ok(row)
+        delete_worktree_at(&app, &endpoint, &catalogue.project, service, false, rollback_deadline)
+            .await
+            .map_err(DeleteError::into_error)?;
+        return Err(conflict("Unable to attach the branch"));
     }
-    .await;
-    let row = match verify {
-        Ok(row) => row,
-        Err(err) => {
-            rollback_created().await.map_err(DeleteError::into_error)?;
-            return Err(err);
-        }
-    };
+    // Retry the final inventory read once ONLY on `WorktreeConfigChangedError` so a newly created
+    // and attached worktree is not falsely reported as failed (TS `native-worktrees.ts:256-264`).
+    let updated = read_catalogue_once_retry().await?;
+    let row = updated
+        .by_registered(service)
+        .filter(|r| {
+            r.branch.as_deref() == Some(branch)
+                && expected_revision.as_ref().is_none_or(|expected| r.head.as_ref() == Some(expected))
+        })
+        .ok_or_else(|| native_error())?
+        .public();
     announce(&app, &w);
     Ok((Status::CREATED, Json(row)))
 }

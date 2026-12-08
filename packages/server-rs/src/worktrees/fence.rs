@@ -26,23 +26,15 @@ const DRAIN: Duration = Duration::from_secs(30);
 
 /// `normalizeDirectory` (host paths; WSL is not ported).
 pub fn normalize(directory: &str) -> String {
-    let raw = directory.trim().replace('\\', "/");
-    let stripped = match raw.strip_prefix("//?/") {
-        Some(rest) if rest.as_bytes().get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"unc/")) => {
-            format!("//{}", &rest[4..])
-        }
-        Some(rest) => rest.to_string(),
-        None => raw,
-    };
-    let n = stripped.trim_end_matches('/');
+    let n = directory.trim().replace('\\', "/");
+    let n = n.trim_end_matches('/');
     let n = if n.is_empty() { "/" } else { n };
     let b = n.as_bytes();
-    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/';
     if drive || n.starts_with("//") { n.to_lowercase() } else { n.to_string() }
 }
 fn contains(root: &str, target: &str) -> bool {
-    target == root
-        || (target.starts_with(root) && (root.ends_with('/') || target.as_bytes().get(root.len()) == Some(&b'/')))
+    target == root || target.starts_with(&if root.ends_with('/') { root.to_string() } else { format!("{root}/") })
 }
 fn overlap(left: &str, right: &str) -> bool {
     contains(left, right) || contains(right, left)
@@ -76,7 +68,7 @@ pub fn is_deleting_root(directory: &str) -> bool {
 /// matching TS `getWorktreeIdentityForPath` without spawning Git on every write.
 pub fn checkout_root(scope: &std::path::Path, path: &std::path::Path) -> std::path::PathBuf {
     for dir in path.ancestors() {
-        if !crate::files::paths::under(scope, dir) {
+        if !dir.starts_with(scope) {
             break;
         }
         if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
@@ -276,42 +268,11 @@ mod tests {
     fn normalizes_like_the_reference() {
         assert_eq!(normalize(" C:\\Repo\\A\\ "), "c:/repo/a");
         assert_eq!(normalize("/srv/Repo/"), "/srv/Repo");
-        assert_eq!(normalize("C:\\"), "c:");
-        assert_eq!(normalize("C:/"), "c:");
-        assert_eq!(normalize("\\\\?\\C:\\Repo\\A\\"), "c:/repo/a");
-        assert_eq!(normalize("\\\\?\\C:\\"), "c:");
-        assert_eq!(normalize("\\\\?\\UNC\\Server\\Share\\Repo\\"), "//server/share/repo");
-        assert_eq!(normalize("//?/unc/Server/Share/"), "//server/share");
         assert!(
             overlap("c:/repo", "c:/repo/sub")
                 && overlap("c:/repo/sub", "c:/repo")
                 && !overlap("c:/repo", "c:/repository")
         );
-        assert!(overlap(&normalize("C:\\"), &normalize("C:\\Repo\\Sub")));
-        assert!(overlap(&normalize("\\\\?\\C:\\Repo"), &normalize("c:/repo/sub")));
-        assert!(overlap(&normalize("\\\\?\\UNC\\Server\\Share"), &normalize("\\\\server\\share\\sub")));
-    }
-
-    #[test]
-    fn checkout_root_handles_case_differences_within_scope() {
-        let dir = crate::shared::test_dir("fence-checkout-root-case");
-        let repo = dir.join("Repo");
-        let nested = repo.join("Nested").join("Leaf");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::create_dir(repo.join(".git")).unwrap();
-        let dir_canon = dunce::canonicalize(&dir).unwrap();
-        let repo_canon = dunce::canonicalize(&repo).unwrap();
-        let nested_canon = dunce::canonicalize(&nested).unwrap();
-
-        assert_eq!(checkout_root(&dir_canon, &nested_canon), repo_canon);
-        #[cfg(windows)]
-        {
-            let scope_lower = std::path::PathBuf::from(dir_canon.to_string_lossy().to_lowercase());
-            let scope_upper = std::path::PathBuf::from(dir_canon.to_string_lossy().to_uppercase());
-            assert_eq!(checkout_root(&scope_lower, &nested_canon), repo_canon);
-            assert_eq!(checkout_root(&scope_upper, &nested_canon), repo_canon);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
