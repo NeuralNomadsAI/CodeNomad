@@ -1144,7 +1144,8 @@ Use private fixtures:
 - `cargo test -p codenomad-rune-app missions::` exercises Rune's bounded reads,
   panel, editor and lifecycle state.
 - `npm run test:native:subagent-nesting -- <absolute-cli>` checks depth settings,
-  configuration inheritance and native nesting with an isolated OpenCode CLI.
+  configuration inheritance and native nesting with an isolated OpenCode CLI
+  ([private fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings)).
   Locally, set `CODENOMAD_NATIVE_FIXTURE_PARENT` to a directory outside your
   home with no project configuration along its ancestor chain.
 - `node --import tsx --test packages/opencode-plugins/src/missions/native-wire-schema.test.ts`

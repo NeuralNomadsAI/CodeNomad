@@ -17,7 +17,7 @@ export async function json(send, route, { method = "GET", headers, body } = {}) 
   return text ? JSON.parse(text) : undefined
 }
 
-export async function sseReader(send, onFrame, openTimeout = 15_000, { route = "/api/event", signal, onFailure } = {}) {
+export async function sseReader(send, onFrame, openTimeout = 15_000, { route = "/api/event", signal, onFailure, onRawFrame } = {}) {
   const controller = new AbortController()
   const openTimer = setTimeout(() => controller.abort(Error("SSE open timed out")), openTimeout)
   let response
@@ -39,12 +39,15 @@ export async function sseReader(send, onFrame, openTimeout = 15_000, { route = "
     for await (const chunk of response.body) {
       if (cancelled()) break
       const at = now()
-      buffer += decoder.decode(chunk, { stream: true }).replaceAll("\r", "")
-      let i
-      while (!cancelled() && (i = buffer.indexOf("\n\n")) >= 0) {
-        const lines = buffer.slice(0, i).split("\n")
+      buffer += decoder.decode(chunk, { stream: true })
+      let boundary
+      while (!cancelled() && (boundary = /\r?\n\r?\n/.exec(buffer))) {
+        const frame = buffer.slice(0, boundary.index)
+        const rawHandled = onRawFrame?.(frame, at)
+        if (rawHandled?.then) await rawHandled
+        const lines = frame.split(/\r?\n/)
         const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n")
-        buffer = buffer.slice(i + 2)
+        buffer = buffer.slice(boundary.index + boundary[0].length)
         if (data) {
           const event = lines.find(line => line.startsWith("event:"))?.slice(6).trimStart()
           const handled = onFrame(data, at, event)
