@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | 偏好设置和桌面窗口 | 原生偏好设置和多个桌面窗口 | 浏览器中的内嵌设置 | 内嵌设置；主机专用桌面控件不可用 |
 | 会话浏览器预览 | Windows、macOS 和 Linux 上的原生 WebView（WebView2、WKWebView、WebKitGTK） | 支持时使用 iframe | Android 应用中使用 Android WebView；主机允许网页预览时在浏览器中使用 iframe |
 | 原生桌面/浏览器自动化 | 所拥有的本地窗口和预览 | 不能代替原生桌面自动化 | 主机专用自动化端点不可用 |
-| 认证 | 本地初始化或密码会话 | 服务器密码会话 | 内置二维码扫描器或配对链接（远程控制），或通过可信 HTTPS 密码登录 |
+| 认证 | 本地初始化或密码会话 | 通过主机回环连接使用密码；其他设备使用[直接 HTTPS 配对](remote-control.md#direct-https) | 通过远程控制或直接 HTTPS [使用链接或二维码配对](mobile.md#connect) |
 | 安装与更新 | 带签名应用内更新的原生应用 | 由 `codenomad-rs` 提供；可在可信 HTTPS 下可选安装浏览器 PWA | 带应用内**安装并重启**更新的签名 Android `arm64` APK，或移动浏览器/PWA |
 
 具体限制请参阅[浏览器预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动设备/PWA](mobile.md)。从另一台设备连接不会将该设备的文件系统变成服务器工作区。

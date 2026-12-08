@@ -59,20 +59,19 @@ Pour un exécutable WSL, confirmez la distribution voulue et le transfert localh
 
 | Symptôme | Vérification et récupération sûres |
 | --- | --- |
-| **Se reconnecter à CodeNomad** | Gardez la page ouverte, saisissez le nom d’utilisateur/mot de passe serveur et sélectionnez **Se connecter**. La récupération reconnecte sur place pour conserver les brouillons ; elle ne rejoue pas l’action échouée. |
+| **Se reconnecter à CodeNomad** | Depuis la connexion de boucle locale de l’hôte : Gardez la page ouverte, saisissez le nom d’utilisateur/mot de passe serveur et sélectionnez **Se connecter**. La récupération reconnecte sur place pour conserver les brouillons ; elle ne rejoue pas l’action échouée. |
 | Serveur inaccessible | Vérifiez que le backend tourne et utilisez l’adresse affichée/le port réel. |
 | Erreur de nom/confiance du certificat | Vérifiez le nom d’hôte/l’IP réel face aux SAN et installez la confiance d’AC voulue ou un certificat serveur valide. Ne désactivez pas la vérification TLS. |
-| Connexion directe refusée | Vérifiez les écoutes HTTP/HTTPS effectives, le pare-feu et le routage. |
+| Connexion directe refusée | Vérifiez les écoutes HTTPS effectives, le pare-feu et le routage. |
 
 Les mots de passe d’exécution doivent être fournis à chaque démarrage backend ; un mot de passe enregistré par les paramètres persiste. Voir [Sécurité](security.md), [Règles TLS/d’écoute](remote-access.md) et [Référence serveur](server.md).
 
 ## Appairage du Contrôle à distance {#pairing}
 
-1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et vérifiez que le Contrôle à distance est actif.
-2. Créez un lien d’appairage récent et ouvrez-le sur l’appareil voulu avant expiration.
-3. Si le client affiche **Appairer à nouveau cet appareil**, appairez depuis l’hôte puis sélectionnez **Vérifier la connexion** sur le client.
+1. Sur l’hôte, créez un nouveau lien pour la connexion d’origine ([Contrôle à distance](remote-control.md#start-and-pair) ou [HTTPS direct](remote-control.md#direct-https)). Scannez le QR ou ouvrez le lien sur l’appareil voulu avant son expiration.
+2. Si le client affiche **Appairer à nouveau cet appareil**, appairez depuis l’hôte puis sélectionnez **Vérifier la connexion** sur le client.
 
-Les liens d’appairage sont à usage unique et de courte durée ; le mot de passe d’accès direct ne les remplace pas. Les identifiants d’appareil révoqués ou expirés par inactivité nécessitent un réappairage. Fermer la dernière fenêtre de bureau arrête son backend et donc le Contrôle à distance ; un service activé reprend au prochain lancement de l’application. Voir [Contrôle à distance](remote-control.md) pour les surfaces réservées à l’hôte indisponibles et la révocation.
+Les identifiants d’appareil révoqués ou expirés par inactivité nécessitent un réappairage. Fermer la dernière fenêtre de bureau arrête son backend et donc le Contrôle à distance ; un service activé reprend au prochain lancement de l’application. Voir [Contrôle à distance](remote-control.md) pour les surfaces réservées à l’hôte indisponibles et la révocation.
 
 ## État des fournisseurs, plugins et extensions {#providers-and-addons}
 

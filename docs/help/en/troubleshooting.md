@@ -59,20 +59,20 @@ For a WSL executable, confirm the intended distribution and Windows localhost fo
 
 | Symptom | Safe check and recovery |
 | --- | --- |
-| **Sign in to CodeNomad again** | Keep the page open, enter the server username/password and select **Sign in**. Recovery reconnects in place to keep drafts; it does not replay the failed action. |
+| **Sign in to CodeNomad again** | On the host's loopback connection, keep the page open, enter the server username/password and select **Sign in**. Recovery keeps drafts and does not replay the failed action. |
 | Server unreachable | Verify the backend is running and use its printed address/actual port. |
 | Certificate name/trust error | Check the actual hostname/IP against certificate SANs and install the intended CA trust or a valid server certificate. Do not disable TLS verification. |
-| Direct connection refused | Check effective HTTP/HTTPS binding, firewall and routing. |
+| Direct connection refused | Check HTTPS binding, firewall and routing. |
 
 Runtime passwords must be supplied on every backend start; a password saved through settings persists. See [security](security.md), [TLS/binding rules](remote-access.md) and [server reference](server.md).
 
 ## Remote Control pairing {#pairing}
 
-1. On the host, open **Settings → Remote Access** and check Remote Control is running.
-2. Create a fresh pairing link and open it on the intended device before it expires.
-3. If the client shows **Pair this device again**, pair from the host, then select **Check connection** on the client.
+1. On the host, create a fresh link for the original connection: [Remote Control](remote-control.md#start-and-pair) or [direct HTTPS](remote-control.md#direct-https).
+2. Scan its QR code or open the link on the intended device before it expires.
+3. If the client shows **Pair this device again**, select **Check connection** after pairing.
 
-Pairing links are single-use and short-lived; the direct-access password is not a substitute. Revoked or inactivity-expired device credentials require re-pairing. Closing the last desktop window stops its backend and therefore Remote Control; an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
+Pairing links are single-use and short-lived. Revoked or inactivity-expired device credentials require re-pairing. Closing the last desktop window stops its backend and therefore Remote Control; an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
 
 ## Provider, plugin and extension state {#providers-and-addons}
 
