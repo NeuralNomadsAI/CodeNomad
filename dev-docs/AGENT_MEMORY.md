@@ -298,8 +298,9 @@ connection and authority checks run again before the input dispatch.
 directory, checks the fresh preference and independently reads both safe scope
 projections. It rechecks session ownership and enablement after the reads.
 Unreadable scopes stay absent; missing folders supply empty title lists.
-Disabled memory reads its preference first, bypasses capability discovery and
-storage, and attempts removal of only `codenomad.memory`. Preparation failures
+Disabled preparation checks the preference before capability discovery and
+storage and attempts removal of only `codenomad.memory`. The native bridge
+verifies ownership before preparation. Preparation failures
 and uncertain instruction puts also attempt removal of that key. Discovery,
 storage and instruction transport failures leave ordinary admission available;
 cancellation, retired connections and Missions authority fences remain blocking.
@@ -325,9 +326,14 @@ counts exclusions and the instructions direct the agent to `list` for all titles
 The native plugin awaits `memory-context` through the authenticated bridge before
 every prompt admission, including children outside the proxy. The bridge applies
 the same capability, ownership, preference and scope projection as direct sends.
+A sole registered backend verifies ownership in the context call. Discovery
+among multiple backends uses ownership probes. The server checks exact opened
+roots before worktree inventory resolution.
 The hook shares the two-second memory budget across discovery, publication and
-cleanup. Tool cancellation propagates through ownership discovery and is checked
-again immediately before dispatch; admitted writes retain transaction recovery.
+cleanup. Content-free warnings distinguish retrieval timeout from instruction
+publication timeout or failure. Tool cancellation propagates through ownership
+discovery and is checked again immediately before dispatch; admitted writes
+retain transaction recovery.
 Each activation owns and disposes its prompt hook with its tool registration.
 An explicit ownership refusal from every live backend clears the named entry and
 leaves unrelated native Locations usable. Missing/ambiguous backends and transport
