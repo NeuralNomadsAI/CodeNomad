@@ -112,14 +112,26 @@ fn read_bounded(path: &str) -> Result<(Vec<u8>, u32), ReadError> {
 }
 /// `readPluginControlDocument` on the host file system.
 pub fn load(requested: &str) -> R<Document> {
+    load_with(requested, b"{}\n", super::document::decode)
+}
+
+pub(crate) fn load_text(requested: &str) -> R<Document> {
+    load_with(requested, b"", super::document::decode_text)
+}
+
+fn load_with(
+    requested: &str,
+    missing: &[u8],
+    decode: impl FnOnce(String, String, bool, u32, &[u8]) -> R<Document>,
+) -> R<Document> {
     let write = destination(requested)?;
     let (contents, mode, exists) = match read_bounded(&write) {
         Ok((c, m)) => (c, m, true),
-        Err(ReadError::Io(ErrorKind::NotFound)) => (b"{}\n".to_vec(), 0o600, false),
+        Err(ReadError::Io(ErrorKind::NotFound)) => (missing.to_vec(), 0o600, false),
         Err(ReadError::Doc(e)) => return Err(e),
         Err(ReadError::Io(_)) => return Err(DocError::Filesystem("Unable to read OpenCode configuration")),
     };
-    crate::subagent_depth::document::decode(requested.into(), write, exists, mode, &contents)
+    decode(requested.into(), write, exists, mode, &contents)
 }
 fn hex(n: usize) -> R<String> {
     let mut b = vec![0u8; n];
@@ -149,6 +161,9 @@ fn assert_unchanged(d: &Document) -> R<()> {
     match checked {
         Ok(()) => Ok(()),
         Err(ReadError::Io(ErrorKind::NotFound)) if !d.exists => Ok(()),
+        Err(ReadError::Io(ErrorKind::NotFound)) => {
+            Err(DocError::Conflict("OpenCode configuration changed during the update"))
+        }
         Err(ReadError::Doc(DocError::Filesystem(m)))
             if d.exists && (m.contains("not a file") || m.contains("not a regular file")) =>
         {

@@ -4,14 +4,18 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::Path,
-    http::{HeaderMap, StatusCode as Status},
+    http::{HeaderMap, StatusCode as Status, header::ETAG},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
-use std::{io, path::PathBuf};
+use std::path::PathBuf;
 
 use super::document::home;
+use crate::subagent_depth::{
+    document::{self, DocError},
+    fs, jsonc,
+};
 use crate::{Error, Shared, error, shared::fastify};
 
 struct File {
@@ -72,18 +76,19 @@ async fn list() -> Json<Value> {
 
 async fn read(Path(id): Path<String>) -> Result<Json<Value>, Error> {
     let file = find(&id)?;
-    match tokio::fs::read(absolute(file)?).await {
-        Ok(bytes) => Ok(Json(
-            json!({"id": file.id, "path": file.shown, "contents": String::from_utf8_lossy(&bytes), "exists": true}),
-        )),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            Ok(Json(json!({"id": file.id, "path": file.shown, "contents": "", "exists": false})))
-        }
-        Err(e) => Err(error(Status::BAD_REQUEST, &e.to_string())),
-    }
+    let target = absolute(file)?;
+    let document = tokio::task::spawn_blocking(move || fs::load_text(&target.to_string_lossy()))
+        .await
+        .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to read OpenCode configuration"))?
+        .map_err(file_error)?;
+    Ok(Json(json!({
+        "id": file.id, "path": file.shown, "exists": document.exists,
+        "contents": jsonc::string(&document::full(&document)),
+        "version": document::expectation(&document),
+    })))
 }
 
-/// `{ contents: string }` (other keys ignored), written in place like the reference; 204.
+/// A conditional raw replacement. Use the same lock and commit checks as structured configuration edits.
 async fn save(Path(id): Path<String>, headers: HeaderMap, bytes: Bytes) -> Result<Response, Error> {
     let file = find(&id)?;
     let body = match fastify::body(&headers, &bytes)? {
@@ -111,11 +116,61 @@ async fn save(Path(id): Path<String>, headers: HeaderMap, bytes: Bytes) -> Resul
         );
         return Err(error(Status::BAD_REQUEST, &message));
     };
+    let expected = body
+        .get("expectedVersion")
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| error(Status::PRECONDITION_REQUIRED, "A configuration file version is required"))?
+        .to_owned();
     let target = absolute(file)?;
-    let failed = |e: io::Error| error(Status::BAD_REQUEST, &e.to_string());
-    if let Some(parent) = target.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(failed)?;
+    let contents = contents.to_owned();
+    let version = tokio::task::spawn_blocking(move || replace(&target.to_string_lossy(), &expected, &contents))
+        .await
+        .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to save OpenCode configuration"))?
+        .map_err(file_error)?;
+    Ok((Status::NO_CONTENT, [(ETAG, format!("\"{version}\""))]).into_response())
+}
+
+fn file_error(err: DocError) -> Error {
+    match err {
+        DocError::Conflict(message) => error(Status::CONFLICT, message),
+        DocError::Invalid(message) | DocError::Filesystem(message) => error(Status::BAD_REQUEST, message),
+        DocError::Plain => error(Status::INTERNAL_SERVER_ERROR, "OpenCode configuration is unavailable"),
     }
-    tokio::fs::write(&target, contents).await.map_err(failed)?;
-    Ok(Status::NO_CONTENT.into_response())
+}
+
+fn replace(target: &str, expected: &str, contents: &str) -> Result<String, DocError> {
+    let mut source = fs::load_text(target)?;
+    if document::expectation(&source) != expected {
+        return Err(DocError::Conflict("OpenCode configuration changed since it was opened"));
+    }
+    let updated = jsonc::utf16(contents);
+    fs::replace(&source, &updated)?;
+    source.exists = true;
+    if !cfg!(unix) {
+        source.mode = 0o666;
+    }
+    source.bom = contents.starts_with('\u{feff}');
+    source.text = jsonc::utf16(contents.strip_prefix('\u{feff}').unwrap_or(contents));
+    Ok(document::expectation(&source))
+}
+
+#[test]
+fn raw_save_preserves_external_changes_and_can_repair_invalid_json() {
+    let directory = crate::shared::test_dir("config-file-conflict");
+    let path = directory.join("opencode.json");
+    let target = path.to_str().unwrap();
+    let missing = document::expectation(&fs::load_text(target).unwrap());
+    std::fs::write(&path, "").unwrap();
+    assert!(matches!(replace(target, &missing, "stale"), Err(DocError::Conflict(_))));
+    let opened = document::expectation(&fs::load_text(target).unwrap());
+    std::fs::write(&path, "broken {").unwrap();
+    assert!(matches!(replace(target, &opened, "stale"), Err(DocError::Conflict(_))));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken {");
+
+    let reloaded = document::expectation(&fs::load_text(target).unwrap());
+    let saved = replace(target, &reloaded, "\u{feff}{\r\n}\r\n").unwrap();
+    assert_eq!(saved, document::expectation(&fs::load_text(target).unwrap()));
+    assert!(replace(target, &saved, "{}").is_ok());
+    std::fs::remove_dir_all(directory).unwrap();
 }

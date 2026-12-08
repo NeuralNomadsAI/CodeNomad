@@ -15,7 +15,8 @@ use std::sync::{
 };
 
 enum WriteOutcome {
-    Saved(String),
+    Saved(String, String),
+    Conflict,
     Refused,
     Uncertain,
 }
@@ -27,6 +28,7 @@ pub(super) struct Editor {
     files: Option<Vec<api::File>>,
     active: Option<usize>,
     original: Option<String>,
+    version: Option<String>,
     draft: TextEdit,
     exists: bool,
     crlf: bool,
@@ -137,7 +139,8 @@ impl Editor {
                     .as_ref()
                     .is_some_and(|owner| owner.verified_for_write(backend))
                     && (self.active.is_none()
-                        || self.verified_stamp == Some(Self::current_stamp(prefs, backend)))
+                        || self.version.is_some()
+                            && self.verified_stamp == Some(Self::current_stamp(prefs, backend)))
             })
     }
 
@@ -185,13 +188,19 @@ impl Editor {
             let file_id = file_id.clone();
             let payload = payload.clone();
             match inbox.try_recv() {
-                Ok(WriteOutcome::Saved(draft)) => {
+                Ok(WriteOutcome::Saved(draft, version)) => {
                     self.write = None;
                     self.unconfirmed_writes.remove(&file_id);
                     self.original = Some(draft);
+                    self.version = Some(version);
                     self.exists = true;
                     self.notice = None;
                     self.saved_notice = true;
+                    changed = true;
+                }
+                Ok(WriteOutcome::Conflict) => {
+                    self.write = None;
+                    self.show_conflict();
                     changed = true;
                 }
                 Ok(WriteOutcome::Refused) => {
@@ -316,6 +325,7 @@ impl Editor {
                                     let input = content.contents.replace("\r\n", "\n");
                                     self.draft = TextEdit::new(&input);
                                     self.original = Some(input);
+                                    self.version = content.version;
                                     self.verified_stamp = Some(stamp);
                                     self.reverify = false;
                                     self.conflict = false;
@@ -340,7 +350,8 @@ impl Editor {
                                         let disk_crlf = content.contents.contains("\r\n")
                                             && !content.contents.replace("\r\n", "").contains('\n');
                                         let disk = content.contents.replace("\r\n", "\n");
-                                        let unchanged = content.exists == self.exists
+                                        let unchanged = self.version == content.version
+                                            && content.exists == self.exists
                                             && self.original.as_deref() == Some(disk.as_str());
                                         self.reverify = false;
                                         if unchanged {
@@ -350,8 +361,7 @@ impl Editor {
                                             self.notice = None;
                                         } else {
                                             self.verified_stamp = None;
-                                            self.conflict = true;
-                                            self.notice = Some("settings.configFiles.errors.save");
+                                            self.show_conflict();
                                         }
                                     } else {
                                         self.reverify = false;
@@ -536,6 +546,9 @@ impl Editor {
         let Some(backend) = prefs.backend.as_ref() else {
             return;
         };
+        let Some(version) = self.version.clone() else {
+            return;
+        };
         let Some(file) = self
             .active
             .and_then(|index| self.files.as_ref()?.get(index))
@@ -617,20 +630,22 @@ impl Editor {
             let outcome = if !verified || !still_authorized() {
                 WriteOutcome::Refused
             } else {
-                match api::save(&backend, &id, &payload).await {
-                    Ok(()) => {
+                match api::save(&backend, &id, &payload, &version).await {
+                    Ok(version) => {
                         let attested = same_server()
                             && (!backend.client.tracks_server_attestation()
                                 || backend.attest_server().await.is_ok())
                             && same_server();
                         if attested {
-                            WriteOutcome::Saved(draft)
+                            WriteOutcome::Saved(draft, version)
                         } else {
                             WriteOutcome::Uncertain
                         }
                     }
                     Err(err) => {
-                        if api::is_definitive_refusal(err.as_ref()) {
+                        if api::is_conflict(err.as_ref()) {
+                            WriteOutcome::Conflict
+                        } else if api::is_definitive_refusal(err.as_ref()) {
                             WriteOutcome::Refused
                         } else if still_authorized()
                             && (!backend.client.tracks_server_attestation()
@@ -643,8 +658,12 @@ impl Editor {
                                         && (!backend.client.tracks_server_attestation()
                                             || backend.attest_server().await.is_ok())
                                         && still_authorized();
-                                    if post_ok && content.exists && content.contents == payload {
-                                        WriteOutcome::Saved(draft)
+                                    if post_ok
+                                        && content.exists
+                                        && content.contents == payload
+                                        && let Some(version) = content.version
+                                    {
+                                        WriteOutcome::Saved(draft, version)
                                     } else {
                                         WriteOutcome::Uncertain
                                     }
@@ -661,6 +680,12 @@ impl Editor {
                 wake();
             }
         });
+    }
+
+    fn show_conflict(&mut self) {
+        self.saved_notice = false;
+        self.conflict = true;
+        self.notice = Some("filesPanel.draftConflict");
     }
 
     pub fn view<S: 'static>(
@@ -789,7 +814,7 @@ impl Editor {
                 }));
         }
         if let Some(key) = self.notice {
-            let notice = if key.contains(".errors.") {
+            let notice = if self.conflict || key.contains(".errors.") {
                 chrome::palette::save_error(t(key))
             } else {
                 text(t(key)).text_role(TextRole::Small).role("status")
@@ -935,6 +960,7 @@ mod tests {
 
     #[test]
     fn reauthentication_on_same_server_preserves_dirty_draft_and_different_profile_resets() {
+        const VERSION: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         use serde_json::{Value, json};
         use std::{
             sync::{Arc, Mutex},
@@ -1069,9 +1095,10 @@ mod tests {
                                 (
                                     "200 OK",
                                     json!({
-                                        "id": "codenomad",
-                                        "exists": true,
-                                        "contents": contents
+                                         "id": "codenomad",
+                                         "exists": true,
+                                         "contents": contents,
+                                         "version": VERSION,
                                     })
                                     .to_string(),
                                 )
@@ -1088,6 +1115,14 @@ mod tests {
                                             "server-profile-b".to_owned();
                                     }
                                     let parsed: Value = serde_json::from_str(&body).unwrap();
+                                    assert_eq!(parsed["expectedVersion"], VERSION);
+                                    if saved_srv.lock().unwrap().as_deref()
+                                        == Some("locale: external online\n")
+                                    {
+                                        let reply = "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                        let _ = stream.write_all(reply.as_bytes()).await;
+                                        return;
+                                    }
                                     *saved_srv.lock().unwrap() =
                                         parsed["contents"].as_str().map(str::to_owned);
                                     if hold_put_srv.swap(false, Ordering::SeqCst) {
@@ -1100,7 +1135,7 @@ mod tests {
                             _ => ("404 Not Found", json!({"error": "not found"}).to_string()),
                         };
                         let response = format!(
-                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                            "HTTP/1.1 {status}\r\nETag: \"{VERSION}\"\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
                             reply.len()
                         );
                         let _ = stream.write_all(response.as_bytes()).await;
@@ -1456,6 +1491,24 @@ mod tests {
             }
             assert!(editor.can_write(&prefs));
             assert_eq!(editor.draft.text, "locale: after-drop\n");
+
+            *saved_payload.lock().unwrap() = Some("locale: external online\n".to_owned());
+            editor.draft = TextEdit::new("locale: dirty online\n");
+            editor.save(&prefs);
+            for _ in 0..100 {
+                editor.poll(&prefs, &wake, true);
+                if !editor.busy() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(editor.conflict && editor.dirty());
+            assert!(!editor.can_write(&prefs));
+            assert_eq!(editor.draft.text, "locale: dirty online\n");
+            assert_eq!(
+                saved_payload.lock().unwrap().as_deref(),
+                Some("locale: external online\n")
+            );
 
             editor.draft = TextEdit::new("locale: dirty-before-profile-b\n");
             assert!(editor.dirty());

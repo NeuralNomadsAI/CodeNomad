@@ -19,6 +19,7 @@ pub struct Content {
     id: String,
     pub contents: String,
     pub exists: bool,
+    pub version: Option<String>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -70,6 +71,10 @@ pub async fn read(backend: &Backend, id: &str) -> Result<Content> {
     if content.id != id
         || content.contents.len() > MAX_CONTENT
         || !content.exists && !content.contents.is_empty()
+        || content
+            .version
+            .as_deref()
+            .is_some_and(|version| !valid_version(version))
     {
         return Err("Invalid configuration file content".into());
     }
@@ -82,19 +87,41 @@ pub fn is_definitive_refusal(err: &(dyn std::error::Error + 'static)) -> bool {
         .is_some_and(|s| s.is_client_error() && s != reqwest::StatusCode::REQUEST_TIMEOUT)
 }
 
-pub async fn save(backend: &Backend, id: &str, contents: &str) -> Result<()> {
+fn valid_version(version: &str) -> bool {
+    version.len() == 64 && version.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub fn is_conflict(err: &(dyn std::error::Error + 'static)) -> bool {
+    err.downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        == Some(reqwest::StatusCode::CONFLICT)
+}
+
+pub async fn save(
+    backend: &Backend,
+    id: &str,
+    contents: &str,
+    expected_version: &str,
+) -> Result<String> {
     if contents.len() > MAX_CONTENT {
         return Err("Configuration file is too large".into());
     }
     let response = backend
         .client
         .put(url(backend, id)?)
-        .json(&serde_json::json!({ "contents": contents }))
+        .json(&serde_json::json!({ "contents": contents, "expectedVersion": expected_version }))
         .send()
         .await?
         .error_for_status()?;
     if response.status() != reqwest::StatusCode::NO_CONTENT {
         return Err("Unconfirmed configuration file save".into());
     }
-    Ok(())
+    let version = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|header| header.to_str().ok())
+        .and_then(|etag| etag.strip_prefix('"')?.strip_suffix('"'))
+        .filter(|version| valid_version(version))
+        .ok_or("Unconfirmed configuration file version")?;
+    Ok(version.to_owned())
 }
