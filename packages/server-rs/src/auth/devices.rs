@@ -471,8 +471,12 @@ impl Devices {
         tunnel_active: bool,
         server: bool,
     ) -> Result<Option<(Device, Value, String)>, Fail> {
-        if self.disabled_by_admin || self.revocation_locked {
+        if self.disabled_by_admin {
             return Ok(None);
+        }
+        // A pending revocation write locks pairing; report it unavailable, not as a bad code.
+        if self.revocation_locked {
+            return Err("pairing locked by a pending revocation".into());
         }
         match origin {
             None if !(tunnel_active || self.ingress) => return Ok(None),
@@ -1040,6 +1044,11 @@ mod tests {
             devices.exchange("fixture", "Device".into(), Some("https://other.invalid"), true, false).unwrap().is_none()
         );
         assert!(devices.doc.devices.is_empty());
+        assert!(devices.pairing.is_some());
+        // A registry locked by a pending revocation reports pairing unavailable (the HTTP
+        // handler's 503), not an invalid code, and keeps the pending link.
+        devices.revocation_locked = true;
+        assert!(devices.exchange("fixture", "Device".into(), None, true, false).is_err());
         assert!(devices.pairing.is_some());
     }
 
