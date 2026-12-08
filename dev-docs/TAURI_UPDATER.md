@@ -5,9 +5,12 @@
 `.github/workflows/release.yml` (on `main`) publishes stable `vX.Y.Z` releases via
 `.github/workflows/reusable-release.yml` and `.github/workflows/reusable-rune-release.yml`.
 `.github/workflows/dev-release.yml` publishes `vX.Y.Z-dev-YYYYMMDD-SHA8` prereleases
-from `dev` through the same pipeline. If a release is already published at that
-tag, it appends the workflow run number padded to nine digits and passes the
-resulting suffix to the release pipeline. Direct dispatch is also available in
+from `dev` through the same pipeline. The workflow runs nightly at 01:00 UTC
+and proceeds only when the current `dev` SHA differs from the last successful
+`dev-release` run on `dev`, or when there is no prior successful run. Manual
+dispatch bypasses the SHA check. If a release is already published at that tag,
+the workflow appends the run number padded to nine digits. Direct dispatch is
+also available in
 `.github/workflows/rune-release.yml` and `.github/workflows/rune-alpha-release.yml`.
 The authenticated release plan pins the rerun's commit and tag. Updater artifacts
 use `scripts/rune/updater-artifacts.mjs`.
