@@ -16,6 +16,19 @@ use std::sync::{
 use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn with_tls_pin(
+    builder: reqwest::ClientBuilder,
+    pin: Option<&crate::pairing::TlsPin>,
+) -> reqwest::ClientBuilder {
+    match pin {
+        Some(pin) => builder
+            .https_only(true)
+            .use_preconfigured_tls(pin.client_config()),
+        None => builder,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 struct OriginCookieJar {
     origin: (String, Option<String>, Option<u16>),
     inner: reqwest::cookie::Jar,
@@ -65,6 +78,7 @@ impl Http {
         connect_timeout: Duration,
         idle_timeout: Duration,
         default_headers: Option<reqwest::header::HeaderMap>,
+        tls_pin: Option<&crate::pairing::TlsPin>,
     ) -> Result<PromptTransport> {
         let mut builder = Client::builder()
             .no_proxy()
@@ -75,7 +89,7 @@ impl Http {
         if let Some(headers) = default_headers {
             builder = builder.default_headers(headers);
         }
-        let client = builder.build()?;
+        let client = with_tls_pin(builder, tls_pin).build()?;
         Ok(PromptTransport {
             client,
             idle_timeout,
@@ -85,6 +99,7 @@ impl Http {
         client: Client,
         #[cfg(not(target_arch = "wasm32"))] prompt: PromptTransport,
         #[cfg(not(target_arch = "wasm32"))] cookies: Arc<dyn reqwest::cookie::CookieStore>,
+        #[cfg(not(target_arch = "wasm32"))] tls_pin: Option<crate::pairing::TlsPin>,
         window_filter: Arc<Mutex<Option<String>>>,
     ) -> Self {
         Self(
@@ -119,6 +134,8 @@ impl Http {
                 prompt,
                 #[cfg(not(target_arch = "wasm32"))]
                 cookies,
+                #[cfg(not(target_arch = "wasm32"))]
+                tls_pin,
             }),
             Arc::default(),
             None,
@@ -139,8 +156,9 @@ impl Http {
                 PROMPT_CONNECT_TIMEOUT,
                 PROMPT_IDLE_TIMEOUT,
                 None,
+                None,
             )?;
-            Ok(Self::from_parts(client, prompt, jar, Arc::default()))
+            Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
         }
         #[cfg(target_arch = "wasm32")]
         Ok(Self::from_parts(Client::new(), Arc::default()))
@@ -178,8 +196,9 @@ impl Http {
                 PROMPT_CONNECT_TIMEOUT,
                 PROMPT_IDLE_TIMEOUT,
                 Some(headers),
+                None,
             )?;
-            Ok(Self::from_parts(client, prompt, jar, Arc::default()))
+            Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -199,8 +218,8 @@ impl Http {
             .cookie_provider(jar.clone())
             .build()?;
         let prompt =
-            Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout, None)?;
-        Ok(Self::from_parts(client, prompt, jar, Arc::default()))
+            Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout, None, None)?;
+        Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
     }
     /// Pre-seed a loopback session cookie issued over the owned child host's stdio channel.
     #[cfg(not(target_arch = "wasm32"))]
@@ -229,8 +248,9 @@ impl Http {
             PROMPT_CONNECT_TIMEOUT,
             PROMPT_IDLE_TIMEOUT,
             None,
+            None,
         )?;
-        Ok(Self::from_parts(client, prompt, jar, Arc::default()))
+        Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
     }
 
     /// Extract a loopback session cookie value for local desktop second-window handoff.
@@ -268,6 +288,10 @@ impl Http {
     /// can authenticate against the exact owning CodeNomad server without leaking to other origins.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn cookies_for(&self, url: &str) -> Vec<(String, String)> {
+        // A browser/WebView uses its own trust store and cannot enforce our pin.
+        if self.6.tls_pin.is_some() {
+            return Vec::new();
+        }
         let Ok(parsed) = reqwest::Url::parse(url) else {
             return Vec::new();
         };
@@ -292,6 +316,7 @@ impl Http {
         origin_header: &str,
         token: &str,
         secure_cookie: bool,
+        tls_pin: Option<&crate::pairing::TlsPin>,
     ) -> Result<Self> {
         if !crate::pairing::is_valid_device_credential(token) {
             return Err("invalid device credential".into());
@@ -315,7 +340,7 @@ impl Http {
             reqwest::header::USER_AGENT,
             reqwest::header::HeaderValue::from_static(crate::pairing::native_user_agent()),
         );
-        let client = Client::builder()
+        let client = with_tls_pin(Client::builder(), tls_pin)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .cookie_provider(jar.clone())
@@ -326,18 +351,23 @@ impl Http {
             PROMPT_CONNECT_TIMEOUT,
             PROMPT_IDLE_TIMEOUT,
             Some(headers),
+            tls_pin,
         )?;
-        let http = Self::from_parts(client, prompt, jar, Arc::default());
+        let http = Self::from_parts(client, prompt, jar, tls_pin.cloned(), Arc::default());
         http.6.paired_device.store(true, Ordering::Relaxed);
         Ok(http)
     }
     /// Pre-seed a paired Remote Control device cookie scoped strictly to one HTTPS origin.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn with_device_cookie(address: &str, token: &str) -> Result<Self> {
+    pub(crate) fn with_device_cookie(
+        address: &str,
+        token: &str,
+        tls_pin: Option<&crate::pairing::TlsPin>,
+    ) -> Result<Self> {
         let base = https_endpoint(address)?;
         let url = reqwest::Url::parse(&base)?;
         let origin = url.origin().ascii_serialization();
-        Self::build_paired_client(&url, &origin, token, true)
+        Self::build_paired_client(&url, &origin, token, true, tls_pin)
     }
     #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
     pub fn with_device_cookie_for_loopback_test(
@@ -350,10 +380,14 @@ impl Http {
         let origin_base = https_endpoint(origin)?;
         let origin_url = reqwest::Url::parse(&origin_base)?;
         let origin_header = origin_url.origin().ascii_serialization();
-        Self::build_paired_client(&transport_url, &origin_header, token, false)
+        Self::build_paired_client(&transport_url, &origin_header, token, false, None)
     }
     pub fn is_paired_device(&self) -> bool {
         self.6.paired_device.load(Ordering::Relaxed)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tls_pin(&self) -> Option<&crate::pairing::TlsPin> {
+        self.6.tls_pin.as_ref()
     }
     pub fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.1, &other.1)

@@ -5,6 +5,10 @@
 use reqwest::header::HeaderMap;
 use std::fmt;
 
+pub use codenomad_tls_pin::TlsPin;
+#[cfg(not(target_arch = "wasm32"))]
+pub use codenomad_tls_pin::is_pin_mismatch;
+
 pub const PAIR_PAGE_PATH: &str = "/remote-pair";
 pub const PAIR_EXCHANGE_PATH: &str = "/api/remote-control/pair";
 pub const DEVICE_COOKIE_NAME: &str = "__Host-codenomad_device";
@@ -17,6 +21,7 @@ const MAX_CREDENTIAL_LEN: usize = 256;
 pub struct PairingLink {
     pub origin: String,
     pub base: String,
+    pub tls_pin: Option<TlsPin>,
     code: String,
 }
 
@@ -40,6 +45,7 @@ impl fmt::Debug for PairingLink {
 pub struct PairedConnection {
     pub backend: crate::backend::Backend,
     pub origin: String,
+    pub tls_pin: Option<TlsPin>,
     credential: String,
 }
 
@@ -49,10 +55,12 @@ impl PairedConnection {
         backend: crate::backend::Backend,
         origin: String,
         credential: String,
+        tls_pin: Option<TlsPin>,
     ) -> Self {
         Self {
             backend,
             origin,
+            tls_pin,
             credential,
         }
     }
@@ -81,6 +89,7 @@ pub enum PairingError {
     InvalidResponse,
     Unreachable,
     InsecureTransport,
+    PinMismatch,
 }
 
 impl fmt::Display for PairingError {
@@ -93,6 +102,9 @@ impl fmt::Display for PairingError {
             Self::InvalidResponse => f.write_str("invalid pairing response"),
             Self::Unreachable => f.write_str("server unreachable"),
             Self::InsecureTransport => f.write_str("pairing requires HTTPS"),
+            Self::PinMismatch => {
+                f.write_str("Server certificate changed. Pair again with a new link.")
+            }
         }
     }
 }
@@ -129,6 +141,7 @@ pub fn carries_credentials(raw: &str) -> bool {
 fn valid_pairing_code(code: &str) -> bool {
     !code.is_empty()
         && code.encode_utf16().count() <= MAX_CODE_UTF16_LEN
+        && !code.contains('&')
         && !code.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
@@ -154,10 +167,10 @@ pub fn classify_connect_input(raw: &str) -> ConnectInput {
         if url.scheme() != "https" {
             return ConnectInput::InsecurePairing;
         }
-        let Some(code) = trimmed
+        let Some((code, tls_pin)) = trimmed
             .split_once('#')
-            .map(|(_, fragment)| fragment.trim())
-            .filter(|code| valid_pairing_code(code))
+            .and_then(|(_, fragment)| codenomad_tls_pin::pairing_fragment(fragment.trim()))
+            .filter(|(code, _)| valid_pairing_code(code))
         else {
             return ConnectInput::InvalidPairing;
         };
@@ -169,6 +182,7 @@ pub fn classify_connect_input(raw: &str) -> ConnectInput {
         return ConnectInput::Pairing(PairingLink {
             origin,
             base,
+            tls_pin,
             code: code.to_owned(),
         });
     }
@@ -283,6 +297,7 @@ mod tests {
         assert_eq!(tunnel.origin, "https://codenomad-1a2b.abc.opentunnel.xyz");
         assert_eq!(tunnel.base, "https://codenomad-1a2b.abc.opentunnel.xyz/");
         assert_eq!(tunnel.code(), "Code_123-x");
+        assert_eq!(tunnel.tls_pin, None);
 
         let direct =
             parse_pairing_link("https://192.168.1.20:9898/remote-pair?ignored=1#AbCdEf_0123-xyz")
@@ -290,6 +305,29 @@ mod tests {
         assert_eq!(direct.origin, "https://192.168.1.20:9898");
         assert_eq!(direct.base, "https://192.168.1.20:9898/");
         assert_eq!(direct.code(), "AbCdEf_0123-xyz");
+    }
+
+    #[test]
+    fn pinned_link_keeps_pin_and_code_out_of_the_server_address() {
+        let pin = "ab".repeat(32);
+        let page = "https://[fd00::1]:9898/remote-pair";
+        let url = format!("{page}#code&tlsPin={pin}");
+        let link = parse_pairing_link(&url).unwrap();
+        assert_eq!(link.base, "https://[fd00::1]:9898/");
+        assert_eq!(link.code(), "code");
+        assert_eq!(link.tls_pin.unwrap().as_str(), pin);
+        for fragment in [
+            "code&tlsPin=".to_owned(),
+            "code&tlsPin".to_owned(),
+            format!("code&tlsPin={pin}&tlsPin={pin}"),
+            format!("&tlsPin={pin}"),
+            format!("code&tlsPin={}", pin.to_uppercase()),
+        ] {
+            assert_eq!(
+                classify_connect_input(&format!("{page}#{fragment}")),
+                ConnectInput::InvalidPairing
+            );
+        }
     }
 
     #[test]

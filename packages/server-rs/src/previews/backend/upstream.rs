@@ -22,7 +22,9 @@ pub(super) async fn destination_client(
         let cell = if decode { &forward.decoded } else { &forward.raw };
         let client = cell
             .get_or_try_init(|| async {
-                forward.attach(super::super::proxy::client_builder(dest.skip, decode).await).await
+                forward
+                    .attach(super::super::proxy::client_builder(dest.skip, decode, dest.tls_pin.as_ref()).await)
+                    .await
             })
             .await
             .cloned()?;
@@ -31,7 +33,9 @@ pub(super) async fn destination_client(
         }
         return Ok(client);
     }
-    super::super::proxy::pinned_client(app, &dest.origin, dest.skip, decode).await.map_err(|_| ssh::Error::Network)
+    super::super::proxy::pinned_client(app, &dest.origin, dest.skip, decode, dest.tls_pin.as_ref())
+        .await
+        .map_err(|_| ssh::Error::Network)
 }
 
 pub(super) async fn verified_destination(
@@ -43,7 +47,9 @@ pub(super) async fn verified_destination(
     decode: bool,
 ) -> Result<Client, ssh::Error> {
     if let (Some(forward), Some(expected)) = (forward, expected) {
-        let client = forward.attach_once(super::super::proxy::client_builder(dest.skip, decode).await).await?;
+        let client = forward
+            .attach_once(super::super::proxy::client_builder(dest.skip, decode, dest.tls_pin.as_ref()).await)
+            .await?;
         attest_ssh(&client, dest, expected, forward, credential).await?;
         return Ok(client);
     }
@@ -140,7 +146,13 @@ pub(super) fn is_tls_error(err: &reqwest::Error) -> bool {
 }
 
 pub(super) fn transport_failure(error: reqwest::Error) -> ssh::Error {
-    if is_tls_error(&error) { ssh::Error::Certificate } else { ssh::Error::Network }
+    if codenomad_tls_pin::is_pin_mismatch(&error) {
+        ssh::Error::PinMismatch
+    } else if is_tls_error(&error) {
+        ssh::Error::Certificate
+    } else {
+        ssh::Error::Network
+    }
 }
 
 // hyper-util returns a drained HTTP/1.1 keep-alive connection to its idle pool asynchronously
@@ -257,6 +269,7 @@ pub(super) async fn attest_before_credentials(
     let anonymous = Credential {
         origin: dest.scope(),
         skip_tls_verify: dest.skip,
+        tls_pin: dest.tls_pin.clone(),
         server_id: None,
         ssh_key: None,
         legacy_identity: false,
@@ -311,7 +324,7 @@ pub(super) async fn verify_forward(
         return Ok(());
     };
     let client = if let Some(forward) = forward {
-        forward.attach_once(super::super::proxy::client_builder(dest.skip, true).await).await?
+        forward.attach_once(super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await).await?
     } else {
         destination_client(app, dest, None, true).await?
     };

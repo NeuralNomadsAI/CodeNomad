@@ -600,6 +600,7 @@ mod tests {
                 name: "Buildbox".into(),
                 base_url: "https://buildbox.test".into(),
                 skip_tls_verify: false,
+                tls_pin: None,
                 ssh: None,
                 extra: Default::default(),
             };

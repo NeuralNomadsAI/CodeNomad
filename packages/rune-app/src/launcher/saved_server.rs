@@ -335,6 +335,7 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
         let pairing = if let Some(access) = access {
             match super::access_request::saved_link(
                 &profile.base_url,
+                profile.tls_pin.clone(),
                 access,
                 &wake,
                 #[cfg(all(test, feature = "test-support"))]

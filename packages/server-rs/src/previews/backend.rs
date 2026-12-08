@@ -134,6 +134,7 @@ pub struct Generation {
     pub id: String,
     pub origin: Url,
     pub skip_tls: bool,
+    tls_pin: Option<codenomad_tls_pin::TlsPin>,
     pub proof: String,
     server: String,
     identity: [u8; 32],
@@ -242,7 +243,12 @@ pub fn deny() -> Response {
 
 impl Generation {
     fn destination(&self) -> Destination {
-        Destination { origin: self.origin.clone(), skip: self.skip_tls, ssh: self.ssh.clone() }
+        Destination {
+            origin: self.origin.clone(),
+            skip: self.skip_tls,
+            tls_pin: self.tls_pin.clone(),
+            ssh: self.ssh.clone(),
+        }
     }
 
     fn same_scope(&self, app: &crate::App) -> bool {

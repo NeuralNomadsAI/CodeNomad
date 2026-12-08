@@ -353,6 +353,7 @@ fn saved_server_device_approval_cancel_keeps_the_open_project() {
             name: "Family".into(),
             base_url: address.into(),
             skip_tls_verify: false,
+            tls_pin: None,
             ssh: None,
             extra: Default::default(),
         },

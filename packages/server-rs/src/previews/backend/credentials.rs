@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use codenomad_tls_pin::TlsPin;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ struct Profile {
     base_url: String,
     #[serde(default)]
     skip_tls_verify: bool,
+    tls_pin: Option<TlsPin>,
     ssh: Option<Ssh>,
 }
 
@@ -26,6 +28,7 @@ pub(super) struct Ssh {
 pub(super) struct Destination {
     pub(super) origin: Url,
     pub(super) skip: bool,
+    pub(super) tls_pin: Option<TlsPin>,
     pub(super) ssh: Option<String>,
 }
 
@@ -61,6 +64,8 @@ pub(super) struct Credential {
     #[serde(default)]
     pub(super) skip_tls_verify: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tls_pin: Option<TlsPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) server_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) ssh_key: Option<String>,
@@ -88,7 +93,11 @@ impl Credential {
             Secret::Password { username, password, .. } => json!(["password", username, password]),
             _ => serde_json::to_value(&self.secret).unwrap(),
         };
-        Sha256::digest(json!([self.origin, self.skip_tls_verify, secret]).to_string()).into()
+        Sha256::digest(json!([self.origin, self.skip_tls_verify, self.tls_pin, secret]).to_string()).into()
+    }
+
+    fn matches(&self, dest: &Destination) -> bool {
+        self.origin == dest.scope() && self.skip_tls_verify == dest.skip && self.tls_pin == dest.tls_pin
     }
 }
 
@@ -116,7 +125,11 @@ fn destination(ui: &serde_json::Map<String, Value>, id: &str) -> Option<Destinat
         .iter()
         .filter_map(|v| serde_json::from_value::<Profile>(v.clone()).ok())
         .find(|p| p.id == id)?;
-    Some(Destination { origin: normalize(&p.base_url)?, skip: p.skip_tls_verify, ssh: p.ssh.map(|ssh| ssh.host) })
+    let origin = normalize(&p.base_url)?;
+    if p.tls_pin.is_some() && (origin.scheme() != "https" || p.skip_tls_verify) {
+        return None;
+    }
+    Some(Destination { origin, skip: p.skip_tls_verify, tls_pin: p.tls_pin, ssh: p.ssh.map(|ssh| ssh.host) })
 }
 
 pub(super) fn profile(app: &crate::App, id: &str) -> Option<(Destination, Credential)> {
@@ -127,13 +140,15 @@ pub(super) fn profile(app: &crate::App, id: &str) -> Option<(Destination, Creden
         .as_ref()
         .and_then(|value| value["servers"].get(id))
         .and_then(|value| serde_json::from_value::<Credential>(value.clone()).ok())
-        .filter(|value| value.origin == scope && value.skip_tls_verify == dest.skip);
+        .filter(|value| value.matches(&dest));
     let skip_tls_verify = dest.skip;
+    let tls_pin = dest.tls_pin.clone();
     Some((
         dest,
         credential.unwrap_or(Credential {
             origin: scope,
             skip_tls_verify,
+            tls_pin,
             server_id: None,
             ssh_key: None,
             legacy_identity: false,
@@ -189,7 +204,7 @@ pub(super) fn prune_credentials(app: &crate::App) {
     let before = servers.len();
     servers.retain(|id, raw| {
         let Ok(value) = serde_json::from_value::<Credential>(raw.clone()) else { return true };
-        destination(&ui, id).is_some_and(|dest| value.origin == dest.scope() && value.skip_tls_verify == dest.skip)
+        destination(&ui, id).is_some_and(|dest| value.matches(&dest))
     });
     if servers.len() != before {
         let _ = crate::auth::tls::write_private(&credentials_path(app), stored.to_string().as_bytes());

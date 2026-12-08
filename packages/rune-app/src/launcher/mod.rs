@@ -67,7 +67,9 @@ pub(crate) use connection::{
 };
 pub use connection::{connect, refresh_projects};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use connection::{open_url, qr_scan_available, show_password_field, start_qr_scan};
+pub(crate) use connection::{
+    open_url, pairing_error_key, qr_scan_available, show_password_field, start_qr_scan,
+};
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
     dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state, remove_recent,

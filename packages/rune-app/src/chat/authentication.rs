@@ -295,11 +295,12 @@ fn submit(s: &mut State) {
 async fn pair_home(link: codenomad_client::pairing::PairingLink, expected: Option<&str>) -> Reply {
     let paired = match Backend::pair(&link).await {
         Ok(paired) => paired,
-        Err(_) => return Reply::Failed("remoteBrowse.pairingExpired"),
+        Err(error) => return Reply::Failed(crate::launcher::pairing_error_key(error)),
     };
     let saved = crate::platform::paired_device::SavedPairing::new(
         paired.origin.clone(),
         paired.credential().to_owned(),
+        paired.tls_pin.clone(),
     );
     attest(paired.backend, expected, saved).await
 }
@@ -363,6 +364,10 @@ async fn check(
             .await
         }
         Ok(false) => Reply::Required,
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(error) if codenomad_client::pairing::is_pin_mismatch(error.as_ref()) => {
+            Reply::Failed("remoteBrowse.tlsPinMismatch")
+        }
         Err(_) => Reply::Failed("authRecovery.unavailable"),
     }
 }
@@ -401,12 +406,19 @@ async fn attest(
         crate::platform::paired_device::SavedPairing,
     >,
 ) -> Reply {
-    let Ok(id) = backend.attest_server().await else {
-        return Reply::AwaitingAttestation {
-            backend,
-            #[cfg(not(target_arch = "wasm32"))]
-            pairing,
-        };
+    let id = match backend.attest_server().await {
+        Ok(id) => id,
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(error) if codenomad_client::pairing::is_pin_mismatch(error.as_ref()) => {
+            return Reply::Failed("remoteBrowse.tlsPinMismatch");
+        }
+        Err(_) => {
+            return Reply::AwaitingAttestation {
+                backend,
+                #[cfg(not(target_arch = "wasm32"))]
+                pairing,
+            };
+        }
     };
     if expected.is_some_and(|expected| expected != id) {
         return Reply::Failed("authRecovery.unavailable");

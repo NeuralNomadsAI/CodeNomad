@@ -2060,6 +2060,7 @@
   "remoteBrowse.secretEntryForbidden": "Utilisez HTTPS ou le Contrôle à distance pour saisir des identifiants.",
   "remoteBrowse.serverRoot": "Racine du serveur",
   "remoteBrowse.tlsError": "Échec de la vérification du certificat.",
+  "remoteBrowse.tlsPinMismatch": "Le certificat du serveur a changé. Associez de nouveau l’appareil avec un nouveau lien.",
   "remoteBrowse.unreachable": "Serveur inaccessible.",
   "remoteControl.approval.approve": "Approuver",
   "remoteControl.approval.approvedBy": "Approuvé par {device}",

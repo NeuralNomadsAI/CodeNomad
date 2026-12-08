@@ -13,6 +13,9 @@ mod auth;
 mod session_cache;
 mod url;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use auth::with_tls_pin;
+
 #[cfg(test)]
 mod tests;
 
@@ -76,6 +79,8 @@ struct CapabilityState {
     prompt: PromptTransport,
     #[cfg(not(target_arch = "wasm32"))]
     cookies: Arc<dyn reqwest::cookie::CookieStore>,
+    #[cfg(not(target_arch = "wasm32"))]
+    tls_pin: Option<crate::pairing::TlsPin>,
 }
 
 #[derive(Clone)]
@@ -109,6 +114,8 @@ impl Http {
             self.6.prompt.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             self.6.cookies.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.6.tls_pin.clone(),
             self.6.window_filter.clone(),
         );
         #[cfg(not(target_arch = "wasm32"))]

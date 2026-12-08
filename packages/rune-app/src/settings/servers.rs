@@ -384,12 +384,13 @@ impl Servers {
             self.add_error = Some(ServerError::Save.error_key());
             return;
         }
-        let (base_url, pairing_entry) = match link {
-            CodeNomadLink::Address { base_url } => (base_url, None),
+        let (base_url, pairing_entry, tls_pin) = match link {
+            CodeNomadLink::Address { base_url } => (base_url, None, None),
             CodeNomadLink::Pairing {
                 base_url,
                 entry_url,
-            } => (base_url, Some(entry_url)),
+                tls_pin,
+            } => (base_url, Some(entry_url), tls_pin),
         };
         let skip_tls_verify = pairing_entry.is_none()
             && self.tls_failed_for.as_deref() == Some(base_url.as_str())
@@ -409,7 +410,14 @@ impl Servers {
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let result = async {
-                let normalized = match servers::probe(&backend, &base_url, skip_tls_verify).await {
+                let normalized = match servers::probe_with_pin(
+                    &backend,
+                    &base_url,
+                    skip_tls_verify,
+                    tls_pin.as_ref(),
+                )
+                .await
+                {
                     Ok(url) => url,
                     Err(err) => {
                         return FlightResult::InlineFailed {
@@ -445,6 +453,7 @@ impl Servers {
                             name,
                             base_url: normalized.clone(),
                             skip_tls_verify,
+                            tls_pin,
                             ssh: None,
                             extra: Default::default(),
                         },
@@ -539,14 +548,25 @@ impl Servers {
             editor.error = Some(ServerError::Save.error_key());
             return;
         }
-        let (base_url, pairing_entry) = match link {
-            CodeNomadLink::Address { base_url } => (base_url, None),
+        let (base_url, pairing_entry, tls_pin) = match link {
+            CodeNomadLink::Address { base_url } => {
+                let pin = editor
+                    .original
+                    .as_ref()
+                    .filter(|original| {
+                        (original.base_url.trim() == raw_url || original.base_url == base_url)
+                            && original.ssh == ssh
+                    })
+                    .and_then(|original| original.tls_pin.clone());
+                (base_url, None, pin)
+            }
             CodeNomadLink::Pairing {
                 base_url,
                 entry_url,
-            } => (base_url, Some(entry_url)),
+                tls_pin,
+            } => (base_url, Some(entry_url), tls_pin),
         };
-        let skip_tls_verify = if pairing_entry.is_some() {
+        let skip_tls_verify = if pairing_entry.is_some() || tls_pin.is_some() {
             false
         } else {
             editor.skip_tls_verify
@@ -573,6 +593,7 @@ impl Servers {
         let target_changed = editor.original.as_ref().is_some_and(|prev| {
             (prev.base_url.trim() != raw_url && prev.base_url != base_url)
                 || prev.skip_tls_verify != skip_tls_verify
+                || prev.tls_pin != tls_pin
                 || prev.ssh != ssh
         });
         if target_changed && !editor.confirm_change {
@@ -596,7 +617,14 @@ impl Servers {
         platform::spawn(async move {
             let result = async {
                 let normalized = if needs_probe {
-                    match servers::probe(&backend, &base_url, skip_tls_verify).await {
+                    match servers::probe_with_pin(
+                        &backend,
+                        &base_url,
+                        skip_tls_verify,
+                        tls_pin.as_ref(),
+                    )
+                    .await
+                    {
                         Ok(url) => url,
                         Err(err) => {
                             return FlightResult::EditorFailed {
@@ -626,6 +654,7 @@ impl Servers {
                         name,
                         base_url: normalized,
                         skip_tls_verify,
+                        tls_pin,
                         ssh,
                         extra: Default::default(),
                     };
@@ -1092,7 +1121,12 @@ impl Servers {
                     chrome::checkbox_leading(
                         t("folderSelection.browseMenu.skipTls"),
                         editor.skip_tls_verify,
-                        !interactive || self.busy,
+                        !interactive
+                            || self.busy
+                            || editor
+                                .original
+                                .as_ref()
+                                .is_some_and(|p| p.tls_pin.is_some()),
                         move |s: &mut S| {
                             if !interactive {
                                 return;
@@ -1215,6 +1249,7 @@ fn apply_server_edit(
         }
         current.base_url = draft.base_url;
         current.skip_tls_verify = draft.skip_tls_verify;
+        current.tls_pin = draft.tls_pin;
         current.ssh = draft.ssh;
     }
     if draft.name != original.name {
@@ -1353,6 +1388,7 @@ mod tests {
             name: "Docs".into(),
             base_url: "http://127.0.0.1:8000".into(),
             skip_tls_verify: false,
+            tls_pin: None,
             ssh: Some(SshConfig {
                 host: "docs".into(),
             }),

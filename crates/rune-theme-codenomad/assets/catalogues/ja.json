@@ -2060,6 +2060,7 @@
   "remoteBrowse.secretEntryForbidden": "認証情報を入力するには HTTPS またはリモートコントロールを使用してください。",
   "remoteBrowse.serverRoot": "サーバーのルート",
   "remoteBrowse.tlsError": "証明書の検証に失敗しました。",
+  "remoteBrowse.tlsPinMismatch": "サーバー証明書が変わりました。新しいリンクで再度ペアリングしてください。",
   "remoteBrowse.unreachable": "サーバーに接続できません。",
   "remoteControl.approval.approve": "承認",
   "remoteControl.approval.approvedBy": "{device} が承認",

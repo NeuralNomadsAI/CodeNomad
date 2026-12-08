@@ -2060,6 +2060,7 @@
   "remoteBrowse.secretEntryForbidden": "Для ввода учётных данных используйте HTTPS или удалённое управление.",
   "remoteBrowse.serverRoot": "Корень сервера",
   "remoteBrowse.tlsError": "Проверка сертификата не пройдена.",
+  "remoteBrowse.tlsPinMismatch": "Сертификат сервера изменился. Выполните сопряжение заново по новой ссылке.",
   "remoteBrowse.unreachable": "Сервер недоступен.",
   "remoteControl.approval.approve": "Одобрить",
   "remoteControl.approval.approvedBy": "Одобрено устройством {device}",

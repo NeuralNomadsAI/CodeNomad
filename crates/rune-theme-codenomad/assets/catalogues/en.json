@@ -2060,6 +2060,7 @@
   "remoteBrowse.secretEntryForbidden": "Use HTTPS or Remote Control to enter credentials.",
   "remoteBrowse.serverRoot": "Server root",
   "remoteBrowse.tlsError": "Certificate check failed.",
+  "remoteBrowse.tlsPinMismatch": "Server certificate changed. Pair again with a new link.",
   "remoteBrowse.unreachable": "Server unreachable.",
   "remoteControl.approval.approve": "Approve",
   "remoteControl.approval.approvedBy": "Approved by {device}",

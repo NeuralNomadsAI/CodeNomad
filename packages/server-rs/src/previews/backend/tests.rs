@@ -17,18 +17,122 @@ use super::{
 use crate::settings::Kind;
 
 #[tokio::test]
-async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
-    let directory = crate::shared::test_dir("ssh-relay");
+async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+    use rustls::pki_types::PrivatePkcs8KeyDer;
+    use sha2::{Digest, Sha256};
+
+    // Both leaves present the same key. The pin must identify the certificate, not the key.
+    let key = rcgen::KeyPair::generate().unwrap();
+    let leaf = |name: &str| {
+        let cert = rcgen::CertificateParams::new(vec![name.to_owned()]).unwrap().self_signed(&key).unwrap();
+        let der = cert.der().clone();
+        let pin = format!("{:x}", Sha256::digest(der.as_ref()));
+        let cfg = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![der], PrivatePkcs8KeyDer::from(key.serialize_der()).into())
+            .unwrap();
+        (tokio_rustls::TlsAcceptor::from(Arc::new(cfg)), pin)
+    };
+    let (original, pin) = leaf("original.test");
+    let (replacement, _) = leaf("replacement.test");
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = format!("https://{}", peer.local_addr().unwrap());
+    let (rotate, acceptor) = tokio::sync::watch::channel(original);
+    let code = "c".repeat(32);
+    let credential = "d".repeat(43);
+    let upstream = Router::new()
+        .route(
+            "/api/remote-control/server-pair",
+            post({
+                let code = code.clone();
+                let credential = credential.clone();
+                move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                    assert_eq!(headers["x-codenomad-server-pairing"], "1");
+                    assert_eq!(body["code"], code);
+                    Json(json!({"credential":credential}))
+                }
+            }),
+        )
+        .route("/api/auth/status", get(|| async { Json(json!({"authenticated":true})) }))
+        .route("/api/meta", get(|| async { Json(json!({"serverId":"pinned-peer", "apiContract":1})) }))
+        .route(
+            "/api/workspaces",
+            get(move |headers: HeaderMap| {
+                let credential = credential.clone();
+                async move {
+                    assert_eq!(headers["x-codenomad-server-request"], "1");
+                    assert_eq!(headers[header::COOKIE], format!("__Host-codenomad_device={credential}"));
+                    Json(json!([]))
+                }
+            }),
+        );
+    let tls = tokio::spawn(async move {
+        while let Ok((socket, _)) = peer.accept().await {
+            let acceptor = acceptor.borrow().clone();
+            let service = hyper_util::service::TowerToHyperService::new(upstream.clone());
+            tokio::spawn(async move {
+                if let Ok(stream) = acceptor.accept(socket).await {
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                        .await;
+                }
+            });
+        }
+    });
+
+    let directory = crate::shared::test_dir("pinned-relay");
     let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
         directory.join("config.yaml").to_str().unwrap(),
     ));
-    assert!(settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok());
-    let server = json!({"id":"build","baseUrl":"http://far.example:9987","ssh":{"host":"fixture"}});
-    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[server]})).is_ok());
+    let profile = json!({"id":"pinned","name":"pinned","baseUrl":target,"skipTlsVerify":false,"tlsPin":pin});
+    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[profile]})).is_ok());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let app = relay_app(directory.clone(), settings, address.port());
+    let router =
+        routes().layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let host = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{address}");
+    let client = Client::builder().no_proxy().build().unwrap();
+    let probe = client.post(format!("{base}/api/remote-servers/probe")).header(header::ORIGIN, &base);
+    let probe_body = json!({"baseUrl":target, "tlsPin":pin});
+    let status: Value = probe.try_clone().unwrap().json(&probe_body).send().await.unwrap().json().await.unwrap();
+    assert_eq!(status["ok"], true);
+    let connect = client.post(format!("{base}/api/remote-servers/pinned/connect")).header(header::ORIGIN, &base);
+    let pairing = json!({
+        "expected": profile,
+        "pairingLink": format!("{target}/remote-pair#{code}&tlsPin={pin}"),
+    });
+    let connected = connect.try_clone().unwrap().json(&pairing).send().await.unwrap();
+    assert_eq!(connected.status(), Status::OK);
+    assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], pin);
+    let request =
+        client.get(format!("{base}/api/backends/pinned/api/workspaces")).header(PROOF, &connected.headers()[PROOF]);
+    assert_eq!(request.try_clone().unwrap().send().await.unwrap().status(), Status::OK);
+
+    rotate.send(replacement).unwrap();
+    for rejected in [request.send().await.unwrap(), connect.json(&json!({"expected":profile})).send().await.unwrap()] {
+        assert_eq!(rejected.status(), Status::BAD_GATEWAY);
+        assert_eq!(rejected.json::<Value>().await.unwrap()["error"], "tls_pin_mismatch");
+    }
+    let status: Value = probe.json(&probe_body).send().await.unwrap().json().await.unwrap();
+    assert_eq!(status["errorCode"], "tls_pin_mismatch");
+    assert!(app.previews.close().await);
+    host.abort();
+    tls.abort();
+    let _ = host.await;
+    let _ = tls.await;
+    drop(app);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+fn relay_app(directory: std::path::PathBuf, settings: crate::settings::Settings, port: u16) -> crate::Shared {
     let (tx, _) = tokio::sync::mpsc::channel(1);
-    let app = Arc::new(crate::App::new(
+    Arc::new(crate::App::new(
         crate::auth::Auth::new(crate::auth::Settings {
             username: "test".into(),
             password: None,
@@ -41,7 +145,7 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
             absolute: Duration::from_secs(60),
         })
         .unwrap(),
-        address.port(),
+        port,
         directory.clone(),
         directory.clone(),
         false,
@@ -51,7 +155,21 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
         std::path::PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
+    ))
+}
+
+#[tokio::test]
+async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
+    let directory = crate::shared::test_dir("ssh-relay");
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        directory.join("config.yaml").to_str().unwrap(),
     ));
+    assert!(settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok());
+    let server = json!({"id":"build","baseUrl":"http://far.example:9987","ssh":{"host":"fixture"}});
+    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[server]})).is_ok());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = relay_app(directory.clone(), settings, address.port());
     let dest = saved_origin(&app, "build").unwrap();
     let forward = Arc::new(ssh::tests::fake(dest.origin.clone(), "ready"));
     app.previews.owners.tunnels.lock().unwrap().insert("build".into(), (dest.clone(), forward.clone()));
@@ -193,7 +311,12 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
 #[test]
 fn queued_operations_keep_their_revocable_destination_generation() {
     let lane = Lane::default();
-    let a = Destination { origin: Url::parse("http://a.test/").unwrap(), skip: false, ssh: Some("a".into()) };
+    let a = Destination {
+        origin: Url::parse("http://a.test/").unwrap(),
+        skip: false,
+        tls_pin: None,
+        ssh: Some("a".into()),
+    };
     let b = Destination { origin: Url::parse("http://b.test/").unwrap(), ..a.clone() };
     let first = lane.admit(&a).unwrap();
     let queued = lane.admit(&a).unwrap();
@@ -235,6 +358,7 @@ fn detach_cancels_existing_transfers_only() {
         id: "fixture".into(),
         origin: normalize("https://127.0.0.1:3000").unwrap(),
         skip_tls: false,
+        tls_pin: None,
         proof: "x".repeat(43),
         server: "fixture".into(),
         identity: [0; 32],

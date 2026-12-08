@@ -128,6 +128,7 @@ mod tests {
                 name: "Docs server".into(),
                 base_url: "http://127.0.0.1:8000".into(),
                 skip_tls_verify: false,
+                tls_pin: None,
                 ssh: None,
                 extra: Default::default(),
             };

@@ -2060,6 +2060,7 @@
   "remoteBrowse.secretEntryForbidden": "יש להשתמש ב־HTTPS או בשליטה מרחוק להזנת פרטי התחברות.",
   "remoteBrowse.serverRoot": "תיקיית השורש של השרת",
   "remoteBrowse.tlsError": "בדיקת התעודה נכשלה.",
+  "remoteBrowse.tlsPinMismatch": "תעודת השרת השתנתה. יש לבצע צימוד מחדש עם קישור חדש.",
   "remoteBrowse.unreachable": "השרת אינו נגיש.",
   "remoteControl.approval.approve": "אישור",
   "remoteControl.approval.approvedBy": "אושר על ידי {device}",

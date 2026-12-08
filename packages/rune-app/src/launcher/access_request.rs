@@ -123,6 +123,7 @@ impl AccessRequest {
 
 pub(super) async fn saved_link(
     origin: &str,
+    tls_pin: Option<codenomad_client::pairing::TlsPin>,
     updates: Updates,
     wake: &rune::Waker,
     #[cfg(all(test, feature = "test-support"))] loopback: Option<&str>,
@@ -135,10 +136,10 @@ pub(super) async fn saved_link(
         wake.clone(),
         async move {
             #[cfg(all(test, feature = "test-support"))]
-            if let Some(base) = loopback {
+            if let Some(base) = loopback.filter(|_| tls_pin.is_none()) {
                 return device_approval::Request::create_saved_loopback(&origin, &base).await;
             }
-            device_approval::Request::create_saved(&origin).await
+            device_approval::Request::create_saved(&origin, tls_pin).await
         },
         device_approval::Request::wait_saved,
     )
@@ -227,6 +228,10 @@ fn request(s: &mut State, _: &mut Tx) {
     l.password = TextEdit::default();
     l.password_required = false;
     let expected_server = l.connection.as_ref().and(l.server_id.clone());
+    let tls_pin = l
+        .connection
+        .as_ref()
+        .and_then(|b| b.client.tls_pin().cloned());
     let store_dir = l.pairing_store_dir();
     let out = l.access_request.begin();
     let wake = l.wake.clone();
@@ -234,7 +239,7 @@ fn request(s: &mut State, _: &mut Tx) {
         let result = wait_for_access(
             out,
             wake,
-            async move { device_approval::Request::create(&origin).await },
+            async move { device_approval::Request::create(&origin, tls_pin).await },
             device_approval::Request::wait,
         )
         .await;

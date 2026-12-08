@@ -22,8 +22,8 @@ use super::{
     },
     deny, enabled, guard, id_ok, proof, refused, ssh,
     upstream::{
-        attest_before_credentials, auth_status, is_tls_error, login, remote_metadata, server_id,
-        settle_reused_connection, transport_failure, verified_destination, verify_forward,
+        attest_before_credentials, auth_status, login, remote_metadata, server_id, settle_reused_connection,
+        transport_failure, verified_destination, verify_forward,
     },
 };
 use crate::{Shared, auth::Principal};
@@ -207,6 +207,7 @@ fn publish_generation(
         id: id.to_owned(),
         origin: dest.origin,
         skip_tls: dest.skip,
+        tls_pin: dest.tls_pin.clone(),
         proof: URL_SAFE_NO_PAD.encode(entropy),
         identity,
         server: server.to_owned(),
@@ -267,6 +268,7 @@ struct ProbeRequest {
     base_url: String,
     #[serde(default)]
     skip_tls_verify: bool,
+    tls_pin: Option<codenomad_tls_pin::TlsPin>,
 }
 
 pub(super) async fn probe(State(app): State<Shared>, request: Request) -> Response {
@@ -285,7 +287,10 @@ pub(super) async fn probe(State(app): State<Shared>, request: Request) -> Respon
     };
     let normalized = origin.origin().ascii_serialization();
     let skip = body.skip_tls_verify;
-    let Ok(client) = super::super::proxy::pinned_client(&app, &origin, skip, true).await else {
+    if body.tls_pin.is_some() && (origin.scheme() != "https" || skip) {
+        return endpoint_error(Status::BAD_REQUEST, "invalid");
+    }
+    let Ok(client) = super::super::proxy::pinned_client(&app, &origin, skip, true, body.tls_pin.as_ref()).await else {
         return Json(json!({
             "ok": false,
             "reachable": false,
@@ -309,7 +314,10 @@ pub(super) async fn probe(State(app): State<Shared>, request: Request) -> Respon
     let response = match response {
         Ok(resp) => resp,
         Err(err) => {
-            let code = if !skip && is_tls_error(&err) { "tls_error" } else { "unreachable" };
+            let code = match transport_failure(err) {
+                ssh::Error::Certificate if skip => "unreachable",
+                error => error.code(),
+            };
             return Json(json!({
                 "ok": false,
                 "reachable": false,
@@ -396,6 +404,7 @@ struct Connect {
 struct Expected {
     base_url: String,
     skip_tls_verify: bool,
+    tls_pin: Option<codenomad_tls_pin::TlsPin>,
     ssh: Option<Ssh>,
 }
 
@@ -403,6 +412,7 @@ impl Expected {
     fn matches(&self, dest: &Destination) -> bool {
         normalize(&self.base_url).as_ref() == Some(&dest.origin)
             && self.skip_tls_verify == dest.skip
+            && self.tls_pin == dest.tls_pin
             && self.ssh.as_ref().map(|ssh| &ssh.host) == dest.ssh.as_ref()
     }
 }
@@ -445,9 +455,13 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         let (login_input, pairing) = match (body.username, body.password, body.pairing_link) {
             (None, None, Some(link)) if origin.scheme() == "https" && !dest.skip => {
                 let marker = format!("{}/remote-pair#", origin.origin().ascii_serialization());
-                let Some(code) = link.strip_prefix(&marker).filter(|code| {
-                    code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                }) else {
+                let Some((code, _)) =
+                    link.strip_prefix(&marker).and_then(codenomad_tls_pin::pairing_fragment).filter(|(code, pin)| {
+                        *pin == dest.tls_pin
+                            && code.len() == 32
+                            && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                    })
+                else {
                     return Some(endpoint_error(Status::CONFLICT, "pairing_expired"));
                 };
                 (None, Some(code.to_owned()))
@@ -489,7 +503,10 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     if saved.legacy_identity && (login_input.is_some() || pairing.is_some()) && forward.is_some() =>
                 {
                     let forward = forward.as_deref()?;
-                    match forward.attach_once(super::super::proxy::client_builder(dest.skip, true).await).await {
+                    match forward
+                        .attach_once(super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await)
+                        .await
+                    {
                         Ok(client) => client,
                         Err(error) => return Some(ssh_failure(error)),
                     }
@@ -559,6 +576,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         let mut credential = Credential {
             origin: dest.scope(),
             skip_tls_verify: dest.skip,
+            tls_pin: dest.tls_pin.clone(),
             server_id: target_identity.clone(),
             ssh_key: forward.as_deref().and_then(ssh::Tunnel::host_key).map(|key| URL_SAFE_NO_PAD.encode(key)),
             legacy_identity: saved.legacy_identity,

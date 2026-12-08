@@ -238,12 +238,13 @@ fn add(s: &mut State, request_access: bool) {
         l.server_add.error = Some(ServerError::Unreachable.error_key());
         return;
     };
-    let (base_url, pairing_entry) = match link {
-        CodeNomadLink::Address { base_url } => (base_url, None),
+    let (base_url, pairing_entry, tls_pin) = match link {
+        CodeNomadLink::Address { base_url } => (base_url, None, None),
         CodeNomadLink::Pairing {
             base_url,
             entry_url,
-        } => (base_url, Some(entry_url)),
+            tls_pin,
+        } => (base_url, Some(entry_url), tls_pin),
     };
     let skip_tls_verify = !request_access
         && pairing_entry.is_none()
@@ -268,7 +269,14 @@ fn add(s: &mut State, request_access: bool) {
     l.server_add.busy = true;
     platform::spawn(async move {
         let outcome = async {
-            let normalized = match servers::probe(&backend, &base_url, skip_tls_verify).await {
+            let normalized = match servers::probe_with_pin(
+                &backend,
+                &base_url,
+                skip_tls_verify,
+                tls_pin.as_ref(),
+            )
+            .await
+            {
                 Ok(url) => url,
                 Err(error) => {
                     return FlightOutcome::Failed {
@@ -287,6 +295,7 @@ fn add(s: &mut State, request_access: bool) {
                     &out,
                     super::access_request::saved_link(
                         &normalized,
+                        None,
                         code,
                         &wake,
                         #[cfg(all(test, feature = "test-support"))]
@@ -311,6 +320,7 @@ fn add(s: &mut State, request_access: bool) {
                 name: default_name,
                 base_url: normalized,
                 skip_tls_verify,
+                tls_pin,
                 ssh: None,
                 extra: Default::default(),
             };

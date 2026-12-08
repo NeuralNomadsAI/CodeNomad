@@ -2060,6 +2060,7 @@
   "remoteBrowse.secretEntryForbidden": "प्रमाणहरू प्रविष्ट गर्न HTTPS वा Remote Control प्रयोग गर्नुहोस्।",
   "remoteBrowse.serverRoot": "सर्भरको मूल फोल्डर",
   "remoteBrowse.tlsError": "प्रमाणपत्र जाँच असफल भयो।",
+  "remoteBrowse.tlsPinMismatch": "सर्भरको प्रमाणपत्र बदलिएको छ। नयाँ लिङ्कबाट फेरि जोडा बनाउनुहोस्।",
   "remoteBrowse.unreachable": "सर्भर पहुँचयोग्य छैन।",
   "remoteControl.approval.approve": "स्वीकृत गर्नुहोस्",
   "remoteControl.approval.approvedBy": "{device} ले स्वीकृत गरेको",
