@@ -584,7 +584,7 @@ pub fn view(
     let reading_badge = s.composer.device.busy().then(|| {
         attachment::status_badge(t("promptInput.attachFiles.reading")).key("composer-reading-files")
     });
-    let stop_active = s.phase.running() && s.agent.is_some();
+    let stop_active = s.phase == Phase::Streaming && s.agent.is_some();
     let stop_disabled = !stop_active || s.agent.as_ref().is_some_and(|agent| agent.stopping);
     let stop_button = theme_composer::stop_button(
         t("rune.stop"),

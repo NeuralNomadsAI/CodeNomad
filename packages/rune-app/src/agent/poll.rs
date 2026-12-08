@@ -36,14 +36,8 @@ impl Ui {
         self.apply_forms(forms, None);
     }
 
-    #[cfg(test)]
     pub fn poll(&mut self) -> bool {
-        self.poll_with_activity().0
-    }
-
-    pub(crate) fn poll_with_activity(&mut self) -> (bool, Option<bool>) {
         let mut changed = false;
-        let mut http_activity = None;
         loop {
             let result = self.handle.results.try_recv().ok().or_else(|| {
                 let catalog = self.reused_catalog_results.as_ref()?;
@@ -81,9 +75,7 @@ impl Ui {
                         // service still loading plugins); action errors stay in session_error.
                         self.session_read_failed = !session_known;
                         self.sync_error();
-                        if self.apply_session(s, generation) {
-                            http_activity = Some(self.running);
-                        }
+                        self.apply_session(s, generation);
                         self.sync_catalog_scope(session_known, catalog_dir, catalog);
                     }
                 }
@@ -343,6 +335,6 @@ impl Ui {
             );
         }
         self.request_permission_detail();
-        (changed, http_activity)
+        changed
     }
 }

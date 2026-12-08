@@ -141,6 +141,4 @@ La bifurcation copie le contexte de conversation jusqu’au point sélectionné 
 
 Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
 
-**Arrêter la session** reste disponible pour une conversation en cours si les mises à jour en direct sont interrompues.
-
 Une coupure du flux d’événements laisse l’envoi disponible dans la conversation ouverte. Un envoi refusé conserve le brouillon intact avec l’erreur ; un prompt sans confirmation reste bloqué jusqu’à son accusé ou la réconciliation de l’historique, une commande slash sans confirmation reste bloquée jusqu’à son accusé, et la reconnexion ne renvoie jamais ni l’un ni l’autre.

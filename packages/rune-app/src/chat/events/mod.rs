@@ -285,27 +285,10 @@ fn drain_chat(
             }
         }
     }
-    let (agent_changed, http_activity) = s
-        .agent
-        .as_mut()
-        .map_or((false, None), crate::agent::Ui::poll_with_activity);
+    let agent_changed = s.agent.as_mut().is_some_and(|a| a.poll());
     changed |= agent_changed;
     let mut session_deleted = false;
-    if s.stream_offline
-        && let Some(observed) = http_activity
-    {
-        match &mut s.phase {
-            Phase::StreamDisconnected { running } => *running = observed,
-            Phase::Ready | Phase::Streaming => {
-                s.phase = if observed {
-                    Phase::Streaming
-                } else {
-                    Phase::Ready
-                };
-            }
-            _ => {}
-        }
-    } else if agent_changed
+    if agent_changed
         && s.reader
             .as_ref()
             .is_some_and(chat::reader::Reader::independent_status)
