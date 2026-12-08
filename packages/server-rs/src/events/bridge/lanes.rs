@@ -145,7 +145,7 @@ impl Lanes {
             let recovery = Recovery::Route { generation, app_generation };
             let deferred = self.fence_gap(&mut self.queues.lock().unwrap(), &key, recovery);
             if !deferred {
-                self.recover(app, routes, &key, recovery);
+                self.recover(app, routes, recovery);
             }
             return false;
         }
@@ -181,7 +181,7 @@ impl Lanes {
             let recovery = job.work.recovery();
             if !self.fence_gap(&mut queues, &key, recovery) {
                 drop(queues);
-                self.recover(app, routes, &key, recovery);
+                self.recover(app, routes, recovery);
             }
             return false;
         }
@@ -221,10 +221,10 @@ impl Lanes {
         queue.jobs.clear();
     }
 
-    fn recover(&self, app: &Shared, routes: &Arc<Routes>, key: &str, recovery: Recovery) {
+    fn recover(&self, app: &Shared, routes: &Arc<Routes>, recovery: Recovery) {
         match recovery {
             Recovery::Route { generation, app_generation } => {
-                routes.forget_lane(key, generation);
+                routes.clear_locations_after_gap(generation);
                 // Before workspace fanout, ownership (including move destinations) is unresolved.
                 let recipients: Vec<_> = app.inner.lock().unwrap().workspaces.iter().map(|w| w.id).collect();
                 for workspace in recipients {
@@ -262,7 +262,7 @@ impl Lanes {
                 }
             };
             if let Some(gap) = gap {
-                self.recover(&app, &routes, &key, gap);
+                self.recover(&app, &routes, gap);
             }
             let Some((epoch, job)) = job else { continue };
             let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());

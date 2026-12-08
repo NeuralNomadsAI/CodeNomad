@@ -158,6 +158,137 @@ async fn aggregate_byte_refusal_fences_a_parked_lookup_across_a_move() {
 }
 
 #[tokio::test]
+async fn ingress_gap_clears_form_placement_and_fences_parked_delivery() {
+    let _serial = crate::git::test_git_serial().await;
+    let dir = dunce::canonicalize(crate::shared::test_dir("bridge-form-gap")).unwrap();
+    let from = dir.join("from");
+    let to = dir.join("to");
+    let child = from.join("child");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::create_dir(&to).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "root",
+        ],
+    ] {
+        assert!(std::process::Command::new("git").current_dir(&from).args(args).status().unwrap().success());
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, origin) = build_bridge_test_app(&dir, &from, listener.local_addr().unwrap());
+    let target = crate::Workspace {
+        id: uuid::Uuid::new_v4(),
+        path: to.clone(),
+        location: json!({"directory":to}),
+        ..origin.clone()
+    };
+    app.inner.lock().unwrap().workspaces.push(target.clone());
+    let entered = Arc::new(Notify::new());
+    let release = CancellationToken::new();
+    let native = Router::new()
+        .route(
+            "/api/location",
+            get({
+                let (entered, release, from) = (entered.clone(), release.clone(), from.clone());
+                move || async move {
+                    entered.notify_one();
+                    release.cancelled().await;
+                    Json(json!({"directory":from,"project":{"id":"prj_form","directory":from,"canonical":from}}))
+                }
+            }),
+        )
+        .route(
+            "/api/worktree",
+            get({
+                let from = from.clone();
+                move || async move { Json(json!([{"directory":from}])) }
+            }),
+        )
+        .route(
+            "/api/session/ses_form",
+            get({
+                let to = to.clone();
+                move || async move { Json(json!({"data":{"id":"ses_form","location":{"directory":to}}})) }
+            }),
+        );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let routes = Arc::new(Routes::default());
+    let lanes = Arc::new(Lanes::default());
+    let sub = app.events.subscribe();
+    let push = |event, bytes| enqueue(&app, &routes, &lanes, event, bytes);
+    assert!(push(
+        json!({
+            "type":"form.created","location":{"directory":from},"data":{"form":{"id":"frm_gap","sessionID":"ses_form"}}
+        }),
+        256
+    ));
+    let seeded = next_frames(&app, &sub, 1).await;
+    assert_eq!(seeded[0]["instanceId"], origin.id.to_string());
+    assert_eq!(seeded[0]["event"]["type"], "form.created");
+
+    assert!(push(
+        json!({
+            "type":"session.text.started","location":{"directory":child},"data":{"sessionID":"ses_form"}
+        }),
+        ROUTING_BYTES - 1024
+    ));
+    timeout(Duration::from_secs(5), entered.notified()).await.expect("delivery must be parked in ownership lookup");
+    assert!(!push(
+        json!({
+            "type":"session.moved","location":{"directory":from},
+            "data":{"sessionID":"ses_form","location":{"directory":to}}
+        }),
+        2048
+    ));
+    let resync = next_frames(&app, &sub, 4).await;
+    assert_resync(&resync[..2], &origin);
+    assert_resync(&resync[2..], &target);
+
+    assert!(push(json!({"type":"form.replied","data":{"id":"frm_gap","sessionID":"ses_form"}}), 128));
+    assert!(push(json!({"type":"session.text.delta","data":{"sessionID":"ses_form","delta":"after the move"}}), 128));
+    // This reaches the old workspace behind the parked delivery in the same FIFO.
+    assert!(push(
+        json!({
+            "type":"session.text.ended","location":{"directory":from},"data":{"sessionID":"ses_form"}
+        }),
+        256
+    ));
+    release.cancel();
+
+    let mut delivered = Vec::new();
+    while delivered.len() < 3 {
+        delivered.extend(next_frames(&app, &sub, 1).await.into_iter().filter(|f| f["type"] == "instance.event"));
+    }
+    let kinds = |workspace: &crate::Workspace| {
+        let id = workspace.id.to_string();
+        delivered
+            .iter()
+            .filter(|f| f["instanceId"] == id)
+            .map(|f| f["event"]["type"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&origin), ["session.text.ended"]);
+    assert_eq!(kinds(&target), ["form.replied", "session.text.delta"]);
+    assert_eq!(
+        crate::worktrees::event_ownership(&app, &origin, &app.native.endpoint().unwrap(), child.to_str().unwrap())
+            .await,
+        crate::worktrees::EventOwnership::Owned,
+        "the parked delivery would have been owned without the fence"
+    );
+    assert!(!lanes.closed.is_cancelled());
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn fanout_admission_refusal_resyncs_only_the_recipient_that_missed_the_event() {
     let dir = crate::shared::test_dir("bridge-fanout-gap");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

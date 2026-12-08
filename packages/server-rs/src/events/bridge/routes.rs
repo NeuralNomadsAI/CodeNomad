@@ -379,20 +379,12 @@ impl Routes {
         }
     }
 
-    /// An ingress gap may include a placement change for this lane.
-    pub(super) fn forget_lane(&self, key: &str, generation: u64) {
+    /// An ingress gap resyncs every workspace. Clear the shared caches together:
+    /// an entity location (such as a Form) can seed a session's placement.
+    pub(super) fn clear_locations_after_gap(&self, generation: u64) {
         let mut guard = self.locations.lock().unwrap();
-        if guard.0 != generation {
-            return;
-        }
-        if let Some((kind, id)) = key.split_once(':') {
-            match kind {
-                "session" => _ = guard.1.sessions.remove(id),
-                "pty" => guard.1.pty.remove(id),
-                "shell" => guard.1.shell.remove(id),
-                "form" => guard.1.form.remove(id),
-                _ => {}
-            }
+        if guard.0 == generation {
+            guard.1.clear();
         }
     }
 
