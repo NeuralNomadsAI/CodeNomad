@@ -8,9 +8,7 @@ use super::{
     lanes::{BytesLease, Job, JobWork, Lanes},
     routes::{CachedLocation, Routes, form_id, pty_id, shell_id},
 };
-use crate::Shared;
-use crate::opencode::proxy::active_sessions::cached::Proofs;
-use crate::opencode::session_placement::{self, Location};
+use crate::{App, Shared};
 
 /// Native events without a location that every workspace receives.
 pub(super) fn is_global(kind: &str) -> bool {
@@ -47,23 +45,30 @@ enum SessionLocationLookup {
 /// A failed read is retried once and otherwise left unresolved for the event: a miss, never a
 /// fault to report.
 async fn resolve_session_location(
-    app: &Shared,
+    app: &App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     session: &str,
-    revision: u64,
 ) -> SessionLocationLookup {
-    for _ in 0..2 {
-        match session_placement::lookup(app, endpoint, session, false, revision).await {
-            Some(Location::Directory(dir)) => {
-                return SessionLocationLookup::Found(CachedLocation::Directory(dir.to_string()));
+    let to_loc = |found: Option<String>| match found {
+        Some(dir) => CachedLocation::Directory(dir),
+        None => CachedLocation::ForeignWorkspace,
+    };
+    let read =
+        || crate::automation::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, session));
+    match read().await {
+        Ok(found) => SessionLocationLookup::Found(to_loc(found)),
+        Err((axum::http::StatusCode::NOT_FOUND, _)) => SessionLocationLookup::Missing,
+        Err(_) => {
+            if !app.native.current(endpoint) {
+                return SessionLocationLookup::Missing;
             }
-            Some(Location::Foreign) => return SessionLocationLookup::Found(CachedLocation::ForeignWorkspace),
-            Some(Location::Missing) => return SessionLocationLookup::Missing,
-            None if !app.native.current(endpoint) => return SessionLocationLookup::Missing,
-            None => {}
-        };
+            match read().await {
+                Ok(found) => SessionLocationLookup::Found(to_loc(found)),
+                Err((axum::http::StatusCode::NOT_FOUND, _)) => SessionLocationLookup::Missing,
+                Err(_) => SessionLocationLookup::Unresolved,
+            }
+        }
     }
-    SessionLocationLookup::Unresolved
 }
 
 async fn check_event_ownership(
@@ -93,7 +98,6 @@ pub(super) async fn route(
     received: (Instant, i64),
     generation: u64,
     app_generation: u64,
-    placement_revision: u64,
     lease: Arc<BytesLease>,
 ) {
     let kind = event["type"].as_str().unwrap_or_default();
@@ -103,21 +107,15 @@ pub(super) async fn route(
         .filter(|s| *s != "global" && crate::opencode::valid_id(s));
     let form = form_id(kind, &event["data"]);
     let mut resolved = routes.location(generation, kind, session, &event);
-    if let Some(sid) = session
-        && !matches!(kind, "session.deleted" | "session.moved")
-        && let Some(location) = Location::from_native(&event["location"])
-    {
-        let mut tracker = app.session_placement.lock().unwrap();
-        if !tracker.changed(placement_revision, sid) {
-            tracker.locations.record(&endpoint, sid, location, false);
-        }
-    }
     let mut unresolved_session = false;
     if resolved.is_none()
         && let Some(session) = session
     {
-        match resolve_session_location(app, &endpoint, session, placement_revision).await {
+        match resolve_session_location(app, &endpoint, session).await {
             SessionLocationLookup::Found(loc) => {
+                if kind != "session.deleted" {
+                    routes.learn(generation, session, loc.clone());
+                }
                 if let Some(fid) = form {
                     routes.learn_form(generation, kind, fid, loc.clone());
                 }
@@ -255,9 +253,6 @@ pub(super) async fn deliver(
             }
             if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
                 break;
-            }
-            if owns_destination {
-                Proofs::warm_checkout(app, &workspace, &endpoint, Arc::from(destination.as_str()));
             }
             let send = {
                 let store = app.inner.lock().unwrap();
@@ -408,11 +403,6 @@ pub(super) async fn deliver(
                 }
             } else if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
                 break;
-            }
-            if kind == "session.created"
-                && let Some(dir) = directory.clone()
-            {
-                Proofs::warm_checkout(app, &workspace, &endpoint, dir);
             }
             {
                 let store = app.inner.lock().unwrap();

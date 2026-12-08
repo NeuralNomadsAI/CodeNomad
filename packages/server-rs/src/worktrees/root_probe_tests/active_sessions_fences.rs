@@ -566,7 +566,6 @@ async fn active_sessions_warm_from_one_batch_and_point_read_unlisted_ids() {
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
-    h.app.session_placement_stream(&h.app.native.endpoint().unwrap(), true);
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     tokio::time::timeout(Duration::from_secs(3), async {

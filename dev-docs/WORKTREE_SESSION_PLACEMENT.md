@@ -51,12 +51,12 @@ Implementation:
   checkout, common Git directory and current filesystem identity through a bounded
   point read. Sibling checkout enumeration belongs to the worktree inventory and
   placement controls, which retain their bounded response reads.
-- Active-session pages join a background-refreshed native activity snapshot
-  to the session-location cache shared with the event relay. Native execution
-  transitions update the snapshot at ingress. Native creation and move events establish
-  placement at ingress; deletion, brokered mutations and stream gaps revoke
-  it. A bounded background queue resolves misses in a native list page, then by
-  exact ID. The display separately reuses watched physical ownership proofs
+- Active-session pages read a native HTTP activity snapshot in the background,
+  even without SSE. The display's placement cache expires after 30 seconds;
+  move/delete notifications, brokered mutations and stream gaps revoke it sooner.
+  A rotating, bounded background queue resolves misses in a native list page,
+  then by exact ID. Worktree list requests can start the bounded checkout proofs
+  before activity is read. The activity display reuses watched physical ownership proofs
   per workspace and directory, fenced by checkout identity, authority revisions
   and deletion fences. Pages return the verified subset immediately; only a
   complete traversal can reconcile absent activity. Strict unpaginated reads

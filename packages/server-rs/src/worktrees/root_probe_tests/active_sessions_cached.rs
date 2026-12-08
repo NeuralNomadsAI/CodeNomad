@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -40,50 +40,55 @@ async fn page_after(h: &Harness, after: Option<&str>) -> Value {
 }
 
 #[tokio::test]
-async fn active_pages_keep_verified_rows_with_a_slow_miss_and_revoke_placements_on_move() {
+async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     let h = Harness::new("cached-activity", false, false).await;
     let started = Arc::new(Notify::new());
     let finish = Arc::new(Notify::new());
-    let release_activity = Arc::new(Notify::new());
-    let first_refresh = Arc::new(AtomicBool::new(true));
+    let activity_reads = Arc::new(AtomicUsize::new(0));
+    let seeded = Arc::new(AtomicBool::new(false));
+    let silent_read = Arc::new(Notify::new());
+    let silent_finish = Arc::new(Notify::new());
+    let moved = Arc::new(AtomicBool::new(false));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
-    let endpoint = h.app.native.endpoint().unwrap();
-    h.app.session_placement_stream(&endpoint, true);
-
     let directory = h.fixture.root.clone();
-    let mut active = serde_json::Map::new();
-    for i in 0..100 {
-        let id = format!("ses_{i:03}");
-        let event = json!({"type":"session.created","data":{"sessionID":id,"location":{"directory":directory}}});
-        h.app.observe_session_location(&endpoint, &event);
-        h.app.active_inventory.observe(&endpoint, &json!({"type":"session.execution.started","data":{"sessionID":id}}));
-        active.insert(id, json!({"type":"running"}));
-    }
-    h.app
-        .active_inventory
-        .observe(&endpoint, &json!({"type":"session.execution.started","data":{"sessionID":"ses_slow"}}));
+    let rows: Vec<_> =
+        (0..100).map(|i| json!({"id":format!("ses_{i:03}"),"location":{"directory":directory}})).collect();
+    let mut active: serde_json::Map<_, _> =
+        (0..100).map(|i| (format!("ses_{i:03}"), json!({"type":"running"}))).collect();
     active.insert("ses_slow".into(), json!({"type":"running"}));
     let router = Router::new().fallback(any({
-        let (started, finish, release_activity) = (started.clone(), finish.clone(), release_activity.clone());
+        let (started, finish) = (started.clone(), finish.clone());
+        let (silent_read, silent_finish) = (silent_read.clone(), silent_finish.clone());
+        let (moved, seeded) = (moved.clone(), seeded.clone());
         move |req: Request<Body>| {
-            let (active, started, finish, directory) =
-                (active.clone(), started.clone(), finish.clone(), directory.clone());
-            let (release_activity, first_refresh) = (release_activity.clone(), first_refresh.clone());
+            let (active, rows, started, finish) = (active.clone(), rows.clone(), started.clone(), finish.clone());
+            let (silent_read, silent_finish) = (silent_read.clone(), silent_finish.clone());
+            let (activity_reads, moved, seeded) = (activity_reads.clone(), moved.clone(), seeded.clone());
             async move {
                 match req.uri().path() {
                     "/api/session/active" => {
-                        if first_refresh.swap(false, Ordering::AcqRel) {
-                            release_activity.notified().await;
+                        match activity_reads.fetch_add(1, Ordering::AcqRel) {
+                            0 => return Status::SERVICE_UNAVAILABLE.into_response(),
+                            1 => tokio::time::sleep(Duration::from_millis(4100)).await,
+                            _ if seeded.load(Ordering::Acquire) => {}
+                            _ => return Status::SERVICE_UNAVAILABLE.into_response(),
                         }
                         Json(json!({"data":active})).into_response()
                     }
                     "/api/session/ses_slow" => {
-                        started.notify_one();
-                        finish.notified().await;
-                        Json(json!({"data":{"id":"ses_slow","location":{"directory":directory}}})).into_response()
+                        if !moved.load(Ordering::Acquire) {
+                            started.notify_one();
+                            finish.notified().await;
+                        }
+                        Json(json!({"data":{"id":"ses_slow","location":{"directory":"/elsewhere","workspaceID":"ws_remote"}}})).into_response()
                     }
-                    "/api/session" => Json(json!({"data":[],"cursor":{"next":null}})).into_response(),
+                    "/api/session/ses_002" => {
+                        silent_read.notify_one();
+                        silent_finish.notified().await;
+                        Json(json!({"data":{"id":"ses_002","location":{"directory":"/elsewhere","workspaceID":"ws_remote"}}})).into_response()
+                    }
+                    "/api/session" => Json(json!({"data":rows,"cursor":{"next":null}})).into_response(),
                     path => panic!("unexpected native point lookup: {path}"),
                 }
             }
@@ -92,8 +97,7 @@ async fn active_pages_keep_verified_rows_with_a_slow_miss_and_revoke_placements_
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     assert_eq!(page(&h).await["incomplete"], true);
-    tokio::time::timeout(Duration::from_secs(3), started.notified()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             let snapshot = page(&h).await;
             if snapshot["data"].as_object().unwrap().len() == 100 {
@@ -105,19 +109,27 @@ async fn active_pages_keep_verified_rows_with_a_slow_miss_and_revoke_placements_
     })
     .await
     .expect("verified sessions must be usable while the point lookup is blocked");
-
-    for id in ["ses_000", "ses_slow"] {
-        h.app.observe_session_location(
-            &endpoint,
-            &json!({
-                "type":"session.moved",
-                "location":{"directory":h.fixture.root},
-                "data":{"sessionID":id,"location":{"directory":"/elsewhere","workspaceID":"ws_remote"}}
-            }),
-        );
-    }
+    seeded.store(true, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(3), started.notified()).await.unwrap();
+    h.app.note_session_placement_change(Some("ses_slow"));
+    moved.store(true, Ordering::Release);
     finish.notify_one();
-    release_activity.notify_one();
+    h.app.session_placement.lock().unwrap().locations.expire("ses_002");
+    let expired = page(&h).await;
+    assert!(expired["data"].get("ses_002").is_none());
+    assert_eq!(expired["data"].as_object().unwrap().len(), 99);
+    assert_eq!(expired["incomplete"], true);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !tokio::select! {
+            _ = silent_read.notified() => true,
+            _ = tokio::time::sleep(Duration::from_millis(20)) => false,
+        } {
+            page(&h).await;
+        }
+    })
+    .await
+    .unwrap();
+    silent_finish.notify_one();
     let snapshot = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let snapshot = page(&h).await;
@@ -130,22 +142,19 @@ async fn active_pages_keep_verified_rows_with_a_slow_miss_and_revoke_placements_
     .await
     .unwrap();
     assert_eq!(snapshot["data"].as_object().unwrap().len(), 99);
-    assert!(snapshot["data"].get("ses_000").is_none());
+    assert!(snapshot["data"].get("ses_002").is_none());
     assert!(snapshot["data"].get("ses_slow").is_none());
     assert_eq!(snapshot["incomplete"], Value::Null);
 
     let cursor = h.app.issue_active_cursor(h.ws.id, "ses_049".into(), h.app.session_placement_snapshot());
-    h.app.observe_session_location(
-        &endpoint,
-        &json!({"type":"session.moved","data":{"sessionID":"ses_000","location":{"directory":h.fixture.root}}}),
-    );
+    h.app.note_session_placement_change(Some("ses_000"));
     let later = page_after(&h, Some(&cursor)).await;
     assert_eq!(later["data"].as_object().unwrap().len(), 50);
     assert_eq!(later["incomplete"], true, "an older prefix was invalidated despite a verified tail");
 
-    h.app.observe_session_location(&endpoint, &json!({"type":"session.deleted","data":{"sessionID":"ses_001"}}));
+    h.app.note_session_placement_change(Some("ses_001"));
     assert!(page(&h).await["data"].get("ses_001").is_none());
-    h.app.session_placement_stream(&endpoint, false);
+    h.app.inner.lock().unwrap().status = "error";
     let snapshot = page(&h).await;
     assert_eq!(snapshot["data"], json!({}));
     assert_eq!(snapshot["incomplete"], true);
@@ -153,17 +162,9 @@ async fn active_pages_keep_verified_rows_with_a_slow_miss_and_revoke_placements_
 }
 
 #[tokio::test]
-async fn cached_checkout_is_revoked_when_its_git_marker_disappears() {
+async fn active_sessions_cached_checkout_is_revoked_when_its_git_marker_disappears() {
     let h = Harness::new("cached-checkout-revocation", true, true).await;
-    let endpoint = h.app.native.endpoint().unwrap();
-    h.app.session_placement_stream(&endpoint, true);
     let linked = h.linked.as_ref().unwrap();
-    h.app.observe_session_location(
-        &endpoint,
-        &json!({
-            "type":"session.created","data":{"sessionID":"ses_linked","location":{"directory":linked}}
-        }),
-    );
 
     tokio::time::timeout(Duration::from_secs(15), async {
         while page(&h).await["data"].get("ses_linked").is_none() {
@@ -180,4 +181,41 @@ async fn cached_checkout_is_revoked_when_its_git_marker_disappears() {
     })
     .await
     .expect("watcher did not revoke the cached checkout proof");
+}
+
+#[tokio::test]
+async fn active_sessions_evict_checkout_when_endpoint_retires_during_verification() {
+    use crate::opencode::proxy::active_sessions::cached::Proofs;
+
+    let h = Harness::new("cached-checkout-retirement", true, true).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let started = Arc::new(Notify::new());
+    let router = Router::new().fallback(any({
+        let started = started.clone();
+        move || {
+            let started = started.clone();
+            async move {
+                started.notify_one();
+                std::future::pending::<Status>().await
+            }
+        }
+    }));
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let endpoint = h.app.native.endpoint().unwrap();
+    let linked: Arc<str> = Arc::from(h.linked.as_ref().unwrap().to_str().unwrap());
+    Proofs::warm_checkout(&h.app, &h.ws, &endpoint, linked.clone());
+    tokio::time::timeout(Duration::from_secs(8), started.notified()).await.unwrap();
+    assert!(h.app.active_checkout_proofs.has_checkout(h.id, linked.clone()));
+
+    let replacement = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(replacement.local_addr().unwrap());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while h.app.active_checkout_proofs.has_checkout(h.id, linked.clone()) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the cancelled proof should release its cache entry");
+    task.abort();
 }

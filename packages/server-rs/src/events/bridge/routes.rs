@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::{App, Shared, shared::panic_guard::Lock};
 
 /// A session's directory from its last located event or native read (TS `sessionLocations`).
+const LOCATION_TTL: Duration = Duration::from_secs(2);
 /// Bound for PTY/shell/form location caches (no TTL, matching TS `ptyLocations`/`shellLocations`/`formLocations`:
 /// entries live until their terminal event, reconnect reset, or LRU eviction at the cap).
 pub(super) const ENTITY_LOCATION_LIMIT: usize = 1024;
@@ -106,6 +107,7 @@ impl EntityLocations {
 
 #[derive(Default)]
 pub(super) struct LocationCaches {
+    pub(super) sessions: HashMap<String, (Instant, CachedLocation)>,
     pty: EntityLocations,
     shell: EntityLocations,
     form: EntityLocations,
@@ -113,6 +115,7 @@ pub(super) struct LocationCaches {
 
 impl LocationCaches {
     fn clear(&mut self) {
+        self.sessions.clear();
         self.pty.clear();
         self.shell.clear();
         self.form.clear();
@@ -162,7 +165,7 @@ pub(super) struct Routes {
 }
 
 impl Routes {
-    /// Clears entity directories for a new SSE subscription while preserving `held`
+    /// Clears cached session directories for a new SSE subscription while preserving `held`
     /// recipients (so `session.moved` after reconnect still notifies the old workspace, TS
     /// `instance-events.ts:143-147, 282-309`) and bumps the generation so late workers from an
     /// earlier subscription cannot repopulate stale locations.
@@ -259,7 +262,7 @@ impl Routes {
             }
         }
     }
-    /// The location an event is routed by: its envelope's, else cached PTY/shell/form
+    /// The location an event is routed by: its envelope's, else cached PTY/shell/form/session
     /// locations or `info.cwd` fallbacks. Preserves native `workspaceID` selectors so events for
     /// foreign workspaces are never delivered to local workspaces (TS `instance-events.ts:288-324`).
     pub(super) fn location(
@@ -289,13 +292,29 @@ impl Routes {
             return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
         }
         let caches = &mut guard.1;
+        let now = Instant::now();
+        if let Some(sid) = session
+            && matches!(kind, "session.moved" | "session.deleted")
+        {
+            caches.sessions.remove(sid);
+        }
         let resolved = located
             .or_else(|| pty.and_then(|id| caches.pty.get(id)))
             .or_else(|| pty_info_location(kind, data))
             .or_else(|| shell.and_then(|id| caches.shell.get(id)))
             .or_else(|| shell_info_location(kind, data))
-            .or_else(|| form.and_then(|id| caches.form.get(id)));
+            .or_else(|| form.and_then(|id| caches.form.get(id)))
+            .or_else(|| {
+                session.filter(|_| !matches!(kind, "session.moved" | "session.deleted")).and_then(|sid| {
+                    caches.sessions.get(sid).filter(|(until, _)| *until > now).map(|(_, loc)| loc.clone())
+                })
+            });
         if let Some(loc) = &resolved {
+            if let Some(sid) = session
+                && !matches!(kind, "session.moved" | "session.deleted")
+            {
+                Self::cache(&mut caches.sessions, sid, loc.clone(), now);
+            }
             if let Some(id) = pty {
                 if kind == "pty.deleted" {
                     caches.pty.remove(id);
@@ -320,6 +339,12 @@ impl Routes {
         }
         resolved
     }
+    pub(super) fn learn(&self, generation: u64, session: &str, loc: CachedLocation) {
+        let mut guard = self.locations.lock().unwrap();
+        if guard.0 == generation {
+            Self::cache(&mut guard.1.sessions, session, loc, Instant::now());
+        }
+    }
     pub(super) fn learn_form(&self, generation: u64, kind: &str, form: &str, loc: CachedLocation) {
         let mut guard = self.locations.lock().unwrap();
         if guard.0 == generation {
@@ -329,6 +354,16 @@ impl Routes {
                 guard.1.form.insert(form, loc);
             }
         }
+    }
+
+    fn cache(cache: &mut HashMap<String, (Instant, CachedLocation)>, session: &str, loc: CachedLocation, now: Instant) {
+        if cache.len() >= SESSION_RECIPIENT_LIMIT && !cache.contains_key(session) {
+            cache.retain(|_, (until, _)| *until > now);
+            if cache.len() >= SESSION_RECIPIENT_LIMIT {
+                return;
+            }
+        }
+        cache.insert(session.to_owned(), (now + LOCATION_TTL, loc));
     }
 }
 

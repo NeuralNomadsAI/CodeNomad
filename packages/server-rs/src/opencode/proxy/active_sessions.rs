@@ -232,7 +232,7 @@ fn is_checkout_revocation_event(event: &notify::Event, watched_roots: &[PathBuf]
 
 #[cfg(test)]
 #[test]
-fn checkout_markers_only_revoke_the_watched_checkout() {
+fn active_sessions_checkout_markers_only_revoke_the_watched_checkout() {
     let git = PathBuf::from("fixture").join("project").join(".git");
     let modification = |path| {
         notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Data(notify::event::DataChange::Content)))
@@ -517,6 +517,7 @@ pub(super) async fn handle_active_sessions(
     let total_deadline = deadlines.total;
     let filter_deadline = deadlines.filter;
     let placement_deadline = deadlines.placement;
+    let active_stream = active_paginated.then(|| app.active_stream());
 
     let ws_closed = || workspace_closed_guard(app.clone(), id.clone(), workspace.id, workspace.path.clone());
 
@@ -530,8 +531,8 @@ pub(super) async fn handle_active_sessions(
             body.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
         }
     };
-    if active_paginated {
-        return cached::project(app, workspace, endpoint, principal, native, active_after.as_deref());
+    if let Some(stream) = active_stream {
+        return cached::project(app, workspace, endpoint, principal, native, active_after.as_deref(), stream);
     }
 
     enum ActiveOutcome {

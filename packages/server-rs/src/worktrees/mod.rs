@@ -199,7 +199,16 @@ pub async fn list(
     let mode =
         if input.fresh.as_deref() == Some("true") { inventory::ReadMode::Fresh } else { inventory::ReadMode::Cached };
     let git = match inventory::http_list(&app, &workspace, mode).await? {
-        inventory::HttpSnapshot::Git(catalogue) => return Ok(Json(catalogue.response()).into_response()),
+        inventory::HttpSnapshot::Git(catalogue) => {
+            // Warm the activity list from the directories the caller just requested.
+            // The catalogue supplies candidates; each cached proof still checks live ownership.
+            crate::opencode::proxy::active_sessions::cached::Proofs::warm_listed_checkouts(
+                &app,
+                &workspace,
+                catalogue.trees.iter().filter(|tree| !tree.nested_missing).map(|tree| tree.service.as_str()),
+            );
+            return Ok(Json(catalogue.response()).into_response());
+        }
         inventory::HttpSnapshot::NonGit => true,
         inventory::HttpSnapshot::MissingGit => false,
     };

@@ -110,6 +110,12 @@ impl SessionPlacementTracker {
             || self.in_flight.contains_key(session)
             || self.by_session.get(session).is_some_and(|rev| *rev > since)
     }
+
+    pub(crate) fn track_display(&mut self, endpoint: &Arc<crate::opencode::Endpoint>, stream: (u64, &'static str)) {
+        if self.locations.set_source(endpoint, stream) {
+            PlacementMutationGuard::bump_locked(self, None);
+        }
+    }
 }
 
 /// RAII guard fencing brokered session moves/deletes through `/api/session/active` publication
@@ -284,55 +290,15 @@ impl App {
         let inner = self.inner.lock().unwrap();
         inner.workspaces.iter().find(|w| w.status == "ready").or_else(|| inner.workspaces.first()).cloned()
     }
-    #[cfg(test)]
     pub fn note_session_placement_change(&self, session_id: Option<&str>) {
         let mut tracker = self.session_placement.lock().unwrap();
         PlacementMutationGuard::bump_locked(&mut tracker, session_id);
         drop(tracker);
         self.session_placement_changed.notify_waiters();
     }
-    pub(crate) fn session_placement_stream(&self, endpoint: &Arc<crate::opencode::Endpoint>, connected: bool) {
-        let mut tracker = self.session_placement.lock().unwrap();
-        if connected || tracker.locations.tracks(endpoint) {
-            PlacementMutationGuard::bump_locked(&mut tracker, None);
-            tracker.locations.source(connected.then_some(endpoint));
-            drop(tracker);
-            self.active_inventory.reset(endpoint, connected);
-            self.session_placement_changed.notify_waiters();
-        }
-    }
-
-    pub(crate) fn observe_session_location(&self, endpoint: &Arc<crate::opencode::Endpoint>, event: &Value) {
-        use crate::opencode::session_placement::Location;
-
-        let kind = event["type"].as_str().unwrap_or_default();
-        if !matches!(kind, "session.created" | "session.moved" | "session.deleted") {
-            return;
-        }
-        let data = &event["data"];
-        let sid = data["sessionID"]
-            .as_str()
-            .or_else(|| data["session"]["id"].as_str())
-            .or_else(|| data["id"].as_str())
-            .filter(|sid| *sid != "global" && crate::opencode::valid_id(sid));
-        if kind == "session.created" && sid.is_none() {
-            return;
-        }
-        let mut tracker = self.session_placement.lock().unwrap();
-        PlacementMutationGuard::bump_locked(&mut tracker, sid);
-        if kind != "session.deleted"
-            && let Some(sid) = sid
-            && let Some(location) = Location::from_native(&data["location"]).or_else(|| {
-                // A move's envelope can name the source; only its payload names the destination.
-                (kind == "session.created" && data["location"].is_null())
-                    .then(|| Location::from_native(&event["location"]))
-                    .flatten()
-            })
-        {
-            tracker.locations.record(endpoint, sid, location, true);
-        }
-        drop(tracker);
-        self.session_placement_changed.notify_waiters();
+    pub(crate) fn active_stream(&self) -> (u64, &'static str) {
+        let inventory = self.inner.lock().unwrap();
+        (inventory.generation, inventory.status)
     }
     pub fn begin_session_placement_mutation(&self, session_id: Option<&str>) -> PlacementMutationGuard<'_> {
         let mut tracker = self.session_placement.lock().unwrap();
