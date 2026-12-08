@@ -104,22 +104,27 @@ impl Proofs {
 
     #[cfg(test)]
     pub(crate) fn warm_checkout(app: &Shared, workspace: &Workspace, endpoint: &Arc<Endpoint>, dir: Arc<str>) {
-        Self::checkout(app, workspace, endpoint, dir);
+        Self::checkout(app, workspace, endpoint, dir, None);
     }
 
-    pub(crate) fn warm_listed_checkouts<'a>(
+    pub(crate) fn warm_listed_checkouts(
         app: &Shared,
         workspace: &Workspace,
-        directories: impl Iterator<Item = &'a str>,
+        endpoint: &Arc<Endpoint>,
+        proofs: impl Iterator<Item = OwnedProof>,
     ) {
-        if let Some(endpoint) = app.native.endpoint().filter(|endpoint| app.native.current(endpoint)) {
-            for dir in directories.take(CHECKOUT_CONCURRENCY) {
-                Self::checkout(app, workspace, &endpoint, Arc::from(dir));
-            }
+        for proof in proofs.take(CHECKOUT_CONCURRENCY) {
+            Self::checkout(app, workspace, endpoint, Arc::from(proof.directory()), Some(proof));
         }
     }
 
-    fn checkout(app: &Shared, workspace: &Workspace, endpoint: &Arc<Endpoint>, dir: Arc<str>) -> Coverage {
+    fn checkout(
+        app: &Shared,
+        workspace: &Workspace,
+        endpoint: &Arc<Endpoint>,
+        dir: Arc<str>,
+        listed: Option<OwnedProof>,
+    ) -> Coverage {
         let cache = &app.active_checkout_proofs;
         let revision = worktrees::event_inventory_revision(app, workspace.id);
         let key = (workspace.id, dir.clone());
@@ -160,9 +165,12 @@ impl Proofs {
             settled: None,
             pending: true,
         });
-        let previous = entry.settled.as_ref().and_then(|(_, _, coverage)| match coverage {
-            Coverage::Owned(proof) if entry.endpoint.ptr_eq(&source) => Some(proof.proof.clone()),
-            _ => None,
+        let discover = listed.is_none();
+        let previous = listed.or_else(|| {
+            entry.settled.as_ref().and_then(|(_, _, coverage)| match coverage {
+                Coverage::Owned(proof) if entry.endpoint.ptr_eq(&source) => Some(proof.proof.clone()),
+                _ => None,
+            })
         });
         if !entry.endpoint.ptr_eq(&source) {
             entry.settled = None;
@@ -177,7 +185,7 @@ impl Proofs {
             let read = tokio::select! {
                 _ = app.native.wait_retired(&endpoint) => None,
                 _ = super::workspace_closed_guard(app.clone(), workspace.id.to_string(), workspace.id, workspace.path.clone()) => None,
-                proof = tokio::time::timeout(CHECKOUT_BUDGET, prove(&app, &workspace, &dir, previous)) => proof.ok(),
+                proof = tokio::time::timeout(CHECKOUT_BUDGET, prove(&app, &workspace, &dir, previous, discover)) => proof.ok(),
             };
             if crate::bench::fixture_route_tracing() {
                 let result = match &read {
@@ -271,7 +279,7 @@ impl Proofs {
                     if let Some(Location::Directory(dir)) =
                         session_placement::lookup(app, endpoint, &id, revision).await
                     {
-                        Self::checkout(app, workspace, endpoint, dir);
+                        Self::checkout(app, workspace, endpoint, dir, None);
                     }
                 }
             }))
@@ -305,13 +313,22 @@ fn active_sessions_rotate_past_persistent_placement_misses() {
     assert_eq!(next.len(), PAGE_LIMIT);
 }
 
-async fn prove(app: &Shared, workspace: &Workspace, dir: &str, previous: Option<OwnedProof>) -> ((u64, u64), Coverage) {
+async fn prove(
+    app: &Shared,
+    workspace: &Workspace,
+    dir: &str,
+    previous: Option<OwnedProof>,
+    discover: bool,
+) -> ((u64, u64), Coverage) {
     let before = worktrees::event_inventory_revision(app, workspace.id);
     if let Some(proof) = previous
         && proof.authority().is_none_or(|authority| authority.current(app))
         && let Some(proof) = watch(app, proof).await
     {
         return (before, Coverage::Owned(proof));
+    }
+    if !discover {
+        return (before, Coverage::Unknown);
     }
     let coverage = match worktrees::active_checkout_proof(app, workspace, dir).await {
         Ok(Some(proof)) => watch(app, proof).await.map_or(Coverage::Unknown, Coverage::Owned),
@@ -390,7 +407,9 @@ pub(super) fn project(
         }
         match placement {
             Some(session_placement::Placement { location: Location::Directory(dir), expires }) => {
-                match ownership.entry(dir.clone()).or_insert_with(|| Proofs::checkout(&app, &workspace, &endpoint, dir))
+                match ownership
+                    .entry(dir.clone())
+                    .or_insert_with(|| Proofs::checkout(&app, &workspace, &endpoint, dir, None))
                 {
                     Coverage::Owned(proof) => {
                         verified.insert(id.clone(), (proof.clone(), expires));

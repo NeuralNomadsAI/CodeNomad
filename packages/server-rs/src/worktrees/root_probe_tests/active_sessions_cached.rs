@@ -165,6 +165,14 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
 async fn active_sessions_cached_checkout_is_revoked_when_its_git_marker_disappears() {
     let h = Harness::new("cached-checkout-revocation", true, true).await;
     let linked = h.linked.as_ref().unwrap();
+    crate::worktrees::list(
+        State(h.app.clone()),
+        axum::extract::Path(h.id.to_string()),
+        Ok(axum::extract::Query(crate::worktrees::Input { fresh: None })),
+    )
+    .await
+    .unwrap();
+    let worktree_reads = h.native_calls("native GET /api/worktree");
 
     tokio::time::timeout(Duration::from_secs(15), async {
         while page(&h).await["data"].get("ses_linked").is_none() {
@@ -173,6 +181,7 @@ async fn active_sessions_cached_checkout_is_revoked_when_its_git_marker_disappea
     })
     .await
     .expect("linked checkout proof did not settle");
+    assert_eq!(h.native_calls("native GET /api/worktree"), worktree_reads, "priming reuses the verified catalogue");
     std::fs::remove_file(linked.join(".git")).unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         while page(&h).await["data"].get("ses_linked").is_some() {

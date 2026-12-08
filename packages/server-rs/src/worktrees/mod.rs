@@ -200,13 +200,31 @@ pub async fn list(
         if input.fresh.as_deref() == Some("true") { inventory::ReadMode::Fresh } else { inventory::ReadMode::Cached };
     let git = match inventory::http_list(&app, &workspace, mode).await? {
         inventory::HttpSnapshot::Git(catalogue) => {
-            // Warm the activity list from the directories the caller just requested.
-            // The catalogue supplies candidates; each cached proof still checks live ownership.
-            crate::opencode::proxy::active_sessions::cached::Proofs::warm_listed_checkouts(
-                &app,
-                &workspace,
-                catalogue.trees.iter().filter(|tree| !tree.nested_missing).map(|tree| tree.service.as_str()),
-            );
+            if let Some(endpoint) = app.native.endpoint() {
+                let authority = ownership::DirectoryAuthority::capture(&app, &workspace);
+                let stamp = app.linked_events.lock().unwrap().stamp();
+                if inventory::current_http_catalogue(&app, workspace.id, &endpoint, &catalogue) {
+                    let proofs = catalogue.trees.iter().filter_map(|tree| {
+                        let directory = std::path::Path::new(&tree.service);
+                        (!tree.nested_missing
+                            && crate::files::paths::local_absolute(&tree.service)
+                            && crate::files::paths::under(&app.scope, directory)
+                            && tree.path.starts_with(&app.scope))
+                        .then(|| OwnedProof::Linked {
+                            directory: tree.service.clone(),
+                            root: workspace.path.clone(),
+                            tree: tree.clone(),
+                            root_tree: catalogue.get("root").ok().cloned(),
+                            stamp,
+                            project: catalogue.project.clone(),
+                            authority,
+                        })
+                    });
+                    crate::opencode::proxy::active_sessions::cached::Proofs::warm_listed_checkouts(
+                        &app, &workspace, &endpoint, proofs,
+                    );
+                }
+            }
             return Ok(Json(catalogue.response()).into_response());
         }
         inventory::HttpSnapshot::NonGit => true,

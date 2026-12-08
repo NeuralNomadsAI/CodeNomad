@@ -434,6 +434,22 @@ pub(in crate::worktrees) fn authority_revision(app: &App, workspace_id: Uuid) ->
 }
 
 pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
+    warm_http_entry(app, workspace_id, |_| true)
+}
+
+pub(in crate::worktrees) fn current_http_catalogue(
+    app: &App,
+    workspace_id: Uuid,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    catalogue: &Arc<Catalogue>,
+) -> bool {
+    warm_http_entry(app, workspace_id, |entry| {
+        entry.endpoint.as_ref().is_some_and(|source| Arc::ptr_eq(source, endpoint))
+            && matches!(&entry.value, Some(HttpSnapshot::Git(cached)) if Arc::ptr_eq(cached, catalogue))
+    })
+}
+
+fn warm_http_entry(app: &App, workspace_id: Uuid, accept: impl FnOnce(&HttpEntry) -> bool) -> bool {
     let cache = app.linked_events.lock().unwrap();
     cache.http_entries.get(&(workspace_id, HttpLane::Discovery)).is_some_and(|entry| {
         entry.value.is_some()
@@ -442,6 +458,7 @@ pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
             && !entry.require_validation
             && entry.at.elapsed() < MAX_AGE
             && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+            && accept(entry)
     })
 }
 

@@ -55,8 +55,8 @@ Implementation:
   even without SSE. The display's placement cache expires after 30 seconds;
   move/delete notifications, brokered mutations and stream gaps revoke it sooner.
   A rotating, bounded background queue resolves misses in a native list page,
-  then by exact ID. Worktree list requests can start the bounded checkout proofs
-  before activity is read. The activity display reuses watched physical ownership proofs
+  then by exact ID. A current worktree catalogue can seed the bounded checkout
+  proofs without another native read. The activity display reuses watched physical ownership proofs
   per workspace and directory, fenced by checkout identity, authority revisions
   and deletion fences. Pages return the verified subset immediately; only a
   complete traversal can reconcile absent activity. Strict unpaginated reads
