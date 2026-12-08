@@ -10,6 +10,7 @@ use std::{
     fs, io,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -29,10 +30,11 @@ impl Namespace {
     }
 }
 
-/// The policy's decision (the reference's `{ kind: "none" }` has no caller here).
+/// The policy's decision under the repository lock.
 pub enum Mutation<T> {
     Save(Entry, T),
     Delete(String, T),
+    Unchanged(T),
 }
 
 /// `JSON.stringify` of a flat object in the given key order.
@@ -126,8 +128,12 @@ fn read_bounded(file: &Path) -> Result<Option<String>> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(fail(Code::Malformed, "Memory file is too large"));
     }
+    decode_text(bytes).map(Some)
+}
+
+fn decode_text(bytes: Vec<u8>) -> Result<String> {
     let text = String::from_utf8(bytes).map_err(|_| fail(Code::Malformed, "Invalid memory encoding"))?;
-    Ok(Some(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text)))
+    Ok(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))
 }
 
 fn temporary_name(name: &str) -> bool {
@@ -144,12 +150,23 @@ pub struct Store {
     pub base: PathBuf,
     pub directory: PathBuf,
     git: MemoryGit,
+    notify_commit: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Store {
     pub fn new(base: &Path) -> Store {
         let directory = base.join("memory");
-        Store { base: base.to_path_buf(), git: MemoryGit { directory: directory.clone() }, directory }
+        Store {
+            base: base.to_path_buf(),
+            git: MemoryGit { directory: directory.clone() },
+            directory,
+            notify_commit: None,
+        }
+    }
+
+    pub fn with_commit_notifier(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify_commit = Some(Arc::new(notify));
+        self
     }
     fn journal(&self) -> PathBuf {
         self.directory.join(".transaction.json")
@@ -165,6 +182,16 @@ impl Store {
     }
     fn scope_dir(&self, scope: &str) -> PathBuf {
         scope.split('/').fold(self.directory.clone(), |p, s| p.join(s))
+    }
+
+    /// Confirm a retry against the committed entry while deciding the mutation.
+    pub async fn is_committed(&self, namespace: &Namespace, entry: &Entry) -> Result<bool> {
+        let relative = format!("{}/{}.md", Self::scope_path(namespace)?, entry.id);
+        Ok(self
+            .git
+            .committed_file(&relative, MAX_FILE_BYTES)
+            .await?
+            .is_some_and(|bytes| decode_text(bytes).and_then(|text| yaml::decode_entry(&text)).as_ref() == Ok(entry)))
     }
 
     pub async fn list(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> Result<Vec<Entry>> {
@@ -232,7 +259,7 @@ impl Store {
         .unwrap_or(false)
     }
 
-    /// `mutate(namespace, decide)`: the decision and its commit share the repository lock.
+    /// The decision and its commit share the repository lock.
     pub async fn mutate<T, F, Fut>(
         &self,
         namespace: &Namespace,
@@ -256,6 +283,7 @@ impl Store {
             let mutation = decide(entries.clone()).await?;
             check(cancel)?;
             let (id, content, result) = match mutation {
+                Mutation::Unchanged(result) => return Ok(result),
                 Mutation::Save(entry, result) => {
                     super::model::validate(&entry, Code::Invalid)?;
                     let encoded = yaml::encode_entry(&entry)?;
@@ -367,6 +395,10 @@ impl Store {
             return Err(e);
         }
         self.git.commit(file, transaction).await?;
+        // Recovery can publish a commit before the current request has its own outcome.
+        if let Some(notify) = &self.notify_commit {
+            notify();
+        }
         fs::remove_file(self.journal()).map_err(|_| storage())
     }
 

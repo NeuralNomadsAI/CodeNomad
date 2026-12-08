@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { createHash } from "node:crypto"
+import { projectMissionController } from "./project-control"
 import { MissionControl, MissionControlError } from "./control"
 import { MissionCreateNoEffectError } from "./control-error"
 import { stableToken } from "./receipt-identity"
@@ -485,6 +487,38 @@ test("active and ended independent actors prepare separate missions without chan
   assert.equal((await control.inspect(task.actorSessionId!, { missionID: next.id }, "read")).actor, null)
 })
 
+test("new reserved briefing requests are refused and a legacy receipt remains readable", async () => {
+  const f = fixture()
+  const mission = await f.start("custom")
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex")
+  const prefix = `codenomad-mission-project-controls/v1/${hash(mission.projectID)}/${hash(mission.id)}/`
+  const requestID = "auto:3", receiptKey = `${prefix}${hash(requestID)}`
+  const identity = { missionID: mission.id, expectedRevision: mission.revision }
+  await f.storage.set(receiptKey, { state: "pending", command: { tool: "control", input: { ...identity, action: "request-update", requestID } } })
+  await f.storage.set(`${prefix}pending`, receiptKey)
+  let stopped = false
+  const control = {
+    snapshot: () => f.control.snapshot(),
+    lifecycle: async ({ action }: { action: string }) => {
+      assert.equal(action, "stop")
+      stopped = true
+      return { mission: { ...mission, status: "stopped" } }
+    },
+  } as unknown as MissionControl
+  const command = projectMissionController({ projectID: mission.projectID, directory: "/repo", storage: f.storage, control,
+    current: () => {}, verify: async () => ({ verified: true }), update: async () => assert.fail("A receipt read must not resend") })
+  const run = (action: string, id: string) => command({ principal: { kind: "agent", sessionID: coordinator },
+    projectID: mission.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
+    command: { tool: "control", input: { ...identity, action, requestID: id } } })
+
+  for (const id of ["auto", requestID]) {
+    await assert.rejects(run("request-update", id), { name: "ZodError" })
+  }
+  assert.equal((await run("read", requestID)).receipt?.command.input.requestID, requestID)
+  assert.equal((await run("stop", "stop-legacy")).receipt?.state, "completed")
+  assert.equal(stopped, true)
+})
+
 test("descendants keep actual author provenance, read-only access and stable replay after their source finishes", async () => {
   let control!: MissionControl, calls = 0
   const f = fixture({ transport: { prepare: async (id, input) => {
@@ -518,6 +552,23 @@ test("descendants keep actual author provenance, read-only access and stable rep
   assert.notEqual(other.id, first.mission.id, "the same requestID from another author is independent")
   assert.equal(other.preparedBy!.coordinatorSessionId, parent)
   assert.equal((await control.inspect(child, { missionID: other.id }, "project")).mission?.id, other.id)
+})
+
+test("a fork of a completed coordinator prepares as its own conversation", async () => {
+  let control!: MissionControl
+  const f = fixture({ transport: { prepare: async (id, input) =>
+    control.create({ ...input, prepared: true, preparedBy: {
+      coordinatorSessionID: id, ...(input.missionID ? { missionID: input.missionID } : {}),
+    } }) } })
+  control = f.control
+  const source = await f.start("custom")
+  await control.report(coordinator, { missionID: source.id, outcome: "completed", summary: "Done", evidence: [], next: [], final: true })
+  const fork = "ses_fork"
+  f.sessions.set(fork, { ...f.sessions.get(coordinator)!, id: fork,
+    fork: { sessionID: coordinator }, metadata: { "codenomad.mission": { missionID: source.id } } })
+
+  const { mission } = await control.prepare(fork, { requestID: "fork-pilot", objective: "Pilot", template: "custom" })
+  assert.deepEqual(mission.preparedBy, { coordinatorSessionId: fork })
 })
 
 test("persisted source-scoped coordinator preparations retain replay and conflict identities", async () => {

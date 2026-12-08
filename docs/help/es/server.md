@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 De forma predeterminada, `codenomad-rs` sirve el paquete de interfaz WebAssembly desde `public/` junto al binario (o desde `Contents/Resources/public` dentro de un paquete `.app` de macOS). Pasa `--ui-dir <path>` para señalar otro directorio de paquete de interfaz.
 
-1. Abre la **Remote Connection URL** (o la **Local Connection URL**) indicada en un navegador en el anfitrión. Completa la [inicialización local](security.md) con el `CODENOMAD_BOOTSTRAP_TOKEN` indicado y guarda una contraseña persistente del servidor.
+1. Abre la **Local Connection URL** indicada en un navegador en el anfitrión. Completa la [inicialización local](security.md) con el `CODENOMAD_BOOTSTRAP_TOKEN` indicado y guarda una contraseña persistente del servidor.
 2. En inicios posteriores, omite `--generate-token`; como alternativa, proporciona `CODENOMAD_SERVER_PASSWORD` en cada inicio.
 3. Usa `codenomad-rs --help` para inspeccionar las opciones del binario instalado.
 
@@ -39,7 +39,7 @@ Al iniciar se indican **Local Connection URL** y **Remote Connection URL**. Usa 
 
 HTTPS prefiere el puerto **9898** y HTTP, **9899**. Sin un valor de puerto explícito, un puerto preferido ocupado se sustituye por uno asignado por el sistema operativo. Un puerto explícito distinto de cero no cambia a otro; `0` solicita un puerto asignado por el sistema operativo. Los puertos aceptan enteros de 0 a 65535.
 
-Para exposición de listeners, certificados, VPN/SSH y proxies inversos, usa [Acceso remoto directo](remote-access.md). Para acceso sin puerto entrante, usa [Control remoto](remote-control.md).
+Consulta [Acceso remoto directo](remote-access.md) para configurar la escucha, los certificados y la vinculación de otro dispositivo. Para acceder sin abrir un puerto de entrada, usa el [Control remoto](remote-control.md).
 
 ## Referencia de la CLI pública {#cli-reference}
 
@@ -76,7 +76,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Muestra un enlace de invitación de un solo uso y un código QR en una terminal. Por defecto: 7 días; intervalo: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | Lista los nombres, las fechas de creación y caducidad, el estado y el último uso de las invitaciones. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoca una invitación. Añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; desactiva la autenticación del listener directo. Peligroso: consulta [Seguridad](security.md). Control remoto sigue requiriendo emparejar el dispositivo. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; omite el inicio de sesión en bucle local. HTTPS directo y Control remoto siguen requiriendo la vinculación. Consulta [Seguridad](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` junto al binario (o `Contents/Resources/public` en un paquete `.app` de macOS); un valor explícito sirve ese paquete de interfaz WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aceptadas por compatibilidad de CLI; `codenomad-rs` sirve directamente su interfaz integrada o la indicada en `--ui-dir`. |

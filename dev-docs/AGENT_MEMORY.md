@@ -105,9 +105,9 @@ the pending journal. Before publication, an atomic `.transaction.json` records
 the intended file operation and its unique transaction ID. A failed commit
 keeps that journal, and later access completes the operation and its commit
 before returning data. Interrupted deletions follow the same roll-forward
-policy. Each accepted write has a commit, including identical content. Recovery
-recognizes the transaction ID and tree at the current commit to avoid duplicate
-history. Corrupt recovery data fails explicitly.
+policy. Each storage write has a commit. Recovery recognizes the transaction ID
+and tree at the current commit to avoid duplicate history. Corrupt recovery data
+fails explicitly.
 
 `memory/lock.ts` atomically publishes a populated `memory.lock/` directory next
 to the repository. Its owner records a nonce, PID, native process-start identity,
@@ -163,8 +163,9 @@ writability, covering loose and packed references.
 `memory/rules.ts` applies duplicate and capacity decisions inside the store's
 locked mutation callback. `MemoryStore.save(namespace, content, sessionId,
 enabled, id?)` checks the current enablement through the supplied synchronous
-callback under that same lock. Successful saves return only `{ id, flagged }`
-after the local commit. The lower-level `mutate` callback remains available to
+callback under that same lock. Successful saves return `{ id, flagged, revision }`
+after a local commit or a verified replay that keeps the committed timestamp.
+The lower-level `mutate` callback remains available to
 owned policy consumers; it receives all stored entries, including flagged ones.
 
 Titles compare after Unicode NFKC normalization, lowercasing, trimming and
@@ -174,7 +175,7 @@ at least four words on each side. `Intl.Segmenter` performs word segmentation
 with a fixed `en` locale; its Unicode segmentation covers mixed-language text.
 Stopwords from all ten UI languages apply together. Tokens must contain a Unicode
 letter, excluding numbers while preserving names such as `node22`. The highest score wins; ties
-resolve by ascending portable entry ID. Each save replaces at most one entry,
+resolve by ascending portable entry ID. A changed save replaces at most one entry,
 preserving its ID and creation time while updating content, time and session.
 
 Explicit-ID edits preserve the selected entry and report `conflict` when
@@ -236,13 +237,19 @@ configuration inside the write lock, together with its merge, for document and
 owner patches.
 
 Reads return content-derived SHA-256 revisions over all entry fields. Explicit-ID
-saves and deletes require the displayed revision; stale or missing entries yield
-`conflict`. Mutations revalidate current session/project ownership under the
-repository lock before publication. Reads, lists and mutation acknowledgements
-revalidate ownership, the resolved namespace and agent enablement after storage
-awaits, including the UI writability probe. Session title preparation also
-revalidates the project identity after its scope reads. Implicit agent saves retain duplicate
-replacement policy. UI entries include freshly computed `flagged` and, when
+saves and deletes require a revision; changing or deleting an entry requires its
+current revision. Mutations revalidate session/project ownership and enablement
+under the repository lock before publication. Saves acknowledge the Git result.
+While the selected entry still has the same content and session provenance, a
+repeat save verifies the committed entry and returns its current committed ID
+and revision without another commit, even if the submitted revision is stale.
+An explicit agent edit targeting a flagged entry returns `conflict` (HTTP 409)
+before Git verification, including a retry of the edit that flagged it. Reads,
+lists and delete acknowledgements revalidate
+ownership, namespace and applicable enablement after storage awaits, including
+the UI writability probe. Session title preparation also revalidates the project
+identity after its scope reads. Implicit agent saves use duplicate replacement
+policy. UI entries include freshly computed `flagged` and, when
 flagged, `warning: suspected_injection`. Agent lists contain safe headers and
 revisions; reads contain safe text; save acknowledgements contain only ID,
 revision and flag. Safe capacity errors include safe titles and a merge-or-delete
