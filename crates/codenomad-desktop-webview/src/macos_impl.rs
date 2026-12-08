@@ -5,8 +5,8 @@
 //! `sidecars/shared-v1`.
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent,
-    download_destination, download_url_allowed, extract_origin, is_allowed_navigation_url,
-    sidecar_url_allowed, site_url_allowed,
+    download_destination, download_url_allowed, extract_origin, sidecar_url_allowed,
+    site_url_allowed,
 };
 use block2::{Block, RcBlock};
 use objc2::{
@@ -102,10 +102,9 @@ define_class!(
             // `targetFrame == nil` indicates `target="_blank"` / `window.open`: the page is
             // replaced in this view, like a same-tab link, so Back returns.
             if target_frame.is_none() {
-                let replace = inner_rc
-                    .try_borrow()
-                    .is_ok_and(|g| !g.disposed && g.kind != ViewKind::OfflineHtml)
-                    && is_allowed_navigation_url(&uri);
+                let replace = inner_rc.try_borrow().is_ok_and(|g| {
+                    !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(&uri)
+                });
                 decision_handler.call((WKNavigationActionPolicy::Cancel,));
                 if replace {
                     let _ = load_url_on_webview(web_view, &uri);
@@ -372,10 +371,9 @@ define_class!(
                     .and_then(|u| u.absoluteString())
                     .map(|s| s.to_string())
                     .unwrap_or_default();
-                let replace = inner_rc
-                    .try_borrow()
-                    .is_ok_and(|g| !g.disposed && g.kind != ViewKind::OfflineHtml)
-                    && is_allowed_navigation_url(&uri);
+                let replace = inner_rc.try_borrow().is_ok_and(|g| {
+                    !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(&uri)
+                });
                 if replace {
                     let _ = load_url_on_webview(web_view, &uri);
                 }

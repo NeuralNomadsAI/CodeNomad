@@ -11,8 +11,7 @@ mod page;
 
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
-    WebViewEvent, download_url_allowed, extract_origin, is_allowed_navigation_url,
-    sidecar_url_allowed, site_url_allowed,
+    WebViewEvent, download_url_allowed, extract_origin, sidecar_url_allowed, site_url_allowed,
 };
 use std::{cell::RefCell, collections::VecDeque, ffi::c_void, fs, rc::Rc};
 use webview2_com::{
@@ -992,7 +991,10 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
             let mut raw = PWSTR::null();
             if unsafe { args.Uri(&mut raw) }.is_ok() {
                 let uri = take_pwstr(raw);
-                if is_allowed_navigation_url(&uri) {
+                let allowed = popup_inner
+                    .try_borrow()
+                    .is_ok_and(|g| g.url_allowed_for_view(&uri));
+                if allowed {
                     let target = CoTaskMemPWSTR::from(uri.as_str());
                     let _ = unsafe { sender.Navigate(*target.as_ref().as_pcwstr()) };
                 }
