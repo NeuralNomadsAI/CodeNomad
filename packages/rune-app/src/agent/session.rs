@@ -617,7 +617,7 @@ impl Ui {
         self.usage_during_job |= self.reading || self.busy;
     }
 
-    pub(super) fn apply_session(&mut self, s: Snapshot, generation: u64) {
+    pub(super) fn apply_session(&mut self, s: Snapshot, generation: u64) -> bool {
         let current_activity = !std::mem::take(&mut self.activity_during_job);
         let current_usage = !std::mem::take(&mut self.usage_during_job);
         if self.online {
@@ -654,6 +654,7 @@ impl Ui {
             self.models = models;
             self.models_directory = self.catalog_directory.clone();
         }
+        s.session_known && current_activity
     }
 }
 

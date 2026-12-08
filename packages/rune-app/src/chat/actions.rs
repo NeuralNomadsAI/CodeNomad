@@ -220,7 +220,6 @@ impl Display {
             .saturating_add(live_ansi)
             .saturating_add(self.active.retained_bytes())
             .saturating_add(self.saved_sessions_bytes())
-            .saturating_add(self.queue.recovery_bytes())
             .saturating_add(self.timeline.outline_retained_bytes(seen_outlines))
     }
 
@@ -310,7 +309,7 @@ impl Display {
             };
         } else if self.session != session {
             self.messages = Default::default();
-            self.queue.unbind();
+            self.queue = Default::default();
             self.timeline = Default::default();
             self.search_highlight = None;
             let mut next = self.saved.remove(session).unwrap_or_default();

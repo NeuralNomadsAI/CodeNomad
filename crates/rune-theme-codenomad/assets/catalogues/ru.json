@@ -1911,8 +1911,6 @@
   "promptQueue.delivery.steer": "Направляется сейчас",
   "promptQueue.error.message": "Не удалось обновить очередь запросов",
   "promptQueue.error.title": "Ошибка действия с очередью",
-  "promptQueue.recovery.discard": "Отбросить",
-  "promptQueue.recovery.mayStillBeQueued": "Запрос может всё ещё быть в очереди.",
   "promptQueue.title": "Очередь запросов ({count})",
   "providerUsage.console.accessDenied": "Доступ к Console запрещён. Проверьте подключение OpenCode Console.",
   "providerUsage.console.budgets": "Бюджеты сервисных аккаунтов",

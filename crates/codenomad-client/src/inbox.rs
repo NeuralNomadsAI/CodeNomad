@@ -508,9 +508,3 @@ impl Backend {
         Ok(())
     }
 }
-
-pub fn withdrawal_unconfirmed(error: &(dyn std::error::Error + 'static)) -> bool {
-    error
-        .downcast_ref::<reqwest::Error>()
-        .is_some_and(|error| error.status().is_none_or(|status| status.is_server_error()))
-}

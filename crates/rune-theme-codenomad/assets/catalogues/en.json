@@ -1911,8 +1911,6 @@
   "promptQueue.delivery.steer": "Steering",
   "promptQueue.error.message": "Unable to update the prompt queue",
   "promptQueue.error.title": "Queue action failed",
-  "promptQueue.recovery.discard": "Discard",
-  "promptQueue.recovery.mayStillBeQueued": "Prompt may still be queued.",
   "promptQueue.title": "Prompt queue ({count})",
   "providerUsage.console.accessDenied": "Console access denied. Check your OpenCode Console connection.",
   "providerUsage.console.budgets": "Service account budgets",

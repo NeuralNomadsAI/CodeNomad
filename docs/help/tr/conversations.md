@@ -92,8 +92,6 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 ## Takipleri yönlendirin, sıraya koyun ve düzenleyin {#follow-ups}
 
-**Kuyruktaki promptu düzenle**, kuyruktan çekme doğrulandıktan sonra düz metni boş düzenleyiciye taşır. Düzenleyici doluysa veya kuyruktan çekme belirsizse kurtarma satırındaki **Kopyala** ya da **At** seçeneğini kullanın. Çekilmesi doğrulanmayan prompt hâlâ kuyrukta olabilir.
-
 1. **Ayarlar → Genel** bölümünde, oturum meşgulken gönderilen takipleri kuyruğa almak için **Gönderilen istemleri kuyruğa al** seçeneğini açın; çalışan görevi yönlendirmek için kapalı bırakın (varsayılan).
 2. Oturum meşgulken bu davranışı kullanarak bir takip gönderin. Diğer davranış için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Mesajı kuyruğa ekle** veya **Şimdi yönlendir** öğesini seçin ya da alternatif gönderme kısayolunu kullanın (Windows ve Linux'ta varsayılan **Alt+Enter**, macOS'ta **Cmd+Shift+Return**; bkz. [Kısayollar](shortcuts.md)).
 3. İstem kuyruğunda, giriş hala beklemedeyken **Kopyala**, **Şimdi yönlendir**, **Kuyruğa al**, **Kuyruktaki promptu düzenle** veya **Kuyruktaki promptu kaldır** öğesini kullanın. CodeNomad'ın henüz OpenCode'a iletmediği bir istem, düzenleme dışında aynı eylemleri sunar.
@@ -103,7 +101,7 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 | Yönlendir | Devam eden yürütme için yerel yönlendirme girişi |
 | Kuyruk | Sonradan işlenmek üzere tutulan OpenCode takip girdisi |
 
-Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Bekleyen kaydı kaldırmak yapılmış işi geri almaz.
+Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
 
 ## /btw ile yan soru sorun {#side-question}
 
@@ -135,7 +133,7 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 
 Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
 
-1. Tamamlanmış bir mesajda **Bu mesajdan sonra fork'la** öğesini seçerek özgün konuşmayı koruyup o noktadan yeni bir konuşma başlatın. Bu seçenek geçmişin eski sayfalarında da kullanılabilir.
+1. Bir mesajda, bu noktadan sonra orijinali değiştirmeden bir konuşma oluşturmak için **Bu mesajdan sonra fork'la** öğesini seçin.
 2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Palet, aşamalı geri alma için **Son Mesajı Geri Al** ve **Son Mesajı Yinele** öğesini sunuyor. Geri alınabilecek kullanıcı mesajı yoksa geri alma, hazırlanmış geri alma yoksa yineleme devre dışıdır.
 3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
 

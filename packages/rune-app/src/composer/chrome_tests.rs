@@ -68,47 +68,98 @@ fn chat_runtime(size: (f32, f32)) -> (Runtime<State>, codenomad_client::Receiver
 }
 
 #[test]
-fn stop_session_still_dispatches_after_live_updates_disconnect() {
-    let (mut rt, _commands) = chat_runtime((960.0, 640.0));
-    let (handle, stop) = crate::agent::Handle::test_with_stop();
-    let (events, incoming) = codenomad_client::bounded(1);
-    rt.update(|s, _| {
-        s.agent = Some(crate::agent::Ui::new(handle));
-        s.phase = Phase::Streaming;
-        s.incoming = Some(incoming);
-    });
-    events
-        .try_send(crate::transport::Event::ConnectionLost)
-        .unwrap();
-    rt.frame(0.0);
-    assert!(matches!(
-        rt.state.phase,
-        Phase::StreamDisconnected { running: true }
-    ));
+fn stop_session_uses_http_and_disables_after_an_idle_read_during_an_outage() {
+    use crate::files::test_http::{Http, Request, wait};
 
-    click(&mut rt, "composer-stop");
-    stop.try_recv().expect("Stop must dispatch an interrupt");
-    click(&mut rt, "composer-stop");
-    assert!(
-        stop.try_recv().is_err(),
-        "only one interrupt may be in flight"
-    );
+    async fn request_for(http: &Http, method_and_path: &str) -> Request {
+        loop {
+            let request = http.accept().await;
+            if request.header.starts_with(method_and_path) {
+                return request;
+            }
+            assert!(request.header.starts_with("GET "), "{}", request.header);
+            request.reply(200, json!({"data":[]})).await;
+        }
+    }
 
-    let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
-    reader.install(true);
-    rt.update(|s, _| {
-        s.agent.as_mut().unwrap().stopping = false;
-        s.reader = Some(reader);
-    });
-    events
-        .try_send(crate::transport::Event::ObservedRunning {
-            running: false,
-            version: 1,
+    async fn wait_for_agent(
+        rt: &mut Runtime<State>,
+        ready: &codenomad_client::Receiver<()>,
+        condition: impl Fn(&crate::agent::Ui) -> bool,
+    ) {
+        wait(async {
+            loop {
+                rt.frame(0.02);
+                if condition(rt.state.agent.as_ref().unwrap()) {
+                    break;
+                }
+                ready.recv().await.unwrap();
+            }
         })
-        .unwrap();
-    rt.frame(0.0);
-    click(&mut rt, "composer-stop");
-    assert!(stop.try_recv().is_err(), "fresh idle disables Stop");
+        .await;
+    }
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, ready) = codenomad_client::bounded(1);
+        let handle = crate::agent::start(
+            http.backend.clone(),
+            Arc::new(move || {
+                let _ = wake.try_send(());
+            }),
+        );
+        let (mut rt, _commands) = chat_runtime((960.0, 640.0));
+        let (events, incoming) = codenomad_client::bounded(1);
+        rt.update(|s, _| {
+            s.agent = Some(crate::agent::Ui::new(handle));
+            s.phase = Phase::Streaming;
+            s.incoming = Some(incoming);
+        });
+        const SESSION: &str = "GET /workspaces/owned/instance/api/session/session ";
+        request_for(&http, SESSION)
+            .await
+            .reply(
+                200,
+                json!({"data":{"id":"session", "time":{"busy":2,"idle":1}}}),
+            )
+            .await;
+        wait_for_agent(&mut rt, &ready, |agent| agent.known && agent.running).await;
+        events
+            .try_send(crate::transport::Event::ConnectionLost)
+            .unwrap();
+        rt.frame(0.0);
+        assert!(matches!(
+            rt.state.phase,
+            Phase::StreamDisconnected { running: true }
+        ));
+
+        click(&mut rt, "composer-stop");
+        request_for(
+            &http,
+            "POST /workspaces/owned/instance/api/session/session/interrupt ",
+        )
+        .await
+        .reply(200, json!({"data":{"interrupted":true}}))
+        .await;
+
+        wait_for_agent(&mut rt, &ready, |agent| !agent.stopping).await;
+        request_for(&http, SESSION)
+            .await
+            .reply(
+                200,
+                json!({"data":{"id":"session", "time":{"busy":2,"idle":3}}}),
+            )
+            .await;
+        wait_for_agent(&mut rt, &ready, |agent| !agent.running).await;
+        assert!(!rt.state.agent.as_ref().unwrap().online);
+        assert!(matches!(
+            rt.state.phase,
+            Phase::StreamDisconnected { running: false }
+        ));
+        assert!(rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some("composer-stop") && !element.focusable
+        }));
+    });
 }
 
 #[test]

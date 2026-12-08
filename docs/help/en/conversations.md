@@ -92,8 +92,6 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 ## Steer, Queue and edit follow-ups {#follow-ups}
 
-**Edit queued prompt** moves plain text into an empty composer after CodeNomad receives the withdrawal response. If the composer is occupied or withdrawal is uncertain, use **Copy** or **Discard** in the recovery row. A prompt with an uncertain withdrawal may still be queued.
-
 1. In **Settings → General**, turn on **Queue sent prompts** to queue follow-ups sent while the session is busy; leave it off (the default) to steer the running task.
 2. While the session is busy, send a follow-up using that behavior. For the other behavior, choose **Queue message** or **Steer now** in the composer's **More actions** menu, or use the alternate-send shortcut (default **Alt+Enter** on Windows and Linux, **Cmd+Shift+Return** on macOS; see [Shortcuts](shortcuts.md)).
 3. In the prompt queue, use **Copy**, **Steer now**, **Move to queue**, **Edit queued prompt** or **Remove queued prompt** while the entry is still pending. A prompt CodeNomad has not yet handed to OpenCode offers the same actions except editing.
@@ -103,7 +101,7 @@ Shell mode runs a native session shell request, not a request for the model to s
 | Steer | Native steering input for the ongoing execution |
 | Queue | Native queued follow-up, held for subsequent processing |
 
-At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Removing a pending entry does not undo work already performed.
+At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
 
 ## Ask a side question with /btw {#side-question}
 
@@ -135,7 +133,7 @@ Only automations belonging to the active conversation are shown. Deleting an aut
 
 Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
 
-1. On a completed message, including one on an older transcript page, choose **Fork after this message** to create a conversation after that point without replacing the original.
+1. On a message, choose **Fork after this message** to create a conversation after that point without replacing the original.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** and **Redo Last Message** for the staged undo. Undo is disabled without an undoable user message; Redo is disabled without a staged undo.
 3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
 

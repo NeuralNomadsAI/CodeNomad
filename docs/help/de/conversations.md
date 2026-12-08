@@ -92,8 +92,6 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 ## Folgeprompts steuern, einreihen und bearbeiten {#follow-ups}
 
-**Prompt bearbeiten** übernimmt reinen Text in ein leeres Eingabefeld, sobald das Zurückziehen bestätigt ist. Ist das Feld belegt oder das Zurückziehen unbestätigt, verwenden Sie **Kopieren** oder **Verwerfen** in der Wiederherstellungszeile. Der Prompt kann noch in der Warteschlange stehen.
-
 1. Aktivieren Sie unter **Einstellungen → Allgemein** die Option **Gesendete Prompts in die Warteschlange stellen**, um während einer beschäftigten Sitzung gesendete Folgeprompts einzureihen; lassen Sie sie deaktiviert (Standard), um die laufende Aufgabe zu steuern.
 2. Senden Sie während einer beschäftigten Sitzung einen Folgeprompt mit diesem Verhalten. Für das andere Verhalten wählen Sie **Nachricht einreihen** oder **Jetzt einschieben** im Menü **Weitere Aktionen** des Eingabefelds oder verwenden das alternative Sendetastenkürzel (Standard **Alt+Enter** unter Windows und Linux, **Cmd+Shift+Return** unter macOS; siehe [Tastenkürzel](shortcuts.md)).
 3. Verwenden Sie in der Prompt-Warteschlange **Kopieren**, **Jetzt einschieben**, **In Warteschlange verschieben**, **Prompt bearbeiten** oder **Prompt entfernen**, solange der Eintrag noch wartet. Ein Prompt, den CodeNomad noch nicht an OpenCode übergeben hat, bietet dieselben Aktionen außer dem Bearbeiten.
@@ -103,7 +101,7 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 | Steuern | Native steuernde Eingabe für die laufende Ausführung |
 | Warteschlange | Nativer Folgeprompt in der Warteschlange, zurückgehalten für spätere Verarbeitung |
 
-Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Das Entfernen eines wartenden Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
+Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Bearbeiten stellt einen wartenden Prompt samt entfernbaren Anhängen im Eingabefeld wieder her; **Bearbeitung abbrechen** verlässt die Bearbeitung. Ein bereits von OpenCode verarbeiteter Prompt ist kein bearbeitbarer wartender Eintrag mehr. Das Entfernen eines Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
 
 ## Nebenfrage mit /btw stellen {#side-question}
 
@@ -135,7 +133,7 @@ Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann
 
 Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
 
-1. Wählen Sie an einer abgeschlossenen Nachricht **Nach dieser Nachricht abzweigen (Fork)**, um eine Unterhaltung ab diesem Punkt anzulegen. Das geht auch auf älteren Seiten des Verlaufs; das Original bleibt erhalten.
+1. Wählen Sie an einer Nachricht **Nach dieser Nachricht abzweigen (Fork)**, um nach diesem Punkt eine Unterhaltung anzulegen, ohne das Original zu ersetzen.
 2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** und **Letzte Nachricht wiederherstellen** für die vorgemerkte Rücknahme. Rückgängigmachen ist ohne rücknehmbare Benutzernachricht deaktiviert; Wiederherstellen ist ohne vorgemerkte Rücknahme deaktiviert.
 3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden **Sitzungsfehler**, den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
 

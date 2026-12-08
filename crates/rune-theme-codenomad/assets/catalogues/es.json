@@ -1911,8 +1911,6 @@
   "promptQueue.delivery.steer": "Intervención en curso",
   "promptQueue.error.message": "No se pudo actualizar la cola de prompts",
   "promptQueue.error.title": "Falló la acción de cola",
-  "promptQueue.recovery.discard": "Descartar",
-  "promptQueue.recovery.mayStillBeQueued": "El prompt podría seguir en cola.",
   "promptQueue.title": "Cola de prompts ({count})",
   "providerUsage.console.accessDenied": "Acceso a Console denegado. Revisa tu conexión a OpenCode Console.",
   "providerUsage.console.budgets": "Presupuestos de cuentas de servicio",

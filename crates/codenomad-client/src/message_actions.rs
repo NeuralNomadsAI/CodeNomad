@@ -279,53 +279,101 @@ impl Backend {
         Ok(())
     }
 
-    pub async fn fork_after_message(
-        &self,
-        message: &str,
-        successor: Option<&str>,
-        cancel: &Receiver<()>,
-    ) -> Result<String> {
-        if !valid_id(message) || successor.is_some_and(|id| id == message || !valid_id(id)) {
+    pub async fn fork_after_message(&self, message: &str, cancel: &Receiver<()>) -> Result<String> {
+        if !valid_id(message) {
             return Err("invalid message action target".into());
         }
         let url = self.action_session()?;
-        if cancel.is_closed() {
-            return Err("fork selection expired".into());
+        let deadline = crate::runtime::Instant::now() + DEADLINE;
+        let mut successor: Option<String> = None;
+        let mut cursor: Option<String> = None;
+        let mut seen = HashSet::new();
+        loop {
+            if cancel.is_closed() {
+                return Err("fork selection expired".into());
+            }
+            let mut request = self
+                .client
+                .get(format!("{url}/message"))
+                .timeout(deadline.saturating_duration_since(crate::runtime::Instant::now()))
+                .query(&[("limit", "200")]);
+            request = match &cursor {
+                Some(cursor) => request.query(&[("cursor", cursor)]),
+                None => request.query(&[("order", "desc")]),
+            };
+            let page =
+                read_json_limited(request.send().await?.error_for_status()?, LIST_LIMIT).await?;
+            for row in page["data"]
+                .as_array()
+                .filter(|rows| rows.len() <= 200)
+                .ok_or("invalid fork page")?
+            {
+                let id = row["id"]
+                    .as_str()
+                    .filter(|id| valid_id(id))
+                    .ok_or("invalid fork message id")?;
+                if id == message {
+                    if cancel.is_closed()
+                        || row["type"] == "assistant" && row["time"]["completed"].is_null()
+                    {
+                        return Err("fork selection no longer available".into());
+                    }
+                    if crate::runtime::Instant::now() >= deadline {
+                        return Err("fork read timed out".into());
+                    }
+                    let body = successor
+                        .as_ref()
+                        .map_or_else(|| json!({}), |id| json!({"before":id}));
+                    let response = self
+                        .client
+                        .post(format!("{url}/fork"))
+                        .timeout(DEADLINE)
+                        .json(&body)
+                        .send()
+                        .await?;
+                    let reply =
+                        read_json_limited(response.error_for_status()?, RECORD_LIMIT).await?;
+                    let fork = &reply["data"];
+                    let id = fork["id"]
+                        .as_str()
+                        .filter(|id| *id != self.session && valid_id(id))
+                        .ok_or("invalid fork receipt")?;
+                    let (boundary_kind, boundary_id) = successor
+                        .as_deref()
+                        .map_or(("through", message), |id| ("before", id));
+                    if fork["fork"]["sessionID"] != self.session {
+                        return Err("unexpected fork receipt".into());
+                    }
+                    if fork["fork"]["boundary"]["type"] != boundary_kind
+                        || fork["fork"]["boundary"]["messageID"] != boundary_id
+                    {
+                        self.client
+                            .delete(format!(
+                                "{}workspaces/{}/instance/api/session/{id}",
+                                self.base, self.workspace
+                            ))
+                            .timeout(DEADLINE)
+                            .send()
+                            .await?
+                            .error_for_status()?;
+                        return Err("fork boundary changed".into());
+                    }
+                    return Ok(id.into());
+                }
+                successor = Some(id.into());
+            }
+            let next = page["cursor"]["next"]
+                .as_str()
+                .filter(|next| !next.is_empty() && next.len() <= 4096)
+                .ok_or("fork target not found")?;
+            if seen.len() >= 64
+                || !seen.insert(next.to_owned())
+                || crate::runtime::Instant::now() >= deadline
+            {
+                return Err("fork page budget reached".into());
+            }
+            cursor = Some(next.to_owned());
         }
-        let body = successor.map_or_else(|| json!({}), |id| json!({"before":id}));
-        let response = self
-            .client
-            .post(format!("{url}/fork"))
-            .timeout(DEADLINE)
-            .json(&body)
-            .send()
-            .await?;
-        let reply = read_json_limited(response.error_for_status()?, RECORD_LIMIT).await?;
-        let fork = &reply["data"];
-        let id = fork["id"]
-            .as_str()
-            .filter(|id| *id != self.session && valid_id(id))
-            .ok_or("invalid fork receipt")?;
-        let (boundary_kind, boundary_id) =
-            successor.map_or(("through", message), |id| ("before", id));
-        if fork["fork"]["sessionID"] != self.session {
-            return Err("unexpected fork receipt".into());
-        }
-        if fork["fork"]["boundary"]["type"] != boundary_kind
-            || fork["fork"]["boundary"]["messageID"] != boundary_id
-        {
-            self.client
-                .delete(format!(
-                    "{}workspaces/{}/instance/api/session/{id}",
-                    self.base, self.workspace
-                ))
-                .timeout(DEADLINE)
-                .send()
-                .await?
-                .error_for_status()?;
-            return Err("fork boundary changed".into());
-        }
-        Ok(id.into())
     }
 
     pub async fn preview_message_prune(&self, message: &str) -> Result<PrunePreview> {

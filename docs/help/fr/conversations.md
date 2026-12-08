@@ -92,8 +92,6 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 ## Orienter, mettre en file et modifier les suivis {#follow-ups}
 
-**Modifier le prompt en attente** place le texte brut dans une zone de saisie vide après confirmation du retrait. Si la zone est occupée ou le retrait incertain, utilisez **Copier** ou **Abandonner** dans la ligne de récupération. Un prompt dont le retrait est incertain peut toujours être en attente.
-
 1. Dans **Paramètres → Général**, activez **Mettre les prompts envoyés en file d’attente** pour mettre en file les suivis envoyés pendant que la session travaille ; laissez-le désactivé (par défaut) pour orienter la tâche en cours.
 2. Pendant que la session travaille, envoyez un suivi avec ce comportement. Pour l’autre comportement, choisissez **Mettre le message en file d'attente** ou **Injecter maintenant** dans le menu **Plus d'actions** de la zone de saisie, ou utilisez le raccourci d’envoi alternatif (par défaut **Alt+Enter** sous Windows et Linux, **Cmd+Shift+Return** sous macOS ; voir [Raccourcis](shortcuts.md)).
 3. Dans la file de prompts, utilisez **Copier**, **Injecter maintenant**, **Remettre en file**, **Modifier le prompt en attente** ou **Retirer le prompt en attente** tant que l’entrée est encore en attente. Un prompt que CodeNomad n’a pas encore transmis à OpenCode propose les mêmes actions, sauf la modification.
@@ -103,7 +101,7 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 | Orienter | Entrée d’orientation native pour l’exécution en cours |
 | Mettre en file | Suivi natif en file, conservé pour traitement ultérieur |
 
-Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. Retirer une entrée en attente n’annule pas le travail déjà effectué.
+Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
 
 ## Poser une question annexe avec /btw {#side-question}
 
@@ -135,7 +133,7 @@ Seules les automations appartenant à la conversation active s’affichent. La s
 
 L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
 
-1. Sur un message terminé, même sur une page plus ancienne de l’historique, choisissez **Bifurquer après ce message** pour créer une conversation à partir de ce point sans remplacer l’originale.
+1. Sur un message, choisissez **Bifurquer après ce message** pour créer une conversation après ce point sans remplacer l’originale.
 2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** et **Rétablir le dernier message** pour l’annulation en cours. Annuler est désactivé sans message utilisateur annulable ; Rétablir est désactivé sans annulation en cours.
 3. Si l’exécution échoue, consultez **Erreur de session**, l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
 

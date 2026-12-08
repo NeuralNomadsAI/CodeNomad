@@ -92,8 +92,6 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 
 ## Dirigir, poner en cola y editar seguimientos {#follow-ups}
 
-**Editar prompt en cola** mueve el texto sin formato a un editor vacío tras confirmarse la retirada. Si el editor está ocupado o la retirada es incierta, usa **Copiar** o **Descartar** en la fila de recuperación. Si la retirada es incierta, el prompt podría seguir en cola.
-
 1. En **Configuración → General**, activa **Poner en cola los prompts enviados** para poner en cola los seguimientos enviados mientras la sesión está ocupada; déjalo desactivado (el valor predeterminado) para dirigir la tarea en curso.
 2. Mientras la sesión esté ocupada, envía un seguimiento con ese comportamiento. Para el otro comportamiento, elige **Poner mensaje en cola** o **Intervenir ahora** en el menú **Más acciones** del editor, o usa el atajo de envío alternativo (por defecto **Alt+Enter** en Windows y Linux, **Cmd+Shift+Return** en macOS; consulta [Atajos](shortcuts.md)).
 3. En la cola de mensajes, usa **Copiar**, **Intervenir ahora**, **Mover a la cola**, **Editar prompt en cola** o **Eliminar prompt en cola** mientras la entrada siga pendiente. Un prompt que CodeNomad aún no ha entregado a OpenCode ofrece las mismas acciones, salvo editar.
@@ -103,7 +101,7 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 | Dirigir | Entrada nativa de orientación para la ejecución en curso |
 | Poner en cola | Seguimiento nativo en cola, retenido para procesarlo posteriormente |
 
-En reposo, un envío normal usa la ruta inmediata habitual independientemente de ese interruptor, y la alternativa de **Más acciones** no está disponible. Eliminar una entrada pendiente no deshace el trabajo ya realizado.
+En reposo, un envío normal usa la ruta inmediata habitual independientemente de ese interruptor, y la alternativa de **Más acciones** no está disponible. Editar restaura un mensaje pendiente y sus adjuntos removibles en el editor; **Cancelar edición** sale del proceso de edición. Un mensaje ya consumido por OpenCode deja de ser una entrada pendiente editable. Eliminar una entrada no deshace el trabajo ya realizado.
 
 ## Hacer una pregunta aparte con /btw {#side-question}
 
@@ -135,7 +133,7 @@ Solo se muestran las automatizaciones de la conversación activa. Eliminar una a
 
 Deshacer vuelve a poner el texto original en el cuadro de redacción, en lugar del borrador, y antes detiene una respuesta en curso. Usa **Rehacer último mensaje** encima de la conversación para recuperar el historial. Deshacer y eliminar herramientas y razonamientos requieren compatibilidad del servidor.
 
-1. En un mensaje completado, incluso en una página anterior del historial, elige **Bifurcar después de este mensaje** para crear una conversación desde ese punto sin reemplazar la original.
+1. En un mensaje, elige **Bifurcar después de este mensaje** para crear una conversación después de ese punto sin reemplazar la original.
 2. Para deshacer, revisa cuidadosamente **Deshacer cambios hasta aquí (elimina mensajes)**. La paleta ofrece **Deshacer último mensaje** y **Rehacer último mensaje** para la operación de deshacer preparada. Deshacer se desactiva si no hay un mensaje de usuario que se pueda deshacer; Rehacer se desactiva si no hay una operación de deshacer preparada.
 3. Si la ejecución falla, inspecciona **Error de sesión**, el error de la respuesta y los detalles de **Error al enviar** antes de volver a enviar.
 

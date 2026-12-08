@@ -1911,8 +1911,6 @@
   "promptQueue.delivery.steer": "מוזרק כעת",
   "promptQueue.error.message": "לא ניתן לעדכן את תור ההנחיות",
   "promptQueue.error.title": "פעולת התור נכשלה",
-  "promptQueue.recovery.discard": "השלך",
-  "promptQueue.recovery.mayStillBeQueued": "ייתכן שההנחיה עדיין בתור.",
   "promptQueue.title": "תור הנחיות ({count})",
   "providerUsage.console.accessDenied": "הגישה ל־Console נדחתה. יש לבדוק את החיבור ל־OpenCode Console.",
   "providerUsage.console.budgets": "תקציבי חשבונות שירות",

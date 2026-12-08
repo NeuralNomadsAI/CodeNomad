@@ -1911,8 +1911,6 @@
   "promptQueue.delivery.steer": "割り込み中",
   "promptQueue.error.message": "プロンプトキューを更新できませんでした",
   "promptQueue.error.title": "キュー操作に失敗しました",
-  "promptQueue.recovery.discard": "破棄",
-  "promptQueue.recovery.mayStillBeQueued": "プロンプトはまだキューにある可能性があります。",
   "promptQueue.title": "プロンプトキュー（{count}）",
   "providerUsage.console.accessDenied": "Console へのアクセスが拒否されました。OpenCode Console の接続を確認してください。",
   "providerUsage.console.budgets": "サービスアカウントの予算",
