@@ -27,6 +27,9 @@ use super::{
 };
 use crate::{App, Shared, auth, files, opencode, settings};
 
+#[path = "approval_tests.rs"]
+mod approval;
+
 pub(super) struct FakeTunnel {
     hostname: String,
     url: String,
@@ -109,6 +112,10 @@ pub(super) fn build_test_app_with_port(
     origins: Vec<String>,
     disabled_by_admin: bool,
 ) -> Shared {
+    build_app(dir, port, origins, disabled_by_admin, false)
+}
+
+fn build_app(dir: &PathBuf, port: u16, origins: Vec<String>, disabled_by_admin: bool, approval: bool) -> Shared {
     let origin = origins.first().cloned().unwrap_or_default();
     let devices = auth::devices::open_for_test_with_policy(dir, origin, origins, disabled_by_admin);
     let auth = auth::Auth::new(auth::Settings {
@@ -127,22 +134,27 @@ pub(super) fn build_test_app_with_port(
     let settings =
         settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
     let native = opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
-    let app = Arc::new(App::new(
-        auth,
-        port,
-        dir.clone(),
-        dir.clone(),
-        false,
-        settings,
-        Value::Null,
-        native,
-        PathBuf::new(),
-        Some(devices),
-        files::watch::Watches::new(tx),
-    ));
+    let build = || {
+        App::new(
+            auth,
+            port,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            if approval { json!({"capabilities":["remote-control"],"serverId":Uuid::new_v4()}) } else { Value::Null },
+            native,
+            PathBuf::new(),
+            Some(devices),
+            files::watch::Watches::new(tx),
+        )
+    };
+    let app = if approval { crate::config::with_serve_for_test(build) } else { build() };
+    let app = Arc::new(app);
     let remote_router = Router::new()
         .merge(auth::routes())
         .merge(auth::remote_routes())
+        .merge(if approval { crate::meta::routes() } else { Router::new() })
         .merge(crate::previews::routes())
         .layer(from_fn_with_state((app.clone(), None), auth::remote::admit))
         .with_state(app.clone());

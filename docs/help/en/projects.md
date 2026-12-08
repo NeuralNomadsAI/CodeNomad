@@ -68,7 +68,7 @@ When you reload with restoration enabled, remote tabs keep their order, selectio
 
 An untouched temporary tab, with no conversation, file or unsent draft, is discarded quietly on close. Open temporary tabs participate in normal startup restoration.
 
-Discard refuses while a conversation is running or the folder is open in another tab/window. Stop the run and close the other views first. A failed discard remains temporary: resolve the reported problem and retry rather than manually deleting a parent directory.
+Discard refuses while a conversation is running or the folder is open in another tab/window. Stop the run and close the other views first. If the folder could not be removed, resolve the reported problem and retry. A registry write can fail after both the folder and workspace record were removed, leaving no workspace to retry.
 
 ## Select or create a worktree {#select-create-worktree}
 

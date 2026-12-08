@@ -15,6 +15,7 @@ pub mod blank_session_cleanup;
 pub mod btw;
 pub mod catalog;
 pub mod content;
+pub mod device_approval;
 pub mod files;
 pub mod folders;
 pub mod git;

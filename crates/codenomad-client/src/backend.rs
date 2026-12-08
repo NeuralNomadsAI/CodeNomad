@@ -324,9 +324,17 @@ impl Backend {
         match response.status() {
             reqwest::StatusCode::OK => {}
             reqwest::StatusCode::TOO_MANY_REQUESTS => return Err(PairingError::RateLimited),
-            reqwest::StatusCode::BAD_REQUEST
-            | reqwest::StatusCode::UNAUTHORIZED
-            | reqwest::StatusCode::GONE => return Err(PairingError::InvalidOrExpired),
+            reqwest::StatusCode::UNAUTHORIZED => return Err(PairingError::InvalidOrExpired),
+            reqwest::StatusCode::CONFLICT => {
+                let body = read_json_limited(response, 4096).await.ok();
+                return Err(
+                    if body.is_some_and(|body| body["code"] == "invitation_full") {
+                        PairingError::Full
+                    } else {
+                        PairingError::Unreachable
+                    },
+                );
+            }
             reqwest::StatusCode::FORBIDDEN
             | reqwest::StatusCode::NOT_FOUND
             | reqwest::StatusCode::METHOD_NOT_ALLOWED
