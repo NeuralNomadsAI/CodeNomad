@@ -97,9 +97,12 @@ the deletion pending for retry
 (`packages/rune-app/src/workspace/state/tabs.rs`,
 `packages/rune-app/src/workspace/state/drafts/recovery.rs`).
 
-An observed `session.deleted` event or an exact owned-session `NotFound` probe
-authorizes transfer. Reopening carries matching closed-occurrence deletion
-markers into the tab, where they remain evidence for deferred recovery
+An observed `session.deleted` event or a typed `NotFound` from an owned-session
+probe authorizes transfer. The probe requires HTTP 404 with `_tag` set to
+`SessionNotFoundError` and the exact `sessionID`; a generic 404 leaves the
+draft associated with its session (`crates/codenomad-client/src/catalog/binding.rs`).
+Reopening carries matching closed-occurrence deletion markers into the tab,
+where they remain evidence for deferred recovery
 (`packages/rune-app/src/workspace/state/lifecycle.rs`,
 `packages/rune-app/src/workspace/state/drafts/recovery.rs`). Startup and
 reopen probes require the same backend and current connection generation.
@@ -151,8 +154,12 @@ confirmation even if its text is identical
 **Keep as draft** is enabled once the local prompt POST settles and no check
 is pending. It releases the hold without sending only when the message
 lookup returns `MessageNotFoundError` for the exact conversation and message
-and a fresh activity read finds the conversation idle. A found message, a
-running conversation or a failed check leaves the hold in place
+and a fresh activity read finds the conversation idle. A check that finds
+the message, reports `Running` or fails leaves the hold in place. If a
+newer running event arrives before Rune applies `MissingWhileIdle`, Rune
+releases the hold and preserves the newer running state. On release, Rune
+warns that the original message may still arrive or may have run and tells
+the user to check the conversation and prompt queue before sending again
 (`packages/rune-app/src/composer/actions/recover_draft.rs`,
 `crates/codenomad-client/src/prompt_recovery.rs`).
 

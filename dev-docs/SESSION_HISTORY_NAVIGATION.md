@@ -31,8 +31,9 @@ The bundled plugin implements these operations in
   An edit outside the live tail that preserves all those fields can skip
   reprojection and leave the cached outline stale. The live tail always
   reprojects and grows before a new range starts.
-  Deletions preserve earlier range boundaries. Each page has its own read
-  transaction; a cold scan costs work proportional to the session history.
+  Deletions preserve earlier range boundaries. In its own read transaction,
+  each page recounts all undo-visible messages through the captured horizon
+  before scanning its bounded checkpoint ranges and projecting changed ranges.
 - `outline-preview.ts` reads up to 12 IDs in priority order, with up to 4,096
   UTF-16 units each of prose and tool excerpt per message. Missing rows are
   skipped; a requested body over 16 MiB blocks the request with
