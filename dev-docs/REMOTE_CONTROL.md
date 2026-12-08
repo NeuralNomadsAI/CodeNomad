@@ -31,9 +31,11 @@ The HTTPS gate routes `/previews/` to [capability admission](#isolated-remote-pr
 
 On ordinary routes, browser mutations require the exact channel `Origin`. A supplied `Origin` must match, including on `GET`/`HEAD` entry navigations to `/` and `/remote-pair`. Outside those entry navigations, a supplied `Referer` must also parse to the channel's exact origin, even when `Origin` already matches. The device principal and its cancellation signal guard dispatch and the response stream.
 
+On both HTTPS channels, the first admitted device pins the connection. The gate refuses a request from a different device on that connection. Principal cancellation closes the connection and ends its response streams (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/remote_control/ingress.rs`).
+
 The HTTPS gate keeps `/login`, `/auth/token`, `POST /api/auth/login` and `POST /api/auth/token` on the local listener, even for paired callers on either remote channel. Local password administration, `/sidecars/`, the private automation bridge and global OpenCode log snapshots also stay local. `/api/meta` exposes the host's UI capabilities.
 
-For ordinary remote responses, the gate echoes a supplied matching `Origin` in `Access-Control-Allow-Origin` and adds `Access-Control-Allow-Credentials: true`. For originless requests the gate adds neither header (`packages/server-rs/src/auth/remote.rs`).
+For ordinary remote responses, a supplied matching channel `Origin` qualifies for credentialed CORS. The gate echoes it in `Access-Control-Allow-Origin` and adds `Access-Control-Allow-Credentials: true` (`packages/server-rs/src/auth/remote.rs`).
 
 Before dispatching a paired-device request to the application, the remote gate strips `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `X-CodeNomad-Remote-Control` and `X-CodeNomad-Backend-Authority`. It preserves the last header only for the reviewed paired-browser relay and preview control routes (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/mod.rs`).
 
@@ -97,7 +99,9 @@ A replacement forward normally attests the same remote installation through an i
 
 ## Direct HTTPS devices
 
-Pairing targets an advertised origin accepted by the Rust TLS listener (`packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/auth/devices.rs`). Loopback and unspecified addresses are ineligible. Generate a direct pairing link from the local **Direct HTTPS pairing** control or `POST /api/remote-control/pairings` with `{ "origin": "https://…" }`. Browser pairing requires the channel's exact `Origin` and code; server pairing redeems the code with `Origin` absent (`packages/server-rs/src/auth/remote.rs`). Direct pairings survive tunnel Stop and refresh. Authorization and credential checks require the paired origin to remain advertised; removing it makes those credentials unusable. `/api/remote-control/status` exposes direct pairing origins to local management.
+Direct pairing uses advertised HTTPS IP origins at the bound port: the explicit bind address, or eligible interface addresses discovered at startup for a wildcard bind (`packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/host/addresses.rs`). Explicit TLS binds accept loopback, private IPv4 or unique-local IPv6 addresses. Pairing uses eligible non-loopback, non-wildcard IP addresses; hostnames and DNS names are unsupported for direct pairing. Extra SANs affect the generated certificate only.
+
+Generate a direct pairing link from the local **Direct HTTPS pairing** control or `POST /api/remote-control/pairings` with `{ "origin": "https://…" }`. Browser pairing requires the channel's exact `Origin` and code; server pairing redeems the code with `Origin` absent (`packages/server-rs/src/auth/remote.rs`). Direct pairings survive tunnel Stop and refresh. Authorization and credential checks require the paired origin to remain advertised; removing it makes those credentials unusable (`packages/server-rs/src/auth/devices.rs`). `/api/remote-control/status` exposes direct pairing origins to local management.
 
 The desktop listening switch selects Local or All and saves `server.listeningMode` for the next launch (`packages/rune-app/src/settings/remote/direct.rs`). On desktop startup with `--host-from-config`, Local binds HTTPS to `127.0.0.1`; All binds HTTPS to `0.0.0.0` (all IPv4 interfaces). An explicit host via `--host` or `CLI_HOST` takes precedence over that setting, and `CODENOMAD_LOCKED_HOST` takes precedence over both. HTTP stays on `127.0.0.1` (`packages/server-rs/src/host/cli.rs`).
 
@@ -115,7 +119,7 @@ The default server-side session expiry is 24 hours idle and seven days absolute;
 
 Ordinary session preview tokens admit `/previews/<token>/…` content without a device cookie on both HTTPS channels when **Web previews** is enabled and source checks pass. A live token accepts an absent `Origin`, the opaque `null` value, or the exact channel origin. Established ingress transfers, including WebSockets, are tied to the preview's lifetime, the ingress socket and the remote-preview cutoff signal. Ordinary direct HTTPS transfers follow the preview's own lifetime (`packages/server-rs/src/previews/mod.rs`).
 
-**Web previews** is enabled by default (`packages/server-rs/src/auth/devices.rs`). The local `PUT /api/remote-control/previews` controls new admission on both channels. Disabling it cuts ingress transfers and revokes device-owned preview capabilities on both channels. `/api/meta` reports `previewsUnavailable` to remote views.
+**Web previews** is enabled by default (`packages/server-rs/src/auth/devices.rs`). The local `PUT /api/remote-control/previews` controls new admission on both channels. Disabling it cuts ingress preview transfers and revokes device-owned preview capabilities on both channels. `/api/meta` reports `previewsUnavailable` to remote views. Live voice follows the [separate gateway and relay lifetimes](#live-voice-upgrades).
 
 The preview asset fallback exists only on the local router. It requires a principal from local authentication and a same-origin `Referer` naming a live preview. `/` and the `/api`, `/workspaces`, `/sidecars`, `/auth`, `/login` and `/previews` route families are excluded (`packages/server-rs/src/main.rs`, `packages/server-rs/src/previews/mod.rs`).
 
