@@ -260,3 +260,29 @@ fn notification_observation_requires_a_root_and_a_new_confirmed_idle() {
         [(Category::NeedsInput, _), (Category::SessionDone, _)]
     ));
 }
+
+#[test]
+fn clear_badge_resets_session_status_even_when_only_busy_progress_is_active() {
+    let mut host = Host::default();
+    host.set_session_status(Some(SessionStatus {
+        waiting: 0,
+        finished: 0,
+        busy: true,
+    }));
+    assert_eq!(host.badge.get(), 0);
+    assert!(host.session_status.is_some());
+
+    host.clear_badge();
+    assert_eq!(host.badge.get(), 0);
+    assert_eq!(host.session_status, None);
+
+    host.set_session_status(Some(SessionStatus {
+        waiting: 2,
+        finished: 1,
+        busy: false,
+    }));
+    assert_eq!(host.badge.get(), 3);
+    host.clear_badge();
+    assert_eq!(host.badge.get(), 0);
+    assert_eq!(host.session_status, None);
+}
