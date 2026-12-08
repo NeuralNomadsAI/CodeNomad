@@ -161,8 +161,9 @@ or filesystem errors leave memory unavailable until the storage is repaired.
 `memory/rules.ts` applies duplicate and capacity decisions inside the store's
 locked mutation callback. `MemoryStore.save(namespace, content, sessionId,
 enabled, id?)` checks the current enablement through the supplied synchronous
-callback under that same lock. Successful saves return only `{ id, flagged }`
-after the local commit. The lower-level `mutate` callback remains available to
+callback under that same lock. Successful saves return `{ id, flagged, revision }`
+after a local commit or a verified replay that keeps the committed timestamp.
+The lower-level `mutate` callback remains available to
 owned policy consumers; it receives all stored entries, including flagged ones.
 
 Titles compare after Unicode NFKC normalization, lowercasing, trimming and
@@ -172,7 +173,7 @@ at least four words on each side. `Intl.Segmenter` performs word segmentation
 with a fixed `en` locale; its Unicode segmentation covers mixed-language text.
 Stopwords from all ten UI languages apply together. Tokens must contain a Unicode
 letter, excluding numbers while preserving names such as `node22`. The highest score wins; ties
-resolve by ascending portable entry ID. Each save replaces at most one entry,
+resolve by ascending portable entry ID. A changed save replaces at most one entry,
 preserving its ID and creation time while updating content, time and session.
 
 Explicit-ID edits preserve the selected entry and report `conflict` when

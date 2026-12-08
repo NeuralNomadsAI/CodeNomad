@@ -72,7 +72,50 @@ async fn replay_requires_an_independent_memory_repository() {
 }
 
 #[tokio::test]
-async fn retry_that_recovers_a_pending_commit_invalidates_memory() {
+async fn replay_requires_the_exact_branch_even_when_a_tag_contains_the_entry() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("replay-tag");
+    let (store, saved) = seeded_store(&base, "Saved").await;
+    let git = MemoryGit { directory: store.directory.clone() };
+    // HEAD still names the unborn branch, but Git's revision lookup can find this tag.
+    git.run(&["tag", "refs/heads/main", "HEAD"], None).await.unwrap();
+    git.run(&["update-ref", "-d", "refs/heads/main"], None).await.unwrap();
+
+    assert!(!store.is_committed(&Namespace::Global, &saved).await.unwrap());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn replay_rejects_a_committed_symlink_with_matching_blob_bytes() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("replay-symlink");
+    let (store, saved) = seeded_store(&base, "Saved").await;
+    let git = MemoryGit { directory: store.directory.clone() };
+    let blob = git.run(&["rev-parse", &format!("HEAD:{FILE}")], None).await.unwrap();
+    git.run(&["update-index", "--cacheinfo", &format!("120000,{},{FILE}", blob.trim())], None).await.unwrap();
+    git.run(&["commit", "-m", "Record a symlink mode"], None).await.unwrap();
+
+    assert!(!store.is_committed(&Namespace::Global, &saved).await.unwrap());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn replay_rejects_an_oversized_committed_blob() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("replay-oversized");
+    let (store, saved) = seeded_store(&base, "Saved").await;
+    let regular = yaml::encode_entry(&saved).unwrap();
+    let oversized = format!("---\n# {}\n{}", "x".repeat(16_384), regular.strip_prefix("---\n").unwrap());
+    assert_eq!(yaml::decode_entry(&oversized).unwrap(), saved, "header comments leave the parsed entry unchanged");
+    replace_committed_blob(&store, oversized).await;
+    fs::write(store.directory.join(FILE), regular).unwrap();
+
+    assert!(!store.is_committed(&Namespace::Global, &saved).await.unwrap());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn recovery_invalidates_memory_even_when_the_queued_retry_conflicts() {
     let _git = crate::git::test_git_serial().await;
     let base = temp("replay-recovery");
     let app = memory_app(&base, crate::opencode::Native::connect("unused-memory-stub").unwrap());
@@ -94,11 +137,14 @@ async fn retry_that_recovers_a_pending_commit_invalidates_memory() {
     let save = json!({"action":"save","scope":"global","id":original.id,"revision":model::revision(&original),
         "content":{"title":pending.title,"type":pending.kind,"text":pending.text}});
 
-    let receipt = service::execute_ui(&app, &save, None, None).await.unwrap();
-    assert_eq!(receipt["revision"], model::revision(&pending));
+    let mut conflicting_retry = save.clone();
+    conflicting_retry["content"]["text"] = json!("An older desired state");
+    assert_eq!(service::execute_ui(&app, &conflicting_retry, None, None).await.unwrap_err().code, Code::Conflict);
     assert!(!journal.exists());
     assert!(matches!(app.events.pop(&events), Next::Frame(frame) if frame == r#"{"type":"memory.changed"}"#));
-    assert_eq!(service::execute_ui(&app, &save, None, None).await.unwrap(), receipt);
+
+    let receipt = service::execute_ui(&app, &save, None, None).await.unwrap();
+    assert_eq!(receipt["revision"], model::revision(&pending));
     assert!(matches!(app.events.pop(&events), Next::Empty), "a pure replay has no invalidation");
     let _ = fs::remove_dir_all(&base);
 }

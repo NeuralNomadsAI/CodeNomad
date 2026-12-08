@@ -10,6 +10,7 @@ use std::{
     fs, io,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -149,12 +150,23 @@ pub struct Store {
     pub base: PathBuf,
     pub directory: PathBuf,
     git: MemoryGit,
+    notify_commit: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Store {
     pub fn new(base: &Path) -> Store {
         let directory = base.join("memory");
-        Store { base: base.to_path_buf(), git: MemoryGit { directory: directory.clone() }, directory }
+        Store {
+            base: base.to_path_buf(),
+            git: MemoryGit { directory: directory.clone() },
+            directory,
+            notify_commit: None,
+        }
+    }
+
+    pub fn with_commit_notifier(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify_commit = Some(Arc::new(notify));
+        self
     }
     fn journal(&self) -> PathBuf {
         self.directory.join(".transaction.json")
@@ -177,7 +189,7 @@ impl Store {
         let relative = format!("{}/{}.md", Self::scope_path(namespace)?, entry.id);
         Ok(self
             .git
-            .committed_file(&relative)
+            .committed_file(&relative, MAX_FILE_BYTES)
             .await?
             .is_some_and(|bytes| decode_text(bytes).and_then(|text| yaml::decode_entry(&text)).as_ref() == Ok(entry)))
     }
@@ -203,13 +215,13 @@ impl Store {
             return Ok(vec![]);
         }
         let ns = namespace.clone();
-        self.locked(cancel, move |store, cancel, _| async move { store.read_scope(&ns, cancel.as_ref()) }).await
+        self.locked(cancel, move |store, cancel| async move { store.read_scope(&ns, cancel.as_ref()) }).await
     }
 
     /// A cleanup capability snapshot: probes host ACLs without changing entries or history.
     pub async fn cleanup_writable(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> bool {
         let ns = namespace.clone();
-        self.locked(cancel, move |store, cancel, _| async move {
+        self.locked(cancel, move |store, cancel| async move {
             let cancel = cancel.as_ref();
             if !regular_directory(&store.directory)? || store.git.symbolic_head().await? != "refs/heads/main" {
                 return Ok(false);
@@ -244,13 +256,13 @@ impl Store {
         .unwrap_or(false)
     }
 
-    /// The decision and its commit share the lock. The flag includes completed journal recovery.
+    /// The decision and its commit share the repository lock.
     pub async fn mutate<T, F, Fut>(
         &self,
         namespace: &Namespace,
         cancel: Option<&CancellationToken>,
         decide: F,
-    ) -> Result<(T, bool)>
+    ) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(Vec<Entry>) -> Fut + Send + 'static,
@@ -261,14 +273,14 @@ impl Store {
         private_dir(&self.base, true).map_err(|_| unreadable("Memory directory is unavailable"))?;
         regular_directory(&self.base)?;
         let ns = namespace.clone();
-        self.locked(cancel, move |store, cancel, recovered| async move {
+        self.locked(cancel, move |store, cancel| async move {
             let cancel = cancel.as_ref();
             let entries = store.read_scope(&ns, cancel)?;
             check(cancel)?;
             let mutation = decide(entries.clone()).await?;
             check(cancel)?;
             let (id, content, result) = match mutation {
-                Mutation::Unchanged(result) => return Ok((result, recovered)),
+                Mutation::Unchanged(result) => return Ok(result),
                 Mutation::Save(entry, result) => {
                     super::model::validate(&entry, Code::Invalid)?;
                     let encoded = yaml::encode_entry(&entry)?;
@@ -301,7 +313,7 @@ impl Store {
             // Atomic journal publication admits the durable transaction.
             atomic_write(&store.journal(), &journal, cancel)?;
             store.finish(&transaction, &file, content.as_deref(), true).await?;
-            Ok((result, true))
+            Ok(result)
         })
         .await
     }
@@ -380,14 +392,18 @@ impl Store {
             return Err(e);
         }
         self.git.commit(file, transaction).await?;
+        // Recovery can publish a commit before the current request has its own outcome.
+        if let Some(notify) = &self.notify_commit {
+            notify();
+        }
         fs::remove_file(self.journal()).map_err(|_| storage())
     }
 
-    async fn recover(&self) -> Result<bool> {
+    async fn recover(&self) -> Result<()> {
         if !regular_directory(&self.directory)? {
-            return Ok(false);
+            return Ok(());
         }
-        let Some(raw) = read_bounded(&self.journal())? else { return Ok(false) };
+        let Some(raw) = read_bounded(&self.journal())? else { return Ok(()) };
         let invalid = || fail(Code::Malformed, "Invalid memory transaction");
         let value: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let object = value.as_object().ok_or_else(invalid)?;
@@ -420,8 +436,7 @@ impl Store {
         self.git.initialize().await?;
         let parent = file.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
         self.ensure_scope(&parent)?;
-        self.finish(&id, &file, content.as_deref(), false).await?;
-        Ok(true)
+        self.finish(&id, &file, content.as_deref(), false).await
     }
 
     /// `locked`: the repository lock, then journal recovery, then the action,
@@ -431,7 +446,7 @@ impl Store {
     async fn locked<T, F, Fut>(&self, cancel: Option<&CancellationToken>, action: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(Store, Option<CancellationToken>, bool) -> Fut + Send + 'static,
+        F: FnOnce(Store, Option<CancellationToken>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T>> + Send + 'static,
     {
         let store = self.clone();
@@ -440,9 +455,9 @@ impl Store {
             let guard = lock::acquire(&store.directory, cancel.as_ref()).await?;
             let outcome = async {
                 check(cancel.as_ref())?;
-                let recovered = store.recover().await?;
+                store.recover().await?;
                 check(cancel.as_ref())?;
-                action(store.clone(), cancel.clone(), recovered).await
+                action(store.clone(), cancel.clone()).await
             }
             .await;
             guard.release().await?;

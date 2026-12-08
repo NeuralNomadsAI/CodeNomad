@@ -11,7 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 /// The memory repository lives under the settings base, like the reference's.
 pub fn store(app: &App) -> Store {
-    Store::new(&app.settings.location.base)
+    let events = app.events.clone();
+    Store::new(&app.settings.location.base).with_commit_notifier(move || invalidate(&events))
 }
 fn preference() -> MemoryError {
     fail(Code::Unreadable, "Memory preference is unavailable")
@@ -26,8 +27,8 @@ pub fn enabled(app: &App) -> Result<bool> {
 }
 
 /// `MemoryService.invalidate`: a hint only, without content or identities.
-pub fn invalidate(app: &App) {
-    app.emit(json!({"type":"memory.changed"}));
+fn invalidate(events: &crate::events::Hub) {
+    events.publish(json!({"type":"memory.changed"}));
 }
 
 /// `withSettingsLock` + `setEnabled`: config writes share the repository lock.
@@ -42,7 +43,7 @@ pub async fn set_enabled(app: &App, value: bool, cancel: Option<&CancellationTok
         // The owner merge starts from the document on disk, preserving external fields.
         crate::settings::patch_owner(app, crate::settings::Kind::Config, "server", json!({"memoryEnabled": value}))
             .map_err(|_| preference())?;
-        invalidate(app);
+        invalidate(&app.events);
         enabled(app)
     })();
     guard.release().await?;
@@ -269,7 +270,7 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
     let decide_ns = ns.clone();
     let decide_cancel = cancel.cloned();
     let decide_store = s.clone();
-    let (result, changed) = s
+    let result = s
         .mutate(&ns, cancel, move |entries| async move {
             revalidate_target(&decide_app, &decide_op, &decide_t, agent, mutation, &decide_ns, decide_cancel.as_ref())
                 .await?;
@@ -315,9 +316,6 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
             }
         })
         .await?;
-    if changed {
-        invalidate(app);
-    }
     // Saves acknowledge the Git result admitted by the locked ownership check.
     if matches!(op, Operation::Delete { .. }) {
         revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
