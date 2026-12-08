@@ -452,12 +452,12 @@ fn sidebar_hides_permanent_form_and_refresh_and_exposes_desktop_and_phone_action
         mods: Mods::default(),
     };
     for expected in [
-        "session-favorite-session",
         "session-rename-session",
         "session-copy-session",
         "session-reload-session",
         "session-archive-session",
         "session-delete-session",
+        "session-favorite-session",
     ] {
         rt.key(right.clone());
         settle(&mut rt);

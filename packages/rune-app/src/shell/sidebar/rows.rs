@@ -317,19 +317,6 @@ pub(super) fn session_list_items(
                 let del_key = format!("session-delete-{id}");
                 let del_return = del_key.clone();
                 let actions = vec![
-                    theme::row_favorite(
-                        &format!("session-favorite-{id}"),
-                        if favorite {
-                            row_labels.favorite_remove
-                        } else {
-                            row_labels.favorite_add
-                        },
-                        fav_disabled,
-                        favorite,
-                        screen::action_tx(&s.input_scope, move |s, tx| {
-                            session_actions::toggle_favorite(s, fav_id.clone(), tx)
-                        }),
-                    ),
                     theme::row_action(
                         &rename_key,
                         &PENCIL,
@@ -394,6 +381,19 @@ pub(super) fn session_list_items(
                                 Some(del_return.clone()),
                                 tx,
                             )
+                        }),
+                    ),
+                    theme::row_favorite(
+                        &format!("session-favorite-{id}"),
+                        if favorite {
+                            row_labels.favorite_remove
+                        } else {
+                            row_labels.favorite_add
+                        },
+                        fav_disabled,
+                        favorite,
+                        screen::action_tx(&s.input_scope, move |s, tx| {
+                            session_actions::toggle_favorite(s, fav_id.clone(), tx)
                         }),
                     ),
                 ];
@@ -538,10 +538,6 @@ pub(super) fn session_list_items(
             } else {
                 // Keep the currently focused slot in order even if it became disabled mid-flight
                 // so Left/Right can always move away to neighboring enabled actions.
-                if part == RowFocus::Favorite || !session_actions::favorite_disabled(s, current_id)
-                {
-                    slots.push((RowFocus::Favorite, format!("session-favorite-{current_id}")));
-                }
                 if part == RowFocus::Rename || !session_actions::rename_disabled(s, current_id) {
                     slots.push((RowFocus::Rename, format!("session-rename-{current_id}")));
                 }
@@ -554,6 +550,10 @@ pub(super) fn session_list_items(
                 }
                 if part == RowFocus::Delete || !session_actions::delete_disabled(s, current_id) {
                     slots.push((RowFocus::Delete, format!("session-delete-{current_id}")));
+                }
+                if part == RowFocus::Favorite || !session_actions::favorite_disabled(s, current_id)
+                {
+                    slots.push((RowFocus::Favorite, format!("session-favorite-{current_id}")));
                 }
             }
             let Some(idx) = slots.iter().position(|(slot, _)| *slot == part) else {
