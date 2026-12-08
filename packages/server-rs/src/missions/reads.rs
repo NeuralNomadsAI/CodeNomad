@@ -155,7 +155,7 @@ pub(crate) struct Opened<'a> {
     pub display: Arc<std::sync::atomic::AtomicBool>,
     pub from_cache: bool,
 }
-pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Result<Opened<'a>, Response> {
+pub(crate) async fn open<'a>(app: &'a crate::App, id: &str) -> Result<Opened<'a>, Response> {
     if !app.mission_reads {
         return Err(unavailable(Status::OK, "host-unavailable"));
     }
@@ -170,9 +170,7 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     }
     let display = fence::capture_display(&fence::identity(&workspace.path));
-    // Small panel pages have an independent pool from full maps and activity aggregation.
-    let slots = if compact { &app.mission_panel_slots } else { &app.mission_read_slot };
-    let slot = slots.acquire().await.unwrap();
+    let slot = app.mission_read_slot.acquire().await.unwrap();
     let Some(endpoint) = app.native.endpoint() else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
@@ -232,14 +230,13 @@ async fn native_read(
     max: usize,
 ) -> Result<Value, ()> {
     let url = endpoint.url.join(path).map_err(|_| ())?;
-    let timeout = if method == Method::POST { Duration::from_secs(20) } else { Duration::from_secs(10) };
     let mut request = app
         .native
         .client
         .request(method, url)
         .basic_auth("opencode", Some(&endpoint.password))
         .query(&[("location[directory]", dir)])
-        .timeout(timeout);
+        .timeout(Duration::from_secs(10));
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -249,7 +246,7 @@ async fn native_read(
 
 async fn read(app: Shared, id: String, method: &'static str, input: Value, max: usize) -> Response {
     let Opened { slot: _slot, workspace, dir, project, canonical, initial, endpoint, display, from_cache } =
-        match open(&app, &id, method == "panelPage").await {
+        match open(&app, &id).await {
             Ok(opened) => opened,
             Err(refused) => return refused,
         };
@@ -669,11 +666,7 @@ mod tests {
             }
         };
 
-        let heavy_read = app.mission_read_slot.acquire().await.unwrap();
-        let (s1, b1) = tokio::time::timeout(Duration::from_secs(5), call())
-            .await
-            .expect("compact panel requests must make progress while a full map holds its permit");
-        drop(heavy_read);
+        let (s1, b1) = call().await;
         let (s2, b2) = call().await;
         assert_eq!(s1, Status::OK);
         assert_eq!(b1["available"], true);

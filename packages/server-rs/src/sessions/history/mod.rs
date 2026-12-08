@@ -250,9 +250,7 @@ pub async fn handle(
     let schema = crate::sessions::contracts::get(&action, false);
     let input = parsed.filter(|i| crate::sessions::contracts::valid(schema, i)).ok_or_else(invalid)?;
     let session = input["sessionID"].as_str().ok_or_else(invalid)?;
-    // Admission and publication have their own bounded native checks. Give the
-    // history RPC its full budget once the request is ready to send.
-    let rpc_timeout = Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let request = async {
         // Bound concurrent 16 MiB `session.get` admissions, 24 MiB RPC reads, and
         // `spawn_blocking` parses across all three navigation actions (`window`, `outline`,
@@ -347,6 +345,10 @@ pub async fn handle(
                     }
                 }
             };
+            let rpc_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if rpc_timeout.is_zero() {
+                return blocked("unavailable");
+            }
             let filtered_input = window_filter.as_ref().map(|filter| {
                 let mut payload = input.clone();
                 if let Some(map) = payload.as_object_mut() {
@@ -402,13 +404,14 @@ pub async fn handle(
                         Recheck::Conflict => return blocked("conflict"),
                         Recheck::Unavailable => return blocked("unavailable"),
                     }
+                    let fallback_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
                     let Ok(fallback) = rpc_with_limit(
                         &app,
                         &placement.endpoint,
                         directory,
                         fallback_method,
                         &input,
-                        rpc_timeout,
+                        fallback_timeout,
                         rpc_limit,
                     )
                     .await
@@ -509,7 +512,7 @@ pub async fn handle(
     tokio::select! {
         biased;
         _ = principal.0.cancelled() => Err(crate::auth::unauthorized()),
-        response = request => Ok(response),
+        result = tokio::time::timeout_at(deadline, request) => Ok(result.unwrap_or_else(|_| blocked("unavailable"))),
     }
 }
 

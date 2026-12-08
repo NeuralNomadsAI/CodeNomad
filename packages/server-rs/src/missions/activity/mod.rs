@@ -84,7 +84,7 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
         return json(Status::BAD_REQUEST, &obj(vec![("available", J::Bool(false)), ("reason", J::s("invalid-request"))]));
     };
     let generation = app.inner.lock().unwrap().generation;
-    let opened = match reads::open(&app, &id, false).await {
+    let opened = match reads::open(&app, &id).await {
         Ok(opened) => opened,
         Err(refused) => return refused,
     };

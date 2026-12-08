@@ -21,8 +21,7 @@ pub(super) async fn owner(app: &App, sid: &str) -> Result<(Scope, Value), Error>
         return Err(foreign());
     }
     let endpoint = app.native.endpoint().ok_or_else(held)?;
-    let who = crate::opencode::session_record_with_timeout_at(app, &endpoint, sid, std::time::Duration::from_secs(10))
-        .await?;
+    let who = crate::opencode::session_record_at(app, &endpoint, sid).await?;
     let directory = dir(&who)?;
     let mut candidates = app.inner.lock().unwrap().workspaces.clone();
     // Distinct occurrences in this backend share one native connection and profile.
