@@ -32,7 +32,7 @@ export async function readPages(read, name, route, filters, { expected = [], lin
   const remaining = new Set(expected)
   const seen = new Set()
   const verified = new Set()
-  let params = filters, peak = 0, partialPages = 0, complete = false, capped = false
+  let params = filters, peak = 0, completePages = 0, partialPages = 0, complete = false, capped = false
   const missing = () => [...remaining].filter(stillExpected)
   while (params) {
     let cursor, pageVerified
@@ -45,6 +45,7 @@ export async function readPages(read, name, route, filters, { expected = [], lin
           ids = Object.keys(page.data)
           cursor = page.nextCursor
           partialPages += Number(page.incomplete === true)
+          completePages += Number(page.incomplete !== true)
         } else {
           assert(Array.isArray(page.data) && page.data.length <= filters.limit &&
             page.data.every(row => typeof row?.id === "string"), "Expected bounded session rows")
@@ -64,9 +65,9 @@ export async function readPages(read, name, route, filters, { expected = [], lin
           assert(!seen.has(cursor), "Continuation cursor repeated")
         } else {
           const absent = missing()
-          assert.equal(absent.length, 0,
-            `${active ? "Active traversal omitted busy workload roots" : "Session traversal omitted expected roots"} (${absent.length}/${expected.length})`)
-          complete = partialPages === 0
+          if (!active) assert.equal(absent.length, 0,
+            `Session traversal omitted expected roots (${absent.length}/${expected.length})`)
+          complete = partialPages === 0 && absent.length === 0
         }
       },
     })
@@ -80,5 +81,17 @@ export async function readPages(read, name, route, filters, { expected = [], lin
     }
     params = active ? { paginated: 1, after: cursor } : { limit: filters.limit, cursor }
   }
-  return { peak, partialPages, missing: missing(), complete, capped, verified: [...verified] }
+  return { peak, completePages, partialPages, missing: missing(), complete, capped, verified: [...verified] }
+}
+
+export function activeRootCoverage(expected, result, movers) {
+  const missing = new Set(result.missing)
+  const verified = new Set(result.verified)
+  const coverage = { stationary: { seen: [], missing: [] }, movers: { seen: [], missing: [] } }
+  for (const id of expected) {
+    const group = movers.has(id) ? coverage.movers : coverage.stationary
+    if (missing.has(id)) group.missing.push(id)
+    if (verified.has(id)) group.seen.push(id)
+  }
+  return coverage
 }

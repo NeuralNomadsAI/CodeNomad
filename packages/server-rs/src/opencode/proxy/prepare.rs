@@ -120,13 +120,7 @@ pub(super) async fn prepare_relay(
         target.set_query(head.uri.query());
     }
     let (active_after, active_paginated) = if route == "/api/session/active" {
-        let after = target
-            .query_pairs()
-            .find(|(k, _)| k == "after")
-            .map(|(_, v)| v.into_owned())
-            .filter(|v| !v.is_empty() && v.len() <= 256);
-        let paginated = after.is_some()
-            || target.query_pairs().any(|(k, v)| k == "paginated" && (v == "1" || v.eq_ignore_ascii_case("true")));
+        let (after, paginated) = super::active_sessions::page_query(target.query());
         let forwarded: Vec<(String, String)> =
             target.query_pairs().into_owned().filter(|(k, _)| k != "after" && k != "paginated").collect();
         if forwarded.is_empty() {

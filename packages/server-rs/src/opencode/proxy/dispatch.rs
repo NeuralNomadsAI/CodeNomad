@@ -436,7 +436,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             }
             if response.status().is_success() && route == "/api/session/active" {
                 let deadlines = active_deadline.unwrap_or_else(|| super::active_sessions::start_deadline(workspace.id));
-                return super::active_sessions::handle_active_sessions(
+                return Box::pin(super::active_sessions::handle_active_sessions(
                     app.clone(),
                     id,
                     workspace,
@@ -446,7 +446,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     active_after,
                     active_paginated,
                     deadlines,
-                )
+                ))
                 .await;
             }
             if response.status().is_success() && route == "/api/project" {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import path from "node:path"
 import test from "node:test"
 import { locationKey } from "./native-scale-events.mjs"
-import { assertWebSearchSettings, assertWorktreeInventory, readPages, shellSucceeded } from "./native-scale-probes.mjs"
+import { activeRootCoverage, assertWebSearchSettings, assertWorktreeInventory, readPages, shellSucceeded } from "./native-scale-probes.mjs"
 
 function fixturePages(...pages) {
   const errors = [], routes = []
@@ -23,7 +23,7 @@ test("an empty active response fails when every root is known busy", async () =>
   const result = await readPages(fixture.read, "active", "/active", { paginated: 1 }, { expected: ["ses_a", "ses_b"] })
   assert.deepEqual(result.missing, ["ses_a", "ses_b"])
   assert.equal(result.complete, false)
-  assert.match(fixture.errors[0], /omitted busy workload roots \(2\/2\)/)
+  assert.equal(result.completePages, 1, "Track the raw page flag separately from ID coverage")
 })
 
 test("active membership is checked across continuations without unioning the peak", async () => {
@@ -32,9 +32,21 @@ test("active membership is checked across continuations without unioning the pea
     { data: { ses_b: {} }, paginated: true },
   )
   const result = await readPages(fixture.read, "active", "/active", { paginated: 1 }, { expected: ["ses_a", "ses_b"] })
-  assert.deepEqual(result, { peak: 1, partialPages: 0, missing: [], complete: true, capped: false,
+  assert.deepEqual(result, { peak: 1, completePages: 2, partialPages: 0, missing: [], complete: true, capped: false,
     verified: ["ses_a", "ses_b"] })
   assert.deepEqual(fixture.routes, ["/active?paginated=1", "/active?paginated=1&after=continue"])
+})
+
+test("per-sample active coverage distinguishes missing movers from correctly counted stationary roots", async () => {
+  const fixture = fixturePages({ data: { ses_stationary: {}, ses_unexpected: {} }, paginated: true })
+  const expected = ["ses_stationary", "ses_mover"]
+  const result = await readPages(fixture.read, "active", "/active", { paginated: 1 }, { expected })
+  assert.equal(result.peak, 2)
+  assert.equal(result.complete, false)
+  assert.deepEqual(activeRootCoverage(expected, result, new Set(["ses_mover"])), {
+    stationary: { seen: ["ses_stationary"], missing: [] },
+    movers: { seen: [], missing: ["ses_mover"] },
+  })
 })
 
 test("an empty active response after the root settles contributes no busy coverage", async () => {

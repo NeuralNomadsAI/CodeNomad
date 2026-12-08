@@ -108,6 +108,21 @@ The shared inventory allows three restarts of an invalidated authoritative
 read. Exhausting that budget returns an upstream error
 (`packages/server-rs/src/worktrees/inventory/cache/http.rs`).
 
+Paginated active-session reads use one native activity response plus a bounded
+scoped session catalogue pass (at most two pages) with request-local
+deduplicated checkout proofs, and fall back to per-ID lookups
+(`GET /api/session/{id}` + `owns_proof`) within the same deadline and cursor
+flow for any active session not placed by the catalogue (including mid-scan
+updates, `"global"` project sessions, older history beyond the page cap, and
+`MissingGit` workspaces). The per-page budget arms only once Discovery worktree
+inventory is warm. Before selecting HTTP 200, surviving rows go through
+placement recheck, live watcher and physical checkout proof verification, and
+forward plus reverse placement confirmation covering every surviving target
+(batching only IDs placed by the first catalogue pass within the same page cap
+and using per-ID lookups for the rest), and `CancelWrite` continues checking
+live proofs and placements while a write stalls; strict unpaginated cleanup
+requires complete verification.
+
 Non-root strict media reads that reach inventory admission scan fresh
 against the captured native endpoint. The server checks that endpoint and
 workspace before and after the private directory proof. An inventory

@@ -63,6 +63,30 @@ async fn fake_native(State(f): State<Arc<Fixture>>, request: Request) -> Respons
             json(json!(rows))
         }
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/session") => {
+            if f.include_uncertain_session.load(std::sync::atomic::Ordering::SeqCst) {
+                return Status::INTERNAL_SERVER_ERROR.into_response();
+            }
+            let dir = {
+                let mut guard = f.move_linked_on_recheck.lock().unwrap();
+                if let Some((moved_dir, seen)) = guard.as_mut() {
+                    *seen += 1;
+                    if *seen >= 2 { moved_dir.clone() } else { f.session_dir.clone() }
+                } else {
+                    f.session_dir.clone()
+                }
+            };
+            json(json!({
+                "data": [{
+                    "id": "ses_linked",
+                    "projectID": "project_root_probe",
+                    "location": {"directory": dir},
+                    "title": "Linked",
+                    "time": {"created": 1}
+                }],
+                "cursor": {"next": null}
+            }))
+        }
         (Method::GET, "/api/session/ses_linked") => {
             let dir = {
                 let mut guard = f.move_linked_on_recheck.lock().unwrap();
@@ -699,3 +723,5 @@ async fn warm_event_ownership_skips_git_rev_parse_and_falls_back_when_git_change
 mod active_sessions;
 mod active_sessions_fences;
 mod active_sessions_guards;
+mod active_sessions_paged;
+mod active_sessions_paged_bounds;

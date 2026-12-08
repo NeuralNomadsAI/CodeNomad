@@ -10,7 +10,8 @@ use crate::{App, Error, Workspace};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
 pub(crate) use cache::{
-    HttpSnapshot, ReadMode, emit_git_changed, emit_worktrees_changed, http_read, is_http_inventory_warm,
+    HttpSnapshot, ReadMode, emit_git_changed, emit_worktrees_changed, http_read, http_read_with_local,
+    is_http_inventory_warm, warm_http_snapshot,
 };
 pub(super) use cache::{
     authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
@@ -195,11 +196,57 @@ async fn root_at(
 pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
     crate::automation::diagnostics::suppress(root_at(app, w, true, None, SCAN_TIMEOUT, Some(local), None)).await.is_ok()
 }
+pub(crate) enum ScopeRoot {
+    Git(String, Arc<Physical>),
+    NonGit,
+    MissingGit,
+}
+
+/// Validates only the opened workspace root for scoped catalogue queries when no warm
+/// inventory snapshot is available, avoiding a full sibling worktree refresh/scan.
+pub(crate) async fn scope_root(
+    app: &App,
+    w: &Workspace,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    deadline: tokio::time::Instant,
+) -> Result<ScopeRoot, ()> {
+    let probed = tokio::time::timeout_at(deadline, crate::automation::diagnostics::suppress(probe_root_checkout(w)))
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+    match probed {
+        RootCheckout::Git(Ok(local)) => {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(());
+            }
+            let root = tokio::time::timeout_at(
+                deadline,
+                crate::automation::diagnostics::suppress(root_at(
+                    app,
+                    w,
+                    true,
+                    Some(endpoint),
+                    remaining,
+                    Some(*local),
+                    None,
+                )),
+            )
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+            Ok(ScopeRoot::Git(root.project, Arc::new(root.local)))
+        }
+        RootCheckout::NonGit | RootCheckout::FallbackNonGit => Ok(ScopeRoot::NonGit),
+        RootCheckout::MissingGit => Ok(ScopeRoot::MissingGit),
+        RootCheckout::Git(Err(_)) => Err(()),
+    }
+}
+
 #[cfg(test)]
 pub(in crate::worktrees) fn root_verifier_uses_filesystem(config: &str) -> bool {
     matches!(scan::root_verifier(config), scan::RootVerifier::Filesystem)
 }
-
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await
 }
