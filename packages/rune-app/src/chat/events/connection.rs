@@ -347,7 +347,8 @@ pub(super) fn handle_content_failed(s: &mut State) {
     s.paging = false;
     s.history_error = true;
     if s.conversation_stream_connected
-        && (matches!(s.phase, Phase::Loading) || s.phase.reconnecting())
+        && (matches!(s.phase, Phase::Loading | Phase::Ready | Phase::Streaming)
+            || s.phase.reconnecting())
         && let Some(agent) = &s.agent
         && agent.online
         && agent.known
