@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn rejected_palette_delta_cannot_resurrect_a_deleted_preset_or_select_it() {
+    let dir = crate::shared::test_dir("palette-patch");
+    let settings = Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+    let patch = |patch| settings.patch(Kind::State, "ui", &patch);
+    let color_delta = json!({
+        "colorSchemePresets": {"custom-1": {"colors": {"base": "#181818"}}},
+        "activeColorSchemePresetId": "custom-1",
+        "appearancePreferences": {"dark": {"presetId": "custom-1"}},
+    });
+    assert!(
+        patch(json!({
+            "colorSchemePresets": {"custom-1": {
+                "name": "Custom", "appearance": "dark", "colors": {"base": "#101010"},
+            }}
+        }))
+        .is_ok()
+    );
+    assert!(patch(color_delta.clone()).is_ok());
+    assert!(
+        patch(json!({
+            "colorSchemePresets": {"custom-1": null},
+            "activeColorSchemePresetId": null,
+            "appearancePreferences": {"dark": {"presetId": null}},
+        }))
+        .is_ok()
+    );
+    let before = settings.owner(Kind::State, "ui");
+    assert!(matches!(patch(color_delta), Err(Failure::Conflict)));
+    assert_eq!(settings.owner(Kind::State, "ui"), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn server_owner_is_normalized_and_sanitized() {
     let server = json!({"logLevel": " info ", "updateFeed": "dev", "opencodeBinary": "opencode",
         "speech": {"apiKey": " k ", "stt": {"apiKey": ""}, "tts": {"hasApiKey": true}}});

@@ -327,6 +327,9 @@ impl Settings {
         };
         let merged = owner(Some(&merge(&Value::Object(owner(before.get(name))), effective.as_ref())));
         let merged = if kind == Kind::Config && name == "server" { normalize_server(merged) } else { merged };
+        if kind == Kind::State && name == "ui" {
+            reject_incomplete_new_presets(before.get(name), &merged)?;
+        }
         let mut doc = before.clone();
         doc.insert(name.into(), Value::Object(merged));
         let history_order = if kind == Kind::State {
@@ -369,6 +372,23 @@ impl Settings {
     ) -> Result<(Value, Vec<String>), Failure> {
         self.patch_checked_committed(kind, name, patch, patch_history_order, check, |_, _| {})
     }
+}
+
+fn reject_incomplete_new_presets(before: Option<&Value>, after: &Doc) -> Result<(), Failure> {
+    let existing = before.and_then(|ui| ui["colorSchemePresets"].as_object());
+    if let Some(presets) = after.get("colorSchemePresets").and_then(Value::as_object) {
+        for (id, preset) in presets {
+            if !existing.is_some_and(|presets| presets.contains_key(id))
+                && preset.is_object()
+                && (!preset["name"].is_string()
+                    || !matches!(preset["appearance"].as_str(), Some("light" | "dark"))
+                    || !preset["colors"].is_object())
+            {
+                return Err(Failure::Conflict);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `getAuthoritativeOwner`: a present owner that is not a mapping is unreadable.

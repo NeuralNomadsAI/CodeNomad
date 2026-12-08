@@ -100,5 +100,6 @@ SOFTWARE.
 
 ## Agent conventions
 
+- UI state accepts a color delta only against an existing preset. A mutation introducing a preset supplies its name, appearance and colors; the server checks this under the state owner lock before committing any selection changes in the same patch.
 - Rune's built-in palettes, soft families included, live in `crates/rune-theme-codenomad/assets/palettes.json` and are edited there. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. When changing palette colors or their token mapping, run `cargo test -p rune-theme-codenomad palettes` for Rune (the runtime derivation must match `palettes.json`) and inspect real rendered captures.
 - Palette settings follow the resolved appearance in Auto mode. Keep the picker, square swatches and trailing actions on one line while they fit at their natural width, measured by `settings/palette-strip-fit.ts` rather than a breakpoint because the actions change with edits; otherwise the swatch strip moves below the picker and its actions (`data-stacked`) and wraps onto further lines instead of scrolling. Swatch names use tooltips and accessible input labels. Swatch styles live in `styles/components/theme-scheme-swatches.css`.
