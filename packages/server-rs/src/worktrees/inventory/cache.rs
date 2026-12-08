@@ -9,7 +9,7 @@ use crate::App;
 use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
-pub(crate) use http::{http_read, warm_http_snapshot};
+pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -434,6 +434,20 @@ pub(in crate::worktrees) fn authority_revision(app: &App, workspace_id: Uuid) ->
 }
 
 pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
+    let cache = app.linked_events.lock().unwrap();
+    [HttpLane::Discovery, HttpLane::Registered].into_iter().any(|lane| {
+        cache.http_entries.get(&(workspace_id, lane)).is_some_and(|entry| {
+            entry.value.is_some()
+                && entry.loading.is_none()
+                && !entry.expired
+                && !entry.require_validation
+                && entry.at.elapsed() < MAX_AGE
+                && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+        })
+    })
+}
+
+pub(crate) fn is_discovery_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
     let cache = app.linked_events.lock().unwrap();
     cache.http_entries.get(&(workspace_id, HttpLane::Discovery)).is_some_and(|entry| {
         entry.value.is_some()

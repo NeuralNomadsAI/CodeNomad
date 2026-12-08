@@ -152,14 +152,15 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     );
     ses_a_moved.store(false, Ordering::SeqCst);
 
-    // 2a. The strict route rechecks a session that moves in during a point lookup.
+    // 2a. Session initially classified foreign moves INTO workspace during Step 2 -> both legacy
+    //     and paginated responses recheck and include `ses_a_in`, and paginated emits `paginated: true`.
     mode.store(2, Ordering::SeqCst);
-    {
+    for (suffix, expect_paginated) in [("", false), ("?paginated=1", true)] {
         ses_a_in_moved.store(false, Ordering::SeqCst);
         ses_z_seen.store(0, Ordering::SeqCst);
         let mut req = Request::builder()
             .method(Method::GET)
-            .uri(format!("{}/api/session/active", h.ws.proxy_path))
+            .uri(format!("{}/api/session/active{suffix}", h.ws.proxy_path))
             .body(Body::empty())
             .unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
@@ -169,10 +170,14 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
             serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert!(
             body["data"].get("ses_a_in").is_some(),
-            "session moving INTO workspace mid-scan must be rechecked and included: {body}"
+            "session moving INTO workspace mid-scan must be rechecked and included ({suffix}): {body}"
         );
         assert!(body["data"].get("ses_z").is_some());
-        assert!(body.get("paginated").is_none());
+        if expect_paginated {
+            assert_eq!(body["paginated"], json!(true));
+        } else {
+            assert!(body.get("paginated").is_none());
+        }
     }
 
     // 2b. When rechecking the foreign-turned-owned session fails, legacy fails closed with 502

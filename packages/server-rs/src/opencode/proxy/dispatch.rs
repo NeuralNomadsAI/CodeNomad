@@ -190,8 +190,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 }
             };
             let active_deadline = active_deadline.or_else(|| {
-                (route == "/api/session/active")
-                    .then(|| super::active_sessions::start_deadline(workspace.id, active_paginated))
+                (route == "/api/session/active").then(|| super::active_sessions::start_deadline(workspace.id))
             });
             let headers_deadline = active_deadline
                 .map(|d| d.filter)
@@ -416,8 +415,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 .await;
             }
             if response.status().is_success() && route == "/api/session/active" {
-                let deadlines = active_deadline
-                    .unwrap_or_else(|| super::active_sessions::start_deadline(workspace.id, active_paginated));
+                let deadlines = active_deadline.unwrap_or_else(|| super::active_sessions::start_deadline(workspace.id));
                 return super::active_sessions::handle_active_sessions(
                     app.clone(),
                     id,

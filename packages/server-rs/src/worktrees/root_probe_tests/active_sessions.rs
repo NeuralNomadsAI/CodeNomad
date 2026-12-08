@@ -103,7 +103,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
     let paginated_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(paginated_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
     assert_eq!(paginated_body["incomplete"], json!(true));
-    assert!(paginated_body["data"].get("ses_linked").is_none());
+    assert!(paginated_body["data"].get("ses_linked").is_some());
     assert!(paginated_body["data"].get("ses_uncertain").is_none());
     h.fixture.include_uncertain_session.store(false, std::sync::atomic::Ordering::SeqCst);
 
@@ -336,7 +336,7 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     // 1. Cold cache with `ses_a_root` sorted before `ses_z_linked`: inventory warms and both publish.
     let mut cold_req = Request::builder()
         .method(Method::GET)
-        .uri(format!("{}/api/session/active", h.ws.proxy_path))
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
         .body(Body::empty())
         .unwrap();
     cold_req.extensions_mut().insert(Principal(CancellationToken::new()));
@@ -369,22 +369,30 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     );
     assert!(move_body["data"].get("ses_z_linked").is_some());
 
-    // 3. Invalidating the cached inventory immediately marks it cold.
+    // 3. Invalidating the cached inventory immediately marks it NOT warm so a subsequent
+    //    paginated `/api/session/active` keeps the full cold-scan budget while refreshing.
     crate::worktrees::inventory::invalidate(&h.app);
     assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "expired/invalidated inventory must not report warm");
 
-    // 4. Removing `linked/.git` during strict verification prevents publication.
+    // 4. Removing `linked/.git` DURING the final proof pass prevents `ses_z_linked` from
+    //    publishing (paginated caller gets `incomplete: true` with `ses_z_linked` excluded).
     let remove_git_on_recheck = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let remove_git_srv = remove_git_on_recheck.clone();
+    let remove_git_hook = remove_git_on_recheck.clone();
+    let linked_for_hook = linked.clone();
+    let linked_match = linked.to_string_lossy().into_owned();
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+        h.ws.id,
+        Some(Arc::new(move |dir: &str| {
+            if dir == linked_match && remove_git_hook.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let _ = std::fs::remove_file(linked_for_hook.join(".git"));
+            }
+        })),
+    );
     let linked_for_rm = linked.clone();
     let root_for_rm = root_dir.clone();
-    let z_calls_rm = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let z_calls_rm_srv = z_calls_rm.clone();
     let rm_router = Router::new().fallback(any(move |request: Request| {
-        let remove_git = remove_git_srv.clone();
         let linked = linked_for_rm.clone();
         let root = root_for_rm.clone();
-        let z_calls = z_calls_rm_srv.clone();
         async move {
             let path = request.uri().path();
             match (request.method().clone(), path) {
@@ -405,20 +413,19 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
                     Json(json!([{"directory": root}, {"directory": linked}])).into_response()
                 }
                 (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
+                (Method::GET, "/api/session") => Json(json!({
+                    "data": [{"id": "ses_z_linked", "projectID": "project_root_probe", "location": {"directory": linked}}],
+                    "cursor": {"next": null}
+                }))
+                .into_response(),
                 (Method::GET, "/api/session/active") => Json(json!({
                     "data": {"ses_z_linked": {"type": "running"}}
                 }))
                 .into_response(),
-                (Method::GET, "/api/session/ses_z_linked") => {
-                    let n = z_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if n == 1 && remove_git.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                        let _ = std::fs::remove_file(linked.join(".git"));
-                    }
-                    Json(json!({
-                        "data": {"id": "ses_z_linked", "projectID": "project_root_probe", "location": {"directory": linked}}
-                    }))
-                    .into_response()
-                }
+                (Method::GET, "/api/session/ses_z_linked") => Json(json!({
+                    "data": {"id": "ses_z_linked", "projectID": "project_root_probe", "location": {"directory": linked}}
+                }))
+                .into_response(),
                 _ => Status::NOT_IMPLEMENTED.into_response(),
             }
         }
@@ -431,12 +438,19 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     h.app.native.replace_test_endpoint(rm_addr);
     let mut rm_req = Request::builder()
         .method(Method::GET)
-        .uri(format!("{}/api/session/active", h.ws.proxy_path))
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
         .body(Body::empty())
         .unwrap();
     rm_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let rm_err = crate::opencode::proxy::relay(State(h.app.clone()), rm_req).await.unwrap_err();
-    assert_eq!(rm_err.0, Status::BAD_GATEWAY);
+    let rm_res = crate::opencode::proxy::relay(State(h.app.clone()), rm_req).await.unwrap();
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    assert_eq!(rm_res.status(), Status::OK);
+    let rm_body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(rm_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert!(
+        rm_body["data"].get("ses_z_linked").is_none() && rm_body["incomplete"] == true,
+        "checkout .git removed during verification must exclude ses_z_linked before publication: {rm_body}"
+    );
 
     rm_task.abort();
     custom_task.abort();

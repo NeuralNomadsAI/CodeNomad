@@ -185,8 +185,7 @@ pub(super) async fn parse_and_acquire(
     let account_route = is_account_no_store_route(&route, &head.method);
     let resolved_location_route = account_route || is_workspace_location_mutation(&route, &head.method);
     let active_page = route == "/api/session/active" && active_sessions::page_query(head.uri.query()).1;
-    let active_deadline =
-        (route == "/api/session/active").then(|| active_sessions::start_deadline(workspace.id, active_page));
+    let active_deadline = (route == "/api/session/active").then(|| active_sessions::start_deadline(workspace.id));
     let list_deadline = Instant::now() + PROXY_IDLE;
     let deadline = if let Some(active) = active_deadline {
         active.filter

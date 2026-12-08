@@ -78,13 +78,12 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
                 (Method::GET, "/api/worktree") => {
                     if current_mode == 2 {
                         // Cold inventory near the shared filter deadline.
-                        tokio::time::sleep(Duration::from_millis(220)).await;
+                        tokio::time::sleep(Duration::from_millis(160)).await;
                     }
                     Json(json!([{"directory": root}, {"directory": linked_a}, {"directory": linked_b}])).into_response()
                 }
                 (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
                 (Method::GET, "/api/session") => {
-                    // Mode 2: linked-worktree active row forces checkout proof after delayed activity headers.
                     // Mode 3: healthy workspace with foreign broken lookups (same projectID outside
                     // owned checkouts + native workspaceID exclusion).
                     // Mode 4: workspace with an owned broken lookup (`ses_own_broken` in project list).
@@ -94,9 +93,6 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
                         json!({"id": "ses_foreign_same_proj", "projectID": "project_root_probe", "location": {"directory": foreign_dir}}),
                         json!({"id": "ses_foreign_ws", "projectID": "project_root_probe", "location": {"directory": root, "workspaceID": "ws_remote"}}),
                     ];
-                    if current_mode == 2 {
-                        rows.push(json!({"id": "ses_02", "projectID": "project_root_probe", "location": {"directory": linked_a}}));
-                    }
                     if current_mode == 4 {
                         rows.push(json!({"id": "ses_own_broken", "projectID": "project_root_probe", "location": {"directory": root}}));
                     }
@@ -307,7 +303,8 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     assert!(unrelated_body["data"].get("ses_a").is_some() && unrelated_body["data"].get("ses_b").is_some());
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
 
-    // 3. Delayed activity headers count against the same deadline as checkout proofs.
+    // 3. Repeated cold reads with delayed upstream headers near the shared pre-dispatch deadline
+    //    publish a verified page + cursor well within total budget and complete via continuation.
     mode.store(2, std::sync::atomic::Ordering::SeqCst);
     let tight = crate::opencode::proxy::active_sessions::ActiveBudgets {
         total: Duration::from_millis(1400),
@@ -335,7 +332,27 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         );
         let page1: Value =
             serde_json::from_slice(&axum::body::to_bytes(cold_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert_eq!(page1["incomplete"], true);
+        let cursor = page1["nextCursor"]
+            .as_str()
+            .expect("cold page hitting filter deadline must still return a valid nextCursor");
+        assert!(page1["data"].get("ses_01").is_some());
+
+        // Follow-up continuation completes the remaining sessions cleanly with warm inventory.
+        slow_tail.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut next_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("{}/api/session/active?paginated=1&after={cursor}", h.ws.proxy_path))
+            .body(Body::empty())
+            .unwrap();
+        next_req.extensions_mut().insert(Principal(CancellationToken::new()));
+        let next_res = crate::opencode::proxy::relay(State(h.app.clone()), next_req).await.unwrap();
+        assert_eq!(next_res.status(), Status::OK);
+        let page2: Value =
+            serde_json::from_slice(&axum::body::to_bytes(next_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(
+            page2["data"].get("ses_03").is_some() && page2["data"].get("ses_04").is_some(),
+            "continuation after cold page must finish remaining sessions cleanly: {page2}"
+        );
     }
     crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
 

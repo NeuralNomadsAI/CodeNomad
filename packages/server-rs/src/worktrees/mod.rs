@@ -7,7 +7,7 @@ mod inventory;
 pub mod linked;
 pub mod ownership;
 
-pub(crate) use inventory::{ScopeRoot, emit_git_changed, scope_root};
+pub(crate) use inventory::{Physical, ScopeRoot, emit_git_changed, scope_root};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)
@@ -518,13 +518,18 @@ async fn lookup_owned_tree_proof(
     w: &Workspace,
     directory: &str,
     registered_first: bool,
+    prechecked_local: Option<std::sync::Arc<inventory::Physical>>,
 ) -> Result<Option<(linked::Tree, Option<linked::Tree>, u64, String, ownership::DirectoryAuthority)>, ()> {
-    if registered_first && !inventory::is_http_inventory_warm(app, w.id) {
+    if registered_first && !inventory::is_discovery_inventory_warm(app, w.id) {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        if let Ok(hit) =
-            crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Registered))
-                .await
+        if let Ok(hit) = crate::automation::diagnostics::suppress(inventory::http_read_with_local(
+            app,
+            w,
+            inventory::ReadMode::Registered,
+            prechecked_local,
+        ))
+        .await
             && authority.current(app)
             && let inventory::HttpSnapshot::Git(cat) = hit.snapshot
         {
@@ -642,15 +647,16 @@ pub(crate) fn is_inventory_warm(app: &App, w: &Workspace) -> bool {
 }
 
 pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
-    owns_proof_in(app, w, directory, false).await
+    owns_proof_in(app, w, directory, false, None).await
 }
 
-pub(crate) async fn owns_proof_registered_first(
+pub(crate) async fn owns_proof_registered_first_with_local(
     app: &App,
     w: &Workspace,
     directory: &str,
+    prechecked_local: Option<std::sync::Arc<inventory::Physical>>,
 ) -> Result<Option<OwnedProof>, ()> {
-    owns_proof_in(app, w, directory, true).await
+    owns_proof_in(app, w, directory, true, prechecked_local).await
 }
 
 async fn owns_proof_in(
@@ -658,6 +664,7 @@ async fn owns_proof_in(
     w: &Workspace,
     directory: &str,
     registered_first: bool,
+    prechecked_local: Option<std::sync::Arc<inventory::Physical>>,
 ) -> Result<Option<OwnedProof>, ()> {
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
@@ -700,7 +707,7 @@ async fn owns_proof_in(
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory, registered_first)).await?.map(
+    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory, registered_first, prechecked_local)).await?.map(
         |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),

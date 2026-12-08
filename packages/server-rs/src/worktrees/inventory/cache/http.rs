@@ -1,6 +1,6 @@
 use super::super::{
-    Catalogue, CatalogueRead, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, catalogue_in_at, inventory_read,
-    probe_root_checkout,
+    Catalogue, CatalogueRead, Physical, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, catalogue_in_at,
+    inventory_read, probe_root_checkout,
 };
 use super::{
     AuthorityObservation, CachedError, CachedHttp, HttpEntry, HttpFlight, HttpFlightResult, HttpKey, HttpLane,
@@ -59,13 +59,32 @@ async fn run_http_scan(
     w: &Workspace,
     pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     lane: HttpLane,
+    prechecked_local: Option<&Arc<Physical>>,
 ) -> HttpScanOutcome {
     let started = Instant::now();
     let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
     let root_observation = next_observation();
-    let probed = match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
-        Ok(res) => res,
-        Err(_) => return Err((crate::opencode::upstream_error(), None)),
+    let probed = if let Some(local) = prechecked_local {
+        let local_check = Arc::clone(local);
+        let opened = w.path.clone();
+        let still_live = tokio::time::timeout_at(deadline, inventory_read(move || local_check.live_for(&opened)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false);
+        if still_live {
+            Ok(RootCheckout::Git(Ok(Box::new((**local).clone()))))
+        } else {
+            match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
+                Ok(res) => res,
+                Err(_) => return Err((crate::opencode::upstream_error(), None)),
+            }
+        }
+    } else {
+        match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
+            Ok(res) => res,
+            Err(_) => return Err((crate::opencode::upstream_error(), None)),
+        }
     };
     let out = match probed {
         Err(err) => Err((err, None)),
@@ -260,7 +279,7 @@ pub(in crate::worktrees) async fn http_list(
                         let capture = crate::automation::diagnostics::test_capture_current();
                         let task = crate::automation::diagnostics::suppress(async move {
                             let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
-                            let outcome = run_http_scan(&shared, &w_owned, None, key.1).await;
+                            let outcome = run_http_scan(&shared, &w_owned, None, key.1, None).await;
                             guard.committed = true;
                             let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, outcome);
                             let retry = res.is_none();
@@ -270,9 +289,15 @@ pub(in crate::worktrees) async fn http_list(
                                 // refresh: follow up immediately without waiting for another
                                 // display request; passive follow-ups are not capped by the
                                 // strict-read restart budget (TS `worktree-inventory.ts:61-78`).
-                                let _ =
-                                    Box::pin(http_read_core(&shared, &w_owned, ReadMode::Validated, None, usize::MAX))
-                                        .await;
+                                let _ = Box::pin(http_read_core(
+                                    &shared,
+                                    &w_owned,
+                                    ReadMode::Validated,
+                                    None,
+                                    None,
+                                    usize::MAX,
+                                ))
+                                .await;
                             }
                         });
                         #[cfg(test)]
@@ -289,7 +314,7 @@ pub(in crate::worktrees) async fn http_list(
             return Ok(display);
         }
     }
-    Box::pin(http_read_core(app, w, mode, None, RESTART_LIMIT)).await.map(|hit| hit.snapshot)
+    Box::pin(http_read_core(app, w, mode, None, None, RESTART_LIMIT)).await.map(|hit| hit.snapshot)
 }
 
 pub(crate) fn warm_http_snapshot(app: &App, w: &Workspace) -> Option<HttpSnapshot> {
@@ -309,7 +334,16 @@ pub(crate) fn warm_http_snapshot(app: &App, w: &Workspace) -> Option<HttpSnapsho
 }
 
 pub(crate) async fn http_read(app: &App, w: &Workspace, mode: ReadMode) -> Result<CachedHttp, Error> {
-    http_read_pinned(app, w, mode, None).await
+    http_read_pinned(app, w, mode, None, None).await
+}
+
+pub(crate) async fn http_read_with_local(
+    app: &App,
+    w: &Workspace,
+    mode: ReadMode,
+    prechecked_local: Option<Arc<Physical>>,
+) -> Result<CachedHttp, Error> {
+    http_read_pinned(app, w, mode, None, prechecked_local).await
 }
 
 pub(in crate::worktrees) async fn media_http_read(
@@ -318,7 +352,7 @@ pub(in crate::worktrees) async fn media_http_read(
     endpoint: &Arc<crate::opencode::Endpoint>,
     mode: ReadMode,
 ) -> Result<CachedHttp, Error> {
-    http_read_pinned(app, w, mode, Some(endpoint)).await
+    http_read_pinned(app, w, mode, Some(endpoint), None).await
 }
 
 async fn http_read_pinned(
@@ -326,12 +360,14 @@ async fn http_read_pinned(
     w: &Workspace,
     mode: ReadMode,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    prechecked_local: Option<Arc<Physical>>,
 ) -> Result<CachedHttp, Error> {
-    let result = Box::pin(http_read_core(app, w, mode, endpoint, RESTART_LIMIT)).await;
+    let result = Box::pin(http_read_core(app, w, mode, endpoint, prechecked_local.as_ref(), RESTART_LIMIT)).await;
     if mode == ReadMode::Registered
         && result.as_ref().is_err_and(|(_, body)| body["reason"] == ROOT_REGISTRATION_MISSING)
     {
-        return Box::pin(http_read_core(app, w, ReadMode::Fresh, endpoint, RESTART_LIMIT)).await;
+        return Box::pin(http_read_core(app, w, ReadMode::Fresh, endpoint, prechecked_local.as_ref(), RESTART_LIMIT))
+            .await;
     }
     result
 }
@@ -341,6 +377,7 @@ async fn http_read_core(
     w: &Workspace,
     mode: ReadMode,
     pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    prechecked_local: Option<&Arc<Physical>>,
     max_restarts: usize,
 ) -> Result<CachedHttp, Error> {
     let key = (w.id, if mode == ReadMode::Registered { HttpLane::Registered } else { HttpLane::Discovery });
@@ -585,7 +622,7 @@ async fn http_read_core(
             }
             Step::RunInline { flight_id, epoch, done } => {
                 let mut guard = HttpFlightGuard { app, key, flight_id, committed: false };
-                let outcome = Box::pin(run_http_scan(app, w, pinned_endpoint, key.1)).await;
+                let outcome = Box::pin(run_http_scan(app, w, pinned_endpoint, key.1, prechecked_local)).await;
                 guard.committed = true;
                 let res = finish_http_scan(app, w, key, flight_id, epoch, outcome);
                 let _ = done.send(res.clone());
@@ -625,6 +662,7 @@ pub(in crate::worktrees) async fn history_catalogue(
         w,
         ReadMode::Validated,
         Some(endpoint),
+        None,
         RESTART_LIMIT,
     )))
     .await
