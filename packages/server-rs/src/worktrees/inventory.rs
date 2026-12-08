@@ -187,7 +187,6 @@ async fn catalogue_in_at(
         let project = project.as_str();
         let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
         if read == CatalogueRead::Refresh {
-            let _trace = crate::bench::active_scope_stage("native-worktree-refresh");
             let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
             catalogue_native(
                 app,
@@ -204,7 +203,6 @@ async fn catalogue_in_at(
         }
         // The reference lists every registration; only the response sizes are bounded.
         let listing = if read != CatalogueRead::Listed {
-            let _trace = crate::bench::active_scope_stage("native-list-gate");
             Some(
                 tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
                     .await
@@ -215,7 +213,6 @@ async fn catalogue_in_at(
         };
         let remaining = remaining_budget()?;
         let observation = cache::next_observation();
-        let trace = crate::bench::active_scope_stage("native-worktree-list");
         let entries = catalogue_native(
             app,
             w,
@@ -228,7 +225,6 @@ async fn catalogue_in_at(
             remaining,
         )
         .await;
-        drop(trace);
         drop(listing);
         let entries = entries?;
     #[cfg(test)]
@@ -242,7 +238,6 @@ async fn catalogue_in_at(
         crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     let scope_for_resolve = app.scope.clone();
     let local_root = local.root.clone();
-    let trace = crate::bench::active_scope_stage("resolve-paths");
     let (candidates, root_registered) = inventory_read(move || {
         let snapshot: HashMap<PathBuf, String> = annotations
             .split("\0\0")
@@ -264,13 +259,11 @@ async fn catalogue_in_at(
     })
     .await
     .map_err(|_| native_error())?;
-    drop(trace);
     if read == CatalogueRead::Registered && !root_registered {
         let (status, mut body) = silent_native_error();
         body["reason"] = json!(ROOT_REGISTRATION_MISSING);
         return Err((status, body));
     }
-    let trace = crate::bench::active_scope_stage("verify-sibling-layouts");
     let verified_roots: Vec<_> =
         scan::bounded(candidates, |(service_root, root, meta)| {
             let (local, main) = (&local, &main);
@@ -293,10 +286,8 @@ async fn catalogue_in_at(
         .into_iter()
         .flatten()
         .collect();
-    drop(trace);
     let repo_layouts: Arc<Vec<Physical>> =
         Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
-    let trace = crate::bench::active_scope_stage("project-and-check-paths");
     let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
         let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
         async move {
@@ -399,7 +390,6 @@ async fn catalogue_in_at(
     .into_iter()
     .flatten()
     .collect();
-    drop(trace);
     app.workspace(&w.id.to_string())?;
     if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
         return Err(native_error());

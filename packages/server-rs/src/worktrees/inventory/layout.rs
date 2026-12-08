@@ -449,7 +449,6 @@ pub(super) fn physical_checkout(
 /// `catalogue` / `repo_target` / `worktrees::list` never spawn `rev-parse` twice.
 pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootCheckout, Error> {
     let path = workspace.path.clone();
-    let trace = crate::bench::active_scope_stage("root-path");
     let (canonical_ok, pre) = inventory_read(move || {
         let ok = dunce::canonicalize(&path).ok().as_ref() == Some(&path);
         let pre = ok.then(|| pre_config_stamps(&path, false)).flatten();
@@ -457,7 +456,6 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
     })
     .await
     .unwrap_or((false, None));
-    drop(trace);
     if !canonical_ok {
         crate::bench::route_trace(format_args!("root-proof canonical path changed"));
         return Err(crate::worktrees::probe_error());
@@ -465,7 +463,6 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
     let args = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"];
     match crate::git::run(&workspace.path, &args, 128 * 1024).await {
         Ok(out) if out.code == 0 => {
-            let _trace = crate::bench::active_scope_stage("root-layout");
             Ok(RootCheckout::Git(parse_checkout(workspace.path.clone(), out.text(), pre).await.map(Box::new)))
         }
         Ok(out) if out.not_a_repository() => Ok(RootCheckout::NonGit),

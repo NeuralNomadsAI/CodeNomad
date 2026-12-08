@@ -290,8 +290,6 @@ shape. Every acknowledged family move is verified through native reads.
 with brokered worktree moves between waves. Each traversal compares the
 expected and returned root IDs separately for stationary roots and movers.
 Its report includes page completeness and activity, catalogue and checkout timings.
-`activeScope` groups scope steps by request, separating Git slot wait from
-command execution and recording waits that end at the request deadline.
 
 The fake provider keeps idle connections open until teardown. A lost shell
 acknowledgement is reconciled against the exact command and output token in

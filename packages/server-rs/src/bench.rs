@@ -311,43 +311,6 @@ pub fn trace_elapsed(label: &str, started: std::time::Instant) {
     ))
 }
 
-tokio::task_local! { static ACTIVE_SCOPE: u64; }
-
-pub(crate) async fn trace_active_scope<T>(read: impl std::future::Future<Output = T>) -> T {
-    if !fixture_route_tracing() {
-        return read.await;
-    }
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    ACTIVE_SCOPE
-        .scope(id, async {
-            let _stage = active_scope_stage("scope");
-            read.await
-        })
-        .await
-}
-
-pub(crate) fn active_scope_stage(stage: &'static str) -> Option<ActiveScopeStage> {
-    ACTIVE_SCOPE.try_with(|&id| ActiveScopeStage { id, stage, started: std::time::Instant::now() }).ok()
-}
-
-pub(crate) struct ActiveScopeStage {
-    id: u64,
-    stage: &'static str,
-    started: std::time::Instant,
-}
-
-impl Drop for ActiveScopeStage {
-    fn drop(&mut self) {
-        route_trace(format_args!(
-            "active-scope id={} step={} elapsed-us={}",
-            self.id,
-            self.stage,
-            self.started.elapsed().as_micros()
-        ));
-    }
-}
-
 /// Refused requests on the HTTPS listener: log the static route, never a request target or body.
 pub async fn refusal_trace(req: Request, next: Next) -> Response {
     if !*ROUTE_TRACE {

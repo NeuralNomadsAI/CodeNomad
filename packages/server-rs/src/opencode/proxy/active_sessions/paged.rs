@@ -67,7 +67,7 @@ async fn checkout(app: &Shared, workspace: &Workspace, dir: String) -> (String, 
 async fn scan(app: &Shared, workspace: &Workspace, endpoint: &Endpoint, ids: &[String], deadline: Instant) -> Scan {
     let mut scan = Scan::default();
     let scope_started = Instant::now();
-    let Ok(scope) = crate::bench::trace_active_scope(super::scoped_catalogue(app, workspace, deadline)).await else {
+    let Ok(scope) = super::scoped_catalogue(app, workspace, deadline).await else {
         trace("scope", scope_started);
         return scan;
     };
