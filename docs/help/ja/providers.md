@@ -64,7 +64,7 @@ OpenCode の無料モデル（`big-pickle` と ID が `-free` で終わるモデ
 
 OpenAI は、ChatGPT のサインイン方式の 1 つについて使用量を提供していません。その場合、**使用量** は割り当て量の期間を表示する代わりにその旨を示します。[ChatGPT の使用状況を確認](https://chatgpt.com/settings/usage) を選ぶと、ChatGPT でアプリの使用状況を確認し、プランやクレジットへのアクセスを管理できます。
 
-`anthropic`／`claude` 経由の Claude は OpenCode の Anthropic OAuth を使用します。OpenCode の **Claude Agent** プロバイダー（`claude-agent`）と `claude-code` プロバイダーは、WSL ディストリビューションを含むデーモンホストの Claude Code ログインを使用します。`CLAUDE_CODE_OAUTH_TOKEN`、次に保存済みログインの順で、`CLAUDE_SECURESTORAGE_CONFIG_DIR`／`CLAUDE_CONFIG_DIR` または `~/.claude` がファイル保存場所を決めます。ローカル macOS では Keychain を使用できます。
+`anthropic`／`claude` 経由の Claude は OpenCode の Anthropic OAuth を使用します。Claude Code は独自にログインを管理するため、**Claude Agent**（`claude-agent`）と `claude-code` の利用枠は表示されません。
 
 OpenRouter の **キーの上限** は、キーの支出上限に対する USD の残額を表示します。上限のないキーにはこの行は表示されません。使用量には、パスのプレフィックスを含むプロバイダーの設定済み `baseURL` を使用し、未設定時は `https://openrouter.ai/api/v1` を使用します。認証情報、明示的なポート、クエリ、フラグメントのない公開 HTTPS ホスト名を指定してください。IP アドレスと localhost は拒否されます。キーは設定先だけに送信され、リダイレクトは拒否されます。
 

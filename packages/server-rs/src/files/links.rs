@@ -53,7 +53,7 @@ fn is_dir_link(path: &Path, link: &Path) -> bool {
 
 /// Resolve the file or its parent before admitting a write, including a
 /// not-yet-created file behind a directory link.
-pub(super) fn write_target(mut path: PathBuf, reject_dir_link: bool, conditional: bool) -> Result<PathBuf, Error> {
+pub(crate) fn write_target(mut path: PathBuf, reject_dir_link: bool, conditional: bool) -> Result<PathBuf, Error> {
     for _ in 0..40 {
         if let Ok(real) = dunce::canonicalize(&path) {
             return Ok(real);

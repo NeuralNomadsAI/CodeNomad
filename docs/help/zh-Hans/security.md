@@ -35,7 +35,7 @@
 
 退出登录会撤销当前本机会话。在主机成功更改密码会撤销该用户的所有本机会话，包括当前会话；请重新登录。会话在 24 小时没有经过认证的请求后，或创建七天后过期。要调整期限，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒。远程控制设备需单独撤销。
 
-直接 HTTPS 要求使用[已配对的浏览器](remote-control.md#direct-https)，浏览器发出的修改请求还须提供匹配的 HTTPS `Origin` 请求头。密码更改、远程控制管理、独立窗口的代理工具和 SideCars 由主机通过回环连接管理。主机的**通过 HTTPS 打开 SideCars**设置会向通过直接 HTTPS 配对的浏览器开放 SideCars；仅在这些用户获准使用你的 SideCar 服务时开启。能访问回环 HTTP 监听器的代理具有主机权限，须自行实施访问控制。有关管理服务器和安全输入凭据，请参阅[保存远程服务器](remote-access.md#saved-servers)。
+直接 HTTPS 要求使用[已配对的浏览器](remote-control.md#direct-https)，浏览器发出的修改请求还须提供匹配的 HTTPS `Origin` 请求头。密码更改、远程控制管理、独立窗口的代理工具和 SideCars 由主机通过回环连接管理。主机的**通过 HTTPS 打开 SideCars**设置会向通过直接 HTTPS 配对的浏览器开放 SideCars；仅在这些用户获准使用你的 SideCar 服务时开启。请[将反向代理连接到 HTTPS 监听器](remote-access.md#upgrading)，以保留相同的配对和来源检查。转发请求头不授予权限。有关管理服务器和安全输入凭据，请参阅[保存远程服务器](remote-access.md#saved-servers)。
 
 怀疑被入侵时：
 

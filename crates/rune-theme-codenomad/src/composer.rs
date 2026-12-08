@@ -421,6 +421,14 @@ pub fn dismissible_notice_slot<S: 'static>(
     dismiss_label: &str,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    notice_action_slot(
+        key,
+        content,
+        close_icon_button(dismiss_key, dismiss_label, on_dismiss),
+    )
+}
+
+pub fn notice_action_slot(key: &'static str, content: El, action: El) -> El {
     notice_slot(
         key,
         row()
@@ -429,7 +437,7 @@ pub fn dismissible_notice_slot<S: 'static>(
             .center_y()
             .separate(Space::Xs)
             .child(content.grow(1.0).shrink().min_w(0.0))
-            .child(close_icon_button(dismiss_key, dismiss_label, on_dismiss)),
+            .child(action),
     )
 }
 
