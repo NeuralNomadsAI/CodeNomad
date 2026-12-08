@@ -21,7 +21,7 @@
 | --- | --- |
 | Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | 验证安装程序签名和提供的 SHA-256（若有），再运行暂存的安装程序以替换并重启应用。 |
 | macOS Apple Silicon / Intel（`.app` 应用包） | 下载并验证签名的 `.app.tar.gz` 载荷，原子替换可写的 `.app` 应用包并重新启动。 |
-| Linux x64 / arm64 AppImage | 需要可写的 `$APPIMAGE` 文件和内嵌更新器密钥；下载并验证签名的 `.AppImage`，原子替换后重新启动。 |
+| Linux x64 / arm64 AppImage | 需要内置更新密钥，且 `$APPIMAGE` 必须指向可写父目录中的普通文件。文件及其父目录均不能是符号链接。更新程序会下载并验证已签名的 `.AppImage`，以原子操作替换文件，然后重新启动应用。 |
 | Android `arm64` APK | 验证 `latest-rune.json` 及其 Ed25519 minisign 签名（`latest-rune.json.sig`），然后提供**安装并重启**：应用下载 APK，检查其签名和 SHA-256，并覆盖安装自身。 |
 | 手动下载 | Android 上若显示 **下载 APK**，请使用该选项。桌面和浏览器可通过 **下载更新** 打开发布页。 |
 

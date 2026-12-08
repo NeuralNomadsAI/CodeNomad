@@ -21,7 +21,7 @@ Stable selects the latest final release carrying `latest-rune.json` and refuses 
 | --- | --- |
 | Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Verifies the installer signature and checks SHA-256 when provided, then runs the staged setup to replace and relaunch the app. |
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
-| Linux x64 / arm64 AppImage | Requires a writable `$APPIMAGE` file and embedded updater key; downloads and verifies the signed `.AppImage`, swaps it atomically, and relaunches. |
+| Linux x64 / arm64 AppImage | Requires an embedded updater key and `$APPIMAGE` pointing to a regular file in a writable parent directory. Both the file and its parent must be non-symlinks. The updater downloads and verifies the signed `.AppImage`, replaces it atomically, and relaunches. |
 | Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
 | Manual download | On Android, the fallback is **Download APK** when offered. Desktop and browser use **Download update** to open the release page. |
 

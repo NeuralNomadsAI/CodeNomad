@@ -61,7 +61,7 @@ Cambiar la contraseña de acceso directo **no** revoca dispositivos. **Detener c
 
 1. Si el navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta. En la aplicación, abre el formulario de conexión desde la fila del servidor guardado o del proyecto.
 2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, abre **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS** en la fila de la dirección original.
-3. Abre el enlace en el mismo perfil del navegador, vuelve a la página en espera y elige **Comprobar conexión**. En el formulario del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**.
+3. Abre el enlace en el mismo perfil del navegador, vuelve a la página en espera y elige **Comprobar conexión**. En el formulario de conexión del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Si la aplicación de Android muestra **Dirección o enlace del servidor**, también puedes escanear el nuevo código QR con el botón junto al campo.
 
 La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo. Una contraseña de acceso directo no puede recuperar el emparejamiento de Control remoto.
 

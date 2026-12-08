@@ -5,7 +5,7 @@ Continúa desde la aplicación de Android o iPhone/iPad o desde un navegador mó
 ## Aplicación de Android {#android-app}
 
 1. Descarga e instala el APK de Android `arm64` firmado desde las versiones publicadas de CodeNomad.
-2. Para emparejar, pega un enlace del anfitrión en **Dirección o enlace del servidor** o pulsa el botón de al lado para escanear el QR de emparejamiento.
+2. Para emparejar, pega el enlace del host en **Dirección o enlace del servidor** o escanea su código QR con el botón junto al campo. El botón QR también funciona al volver a emparejar.
 3. Para actualizar, abre **Configuración → Info → Actualizaciones** (o sigue la notificación de actualización en la aplicación) y elige **Instalar y reiniciar** cuando haya una versión firmada más reciente. La primera vez, permite que CodeNomad instale aplicaciones cuando Android lo pida; en Android 12 y posteriores, las siguientes actualizaciones se instalan normalmente sin confirmación. Algunos teléfonos, como los Xiaomi con HyperOS, abren en su lugar el instalador de Android, que pide confirmar cada actualización. La aplicación se cierra al instalarse la actualización; vuelve a abrirla.
 
 Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico utiliza el selector de archivos nativo de Android (Storage Access Framework). Las vistas previas web y los SideCars se abren en un Android WebView integrado. Las funciones de voz (dictado, reproducción y conversación de voz en directo) y las notificaciones del sistema no están disponibles en la aplicación de Android; las notificaciones en la aplicación y el historial siguen disponibles.

@@ -28,7 +28,7 @@ Pour les Missions ponctuelles, les agents peuvent démarrer, reprendre, mettre e
 
 Les agents peuvent lire, enregistrer, remplacer ou renommer, supprimer et réparer les configurations, y compris enregistrer les instructions d’une Mission existante. Ils peuvent aussi modifier les profils et sessions par défaut, globalement ou par scénario, rétablir l’héritage, réinitialiser les préférences invalides et modifier la préférence de suppression des conversations de tâches. La bibliothèque et ces préférences s’appliquent à tous les projets du profil CodeNomad. La profondeur des sous-agents du projet accepte 1 à 10 ou **Hériter**, avec réparation d’un bloc de configuration vide. Chaque modification vérifie la valeur lue et préserve les changements humains intervenus depuis.
 
-**Enregistrer la configuration**, en bas à côté d’Annuler et Créer, nomme et conserve une configuration réutilisable. Cette action ne crée ni ne démarre de Mission. Programmation et **Démarrer automatiquement** se règlent séparément. L’engrenage des Missions ouvre les Préférences et la bibliothèque ; supprimer une configuration conserve les missions et conversations existantes.
+**Enregistrer la configuration**, en bas à côté de **Annuler** et **Créer une mission**, nomme et enregistre une configuration réutilisable. La programmation et **Démarrer automatiquement** sont deux choix distincts. L’engrenage des missions ouvre **Paramètres** ; choisissez ensuite **Missions** pour accéder à la bibliothèque des configurations. Retirer une configuration conserve les missions et conversations existantes.
 
 Pour remplacer une configuration enregistrée, utilisez son nom et choisissez **Remplacer**. Si plusieurs portent ce nom, chargez d’abord celle à remplacer. Un nouveau nom crée une copie tant que la bibliothèque dispose de place.
 
@@ -56,9 +56,9 @@ Enregistrer une profondeur de projet autorise aussi les sous-agents à délégue
 
 ### Agents et modèles {#agents-models}
 
-Dépliez **Agents et modèles** pour modifier une ligne Agent / Modèle / Réflexion par rôle. Le résumé conserve les choix demandés lorsque le groupe est replié. La création part des défauts des Préférences ; les modifications ici concernent cette Mission.
+Dépliez **Agents et modèles** pour modifier une ligne **Agent** / **Modèle** / **Réflexion** par rôle. Une fois la section repliée, le résumé affiche toujours les choix demandés. La création part des valeurs par défaut de **Paramètres → Missions** ; les changements dans le formulaire s’appliquent à cette mission.
 
-L’engrenage des Missions ouvre les défauts pour **Toutes les missions** ou pour un scénario. Les Préférences enregistrent chaque modification immédiatement. Les listes de modèles suivent la visibilité et les favoris du sélecteur de conversation ; un modèle enregistré hors de la liste reste sélectionné.
+Définissez les valeurs par défaut pour **Toutes les missions** ou pour un scénario particulier. Chaque modification est enregistrée immédiatement. Les listes de modèles suivent les réglages de visibilité et de favoris du sélecteur de conversation ; un modèle enregistré hors liste reste sélectionné.
 
 **Comparer deux modèles** exige des modèles différents pour A et B ; changer seulement Réflexion ne suffit pas. Le juge aveugle utilise le modèle du coordinateur sauf choix différent. Employer A ou B comme juge peut biaiser la comparaison.
 
@@ -80,7 +80,7 @@ Une Mission avec un horaire répété ou un événement reste une seule ligne de
 
 Dans le formulaire de création, choisissez **Horaire** sous **Lancer quand**. Le premier critère est **Avancé (cron)**, avec `0 9 * * *` dans **Expression cron** (tous les jours à 09:00).
 
-Modifiez **Expression cron** selon la fréquence souhaitée. **Fuseau enregistré (IANA)** est toujours affiché pour cron et contient au départ votre fuseau horaire local.
+Modifiez **Expression cron** selon la fréquence souhaitée. **Fuseau enregistré (IANA)** est toujours affiché pour cron, avec le fuseau local détecté ou `UTC` si la détection échoue.
 
 **Ajouter un critère** ajoute une ligne cron. Appuyez sur le bouton de type d’une ligne pour faire défiler les types de critères ; changer de type réinitialise ses champs. Réordonnez les lignes avec ↑ et ↓, et supprimez-les avec la corbeille. Gardez au moins un critère.
 
@@ -117,7 +117,7 @@ La vérification d’une branche distante lit directement le dépôt saisi, sans
 
 Le chevron déplie ou replie les tâches d’une mission. Cliquez sur une ligne pour sélectionner la mission ou la tâche ; les actions de la sélection restent dans l’en-tête. Une mission sans tâche n’a pas de chevron. **Filtrer les missions** filtre le répertoire chargé. Les missions ponctuelles et récurrentes partagent une liste triée par activité récente, avec une exécution programmée en cours en tête.
 
-L’œil active **Résumé** dans le lecteur central et suit la sélection tant qu’il est enfoncé. **Ouvrir la conversation** mène au coordinateur ou à la tâche sélectionnée. **Plus d'actions** (⋯) contient les commandes applicables de point d’avancement, interruption, enregistrement de configuration et modification.
+L’icône en forme d’œil affiche ou masque **Résumé** dans le lecteur central et suit votre sélection tant qu’elle reste activée. Sélectionnez la mission et choisissez **Ouvrir la conversation** pour son coordinateur, ou sélectionnez une tâche et choisissez **Ouvrir la conversation de la tâche** si l’action est disponible. **Plus d'actions** (⋯) propose les commandes de mise à jour, d’interruption, d’enregistrement de configuration et de modification applicables.
 
 La sélection, les sections développées et le lecteur appartiennent à chaque onglet de projet et sont restaurés avec lui. Des onglets ouverts sur le même projet peuvent lire des rapports différents ou garder un rapport dans l’un et la conversation, un fichier ou un aperçu web dans l’autre. Ouvrir ou fermer un lecteur change uniquement cet onglet ; le travail des Missions et les confirmations de lecture des résultats terminés restent partagés dans la fenêtre.
 
@@ -182,4 +182,4 @@ Choisissez **Modifier la mission sélectionnée** dans **Plus d'actions**. Pour 
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 
-Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans les Préférences Missions. Coordinateurs, conversations réutilisées ou partagées et celles dont la propriété ne peut pas être établie sont conservés. **Nettoyage des conversations** indique le travail restant et les réessais explicites. Supprimer une configuration enregistrée ne supprime pas de Mission.
+Pour retirer aussi les conversations de tâches admissibles, activez **Supprimer une mission supprime aussi les conversations de ses tâches** dans **Paramètres → Missions**. Les conversations de coordinateurs, partagées ou réutilisées, et celles dont le propriétaire ne peut pas être établi sont conservées. **Nettoyage des conversations** affiche le nettoyage restant et les commandes de nouvelle tentative. Retirer une configuration enregistrée conserve la mission.

@@ -61,7 +61,7 @@ Changing the direct-access password does **not** revoke devices. **Stop Remote C
 
 1. In a browser that shows **Pair this device again**, leave that page open. In a CodeNomad app, open the saved server's connection form from its server or project row.
 2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, go to **Direct HTTPS pairing** and choose **Create HTTPS pairing link** on the original address's row.
-3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server's connection form, paste the link in **New pairing link** and choose **Connect**.
+3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server’s connection form, paste the link in **New pairing link** and choose **Connect**. If the Android app shows **Server address or link**, you can instead scan the new QR code with the button beside that field.
 
 Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it. A direct-access password cannot recover Remote Control pairing.
 

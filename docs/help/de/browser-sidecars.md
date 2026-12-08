@@ -5,14 +5,14 @@ Iframe-Vorschauen und SideCars verweigern Verbindungen zu den eigenen Listener-A
 ## Sitzungsbrowser öffnen {#session-browser}
 
 1. Wählen Sie in der Symbolleiste einer Unterhaltung **Web-Vorschau öffnen**.
-2. Geben Sie eine `http://`- oder `https://`-**Vorschau-URL** ohne Zugangsdaten ein und wählen Sie dann **Vorschau öffnen**. Verwenden Sie die Symbolleiste für Navigation, Aktualisieren sowie Zurück/Vorwärts.
-3. Schließen Sie die Vorschau über ihre Schaltfläche, um zur Unterhaltung zurückzukehren. Öffnen Sie sie im selben Tab und Gespräch erneut, um die gespeicherte URL zu laden.
+2. Geben Sie in der Vorschau-Symbolleiste unter **Vorschau-URL** eine `http://`- oder `https://`-Adresse ohne Zugangsdaten ein. Wählen Sie **Los** oder drücken Sie Enter. Verwenden Sie in der Symbolleiste **Zurück**, **Vorwärts** und **Aktualisieren**.
+3. Wählen Sie **Vorschau schließen**, um zur Unterhaltung zurückzukehren. Öffnen Sie die Vorschau im selben Tab und in derselben Unterhaltung erneut, um die gespeicherte URL zu laden.
 
 Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
 Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn in der Web-Vorschau dieser Sitzung, auf jedem Client mit verfügbarer Vorschau. Über Remote Control, wenn der Host Web-Vorschauen deaktiviert hält, oder auf einem Client ohne verfügbare Vorschau behalten solche Links ihr normales Browser-Verhalten. Strg+Klick (⌘-Klick auf macOS) oder Mittelklick öffnet den Link stattdessen im Browser.
 
-Beim Schließen der Vorschau endet die laufende Seite. Speichern Sie Ihre Arbeit auf der Seite, einschließlich ungesendeter Formulare, bevor Sie schließen.
+Speichern Sie Arbeit auf der Seite, einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen. Beim Schließen endet die laufende Seite. Beim Verschieben einer angedockten Vorschau mit **Hier öffnen** bleibt sie geöffnet.
 
 Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie erneut **Schwebendes Fenster** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Agenten können die Vorschau auch bei minimiertem Fenster verwenden. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar.
 
@@ -34,7 +34,7 @@ Wird der Neustart abgebrochen, listen Sie die offenen Fenster mit `codenomad.ins
 
 Native Vorschauen teilen Cookies, Anmeldungen und Websitespeicher über Projekte/Sitzungen innerhalb derselben Desktop-Engine und desselben Profil-/Konfigurationsbereichs, getrennt vom vertrauenswürdigen CodeNomad-Renderer. Abmelden von einer Website in einer Vorschau betrifft andere Vorschauen desselben Speichers. Dokumente, Formulare, Sitzungsspeicher, Navigationsverläufe und Automatisierungszuordnungen gehören jeweils zur Sitzung.
 
-Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau enthalten. Zeigt eine doppelte Registerkarte **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um dorthin zu wechseln, oder **Hier öffnen**, um die Vorschau im selben Fenster zu verschieben. Die bisherige Registerkarte zeigt dann dieselbe Meldung. Nach dem Schließen der Registerkarte mit der Vorschau lässt sie sich in einer anderen öffnen.
+Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau haben. Zeigt ein doppelter Tab **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um sie zu finden, oder **Hier öffnen**, um die angedockte Vorschau ohne Neuladen der laufenden Seite hierher zu verschieben. Der bisherige Tab zeigt dann dieselbe Meldung. Schließen Sie den Tab mit der Vorschau, endet die laufende Seite und ein anderer Tab kann die Vorschau öffnen.
 
 Gibt es in mehreren Fenstern eine Vorschau für dieselbe Sitzung, bevorzugt die Automatisierung zuerst eine verfügbare Seite, dann eine aktive Vorschau und schließlich das zuletzt von ihr verwendete Fenster.
 

@@ -21,7 +21,7 @@ Kararlı akış `latest-rune.json` içeren son nihai sürümü seçer ve daha d�
 | --- | --- |
 | Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Yükleyici imzasını ve verilmişse SHA-256 özetini doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan yükleyiciyi çalıştırır. |
 | macOS Apple Silicon / Intel (`.app` paketi) | İmzalı `.app.tar.gz` paketini indirip doğrular, yazılabilir `.app` paketini atomik olarak değiştirir ve yeniden başlatır. |
-| Linux x64 / arm64 AppImage | Yazılabilir bir `$APPIMAGE` dosyası ve gömülü güncelleyici anahtarı gerektirir; imzalı `.AppImage` dosyasını indirip doğrular, atomik olarak değiştirir ve yeniden başlatır. |
+| Linux x64 / arm64 AppImage | Yerleşik bir güncelleme anahtarı ve yazılabilir bir üst dizindeki normal dosyayı gösteren `$APPIMAGE` gerekir. Dosya da üst dizini de sembolik bağlantı olamaz. Güncelleyici imzalı `.AppImage` dosyasını indirip doğrular, dosyayı atomik olarak değiştirir ve uygulamayı yeniden başlatır. |
 | Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından **Yükle ve yeniden başlat** seçeneğini sunar: uygulama APK'yı indirir, imzasını ve SHA-256 değerini denetler ve kendi üzerine yükler. |
 | Elle indirme | Android’de sunulursa **APK’yı indir** seçeneğini kullanın. Masaüstü ve tarayıcıda **Güncellemeyi indir** sürüm sayfasını açar. |
 

@@ -28,7 +28,7 @@ Tek seferlik Missions için ajanlar başlatabilir, sürdürebilir, mevcut adımd
 
 Ajanlar yapılandırmaları okuyabilir, kaydedebilir, değiştirebilir veya yeniden adlandırabilir, kaldırabilir ve onarabilir; mevcut bir Görevin talimatlarını da kaydedebilir. Ayrıca genel veya rehbere özel profil ve görev oturumu varsayılanlarını değiştirebilir, devralmayı geri getirebilir, geçersiz tercihleri sıfırlayabilir ve görev konuşmalarını silme tercihini değiştirebilir. Kitaplık ve bu tercihler CodeNomad profilinin tüm projelerinde geçerlidir. Projenin alt ajan derinliği, boş yapılandırma bloğunun onarımı dahil 1–10 veya **Devral** seçeneğini destekler. Her değişiklik son okunan değeri denetler ve sonradan yapılan insan düzenlemelerini korur.
 
-Altta İptal ve Oluştur yanındaki **Yapılandırmayı kaydet**, yeniden kullanılabilir bir yapılandırma saklar; Görev oluşturmaz veya başlatmaz. Zamanlama ve otomatik başlatma ayrı seçilir. Dişli, Tercihler ve kitaplığı açar; yapılandırmayı silmek mevcut görevleri ve konuşmaları korur.
+Altta **İptal** ve **Görev oluştur** yanındaki **Yapılandırmayı kaydet**, yeniden kullanılabilir bir yapılandırmayı adlandırır ve kaydeder. Zamanlama ve **Otomatik başlat** ayrı seçimlerdir. Görevler görünümündeki dişliyle **Ayarlar** bölümünü açın, ardından kayıtlı yapılandırma kitaplığı için **Görevler** seçeneğini seçin. Yapılandırmayı kaldırmak mevcut görevleri ve konuşmaları korur.
 
 Kayıtlı bir yapılandırmayı değiştirmek için adını kullanıp **Değiştir**’i seçin. Aynı adı taşıyan birden fazla yapılandırma varsa önce değiştirmek istediğinizi yükleyin. Kitaplıkta yer olduğu sürece yeni ad ayrı bir kopya kaydeder.
 
@@ -56,9 +56,9 @@ Proje derinliği kaydetmek, alt ajanların bu derinlikte kendi işlerini devretm
 
 ### Ajanlar ve modeller {#agents-models}
 
-**Ajanlar ve modeller** altında rol başına Ajan / Model / Düşünme satırı bulunur. Kapalıyken özet istenen seçimleri gösterir. Başlangıç değerleri Tercihlerden gelir; burada yapılan değişiklikler bu Görev içindir.
+Her rol için bir **Ajan** / **Model** / **Düşünme** satırını düzenlemek üzere **Ajanlar ve modeller** bölümünü genişletin. Bölüm daraltıldığında da özet seçilen seçenekleri gösterir. Oluşturma, **Ayarlar → Görevler** varsayılanlarıyla başlar; formdaki değişiklikler bu göreve uygulanır.
 
-Dişli, tüm görevlerin veya bir rehberin varsayılanlarını açar; Tercihler her değişikliği hemen kaydeder. Model listeleri konuşma seçicisinin görünürlük ve favorilerini izler. Liste dışındaki kayıtlı seçim korunur.
+**Tüm görevler** veya belirli bir rehber için varsayılanları belirleyin. Her değişiklik hemen kaydedilir. Model listeleri konuşmadaki seçicinin görünürlük ve favori ayarlarını izler; liste dışında kalan kayıtlı model seçili kalır.
 
 **İki modeli karşılaştır**, A ve B için farklı modeller gerektirir; yalnızca Düşünme farkı yetmez. Hakem ayrıca seçilmezse koordinatörün modelini kullanır. A veya B'nin hakem olması yanlılık yaratabilir.
 
@@ -80,7 +80,7 @@ Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kal
 
 Oluşturma formunda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. İlk ölçüt **Gelişmiş (cron)** olur; **Cron ifadesi** alanında `0 9 * * *` (her gün 09:00) yazar.
 
-İstediğiniz zamanlama için **Cron ifadesi** alanını düzenleyin. Cron için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir ve başlangıçta yerel saat diliminizi içerir.
+İstediğiniz zamanlama için **Cron ifadesi** alanını düzenleyin. Cron için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir. Başlangıçta algılanan yerel saat dilimi, algılanamazsa `UTC` kullanılır.
 
 **Ölçüt ekle** yeni bir cron satırı ekler. Ölçüt türleri arasında sırayla geçmek için satırın tür düğmesine basın; tür değişince o satırın alanları sıfırlanır. Satırları ↑ ve ↓ ile sıralayın, çöp kutusu düğmesiyle kaldırın. En az bir ölçüt bırakın.
 
@@ -117,7 +117,7 @@ Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denet
 
 Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen dizini filtreler. Tek seferlik ve yinelenen görevler aynı listede, en yeni etkinlik başta olacak şekilde yer alır; süren zamanlanmış çalıştırma en üsttedir.
 
-Göz, merkezi özeti açar ve seçimi izler. Konuşmayı aç, ilgili koordinatöre veya işe gider. ⋯ menüsü uygun güncelleme, kesinti, yapılandırma ve düzenleme işlemlerini içerir.
+Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. **Diğer eylemler** (⋯) menüsünde kullanılabilir güncelleme, kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
 
 Seçim, genişletilmiş bölümler ve okuyucu her proje sekmesine aittir ve onunla birlikte geri yüklenir. Aynı projeye ait sekmeler farklı raporları okuyabilir veya birinde raporu, diğerinde konuşmayı, dosyayı ya da web önizlemesini tutabilir. Okuyucuyu açmak veya kapatmak yalnızca o sekmeyi değiştirir; Görev çalışmaları ve tamamlanan sonuçların okundu onayları pencere içinde ortak kalır.
 
@@ -182,4 +182,4 @@ Kesintiye uğramış veya başarısız tek seferlik bir görevde **Kesintiye uğ
 
 Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır.
 
-Uygun iş konuşmalarını da kaldırmak için görev tercihlerinde **Bir görevi silmek, görev düğümlerinin konuşmalarını da siler** seçeneğini açın. Koordinatör, yeniden kullanılan, paylaşılan veya sahipliği doğrulanamayan konuşmalar tutulur. **Konuşma temizliği** kalan temizliği ve yeniden denemeleri gösterir. Yapılandırmayı kaldırmak görevleri korur.
+Uygun alt iş konuşmalarını da kaldırmak için **Ayarlar → Görevler** bölümünde **Bir görevi silmek, görev düğümlerinin konuşmalarını da siler** seçeneğini açın. Koordinatör konuşmaları, yeniden kullanılan veya paylaşılan konuşmalar ve sahipliği belirlenemeyen konuşmalar korunur. **Konuşma temizliği** kalan temizliği ve yeniden deneme seçeneklerini gösterir. Kayıtlı yapılandırmayı kaldırmak görevi korur.

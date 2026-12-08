@@ -28,7 +28,7 @@ En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemen
 
 Los agentes pueden leer, guardar, reemplazar o renombrar, eliminar y reparar configuraciones, incluidas las instrucciones de una Misión existente. También pueden cambiar los perfiles y las sesiones predeterminados globalmente o por guion, restaurar la herencia, restablecer preferencias inválidas y cambiar la preferencia de eliminación de conversaciones de tareas. La biblioteca y estas preferencias se aplican a todos los proyectos del perfil de CodeNomad. La profundidad de subagentes del proyecto admite 1–10 o **Heredar**, incluida la reparación de un bloque de configuración vacío. Cada cambio comprueba el último valor leído y conserva las modificaciones humanas posteriores.
 
-**Guardar configuración**, abajo junto a Cancelar y Crear, conserva una configuración reutilizable sin crear ni iniciar una Misión. Programación e inicio automático se eligen aparte. El engranaje abre Preferencias y la biblioteca; eliminar una configuración conserva las misiones y conversaciones.
+**Guardar configuración**, abajo junto a **Cancelar** y **Crear misión**, asigna un nombre y guarda una configuración reutilizable. La programación y **Iniciar automáticamente** son opciones distintas. Usa el engranaje de misiones para abrir **Configuración** y elige **Misiones** para ver la biblioteca de configuraciones. Eliminar una configuración conserva las misiones y conversaciones existentes.
 
 Para sustituir una configuración guardada, usa su nombre y elige **Reemplazar**. Si varias tienen ese nombre, carga primero la que quieras sustituir. Un nombre nuevo guarda una copia mientras haya espacio en la biblioteca.
 
@@ -56,9 +56,9 @@ Guardar una profundidad de proyecto también permite que los subagentes deleguen
 
 ### Agentes y modelos {#agents-models}
 
-Despliega **Agentes y modelos** para editar Agente / Modelo / Razonamiento por rol. El resumen conserva las selecciones al plegar. Se parte de los valores de Preferencias; los cambios aquí son para esta Misión.
+Despliega **Agentes y modelos** para editar una fila de **Agente** / **Modelo** / **Razonamiento** por rol. El resumen mantiene visibles las opciones elegidas al plegar la sección. La creación parte de los valores por defecto de **Configuración → Misiones**; los cambios en el formulario se aplican a esta misión.
 
-El engranaje abre los valores de todas las misiones o de un guion. Preferencias guarda cada cambio inmediatamente. Las listas siguen visibilidad y favoritos del selector de conversación; un modelo guardado fuera de la lista sigue seleccionado.
+Establece valores por defecto para **Todas las misiones** o un guion concreto. Cada cambio se guarda de inmediato. Las listas de modelos siguen los ajustes de visibilidad y favoritos del selector de conversación; un modelo guardado fuera de la lista sigue seleccionado.
 
 **Comparar dos modelos** requiere A y B distintos; cambiar solo Razonamiento no basta. El juez usa el modelo del coordinador salvo otra selección. Usar A o B como juez puede sesgar la comparación.
 
@@ -80,7 +80,7 @@ Una Misión con un horario repetido o un evento sigue siendo una sola fila de la
 
 En el formulario de creación, elige **Horario** en **Lanzar cuando**. El primer criterio es **Avanzado (cron)**, con `0 9 * * *` en **Expresión cron** (a diario a las 09:00).
 
-Edita **Expresión cron** para ajustar el horario. En cron siempre aparece **Zona horaria guardada (IANA)**, que empieza con tu zona horaria local.
+Edita **Expresión cron** para definir el horario. En cron siempre aparece **Zona horaria guardada (IANA)** con la zona local detectada o `UTC` si no se detecta.
 
 **Añadir un criterio** añade otra fila cron. Pulsa el botón de tipo de una fila para recorrer los tipos de criterio; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
 
@@ -117,7 +117,7 @@ La comprobación de una rama remota lee directamente el repositorio que indicast
 
 El chevrón despliega o contrae las tareas de una misión. Haz clic en una fila para seleccionar la misión o la tarea; las acciones de la selección quedan en el encabezado. Una misión sin tareas no tiene chevrón. **Filtrar misiones** filtra el directorio cargado. Las misiones únicas y recurrentes comparten una lista, con la actividad más reciente primero; una ejecución programada en curso encabeza la lista.
 
-El ojo alterna el resumen central y sigue la selección. **Abrir conversación** lleva al coordinador o tarea. El menú ⋯ contiene las acciones disponibles de actualización, interrupción, configuración y edición.
+El icono del ojo muestra u oculta **Resumen** en el lector central y sigue tu selección mientras está activo. Selecciona la misión y elige **Abrir conversación** para ir al coordinador, o selecciona una tarea y elige **Abrir la conversación de la tarea** si está disponible. **Más acciones** (⋯) contiene los comandos disponibles de actualización, interrupción, guardado de configuración y edición.
 
 La selección, las secciones expandidas y el lector pertenecen a cada pestaña de proyecto y se restauran con ella. Las pestañas duplicadas pueden leer informes distintos o mantener un informe en una y la conversación, un archivo o una vista previa web en otra. Abrir o cerrar un lector cambia solo esa pestaña; el trabajo de las Misiones y las confirmaciones de lectura de resultados terminados siguen compartidos dentro de la ventana.
 
@@ -182,4 +182,4 @@ Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión 
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 
-Para eliminar también las conversaciones de tareas aptas, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en las preferencias de Misiones. Se conservan las conversaciones de coordinación, reutilizadas, compartidas o cuya propiedad no puede confirmarse. **Limpieza de conversaciones** muestra la limpieza pendiente y los reintentos. Eliminar una configuración conserva las Misiones.
+Para eliminar también las conversaciones de tareas que cumplan los requisitos, activa **Eliminar una misión también elimina las conversaciones de sus tareas** en **Configuración → Misiones**. Se conservan las conversaciones de coordinadores, las reutilizadas o compartidas y aquellas cuya propiedad no se puede determinar. **Limpieza de conversaciones** muestra la limpieza pendiente y las opciones de reintento. Eliminar una configuración guardada conserva la misión.

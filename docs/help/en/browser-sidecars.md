@@ -5,14 +5,14 @@ Iframe previews and SideCars refuse connections to CodeNomad's own listening add
 ## Open a session browser {#session-browser}
 
 1. In a conversation's toolbar, choose **Open web preview**.
-2. Enter a credential-free `http://` or `https://` **Preview URL**, then **Open preview**. Use the toolbar to navigate, refresh and go Back/Forward.
-3. Use the preview's close button to return to chat. Reopen it in the same tab and conversation to load the saved URL.
+2. In the preview toolbar, enter a credential-free `http://` or `https://` address in **Preview URL**, then choose **Go** or press Enter. Use **Back**, **Forward** and **Refresh** in the toolbar.
+3. Choose **Close preview** to return to chat. Reopen it in the same tab and conversation to load the saved URL.
 
 Service workers stay disabled in remote previews.
 
 Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in that session's web preview, on every client where previews are available. Through Remote Control when the host keeps web previews off, or on a client where previews are otherwise unavailable, such links keep their normal browser behavior. Ctrl+click (⌘-click on macOS) or middle-click opens the link in your browser instead.
 
-Closing the preview ends the live page. Save any in-page work, including unsent form entries, before closing it.
+Save any in-page work, including unsent form entries, before closing the preview. Closing ends the live page; moving a docked preview with **Open here** keeps it running.
 
 On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Floating window** again or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agents can use the preview even when its floating window is minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked.
 
@@ -34,7 +34,7 @@ If the restart is cancelled, use `codenomad.inspect` with `targets: true` to lis
 
 Native previews share cookies, sign-ins and site storage across projects/sessions within the same desktop engine and profile/configuration scope, separately from the trusted CodeNomad renderer. Logging out of a site in one preview affects other previews using that store. Documents, forms, session storage, navigation histories and automation attachments belong to each session.
 
-Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it within the same window. The previous tab then shows the same message. Closing the owning tab frees the preview for another tab.
+Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move the docked preview to this tab without reloading the live page. The previous tab then shows the same message. Closing the owning tab ends the live page and frees the preview for another tab.
 
 When several windows have a preview for the same session, automation prefers an available page, then an active preview, then the window it used most recently.
 

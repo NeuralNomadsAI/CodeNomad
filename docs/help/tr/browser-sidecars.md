@@ -5,14 +5,14 @@ Iframe önizlemeleri ve SideCars, DNS takma adları dahil CodeNomad'ın kendi di
 ## Bir oturum tarayıcısı açın {#session-browser}
 
 1. Konuşmanın araç çubuğunda **Web önizlemesini aç** öğesini seçin.
-2. Kimlik bilgisi içermeyen bir `http://` veya `https://` **Önizleme URL'si** girin, ardından **Önizlemeyi aç** öğesini seçin. Gezinmek, yenilemek ve Geri/İleri gitmek için araç çubuğunu kullanın.
-3. Konuşmaya dönmek için önizlemenin kapatma düğmesini kullanın. Kayıtlı URL’yi yüklemek için aynı sekme ve konuşmada önizlemeyi yeniden açın.
+2. Önizleme araç çubuğundaki **Önizleme URL'si** alanına kimlik bilgisi içermeyen bir `http://` veya `https://` adresi girin. **Git** seçeneğini kullanın veya Enter’a basın. Araç çubuğunda **Geri**, **İleri** ve **Yenile** seçeneklerini kullanın.
+3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini kullanın. Kayıtlı URL’yi yüklemek için önizlemeyi aynı sekme ve konuşmada yeniden açın.
 
 Uzak önizlemelerde service worker devre dışıdır.
 
 Bir görüşmedeki `localhost` veya `127.0.0.1` bağlantısına tıklamak, önizlemelerin kullanılabildiği her istemcide o oturumun web önizlemesinde açar. Remote Control üzerinden host web önizlemelerini kapalı tuttuğunda veya önizlemelerin başka bir nedenle kullanılamadığı bir istemcide bu bağlantılar normal tarayıcı davranışını korur. Ctrl+tıklama (macOS'ta ⌘+tıklama) veya orta tıklama bağlantıyı bunun yerine tarayıcınızda açar.
 
-Önizlemeyi kapatmak açık sayfayı sonlandırır. Kapatmadan önce gönderilmemiş formlar dahil sayfadaki çalışmanızı kaydedin.
+Önizlemeyi kapatmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Kapatmak canlı sayfayı sonlandırır; yerleşik önizlemeyi **Burada aç** ile taşımak sayfayı açık tutar.
 
 Masaüstünde, ana pencerede sohbeti görünür tutarken oturumun önizlemesini kayan bir pencereye ayırmak için önizleme araç çubuğunda **Kayan pencere** düğmesini seçin. Yeniden yerleştirmek için **Kayan pencere** düğmesini veya konuşma üstbilgisindeki önizleme düğmesini tekrar seçin; kayan pencereyi kapatmak önizlemeyi de kapatır. Ajanlar, kayan pencere simge durumuna küçültülse bile önizlemeyi kullanabilir. **Yorum modu** ve **Viewport boyutu** seçicisi önizleme yerleştirilmiş durumdayken kullanılabilir.
 
@@ -34,7 +34,7 @@ Yeniden başlatma iptal edilirse `codenomad.inspect` ile `targets: true` kullana
 
 Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındaki projeler/oturumlar arasında çerezleri, oturum açma bilgilerini ve site depolamasını paylaşır; bunlar güvenilir CodeNomad arayüzünden ayrıdır. Önizlemede siteden çıkış yapmak aynı depoyu kullanan diğer önizlemeleri etkiler. Belgeler, formlar, oturum depolaması, gezinme geçmişi ve otomasyon bağlantıları her oturuma aittir.
 
-Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme bulunabilir. Yinelenen sekmede **Önizleme başka bir sekmede açık** görünürse **Sekmeye git** seçeneğini kullanın veya aynı pencere içinde taşımak için **Burada aç** seçeneğini seçin. Önceki sekme aynı mesajı gösterir. Önizlemenin bulunduğu sekmeyi kapattığınızda önizlemeyi başka bir sekmede açabilirsiniz.
+Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme olabilir. Yinelenen bir sekme **Önizleme başka bir sekmede açık** gösterirse, önizlemeyi bulmak için **Sekmeye git**, canlı sayfayı yeniden yüklemeden yerleşik önizlemeyi bu sekmeye taşımak için **Burada aç** seçeneğini kullanın. Önceki sekmede aynı ileti görünür. Önizlemenin bulunduğu sekmeyi kapatmak canlı sayfayı sonlandırır ve başka bir sekmenin önizlemeyi açmasına olanak verir.
 
 Aynı oturumun önizlemesi birden çok pencerede açıksa otomasyon önce erişilebilir bir sayfayı, sonra etkin bir önizlemeyi, son olarak da en son kullandığı pencereyi tercih eder.
 

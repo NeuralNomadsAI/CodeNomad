@@ -61,7 +61,7 @@ Doğrudan erişim parolasını değiştirmek cihazları **iptal etmez**. **Uzakt
 
 1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
 2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçin. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** bölümünü açıp ilk adresin satırında **HTTPS eşleştirme bağlantısı oluştur** seçin.
-3. Bağlantıyı aynı tarayıcı profilinde açın, bekleyen sayfaya dönüp **Bağlantıyı kontrol et** seçeneğini kullanın. Kayıtlı sunucu formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini seçin.
+3. Bağlantıyı aynı tarayıcı profilinde açın, bekleyen sayfaya dönün ve **Bağlantıyı kontrol et** seçeneğini kullanın. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin. Doğrudan erişim parolası Uzaktan Kontrol eşleştirmesini kurtaramaz.
 

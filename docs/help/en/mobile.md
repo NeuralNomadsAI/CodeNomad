@@ -5,7 +5,7 @@ Continue work from the Android or iPhone/iPad app or from a mobile browser. Proj
 ## Android app {#android-app}
 
 1. Download and install the signed Android `arm64` APK from CodeNomad releases.
-2. To pair, paste a link from the host into **Server address or link**, or scan its pairing QR code with the button next to that field.
+2. To pair, paste the host’s link into **Server address or link** or scan its QR code with the button beside that field. The QR button also works when you need to pair again.
 3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. Some phones, such as Xiaomi with HyperOS, open Android's installer instead, which asks you to confirm each update. The app closes once the update is installed; open it again.
 
 Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews and SideCars open inside an Android WebView. Voice features (dictation, playback and live voice conversation) and system notifications are unavailable in the Android app; in-app notifications and notification history remain available.

@@ -5,14 +5,14 @@ Las vistas previas iframe y los SideCars rechazan conexiones a las direcciones y
 ## Abrir el navegador de una sesión {#session-browser}
 
 1. En la barra de herramientas de una conversación, elige **Abrir vista previa web**.
-2. Introduce una **URL de vista previa** `http://` o `https://` sin credenciales y elige **Abrir vista previa**. Usa la barra de herramientas para navegar, actualizar e ir Atrás/Adelante.
-3. Cierra la vista previa con su botón de cierre para volver a la conversación. Vuelve a abrirla en la misma pestaña y conversación para cargar la URL guardada.
+2. En la barra de herramientas de la vista previa, escribe una dirección `http://` o `https://` sin credenciales en **URL de vista previa** y elige **Ir** o pulsa Intro. Usa **Volver**, **Adelante** y **Actualizar** en la barra.
+3. Elige **Cerrar vista previa** para volver al chat. Vuelve a abrir la vista previa en la misma pestaña y conversación para cargar la URL guardada.
 
 Los service workers permanecen desactivados en las vistas previas remotas.
 
 Pulsar un enlace `localhost` o `127.0.0.1` en una conversación lo abre en la vista previa web de esa sesión, en cualquier cliente donde las vistas previas estén disponibles. A través de Remote Control cuando el host mantiene las vistas previas web desactivadas, o en un cliente donde las vistas previas no están disponibles de otro modo, esos enlaces conservan su comportamiento normal del navegador. Ctrl+clic (⌘-clic en macOS) o clic central abre el enlace en tu navegador en su lugar.
 
-Al cerrar la vista previa, se cierra la página activa. Guarda el trabajo de la página, incluidos los formularios sin enviar, antes de cerrarla.
+Guarda el trabajo de la página, incluidos los datos de formularios sin enviar, antes de cerrar la vista previa. Cerrar termina la página activa; mover una vista previa acoplada con **Abrir aquí** la mantiene activa.
 
 En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Vuelve a elegir **Ventana flotante** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. Los agentes pueden usar la vista previa aunque la ventana flotante esté minimizada. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada.
 
@@ -34,7 +34,7 @@ Si se cancela el reinicio, usa `codenomad.inspect` con `targets: true` para list
 
 Las vistas previas nativas comparten cookies, inicios de sesión y almacenamiento de sitios entre proyectos/sesiones dentro del mismo motor de escritorio y ámbito de perfil/configuración, separados del renderer de confianza de CodeNomad. Cerrar sesión en un sitio desde una vista previa afecta a las demás que usen ese almacén. Documentos, formularios, almacenamiento de sesión, historiales de navegación y vínculos de automatización pertenecen a cada sesión.
 
-Cada ventana de escritorio puede tener como máximo una vista previa nativa por sesión. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla dentro de la misma ventana. La pestaña anterior muestra entonces el mismo mensaje. Al cerrar la pestaña que contiene la vista previa, puedes abrirla en otra.
+Cada ventana de escritorio admite como máximo una vista previa nativa por sesión. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para mover la vista previa acoplada a esta pestaña sin recargar la página activa. La pestaña anterior muestra entonces el mismo mensaje. Cerrar la pestaña que contiene la vista previa termina la página activa y libera la vista previa para otra pestaña.
 
 Si varias ventanas tienen una vista previa de la misma sesión, la automatización da prioridad a una página disponible, después a una vista previa activa y, por último, a la ventana que usó más recientemente.
 

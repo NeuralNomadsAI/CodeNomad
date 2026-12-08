@@ -66,7 +66,7 @@ Active Rune panel extensions can be moved out of the right panel with **Detach t
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 
-An extension with `session.images.prompts` can read the prompts you or the agent wrote for images in a Design conversation, and could pass them on despite the sandbox, so grant it only to authors you trust with them. Text added by `composer.prefill` stays in the message box until you edit it or select **Send message**; it never starts with a command, never ends with an open `@` mention, and cites image paths as plain text. Undoing with Ctrl+Z (Cmd+Z on macOS) in the message box does not remove it.
+An extension with `session.images.prompts` can read the prompts you or the agent wrote for images in a Design conversation, and could pass them on despite the sandbox, so grant it only to authors you trust with them. Text added by `composer.prefill` stays in the message box until you edit it or select **Send message**; it never starts with a command, never ends with an open `@` mention, and cites image paths as plain text. Prefilled text stays in the message box through Ctrl+Z (Cmd+Z on macOS).
 
 Panel settings (up to 4 KiB per extension) and `panel.notes` are saved in the connected backend’s data directory. Notes are filed by project: worktrees and clones with the same hosted Git repository share them. Disabling or replacing the extension keeps settings and notes; removing it deletes them. Notes need Git to identify their project.
 

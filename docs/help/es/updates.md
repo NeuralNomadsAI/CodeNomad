@@ -21,7 +21,7 @@ El canal estable selecciona la última versión final con `latest-rune.json` y r
 | --- | --- |
 | Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Verifica la firma del instalador y el SHA-256 si se facilita, luego ejecuta el instalador preparado para sustituir y reiniciar la aplicación. |
 | macOS Apple Silicon / Intel (paquete `.app`) | Descarga y verifica el paquete `.app.tar.gz` firmado, sustituye atómicamente el paquete `.app` escribible y vuelve a iniciar. |
-| AppImage Linux x64 / arm64 | Requiere un archivo `$APPIMAGE` escribible y una clave de actualizador integrada; descarga y verifica el `.AppImage` firmado, lo sustituye atómicamente y vuelve a iniciar. |
+| AppImage Linux x64 / arm64 | Requiere una clave de actualización integrada y que `$APPIMAGE` apunte a un archivo regular en un directorio padre con permiso de escritura. Ni el archivo ni su directorio padre pueden ser enlaces simbólicos. El actualizador descarga y verifica el `.AppImage` firmado, lo reemplaza de forma atómica y vuelve a iniciar la aplicación. |
 | APK `arm64` de Android | Verifica `latest-rune.json` y su firma Ed25519 minisign (`latest-rune.json.sig`) y ofrece **Instalar y reiniciar**: la aplicación descarga el APK, comprueba su firma y su SHA-256 y se instala sobre sí misma. |
 | Descarga manual | En Android, usa **Descargar APK** si aparece. En el escritorio y el navegador, **Descargar actualización** abre la página de la versión. |
 

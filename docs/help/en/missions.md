@@ -28,7 +28,7 @@ For one-time Missions, agents can start, resume, pause gracefully, interrupt imm
 
 Agents can read, save, replace or rename, remove and repair saved configurations, including saving an existing Mission's instructions. They can also change global or playbook-specific profile and task-session defaults, restore inheritance, reset invalid preferences, and change the task-conversation deletion preference. The library and these preferences apply across the CodeNomad profile's projects. Project subagent depth supports 1–10 or **Inherit**, including repair of an empty configuration block. Each change checks the last-read value and preserves intervening human edits.
 
-**Save configuration**, in the footer beside Cancel and Create, names and saves a reusable configuration. It does not create or start a Mission. Scheduling and **Start automatically** are separate choices. The Missions gear opens Preferences, including the saved-configuration library; removing a configuration keeps existing missions and conversations.
+**Save configuration**, in the footer beside **Cancel** and **Create mission**, names and saves a reusable configuration. Scheduling and **Start automatically** are separate choices. Use the Missions gear to open **Settings**, then choose **Missions** for the saved-configuration library. Removing a configuration keeps existing missions and conversations.
 
 To replace a saved configuration, use its name and choose **Replace**. If several share that name, load the one you want to replace first. A new name saves a separate copy while the library has room.
 
@@ -56,9 +56,9 @@ Saving a project depth also enables subagents to delegate within that depth, ove
 
 ### Agents and models {#agents-models}
 
-Expand **Agents and models** to edit one Agent / Model / Thinking row per role. The summary keeps the requested choices visible when folded. Creation starts from the defaults in Preferences; changes here apply to this Mission.
+Expand **Agents and models** to edit one **Agent** / **Model** / **Thinking** row per role. The summary keeps the requested choices visible when folded. Creation starts from the defaults in **Settings → Missions**; changes in the form apply to this Mission.
 
-The Missions gear opens the defaults for **All missions** or a particular playbook. Preferences save each change immediately. Model lists follow the conversation selector's visibility and favorites settings; a saved model outside the list stays selected.
+Set defaults for **All missions** or a particular playbook. Each change saves immediately. Model lists follow the conversation selector’s visibility and favorites settings; a saved model outside the list stays selected.
 
 **Compare two models** requires different models for A and B; changing Thinking alone does not make a different model. The blind judge uses the coordinator's model unless you choose another one. Using A or B as judge can bias the comparison.
 
@@ -80,7 +80,7 @@ A Mission with a repeating schedule or an event stays one row in the list: each 
 
 In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Advanced (cron)**, with `0 9 * * *` in **Cron expression** (daily at 09:00).
 
-Edit **Cron expression** for the schedule you want. **Saved time zone (IANA)** is always shown for cron and starts with your local time zone.
+Edit **Cron expression** for the schedule you want. **Saved time zone (IANA)** is always shown for cron. It starts with the detected local time zone, or `UTC` if detection fails.
 
 **Add a criterion** adds another cron row. Press a row’s type button to cycle through criterion types; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 
@@ -117,7 +117,7 @@ A remote branch check reads the repository you entered directly, without a local
 
 The chevron expands or collapses a Mission's tasks. Clicking a row selects the Mission or task; actions for that selection stay in the header. A Mission without tasks has no chevron. **Filter missions** filters the loaded directory. One-time and recurring Missions share one list, latest activity first; a running scheduled run comes first.
 
-The eye toggles **Summary** in the central reader and follows your selection while pressed. Use **Open conversation** to go to the coordinator or selected task. **More actions** (⋯) contains the applicable update, interruption, save-configuration and edit commands.
+The eye toggles **Summary** in the central reader and follows your selection while pressed. Select the mission and choose **Open conversation** for its coordinator, or select a task and choose **Open the task's conversation** when available. **More actions** (⋯) contains the applicable update, interruption, save-configuration and edit commands.
 
 Selection, expanded sections and the reader belong to each project tab and restore with it. Duplicate tabs can read different reports or keep a report in one and the conversation, a file or a web preview in another. Opening or closing a reader changes only that tab; Mission work and completion acknowledgements remain shared within the window.
 
@@ -182,4 +182,4 @@ Choose **Edit selected mission** under **More actions**. For a programmed Missio
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 
-To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in Missions Preferences. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. **Conversation cleanup** shows remaining cleanup and explicit retries. Removing a saved configuration does not delete a Mission.
+To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. **Conversation cleanup** shows remaining cleanup and explicit retries. Removing a saved configuration keeps the Mission.

@@ -5,14 +5,14 @@ Les aperçus iframe et les SideCars refusent les connexions aux adresses et port
 ## Ouvrir un navigateur de session {#session-browser}
 
 1. Dans la barre d’outils d’une conversation, choisissez **Ouvrir l'aperçu web**.
-2. Saisissez une **URL de l'aperçu** `http://` ou `https://` sans identifiants, puis choisissez **Ouvrir l'aperçu**. Utilisez la barre d’outils pour naviguer, actualiser et aller en arrière/en avant.
-3. Fermez l’aperçu avec son bouton de fermeture pour revenir à la conversation. Rouvrez l’aperçu dans le même onglet et la même conversation pour charger l’URL enregistrée.
+2. Dans la barre d’outils de l’aperçu, saisissez une adresse `http://` ou `https://` sans identifiants dans **URL de l'aperçu**, puis choisissez **Aller** ou appuyez sur Entrée. Utilisez **Retour**, **Suivant** et **Actualiser** dans la barre d’outils.
+3. Choisissez **Fermer l'aperçu** pour revenir à la conversation. Rouvrez l’aperçu dans le même onglet et la même conversation pour charger l’URL enregistrée.
 
 Les service workers restent désactivés dans les aperçus distants.
 
 Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l'ouvre dans l'aperçu web de cette session, sur tout client où les aperçus sont disponibles. Via Remote Control lorsque l'hôte garde les aperçus web désactivés, ou sur un client où les aperçus sont autrement indisponibles, ces liens conservent leur comportement normal dans le navigateur. Ctrl+clic (⌘-clic sur macOS) ou clic milieu ouvre le lien dans votre navigateur à la place.
 
-Fermer l’aperçu ferme la page active. Enregistrez le travail dans la page, y compris les formulaires non envoyés, avant de la fermer.
+Enregistrez tout travail sur la page, y compris les saisies de formulaire non envoyées, avant de fermer l’aperçu. La fermeture met fin à la page en cours ; déplacer un aperçu ancré avec **L’ouvrir ici** la maintient ouverte.
 
 Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l’aperçu pour détacher l’aperçu de la session dans une fenêtre flottante tout en gardant le chat visible dans la fenêtre principale. Choisissez à nouveau **Fenêtre flottante** ou le bouton d’aperçu dans l’en-tête de la conversation pour le rattacher ; fermer la fenêtre flottante ferme l’aperçu. Les agents peuvent utiliser l’aperçu même si la fenêtre flottante est réduite. **Mode commentaire** et le sélecteur **Taille du viewport** restent disponibles lorsque l’aperçu est rattaché.
 
@@ -34,7 +34,7 @@ Si le redémarrage est annulé, listez les fenêtres ouvertes avec `codenomad.in
 
 Les aperçus natifs partagent cookies, connexions et stockage de site entre projets/sessions dans le même moteur de bureau et périmètre profil/configuration, séparément du moteur de rendu de confiance CodeNomad. Se déconnecter d’un site dans un aperçu affecte les autres qui utilisent ce stockage. Documents, formulaires, stockage de session, historiques de navigation et rattachements d’automatisation appartiennent à chaque session.
 
-Chaque fenêtre de bureau peut contenir au plus un aperçu natif par session. Si un onglet dupliqué affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer dans la même fenêtre. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire permet de rouvrir l’aperçu ailleurs.
+Chaque fenêtre de bureau accepte au plus un aperçu natif par session. Si un onglet en double affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver, ou **L’ouvrir ici** pour déplacer l’aperçu ancré vers cet onglet sans recharger la page en cours. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire met fin à la page en cours et libère l’aperçu pour un autre onglet.
 
 Si plusieurs fenêtres ont un aperçu de la même session, l’automatisation privilégie d’abord une page disponible, puis un aperçu actif, puis la fenêtre qu’elle a utilisée en dernier.
 

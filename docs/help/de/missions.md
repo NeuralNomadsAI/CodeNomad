@@ -28,7 +28,7 @@ Bei einmaligen Missions können Agenten starten, fortsetzen, sanft pausieren, so
 
 Agenten können Konfigurationen lesen, speichern, ersetzen oder umbenennen, entfernen und reparieren sowie die Anweisungen einer bestehenden Mission speichern. Sie können globale oder Playbook-spezifische Profil- und Aufgabensitzungsstandards ändern, Vererbung wiederherstellen, ungültige Einstellungen zurücksetzen und die Einstellung zum Löschen von Aufgabenunterhaltungen ändern. Bibliothek und Einstellungen gelten für alle Projekte des CodeNomad-Profils. Die Unteragententiefe des Projekts unterstützt 1–10 oder **Erben**, einschließlich der Reparatur eines leeren Konfigurationsblocks. Jede Änderung prüft den zuletzt gelesenen Wert und bewahrt zwischenzeitliche menschliche Änderungen.
 
-**Konfiguration speichern** unten neben Abbrechen und Erstellen speichert eine wiederverwendbare Konfiguration, ohne eine Mission zu erstellen oder zu starten. Zeitplanung und automatischer Start werden separat gewählt. Das Zahnrad öffnet die Einstellungen und die Bibliothek; das Entfernen einer Konfiguration erhält Missionen und Unterhaltungen.
+**Konfiguration speichern** unten neben **Abbrechen** und **Mission erstellen** benennt und speichert eine wiederverwendbare Konfiguration. Zeitplanung und **Automatisch starten** sind getrennte Optionen. Öffnen Sie über das Zahnrad der Missionsansicht die **Einstellungen** und wählen Sie **Missionen** für die Konfigurationsbibliothek. Beim Entfernen einer Konfiguration bleiben bestehende Missionen und Unterhaltungen erhalten.
 
 Um eine gespeicherte Konfiguration zu ersetzen, verwenden Sie ihren Namen und wählen **Ersetzen**. Tragen mehrere Konfigurationen diesen Namen, laden Sie zuerst die gewünschte. Mit einem neuen Namen speichern Sie eine Kopie, solange in der Bibliothek Platz ist.
 
@@ -56,9 +56,9 @@ Eine Projekttiefe erlaubt außerdem Unteragenten, innerhalb dieser Tiefe selbst 
 
 ### Agenten und Modelle {#agents-models}
 
-Öffnen Sie **Agenten und Modelle** für eine Zeile Agent / Modell / Denken pro Rolle. Zugeklappt bleiben die angeforderten Werte in der Zusammenfassung sichtbar. Die Vorgaben kommen aus den Einstellungen; Änderungen im Formular gelten für diese Mission.
+Klappen Sie **Agenten und Modelle** auf, um je Rolle eine Zeile mit **Agent** / **Modell** / **Denken** zu bearbeiten. Eingeklappt zeigt die Zusammenfassung weiterhin die gewählten Optionen. Beim Erstellen gelten zunächst die Vorgaben aus **Einstellungen → Missionen**; Änderungen im Formular gelten für diese Mission.
 
-Das Zahnrad öffnet Vorgaben für alle Missionen oder ein Playbook. Dort wird jede Änderung sofort gespeichert. Modelllisten folgen Sichtbarkeit und Favoriten der Unterhaltungsauswahl; gespeicherte Werte außerhalb der Liste bleiben erhalten.
+Legen Sie Vorgaben für **Alle Missionen** oder ein bestimmtes Playbook fest. Jede Änderung wird sofort gespeichert. Die Modelllisten folgen den Sichtbarkeits- und Favoriteneinstellungen der Auswahlliste in der Unterhaltung; ein gespeichertes Modell außerhalb der Liste bleibt ausgewählt.
 
 **Zwei Modelle vergleichen** benötigt unterschiedliche Modelle für A und B. Eine andere Denken-Stufe reicht nicht. Der Gutachter verwendet ohne eigene Auswahl das Koordinatormodell; A oder B als Gutachter kann verzerren.
 
@@ -80,7 +80,7 @@ Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeil
 
 Wählen Sie im Erstellungsformular unter **Starten, wenn** die Schaltfläche **Zeitplan**. Das erste Kriterium ist **Erweitert (cron)** mit `0 9 * * *` unter **Cron-Ausdruck** (täglich um 09:00 Uhr).
 
-Bearbeiten Sie **Cron-Ausdruck** für den gewünschten Zeitplan. **Gespeicherte Zeitzone (IANA)** wird bei Cron immer angezeigt und ist mit Ihrer lokalen Zeitzone vorbelegt.
+Bearbeiten Sie **Cron-Ausdruck** für den gewünschten Zeitplan. **Gespeicherte Zeitzone (IANA)** wird bei Cron immer angezeigt und verwendet zunächst die erkannte lokale Zeitzone oder `UTC`, falls keine erkannt wird.
 
 **Kriterium hinzufügen** fügt eine Cron-Zeile hinzu. Drücken Sie die Typ-Schaltfläche einer Zeile, um die Kriterienarten durchzugehen. Ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
 
@@ -117,7 +117,7 @@ Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne
 
 Der Pfeil klappt die Aufgaben einer Mission ein oder aus. Ein Klick auf eine Zeile wählt die Mission oder Aufgabe aus; ihre Aktionen bleiben in der Kopfzeile. Eine Mission ohne Aufgaben hat keinen Pfeil. **Missionen filtern** filtert das geladene Verzeichnis. Einmalige und wiederkehrende Missionen teilen eine Liste, neueste Aktivität zuerst; ein laufender geplanter Durchlauf steht ganz oben.
 
-Das Auge schaltet die zentrale Zusammenfassung um und folgt der Auswahl. **Unterhaltung öffnen** führt zum jeweiligen Koordinator oder zur Aufgabe. Das ⋯-Menü enthält anwendbare Aktualisierungs-, Unterbrechungs-, Konfigurations- und Bearbeitungsaktionen.
+Das Auge schaltet **Zusammenfassung** im zentralen Lesebereich um und folgt bei aktivierter Ansicht Ihrer Auswahl. Wählen Sie die Mission und **Unterhaltung öffnen**, um zum Koordinator zu wechseln. Wählen Sie eine Aufgabe und, sofern verfügbar, **Unterhaltung der Aufgabe öffnen**, um zu ihrer Unterhaltung zu wechseln. **Weitere Aktionen** (⋯) enthält die verfügbaren Befehle zum Anfordern neuer Berichte, Unterbrechen, Speichern der Konfiguration und Bearbeiten.
 
 Auswahl, aufgeklappte Abschnitte und Leseansicht gehören zu jedem Projekt-Tab und werden mit ihm wiederhergestellt. Mehrere Tabs desselben Projekts können unterschiedliche Berichte lesen oder in einem einen Bericht und im anderen die Unterhaltung, eine Datei oder eine Webvorschau bereithalten. Das Öffnen oder Schließen einer Leseansicht ändert nur diesen Tab; Missionsarbeit und Lesebestätigungen abgeschlossener Ergebnisse bleiben innerhalb des Fensters gemeinsam.
 
@@ -182,4 +182,4 @@ Wählen Sie unter **Weitere Aktionen** den Eintrag **Ausgewählte Mission bearbe
 
 Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
 
-Aktivieren Sie in den Missions-Einstellungen **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht**, um auch geeignete Aufgabenunterhaltungen zu entfernen. Koordinatoren, wiederverwendete und geteilte Unterhaltungen sowie Unterhaltungen ohne eindeutige Zuordnung bleiben erhalten. **Gespräche bereinigen** zeigt verbleibende Schritte und Wiederholungen. Beim Löschen einer Konfiguration bleiben Missionen erhalten.
+Um auch berechtigte Aufgabenunterhaltungen zu entfernen, aktivieren Sie **Beim Löschen einer Mission werden auch die Unterhaltungen ihrer Aufgaben gelöscht** in **Einstellungen → Missionen**. Unterhaltungen von Koordinatoren, wiederverwendete oder geteilte Unterhaltungen und Unterhaltungen mit ungeklärter Zuordnung bleiben erhalten. **Gespräche bereinigen** zeigt die ausstehende Bereinigung und Befehle für erneute Versuche an. Beim Entfernen einer gespeicherten Konfiguration bleibt die Mission erhalten.

@@ -5,7 +5,7 @@ Arbeiten Sie in der Android- oder iPhone/iPad-App oder im mobilen Browser weiter
 ## Android-App {#android-app}
 
 1. Laden Sie die signierte Android-`arm64`-APK aus den CodeNomad-Releases herunter und installieren Sie sie.
-2. Fügen Sie zur Kopplung einen Link vom Host in **Serveradresse oder -link** ein, oder scannen Sie den Kopplungs-QR-Code über die Schaltfläche daneben.
+2. Fügen Sie zur Kopplung den Link des Hosts unter **Serveradresse oder -link** ein oder scannen Sie seinen QR-Code mit der Schaltfläche daneben. Die QR-Schaltfläche funktioniert auch beim erneuten Koppeln.
 3. Öffnen Sie zum Aktualisieren **Einstellungen → Info → Updates** (oder nutzen Sie den Update-Hinweis in der App) und wählen Sie bei einer neueren signierten Version **Installieren und neu starten**. Erlauben Sie CodeNomad beim ersten Mal, Apps zu installieren, wenn Android danach fragt; ab Android 12 werden spätere Updates in der Regel ohne Bestätigung installiert. Manche Telefone, etwa Xiaomi mit HyperOS, öffnen stattdessen den Android-Installer, der jedes Update bestätigen lässt. Nach der Installation wird die App geschlossen; öffnen Sie sie erneut.
 
 Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichten nutzen den nativen Android-Systemdateiauswahldialog (Storage Access Framework). Eingebettete Web-Vorschauen und SideCars werden in einer Android WebView geöffnet. Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sowie Systembenachrichtigungen sind in der Android-App nicht verfügbar; In-App-Benachrichtigungen und Verlauf bleiben verfügbar.
