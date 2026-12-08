@@ -2071,6 +2071,7 @@
   "remoteControl.devices.revoke": "取り消す",
   "remoteControl.devices.title": "ペアリング済み端末",
   "remoteControl.devices.tunnel": "リモートコントロール",
+  "remoteControl.devices.viaInvitation": "招待「{name}」経由",
   "remoteControl.direct.newLink": "HTTPS ペアリングリンクを作成",
   "remoteControl.direct.origin": "HTTPS アドレス",
   "remoteControl.direct.title": "HTTPS 直接ペアリング",

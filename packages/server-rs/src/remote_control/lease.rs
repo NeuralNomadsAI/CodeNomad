@@ -98,7 +98,7 @@ impl OwnerLease {
         self.lock_mutex_file()
     }
 
-    fn lock_mutex_file(&self) -> std::io::Result<fs::File> {
+    pub(super) fn lock_mutex_file(&self) -> std::io::Result<fs::File> {
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent)?;
         }

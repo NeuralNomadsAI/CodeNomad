@@ -159,16 +159,8 @@ pub async fn session_target(app: &App, session: &str) -> Result<String> {
     let not_owned = || fail(Code::Invalid, "Session location is not owned");
     let location =
         record.get("location").filter(|l| l.is_object() && l.get("workspaceID").is_none()).ok_or_else(not_owned)?;
-    let directory = location["directory"].as_str().ok_or_else(not_owned)?.to_owned();
-    let workspaces = app.inner.lock().unwrap().workspaces.clone();
-    for w in workspaces {
-        if let Some(owned) = crate::worktrees::ownership::resolve(app, &w, &directory).await
-            && app.workspace(&w.id.to_string()).is_ok()
-        {
-            return Ok(owned.directory);
-        }
-    }
-    Err(not_owned())
+    let directory = location["directory"].as_str().ok_or_else(not_owned)?;
+    crate::worktrees::ownership::resolve_session_directory(app, directory).await.ok_or_else(not_owned)
 }
 
 async fn target(app: &App, t: &Target) -> Result<String> {
