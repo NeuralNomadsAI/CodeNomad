@@ -101,16 +101,26 @@ impl Backend {
         Ok(())
     }
 
-    /// Amends the latest commit in worktree `slug` with `message`, returning the new commit SHA if provided.
-    /// Uses the dedicated `git-commit-amend` route so servers without amend support fail closed with 404
-    /// instead of creating a new ordinary commit.
-    pub async fn git_commit_amend(&self, slug: &str, message: &str) -> Result<Option<String>> {
+    /// Amends the displayed HEAD, using a distinct route that requires a supported precondition.
+    pub async fn git_commit_amend(
+        &self,
+        slug: &str,
+        head: &str,
+        message: &str,
+    ) -> Result<Option<String>> {
         let message = message.trim();
-        if message.is_empty() || message.len() > MAX_COMMIT_MESSAGE_BYTES || message.contains('\0')
+        if !valid_sha(head)
+            || message.is_empty()
+            || message.len() > MAX_COMMIT_MESSAGE_BYTES
+            || message.contains('\0')
         {
             return Err(GitError::InvalidRequest.into());
         }
-        let route = self.git_ops_tree_route(slug, "git-commit-amend")?;
+        let mut route = self.git_ops_tree_route(slug, "git-commit-amend")?;
+        route
+            .path_segments_mut()
+            .map_err(|_| GitError::InvalidRequest)?
+            .push(head);
         let value =
             read_mutation(self.client.post(route).json(&json!({"message": message}))).await?;
         if value["ok"] != true {
@@ -215,7 +225,9 @@ mod tests {
             true,
         ))
         .unwrap();
-        let amended_sha = block_on(backend.git_commit_amend("root", "amend msg")).unwrap();
+        let expected = "b".repeat(40);
+        let amended_sha =
+            block_on(backend.git_commit_amend("root", &expected, "amend msg")).unwrap();
         handle.join().unwrap();
 
         assert_eq!(amended_sha.as_deref(), Some("a".repeat(40).as_str()));
@@ -230,7 +242,9 @@ mod tests {
         );
         assert_eq!(
             reqs[1].0,
-            "POST /api/workspaces/ws_1/worktrees/root/git-commit-amend HTTP/1.1"
+            format!(
+                "POST /api/workspaces/ws_1/worktrees/root/git-commit-amend/{expected} HTTP/1.1"
+            )
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[1].1).unwrap(),

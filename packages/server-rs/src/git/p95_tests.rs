@@ -165,7 +165,7 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
             .unwrap();
     let err = commit_amend(
         State(f.app.clone()),
-        Route((f.id.clone(), "root".into())),
+        Route((f.id.clone(), "root".into(), "a".repeat(40))),
         Json(Commit { message: "amended".into() }),
     )
     .await
@@ -186,7 +186,7 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
             .unwrap();
     let amended = commit_amend(
         State(f.app.clone()),
-        Route((f.id.clone(), "root".into())),
+        Route((f.id.clone(), "root".into(), first_sha.clone())),
         Json(Commit { message: "updated message".into() }),
     )
     .await
@@ -196,6 +196,15 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     assert_ne!(first_sha, second_sha);
     assert_eq!(raw_git(&f.root, &["rev-list", "--count", "HEAD"]), "1");
     assert_eq!(raw_git(&f.root, &["log", "-1", "--pretty=%s"]), "updated message");
+    let err = commit_amend(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into(), first_sha)),
+        Json(Commit { message: "rewrite stale commit".into() }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), second_sha);
 }
 
 #[tokio::test]

@@ -27,7 +27,7 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage/literal", post(unstage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit", post(commit))
-        .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend", post(commit_amend))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend/{head}", post(commit_amend))
         .route("/api/workspaces/{id}/git-init", post(init))
 }
 
@@ -567,21 +567,24 @@ pub async fn commit(
     Route((id, slug)): Route<(String, String)>,
     Json(body): Json<Commit>,
 ) -> Result<Json<Value>, Error> {
-    commit_inner(app, id, slug, body.message, false).await
+    commit_inner(app, id, slug, body.message, None).await
 }
 pub async fn commit_amend(
     State(app): State<Shared>,
-    Route((id, slug)): Route<(String, String)>,
+    Route((id, slug, head)): Route<(String, String, String)>,
     Json(body): Json<Commit>,
 ) -> Result<Json<Value>, Error> {
-    commit_inner(app, id, slug, body.message, true).await
+    if !sha(&head) {
+        return Err(bad("Invalid commit ID"));
+    }
+    commit_inner(app, id, slug, body.message, Some(head)).await
 }
 async fn commit_inner(
     app: Shared,
     id: String,
     slug: String,
     raw_message: String,
-    amend: bool,
+    amend_head: Option<String>,
 ) -> Result<Json<Value>, Error> {
     let message = raw_message.trim();
     if message.is_empty() || message.len() > 16384 || message.contains('\0') {
@@ -603,9 +606,13 @@ async fn commit_inner(
         {
             return Err(conflict("Worktree changed"));
         }
-        if amend {
-            if !head_exists(&w.path).await? {
+        if let Some(head) = amend_head {
+            let current = user_command::run(&w.path, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+            if current.code == 1 && current.err.is_empty() {
                 return Err(bad("Cannot amend without an existing commit"));
+            }
+            if current.ok()?.text().trim() != head {
+                return Err(coded(Status::CONFLICT, "HEAD changed", "git_head_changed"));
             }
             user_command::run(&w.path, &["commit", "--amend", "-m", &message]).await?.mutation()?;
         } else {

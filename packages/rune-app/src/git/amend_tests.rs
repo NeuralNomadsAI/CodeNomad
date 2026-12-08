@@ -362,7 +362,10 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
         // 404 fail-closed: hits /git-commit-amend (never /git-commit), preserves draft & amend state.
         let req = http.accept().await;
         assert!(
-            req.header.starts_with("POST ") && req.header.contains("/git-commit-amend HTTP/"),
+            req.header.starts_with("POST ")
+                && req
+                    .header
+                    .contains(&format!("/git-commit-amend/{head} HTTP/")),
             "expected POST git-commit-amend, got {}",
             req.header
         );
@@ -390,7 +393,10 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
         // 200 OK: resets amend flag, clears draft, marks Worktrees + Changes + History dirty.
         click(&mut rt, "git-commit");
         let req = http.accept().await;
-        assert!(req.header.contains("/git-commit-amend HTTP/"));
+        assert!(
+            req.header
+                .contains(&format!("/git-commit-amend/{head} HTTP/"))
+        );
         req.reply(
             200,
             serde_json::json!({"ok": true, "commitSha": "b".repeat(40)}),

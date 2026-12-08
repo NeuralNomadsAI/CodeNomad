@@ -132,6 +132,7 @@ pub(super) enum Mutation {
         draft: String,
     },
     CommitAmend {
+        head: String,
         message: String,
         draft: String,
     },
@@ -169,8 +170,8 @@ impl Mutation {
                     .await
             }
             Self::Commit { message, .. } => backend.git_commit(&tree.slug, message).await,
-            Self::CommitAmend { message, .. } => backend
-                .git_commit_amend(&tree.slug, message)
+            Self::CommitAmend { head, message, .. } => backend
+                .git_commit_amend(&tree.slug, head, message)
                 .await
                 .map(|_| ()),
             Self::Init(directory) => backend.git_init(directory).await,

@@ -253,6 +253,15 @@ impl Ui {
                 Some((false, git_message(&error, ErrorContext::Commit)))
             }
             (Mutation::CommitAmend { .. }, Err(error)) => {
+                if error
+                    .downcast_ref::<Refusal>()
+                    .and_then(|refusal| refusal.code.as_deref())
+                    == Some("git_head_changed")
+                {
+                    self.dirty(&[Lane::Worktrees]);
+                    self.changes.amend = false;
+                    self.changes.amend_prefilled = None;
+                }
                 Some((false, git_message(&error, ErrorContext::Amend)))
             }
             (Mutation::Paths(..), Err(error)) => {
@@ -335,6 +344,9 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
     }
 
     if let Some(refusal) = error.downcast_ref::<Refusal>() {
+        if refusal.code.as_deref() == Some("git_head_changed") {
+            return GitMessage::Key("gitPanel.error.worktreeChanged");
+        }
         if refusal.code.as_deref() == Some("git_required") {
             return GitMessage::Key("filesPanel.gitInit.gitRequired");
         }

@@ -337,7 +337,13 @@ impl Ui {
             let draft = self.changes.draft.text.clone();
             let message = draft.trim().to_owned();
             if self.changes.amend {
-                self.mutation(Mutation::CommitAmend { message, draft });
+                if let Some(head) = self.head_commit_id().map(str::to_owned) {
+                    self.mutation(Mutation::CommitAmend {
+                        head,
+                        message,
+                        draft,
+                    });
+                }
             } else {
                 self.mutation(Mutation::Commit { message, draft });
             }
