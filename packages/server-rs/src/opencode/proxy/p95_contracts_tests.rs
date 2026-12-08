@@ -6,9 +6,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -44,6 +44,9 @@ struct FakeNative {
     linked: PathBuf,
     foreign: PathBuf,
     calls: Mutex<Vec<Recorded>>,
+    session_lookups: Mutex<Vec<String>>,
+    extra_owned_shells: AtomicUsize,
+    session_delay_ms: AtomicU64,
     env_mutations: Mutex<usize>,
     fail_jobs: AtomicBool,
 }
@@ -76,6 +79,11 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
         }
         (Method::GET, p) if p.starts_with("/api/session/") => {
             let id = p.trim_start_matches("/api/session/");
+            f.session_lookups.lock().unwrap().push(id.to_owned());
+            let delay_ms = f.session_delay_ms.load(Ordering::SeqCst);
+            if delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
             let session = |dir: &Path, title: &str| {
                 ok(json!({
                     "data": {
@@ -160,76 +168,96 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             if f.fail_jobs.load(Ordering::SeqCst) {
                 return Status::NOT_FOUND.into_response();
             }
-            ok(json!({
-                "data": [
-                    {"kind": "shell", "shellID": "sh_owned", "sessionID": "ses_p95_owned"},
-                    {"kind": "shell", "shellID": "sh_session_tmp"},
-                    {"kind": "shell", "shellID": "sh_foreign_session_in_root"},
-                    {"kind": "shell", "shellID": "sh_foreign"}
-                ]
-            }))
+            let mut jobs = vec![
+                json!({"kind": "shell", "shellID": "sh_owned", "sessionID": "ses_p95_owned"}),
+                json!({"kind": "shell", "shellID": "sh_session_tmp"}),
+                json!({"kind": "shell", "shellID": "sh_foreign_session_in_root"}),
+                json!({"kind": "shell", "shellID": "sh_foreign"}),
+            ];
+            for idx in 0..f.extra_owned_shells.load(Ordering::SeqCst) {
+                jobs.push(json!({
+                    "kind": "shell",
+                    "shellID": format!("sh_extra_{idx}"),
+                    "sessionID": "ses_p95_owned"
+                }));
+            }
+            ok(json!({ "data": jobs }))
         }
         (Method::GET, "/api/shell") => {
             f.calls.lock().unwrap().push(Recorded { method: method.to_string(), path, query, body });
+            let mut shells = vec![
+                json!({
+                    "id": "sh_owned",
+                    "command": "npm run dev",
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_owned.log",
+                    "status": "running",
+                    "pid": 101,
+                    "metadata": {},
+                    "time": {"started": 10}
+                }),
+                json!({
+                    "id": "sh_linked",
+                    "command": "cargo watch",
+                    "cwd": f.linked,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_linked.log",
+                    "status": "exited",
+                    "exit": 0,
+                    "metadata": {},
+                    "time": {"started": 11, "completed": 20}
+                }),
+                json!({
+                    "id": "sh_session_tmp",
+                    "command": "cmake --build",
+                    "cwd": f.foreign,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_session_tmp.log",
+                    "status": "running",
+                    "pid": 102,
+                    "metadata": {"sessionID": "ses_p95_owned"},
+                    "time": {"started": 12}
+                }),
+                json!({
+                    "id": "sh_foreign_session_in_root",
+                    "command": "cross-ws",
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_foreign_session.log",
+                    "status": "running",
+                    "pid": 103,
+                    "metadata": {"sessionID": "ses_p95_foreign"},
+                    "time": {"started": 13}
+                }),
+                json!({
+                    "id": "sh_foreign",
+                    "command": "secret",
+                    "cwd": f.foreign,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_foreign.log",
+                    "status": "running",
+                    "pid": 999,
+                    "metadata": {},
+                    "time": {"started": 14}
+                }),
+            ];
+            for idx in 0..f.extra_owned_shells.load(Ordering::SeqCst) {
+                shells.push(json!({
+                    "id": format!("sh_extra_{idx}"),
+                    "command": format!("worker {idx}"),
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": format!("/tmp/sh_extra_{idx}.log"),
+                    "status": "running",
+                    "pid": 200 + idx,
+                    "metadata": {"sessionID": "ses_p95_owned"},
+                    "time": {"started": 15 + idx}
+                }));
+            }
             ok(json!({
                 "location": {"directory": f.root},
-                "data": [
-                    {
-                        "id": "sh_owned",
-                        "command": "npm run dev",
-                        "cwd": f.root,
-                        "shell": "/bin/bash",
-                        "file": "/tmp/sh_owned.log",
-                        "status": "running",
-                        "pid": 101,
-                        "metadata": {},
-                        "time": {"started": 10}
-                    },
-                    {
-                        "id": "sh_linked",
-                        "command": "cargo watch",
-                        "cwd": f.linked,
-                        "shell": "/bin/bash",
-                        "file": "/tmp/sh_linked.log",
-                        "status": "exited",
-                        "exit": 0,
-                        "metadata": {},
-                        "time": {"started": 11, "completed": 20}
-                    },
-                    {
-                        "id": "sh_session_tmp",
-                        "command": "cmake --build",
-                        "cwd": f.foreign,
-                        "shell": "/bin/bash",
-                        "file": "/tmp/sh_session_tmp.log",
-                        "status": "running",
-                        "pid": 102,
-                        "metadata": {"sessionID": "ses_p95_owned"},
-                        "time": {"started": 12}
-                    },
-                    {
-                        "id": "sh_foreign_session_in_root",
-                        "command": "cross-ws",
-                        "cwd": f.root,
-                        "shell": "/bin/bash",
-                        "file": "/tmp/sh_foreign_session.log",
-                        "status": "running",
-                        "pid": 103,
-                        "metadata": {"sessionID": "ses_p95_foreign"},
-                        "time": {"started": 13}
-                    },
-                    {
-                        "id": "sh_foreign",
-                        "command": "secret",
-                        "cwd": f.foreign,
-                        "shell": "/bin/bash",
-                        "file": "/tmp/sh_foreign.log",
-                        "status": "running",
-                        "pid": 999,
-                        "metadata": {},
-                        "time": {"started": 14}
-                    }
-                ]
+                "data": shells
             }))
         }
         (Method::GET, "/api/shell/sh_owned") => ok(json!({
@@ -360,6 +388,9 @@ async fn make_harness(label: &str) -> Harness {
         linked: linked.clone(),
         foreign: foreign.clone(),
         calls: Mutex::new(Vec::new()),
+        session_lookups: Mutex::new(Vec::new()),
+        extra_owned_shells: AtomicUsize::new(0),
+        session_delay_ms: AtomicU64::new(0),
         env_mutations: Mutex::new(0),
         fail_jobs: AtomicBool::new(false),
     });
@@ -820,4 +851,43 @@ async fn session_compact_and_experimental_wait_are_guarded_and_fenced() {
         accepted_calls,
         "rejected compact/wait requests must never reach upstream"
     );
+}
+
+#[tokio::test]
+async fn workspace_background_shells_inventory_deduplicates_session_lookups() {
+    let h = make_harness("p95-bg-inventory-dedup").await;
+    h.native.extra_owned_shells.store(18, Ordering::SeqCst);
+    h.native.session_delay_ms.store(5, Ordering::SeqCst);
+    let enc_root = percent_encoding::utf8_percent_encode(&h.root.to_string_lossy(), percent_encoding::NON_ALPHANUMERIC)
+        .to_string();
+
+    let router =
+        crate::opencode::routes().layer(axum::Extension(Principal(CancellationToken::new()))).with_state(h.app.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    h.native.session_lookups.lock().unwrap().clear();
+    let started = Instant::now();
+    let resp = client
+        .get(format!("http://{addr}/api/workspaces/{}/background-shells?directory={enc_root}", h.ws_id))
+        .send()
+        .await
+        .unwrap();
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(resp.status(), Status::OK);
+    let body: Value = resp.json().await.unwrap();
+    let ids: Vec<&str> = body["data"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
+    assert_eq!(ids.len(), 20);
+    let lookups = h.native.session_lookups.lock().unwrap().clone();
+    let owned_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_owned").count();
+    let foreign_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_foreign").count();
+    eprintln!(
+        "bg-shells inventory (20 owned shells, 5ms/session): elapsed={elapsed_ms:.1}ms, owned_lookups={owned_lookups}, foreign_lookups={foreign_lookups}"
+    );
+    assert_eq!(owned_lookups, 1, "expected 1 session lookup for 20 shells sharing ses_p95_owned, got {owned_lookups}");
+    assert_eq!(foreign_lookups, 1);
+
+    server.abort();
 }
