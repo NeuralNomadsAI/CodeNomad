@@ -63,6 +63,9 @@ impl From<Error> for OpError {
         Self::Server(value)
     }
 }
+fn discard_registry_error((status, Json(body)): Error) -> TempError {
+    TempError::new("temporary_not_found", body["error"].as_str().unwrap_or("Workspace not found"), status)
+}
 impl IntoResponse for OpError {
     fn into_response(self) -> Response {
         match self {
@@ -496,7 +499,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
                     app_clone.remove(&mut store, index, false);
                 }
             }
-            reg.delete_and_emit(&app_clone, &folder, || {})?;
+            reg.delete_and_emit(&app_clone, &folder, || {}).map_err(discard_registry_error)?;
             Ok(())
         })
         .await
@@ -549,9 +552,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
                 app_clone.remove(&mut store, index, false);
             }
         }
-        reg.delete_and_emit(&app_clone, &folder, || {}).map_err(|(status, Json(body))| {
-            TempError::new("temporary_not_found", body["error"].as_str().unwrap_or("Workspace not found"), status)
-        })?;
+        reg.delete_and_emit(&app_clone, &folder, || {}).map_err(discard_registry_error)?;
         Ok(())
     })
     .await
