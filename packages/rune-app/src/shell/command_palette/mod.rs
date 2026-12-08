@@ -279,9 +279,12 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
         if !super::shortcuts::open_selector(s, id, tx) {
             restore_focus(target, tx);
         }
-    } else if id == "browse-folder" && !crate::platform::folder_picker_available() {
+    } else if id == "browse-folder" && !crate::launcher::local_picker(s) {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::directory_browser::open_with_return_focus(s, None, return_target, tx) {
+        if !(crate::workspace::input_ready(s)
+            && s.screen.launcher().is_some_and(|l| !l.pending)
+            && super::directory_browser::open_with_return_focus(s, None, return_target, tx))
+        {
             restore_focus(target, tx);
         }
     } else if id == "close-instance" {

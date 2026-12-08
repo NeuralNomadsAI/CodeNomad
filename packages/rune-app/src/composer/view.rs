@@ -2,6 +2,14 @@ pub(super) use super::selectors::agent_menu_eligible;
 pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
+
+pub(crate) fn can_open_model_selector(s: &State) -> bool {
+    super::model_picker::can_open(s)
+}
+
+pub(crate) fn can_open_agent_selector(s: &State) -> bool {
+    super::selectors::agent_can_open(s)
+}
 use super::{
     can_send,
     picker::{Item, item_key},
@@ -188,6 +196,10 @@ pub(super) fn active_variant_index(
         .iter()
         .position(|(variant, _, _)| variant.as_deref() == current.as_deref())
         .unwrap_or(0)
+}
+
+pub(crate) fn can_open_thinking_selector(s: &State) -> bool {
+    thinking_can_open(s)
 }
 
 pub(super) fn thinking_can_open(s: &State) -> bool {
