@@ -673,7 +673,8 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
             ]
         }
         Menu::View => {
-            let project = s.screen.launcher().is_some_and(|l| l.project.is_some());
+            let project = !crate::shell::launcher_replaces_project(s)
+                && s.screen.launcher().is_some_and(|l| l.project.is_some());
             let timeline_enabled = project && !s.screen.is_launcher();
             vec![
                 menu_item(
@@ -791,7 +792,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                 menu_item(
                     "titlebar-menu-new",
                     t("commands.newInstance.label"),
-                    workspace::can_new(s),
+                    workspace::can_new(s) && !blocked,
                     None,
                     hotkey_hint(s, "new-instance"),
                     workspace::new_tab,
@@ -1083,6 +1084,52 @@ mod tests {
             select(s, tx, "titlebar-menu-about");
             assert_eq!(preferences_requested(s), Some("info"));
         });
+    }
+
+    #[test]
+    fn view_panel_and_window_new_entries_disable_when_auth_or_modal_blocks_shell() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        workspace::opened(&mut s, &project);
+        s.show_chat();
+
+        let item_enabled = |state: &State, menu: Menu, target_id: &str| {
+            crate::strings::with_locale("en", || {
+                entries(state, menu, Desktop::Windows)
+                    .into_iter()
+                    .find_map(|entry| match entry {
+                        TitlebarMenuEntry::Item { id, enabled, .. } if id == target_id => {
+                            Some(enabled)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing menu item {target_id}"))
+            })
+        };
+
+        assert!(item_enabled(&s, Menu::View, "titlebar-menu-left"));
+        assert!(item_enabled(&s, Menu::View, "titlebar-menu-right"));
+        assert!(item_enabled(&s, Menu::View, "titlebar-menu-timeline"));
+        assert!(item_enabled(&s, Menu::Window, "titlebar-menu-new"));
+
+        // Authentication replaces the project view and blocks shell menus.
+        s.screen.launcher_mut().unwrap().authentication_required = true;
+        assert!(!item_enabled(&s, Menu::View, "titlebar-menu-left"));
+        assert!(!item_enabled(&s, Menu::View, "titlebar-menu-right"));
+        assert!(!item_enabled(&s, Menu::View, "titlebar-menu-timeline"));
+        assert!(!item_enabled(&s, Menu::Window, "titlebar-menu-new"));
+        s.screen.launcher_mut().unwrap().authentication_required = false;
+
+        // An open modal disables Window -> New Project alongside Command Palette.
+        let mut tx = rune::Tx::default();
+        crate::shell::command_palette::open(&mut s, &mut tx);
+        assert!(crate::shell::command_palette::is_open(&s));
+        assert!(!item_enabled(&s, Menu::Window, "titlebar-menu-new"));
+        assert!(!item_enabled(&s, Menu::Window, "titlebar-menu-palette"));
     }
 }
 
