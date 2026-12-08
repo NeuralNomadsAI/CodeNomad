@@ -200,7 +200,13 @@ async fn catalogue_in_at(
             )
             .await?;
         }
-        // Timestamp at dispatch: a late response cannot replace a newer authority observation.
+        // Each cache lane coalesces its own callers. Only one lane reads the
+        // native registrations at a time; filesystem qualification can overlap.
+        let listing = if read == CatalogueRead::Listed {
+            None
+        } else {
+            Some(cache::native_list_slot(app, w.id).acquire_owned().await.map_err(|_| native_error())?)
+        };
         let remaining = remaining_budget()?;
         let observation = cache::next_observation();
         let entries = catalogue_native(
@@ -214,7 +220,9 @@ async fn catalogue_in_at(
             4 << 20,
             remaining,
         )
-        .await?;
+        .await;
+        drop(listing);
+        let entries = entries?;
     let entries = entries.as_array().ok_or_else(|| native_error())?;
     let service_roots: Vec<String> = entries
         .iter()

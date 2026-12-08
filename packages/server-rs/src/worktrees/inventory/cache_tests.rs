@@ -445,7 +445,7 @@ async fn discovery_revokes_issued_authority_when_checkout_is_still_on_disk() {
 }
 
 #[tokio::test]
-async fn delayed_discovery_cannot_republish_an_older_registration() {
+async fn native_registration_reads_follow_the_in_flight_list() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("overtaken-discovery").await;
     h.add_linked("sibling").await;
@@ -454,14 +454,14 @@ async fn delayed_discovery_cannot_republish_an_older_registration() {
     let discovery = tokio::spawn(async move { http_read(&a, &w, ReadMode::Fresh).await });
     h.native.post_get_gate.wait_entered().await;
     h.native.extra.lock().unwrap().clear();
-    let newest = tokio::time::timeout(Duration::from_secs(10), http_read(&h.app, &h.ws, ReadMode::Registered))
-        .await
-        .expect("registered inventory must not wait on the held HTTP response")
-        .unwrap();
-    assert_eq!(newest.snapshot.catalogue().unwrap().trees.len(), 1);
+    let (a, w) = (h.app.clone(), h.ws.clone());
+    let mut registered = tokio::spawn(async move { http_read(&a, &w, ReadMode::Registered).await });
+    assert!(tokio::time::timeout(Duration::from_secs(5), &mut registered).await.is_err());
+    assert_eq!(h.gets(), 1, "a second native observation must wait for the first body");
     h.native.post_get_gate.open();
-    let settled = discovery.await.unwrap().unwrap();
-    assert_eq!(settled.snapshot.catalogue().unwrap().trees.len(), 1);
+    let newest = registered.await.unwrap().unwrap();
+    assert_eq!(newest.snapshot.catalogue().unwrap().trees.len(), 1);
+    discovery.await.unwrap().unwrap();
     let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
     assert_eq!(cached.snapshot.catalogue().unwrap().trees.len(), 1);
 }

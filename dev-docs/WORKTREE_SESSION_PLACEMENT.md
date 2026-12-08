@@ -54,13 +54,12 @@ Implementation:
 - The Rust session-list proxy binds project and linked-directory continuation
   handles to the workspace occurrence and native connection. A current proof can
   qualify another page for up to ten seconds; publication still checks the live
-  checkout identities and the inventory authority. Native registered-only and
-  discovery inventory flights may overlap; the publication fence rejects an
-  observation overtaken by a newer one.
+  checkout identities and the inventory authority. A page refreshes the
+  catalogue once on a qualifying miss before publishing.
 - A family move enumerates the project once per admission attempt. Revalidation
   uses the root record and each known member's direct children, including leaves,
   before dispatch and after native placement. Moves share checkout deletion permits
-  and hold exclusive session-family keys. An abandoned admission releases its holds;
+  and hold exclusive family and destination keys. An abandoned admission releases its holds;
   a dispatched move retains them through verification or rollback.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
@@ -294,7 +293,7 @@ authorized workspace spelling before changing UI state.
 
 - Event ownership uses registered-only native worktree snapshots, isolated from display/request discovery scans (`ownsDirectory` / `ownsLocation` with the `event` purpose). Never run native strategy refresh from routing or join its pending inventory. Keep physical Git identity, nested-folder/WSL projection, native registration, invalidation and disposal checks shared with ordinary ownership; ordinary requests and explicit worktree discovery retain refresh semantics. Regression: `instance-event-ownership.test.ts` and the isolated native worktree fixture.
 - Worktree discovery/create/remove use `packages/server-rs/src/worktrees/` and the native OpenCode worktree API. CodeNomad supplies the `.codenomad/worktrees` default, named-branch policy and verified family transactions. Git common-directory identity scopes the native inventory to the opened local repository; opaque worktree identifiers are separate from mutable branch labels.
-- Worktree inventory snapshots live in `workspaces/worktree-inventory.ts`: display reads serve cached data and lazily revalidate, directory authorization uses validated reads, and family transactions force fresh reads. Invalidation retains display data and fences pending scans; `workspace.worktreesChanged` refreshes UI consumers after a changed snapshot is published. Keep selector opening independent of refresh completion and suppress duplicate selection events during inventory reconciliation.
+- Rust worktree inventory lives in `packages/server-rs/src/worktrees/inventory/cache/`. Display reads retain the last successful data while revalidating. Validated reads share each lane's scan; discovery and registered-only authority reads take turns fetching native registrations for each workspace. Physical checks can overlap, with generations fencing publication. A family move admits from validated inventory and revalidates its checkouts immediately before native dispatch. `workspace.worktreesChanged` refreshes UI consumers after a changed snapshot is published.
   Strict directory-cache and native-inventory reads permit two automatic restarts, then one fresh read; another invalidation rejects that demand and permits a later retry. Ordinary readers keep trailing reloads until a current scan settles. Pending strict demands have their own retry budget while sharing native single-scan work and validated snapshots with ordinary readers.
 - Worktree branch/HEAD annotations use one NUL-delimited Git worktree snapshot, intersected with native inventory and verified Git identities; effective checkout roots must respect Git configuration as well as administrative backlinks. Pending move targets belong to the store's instance/family request identity and survive selector navigation/remounts until native reconciliation settles.
   Rust validates ordinary linked checkouts with bounded filesystem reads. Shared root overrides and conditional includes use Git for each candidate; the worktree-config extension requires Git in checkouts with a `config.worktree`. Layout and config fingerprints, including absent files and expanded shared configuration, are checked again before publication. A changed configuration rejects the scan. Queued per-checkout probes yield to authority commands with bounded overtaking.

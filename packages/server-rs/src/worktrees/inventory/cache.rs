@@ -177,6 +177,19 @@ struct AuthorityObservation {
 #[derive(Default)]
 struct HttpAuthority {
     latest: Option<AuthorityObservation>,
+    native_list_slot: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
+}
+
+pub(super) fn native_list_slot(app: &App, workspace: Uuid) -> Arc<tokio::sync::Semaphore> {
+    let mut cache = app.linked_events.lock().unwrap();
+    Arc::clone(
+        cache
+            .http_authority
+            .entry(workspace)
+            .or_default()
+            .native_list_slot
+            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1))),
+    )
 }
 
 pub(super) fn next_observation() -> u64 {

@@ -32,6 +32,7 @@ struct MockNative {
     project_id: String,
     session_list_queries: Mutex<Vec<String>>,
     project_list_requests: std::sync::atomic::AtomicUsize,
+    linked_registered: std::sync::atomic::AtomicBool,
 }
 
 async fn git_run(path: &Path, args: &[&str]) {
@@ -78,7 +79,11 @@ async fn fake_opencode(State(state): State<Arc<MockNative>>, request: Request) -
             .into_response()
         }
         (Method::GET, "/api/worktree") => {
-            Json(json!([{"directory": state.root}, {"directory": state.linked}])).into_response()
+            let mut rows = vec![json!({"directory": state.root})];
+            if state.linked_registered.load(std::sync::atomic::Ordering::Relaxed) {
+                rows.push(json!({"directory": state.linked}));
+            }
+            Json(rows).into_response()
         }
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
         (Method::GET, "/api/session") => {
@@ -277,6 +282,7 @@ impl Harness {
             project_id: "proj_owned".into(),
             session_list_queries: Mutex::new(Vec::new()),
             project_list_requests: std::sync::atomic::AtomicUsize::new(0),
+            linked_registered: std::sync::atomic::AtomicBool::new(true),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -707,6 +713,22 @@ async fn filtered_session_lists_preserve_global_and_project_scope_across_pages_a
     std::fs::remove_file(h.linked.join(".git")).unwrap();
     let (status, _, _) = h.get_for(&h.ws, &link_page2, true, Some("pages")).await;
     assert_eq!(status, Status::FORBIDDEN, "a cursor cannot authorize a checkout with a missing Git layout");
+}
+
+#[tokio::test]
+async fn project_continuation_refreshes_once_for_a_newly_registered_checkout() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("session-list-new-registration").await;
+    use std::sync::atomic::Ordering::Relaxed;
+    h.mock.linked_registered.store(false, Relaxed);
+    let (status, _, first) = h.get_for(&h.ws, "/api/session?project=proj_owned", true, Some("pages")).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(row_ids(&first), ["ses_owned_project_1"]);
+    let next = first["cursor"]["next"].as_str().unwrap();
+    h.mock.linked_registered.store(true, Relaxed);
+    let (status, _, second) = h.get_for(&h.ws, &format!("/api/session?cursor={next}"), false, Some("pages")).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(row_ids(&second), ["ses_owned_project_2"]);
 }
 
 #[tokio::test]

@@ -651,51 +651,19 @@ pub(super) async fn read_filtered_session_list(
         filter.requalify(app, endpoint, principal, id, workspace).await?;
     }
     let mut payload = payload;
-    let rows = payload["data"].take();
-    let (owned_app, filter_rows, opened) = (app.clone(), filter.clone(), workspace.path.clone());
-    let data = tokio::task::spawn_blocking(move || {
-        let mut ownership = HashMap::<String, bool>::new();
-        let mut data = Vec::new();
-        if !filter_rows.proof.current(&owned_app) {
-            return Err(());
-        }
-        let catalogue = match &filter_rows.proof {
-            ListProof::Directory(_) => None,
-            ListProof::Project(cat, _) => Some(cat.upgrade().filter(|cat| cat.root_live_for(&opened)).ok_or(())?),
-        };
-        for item in rows.as_array().ok_or(())? {
-            let loc = &item["location"];
-            let Some(dir) = loc["directory"].as_str().filter(|s| !s.trim().is_empty()) else {
-                continue;
-            };
-            if loc.get("workspaceID").is_some()
-                || filter_rows.project_id.as_deref().is_some_and(|project| item["projectID"] != project)
-                || filter_rows.directory.as_deref().is_some_and(|expected| dir != expected)
-            {
-                continue;
-            }
-            if let Some(cat) = &catalogue {
-                let owned = match ownership.get(dir) {
-                    Some(&owned) => owned,
-                    None => {
-                        let owned = crate::files::paths::local_absolute(dir)
-                            && crate::files::paths::under(&owned_app.scope, std::path::Path::new(dir))
-                            && cat.classify_directory(dir)?.is_some();
-                        ownership.insert(dir.to_owned(), owned);
-                        owned
-                    }
-                };
-                if !owned {
-                    continue;
-                }
-            }
-            data.push(item.clone());
-        }
-        Ok(data)
-    })
-    .await
-    .map_err(|_| upstream_error())?
-    .map_err(|()| upstream_error())?;
+    let Value::Array(rows) = payload["data"].take() else { return Ok(invalid_list_response()) };
+    let rows = Arc::new(rows);
+    let (first, missed) = filter_rows(app, workspace, &filter, rows.clone()).await?;
+    let data = if let Some(project) = filter.project_id.as_deref().filter(|_| missed) {
+        drop(first);
+        // A newly registered checkout can first appear in a later native page.
+        // Qualify that page before publishing any rows or continuation from it.
+        crate::worktrees::linked::http_read(app, workspace, crate::worktrees::linked::ReadMode::Fresh).await?;
+        filter.proof = project_proof(app, workspace, project).await?;
+        filter_rows(app, workspace, &filter, rows).await?.0
+    } else {
+        first
+    };
     let mut cursor = serde_json::Map::new();
     for key in ["previous", "next"] {
         match cursor_obj.get(key) {
@@ -722,6 +690,60 @@ pub(super) async fn read_filtered_session_list(
         return Err(upstream_error());
     }
     Ok((status, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "data": data, "cursor": cursor }))).into_response())
+}
+
+async fn filter_rows(
+    app: &Shared,
+    workspace: &Workspace,
+    filter: &SessionListFilter,
+    rows: Arc<Vec<Value>>,
+) -> Result<(Vec<Value>, bool), Error> {
+    let (owned_app, filter, opened) = (app.clone(), filter.clone(), workspace.path.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut ownership = HashMap::<String, bool>::new();
+        let mut data = Vec::new();
+        let mut missed = false;
+        if !filter.proof.current(&owned_app) {
+            return Err(());
+        }
+        let catalogue = match &filter.proof {
+            ListProof::Directory(_) => None,
+            ListProof::Project(cat, _) => Some(cat.upgrade().filter(|cat| cat.root_live_for(&opened)).ok_or(())?),
+        };
+        for item in rows.iter() {
+            let loc = &item["location"];
+            let Some(dir) = loc["directory"].as_str().filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            if loc.get("workspaceID").is_some()
+                || filter.project_id.as_deref().is_some_and(|project| item["projectID"] != project)
+                || filter.directory.as_deref().is_some_and(|expected| dir != expected)
+            {
+                continue;
+            }
+            if let Some(cat) = &catalogue {
+                let owned = match ownership.get(dir) {
+                    Some(&owned) => owned,
+                    None => {
+                        let eligible = crate::files::paths::local_absolute(dir)
+                            && crate::files::paths::under(&owned_app.scope, std::path::Path::new(dir));
+                        let owned = eligible && cat.classify_directory(dir)?.is_some();
+                        missed |= eligible && !owned;
+                        ownership.insert(dir.to_owned(), owned);
+                        owned
+                    }
+                };
+                if !owned {
+                    continue;
+                }
+            }
+            data.push(item.clone());
+        }
+        Ok((data, missed))
+    })
+    .await
+    .map_err(|_| upstream_error())?
+    .map_err(|()| upstream_error())
 }
 
 #[cfg(test)]

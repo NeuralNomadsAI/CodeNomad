@@ -254,8 +254,10 @@ pub(super) async fn move_members(
     principal: &crate::auth::Principal,
     dispatch: &mut Option<oneshot::Sender<()>>,
 ) -> Result<MoveOutcome, Error> {
-    let keys = members.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
-    let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session request is in progress"))?;
+    let mut keys = members.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
+    // The destination lock is separate from the shared checkout deletion permit.
+    keys.push(format!("move-destination\n{}", fence::identity(target.registered())));
+    let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session or destination move is in progress"))?;
     let verified_root = row_id(&members[0])?;
     for member in members {
         let from = directory(member)?;
@@ -265,18 +267,6 @@ pub(super) async fn move_members(
         if evacuating.is_some() {
             proxy::verify_mutation(app, row_id(member)?, from, member).await?;
         }
-    }
-    let checked = catalogue(app, w, false).await?;
-    if checked.project != cat.project
-        || checked.get(&target.slug)? != target
-        || evacuating.is_none() && members.iter().any(|member| {
-            let Ok(dir) = directory(member) else { return true };
-            let initial = owner(cat, dir);
-            let current = owner(&checked, dir);
-            !matches!((initial, current), (Some(a), Some(b)) if a.same_physical_checkout(b) && a.path == b.path && a.service == b.service)
-        })
-    {
-        return Err(conflict("Worktree changed before the session move"));
     }
     if evacuating.is_none() && !family_matches(app, &cat.project, members, None).await? {
         return Ok(MoveOutcome::Retry);
@@ -294,6 +284,22 @@ pub(super) async fn move_members(
         for (index, (root, group)) in groups.iter().enumerate() {
             if index != 0 {
                 inactive(app, group).await?;
+            }
+            let checked = catalogue(app, w, false).await?;
+            if checked.project != cat.project
+                || checked.get(&target.slug).ok() != Some(target)
+                || evacuating.is_none()
+                    && members.iter().any(|member| {
+                        let Ok(dir) = directory(member) else { return true };
+                        let (Some(initial), Some(current)) = (owner(cat, dir), owner(&checked, dir)) else {
+                            return true;
+                        };
+                        !initial.same_physical_checkout(current)
+                            || initial.path != current.path
+                            || initial.service != current.service
+                    })
+            {
+                return Err(conflict("Worktree changed before the session move"));
             }
             principal.live()?;
             if !crate::sessions::permission_mode::workspace_current(app, w) {
