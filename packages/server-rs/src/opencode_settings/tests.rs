@@ -328,6 +328,7 @@ impl Harness {
         } else {
             super::routes()
                 .merge(crate::extensions::scripts::routes())
+                .merge(settings::routes())
                 .layer(Extension(auth::Principal(CancellationToken::new())))
                 .with_state(app.clone())
         };
@@ -366,6 +367,33 @@ impl Harness {
     fn project_str(&self) -> String {
         self.project_dir.to_string_lossy().into_owned()
     }
+}
+
+#[tokio::test]
+async fn config_files_use_the_connected_daemons_global_directory() {
+    let h = Harness::new(false).await;
+    fs::write(&h.lower_file, r#"{"username":"xdg"}"#).unwrap();
+    let list: Value = h
+        .client
+        .get(format!("{}/api/config-files", h.base))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list[0]["path"], json!(h.lower_file));
+    let url = format!("{}/api/config-files/opencode-global-config/content", h.base);
+    let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(read["contents"], r#"{"username":"xdg"}"#);
+    assert_eq!(read["path"], json!(h.lower_file));
+    let updated = r#"{"username":"saved"}"#;
+    let response =
+        h.client.put(url).json(&json!({"contents":updated,"expectedVersion":read["version"]})).send().await.unwrap();
+    assert_eq!(response.status(), Status::NO_CONTENT);
+    assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), updated);
 }
 
 #[tokio::test]

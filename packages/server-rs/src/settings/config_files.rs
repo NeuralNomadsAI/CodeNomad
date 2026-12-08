@@ -3,15 +3,15 @@
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::Path,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode as Status, header::ETAG},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
-use super::document::home;
+use crate::opencode;
 use crate::subagent_depth::{
     document::{self, DocError},
     fs, jsonc,
@@ -21,38 +21,46 @@ use crate::{Error, Shared, error, shared::fastify};
 struct File {
     id: &'static str,
     label: &'static str,
-    shown: &'static str,
     name: &'static str,
     language: &'static str,
 }
 
 const FILES: [File; 2] = [
-    File {
-        id: "opencode-global-config",
-        label: "OpenCode Global Config",
-        shown: if cfg!(windows) {
-            "%USERPROFILE%\\.config\\opencode\\opencode.json"
-        } else {
-            "~/.config/opencode/opencode.json"
-        },
-        name: "opencode.json",
-        language: "json",
-    },
+    File { id: "opencode-global-config", label: "OpenCode Global Config", name: "opencode.json", language: "json" },
     File {
         id: "opencode-global-config-jsonc",
         label: "OpenCode Global Config (JSONC)",
-        shown: if cfg!(windows) {
-            "%USERPROFILE%\\.config\\opencode\\opencode.jsonc"
-        } else {
-            "~/.config/opencode/opencode.jsonc"
-        },
         name: "opencode.jsonc",
         language: "jsonc",
     },
 ];
 
-fn absolute(file: &File) -> Result<PathBuf, Error> {
-    let path = home().join(".config").join("opencode").join(file.name);
+async fn config_directory(app: &Shared) -> Result<PathBuf, Error> {
+    let unavailable = || error(Status::SERVICE_UNAVAILABLE, "OpenCode configuration directory is unavailable");
+    let started_with = app.native.endpoint();
+    let directory = if let Some(endpoint) = &started_with {
+        opencode::global_config_directory(app, endpoint).await.map_err(|_| unavailable())?
+    } else {
+        let binary = app.native.binary().ok_or_else(unavailable)?;
+        let cli = app.native.lifecycle_for(&binary).ok_or_else(unavailable)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+        let path = cli.config_directory(deadline).await.map_err(|_| unavailable())?;
+        if app.native.binary().as_deref() != Some(&binary) || app.native.endpoint().is_some() {
+            return Err(unavailable());
+        }
+        path
+    };
+    if started_with.as_ref().is_some_and(|endpoint| !app.native.current(endpoint))
+        || !crate::files::paths::local_absolute(&directory)
+        || directory.contains(char::is_control)
+    {
+        return Err(unavailable());
+    }
+    Ok(PathBuf::from(directory))
+}
+
+fn absolute(directory: &std::path::Path, file: &File) -> Result<PathBuf, Error> {
+    let path = directory.join(file.name);
     crate::bench::checked_fixture_path(&path)
         .map(|path| path.into_owned())
         .map_err(|error_file| error(Status::BAD_REQUEST, &error_file.to_string()))
@@ -65,31 +73,38 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/config-files", get(list)).route("/api/config-files/{id}/content", get(read).put(save))
 }
 
-async fn list() -> Json<Value> {
-    Json(json!(
+async fn list(State(app): State<Shared>) -> Result<Json<Value>, Error> {
+    let directory = config_directory(&app).await?;
+    Ok(Json(json!(
         FILES
             .iter()
-            .map(|f| json!({"id": f.id, "label": f.label, "path": f.shown, "language": f.language}))
+            .map(|f| json!({"id": f.id, "label": f.label, "path": directory.join(f.name), "language": f.language}))
             .collect::<Vec<_>>()
-    ))
+    )))
 }
 
-async fn read(Path(id): Path<String>) -> Result<Json<Value>, Error> {
+async fn read(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, Error> {
     let file = find(&id)?;
-    let target = absolute(file)?;
+    let target = absolute(&config_directory(&app).await?, file)?;
+    let shown = target.to_string_lossy().into_owned();
     let document = tokio::task::spawn_blocking(move || fs::load_text(&target.to_string_lossy()))
         .await
         .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to read OpenCode configuration"))?
         .map_err(file_error)?;
     Ok(Json(json!({
-        "id": file.id, "path": file.shown, "exists": document.exists,
+        "id": file.id, "path": shown, "exists": document.exists,
         "contents": jsonc::string(&document::full(&document)),
         "version": document::expectation(&document),
     })))
 }
 
 /// A conditional raw replacement. Use the same lock and commit checks as structured configuration edits.
-async fn save(Path(id): Path<String>, headers: HeaderMap, bytes: Bytes) -> Result<Response, Error> {
+async fn save(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, Error> {
     let file = find(&id)?;
     let body = match fastify::body(&headers, &bytes)? {
         Some(fastify::Body::Json(body)) if !body.is_null() => body,
@@ -122,7 +137,7 @@ async fn save(Path(id): Path<String>, headers: HeaderMap, bytes: Bytes) -> Resul
         .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| error(Status::PRECONDITION_REQUIRED, "A configuration file version is required"))?
         .to_owned();
-    let target = absolute(file)?;
+    let target = absolute(&config_directory(&app).await?, file)?;
     let contents = contents.to_owned();
     let version = tokio::task::spawn_blocking(move || replace(&target.to_string_lossy(), &expected, &contents))
         .await

@@ -964,6 +964,29 @@ pub async fn session_location_at(app: &App, endpoint: &Arc<Endpoint>, id: &str) 
     record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or_else(|| upstream_error())
 }
 
+/// The first directory in the native configuration catalogue is the daemon's global discovery root.
+pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> Result<String, &'static str> {
+    let url = endpoint.url.join("/api/config").map_err(|_| "unreachable")?;
+    let response = app
+        .native
+        .client
+        .get(url)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| "unreachable")?
+        .error_for_status()
+        .map_err(|_| "refused")?;
+    let config = read_json(response, 2 * 1024 * 1024).await.map_err(|_| "unreadable")?;
+    config
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["type"] == "directory"))
+        .and_then(|entry| entry["path"].as_str())
+        .map(str::to_owned)
+        .ok_or("no directory")
+}
+
 #[cfg(test)]
 mod service_tests;
 

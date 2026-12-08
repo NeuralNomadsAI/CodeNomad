@@ -20,6 +20,7 @@ pub struct Content {
     pub contents: String,
     pub exists: bool,
     pub version: Option<String>,
+    pub path: Option<String>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -71,6 +72,9 @@ pub async fn read(backend: &Backend, id: &str) -> Result<Content> {
     if content.id != id
         || content.contents.len() > MAX_CONTENT
         || !content.exists && !content.contents.is_empty()
+        || content.path.as_deref().is_some_and(|path| {
+            path.is_empty() || path.len() > 4096 || path.contains(char::is_control)
+        })
         || content
             .version
             .as_deref()

@@ -319,6 +319,14 @@ impl Editor {
                                         self.unconfirmed_writes.remove(&file.id);
                                     }
                                     self.active = Some(index);
+                                    if let Some(path) = content.path
+                                        && let Some(file) = self
+                                            .files
+                                            .as_mut()
+                                            .and_then(|files| files.get_mut(index))
+                                    {
+                                        file.path = path;
+                                    }
                                     self.exists = content.exists;
                                     self.crlf = content.contents.contains("\r\n")
                                         && !content.contents.replace("\r\n", "").contains('\n');
