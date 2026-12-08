@@ -555,3 +555,79 @@ async fn remote_control_admits_all_seven_integration_routes_for_direct_and_ingre
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn attachment_routes_reuse_known_catalog_without_blocking_on_slow_releases() {
+    let h = Harness::new().await;
+    let dir = h.dir();
+    h.seed_loaded_fixture().await;
+
+    // Simulate a stalled GitHub Releases endpoint that outlives the attachment timeout.
+    let stall = Arc::new(Notify::new());
+    let stall_ref = stall.clone();
+    let cat_router = Router::new().fallback(any(move || {
+        let stall = stall_ref.clone();
+        async move {
+            stall.notified().await;
+            Json(json!([]))
+        }
+    }));
+    let cat_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cat_addr = cat_listener.local_addr().unwrap();
+    let cat_task = tokio::spawn(async move { axum::serve(cat_listener, cat_router).await.unwrap() });
+    h.app.integration_catalog.set_releases_url(Some(format!("http://{cat_addr}/releases"))).await;
+
+    let timeout = Duration::from_millis(600);
+    let ws = h.ws_id.to_string();
+
+    let hosts = attachments::hosts_with_timeout(&h.app, &ws, "fixture", &dir, None, timeout).await.unwrap();
+    assert_eq!(hosts.offers.len(), 1);
+
+    let binding =
+        attachments::binding_read_with_timeout(&h.app, &ws, "fixture", &dir, "ses_1", None, timeout).await.unwrap();
+    assert!(matches!(binding, attachments::BindingResponse::Attached { ref label } if label == "Blender window"));
+
+    let attached =
+        attachments::attach_with_timeout(&h.app, &ws, "fixture", &dir, "offer_fixture", "ses_1", None, timeout)
+            .await
+            .unwrap();
+    assert_eq!(attached.outcome, "attached");
+
+    let detached =
+        attachments::detach_with_timeout(&h.app, &ws, "fixture", &dir, "ses_1", None, timeout).await.unwrap();
+    assert_eq!(detached.outcome, "detached");
+
+    stall.notify_waiters();
+    cat_task.abort();
+}
+
+#[tokio::test]
+async fn attach_and_detach_avoid_redundant_back_to_back_session_reads() {
+    let h = Harness::new().await;
+    let dir = h.dir();
+    h.seed_loaded_fixture().await;
+    let ws = h.ws_id.to_string();
+
+    h.mock.lock().unwrap().session_gets.clear();
+    let attached = attachments::attach(&h.app, &ws, "fixture", &dir, "offer_fixture", "ses_1", None).await.unwrap();
+    assert_eq!(attached.outcome, "attached");
+    {
+        let m = h.mock.lock().unwrap();
+        // Pre-status, post-status (reused for hosts), post-hosts (reused for attachHost),
+        // post-attachHost (reused for metadata PATCH), and post-PATCH verification = 5 reads.
+        assert_eq!(m.session_gets.len(), 5, "unexpected GET /api/session/:id count on attach: {:?}", m.session_gets);
+        assert_eq!(m.sessions["ses_1"].metadata["codenomad.other"], "keep");
+        assert_eq!(m.sessions["ses_1"].metadata[INTEGRATION_ATTACHMENT_METADATA_KEY]["integration"], "fixture");
+    }
+
+    h.mock.lock().unwrap().session_gets.clear();
+    let detached = attachments::detach(&h.app, &ws, "fixture", &dir, "ses_1", None).await.unwrap();
+    assert_eq!(detached.outcome, "detached");
+    {
+        let m = h.mock.lock().unwrap();
+        // Pre-detachHost, post-detachHost (reused for metadata PATCH), and post-PATCH verification = 3 reads.
+        assert_eq!(m.session_gets.len(), 3, "unexpected GET /api/session/:id count on detach: {:?}", m.session_gets);
+        assert_eq!(m.sessions["ses_1"].metadata["codenomad.other"], "keep");
+        assert!(m.sessions["ses_1"].metadata.get(INTEGRATION_ATTACHMENT_METADATA_KEY).is_none());
+    }
+}

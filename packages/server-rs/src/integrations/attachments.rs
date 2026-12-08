@@ -216,8 +216,8 @@ pub(crate) async fn install_host_with(
     }
     host.check_wsl().await?;
     run(app, workspace_id, integration_id, directory, principal, timeout, true, |ctx| async move {
-        verify_status(&ctx, None).await?;
-        let raw = rpc_call(&ctx, "installHost", &json!({ "target": "default" }), None).await?;
+        verify_status(&ctx, None, true).await?;
+        let (raw, _) = rpc_call(&ctx, "installHost", &json!({ "target": "default" }), None, true).await?;
         let parsed = parse_install_host_output(&raw).ok_or(AttachmentError::NonConforming)?;
         if parsed.detail.as_deref().is_some_and(looks_like_path) {
             return Err(AttachmentError::NonConforming);
@@ -246,8 +246,8 @@ pub(crate) async fn hosts_with_timeout(
     timeout: Duration,
 ) -> Result<IntegrationHostsOutput, AttachmentError> {
     run(app, workspace_id, integration_id, directory, principal, timeout, false, |ctx| async move {
-        verify_status(&ctx, None).await?;
-        fetch_hosts(&ctx, None).await
+        verify_status(&ctx, None, true).await?;
+        fetch_hosts(&ctx, None, true).await
     })
     .await
 }
@@ -286,7 +286,7 @@ pub(crate) async fn binding_read_with_timeout(
     }
     let session = session_id.to_owned();
     let result = run(app, workspace_id, integration_id, directory, principal, timeout, false, |ctx| async move {
-        let raw = rpc_call(&ctx, "bindingRead", &json!({ "sessionID": session }), Some(&session)).await?;
+        let (raw, _) = rpc_call(&ctx, "bindingRead", &json!({ "sessionID": session }), Some(&session), false).await?;
         let parsed = parse_binding_read_output(&raw).ok_or(AttachmentError::NonConforming)?;
         match parsed {
             BindingReadOutput::Attached { label } => {
@@ -349,17 +349,22 @@ pub(crate) async fn attach_with_timeout(
         let lock = ctx.app.integration_attachments.lock_for(&session_id);
         let _guard =
             tokio::time::timeout_at(ctx.deadline, lock.lock_owned()).await.map_err(|_| AttachmentError::Unavailable)?;
-        verify_status(&ctx, Some(&session_id)).await?;
-        let hosts = fetch_hosts(&ctx, Some(&session_id)).await?;
+        verify_status(&ctx, Some(&session_id), false).await?;
+        let hosts = fetch_hosts(&ctx, Some(&session_id), true).await?;
         let Some(offer) = hosts.offers.into_iter().find(|candidate| candidate.offer_id == offer_id) else {
             return Ok(OutcomeOutput { outcome: "gone" });
         };
         if offer.protocol != "ok" {
             return Ok(OutcomeOutput { outcome: "refused" });
         }
-        let raw =
-            rpc_call(&ctx, "attachHost", &json!({ "offerID": offer_id, "sessionID": session_id }), Some(&session_id))
-                .await?;
+        let (raw, post_record) = rpc_call(
+            &ctx,
+            "attachHost",
+            &json!({ "offerID": offer_id, "sessionID": session_id }),
+            Some(&session_id),
+            true,
+        )
+        .await?;
         let parsed = parse_attach_host_output(&raw).ok_or(AttachmentError::NonConforming)?;
         if parsed.outcome == "attached" {
             let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
@@ -368,7 +373,7 @@ pub(crate) async fn attach_with_timeout(
                 "label": offer.label,
                 "attachedAt": now_ms,
             });
-            write_hint(&ctx, &session_id, Some(hint)).await?;
+            write_hint(&ctx, &session_id, post_record, Some(hint)).await?;
         }
         Ok(parsed)
     })
@@ -413,9 +418,10 @@ pub(crate) async fn detach_with_timeout(
         let _guard =
             tokio::time::timeout_at(ctx.deadline, lock.lock_owned()).await.map_err(|_| AttachmentError::Unavailable)?;
         // Detach remains available when the application is gone or unsupported.
-        let raw = rpc_call(&ctx, "detachHost", &json!({ "sessionID": session_id }), Some(&session_id)).await?;
+        let (raw, post_record) =
+            rpc_call(&ctx, "detachHost", &json!({ "sessionID": session_id }), Some(&session_id), false).await?;
         let parsed = parse_detach_host_output(&raw).ok_or(AttachmentError::NonConforming)?;
-        write_hint(&ctx, &session_id, None).await?;
+        write_hint(&ctx, &session_id, post_record, None).await?;
         Ok(parsed)
     })
     .await
@@ -454,12 +460,28 @@ where
                     .await
                     .map_err(map_controls_fail)
             },
-            async { Ok::<_, AttachmentError>(app.integration_catalog.read_view(!read_only_catalog).await) },
+            async {
+                Ok::<_, AttachmentError>(if read_only_catalog {
+                    app.integration_catalog.read_view(false).await
+                } else {
+                    app.integration_catalog.display_view().await
+                })
+            },
         )?;
-        let recognition = recognize_integrations(&catalog.catalog, &snapshot)
+        let recognition = match recognize_integrations(&catalog.catalog, &snapshot)
             .into_iter()
             .find(|item| item.entry.id == integration_id)
-            .ok_or(AttachmentError::NotFound)?;
+        {
+            Some(found) => found,
+            None if !read_only_catalog => {
+                let refreshed = app.integration_catalog.read_view(true).await;
+                recognize_integrations(&refreshed.catalog, &snapshot)
+                    .into_iter()
+                    .find(|item| item.entry.id == integration_id)
+                    .ok_or(AttachmentError::NotFound)?
+            }
+            None => return Err(AttachmentError::NotFound),
+        };
         if recognition.entry.family != "native" {
             return Err(AttachmentError::Unsupported);
         }
@@ -575,11 +597,14 @@ async fn rpc_call(
     method: &str,
     input: &Value,
     session_id: Option<&str>,
-) -> Result<Value, AttachmentError> {
-    if let Some(sid) = session_id {
-        let _ = fetch_session(ctx, sid).await?;
-    } else {
-        authorize(ctx).await?;
+    pre_verified: bool,
+) -> Result<(Value, Option<Value>), AttachmentError> {
+    if !pre_verified {
+        if let Some(sid) = session_id {
+            let _ = fetch_session(ctx, sid).await?;
+        } else {
+            authorize(ctx).await?;
+        }
     }
 
     let left = ctx.remaining()?;
@@ -621,17 +646,18 @@ async fn rpc_call(
     };
 
     // Always re-verify session/location authority AFTER the RPC, even if the RPC failed.
-    if let Some(sid) = session_id {
-        let _ = fetch_session(ctx, sid).await?;
+    let post_record = if let Some(sid) = session_id {
+        Some(fetch_session(ctx, sid).await?)
     } else {
         authorize(ctx).await?;
-    }
+        None
+    };
 
-    call_result
+    call_result.map(|output| (output, post_record))
 }
 
-async fn verify_status(ctx: &Context<'_>, session_id: Option<&str>) -> Result<(), AttachmentError> {
-    let raw = rpc_call(ctx, "status", &json!({}), session_id).await?;
+async fn verify_status(ctx: &Context<'_>, session_id: Option<&str>, pre_verified: bool) -> Result<(), AttachmentError> {
+    let (raw, _) = rpc_call(ctx, "status", &json!({}), session_id, pre_verified).await?;
     let parsed = parse_status_output(&raw).ok_or(AttachmentError::NonConforming)?;
     if parsed.id != ctx.entry.id
         || parsed.family != ctx.entry.family
@@ -645,8 +671,12 @@ async fn verify_status(ctx: &Context<'_>, session_id: Option<&str>) -> Result<()
     Ok(())
 }
 
-async fn fetch_hosts(ctx: &Context<'_>, session_id: Option<&str>) -> Result<IntegrationHostsOutput, AttachmentError> {
-    let raw = rpc_call(ctx, "hosts", &json!({}), session_id).await?;
+async fn fetch_hosts(
+    ctx: &Context<'_>,
+    session_id: Option<&str>,
+    pre_verified: bool,
+) -> Result<IntegrationHostsOutput, AttachmentError> {
+    let (raw, _) = rpc_call(ctx, "hosts", &json!({}), session_id, pre_verified).await?;
     let parsed = parse_hosts_output(&raw).ok_or(AttachmentError::NonConforming)?;
     if parsed.offers.iter().any(|offer| {
         looks_like_path(&offer.label)
@@ -658,10 +688,19 @@ async fn fetch_hosts(ctx: &Context<'_>, session_id: Option<&str>) -> Result<Inte
     Ok(parsed)
 }
 
-async fn write_hint(ctx: &Context<'_>, session_id: &str, hint: Option<Value>) -> Result<(), AttachmentError> {
-    // Native `session.update` replaces `metadata` as a whole: read immediately before writing so
-    // unrelated keys are preserved.
-    let record = fetch_session(ctx, session_id).await?;
+async fn write_hint(
+    ctx: &Context<'_>,
+    session_id: &str,
+    pre_verified_record: Option<Value>,
+    hint: Option<Value>,
+) -> Result<(), AttachmentError> {
+    // Native `session.update` replaces `metadata` as a whole: use the immediately preceding
+    // verified post-RPC session record when available so unrelated keys are preserved without
+    // issuing a duplicate back-to-back session GET.
+    let record = match pre_verified_record {
+        Some(record) => record,
+        None => fetch_session(ctx, session_id).await?,
+    };
     let mut metadata: Map<String, Value> = match record.get("metadata") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(map)) => map.clone(),
