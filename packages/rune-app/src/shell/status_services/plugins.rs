@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) const CONSENT_DELAY_S: f64 = 0.6;
 pub(super) const CONSENT_EXPIRY_S: f64 = 120.0;
 pub(super) const INSTALL_PENDING_S: f64 = 120.0;
+const REVISION_RETRY_DELAYS_S: &[f64] = &[0.5, 1.0, 1.5, 2.0, 2.5, 2.5];
 const MAX_PENDING_INSTALLS: usize = 64;
 
 enum ReadOutcome {
@@ -101,6 +102,8 @@ pub(crate) struct PluginsPanel {
     location_epoch: u64,
     pub(super) write_unconfirmed: bool,
     unconfirmed_revision_scope: Option<Scope>,
+    revision_retry_at: Option<f64>,
+    revision_retries: u8,
     pub(super) write_active: bool,
     location_unconfirmed: bool,
     confirmed_settled_id: u64,
@@ -155,6 +158,8 @@ impl Default for PluginsPanel {
             location_epoch: 1,
             write_unconfirmed: false,
             unconfirmed_revision_scope: None,
+            revision_retry_at: None,
+            revision_retries: 0,
             write_active: false,
             location_unconfirmed: false,
             confirmed_settled_id: 0,
@@ -285,6 +290,9 @@ impl PluginsPanel {
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.unconfirmed_revision_scope = None;
+                self.revision_retry_at = None;
+                self.revision_retries = 0;
                 self.integrations_read = None;
                 self.integrations_dirty = true;
                 self.open_overflow_key = None;
@@ -307,6 +315,9 @@ impl PluginsPanel {
         self.location_unconfirmed = true;
         self.location_epoch = self.location_epoch.wrapping_add(1);
         self.read = None;
+        self.unconfirmed_revision_scope = None;
+        self.revision_retry_at = None;
+        self.revision_retries = 0;
         self.integrations_read = None;
         self.dirty = true;
         self.integrations_dirty = true;
@@ -325,6 +336,8 @@ impl PluginsPanel {
 
     pub(super) fn location_moved(&mut self) {
         self.unconfirmed_revision_scope = None;
+        self.revision_retry_at = None;
+        self.revision_retries = 0;
         self.online = false;
         self.write_unconfirmed = true;
         self.location_unconfirmed = true;
@@ -357,6 +370,7 @@ impl PluginsPanel {
         });
         if matches {
             self.dirty = true;
+            self.revision_retry_at = None;
             self.integrations_dirty = true;
             self.revoke_consent();
         }
@@ -397,6 +411,7 @@ impl PluginsPanel {
                 self.integrations_opened = true;
             } else {
                 self.read = None;
+                self.revision_retry_at = None;
                 self.pause_integrations_read();
                 self.add_info_open = false;
                 self.open_info_key = None;
@@ -417,6 +432,7 @@ impl PluginsPanel {
             self.integrations_opened = true;
         } else {
             self.read = None;
+            self.revision_retry_at = None;
             self.pause_integrations_read();
             self.integration_actions.close();
             self.revoke_consent();
@@ -474,6 +490,9 @@ impl PluginsPanel {
         }
         self.failed = false;
         self.feedback_error = None;
+        self.unconfirmed_revision_scope = None;
+        self.revision_retry_at = None;
+        self.revision_retries = 0;
         self.dirty = true;
         self.integrations_dirty = true;
         self.integrations_wait_for_catalog = true;
@@ -728,8 +747,10 @@ impl PluginsPanel {
                 self.snapshot = Some(snap);
                 self.failed = false;
                 self.integrations_dirty = true;
+                self.unconfirmed_revision_scope = missing_revisions.then_some(Scope::Global);
+                self.revision_retry_at = None;
+                self.revision_retries = 0;
                 if missing_revisions {
-                    self.unconfirmed_revision_scope = Some(Scope::Global);
                     self.write_unconfirmed = true;
                     self.dirty = true;
                 }
@@ -950,6 +971,17 @@ impl PluginsPanel {
             tx.wake_at(due);
         }
 
+        if let Some(due) = self.revision_retry_at {
+            if now >= due {
+                self.revision_retry_at = None;
+                if self.unconfirmed_revision_scope.is_some() {
+                    self.dirty = true;
+                }
+            } else if self.visible && self.expanded && self.online {
+                tx.wake_at(due);
+            }
+        }
+
         let writes_settled = self.poll_writes(wake);
         changed |= writes_settled;
         self.integrations_dirty |= writes_settled;
@@ -1046,7 +1078,18 @@ impl PluginsPanel {
                                         .find(|target| target.scope == scope)
                                         .is_none_or(|target| target.expected_revision.is_none())
                                 }) {
-                                    self.failed = true;
+                                    if let Some(&delay) = REVISION_RETRY_DELAYS_S
+                                        .get(usize::from(self.revision_retries))
+                                    {
+                                        self.failed = false;
+                                        self.revision_retries += 1;
+                                        let due = now + delay;
+                                        self.revision_retry_at = Some(due);
+                                        tx.wake_at(due);
+                                    } else {
+                                        self.failed = true;
+                                        self.revision_retry_at = None;
+                                    }
                                     return true;
                                 }
                                 if self.open_overflow_key.is_some()
@@ -1130,6 +1173,8 @@ impl PluginsPanel {
                                 self.failed = false;
                                 if !active && live_gen == read_gen {
                                     self.unconfirmed_revision_scope = None;
+                                    self.revision_retry_at = None;
+                                    self.revision_retries = 0;
                                     self.confirmed_settled_id = read_gen;
                                     self.write_unconfirmed = false;
                                 } else {
@@ -1144,6 +1189,8 @@ impl PluginsPanel {
                             }
                             ReadOutcome::Unsupported => {
                                 self.unconfirmed_revision_scope = None;
+                                self.revision_retry_at = None;
+                                self.revision_retries = 0;
                                 self.snapshot = None;
                                 self.controls_placement = None;
                                 self.open_overflow_key = None;
@@ -1319,6 +1366,8 @@ impl PluginsPanel {
                         });
                         self.unconfirmed_revision_scope =
                             missing_revisions.then_some(pending.scope);
+                        self.revision_retry_at = None;
+                        self.revision_retries = 0;
                         if pending.enabled
                             && reload_pending
                             && snap
