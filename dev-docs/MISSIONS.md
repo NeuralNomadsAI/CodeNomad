@@ -350,12 +350,13 @@ permission and evidence gates, and state what requires serial work.
   an acyclic task graph. For the ordinary native continuation, the coordinator
   must use the exact child and verify its observed return and fresh idle state.
   OpenCode owns the actual continuation and execution.
-- A Debugging resolver needs dependency-connected implementer and review evidence.
-  At native declaration the role contract requires the live implementer task in
-  `reuseFromTaskKey`; the playbook directs the coordinator to continue the exact
-  completed implementer child after its call returns. Independent admission
-  enforces the exact completed implementer root via `targetSessionID`. The role
-  contract requires fresh assignments for both review axes and validation.
+- A native Debugging resolver names the live, dependency-connected implementer
+  in `reuseFromTaskKey`. It must continue that exact completed child with its
+  matching report after the call returns. Independent admission prefers
+  completed implementers reachable through the review dependencies. If none
+  is reachable, it can reuse the sole distinct completed implementer session
+  elsewhere in the plan. The chosen root must match `targetSessionID`.
+  The role contract requires fresh assignments for both review axes and validation.
 - Independent roots require an explicit `location`, `lifetime`, `existing-root`
   or `playbook` exception with a nonblank explanation. Independent mode requires
   that declaration for every task, including revision additions. Only this
@@ -604,9 +605,9 @@ instructions when a key has no recipe.
 Debugging's declaration dependencies, including transitive edges, connect
 implementer to diagnosis, each review axis to implementation, resolver to
 both reviews, and validator to resolution. Declarations may precede those
-prerequisites completing. For plans
-with explicit execution modes, finalization finds a unique latest live
-implementation tip and requires exact completed reports along that chain,
+prerequisites completing. The independent resolver fallback selects a root at
+admission. For plans with explicit execution modes, finalization still finds a
+unique latest live implementation tip and requires exact completed reports along that chain,
 including the diagnosis behind that implementation. A native coordinator
 readout qualifies as business evidence for its task; a root or authorized
 native report must match the assigned actor. Stored maps with no task execution
@@ -864,9 +865,10 @@ Rune's [briefing controller](../packages/rune-app/src/missions/briefing.rs) firs
 reads the authoritative admission view and steers one fixed request on the
 existing coordinator profile. It tracks admission separately from a published
 briefing with the exact request ID. The controller checks view and connection
-before submitting its one prompt. Rune retains admitted or uncertain requests
-by stable Mission identity (server, project, canonical path, Mission and
-coordinator) and drains dispatched sends after navigation. It recognizes an
+before submitting its one prompt. Rune keeps admitted or uncertain requests
+in memory by stable Mission identity (server, project, canonical path, Mission
+and coordinator) and drains dispatched sends after navigation. That admission
+state is process-local, and Rune never resends automatically. It recognizes an
 exact answer through the retained briefing responses even when a later briefing
 is current. An explicit follow-up has its own confirmation. Use Open
 conversation and the ordinary composer for other steering.
@@ -1080,6 +1082,8 @@ The [tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-t
 checks that marker and the run message ID `msg_<automationID>_<run>`.
 It reaches its own OpenCode process through the current authenticated registration.
 When the runner creates a launch, it uses request ID `calendar_<automationID>_<run>`.
+The tool's optional `permissions` argument applies when creation allocates a
+new coordinator root.
 The shared slot key is `codenomad-missions/calendar-v1/<projectToken>/<calendar>`;
 the Automation ID replaces `<calendar>` when none is supplied. The
 [runner](../packages/opencode-plugins/src/missions/calendar-run.ts) saves

@@ -75,11 +75,13 @@ checkpoints; a changed source can launch a Mission.
   leave coverage unknown. The local reader compares two snapshots during
   observation. The calendar run calls only the I/O-free `current()` guard
   after observation. The [document fixture](../scripts/fixtures/mission-event-readers-plugin.ts)
-  passes `revalidate()` into the write for a fresh reread under the original
-  ten-second deadline. External writers can still race that final reread.
-  Local Git commands cap output at 1 MiB and disable lazy fetch, optional
-  locks and prompts. Filesystem reads release an opened handle when the operation
-  finally returns, even if its caller already timed out.
+  passes `revalidate()` into the write for a fresh reread. The initial reads
+  and revalidation share one ten-second deadline; cancellation or expiry
+  rejects the caller even while I/O is pending. External writers can still
+  race the final reread. Local Git commands are killed on abort, cap output at
+  1 MiB and disable lazy fetch, optional locks and prompts. Filesystem reads
+  release an opened handle when the operation finally returns, even if its
+  caller already timed out.
 - [`mission-repository-source.ts`](../packages/opencode-plugins/src/missions/mission-repository-source.ts)
   pins the detected forge repository and account for remote ref changes and
   pull-request/issue activity. It uses bounded pages and restartable checkpoints
