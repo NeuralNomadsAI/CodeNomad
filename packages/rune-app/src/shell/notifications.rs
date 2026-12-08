@@ -227,7 +227,7 @@ impl Host {
             self.native = notifications_desktop::Delivery::new();
         }
         self.window = Some(window);
-        if self.badge != notification_badge::Count::default() {
+        if self.badge != notification_badge::Count::default() || self.session_status.is_some() {
             self.publish_badge();
         }
     }
@@ -265,7 +265,8 @@ impl Host {
     }
 
     pub(crate) fn clear_badge(&mut self) {
-        if self.badge.update(0) {
+        let cleared_status = self.session_status.take().is_some();
+        if self.badge.update(0) || cleared_status {
             self.publish_badge();
         }
     }

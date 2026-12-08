@@ -16,7 +16,7 @@ impl Count {
         self.0
     }
 
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn label(self) -> Option<String> {
         match self.0 {
             0 => None,
@@ -25,16 +25,21 @@ impl Count {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    /// `sessions` counts conversations needing the person instead of unread notifications.
-    pub(crate) fn taskbar(self, sessions: bool) -> rune::Taskbar {
+    #[cfg(any(target_os = "windows", test))]
+    fn taskbar_description(self, sessions: bool) -> String {
         let key = if sessions {
             "settings.notifications.icon.count"
         } else {
             "toastHistory.unread"
         };
-        let description = crate::strings::t(key).replace("{count}", &self.0.to_string());
-        rune::Taskbar::new().badge(self.0, description)
+        let count = self.label().unwrap_or_else(|| "0".into());
+        crate::strings::t(key).replace("{count}", &count)
+    }
+
+    #[cfg(target_os = "windows")]
+    /// `sessions` counts conversations needing the person instead of unread notifications.
+    pub(crate) fn taskbar(self, sessions: bool) -> rune::Taskbar {
+        rune::Taskbar::new().badge(self.0, self.taskbar_description(sessions))
     }
 }
 
@@ -91,6 +96,14 @@ fn badge_labels_are_bounded_and_zero_clears_the_platform_count() {
     }
     assert!(count.update(100));
     assert_eq!(count.label().as_deref(), Some("99+"));
+    assert_eq!(
+        count.taskbar_description(false),
+        crate::strings::t("toastHistory.unread").replace("{count}", "99+")
+    );
+    assert_eq!(
+        count.taskbar_description(true),
+        crate::strings::t("settings.notifications.icon.count").replace("{count}", "99+")
+    );
     assert!(!count.update(usize::MAX));
     assert_eq!(count.get(), 100);
     assert!(count.update(0));
