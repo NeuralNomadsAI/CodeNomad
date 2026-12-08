@@ -28,7 +28,7 @@ An [automation restart](BROWSER_AUTOMATION.md#desktop-instrumentation) keeps the
 
 ### `CODENOMAD_PROFILE` grammar
 
-Evaluated by `codenomad_desktop_webview::parse_profile_name` (`crates/codenomad-desktop-webview/src/storage.rs`): after trimming ASCII whitespace and lowercasing ASCII letters, 1–64 characters from `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit. Non-ASCII and other characters are rejected. `default` and `stable` both resolve to the default profile key `stable` (displayed as `default`). An invalid value stops startup.
+An empty `CODENOMAD_PROFILE`, or one containing only spaces, tabs, carriage returns, line feeds or form feeds, is treated as unset. Otherwise `parse_profile_name` trims those characters and lowercases ASCII letters, then requires 1–64 characters from `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit (`crates/codenomad-desktop-webview/src/storage.rs`). `default` and `stable` both resolve to the default profile key `stable` (displayed as `default`). An invalid nonblank value stops startup.
 
 ### Storage and read-only snapshot import
 
