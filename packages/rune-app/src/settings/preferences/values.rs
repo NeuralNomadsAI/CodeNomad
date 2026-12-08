@@ -197,20 +197,22 @@ impl Preferences {
         self.state.stage_last_clone_parent(trimmed.to_owned());
     }
 
-    pub(in crate::settings) fn model_thinking_selection(
+    pub(in crate::settings) fn model_thinking_override(
         &self,
         provider_id: &str,
         model_id: &str,
-    ) -> Option<String> {
+    ) -> Option<Option<String>> {
         if provider_id.is_empty() || model_id.is_empty() {
             return None;
         }
         let key = format!("{provider_id}/{model_id}");
         if let Some(pending) = self.state.requested_thinking_selection(&key) {
-            return pending
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned);
+            return Some(
+                pending
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+            );
         }
         self.saved(Owner::State)?
             .get("models")?
@@ -219,7 +221,16 @@ impl Preferences {
             .as_str()
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .map(str::to_owned)
+            .map(|v| Some(v.to_owned()))
+    }
+
+    pub(in crate::settings) fn model_thinking_selection(
+        &self,
+        provider_id: &str,
+        model_id: &str,
+    ) -> Option<String> {
+        self.model_thinking_override(provider_id, model_id)
+            .flatten()
     }
 
     pub(in crate::settings) fn thinking_selection_pending(&self) -> bool {

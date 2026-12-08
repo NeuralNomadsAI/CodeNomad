@@ -1409,6 +1409,73 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
 }
 
 #[test]
+fn sync_remembered_thinking_preserves_session_variant_when_unset_in_state() {
+    use crate::agent_api::Model;
+
+    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    ui.models = vec![
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic"}),
+            label: "Anthropic · Claude Opus".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}),
+            label: "Anthropic · Claude Opus · high".into(),
+            included: false,
+            limit: None,
+        },
+    ];
+    ui.current = Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}));
+
+    let (mut rt, _cmd_rx) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_state(s, json!({ "models": { "thinkingSelections": {} } }));
+    });
+    rt.frame(0.0);
+
+    // Without a remembered selection for this model in Owner::State, the session's active
+    // thinking variant must be displayed and never downgraded to Default.
+    assert!(
+        !super::view::sync_remembered_thinking(&mut rt.state),
+        "sync_remembered_thinking must not reset a session variant when Owner::State has no entry"
+    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::Act(crate::agent_api::Action::Model(_), _)
+            ),
+            "must not dispatch Action::Model to strip the session's active thinking variant"
+        );
+    }
+    let tree = rt.accessibility_json();
+    let thinking_trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
+    assert!(
+        thinking_trigger["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("high")),
+        "thinking selector must preserve and display the session's 'high' variant: {thinking_trigger}"
+    );
+
+    // Explicitly choosing Default from the menu still clears to Default immediately while saving.
+    click(&mut rt, "composer-thinking-selector");
+    click(&mut rt, "thinking-option-0");
+    let tree_after = rt.accessibility_json();
+    let trigger_after = node(&tree_after, "composer-thinking-selector").expect("thinking trigger");
+    assert!(
+        trigger_after["name"]
+            .as_str()
+            .is_some_and(|name| name.contains(t("thinkingSelector.variant.default"))),
+        "explicitly choosing Default must immediately display Default while saving: {trigger_after}"
+    );
+}
+
+#[test]
 fn ba108_streaming_can_change_agent_thinking_and_available_models() {
     use crate::{agent::Job, agent_api::Action};
     use codenomad_client::prompt_catalogue::Named;

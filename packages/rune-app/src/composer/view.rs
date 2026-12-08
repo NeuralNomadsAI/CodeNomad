@@ -106,13 +106,22 @@ pub(super) fn thinking_variants(
 
 pub(super) fn effective_thinking_variant(s: &State, agent: &crate::agent::Ui) -> Option<String> {
     let (provider_id, model_id) = agent.current.as_ref().and_then(base_model_key)?;
-    if crate::settings::state_loaded(s) {
-        let saved = crate::settings::model_thinking_selection(s, provider_id, model_id)?;
-        let valid = agent.models.iter().any(|model| {
-            base_model_key(&model.reference) == Some((provider_id, model_id))
-                && model_variant(&model.reference) == Some(saved.as_str())
-        });
-        return valid.then_some(saved);
+    if crate::settings::state_loaded(s)
+        && let Some(override_variant) =
+            crate::settings::model_thinking_override(s, provider_id, model_id)
+    {
+        match override_variant {
+            None => return None,
+            Some(saved) => {
+                let valid = agent.models.iter().any(|model| {
+                    base_model_key(&model.reference) == Some((provider_id, model_id))
+                        && model_variant(&model.reference) == Some(saved.as_str())
+                });
+                if valid {
+                    return Some(saved);
+                }
+            }
+        }
     }
     agent
         .current

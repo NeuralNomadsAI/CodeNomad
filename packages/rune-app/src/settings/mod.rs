@@ -35,6 +35,17 @@ pub(crate) fn state_loaded(s: &crate::State) -> bool {
     s.settings.shared.borrow().state_loaded()
 }
 
+pub(crate) fn model_thinking_override(
+    s: &crate::State,
+    provider_id: &str,
+    model_id: &str,
+) -> Option<Option<String>> {
+    s.settings
+        .shared
+        .borrow()
+        .model_thinking_override(provider_id, model_id)
+}
+
 pub(crate) fn model_thinking_selection(
     s: &crate::State,
     provider_id: &str,
