@@ -1,5 +1,12 @@
 import path from "node:path"
 
+export function observeRetry(retrying, { type, data: { sessionID, finish } }) {
+  if (type === "session.retry.scheduled") retrying.add(sessionID)
+  else if (["session.execution.started", "session.execution.succeeded", "session.execution.failed",
+    "session.execution.interrupted", "session.step.started", "session.step.first-token", "session.deleted"].includes(type) ||
+    (type === "session.step.ended" && finish !== "error")) retrying.delete(sessionID)
+}
+
 export function streamWindows() {
   const windows = [], gaps = []
   let open, gap

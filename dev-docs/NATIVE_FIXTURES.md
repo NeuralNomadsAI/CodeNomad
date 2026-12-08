@@ -240,17 +240,21 @@ npm run --silent test:native:scale -- <cli> --counts=2
 The default sweep starts 20, 50 and 100 root conversations in separate private
 fixtures. Each sends three prompts to the loopback provider, delegates to one
 native child and runs a short shell command; selected families move between two
-registered worktrees. It samples HTTP reads before and during the workload,
-using the same seeded long transcripts for both history samples. It checks the
-seeded content on the first and continuation pages and independently verifies
-the native placement of every moved family member. Active-session
-continuations share one 45-second deadline; the peak counts only IDs in a
-single response. Each CodeNomad event subscriber is compared with an independent
-native stream during verified overlap for owned Locations. A later delivery on
-the same session lane proves a skipped event; stream gaps and events not
-observed by the drain deadline are reported separately. Unverified workload
-coverage is inconclusive and exits nonzero. Each JSON line includes status
-counts, failure bodies, millisecond percentiles, and sampled RSS and CPU time.
+registered worktrees. Each provider wave stays open through a bounded HTTP
+probe batch. A request counts as full load only when all workload roots are
+busy at dispatch. Active-session continuations share one 45-second deadline
+and must cover the busy roots across pages; the peak counts only IDs in a single
+response. Project and linked-worktree lists verify expected fixture roots across
+pages. History reads use the same seeded transcripts before and during load;
+every acknowledged family move is verified through native reads.
+
+Each CodeNomad subscriber's durable events are compared with an independent
+native stream during verified overlap for owned Locations. Live text deltas
+are excluded. A later delivery on the same session lane proves a skipped
+event; gaps and events not observed by the drain deadline are reported
+separately. Unverified workload coverage is inconclusive and exits nonzero.
+Each JSON line includes status counts, failure bodies, millisecond percentiles,
+native retry observations, and sampled RSS and CPU time.
 
 ### Login-start
 

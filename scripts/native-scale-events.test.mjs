@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import path from "node:path"
 import test from "node:test"
-import { compareEvents, locationKey, streamWindows } from "./native-scale-events.mjs"
+import { compareEvents, locationKey, observeRetry, streamWindows } from "./native-scale-events.mjs"
 
 const root = path.resolve("fixture-root")
 const directory = locationKey({ directory: root })
@@ -78,4 +78,17 @@ test("setup deliveries cannot verify workload lanes, and each required lane need
   assert.equal(compareEvents(native, subscriber, locations, 40, 100, {
     workloadStart: 25, sessions: ["one"],
   }).inconclusive, false)
+})
+
+test("native retries remain pending until execution resumes or terminates", () => {
+  const retrying = new Set()
+  const emit = (type, sessionID, finish) => observeRetry(retrying, { type, data: { sessionID, finish } })
+  emit("session.retry.scheduled", "one")
+  emit("session.retry.scheduled", "two")
+  emit("session.step.ended", "one", "error")
+  assert.deepEqual([...retrying], ["one", "two"])
+  emit("session.step.first-token", "one")
+  assert.deepEqual([...retrying], ["two"])
+  emit("session.execution.interrupted", "two")
+  assert.equal(retrying.size, 0)
 })
