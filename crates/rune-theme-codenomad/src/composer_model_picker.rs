@@ -10,12 +10,6 @@ const LIST_MAX_HEIGHT: f32 = 320.0;
 const ROW_MIN_HEIGHT: f32 = 40.0;
 const CHECK_SLOT_WIDTH: f32 = 16.0;
 
-pub const STAR_OUTLINE: Icon = Icon {
-    name: "picker-star-outline",
-    view: 24.0,
-    body: r#"<polygon fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#,
-};
-
 pub const PLUG_ZAP: Icon = crate::icons::lucide_24("picker-plug-zap", crate::icons::svg::PLUG_ZAP);
 
 #[allow(clippy::too_many_arguments)]
@@ -115,7 +109,7 @@ pub fn favorites_toggle_button<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let h = t.length(crate::Length::Control).px();
-    crate::icon_button::IconButton::toggle(&STAR_OUTLINE, label, active)
+    crate::favorite_star::toggle(label, active)
         .key("model-favorites-toggle")
         .size(h)
         .icon_size(14.0)
@@ -325,7 +319,7 @@ pub fn model_favorite_button<S: 'static>(
     favorite: bool,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&STAR_OUTLINE, label, favorite)
+    crate::favorite_star::toggle(label, favorite)
         .key(key)
         .size(24.0)
         .icon_size(14.0)

@@ -37,8 +37,7 @@ pub mod icons {
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 4-5 4"/><path d="M13 16h6"/></g>"#,
     };
 
-    pub const CHEVRON_DOWN: Icon =
-        crate::icons::lucide_24("composer-chevron-down", crate::icons::svg::CHEVRON_DOWN);
+    pub use crate::icons::CHEVRON_DOWN;
 
     pub const MIC: Icon = crate::icons::lucide_24("composer-mic", crate::icons::svg::MIC);
 
@@ -344,41 +343,7 @@ fn window_icon_dimensions(t: &crate::Tokens) -> (f32, f32) {
     }
 }
 
-/// Compact close/dismiss icon button matching `windowIcon` on desktop and `--touch-target-size` on touch.
-pub fn close_icon_button<S: 'static>(
-    key: impl Into<String>,
-    label: &str,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = window_icon_dimensions(t);
-    IconButton::action(&crate::window_control::CLOSE, label)
-        .key(key)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .on_press_tx(press)
-        .build()
-}
-
-/// Destructive remove icon button for composer attachments, sized like `close_icon_button`.
-pub fn remove_icon_button<S: 'static>(
-    key: impl Into<String>,
-    label: &str,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = window_icon_dimensions(t);
-    IconButton::danger(&crate::window_control::CLOSE, label)
-        .key(key)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .on_press_tx(press)
-        .build()
-}
-
-/// Pasted-text chip action restoring the text into the editor, sized like `close_icon_button`.
+/// Pasted-text chip action restoring the text into the editor.
 pub fn expand_icon_button<S: 'static>(
     key: impl Into<String>,
     label: &str,
@@ -424,7 +389,12 @@ pub fn dismissible_notice_slot<S: 'static>(
     notice_action_slot(
         key,
         content,
-        close_icon_button(dismiss_key, dismiss_label, on_dismiss),
+        crate::window_control::close_button(
+            crate::window_control::CloseKind::Dismiss,
+            dismiss_label,
+            on_dismiss,
+        )
+        .key(dismiss_key),
     )
 }
 
@@ -740,7 +710,6 @@ pub fn voice_button<S: 'static>(
         }
         builder
             .build()
-            .checked(false)
             .aria_disabled(disabled)
             .motion(rune::Spring::NONE)
     } else {
@@ -751,7 +720,6 @@ pub fn voice_button<S: 'static>(
             .role("button")
             .label(label)
             .help(help)
-            .checked(true)
             .disabled(disabled)
             .aria_disabled(disabled)
             .focusable(!disabled)

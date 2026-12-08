@@ -10,7 +10,7 @@ use rune::Tx;
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
     shell::{
-        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, STAR_FILLED, TRASH},
+        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, TRASH},
         notices::sidebar as theme,
     },
 };
@@ -43,11 +43,13 @@ pub(super) struct RowLabels {
     pub(super) status_needs_permission: &'static str,
     pub(super) status_needs_input: &'static str,
     pub(super) status_retrying: &'static str,
+    pub(super) status_reconnecting: &'static str,
     pub(super) status_working: &'static str,
     pub(super) status_compacting: &'static str,
     pub(super) status_idle: &'static str,
     pub(super) status_interrupted: &'static str,
     pub(super) status_clear: &'static str,
+    pub(super) mark_tree_read: &'static str,
     pub(super) status_archived: &'static str,
     pub(super) select_checkbox: &'static str,
 }
@@ -68,11 +70,13 @@ impl RowLabels {
             status_needs_permission: t("sessionList.status.needsPermission"),
             status_needs_input: t("sessionList.status.needsInput"),
             status_retrying: t("sessionList.status.retrying"),
+            status_reconnecting: t("rune.reconnecting"),
             status_working: t("sessionList.status.working"),
             status_compacting: t("sessionList.status.compacting"),
             status_idle: t("sessionList.status.idle"),
             status_interrupted: t("sessionList.status.interrupted"),
             status_clear: t("sessionList.status.clear"),
+            mark_tree_read: t("sessionList.expand.markRead"),
             status_archived: t("sessionList.status.archived"),
             select_checkbox: t("sessionList.selection.checkboxAriaLabel"),
         }
@@ -110,13 +114,7 @@ pub(super) fn build_session_menu(
             session_actions::toggle_favorite(s, fav_id.clone(), tx)
         }),
     );
-    fav_item.icon = Some(Rc::new(move || {
-        if favorite {
-            theme::menu_icon_accent(&STAR_FILLED)
-        } else {
-            theme::menu_icon(&STAR)
-        }
-    }));
+    fav_item.icon = Some(Rc::new(move || theme::menu_favorite(favorite)));
     fav_item.disabled = favorite_disabled;
     fav_item.select_before_close = true;
 

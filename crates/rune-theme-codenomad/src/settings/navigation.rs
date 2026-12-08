@@ -362,11 +362,9 @@ pub fn compact_bar_in<S: 'static>(
         .child(gear_badge)
         .child(trigger)
         .child(
-            header_icon_button(
-                &crate::window_control::CLOSE,
+            crate::window_control::close_button(
+                crate::window_control::CloseKind::Window,
                 close_label,
-                close_label,
-                touch,
                 on_close_window,
             )
             .key("settings-close"),

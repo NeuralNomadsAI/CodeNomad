@@ -419,7 +419,7 @@ fn desktop_and_touch_bar_actions_render_uniform_square_icon_buttons() {
                     |s: &mut App, _| s.closed.push("bell".into()),
                 );
                 let remote = BarAction::Remote
-                    .button_tx(TOUCH, remote_label, remote_help, false, |s: &mut App, _| {
+                    .button_tx(TOUCH, remote_label, remote_help, |s: &mut App, _| {
                         s.closed.push("remote".into())
                     })
                     .key("open-remote-control");

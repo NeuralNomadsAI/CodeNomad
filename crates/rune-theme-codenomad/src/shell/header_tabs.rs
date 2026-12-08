@@ -316,6 +316,7 @@ pub fn panel_tabs_interactive<S: 'static>(
             .label(label)
             .focusable(true)
             .focus_selected(active)
+            .checked(active)
             .position_in_set(index + 1, tab_count)
             .h(height)
             .px(pad_x)

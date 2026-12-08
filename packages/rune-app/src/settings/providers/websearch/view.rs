@@ -197,9 +197,9 @@ fn connections_bar<S: 'static>(
             option_keys.push(opt_key.clone());
             let pick_rc = state_rc.clone();
             list = list.child(
-                layout::button_tx(
+                layout::option_button_tx(
                     &format!("{} · {}", item.name, item.id),
-                    false,
+                    chosen,
                     move |_: &mut S, tx| {
                         let mut ws = pick_rc.borrow_mut();
                         ws.selected_id = item_id.clone();
@@ -207,9 +207,6 @@ fn connections_bar<S: 'static>(
                         tx.focus("websearch-provider-picker", true);
                     },
                 )
-                .role("option")
-                .checked(chosen)
-                .focus_selected(chosen)
                 .key(opt_key),
             );
         }
@@ -526,7 +523,7 @@ fn defaults_section<S: 'static>(
                 let save_rc = state_rc.clone();
                 let focus_back = trigger_key.clone();
                 list = list.child(
-                    layout::button_tx(&label, false, move |_: &mut S, tx| {
+                    layout::option_button_tx(&label, selected, move |_: &mut S, tx| {
                         if selected {
                             save_rc.borrow_mut().open_picker = None;
                         } else {
@@ -534,9 +531,6 @@ fn defaults_section<S: 'static>(
                         }
                         tx.focus(focus_back.clone(), true);
                     })
-                    .role("option")
-                    .checked(selected)
-                    .focus_selected(selected)
                     .key(opt_key),
                 );
             }

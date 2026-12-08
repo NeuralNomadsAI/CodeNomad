@@ -105,7 +105,7 @@ Events at the beginning can launch a passage on each new occurrence; trigger eve
 
 ### Counts and history {#scheduling-limits}
 
-**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to use an eligible root conversation in this project and execution Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work already in the selected conversation.
+**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to pick an eligible root conversation from the opened checkout; the Mission uses that conversation's Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work already in the selected conversation.
 
 You can ask an agent to prepare the schedule using its current root conversation. Passages wait for the conversation to be idle.
 

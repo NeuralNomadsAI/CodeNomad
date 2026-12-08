@@ -80,10 +80,7 @@ use stub::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
 #[cfg(target_arch = "wasm32")]
 use web::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
 
-use crate::{
-    State, backend::Backend, components::window_close_button::WindowCloseState, platform, strings,
-    workspace,
-};
+use crate::{State, backend::Backend, platform, strings, workspace};
 use codenomad_client::{
     Receiver, bounded,
     previews::{self, DEFAULT_PREVIEW_URL, PreviewError, PreviewSession},
@@ -130,7 +127,6 @@ pub(crate) struct Host {
     )>,
     pub(crate) viewport_bounds: Option<[f32; 4]>,
     session_stack_bounds: Option<[f32; 4]>,
-    pub(crate) close_button: WindowCloseState,
     viewport_picker_scope: Option<std::rc::Rc<()>>,
     #[cfg(any(
         test,

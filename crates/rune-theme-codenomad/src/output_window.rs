@@ -98,23 +98,11 @@ pub fn view<S: 'static>(
             tx.return_focus(target.clone(), tx.focus_visible());
         }
     });
-    let (cw, ch) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (
-            t.metric("windowIcon", "width").px(),
-            t.metric("windowIcon", "height").px(),
-        )
-    };
-    let button = crate::icon_button::IconButton::action(&window_control::CLOSE, close_label)
-        .key(close_key.clone())
-        .dimensions(cw, ch)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .activate_on_space(false)
-        .on_press_rc(close.clone())
-        .build_for(dark);
+    let button = window_control::close_button(window_control::CloseKind::Window, close_label, {
+        let close = close.clone();
+        move |s, tx| close(s, tx)
+    })
+    .key(close_key.clone());
     let drag_position = position.0.clone();
     let header = row()
         .key(format!("{key}-drag"))

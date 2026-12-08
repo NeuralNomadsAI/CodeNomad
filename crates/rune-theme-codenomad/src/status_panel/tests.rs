@@ -208,10 +208,9 @@ fn status_panel_batch2_rectangular_chips_headers_and_ghost_overflow() {
                     ))
                     .child(token_metric_chip("Input", "669K", "669,000").key("token-chip"))
                     .child(
-                        compact_ghost_icon_button(
+                        super::plugins::compact_ghost_button(
                             &MORE_HORIZONTAL,
                             "Details",
-                            false,
                             false,
                             |_: &mut (), _| {},
                         )
@@ -277,13 +276,7 @@ fn status_panel_ba36_ba26_and_mcp_empty_note_parity() {
                         "anti-slop plugin",
                         None,
                         None,
-                        compact_icon_button(
-                            &MORE_HORIZONTAL,
-                            "Details",
-                            false,
-                            false,
-                            |_: &mut (), _| {},
-                        ),
+                        compact_icon_action(&MORE_HORIZONTAL, "Details", false, |_: &mut (), _| {}),
                         Some(success_switch(
                             "Global",
                             true,
@@ -453,16 +446,22 @@ fn touch_controls_expand_status_panel_and_window_controls_to_touch_target() {
                 col()
                     .w(360.0)
                     .h(480.0)
-                    .child(crate::window_control::close_button(true, false).key("win-close"))
                     .child(
-                        compact_icon_button(&PLUS, "Add", false, false, |_: &mut (), _| {})
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            "Close",
+                            |_: &mut (), _| {},
+                        )
+                        .key("win-close"),
+                    )
+                    .child(
+                        compact_icon_action(&PLUS, "Add", false, |_: &mut (), _| {})
                             .key("compact-add"),
                     )
                     .child(
-                        compact_ghost_icon_button(
+                        super::plugins::compact_ghost_button(
                             &MORE_HORIZONTAL,
                             "More",
-                            false,
                             false,
                             |_: &mut (), _| {},
                         )

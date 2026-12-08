@@ -375,6 +375,127 @@ fn streaming_step_started_ahead_of_reader_sync_never_wedges_composer() {
 }
 
 #[test]
+fn connected_live_session_recovers_before_the_transcript_refresh() {
+    use crate::chat::message_actions::{can_delete_parts, can_fork, can_revert};
+    use crate::transport::{Command, HistoryEdge};
+
+    let mut state = init();
+    state.show_chat();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Ready;
+    state.can_older = true;
+    let user_row = |id| {
+        crate::history::decode_message(&serde_json::json!({
+            "id": id, "type": "user", "text": "Previous turn",
+        }))
+        .unwrap()
+        .into()
+    };
+    state.messages = vec![user_row("cached")];
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "workspace".into();
+    backend.session = "session".into();
+    state
+        .transcript_display
+        .messages
+        .seed_backend(backend.clone());
+    state.composer.picker.bind(backend);
+    let (commands, input) = bounded(1);
+    state.commands = Some(commands);
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+    agent.online = true;
+    agent.known = true;
+    state.agent = Some(agent);
+    state.draft = rune::edit::TextEdit::new("/undo");
+    assert!(crate::composer::can_send(&state));
+    assert!(can_fork(&state) && can_revert(&state) && can_delete_parts(&state));
+
+    out.try_send(Event::ConnectionLost).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase.reconnecting());
+
+    out.try_send(Event::UpstreamReady).unwrap();
+    out.try_send(Event::AgentHint(true)).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Ready);
+    assert!(!state.stream_offline);
+    assert!(
+        !crate::composer::can_send(&state),
+        "/undo needs a fresh tail"
+    );
+    assert!(!can_fork(&state) && !can_revert(&state) && !can_delete_parts(&state));
+    assert!(!older(&mut state));
+    assert!(!request_page(&mut state, HistoryEdge::Oldest));
+    assert!(input.is_empty());
+    assert!(!state.paging && !state.history_error);
+    assert!(state.transcript_display.timeline.page_retry.is_none());
+    state.draft = rune::edit::TextEdit::new("Follow-up");
+    assert!(crate::composer::can_send(&state));
+
+    lane.events
+        .try_send((
+            0,
+            0,
+            Event::ReaderSync {
+                page: crate::history::Page {
+                    rows: vec![user_row("cached"), user_row("newer")],
+                    older: Some(serde_json::json!({"kind": "before", "messageID": "cached"})),
+                    newer: None,
+                    running: false,
+                    user_file_references: false,
+                },
+                version: 1,
+            },
+        ))
+        .unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert_eq!(state.messages.last().unwrap().id, "newer");
+    state.draft = rune::edit::TextEdit::new("/undo");
+    assert!(crate::composer::can_send(&state));
+    assert!(can_fork(&state) && can_revert(&state) && can_delete_parts(&state));
+    assert!(older(&mut state));
+    assert!(matches!(
+        input.try_recv().unwrap(),
+        Command::Page(HistoryEdge::Before, _)
+    ));
+}
+
+#[test]
+fn failed_reconnect_refresh_uses_the_healthy_agent_idle_read() {
+    let mut state = init();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Streaming;
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+    agent.fixture_ready();
+    agent.running = true;
+    state.agent = Some(agent);
+
+    out.try_send(Event::ConnectionLost).unwrap();
+    out.try_send(Event::UpstreamReady).unwrap();
+    out.try_send(Event::AgentHint(true)).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Streaming);
+
+    // The session point read settles before the history lane reports its failure.
+    state.agent.as_mut().unwrap().running = false;
+    lane.events.try_send((0, 0, Event::Failed)).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Ready);
+    assert!(state.history_error);
+    assert!(!crate::chat::message_actions::has_authoritative_history(
+        &state
+    ));
+}
+
+#[test]
 fn anchor_install_clears_settling_and_cold_install_clears_pending_placement() {
     let mut state = init();
     let (mut reader, _lane) = Reader::open();

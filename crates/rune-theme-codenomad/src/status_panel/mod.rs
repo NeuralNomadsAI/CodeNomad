@@ -37,9 +37,9 @@ pub use goal::{
 };
 pub use overlays::{Hints, collect_overlays, info_tip};
 pub use plugins::{
-    PluginMenuTrigger, PluginStateTone, SwitchTone, activation_switch, compact_ghost_icon_button,
-    compact_icon_button, plugin_action, plugin_actions, plugin_confirmation, plugin_control_row,
-    plugin_dialog, plugins_header_row, success_switch,
+    PluginMenuTrigger, PluginStateTone, SwitchTone, activation_switch, compact_icon_action,
+    plugin_action, plugin_actions, plugin_confirmation, plugin_control_row, plugin_dialog,
+    plugins_header_row, success_switch,
 };
 use plugins::{compact_ghost_button, compact_ghost_danger_button};
 pub use section_drag::section_drag_preview;
@@ -61,11 +61,7 @@ pub static SETTINGS_2: Icon = Icon {
 
 pub static PLUS: Icon = crate::icons::lucide_24("lucide-plus-compact", crate::icons::svg::PLUS);
 
-pub static ARROW_UP: Icon =
-    crate::icons::lucide_24("lucide-chevron-up-sm", crate::icons::svg::CHEVRON_UP);
-
-pub static ARROW_DOWN: Icon =
-    crate::icons::lucide_24("lucide-chevron-down-sm", crate::icons::svg::CHEVRON_DOWN);
+pub use crate::icons::{CHEVRON_DOWN as ARROW_DOWN, CHEVRON_UP as ARROW_UP};
 
 pub static GRIP_VERTICAL: Icon = Icon {
     name: "lucide-grip-vertical",

@@ -1,13 +1,7 @@
 //! Completed question receipts, matching `messaging/tool-call/question.css`.
 use crate::{Space, TextRole, layout, layout::dark, tokens};
-use rune::{Cursor, El, Icon, Tx, col, row, text};
+use rune::{Cursor, El, Tx, col, row, text};
 use std::rc::Rc;
-
-const CLOSED_MARKER: Icon = Icon {
-    name: "question-disclosure-closed",
-    view: 10.0,
-    body: r#"<path fill="currentColor" d="M0 0L10 5 0 10Z"/>"#,
-};
 
 pub fn receipt(items: Vec<El>) -> El {
     let t = tokens(dark());
@@ -100,8 +94,7 @@ pub fn choices<S: 'static>(
     let accent = t.color("accent-primary");
     let resting = t.color("text-secondary");
     let hovered = t.color("text-primary");
-    // Chromium's native summary marker uses a 0.66em triangle and 0.4em trailing space.
-    let marker = crate::disclosure::glyph(&CLOSED_MARKER, open, font.size * 0.66, true)
+    let marker = crate::disclosure::chevron_rtl(open, font.size)
         .color(resting)
         .group_color(hovered);
     let action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));

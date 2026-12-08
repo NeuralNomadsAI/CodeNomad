@@ -4,9 +4,7 @@ use super::{
     visible_commands,
 };
 use crate::{
-    State,
-    components::window_close_button::close_button,
-    screen, settings,
+    State, screen, settings,
     strings::{locale, t, with_locale},
 };
 use rune::El;
@@ -76,14 +74,13 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         })
         .build(&theme::search_field_kit(layout::dark()))
         .key(FIELD);
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close_control = close_button(
-        &palette.close_control,
-        CLOSE_KEY,
-        layout::dark(),
-        None,
-        |s: &mut State| &mut s.command_palette.close_control,
+        CloseKind::Window,
+        t("toastHistory.close"),
         screen::action_tx(&scope, close),
-    );
+    )
+    .key(CLOSE_KEY);
     let mut rows = Vec::new();
     if items.is_empty() {
         let query = palette.query.text.trim();

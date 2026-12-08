@@ -720,7 +720,8 @@ for (const count of counts) {
   console.error(`Native scale: ${count} roots, ${rounds} prompt waves, ${subscribers} subscribers`)
   try {
     await withCodenomadRs({
-      cli, plugins: activeOnly ? undefined : "session-pruning,missions", missionsRead: !activeOnly, httpConnections, routeTrace: activeOnly,
+      cli, plugins: activeOnly ? undefined : "session-pruning,missions", missionsRead: !activeOnly, httpConnections,
+      routeTrace: activeOnly || process.env.CNRS_SCALE_RELAY_TRACE === "1",
       prepare: async () => ({ update: "disable", snapshots: false }),
       respond(request, _kind, response) {
         const lifetime = new AbortController()
@@ -747,6 +748,10 @@ for (const count of counts) {
           report.activeStages = Object.fromEntries([...stages].map(([stage, rows]) => [stage, distribution(rows.map(row => Number(row[2])))]))
         }
         if (report.failures.length) report.serverOutput = fixture.serverOutput().slice(-8000)
+        if (process.env.CNRS_SCALE_RELAY_TRACE === "1") {
+          report.relayTrace = fixture.serverStdout().split(/\r?\n/).filter(line =>
+            /route-trace (lane-|event |root-proof|registered-catalogue)/.test(line))
+        }
       }
     })
   } catch (error) {

@@ -16,7 +16,7 @@ use rune_theme_codenomad::{
         ButtonLook::{Flat, Submit},
     },
     layout::{self, Layout},
-    missions::{self as mtheme, ActionTone, CalloutTone},
+    missions::{self as mtheme, CalloutTone},
 };
 
 pub(super) fn edit_view<S: 'static>(
@@ -35,13 +35,11 @@ pub(super) fn edit_view<S: 'static>(
     let dark = layout::dark();
 
     let close_owner = owner.clone();
-    let close_btn = mtheme::toolbar_icon_button(
-        &mtheme::X_MARK,
+    use rune_theme_codenomad::window_control::{CloseKind, close_button_with_disabled};
+    let close_btn = close_button_with_disabled(
+        CloseKind::Window,
         t("missions.control.cancel"),
-        ActionTone::Neutral,
         busy,
-        false,
-        None,
         move |state: &mut S, tx| {
             if let Some(panel) = close_owner.get(state).0 {
                 panel.one_time.close();

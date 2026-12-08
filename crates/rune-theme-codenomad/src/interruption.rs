@@ -615,7 +615,6 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             .key("pending-external-preview")
             .role("button")
             .label(preview.aria_label)
-            .expanded(false)
             .focusable(true)
             .w_full()
             .min_w(0.0)

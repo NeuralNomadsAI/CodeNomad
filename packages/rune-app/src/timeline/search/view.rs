@@ -153,7 +153,9 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         }),
     )
     .key("history-search-technical");
-    let close_control = search::close(
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
+    let close_control = close_button(
+        CloseKind::Window,
         t("messageSection.search.closeAriaLabel"),
         screen::action_tx(&scope, |s, tx| {
             let target = return_focus_key(s);
@@ -233,7 +235,8 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     search_bar_items.push(input.remaining());
     if !model.query.text.is_empty() {
         search_bar_items.push(
-            search::clear_button(
+            rune_theme_codenomad::window_control::close_button(
+                rune_theme_codenomad::window_control::CloseKind::Clear,
                 t("sessionList.status.clear"),
                 screen::action_tx(&scope, super::clear_query),
             )

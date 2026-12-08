@@ -77,7 +77,15 @@ async fn check_event_ownership(
     endpoint: &Arc<crate::opencode::Endpoint>,
     directory: &str,
 ) -> crate::worktrees::EventOwnership {
+    let started = crate::bench::fixture_route_tracing().then(Instant::now);
     let first = crate::worktrees::event_ownership(app, workspace, endpoint, directory).await;
+    if let Some(started) = started.filter(|started| started.elapsed().as_millis() >= 100) {
+        crate::bench::route_trace(format_args!(
+            "lane-ownership first workspace={} result={first:?} ms={}",
+            workspace.id,
+            started.elapsed().as_millis()
+        ));
+    }
     if first != crate::worktrees::EventOwnership::Unavailable
         || !app.native.current(endpoint)
         || app.workspace(&workspace.id.to_string()).is_err()
@@ -111,7 +119,15 @@ pub(super) async fn route(
     if resolved.is_none()
         && let Some(session) = session
     {
-        match resolve_session_location(app, &endpoint, session).await {
+        let started = crate::bench::fixture_route_tracing().then(Instant::now);
+        let lookup = resolve_session_location(app, &endpoint, session).await;
+        if let Some(started) = started.filter(|started| started.elapsed().as_millis() >= 100) {
+            crate::bench::route_trace(format_args!(
+                "lane-lookup session={session} kind={kind} ms={}",
+                started.elapsed().as_millis()
+            ));
+        }
+        match lookup {
             SessionLocationLookup::Found(loc) => {
                 if kind != "session.deleted" {
                     routes.learn(generation, session, loc.clone());

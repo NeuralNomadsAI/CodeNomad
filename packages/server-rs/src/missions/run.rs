@@ -618,6 +618,18 @@ struct Life {
     start_text: Option<String>,
 }
 
+pub(crate) const LIFECYCLE_OWNER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(crate) fn uses_lifecycle_owner_timeout(
+    mode: &str,
+    purpose: Option<&str>,
+    has_purpose: bool,
+    command: Option<&Value>,
+) -> bool {
+    (mode == "mission-input" && !has_purpose && command.is_some_and(|command| command["kind"] == "lifecycle"))
+        || (mode == "browser-claim" && purpose == Some("mission") && command.is_none())
+}
+
 pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request) -> Result<Json<Value>, Error> {
     let Some(secret) = app.mission_bridge.as_ref() else {
         return Err(foreign());
@@ -643,7 +655,9 @@ pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request
     if !id(&req.session_id, 240) {
         return Err(bad());
     }
-    let (scope, co) = super::bridge::owner(&app, &req.session_id).await?;
+    let lifecycle_request =
+        uses_lifecycle_owner_timeout(&req.mode, req.purpose.as_deref(), req.purpose.is_some(), req.command.as_ref());
+    let (scope, co) = super::bridge::owner(&app, &req.session_id, lifecycle_request).await?;
     if req.mode == "browser-claim"
         && matches!(req.purpose.as_deref(), Some("mission" | "mission-preferences" | "mission-prepare"))
         && req.command.is_none()

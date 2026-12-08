@@ -1,6 +1,6 @@
 # Settings and layout
 
-The desktop **Settings** window uses the selected project's server for project settings, providers, statistics and memory, including **Tidy up**. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
+The desktop **Settings** window uses the selected project's server for project settings, providers and statistics. **Memory** and **Tidy up** use that server on local and direct connections and are unavailable through the saved-server relay. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
 
 ## Open settings and identify the scope {#open-settings}
 
@@ -46,7 +46,7 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 ## Persistent agent memory {#agent-memory}
 
-Use the local client to review and edit memory for the selected project. A desktop app paired to a saved server over direct HTTPS can also access memory without the browser opt-in. A paired browser requires the host to enable `ui.settings.multiBackend: true`.
+Review and edit memory on a local or direct connection. Paired browsers and installed PWAs using Remote Control or direct HTTPS require `ui.settings.multiBackend: true` in the host's `config.yaml`.
 
 In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents cannot use the memory tool. Changes take effect within a few seconds without restarting. On the next prompt, CodeNomad attempts to remove memory instructions already attached to the conversation. If cleanup fails, those instructions can remain attached.
 

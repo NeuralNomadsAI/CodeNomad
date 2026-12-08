@@ -4,7 +4,6 @@ mod tests;
 use crate::{
     State,
     backend::Backend,
-    components::window_close_button::{WindowCloseState, close_button},
     launcher, platform, screen,
     shell::{notifications, shortcuts, status_usage},
     strings::{locale, t, with_locale},
@@ -22,7 +21,6 @@ struct CloseDialog {
     scope: Rc<()>,
     tab_key: String,
     return_focus: Option<String>,
-    close_control: WindowCloseState,
 }
 
 struct PendingCreate {
@@ -499,7 +497,6 @@ fn open_dialog(s: &mut State, tab_key: &str, captured_focus: Option<String>, tx:
         scope,
         tab_key: tab_key.to_owned(),
         return_focus,
-        close_control: WindowCloseState::default(),
     }));
     tx.focus_when_shown(theme::CANCEL, true);
     tx.instant();
@@ -655,21 +652,13 @@ pub(crate) fn overlay(s: &State) -> Vec<El> {
     {
         let scope = dialog.scope.clone();
         let render_locale = locale();
+        use rune_theme_codenomad::window_control::{CloseKind, close_button};
         let close_control = close_button(
-            &dialog.close_control,
-            theme::CLOSE,
-            layout::dark(),
-            None,
-            |s: &mut State| {
-                &mut s
-                    .temporary
-                    .dialog
-                    .as_mut()
-                    .expect("temporary close dialog open")
-                    .close_control
-            },
+            CloseKind::Window,
+            t("toastHistory.close"),
             screen::action_tx(&scope, cancel),
-        );
+        )
+        .key(theme::CLOSE);
         let key_scope = scope.clone();
         layers.push(theme::dialog(
             t("temporaryInstance.close.title"),

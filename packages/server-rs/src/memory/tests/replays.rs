@@ -139,11 +139,14 @@ async fn recovery_invalidates_memory_even_when_the_queued_retry_conflicts() {
 
     let mut conflicting_retry = save.clone();
     conflicting_retry["content"]["text"] = json!("An older desired state");
-    assert_eq!(service::execute_ui(&app, &conflicting_retry, None, None).await.unwrap_err().code, Code::Conflict);
+    assert_eq!(
+        service::execute_ui(&app, &conflicting_retry, None, false, None).await.unwrap_err().code,
+        Code::Conflict
+    );
     assert!(!journal.exists());
     assert!(matches!(app.events.pop(&events), Next::Frame(frame) if frame == r#"{"type":"memory.changed"}"#));
 
-    let receipt = service::execute_ui(&app, &save, None, None).await.unwrap();
+    let receipt = service::execute_ui(&app, &save, None, false, None).await.unwrap();
     assert_eq!(receipt["revision"], model::revision(&pending));
     assert!(matches!(app.events.pop(&events), Next::Empty), "a pure replay has no invalidation");
     let _ = fs::remove_dir_all(&base);

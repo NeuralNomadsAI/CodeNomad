@@ -21,6 +21,10 @@ pub(crate) fn announce_paging(tx: &mut Tx) {
 }
 
 pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
+    let reconnect_pending = s
+        .reader
+        .as_ref()
+        .is_some_and(Reader::reconnect_sync_pending);
     if let Some(reader) = s.reader.as_mut().filter(|reader| reader.resuming_oldest()) {
         if reader.can_retry() && !s.stream_offline {
             reader.restart_resume();
@@ -38,6 +42,7 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
     }) && !s.messages.is_empty()
         && !s.stream_offline
         && !s.phase.reconnecting()
+        && !reconnect_pending
     {
         cancel_page(s);
         crate::timeline::cancel_jump(s);
@@ -49,7 +54,11 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     if s.can_older {
-        if s.phase.reconnecting() || s.phase == crate::Phase::Failed || s.stream_offline {
+        if s.phase.reconnecting()
+            || reconnect_pending
+            || s.phase == crate::Phase::Failed
+            || s.stream_offline
+        {
             return false;
         }
         cancel_page(s);
@@ -58,7 +67,7 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
     } else if !s.messages.is_empty() {
-        if !s.stream_offline && !s.phase.reconnecting() {
+        if !s.stream_offline && !s.phase.reconnecting() && !reconnect_pending {
             if s.transcript_display.timeline.page_retry.is_some() {
                 s.history_error = false;
             }
@@ -79,7 +88,12 @@ pub(crate) fn request_page(s: &mut State, edge: HistoryEdge) -> bool {
         || s.reader.as_ref().is_some_and(Reader::has_latest_preview)
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming) && s.reader.is_some()
         || !match edge {
-            HistoryEdge::Before | HistoryEdge::Oldest => s.can_older,
+            HistoryEdge::Before | HistoryEdge::Oldest => {
+                s.can_older
+                    && s.reader
+                        .as_ref()
+                        .is_none_or(|r| !r.reconnect_sync_pending())
+            }
             HistoryEdge::After => s.history_detached && s.reader.is_some(),
         }
     {

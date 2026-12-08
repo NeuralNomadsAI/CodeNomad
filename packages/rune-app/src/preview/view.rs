@@ -4,14 +4,9 @@ use super::{
     go_forward, is_occluded, is_showing_for_active_session, measure_viewport, open_external,
     reload, submit_address, toggle_active_session, transfer_active_ownership,
 };
-use crate::{
-    State,
-    components::{button_tx, window_close_button::close_button},
-    screen,
-    strings::t,
-};
+use crate::{State, components::button_tx, screen, strings::t};
 use rune::El;
-use rune_theme_codenomad::{layout, web_preview as theme};
+use rune_theme_codenomad::web_preview as theme;
 
 pub(crate) fn header_toggle(s: &State, touch: bool) -> Option<El> {
     active_session_id(s)?;
@@ -37,17 +32,15 @@ pub(crate) fn view(s: &State) -> El {
 
 pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     let scope = s.input_scope.clone();
-    let dark = layout::dark();
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
+    let close = close_button(
+        CloseKind::Window,
+        t("sessionPreview.close"),
+        screen::action_tx(&scope, close_active),
+    )
+    .key("web-preview-close");
     if super::pinned_preview(s) {
         let title = t("sessionPreview.title");
-        let close = close_button(
-            &s.preview.close_button,
-            "web-preview-close",
-            dark,
-            Some(t("sessionPreview.close")),
-            |s: &mut State| &mut s.preview.close_button,
-            screen::action_tx(&scope, close_active),
-        );
         return theme::viewport_shell(
             theme::dismiss_toolbar(title, close),
             None,
@@ -68,14 +61,6 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         let native = s.preview.is_native_active();
         let can_back = (native && sidecar.native_can_back) || sidecar.history.can_back();
         let can_forward = (native && sidecar.native_can_forward) || sidecar.history.can_forward();
-        let close = close_button(
-            &s.preview.close_button,
-            "web-preview-close",
-            dark,
-            Some(t("sessionPreview.close")),
-            |s: &mut State| &mut s.preview.close_button,
-            screen::action_tx(&scope, close_active),
-        );
         let edit_scope = scope.clone();
         let toolbar = theme::toolbar(
             &sidecar.sidecar.name,
@@ -157,14 +142,6 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         }
     };
     if let Some(owner) = conflict_for_active(s) {
-        let close = close_button(
-            &s.preview.close_button,
-            "web-preview-close",
-            dark,
-            Some(t("sessionPreview.close")),
-            |s: &mut State| &mut s.preview.close_button,
-            screen::action_tx(&scope, close_active),
-        );
         let rev = owner.revision;
         let mut actions = vec![button_tx(
             "web-preview-owner-go",
@@ -200,14 +177,6 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     let native = is_target && s.preview.is_native_active();
     let can_back = entry.can_back(native);
     let can_forward = entry.can_forward(native);
-    let close = close_button(
-        &s.preview.close_button,
-        "web-preview-close",
-        dark,
-        Some(t("sessionPreview.close")),
-        |s: &mut State| &mut s.preview.close_button,
-        screen::action_tx(&scope, close_active),
-    );
     if is_target
         && !native
         && let Some(reason) = s.preview.unavailable_key()

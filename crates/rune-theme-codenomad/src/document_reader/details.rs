@@ -1,4 +1,4 @@
-use crate::{kit, layout::Layout};
+use crate::{Length, Space, kit, layout::Layout, tokens};
 use pulldown_cmark::{BrokenLink, Event, Options, Parser};
 use rune::{El, Key, Mods, Tx};
 use std::{
@@ -320,32 +320,62 @@ pub(super) fn render<S: 'static>(
                 let key = self.state.clone();
                 let disclosure_key = format!("markdown-details-{index}");
                 let trigger = format!("{disclosure_key}/trigger");
-                let mut disclosure = rune_kit::Collapsible::new(title, open)
-                    .arrow_always()
+                let kit = kit(self.dark);
+                let t = tokens(self.dark);
+                let header = rune::row()
+                    .w_full()
+                    .min_h(t.length(Length::Control).px())
+                    .center_y()
+                    .child(
+                        rune::row()
+                            .center_y()
+                            .gap(t.space(Space::Sm).px())
+                            .child(
+                                rune::text(title)
+                                    .font(kit.ty.text_small_medium)
+                                    .color(kit.c.std_text),
+                            )
+                            .child(
+                                rune::el()
+                                    .size(
+                                        t.length(Length::ControlSmall).px(),
+                                        t.length(Length::ControlSmall).px(),
+                                    )
+                                    .center()
+                                    .child(
+                                        crate::disclosure::chevron_rtl(
+                                            open,
+                                            t.length(Length::Icon).px(),
+                                        )
+                                        .color(kit.c.icon_weaker),
+                                    ),
+                            )
+                            .a11y_hidden(),
+                    );
+                let header = kit.focus_ring(header, 2.0, 2.0);
+                let disclosure = rune_kit::headless::Disclosure::new(disclosure_key, open)
+                    .trigger_key("trigger")
+                    .content_key("content")
+                    .label(title)
+                    .trigger(header)
+                    .content_with(|| self.section::<S>(item.body, item.close, &item.children))
                     .on_toggle_tx(move |_: &mut S, tx| toggle(&click, tx));
-                if open {
-                    disclosure =
-                        disclosure.child(self.section::<S>(item.body, item.close, &item.children));
-                }
-                view = view.child(
-                    disclosure
-                        .build(&kit(self.dark))
-                        .key(disclosure_key)
-                        .on_key(move |_: &mut S, event, tx| {
-                            if event.mods == Mods::default()
-                                && tx.focus_within(&trigger)
-                                && (event.key == Key::Enter
-                                    || matches!(&event.key, Key::Text(s) if s == " "))
-                            {
-                                if !tx.key_repeat() {
-                                    toggle(&key, tx);
-                                }
-                                true
-                            } else {
-                                false
+                view = view.child(disclosure.build().w_full().on_key(
+                    move |_: &mut S, event, tx| {
+                        if event.mods == Mods::default()
+                            && tx.focus_within(&trigger)
+                            && (event.key == Key::Enter
+                                || matches!(&event.key, Key::Text(s) if s == " "))
+                        {
+                            if !tx.key_repeat() {
+                                toggle(&key, tx);
                             }
-                        }),
-                );
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                ));
             }
             self.prose(view, cursor, to)
         }

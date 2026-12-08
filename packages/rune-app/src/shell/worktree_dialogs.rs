@@ -3,7 +3,6 @@ use crate::{
     State,
     backend::Backend,
     catalog::Project,
-    components::window_close_button::{WindowCloseState, scoped_close_button},
     launcher, platform, screen,
     shell::{
         notifications::{self, Category},
@@ -50,7 +49,6 @@ struct CreateDialog {
     error: Option<String>,
     flight: Option<Receiver<Result<(CreatedWorktree, String), (WorktreeActionError, bool)>>>,
     return_focus: Option<String>,
-    close_control: WindowCloseState,
 }
 
 struct DeleteDialog {
@@ -65,7 +63,6 @@ struct DeleteDialog {
     error: Option<WorktreeActionError>,
     flight: Option<Receiver<Result<String, WorktreeActionError>>>,
     return_focus: Option<String>,
-    close_control: WindowCloseState,
 }
 
 impl DeleteDialog {
@@ -362,7 +359,6 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
         error: None,
         flight: None,
         return_focus,
-        close_control: WindowCloseState::default(),
     }));
     tx.focus_when_shown(CREATE_FOCUS, true);
     true
@@ -407,7 +403,6 @@ pub(crate) fn open_delete(
         error: None,
         flight: None,
         return_focus,
-        close_control: WindowCloseState::default(),
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
     true
@@ -948,27 +943,13 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         }))
         .build(&field_kit(layout::dark()))
         .key(CREATE_INPUT_KEY);
-        let close_control = scoped_close_button(
-            &dialog.close_control,
-            CREATE_CLOSE_KEY,
-            layout::dark(),
-            None,
-            {
-                let scope = scope.clone();
-                move |s: &mut State| {
-                    s.current_scope(&scope)
-                        .then(|| {
-                            s.shell
-                                .worktree_dialogs
-                                .create
-                                .as_mut()
-                                .map(|d| &mut d.close_control)
-                        })
-                        .flatten()
-                }
-            },
+        use rune_theme_codenomad::window_control::{CloseKind, close_button};
+        let close_control = close_button(
+            CloseKind::Window,
+            t("toastHistory.close"),
             screen::action_tx(&scope, close_create),
-        );
+        )
+        .key(CREATE_CLOSE_KEY);
         let confirm_disabled = dialog.submitting || !valid_new_worktree_slug(&dialog.input.text);
         let source_summary = catalogue::format(
             render_locale,
@@ -1046,27 +1027,13 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 copy_sanitized_label: t("instanceShell.worktree.delete.error.copySanitized"),
             }
         });
-        let close_control = scoped_close_button(
-            &dialog.close_control,
-            DELETE_CLOSE_KEY,
-            layout::dark(),
-            None,
-            {
-                let scope = scope.clone();
-                move |s: &mut State| {
-                    s.current_scope(&scope)
-                        .then(|| {
-                            s.shell
-                                .worktree_dialogs
-                                .delete
-                                .as_mut()
-                                .map(|d| &mut d.close_control)
-                        })
-                        .flatten()
-                }
-            },
+        use rune_theme_codenomad::window_control::{CloseKind, close_button};
+        let close_control = close_button(
+            CloseKind::Window,
+            t("toastHistory.close"),
             screen::action_tx(&scope, close_delete),
-        );
+        )
+        .key(DELETE_CLOSE_KEY);
         let confirm_disabled = dialog.submitting
             || dialog.target_gone
             || !trees.iter().any(|tree| tree.slug == target);

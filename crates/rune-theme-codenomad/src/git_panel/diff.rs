@@ -1,6 +1,7 @@
 use super::Glyph;
 use crate::{
     Space, TextRole,
+    icon_button::{ButtonIntent, IconButton},
     layout::{Layout, dark},
     tokens,
 };
@@ -16,8 +17,7 @@ pub fn header_icon_button<S: 'static>(
     let dark = dark();
     let t = tokens(dark);
     crate::primitives::bordered_icon_button(
-        glyph,
-        name,
+        IconButton::new(glyph, name, ButtonIntent::value_toggle(active)),
         crate::primitives::BorderedIconButtonSpec {
             dark,
             side: t.length(crate::Length::IconButton).px(),
@@ -25,18 +25,10 @@ pub fn header_icon_button<S: 'static>(
             border_width: t.metric("gitContext", "borderBottomWidth").px(),
             idle_fill_role: "surface-canvas",
             ink_role: None,
-            active,
             disabled,
         },
         press,
     )
-}
-
-pub fn diff_close_button<S: 'static>(
-    name: impl Into<String>,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    header_icon_button(&crate::window_control::CLOSE, name, false, None, press)
 }
 
 pub fn diff_title(path: impl Into<String>) -> El {

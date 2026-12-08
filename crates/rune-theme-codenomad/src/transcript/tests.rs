@@ -142,6 +142,49 @@ fn tool_header_and_scroll_controls_pin_bottom_center() {
 }
 
 #[test]
+fn overlay_receives_clicks_over_floating_scroll_controls() {
+    #[derive(Default)]
+    struct State {
+        overlay_open: bool,
+        clicked: &'static str,
+    }
+
+    let mut rt = Runtime::new(
+        State::default(),
+        |state, _| {
+            let latest = scroll_button("latest", "Latest", false, false, |state: &mut State, _| {
+                state.clicked = "latest";
+            });
+            let transcript = crate::timeline::transcript_lane_with_controls(
+                col().w_full().grow(1.0),
+                scroll_controls("en", None, Some(latest)),
+            );
+            let overlay = state.overlay_open.then(|| {
+                rune::el()
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .on_press(|state: &mut State| state.clicked = "overlay")
+            });
+            layout::with_overlays(transcript, overlay.into_iter().collect())
+        },
+        (400.0, 300.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    let (x, y) = rt.find("latest").expect("floating Latest button");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.clicked, "latest");
+
+    rt.update(|state, _| state.overlay_open = true);
+    rt.frame(0.016);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.clicked, "overlay");
+}
+
+#[test]
 fn reasoning_typography_is_mono_xs_and_header_actions_reveal_on_hover() {
     let style = reasoning_text_style();
     let t = tokens(dark());

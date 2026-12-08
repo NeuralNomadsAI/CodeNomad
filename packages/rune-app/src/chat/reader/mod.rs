@@ -101,6 +101,7 @@ pub(crate) struct Reader {
     resume_latest: bool,
     awaiting_anchor: bool,
     offline_send: bool,
+    reconnect_sync_pending: bool,
     pending_scroll: bool,
     gap: bool,
     parked: bool,
@@ -189,6 +190,7 @@ impl Reader {
                 resume_latest: false,
                 awaiting_anchor: false,
                 offline_send: false,
+                reconnect_sync_pending: false,
                 pending_scroll: false,
                 gap: false,
                 parked: false,
@@ -263,6 +265,10 @@ impl Reader {
         self.installed && !self.hidden && !self.resume_pending
     }
 
+    pub(crate) fn reconnect_sync_pending(&self) -> bool {
+        self.reconnect_sync_pending
+    }
+
     pub(crate) fn needs_latest(&self) -> bool {
         self.gap || self.resume_pending
     }
@@ -317,6 +323,9 @@ pub(crate) use reconcile::{
     renderer_ready, settle_bookmark, take_manual_probe_wait,
 };
 pub(crate) use sync::{expire_sync_undo, settle_discarded_inbox, undo_sync_for_manual_scroll};
+
+#[cfg(test)]
+mod reconnect_tests;
 
 #[cfg(test)]
 mod tests;
