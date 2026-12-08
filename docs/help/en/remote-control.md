@@ -12,6 +12,14 @@ Use `codenomad-rs` as shown if it is on your `PATH`. If you extracted the server
 
 When stdout is a terminal, startup prints a one-use pairing link and QR code. Otherwise it prints the command to run in a terminal. To issue a fresh link for each device, run `codenomad-rs pair` in a terminal on the server host as the server user, using the same executable and configuration as `serve`, including `--config <path>` or `CLI_CONFIG` if set.
 
+Run `./codenomad-rs pair --invite --name Ada` in a terminal to create a named invitation.
+
+### Invite someone {#invite-someone}
+
+An invitation pairs one device through the tunnel and lasts seven days by default (`--days N`: 1–30). Share the link privately, like a password. They can scan the QR code or paste the link into CodeNomad. If 32 devices are already paired, revoke one before using the invitation.
+
+Use `pair --invites` to see which invitations have been used and when. Use `pair --revoke-invite Ada` to revoke an invitation; add `--with-devices` to also revoke the device it paired.
+
 ## Start and pair {#start-and-pair}
 
 1. On the host, open **Settings → Remote Access**.
@@ -43,7 +51,7 @@ The device connects through the HTTPS address shown under its name in **Paired d
 2. Review **Paired devices** and their **Last seen** time. Each device is named after the platform and browser that paired it, such as `iPhone · Safari`.
 3. Choose **Revoke** for a device that should no longer connect. If it shows **Revocation pending**, retry **Revoke** before restarting the host.
 
-Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a new pairing replaces the least recently seen device and closes its connections.
+Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Invitation redemption is refused until you revoke a device.
 
 Clearing site data, switching browser profiles or using private browsing can require pairing again.
 

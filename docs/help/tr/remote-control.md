@@ -12,6 +12,14 @@ codenomad-rs serve --remote-control
 
 Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
 
+Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
+
+### Birini davet edin {#invite-someone}
+
+Bir davet tünel üzerinden tek bir cihazı eşleştirir ve varsayılan olarak yedi gün geçerlidir (`--days N`: 1–30). Bağlantıyı parola gibi, özel olarak paylaşın. Davetli QR kodunu tarayabilir veya bağlantıyı CodeNomad’a yapıştırabilir. Zaten 32 cihaz eşleştirildiyse daveti kullanmadan önce birinin erişimini iptal edin.
+
+Hangi davetlerin ne zaman kullanıldığını görmek için `pair --invites` komutunu kullanın. Daveti iptal etmek için `pair --revoke-invite Ada` komutunu çalıştırın. Davetle eşleştirilen cihazın erişimini de iptal etmek için `--with-devices` ekleyin.
+
 ## Başlatın ve eşleştirin {#start-and-pair}
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın.
@@ -43,7 +51,7 @@ Cihaz, tünelden bağımsız olarak **Eşleştirilmiş cihazlar** altında adın
 2. **Eşleştirilmiş cihazlar** ve **Son görülme** zamanlarını inceleyin. Her cihaz, onu eşleştiren platform ve tarayıcıya göre adlandırılır; örneğin `iPhone · Safari`.
 3. Artık bağlanmaması gereken cihaz için **İptal et** eylemini seçin. **İptal beklemede** görünüyorsa ana makineyi yeniden başlatmadan önce tekrar **İptal et** seçeneğini kullanın.
 
-İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, yeni eşleştirme en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır.
+İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, standart eşleştirme bağlantısı en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır. Bir cihazın erişimini iptal edene kadar sunucu davetleri reddeder.
 
 Site verilerini temizlemek, tarayıcı profillerini değiştirmek veya özel taramayı kullanmak yeniden eşleştirme gerektirebilir.
 

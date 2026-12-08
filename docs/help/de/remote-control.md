@@ -12,6 +12,14 @@ Verwenden Sie `codenomad-rs` wie im Beispiel, wenn es im `PATH` liegt. Wenn Sie 
 
 Beim Start erscheinen einmaliger Kopplungslink und QR-Code, wenn die Standardausgabe ein Terminal ist. Sonst zeigt der Server den im Terminal auszuführenden Befehl. Führen Sie für jedes Gerät auf dem Host im Terminal als Serverbenutzer `codenomad-rs pair` aus. Verwenden Sie dieselbe Konfiguration wie bei `serve`, einschließlich `--config <path>` oder `CLI_CONFIG`, falls gesetzt.
 
+Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
+
+### Jemanden einladen {#invite-someone}
+
+Eine Einladung koppelt ein Gerät über den Tunnel und ist standardmäßig sieben Tage gültig (`--days N`: 1–30). Teilen Sie den Link vertraulich wie ein Passwort. Die eingeladene Person kann den QR-Code scannen oder den Link in CodeNomad einfügen. Sind bereits 32 Geräte gekoppelt, widerrufen Sie eines, bevor die Einladung genutzt wird.
+
+Mit `pair --invites` sehen Sie, welche Einladungen wann genutzt wurden. Mit `pair --revoke-invite Ada` widerrufen Sie eine Einladung. Mit `--with-devices` widerrufen Sie auch den Zugriff des damit gekoppelten Geräts.
+
 ## Starten und koppeln {#start-and-pair}
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff**.
@@ -43,7 +51,7 @@ Das Gerät nutzt unabhängig vom Tunnel die HTTPS-Adresse unter seinem Namen in 
 2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Jedes Gerät ist nach der Plattform und dem Browser benannt, die es gekoppelt haben, etwa `iPhone · Safari`.
 3. Wählen Sie **Widerrufen** für ein Gerät, das nicht länger zugreifen soll. Steht dort **Widerruf ausstehend**, wählen Sie vor dem Neustart des Hosts erneut **Widerrufen**.
 
-Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt eine neue Kopplung das am längsten nicht gesehene Gerät und schließt dessen Verbindungen.
+Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Einladungen werden abgelehnt, bis Sie den Zugriff eines Geräts widerrufen.
 
 Websitedaten löschen, Browserprofile wechseln oder privates Surfen kann erneute Kopplung erfordern.
 

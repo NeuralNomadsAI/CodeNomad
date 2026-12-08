@@ -73,6 +73,9 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`。使い捨てで 60 秒有効のローカル初期設定トークンを表示。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`。パスワードなしでリモートコントロールを開始。標準出力がターミナルに接続されている場合は、使い捨てのペアリングリンクと QR コードを表示。 |
 | `pair [--config <path>]` | `CLI_CONFIG` | リモートコントロールの新しいペアリングリンクと QR コードを表示。サーバーが稼働しているホストのターミナルで、`serve` と同じユーザーおよび設定で実行してください。 |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 使い切りの招待リンクと QR コードをターミナルに表示します。既定は 7 日、指定範囲は 1〜30 日です。 |
+| `pair --invites` | `CLI_CONFIG` | 招待名、作成日時、有効期限、使用状況、最終使用日時を一覧表示します。 |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 招待を取り消します。`--with-devices` を付けると、その招待でペアリングした端末のアクセスも取り消します。 |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。直接リスナーの認証を無効化。危険：[セキュリティ](security.md)を参照。リモートコントロールには引き続き端末のペアリングが必要。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | バイナリ隣の `public/`（macOS `.app` バンドルでは `Contents/Resources/public`）。明示指定するとその WebAssembly UI バンドルを配信。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
