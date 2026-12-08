@@ -194,10 +194,16 @@ impl BackgroundShellsPanel {
         self.loading = false;
         self.confirm_remove_id = None;
         self.output_dialog = None;
+        self.workspace_items.clear();
+        self.items.clear();
+        self.next_refresh_at = None;
         if let Some(backend) = &mut self.backend {
             backend.session_directory = None;
         }
         self.invalidate();
+        if self.backend.is_some() {
+            self.start_watch();
+        }
     }
 
     /// Whether a background shell of this workspace still runs: work that keeps the computer awake.
