@@ -110,14 +110,17 @@ export class MissionJournal {
    * never authorize a write or native effect (`MissionJournalIndex`). `read` only
    * extracts values synchronously and must not keep the hints: range reads
    * (`missionView`) happen after `readHints` resolves. A thenable result rejects. */
-  readHints<T>(read: (hints: MissionIndexHints) => SynchronousHint<T>): Promise<T> {
+  readHints<T>(read: (hints: MissionIndexHints) => SynchronousHint<T>, signal?: AbortSignal): Promise<T> {
     if (this.storage.isolated) return Promise.reject(new Error("Isolated mission journals are not indexed"))
     if (!this.index) { this.index = new MissionJournalIndex(); this.index.attach(this.projectToken) }
     const index = this.index
-    return runMissionExclusive(`append:${this.projectToken}`, () => index.read({
-      scan: visit => this.scanRanges(visit),
-      range: missionID => this.projectRange(missionID),
-    }, read))
+    return runMissionExclusive(`append:${this.projectToken}`, () => {
+      signal?.throwIfAborted()
+      return index.read({
+        scan: visit => this.scanRanges(visit),
+        range: missionID => this.projectRange(missionID),
+      }, read)
+    })
   }
 
   /** Initial panel discovery boundary, ordered against every finish and surviving purge.
@@ -161,9 +164,13 @@ export class MissionJournal {
   }
 
   /** Business state without the historical event collection. */
-  async missionProjection(missionID: string): Promise<Omit<MissionView, "events">> {
-    return runMissionExclusive(`append:${this.projectToken}`, async () =>
-      structuredClone((await this.projectRange(missionID)).view))
+  async missionProjection(missionID: string, signal?: AbortSignal): Promise<Omit<MissionView, "events">> {
+    return runMissionExclusive(`append:${this.projectToken}`, async () => {
+      signal?.throwIfAborted()
+      const { view } = await this.projectRange(missionID)
+      signal?.throwIfAborted()
+      return structuredClone(view)
+    })
   }
 
   /** Only projected output leaves the lane. The projector may point-read a

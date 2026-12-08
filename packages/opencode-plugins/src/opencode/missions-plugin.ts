@@ -622,78 +622,93 @@ export async function setupMissionsBusiness(context: MissionsPluginContext,
     // a native move, so a paused candidate's whole chain is re-read: every session
     // must still link to its parent and share the actor's admitted project and Location.
     const parents = new Map<string, string | null>()
-    const parentOf = async (sessionID: string) => {
+    const parentOf = async (sessionID: string, signal: AbortSignal) => {
       let parent = parents.get(sessionID)
       if (parent === undefined) {
-        const session = await context.session.get({ sessionID })
+        const session = await context.session.get({ sessionID }, { signal })
+        signal.throwIfAborted()
         parent = session.id === sessionID ? session.parentID ?? null : null
         if (parents.size >= MAX_PAUSE_ANCESTRY_CACHE) parents.delete(parents.keys().next().value!)
         parents.set(sessionID, parent)
       }
       return parent
     }
-    const pausedAncestorMission = async (control: MissionBusinessRoute["control"], sessionID: string): Promise<string | undefined> => {
+    const pausedAncestorMission = async (control: MissionBusinessRoute["control"], sessionID: string, signal: AbortSignal): Promise<string | undefined> => {
       const chain = [sessionID]
       let mission: Awaited<ReturnType<typeof control.contextFor>>
       while (!mission) {
         if (chain.length > MAX_PAUSE_ANCESTRY) return undefined
-        const parent = await parentOf(chain.at(-1)!)
+        signal.throwIfAborted()
+        const parent = await parentOf(chain.at(-1)!, signal)
         if (!parent || chain.includes(parent)) return undefined
         chain.push(parent)
-        mission = await control.contextFor(parent)
+        mission = await control.contextFor(parent, signal)
       }
       if (!mission.paused) return undefined
       const { projectID, location } = mission.placement
       for (const [index, id] of chain.entries()) {
-        const session = await context.session.get({ sessionID: id })
+        signal.throwIfAborted()
+        const session = await context.session.get({ sessionID: id }, { signal })
         if (session.id !== id || session.projectID !== projectID || !sameLocation(session.location, location)
           || (index < chain.length - 1 && session.parentID !== chain[index + 1])) return undefined
       }
       return mission.missionID
     }
 
-    const contextHook = await context.session.hook("context", (event) => {
+    const contextHook = await context.session.hook("context", async (event) => {
       if (!active) return
-      return writer.run(async () => {
-        try {
-          const selected = await select(event.sessionID, "inspect", {})
-          if (!selected) {
-            for (const name of ["inspect", ...COORDINATOR_TOOLS, "report", "prepare", "program", "settings", "control", "configure", "delete"]) delete event.tools[`mission_${name}`]
-            return
-          }
-          selected.current()
-           if (!schedule) delete event.tools.mission_program
-           if (!settings) delete event.tools.mission_settings
-          if (!projectControl) for (const name of ["control", "configure", "delete"]) delete event.tools[`mission_${name}`]
-          const backendActions = await executeMissionBusiness(selected, async control => control.backendActions)
-          if (!backendActions) delete event.tools.mission_prepare
-          // One hinted membership read per turn: the instruction and the coordinator check share it.
-          const mission = await executeMissionBusiness(selected, control => control.contextFor(selected.readSessionID))
-          if (active && !mission && selected.readSessionID === event.sessionID) {
-            const paused = await executeMissionBusiness(selected, control => pausedAncestorMission(control, event.sessionID))
-            if (active && paused) {
-              selected.current()
-              event.system.push({ type: "text", text: missionPausedInstruction(paused, true) })
-            }
-          }
-          if (!active || !mission) return
-          selected.current()
-          if (selected.readSessionID !== event.sessionID) {
-            event.system.push({ type: "text", text: `You are a native descendant of coordinator ${selected.readSessionID}. Return normal scoped results to your immediate parent; only the coordinator declares, revises, reports or finalizes the business plan. mission.inspect is read-only.` })
-            // A paused mission's sub-agents stop after their current step too.
-            if (mission.paused) event.system.push({ type: "text", text: missionPausedInstruction(mission.missionID, true) })
-            for (const name of [...COORDINATOR_TOOLS, "report"]) delete event.tools[`mission_${name}`]
-            return
-          }
-          event.system.push({ type: "text", text: mission.instruction })
-          // Task interruption retains its coordinator/backend admission.
-          if (!backendActions)
-            delete event.tools.mission_interrupt
-          if (!mission.coordinator) for (const name of COORDINATOR_TOOLS) delete event.tools[`mission_${name}`]
-        } catch {
-          // Mission context is additive. A damaged optional map must not block an otherwise valid model request.
-        }
+      const { sessionID } = event
+      const deadline = new AbortController()
+      const { signal } = deadline
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const expired = new Promise<undefined>(resolve => {
+        timer = setTimeout(() => { deadline.abort(); resolve(undefined) }, 2_000)
       })
+      const read = async () => {
+        const selected = await select(sessionID, "inspect", {})
+        signal.throwIfAborted()
+        if (!selected) return { available: false as const }
+        selected.current()
+        const mission = await selected.control.contextFor(selected.readSessionID, signal)
+        signal.throwIfAborted()
+        const paused = !mission && selected.readSessionID === sessionID
+          ? await pausedAncestorMission(selected.control, sessionID, signal)
+          : undefined
+        return { available: true as const, selected, mission, paused }
+      }
+      // Context reads carry no writes to drain at retirement. Apply only the
+      // result that arrives while the native request still awaits this hook.
+      try {
+        const result = await Promise.race([read(), expired])
+        if (!active || !result) return
+        if (!result.available) {
+          for (const name of ["inspect", ...COORDINATOR_TOOLS, "report", "prepare", "program", "settings", "control", "configure", "delete"]) delete event.tools[`mission_${name}`]
+          return
+        }
+        const { selected, mission, paused } = result
+        selected.current()
+        if (!schedule) delete event.tools.mission_program
+        if (!settings) delete event.tools.mission_settings
+        if (!projectControl) for (const name of ["control", "configure", "delete"]) delete event.tools[`mission_${name}`]
+        const { backendActions } = selected.control
+        if (!backendActions) delete event.tools.mission_prepare
+        if (paused) event.system.push({ type: "text", text: missionPausedInstruction(paused, true) })
+        if (!mission) return
+        if (selected.readSessionID !== sessionID) {
+          event.system.push({ type: "text", text: `You are a native descendant of coordinator ${selected.readSessionID}. Return normal scoped results to your immediate parent; only the coordinator declares, revises, reports or finalizes the business plan. mission.inspect is read-only.` })
+          // A paused mission's sub-agents stop after their current step too.
+          if (mission.paused) event.system.push({ type: "text", text: missionPausedInstruction(mission.missionID, true) })
+          for (const name of [...COORDINATOR_TOOLS, "report"]) delete event.tools[`mission_${name}`]
+          return
+        }
+        event.system.push({ type: "text", text: mission.instruction })
+        if (!backendActions) delete event.tools.mission_interrupt
+        if (!mission.coordinator) for (const name of COORDINATOR_TOOLS) delete event.tools[`mission_${name}`]
+      } catch {
+        // Mission context is additive. A damaged optional map must not block an otherwise valid model request.
+      } finally {
+        clearTimeout(timer)
+      }
     })
     registrations.push(contextHook)
     return dispose

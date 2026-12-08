@@ -19,7 +19,7 @@ export interface NativeMissionSession extends MissionExecution {
 }
 
 export interface MissionSessionAdapter {
-  get(input: { sessionID: string }): Promise<NativeMissionSession>
+  get(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<NativeMissionSession>
   remove?(input: { sessionID: string }): Promise<void>
   /** Put a conversation on an agent, or on a model with its variant. */
   switchAgent?(input: { sessionID: string; agent: NonNullable<MissionExecution["agent"]> }): Promise<unknown>

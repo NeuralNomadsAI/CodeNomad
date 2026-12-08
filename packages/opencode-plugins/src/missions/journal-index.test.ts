@@ -10,10 +10,27 @@ import { isCoordinatorNotificationReport } from "./native-report-provenance"
 import { missionWorkRemains } from "../opencode/missions/lifetime"
 import { fixture, seedCrossMission, step, type HistoryFixture } from "./journal-history-fixture"
 import { MISSION_SUMMARY_OBJECTIVE, missionSummary } from "./mission-summary"
+import { runMissionExclusive } from "./exclusive"
 
 // `shared` and `settledBeyondHistory` come from the deterministic cross-mission test.
 const coverage = { purged: 0, interrupted: 0, activations: 0, foreign: 0, failed: 0, unconfirmed: 0, ties: 0, damaged: 0, open: 0, shared: 0, settledBeyondHistory: 0 }
 const RANDOM_COVERAGE = ["purged", "interrupted", "activations", "foreign", "failed", "unconfirmed", "ties", "damaged", "open"] as const
+
+test("expired context reads leave the journal untouched once the append lane clears", async () => {
+  const f = fixture(1)
+  let release!: () => void
+  const stalled = new Promise<void>(resolve => { release = resolve })
+  const active = runMissionExclusive(`append:${f.journal.projectToken}`, () => stalled)
+  const abort = new AbortController()
+  const hints = f.journal.readHints(() => assert.fail("Expired context must skip index work"), abort.signal)
+  const range = f.journal.missionProjection("msn_expired", abort.signal)
+  abort.abort()
+  release()
+  await active
+  await assert.rejects(hints, { name: "AbortError" })
+  await assert.rejects(range, { name: "AbortError" })
+  assert.equal(f.fullScans(), 0)
+})
 
 function capture(index: MissionIndexHints, sessions: readonly string[]) {
   return { aggregate: index.aggregate(), open: index.openIDs(), cleanups: index.cleanups(), summaries: index.summaries(),

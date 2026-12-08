@@ -85,6 +85,11 @@ cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-j
 node scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-binary>
 ```
 
+`node scripts/test-session-concurrency-native.mjs <cli>` holds 48 native
+turns across four projects at the fake provider, then checks native settlement
+and counts retry events independently on the daemon and Rust relay. Build the
+bundled plugins first.
+
 `RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
 With `CARGO_TARGET_DIR` set, both debug binaries are read from that directory.
 Otherwise the server uses `packages/server-rs/target/debug` and the launcher uses

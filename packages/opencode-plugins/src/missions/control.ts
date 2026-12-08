@@ -159,7 +159,7 @@ export class MissionControl {
    * write or native effect. Isolated passage journals hold one mission: their
    * snapshot serves instead.
    */
-  private async hintedMissions(pick: (hints: MissionIndexHints) => string[]): Promise<{
+  private async hintedMissions(pick: (hints: MissionIndexHints) => string[], signal?: AbortSignal): Promise<{
     missions: MissionMap[]; controlUnavailable: boolean; notificationUnavailable: boolean
   }> {
     if (this.options.storage.isolated) {
@@ -169,10 +169,11 @@ export class MissionControl {
     const { ids, controlUnavailable, notificationUnavailable } = await this.journal.readHints(hints => {
       const { controlUnavailable, notificationUnavailable } = hints.aggregate()
       return { ids: pick(hints), controlUnavailable, notificationUnavailable }
-    })
+    }, signal)
     const missions: MissionMap[] = []
     for (const missionID of ids) {
-      const { mission } = await this.journal.missionProjection(missionID)
+      signal?.throwIfAborted()
+      const { mission } = await this.journal.missionProjection(missionID, signal)
       if (!mission) continue
       if (controlUnavailable) mission.controlUnavailable = true
       if (notificationUnavailable) mission.notificationUnavailable = true
@@ -392,8 +393,8 @@ export class MissionControl {
   }
 
   /** `hintedMissions` for one session's selection: exactly `missionID`'s range, else the missions naming the session. */
-  private async hintedSelection(sessionID: string, missionID?: string): Promise<Pick<MissionSnapshot, "missions">> {
-    return this.hintedMissions(hints => missionID ? [missionID] : hints.refs(sessionID).map(ref => ref.missionID))
+  private async hintedSelection(sessionID: string, missionID?: string, signal?: AbortSignal): Promise<Pick<MissionSnapshot, "missions">> {
+    return this.hintedMissions(hints => missionID ? [missionID] : hints.refs(sessionID).map(ref => ref.missionID), signal)
   }
 
   /** A completed native decision readout: the coordinator's own decision, or the human's proven answer. */
@@ -1861,10 +1862,11 @@ export class MissionControl {
   /** The per-turn context of an active mission's actor, and whether it coordinates
    * that mission. From hints: a missed foreign write withholds the context until
    * the next rebuild, never grants anything (every tool re-selects authoritatively). */
-  async contextFor(sessionID: string): Promise<{ instruction: string; coordinator: boolean; missionID: string; paused: boolean
+  async contextFor(sessionID: string, signal?: AbortSignal): Promise<{ instruction: string; coordinator: boolean; missionID: string; paused: boolean
     /** The actor's admitted placement, which its native descendants must share. */
     placement: { projectID: string; location: MissionLocation } } | undefined> {
-    const mission = this.membership(await this.hintedSelection(sessionID), sessionID)
+    const mission = this.membership(await this.hintedSelection(sessionID, undefined, signal), sessionID)
+    signal?.throwIfAborted()
     if (!mission || mission.status !== "active") return undefined
     const actor = mission.actors.find(candidate => candidate.sessionId === sessionID)
     if (!actor) return undefined

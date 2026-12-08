@@ -116,6 +116,41 @@ test("project controls preserve each actual native caller and return the origina
   assert.equal(calls.length, before + 1)
 })
 
+test("a stalled Mission context read releases the turn and cannot edit the expired request", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  let release!: (value: unknown) => void
+  const pending = new Promise(resolve => { release = resolve })
+  let started!: (signal: AbortSignal) => void
+  const reading = new Promise<AbortSignal>(resolve => { started = resolve })
+  const registration = { dispose: async () => {} }
+  const event = { sessionID: "ses_coordinator", system: [] as unknown[], tools: { mission_delegate: {} } }
+  let hook!: (input: typeof event) => Promise<void>
+  const dispose = await setupMissionsBusiness({
+    tool: { transform: async () => registration },
+    session: { hook: async (_name: string, callback: typeof hook) => { hook = callback; return registration } },
+  } as never, async sessionID => ({
+    control: { contextFor: (_sessionID: string, signal: AbortSignal) => {
+      started(signal)
+      return pending
+    } } as never,
+    readSessionID: sessionID, current() {}, beforeTool: async () => {},
+  }))
+  const running = hook(event)
+  const signal = await reading
+  try {
+    t.mock.timers.tick(2_000)
+    const settled = await Promise.race([running.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))])
+    assert.equal(settled, true, "the native request proceeds while the context read is still outstanding")
+    assert.equal(signal.aborted, true)
+    await dispose()
+  } finally {
+    release({ instruction: "Expired instruction", coordinator: true, missionID: "msn_held", paused: false })
+    await running
+  }
+  assert.deepEqual(event.system, [])
+  assert.deepEqual(event.tools, { mission_delegate: {} })
+})
+
 test("registers project tools, typed snapshot RPC, and role context", async () => {
   const values = new Map<string, unknown>()
   const tools: Array<{ name: string; execute(input: unknown, context: any): Promise<{ content: string }> }> = []
