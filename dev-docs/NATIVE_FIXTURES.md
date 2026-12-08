@@ -54,19 +54,38 @@ discarding the profile and exiting.
   returns an async unsubscribe function. Event callbacks run in order, independently of
   heartbeat replies. `fixture.client` is the direct OpenCode
   Promise client; its transport admits directory selectors only inside the fixture root.
-  `fixture.requests` records synthetic provider requests.
+  `fixture.requests` records synthetic model request bodies; `requestKind(body)` reads their
+  optional request kind. `fixture.providerRequests` records the method and path of every
+  request to the loopback provider.
   `fixture.signal` cancels waits and native requests when teardown starts. The callback and any
   in-flight event handlers get a bounded wait before the profile is discarded. Handler errors
   can fail the fixture during that wait even if the main callback succeeded. An empty guard
   file blocks late writes until that work settles or the process exits. Cleanup retries transient
   locks and reports any profile it cannot remove.
-- `prepare({ root, configDirectory, signal })` can create files and return OpenCode
+- `prepare({ root, configDirectory, signal, env })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
   `fixturePluginAssets` selects assets prepared under the private fixture root.
+- `git: false` leaves the fixture root markerless; `noGit: true` gives both owned
+  processes a private PATH containing the forge stubs and no Git. Fixture setup
+  may still use the isolated Git environment supplied to `prepare`.
+- `quota(req, res)` answers loopback quota reads from the Rust backend; without a
+  handler the fixture returns 404. The Rust transport maps upstream provider hosts
+  and paths to the fixture's HTTP server;
+  any allowed redirect stays on that loopback origin. `loopbackProviders` admits
+  named providers alongside the built-in synthetic provider and points their model
+  requests at the loopback recorder while retaining settings from private config files.
+- `onNativeRequest(req, res, url)` observes or gates an already attested relay
+  request. Keep each hold bounded and release it in teardown.
+  Return an inspection callback `(status, body)` to observe a response of up to
+  16 KiB before the backend can discard it.
+  `beforeNativeEventChunk()` can hold delivery on that relay's native event stream.
+  `restartServer()` renews the Rust backend and its subscriptions in the
+  same profile while the private OpenCode process stays up. `routeTrace: true`
+  enables diagnostic timing and synchronization lines through `serverStdout()`.
 - `catalog` selects a loopback integration release server for positional fixtures.
   Supply a deterministic server, such as `startCatalog` in `scripts/fixtures/fake-integration/product.mjs`.
   Without a loopback release server, the Rust release monitor stays offline and
@@ -75,8 +94,7 @@ discarding the profile and exiting.
   authenticated Rust backend with an independent identity, data directory and daemon relay;
   `stop()` closes that backend's relay and process. `distinctBackendConfig: true` tests
   discovery against an already-running daemon with different configuration paths.
-- `onNativeRequest(method, url, request)` can observe or hold an attested Rust request before
-  forwarding it to the private daemon. Keep each hold bounded and release it in teardown. `fetchNative` uses the
+- `fetchNative` uses the
   same owned, location-bounded transport as the SDK. Native event streams follow the subscriber's
   abort signal; ordinary requests use a total deadline. `registerService()` publishes the attested
   daemon in the fixture's private service-registration directory for host discovery.
@@ -127,6 +145,30 @@ execution and keep co-located tools available. A private PATH entry takes preced
 OpenCode names found beside the system or developer tools. These executables live under the
 fixture's temporary directory, which must allow execution and which the Rune live launcher
 discards after each run. PATH entries must be free of the platform's PATH delimiter.
+
+### Workspace and session fixtures
+
+Run each workspace fixture separately with
+`npm run test:native:<name> -- <absolute-path-to-private-opencode-binary>`.
+
+| Area | Fixture names |
+|---|---|
+| Workspace and Git | `git-degraded`, `git-init`, `temporary-workspaces`, `worktree-management`, `worktree-families` |
+| Usage and accounts | `service-usage`, `provider-usage`, `usage-settings`, `provider-account-selection` |
+| Sessions | `session-goal`, `session-environment`, `session-permission-mode`, `permission-receipts`, `pruning-location-ready` |
+
+Build the bundled plugin assets before running `pruning-location-ready`. Pass
+`--part-rows` after the executable to check the split-part storage format.
+
+Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml git_fallback_`
+alongside `test:native:git-degraded`. The Rust tests check warm display fallback
+and strict ownership under Git's dubious-ownership refusal and a custom discovery
+ceiling, plus filesystem-only linked-checkout identity with Git missing.
+
+The native `test:native:session-environment` fixture reserves its private temp
+paths. Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml session_shell_dispatches_profile_temp_overrides`
+to check that the production proxy forwards profile temp overrides on each
+session's next shell send and restores inherited values when cleared.
 
 ### Plugins, integrations and settings
 

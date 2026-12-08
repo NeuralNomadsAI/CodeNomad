@@ -247,106 +247,104 @@ pub(crate) fn build_from(
             inset: switch_inset,
         }
     };
-    let metrics = Metrics {
-        button: Some(BySize {
-            mini: ButtonMetrics {
-                height: t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
-                padding_x: pad_sm,
-                radius: button_radius,
-                icon: icon_sm,
-            },
-            small: ButtonMetrics {
-                height: t.length(Length::ControlSmall).px(),
-                padding_x: pad_sm,
-                radius: button_radius,
-                icon: icon_md,
-            },
-            regular: ButtonMetrics {
-                height: t.length(Length::Control).px(),
-                padding_x: pad_md,
-                radius: button_radius,
-                icon: icon_md,
-            },
-            large: ButtonMetrics {
-                height: t.length(Length::TouchCompact).px(),
-                padding_x: pad_md,
-                radius: button_radius,
-                icon: icon_lg,
-            },
-            extra_large: ButtonMetrics {
-                height: t.length(Length::TouchTarget).px(),
-                padding_x: pad_lg,
-                radius: button_radius,
-                icon: icon_lg,
-            },
-        }),
-        icon_button: Some(BySize {
-            mini: IconButtonMetrics {
-                size: t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
-                radius: button_radius,
-                icon: icon_sm,
-            },
-            small: IconButtonMetrics {
-                size: t.length(Length::IconButton).px(),
-                radius: button_radius,
-                icon: icon_md,
-            },
-            regular: IconButtonMetrics {
-                size: t.length(Length::Control).px(),
-                radius: button_radius,
-                icon: icon_md,
-            },
-            large: IconButtonMetrics {
-                size: t.length(Length::TouchCompact).px(),
-                radius: button_radius,
-                icon: icon_lg,
-            },
-            extra_large: IconButtonMetrics {
-                size: t.length(Length::TouchTarget).px(),
-                radius: button_radius,
-                icon: icon_lg,
-            },
-        }),
-        // Circular thumb (knob_width == knob_height) inside a capsule track, matching switches.css.
-        switch: Some(BySize {
-            mini: switch(t.length(Length::Control).px(), t.space(Space::Lg).px()),
-            small: switch(
-                t.length(Length::TouchCompact).px(),
-                t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
-            ),
-            regular: switch(
-                t.length(Length::Selector).px(),
-                t.length(Length::ControlSmall).px(),
-            ),
-            large: switch(
-                t.length(Length::TouchTarget).px(),
-                t.length(Length::Control).px(),
-            ),
-            extra_large: switch(
-                t.length(Length::TouchTarget).px() + t.space(Space::Sm).px(),
-                t.length(Length::TouchCompact).px(),
-            ),
-        }),
-        // Keep the 1px inset focus ring so full-width fields inside scroll clips stay unclipped.
-        field: Some(FieldMetrics {
-            height: t.length(Length::Control).px(),
-            large_height: t.length(Length::TouchCompact).px(),
+    let mut metrics = Metrics::default();
+    metrics.button = Some(BySize {
+        mini: ButtonMetrics {
+            height: t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
             padding_x: pad_sm,
-            radius: radius.md,
-            focus_width: 1.0,
-            focus_offset: -1.0,
-        }),
-        text_area: Some(TextAreaMetrics {
-            style: t.text(TextRole::Body),
-            padding: pad_sm,
-        }),
-        checkbox: Some(CheckboxColors {
-            fill: c("accent-primary"),
-            border: c("accent-primary"),
-            mark: c("text-on-accent"),
-        }),
-        ..Metrics::default()
-    };
+            radius: button_radius,
+            icon: icon_sm,
+        },
+        small: ButtonMetrics {
+            height: t.length(Length::ControlSmall).px(),
+            padding_x: pad_sm,
+            radius: button_radius,
+            icon: icon_md,
+        },
+        regular: ButtonMetrics {
+            height: t.length(Length::Control).px(),
+            padding_x: pad_md,
+            radius: button_radius,
+            icon: icon_md,
+        },
+        large: ButtonMetrics {
+            height: t.length(Length::TouchCompact).px(),
+            padding_x: pad_md,
+            radius: button_radius,
+            icon: icon_lg,
+        },
+        extra_large: ButtonMetrics {
+            height: t.length(Length::TouchTarget).px(),
+            padding_x: pad_lg,
+            radius: button_radius,
+            icon: icon_lg,
+        },
+    });
+    metrics.icon_button = Some(BySize {
+        mini: IconButtonMetrics {
+            size: t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
+            radius: button_radius,
+            icon: icon_sm,
+        },
+        small: IconButtonMetrics {
+            size: t.length(Length::IconButton).px(),
+            radius: button_radius,
+            icon: icon_md,
+        },
+        regular: IconButtonMetrics {
+            size: t.length(Length::Control).px(),
+            radius: button_radius,
+            icon: icon_md,
+        },
+        large: IconButtonMetrics {
+            size: t.length(Length::TouchCompact).px(),
+            radius: button_radius,
+            icon: icon_lg,
+        },
+        extra_large: IconButtonMetrics {
+            size: t.length(Length::TouchTarget).px(),
+            radius: button_radius,
+            icon: icon_lg,
+        },
+    });
+    // Circular thumb (knob_width == knob_height) inside a capsule track, matching switches.css.
+    metrics.switch = Some(BySize {
+        mini: switch(t.length(Length::Control).px(), t.space(Space::Lg).px()),
+        small: switch(
+            t.length(Length::TouchCompact).px(),
+            t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
+        ),
+        regular: switch(
+            t.length(Length::Selector).px(),
+            t.length(Length::ControlSmall).px(),
+        ),
+        large: switch(
+            t.length(Length::TouchTarget).px(),
+            t.length(Length::Control).px(),
+        ),
+        extra_large: switch(
+            t.length(Length::TouchTarget).px() + t.space(Space::Sm).px(),
+            t.length(Length::TouchCompact).px(),
+        ),
+    });
+    // Keep the 1px inset focus ring so full-width fields inside scroll clips stay unclipped.
+    metrics.field = Some(FieldMetrics {
+        height: t.length(Length::Control).px(),
+        large_height: t.length(Length::TouchCompact).px(),
+        padding_x: pad_sm,
+        radius: radius.md,
+        focus_width: 1.0,
+        focus_offset: -1.0,
+    });
+    metrics.text_area = Some(TextAreaMetrics {
+        style: t.text(TextRole::Body),
+        padding: pad_sm,
+    });
+    metrics.checkbox = Some(CheckboxColors {
+        fill: c("accent-primary"),
+        border: c("accent-primary"),
+        mark: c("text-on-accent"),
+    });
     Kit {
         dark,
         c: palette,
