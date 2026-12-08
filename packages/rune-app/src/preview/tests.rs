@@ -585,7 +585,7 @@ fn floating_preview_leaves_the_conversation_returns_on_toggle_and_closing_it_clo
     );
     floating.frame(0.0);
     let tree = floating.accessibility_json().to_string();
-    assert!(tree.contains("Floating window"), "{tree}");
+    assert!(tree.contains("Dock in conversation"), "{tree}");
     floating.update(detached::closed);
     assert!(!detached::is_detached(&floating.state, "direct-session"));
     assert!(
