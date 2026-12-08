@@ -1,5 +1,5 @@
 use super::placement::{
-    directory, family, inactive, member_owner, move_members, native_move, no_unexpected_descendants, sessions,
+    FamilyIndex, directory, inactive, member_owner, move_members, native_move, no_unexpected_descendants, sessions,
     sessions_at, within,
 };
 use super::{
@@ -22,7 +22,7 @@ pub(super) async fn no_blockers(
     target: &Tree,
     catalogue: &Catalogue,
     allow_owned: bool,
-) -> Result<(), Error> {
+) -> Result<Vec<Value>, Error> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
     no_blockers_at(app, &endpoint, target, catalogue, allow_owned, deadline).await
@@ -35,7 +35,7 @@ async fn no_blockers_at(
     catalogue: &Catalogue,
     allow_owned: bool,
     deadline: tokio::time::Instant,
-) -> Result<(), Error> {
+) -> Result<Vec<Value>, Error> {
     // Check every native location and project without artificial daemon-wide count caps,
     // matching TS `routes/worktrees.ts:309-354`, pinned to one daemon endpoint and one overall deadline.
     let locations =
@@ -61,10 +61,11 @@ async fn no_blockers_at(
     for chunk in directories.chunks(16) {
         let checks = chunk.iter().map(|directory| async move {
             let query = [("location[directory]", directory.as_str())];
-            for resource in ["/api/shell", "/api/pty"] {
-                let list =
-                    native_at_deadline(app, endpoint, Method::GET, resource, &query, None, 1024 * 1024, deadline)
-                        .await?;
+            let (shells, ptys) = tokio::try_join!(
+                native_at_deadline(app, endpoint, Method::GET, "/api/shell", &query, None, 1024 * 1024, deadline),
+                native_at_deadline(app, endpoint, Method::GET, "/api/pty", &query, None, 1024 * 1024, deadline),
+            )?;
+            for list in [shells, ptys] {
                 let list = list["data"].as_array().ok_or_else(|| native_error())?;
                 for row in list {
                     if row["status"] == "running" && within(target, row["cwd"].as_str().ok_or_else(|| native_error())?)
@@ -84,14 +85,25 @@ async fn no_blockers_at(
     for row in projects {
         project_ids.insert(row["id"].as_str().filter(|r| crate::opencode::valid_id(r)).ok_or_else(|| native_error())?);
     }
+    let project_list: Vec<&str> = project_ids.into_iter().collect();
     let mut session_ids = Vec::new();
-    for project in project_ids {
-        for row in sessions_at(app, endpoint, project, deadline).await? {
-            let dir = row["location"]["directory"].as_str().ok_or_else(|| native_error())?;
-            if within(target, dir) && !(allow_owned && project == catalogue.project) {
-                return Err(conflict("A session still owns the checkout"));
+    let mut current_project_rows = Vec::new();
+    for chunk in project_list.chunks(8) {
+        let reads = chunk.iter().map(|&project| async move {
+            let rows = sessions_at(app, endpoint, project, deadline).await?;
+            Ok::<(&str, Vec<Value>), Error>((project, rows))
+        });
+        for (project, rows) in futures_util::future::try_join_all(reads).await? {
+            for row in &rows {
+                let dir = row["location"]["directory"].as_str().ok_or_else(|| native_error())?;
+                if within(target, dir) && !(allow_owned && project == catalogue.project) {
+                    return Err(conflict("A session still owns the checkout"));
+                }
+                session_ids.push(row_id(row)?.to_owned());
             }
-            session_ids.push(row_id(&row)?.to_owned());
+            if project == catalogue.project {
+                current_project_rows = rows;
+            }
         }
     }
     for chunk in session_ids.chunks(16) {
@@ -107,7 +119,7 @@ async fn no_blockers_at(
         });
         futures_util::future::try_join_all(checks).await?;
     }
-    Ok(())
+    Ok(current_project_rows)
 }
 
 #[derive(Deserialize)]
@@ -198,9 +210,8 @@ pub(super) async fn remove_owned(
         clean(cat.get(&slug)?).await?;
     }
     trace("first native blocker inventory");
-    no_blockers(&app, cat.get(&slug)?, &cat, true).await?;
+    let rows = no_blockers(&app, cat.get(&slug)?, &cat, true).await?;
     trace("read evacuation sessions");
-    let rows = sessions(&app, &cat.project).await?;
     let mut families = evacuation_families(&rows, cat.get(&slug)?)?;
     let mut admitted = match evacuation_paths(&cat, cat.get(&slug)?, &families) {
         Ok(paths) => paths,
@@ -251,12 +262,15 @@ pub(super) async fn remove_owned(
     let cat = fresh;
     let target = cat.get(&slug)?;
     let root = cat.get("root")?;
-    let families = evacuation_families(&sessions(&app, &cat.project).await?, target)?;
+    let rows = sessions(&app, &cat.project).await?;
+    let families = evacuation_families(&rows, target)?;
     let needed = evacuation_paths(&cat, target, &families)?;
     if !fence::covered(&admitted, &needed) {
         return Err(conflict("Session worktrees changed before deletion"));
     }
-    no_blockers(&app, target, &cat, true).await?;
+    if !families.is_empty() {
+        let _ = no_blockers(&app, target, &cat, true).await?;
+    }
     let mut moved = Vec::new();
     let mut moved_owners = Vec::new();
     let mut final_endpoint = None;
@@ -277,7 +291,7 @@ pub(super) async fn remove_owned(
         }
         let final_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         let endpoint = app.native.acquire(final_deadline).await.map_err(|_| native_error())?;
-        no_blockers_at(&app, &endpoint, target, &cat, false, final_deadline).await?;
+        let _ = no_blockers_at(&app, &endpoint, target, &cat, false, final_deadline).await?;
         let remaining = final_deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             return Err(native_error());
@@ -373,13 +387,14 @@ pub(super) async fn remove_owned(
 }
 
 fn evacuation_families(rows: &[Value], target: &Tree) -> Result<Vec<Vec<Value>>, Error> {
+    let index = FamilyIndex::new(rows);
     let mut families = Vec::new();
     let mut found = HashSet::new();
     for row in rows {
         if within(target, directory(row)?) {
-            let (id, members) = family(rows, row_id(row)?)?;
-            if found.insert(id) {
-                families.push(members);
+            let id = index.root_of(row_id(row)?)?;
+            if found.insert(id.clone()) {
+                families.push(index.collect_from_root(&id)?);
             }
         }
     }

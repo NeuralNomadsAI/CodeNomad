@@ -93,42 +93,70 @@ pub(super) fn directory(row: &Value) -> Result<&str, Error> {
         .ok_or_else(|| native_error())
 }
 
-pub fn family(rows: &[Value], session: &str) -> Result<(String, Vec<Value>), Error> {
-    let lookup: HashMap<_, _> = rows.iter().filter_map(|r| Some((r["id"].as_str()?, r))).collect();
-    let parents = |mut id: String| {
+pub(super) struct FamilyIndex<'a> {
+    lookup: HashMap<&'a str, &'a Value>,
+    children: HashMap<&'a str, Vec<&'a Value>>,
+}
+
+impl<'a> FamilyIndex<'a> {
+    pub(super) fn new(rows: &'a [Value]) -> Self {
+        let mut lookup = HashMap::with_capacity(rows.len());
+        let mut children: HashMap<&'a str, Vec<&'a Value>> = HashMap::new();
+        for row in rows {
+            if let Some(id) = row["id"].as_str() {
+                lookup.insert(id, row);
+            }
+            if let Some(parent) = row["parentID"].as_str() {
+                children.entry(parent).or_default().push(row);
+            }
+        }
+        Self { lookup, children }
+    }
+
+    pub(super) fn root_of(&self, session: &str) -> Result<String, Error> {
+        if !self.lookup.contains_key(session) {
+            return Err(error(Status::NOT_FOUND, "Session not found in project"));
+        }
+        let mut id = session;
         let mut visited = HashSet::new();
-        for depth in 0..64 {
-            if !visited.insert(id.clone()) {
+        for _ in 0..64 {
+            if !visited.insert(id) {
                 return Err(conflict("Session family contains a cycle"));
             }
-            let row = lookup.get(id.as_str()).ok_or_else(|| conflict("Session family is incomplete"))?;
-            let Some(parent) = row["parentID"].as_str() else { return Ok((id, depth)) };
-            id = parent.into();
+            let row = self.lookup.get(id).ok_or_else(|| conflict("Session family is incomplete"))?;
+            let Some(parent) = row["parentID"].as_str() else { return Ok(id.to_owned()) };
+            id = parent;
         }
         Err(conflict("Session family exceeds the placement limit"))
-    };
-    if !lookup.contains_key(session) {
-        return Err(error(Status::NOT_FOUND, "Session not found in project"));
     }
-    let (root, _) = parents(session.to_owned())?;
-    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
-    for row in rows {
-        if let Some(parent) = row["parentID"].as_str() {
-            children.entry(parent).or_default().push(row);
+
+    pub(super) fn collect_from_root(&self, root: &str) -> Result<Vec<Value>, Error> {
+        let root_row = self.lookup.get(root).ok_or_else(native_error)?;
+        let mut next = std::collections::VecDeque::from([(*root_row, 0)]);
+        let mut seen = HashSet::from([root]);
+        let mut members = Vec::new();
+        while let Some((row, depth)) = next.pop_front() {
+            if depth == 64 {
+                return Err(conflict("Session family exceeds the placement limit"));
+            }
+            if let Some(kids) = self.children.get(row_id(row)?) {
+                for &child in kids {
+                    let cid = row_id(child)?;
+                    if seen.insert(cid) {
+                        next.push_back((child, depth + 1));
+                    }
+                }
+            }
+            members.push(row.clone());
         }
+        Ok(members)
     }
-    let root_row = lookup.get(root.as_str()).ok_or_else(native_error)?;
-    let mut next = std::collections::VecDeque::from([(*root_row, 0)]);
-    let mut members = Vec::new();
-    while let Some((row, depth)) = next.pop_front() {
-        if depth == 64 {
-            return Err(conflict("Session family exceeds the placement limit"));
-        }
-        if let Some(children) = children.remove(row_id(row)?) {
-            next.extend(children.into_iter().map(|child| (child, depth + 1)));
-        }
-        members.push(row.clone());
-    }
+}
+
+pub fn family(rows: &[Value], session: &str) -> Result<(String, Vec<Value>), Error> {
+    let index = FamilyIndex::new(rows);
+    let root = index.root_of(session)?;
+    let members = index.collect_from_root(&root)?;
     Ok((root, members))
 }
 
@@ -152,11 +180,18 @@ pub(super) async fn native_move(app: &App, id: &str, where_to: &str) -> Result<(
 /// sits at a different directory, preserving `members` ancestry order inside every group.
 pub(super) fn same_location_groups<'a>(members: &'a [Value]) -> Result<Vec<(&'a Value, Vec<&'a Value>)>, Error> {
     let mut by_id = HashMap::with_capacity(members.len());
-    for member in members {
-        by_id.insert(row_id(member)?, directory(member)?);
+    let mut children: HashMap<&'a str, Vec<(usize, &'a str, &'a str)>> = HashMap::new();
+    for (idx, member) in members.iter().enumerate() {
+        let id = row_id(member)?;
+        let dir = directory(member)?;
+        by_id.insert(id, dir);
+        if let Some(parent) = member["parentID"].as_str() {
+            children.entry(parent).or_default().push((idx, id, dir));
+        }
     }
     let mut groups = Vec::new();
-    for root in members {
+    for (root_idx, root) in members.iter().enumerate() {
+        let root_id = row_id(root)?;
         let root_dir = directory(root)?;
         let parent_same_dir = root["parentID"]
             .as_str()
@@ -165,25 +200,21 @@ pub(super) fn same_location_groups<'a>(members: &'a [Value]) -> Result<Vec<(&'a 
         if parent_same_dir {
             continue;
         }
-        let mut covered = HashSet::from([row_id(root)?]);
-        loop {
-            let mut grew = false;
-            for member in members {
-                let id = row_id(member)?;
-                if !covered.contains(id)
-                    && directory(member)? == root_dir
-                    && member["parentID"].as_str().is_some_and(|parent| covered.contains(parent))
-                {
-                    covered.insert(id);
-                    grew = true;
+        let mut indices = vec![root_idx];
+        let mut stack = vec![root_id];
+        let mut covered = HashSet::from([root_id]);
+        while let Some(current) = stack.pop() {
+            if let Some(kids) = children.get(current) {
+                for &(kid_idx, kid_id, kid_dir) in kids {
+                    if kid_dir == root_dir && covered.insert(kid_id) {
+                        indices.push(kid_idx);
+                        stack.push(kid_id);
+                    }
                 }
             }
-            if !grew {
-                break;
-            }
         }
-        let group =
-            members.iter().filter(|member| row_id(member).ok().is_some_and(|id| covered.contains(id))).collect();
+        indices.sort_unstable();
+        let group = indices.into_iter().map(|i| &members[i]).collect();
         groups.push((root, group));
     }
     Ok(groups)
@@ -331,6 +362,10 @@ pub(super) async fn move_members(
     let mut invalidation = None;
     let operation = async {
         for (index, (root, group)) in groups.iter().enumerate() {
+            let root_already_placed = directory(root)? == target.service;
+            if index > 0 && root_already_placed {
+                continue;
+            }
             let checked = catalogue(app, w, false).await?;
             if checked.project != cat.project
                 || !checked.get(&target.slug).is_ok_and(|current| {
@@ -354,7 +389,7 @@ pub(super) async fn move_members(
             if !crate::sessions::permission_mode::workspace_current(app, w) {
                 return Err(conflict("Workspace changed"));
             }
-            if directory(root)? == target.service {
+            if root_already_placed {
                 continue;
             }
             invalidation.get_or_insert_with(|| blocking_invalidation(app));

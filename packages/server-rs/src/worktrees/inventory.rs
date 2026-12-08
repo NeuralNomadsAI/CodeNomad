@@ -614,72 +614,84 @@ async fn verify_sibling_checkouts(
 
 async fn project_trees(
     scope: &Path,
-    local_root: &Path,
+    local: &Physical,
     native_dir: &str,
     tail: &Path,
     verified_roots: Vec<(String, PathBuf, String, Physical)>,
     phases: &mut ScanPhases,
 ) -> Result<Vec<Tree>, Error> {
     phases.enter(Phase::Project);
+    let local_common = local.clone();
+    let common_live = inventory_read(move || local_common.live_common()).await.map_err(|_| native_error())?;
     let repo_layouts: Arc<Vec<Physical>> =
         Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
+    let tail_empty = tail.as_os_str().is_empty();
     Ok(scan::bounded(verified_roots, |(service_root, root, meta, check)| {
-        let (repo_layouts, opened) = (repo_layouts.clone(), root == local_root);
+        let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
+        let shares_common = common_live
+            && check.common == local.common
+            && check.common_id == local.common_id
+            && check.stamp[0] == local.stamp[0];
         async move {
             let service_root = service_root.as_str();
             let meta = meta.as_str();
-            let projected = if tail.as_os_str().is_empty() { root.clone() } else { root.join(tail) };
+            let projected = if tail_empty { root.clone() } else { root.join(tail) };
             let (check, tree_path, id, projected_link, nested_missing) = {
                 let root = root.clone();
                 let projected = projected.clone();
                 let scope = scope.to_path_buf();
                 match inventory_read(move || {
-                    if !check.live() {
+                    let is_live = if shares_common { check.live_with_verified_common() } else { check.live() };
+                    if !is_live {
                         // A layout that vanished mid-scan is omitted; a config change rejects the
                         // whole scan rather than publishing a partial inventory (TS `git-worktrees.ts:128-135`).
                         return if git_layout_gone(&root) { Ok(None) } else { Err(config_changed_error()) };
                     }
-                    let (tree_path, id, projected_link, nested_missing) = match dunce::canonicalize(&projected) {
-                        Ok(real) if real == projected && real.is_dir() => {
-                            match crate::files::directory_identity(&projected) {
-                                Ok(value) => (projected, Some(value), None, false),
-                                Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
-                                Err(_) => return Err(native_error()),
-                            }
-                        }
-                        // TS resolves a sibling worktree's symlinked projected subfolder and admits it
-                        // for media/history ownership when its target stays inside a verified worktree
-                        // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
-                        // When its target lies outside verified checkouts or outside `scope`, TS still
-                        // keeps the sibling checkout descriptor in `/worktrees` with
-                        // `nestedFolderMissing: false` (`native-worktrees.ts:159-181`) while ownership
-                        // refuses the foreign target.
-                        Ok(real) if !opened && real.is_dir() => {
-                            if real.starts_with(&scope)
-                                && let Some(target_layout) = repo_layouts
-                                    .iter()
-                                    .filter(|layout| real.starts_with(&layout.root))
-                                    .max_by_key(|layout| layout.root.as_os_str().len())
-                            {
-                                match crate::files::directory_identity(&real) {
-                                    Ok(value) => (
-                                        projected.clone(),
-                                        None,
-                                        Some(Box::new((projected, real, target_layout.clone(), value))),
-                                        false,
-                                    ),
-                                    Err(_) => return Ok(None),
+                    let (tree_path, id, projected_link, nested_missing) = if tail_empty {
+                        (projected, Some(check.root_id.clone()), None, false)
+                    } else {
+                        match dunce::canonicalize(&projected) {
+                            Ok(real) if real == projected && real.is_dir() => {
+                                match crate::files::directory_identity(&projected) {
+                                    Ok(value) => (projected, Some(value), None, false),
+                                    Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
+                                    Err(_) => return Err(native_error()),
                                 }
-                            } else {
-                                (projected, None, None, false)
                             }
+                            // TS resolves a sibling worktree's symlinked projected subfolder and admits it
+                            // for media/history ownership when its target stays inside a verified worktree
+                            // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
+                            // When its target lies outside verified checkouts or outside `scope`, TS still
+                            // keeps the sibling checkout descriptor in `/worktrees` with
+                            // `nestedFolderMissing: false` (`native-worktrees.ts:159-181`) while ownership
+                            // refuses the foreign target.
+                            Ok(real) if !opened && real.is_dir() => {
+                                if real.starts_with(&scope)
+                                    && let Some(target_layout) = repo_layouts
+                                        .iter()
+                                        .filter(|layout| real.starts_with(&layout.root))
+                                        .max_by_key(|layout| layout.root.as_os_str().len())
+                                {
+                                    match crate::files::directory_identity(&real) {
+                                        Ok(value) => (
+                                            projected.clone(),
+                                            None,
+                                            Some(Box::new((projected, real, target_layout.clone(), value))),
+                                            false,
+                                        ),
+                                        Err(_) => return Ok(None),
+                                    }
+                                } else {
+                                    (projected, None, None, false)
+                                }
+                            }
+                            Ok(real) if !opened && (real.is_file() || !root.starts_with(&scope)) => {
+                                (projected, None, None, true)
+                            }
+                            Ok(_) if !opened => return Ok(None),
+                            Ok(_) => return Err(conflict("Projected worktree directory is not physically owned")),
+                            Err(_) => (projected, None, None, true),
                         }
-                        Ok(real) if !opened && (real.is_file() || !root.starts_with(&scope)) => {
-                            (projected, None, None, true)
-                        }
-                        Ok(_) if !opened => return Ok(None),
-                        Ok(_) => return Err(conflict("Projected worktree directory is not physically owned")),
-                        Err(_) => (projected, None, None, true),
                     };
                     Ok(Some((check, tree_path, id, projected_link, nested_missing)))
                 })
@@ -732,9 +744,11 @@ async fn verify_catalogue_stable(
     // The filesystem path still depends on shared, global and included Git
     // configuration. Recheck it and the individual layout stamps before publication.
     phases.enter(Phase::ConfigAfter);
+    let mut seen_layouts = HashSet::new();
     let layouts: Vec<Physical> = std::iter::once(local.clone())
         .chain(std::iter::once(main.clone()))
         .chain(checked.iter().map(|t| t.layout.clone()))
+        .filter(|layout| seen_layouts.insert((layout.root.clone(), layout.admin.clone())))
         .collect();
     let config_after_fut = async {
         let started = std::time::Instant::now();
@@ -745,11 +759,24 @@ async fn verify_catalogue_stable(
     };
     let final_live_fut = async {
         let started = std::time::Instant::now();
-        scan::bounded(layouts, |layout| async move {
-            if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
-                Ok(())
-            } else {
-                Err(config_changed_error())
+        let local_common = local.clone();
+        if !inventory_read(move || local_common.live_common()).await.map_err(|_| native_error())? {
+            return Err(config_changed_error());
+        }
+        let shared_common = (local.common.clone(), local.common_id.clone(), local.stamp[0].clone());
+        scan::bounded(layouts, |layout| {
+            let shares_common = layout.common == shared_common.0
+                && layout.common_id == shared_common.1
+                && layout.stamp[0] == shared_common.2;
+            async move {
+                let ok = inventory_read(
+                    move || {
+                        if shares_common { layout.live_with_verified_common() } else { layout.live() }
+                    },
+                )
+                .await
+                .map_err(|_| native_error())?;
+                if ok { Ok(()) } else { Err(config_changed_error()) }
             }
         })
         .await?;
@@ -806,7 +833,7 @@ async fn catalogue_in_at_timed(
             let verified_roots =
                 Box::pin(verify_sibling_checkouts(&ctx.scope, &local, &main, verifier, candidates, phases)).await?;
             let mut checked =
-                Box::pin(project_trees(&ctx.scope, &local.root, native_dir, tail, verified_roots, phases)).await?;
+                Box::pin(project_trees(&ctx.scope, &local, native_dir, tail, verified_roots, phases)).await?;
             phases.trees = checked.len();
             if !ctx.workspace_alive(w.id) {
                 return Err(crate::not_found());

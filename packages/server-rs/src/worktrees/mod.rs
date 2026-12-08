@@ -239,6 +239,16 @@ pub async fn event_ownership(
         Ok(Ok(None)) => return EventOwnership::NotOwned,
         Ok(Err(())) | Err(_) => return EventOwnership::Unavailable,
     };
+    event_ownership_resolved(app, w, endpoint, path).await
+}
+
+/// Same as [`event_ownership`] when the caller already resolved `directory` once for the event.
+pub async fn event_ownership_resolved(
+    app: &Shared,
+    w: &Workspace,
+    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    path: std::path::PathBuf,
+) -> EventOwnership {
     if path == w.path {
         return EventOwnership::Owned;
     }
@@ -253,6 +263,14 @@ pub async fn event_ownership(
             ownership::catalogue_owns_event_if_root_live(catalogue, w.path.clone(), path.clone(), external).await
     {
         return if owned { EventOwnership::Owned } else { EventOwnership::NotOwned };
+    }
+    // An external directory can never be owned by a proven, still-canonical non-Git workspace
+    // (whether Git is installed or absent). Avoid spawning `git rev-parse --show-toplevel` on
+    // every streaming event of other workspaces when an unrelated non-Git tab is open, while
+    // falling through to `root_only` (returning `Unavailable`) if the workspace was deleted,
+    // case-renamed, or replaced by a symlink/junction.
+    if external && ownership::strict_non_git_canonical(&w.path).await {
+        return EventOwnership::NotOwned;
     }
     match crate::automation::diagnostics::suppress(root_only(w)).await {
         Ok(Some(true)) => return if external { EventOwnership::NotOwned } else { EventOwnership::Owned },

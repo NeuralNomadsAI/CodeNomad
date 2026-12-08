@@ -17,7 +17,7 @@ pub use git_discovery::{common_directory, resolve_directory, within};
 use git_discovery::{
     head_cannot_name_repository, repository_root, shares_common_directory, shares_common_directory_strict,
 };
-pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_admin};
+pub(in crate::worktrees) use git_discovery::{strict_common_directory, strict_non_git_canonical, valid_git_head};
 pub(crate) use media_path::{
     catalogue_owns_event, catalogue_owns_event_if_root_live, directory_anchor, media_directory,
     media_directory_with_slot, resolve_media_path, resolve_media_path_checked,

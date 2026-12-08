@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    delivery::{deliver, route},
+    delivery::{deliver_with_resolved, route},
     routes::Routes,
 };
 use crate::{Shared, shared::panic_guard::Lock};
@@ -51,6 +51,7 @@ pub(super) enum JobWork {
         endpoint: Arc<crate::opencode::Endpoint>,
         received: (Instant, i64),
         directory: Option<Arc<str>>,
+        resolved_directory: Option<Arc<std::path::Path>>,
         foreign_workspace: bool,
         session_id: Option<Arc<str>>,
         app_generation: u64,
@@ -233,12 +234,13 @@ impl Lanes {
                             endpoint,
                             received,
                             directory,
+                            resolved_directory,
                             foreign_workspace,
                             session_id,
                             app_generation,
                         } => {
                             let _lease = job.lease;
-                            deliver(
+                            deliver_with_resolved(
                                 &app,
                                 &routes,
                                 workspace,
@@ -246,6 +248,7 @@ impl Lanes {
                                 endpoint,
                                 received,
                                 directory,
+                                resolved_directory,
                                 foreign_workspace,
                                 session_id,
                                 app_generation,
