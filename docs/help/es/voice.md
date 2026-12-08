@@ -38,7 +38,7 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
 2. En **Más acciones**, marca **Modo de dictado** (marcar cualquiera de los modos de voz cambia directamente a él y muestra su botón junto a **Más acciones**).
-3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales.
+3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Mantén pulsado el botón (o la barra espaciadora mientras el botón tenga el foco), habla y suelta para transcribir. Concede acceso al micrófono si se solicita. Cambiar de conversación o cerrar el cuadro de mensaje cancela el dictado.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
 Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.

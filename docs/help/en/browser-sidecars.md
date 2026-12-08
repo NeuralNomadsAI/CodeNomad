@@ -10,7 +10,7 @@ Iframe previews and SideCars refuse connections to CodeNomad's own listening add
 
 Service workers stay disabled in remote previews.
 
-Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in that session's web preview, on every client where previews are available. Through Remote Control when the host keeps web previews off, or on a client where previews are otherwise unavailable, such links keep their normal browser behavior. Ctrl+click (⌘-click on macOS) or middle-click opens the link in your browser instead.
+Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in your system browser, where the address refers to your device. To preview it on the project’s server, choose **Open web preview** and enter the URL there.
 
 Save any in-page work, including unsent form entries, before closing the preview. Closing ends the live page; moving a docked preview with **Open here** keeps it running.
 
@@ -20,11 +20,11 @@ Each tab saves its chat/preview choice; the session saves its shared URL, viewpo
 
 Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Reopening loads the saved address and history, not unsaved page work. Keep internal loading addresses private.
 
-Preview controls appear once the host and the remote project server confirm that previews are available.
+**Open web preview** stays visible for an active conversation. Remote preview access depends on the host’s policy.
 
 On desktop, remote previews behave like local ones: context menus, the clipboard, link dragging and downloads work, as do printing and page dialogs on Windows and Linux. An internal loading address copied from a link or printed with a page only opens on this computer while the preview is open. Camera, microphone, location and notifications stay denied. Save page work before closing.
 
-For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. Signing out of a paired browser clears its device cookie and revokes that device’s preview access. You can also end device access with [**Revoke** on the host](remote-control.md#paired-devices).
+For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off blocks access and ends active previews and their WebSockets. The **Open web preview** button stays visible. Signing out of a paired browser clears its device cookie and revokes that device’s preview access. You can also end device access with [**Revoke** on the host](remote-control.md#paired-devices).
 
 ## Shared sign-ins and automation boundaries {#signins-automation}
 

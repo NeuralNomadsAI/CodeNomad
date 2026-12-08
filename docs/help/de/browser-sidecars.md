@@ -10,7 +10,7 @@ Iframe-Vorschauen und SideCars verweigern Verbindungen zu den eigenen Listener-A
 
 Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
-Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn in der Web-Vorschau dieser Sitzung, auf jedem Client mit verfügbarer Vorschau. Über Remote Control, wenn der Host Web-Vorschauen deaktiviert hält, oder auf einem Client ohne verfügbare Vorschau behalten solche Links ihr normales Browser-Verhalten. Strg+Klick (⌘-Klick auf macOS) oder Mittelklick öffnet den Link stattdessen im Browser.
+Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn im Systembrowser. Dort verweist die Adresse auf Ihr Gerät. Für eine Vorschau auf dem Projektserver wählen Sie **Web-Vorschau öffnen** und geben die URL dort ein.
 
 Speichern Sie Arbeit auf der Seite, einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen. Beim Schließen endet die laufende Seite. Beim Verschieben einer angedockten Vorschau mit **Hier öffnen** bleibt sie geöffnet.
 
@@ -20,11 +20,11 @@ Jede Registerkarte speichert ihre Chat-/Vorschauwahl; die Sitzung speichert geme
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Schließen der Vorschau oder des Tabs, Trennen des Servers oder Beenden beendet die Live-Seite. Beim erneuten Öffnen werden Adresse und Verlauf geladen, ungespeicherte Eingaben gehen verloren. Halten Sie interne Ladeadressen privat.
 
-Die Vorschau-Bedienelemente erscheinen, sobald der Host und der Server des entfernten Projekts die Verfügbarkeit der Vorschau bestätigen.
+**Web-Vorschau öffnen** bleibt bei einer aktiven Unterhaltung sichtbar. Der Zugriff auf entfernte Vorschauen richtet sich nach der Richtlinie des Hosts.
 
 Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwischenablage, Link-Ziehen und Downloads funktionieren, unter Windows und Linux auch Drucken und Seitendialoge. Eine interne Ladeadresse, die aus einem Link kopiert oder mit einer Seite gedruckt wird, öffnet sich nur auf diesem Computer, solange die Vorschau geöffnet ist. Kamera, Mikrofon, Standort und Benachrichtigungen bleiben verweigert. Speichern Sie die Arbeit der Seite vor dem Schließen.
 
-Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten beendet Vorschauen und ihre WebSockets; beim Neuladen verschwindet **Web-Vorschau öffnen**. Die Abmeldung in einem gekoppelten Browser löscht sein Geräte-Cookie und entzieht dem Gerät den Vorschauzugriff. Über [**Widerrufen** auf dem Host](remote-control.md#paired-devices) können Sie auch den Gerätezugriff beenden.
+Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten sperrt den Zugriff und beendet laufende Vorschauen und ihre WebSockets. Die Schaltfläche **Web-Vorschau öffnen** bleibt sichtbar. Die Abmeldung in einem gekoppelten Browser löscht sein Geräte-Cookie und entzieht dem Gerät den Vorschauzugriff. Über [**Widerrufen** auf dem Host](remote-control.md#paired-devices) können Sie auch den Gerätezugriff beenden.
 
 ## Geteilte Anmeldungen und Automatisierungsgrenzen {#signins-automation}
 

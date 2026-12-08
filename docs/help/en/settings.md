@@ -5,7 +5,7 @@ The desktop **Settings** window uses the selected project's server for project s
 ## Open settings and identify the scope {#open-settings}
 
 1. Use the **Open settings** gear in the tab bar. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
-2. Select a section. Shortcuts such as **Manage Providers** in the model selector and the gear in the Missions panel or notification history open the matching section directly.
+2. Select a section. **Manage Providers** in the model selector and the gear in notification history open their sections directly. The gear in the Missions panel opens **Settings**; select **Missions** there.
 3. Check the setting's scope and any **Save** action before leaving.
 
 Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice API settings, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
@@ -46,7 +46,7 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 ## Persistent agent memory {#agent-memory}
 
-Use the local client to review and edit memory for the selected project. A desktop app paired to a saved server over direct HTTPS can also access memory without the browser opt-in. A paired browser requires the host to enable `ui.settings.multiBackend: true`; the tunnel does not grant the desktop exception.
+Use the local client to review and edit memory for the selected project. A desktop app paired to a saved server over direct HTTPS can also access memory without the browser opt-in. A paired browser requires the host to enable `ui.settings.multiBackend: true`.
 
 In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents cannot use the memory tool. Changes take effect within a few seconds without restarting. On the next prompt, CodeNomad attempts to remove memory instructions already attached to the conversation. If cleanup fails, those instructions can remain attached.
 

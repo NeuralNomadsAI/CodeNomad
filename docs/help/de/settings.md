@@ -5,7 +5,7 @@ Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbie
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 
 1. Verwenden Sie das Zahnrad **Einstellungen öffnen** in der Tab-Leiste. Die Desktop-App öffnet ein natives Fenster, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen Einstellungen in der Hauptansicht.
-2. Wählen Sie einen Abschnitt. Aktionen wie **Anbieter verwalten** in der Modellauswahl und das Zahnrad im Missionsbereich oder Benachrichtigungsverlauf öffnen den passenden Abschnitt direkt.
+2. Wählen Sie einen Abschnitt. **Anbieter verwalten** in der Modellauswahl und das Zahnrad im Benachrichtigungsverlauf öffnen direkt ihre Abschnitte. Das Zahnrad im Missionspanel öffnet die **Einstellungen**; wählen Sie dort **Missionen**.
 3. Prüfen Sie vor dem Verlassen den Geltungsbereich und mögliche **Speichern**-Aktionen.
 
 Die meisten Auswahlen wirken sofort, auch die Missionsvorgaben, die jede Änderung sofort speichern. Einstellungen für Sprach-APIs, eigene Palettenfarben und Konfigurationsdateien erfordern **Speichern**. Klicken oder tippen Sie auf das **i** neben dem Einstellungstitel oder drücken Sie Eingabe für eine kurze Erklärung; ein erneuter Klick schließt sie. Hat die Einstellung einen eigenen Hilfeabschnitt, öffnet das **i** diesen Abschnitt in der Oberflächensprache im Systembrowser oder in einem separaten Tab. **Einstellungen → Info** enthält außerdem die Karte **CodeNomad unterstützen**: **Sponsern oder mitwirken** öffnet die Seite [CodeNomad unterstützen](sponsor.md).
@@ -46,7 +46,7 @@ Unter **Einstellungen → Allgemein** ist **Autonome Berechtigungen für neue Un
 
 ## Dauerhaftes Agentengedächtnis {#agent-memory}
 
-Prüfen und bearbeiten Sie den Speicher für das ausgewählte Projekt im lokalen Client. Ist eine Desktop-App über direktes HTTPS mit einem gespeicherten Server gekoppelt, kann sie auch ohne Browser-Freigabe auf den Speicher zugreifen. Für gekoppelte Browser muss der Host `ui.settings.multiBackend: true` aktivieren. Über den Tunnel gilt die Ausnahme für Desktop-Apps nicht.
+Prüfen und bearbeiten Sie den Speicher für das ausgewählte Projekt im lokalen Client. Ist eine Desktop-App über direktes HTTPS mit einem gespeicherten Server gekoppelt, kann sie auch ohne Browser-Freigabe auf den Speicher zugreifen. Für gekoppelte Browser muss der Host `ui.settings.multiBackend: true` aktivieren.
 
 Öffnen Sie unter **Einstellungen → Allgemein** den Bereich **Gedächtnis**. Das Gedächtnis ist standardmäßig deaktiviert. Aktivieren Sie es, damit der Agent nützliche Fakten und Präferenzen über Gespräche hinweg speichern kann. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; beim Deaktivieren bleiben Einträge und Verlauf erhalten. Bei ausgeschaltetem Gedächtnis können Agenten das Werkzeug nicht verwenden. Änderungen gelten nach wenigen Sekunden ohne Neustart. Beim nächsten Prompt versucht CodeNomad, bereits an das Gespräch angehängte Gedächtnisanweisungen zu entfernen. Schlägt das fehl, können sie angehängt bleiben.
 

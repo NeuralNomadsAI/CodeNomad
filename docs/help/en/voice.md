@@ -38,7 +38,7 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
 2. In **More actions**, check **Dictation mode** (checking either voice mode switches directly to it and shows its button next to **More actions**).
-3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
+3. Use the same composer microphone next to **More actions** for local and saved remote projects. Hold the button (or hold Space while it has focus), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
 Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.

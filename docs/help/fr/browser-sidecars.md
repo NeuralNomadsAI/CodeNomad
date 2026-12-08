@@ -10,7 +10,7 @@ Les aperçus iframe et les SideCars refusent les connexions aux adresses et port
 
 Les service workers restent désactivés dans les aperçus distants.
 
-Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l'ouvre dans l'aperçu web de cette session, sur tout client où les aperçus sont disponibles. Via Remote Control lorsque l'hôte garde les aperçus web désactivés, ou sur un client où les aperçus sont autrement indisponibles, ces liens conservent leur comportement normal dans le navigateur. Ctrl+clic (⌘-clic sur macOS) ou clic milieu ouvre le lien dans votre navigateur à la place.
+Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l’ouvre dans le navigateur système, où l’adresse désigne votre appareil. Pour l’afficher sur le serveur du projet, choisissez **Ouvrir l'aperçu web** et saisissez-y l’URL.
 
 Enregistrez tout travail sur la page, y compris les saisies de formulaire non envoyées, avant de fermer l’aperçu. La fermeture met fin à la page en cours ; déplacer un aperçu ancré avec **L’ouvrir ici** la maintient ouverte.
 
@@ -20,11 +20,11 @@ Chaque onglet enregistre son choix chat/aperçu ; la session enregistre l’URL,
 
 L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter termine la page active. À la réouverture, l’adresse et l’historique reviennent, sans le travail non enregistré. Gardez les adresses internes privées.
 
-Les commandes d’aperçu s’affichent lorsque l’hôte et le serveur du projet distant confirment que les aperçus sont disponibles.
+**Ouvrir l'aperçu web** reste visible dans une conversation active. L’accès aux aperçus distants dépend de la politique de l’hôte.
 
 Sur ordinateur, les aperçus distants se comportent comme les aperçus locaux : menus contextuels, presse-papiers, glisser de liens et téléchargements fonctionnent, ainsi que l’impression et les dialogues de page sous Windows et Linux. Une adresse interne copiée depuis un lien ou imprimée avec une page ne s’ouvre que sur cet ordinateur, tant que l’aperçu est ouvert. Caméra, micro, position et notifications restent refusés. Enregistrez le travail de la page avant de fermer.
 
-Pour le contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Le désactiver met fin aux aperçus et à leurs WebSockets ; rechargez pour masquer **Ouvrir l'aperçu web**. Se déconnecter d’un navigateur appairé efface son cookie d’appareil et révoque l’accès aux aperçus pour cet appareil. Vous pouvez aussi couper l’accès de l’appareil avec [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
+Pour le contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Le désactiver bloque l’accès et met fin aux aperçus actifs et à leurs WebSockets. Le bouton **Ouvrir l'aperçu web** reste visible. Se déconnecter d’un navigateur appairé efface son cookie d’appareil et révoque l’accès aux aperçus pour cet appareil. Vous pouvez aussi couper l’accès de l’appareil avec [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
 
 ## Connexions partagées et limites d’automatisation {#signins-automation}
 

@@ -5,7 +5,7 @@ La ventana de escritorio **Configuración** usa el servidor del proyecto selecci
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
 1. Usa el engranaje **Abrir configuración** de la barra de pestañas. La aplicación de escritorio abre una ventana nativa, incluso desde un proyecto remoto guardado. Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
-2. Elige una sección. Acciones como **Gestionar proveedores** en el selector de modelos o los engranajes del panel de misiones y del historial de notificaciones abren directamente la sección correspondiente.
+2. Elige una sección. **Gestionar proveedores** en el selector de modelos y el engranaje del historial de notificaciones abren sus secciones directamente. El engranaje del panel de misiones abre **Configuración**; allí selecciona **Misiones**.
 3. Comprueba el ámbito del ajuste y cualquier acción de **Guardar** antes de salir.
 
 La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Haz clic, pulsa Intro o toca la **i** junto al título de un ajuste para ver una explicación breve, y repite para cerrarla. Cuando el ajuste tiene su propia sección de ayuda, la **i** abre esa sección en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
@@ -46,7 +46,7 @@ En **Configuración → General**, **Permisos autónomos para conversaciones nue
 
 ## Memoria persistente del agente {#agent-memory}
 
-Consulta y edita la memoria del proyecto seleccionado en el cliente local. Una aplicación de escritorio emparejada con un servidor guardado por HTTPS directo también puede acceder a la memoria sin la opción requerida para el navegador. Si usas un navegador emparejado, el host debe habilitar `ui.settings.multiBackend: true`; el túnel no concede la excepción de la aplicación de escritorio.
+Consulta y edita la memoria del proyecto seleccionado en el cliente local. Una aplicación de escritorio emparejada con un servidor guardado por HTTPS directo también puede acceder a la memoria sin la opción requerida para el navegador. Si usas un navegador emparejado, el host debe habilitar `ui.settings.multiBackend: true`.
 
 En **Configuración → General**, abre **Memoria**. La memoria está desactivada por defecto. Actívala para que el agente conserve datos y preferencias útiles entre conversaciones. El ajuste se aplica a la configuración de CodeNomad conectada; al desactivarlo se conservan las entradas y su historial. Mientras esté desactivada, los agentes no pueden usar la herramienta de memoria. El cambio surte efecto en unos segundos sin reiniciar. En el siguiente prompt, CodeNomad intenta quitar las instrucciones de memoria ya adjuntas a la conversación. Si falla la limpieza, pueden seguir adjuntas.
 

@@ -10,7 +10,7 @@ Iframe önizlemeleri ve SideCars, DNS takma adları dahil CodeNomad'ın kendi di
 
 Uzak önizlemelerde service worker devre dışıdır.
 
-Bir görüşmedeki `localhost` veya `127.0.0.1` bağlantısına tıklamak, önizlemelerin kullanılabildiği her istemcide o oturumun web önizlemesinde açar. Remote Control üzerinden host web önizlemelerini kapalı tuttuğunda veya önizlemelerin başka bir nedenle kullanılamadığı bir istemcide bu bağlantılar normal tarayıcı davranışını korur. Ctrl+tıklama (macOS'ta ⌘+tıklama) veya orta tıklama bağlantıyı bunun yerine tarayıcınızda açar.
+Konuşmadaki bir `localhost` veya `127.0.0.1` bağlantısına tıklamak, bağlantıyı sistem tarayıcısında açar; orada adres kendi cihazınızı gösterir. Proje sunucusunda önizlemek için **Web önizlemesini aç** seçeneğini kullanın ve URL’yi oraya girin.
 
 Önizlemeyi kapatmadan önce gönderilmemiş form girdileri dahil sayfadaki çalışmanızı kaydedin. Kapatmak canlı sayfayı sonlandırır; yerleşik önizlemeyi **Burada aç** ile taşımak sayfayı açık tutar.
 
@@ -20,11 +20,11 @@ Her sekme sohbet/önizleme seçimini kaydeder; oturum ortak URL'yi, görünüm �
 
 Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir. Önizlemeyi veya sekmeyi kapatmak, sunucu bağlantısını kesmek ya da uygulamadan çıkmak canlı sayfayı sonlandırır. Yeniden açtığınızda adres ve geçmiş yüklenir, kaydedilmemiş çalışmalar yüklenmez. Dahili yükleme adreslerini gizli tutun.
 
-Önizleme denetimleri, ana bilgisayar ve uzak proje sunucusu önizlemelerin kullanılabildiğini doğruladığında görünür.
+Etkin bir konuşmada **Web önizlemesini aç** görünür kalır. Uzak önizleme erişimi ana makinenin ilkesine bağlıdır.
 
 Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme ve indirmeler çalışır; Windows ve Linux'ta yazdırma ve sayfa iletişim kutuları da çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
 
-Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** bölümünde **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak önizlemeleri ve WebSocket bağlantılarını sonlandırır; yeniden yükleme **Web önizlemesini aç** seçeneğini gizler. Eşleştirilmiş tarayıcıda oturumu kapatmak cihaz çerezini temizler ve o cihazın önizleme erişimini iptal eder. Cihazın erişimini [ana makinede **İptal et**](remote-control.md#paired-devices) ile de sonlandırabilirsiniz.
+Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** bölümünde **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak erişimi engeller, etkin önizlemeleri ve WebSocket bağlantılarını sonlandırır. **Web önizlemesini aç** düğmesi görünür kalır. Eşleştirilmiş tarayıcıda oturumu kapatmak cihaz çerezini temizler ve o cihazın önizleme erişimini iptal eder. Cihazın erişimini [ana makinede **İptal et**](remote-control.md#paired-devices) ile de sonlandırabilirsiniz.
 
 ## Paylaşılan oturum açma işlemleri ve otomasyon sınırları {#signins-automation}
 
