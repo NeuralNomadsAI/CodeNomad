@@ -287,6 +287,24 @@ async fn admit_inner(
         return reply(Status::MISDIRECTED_REQUEST, "Misdirected request");
     };
     channel.origin = matched_origin;
+    let proxy = req
+        .extensions()
+        .get::<tls::ProxyAliases>()
+        .filter(|aliases| aliases.origins.contains(&channel.origin))
+        .cloned();
+    let backend_ui_route =
+        preview_control(&path, req.method()) || crate::previews::backend::remote_route(&path, req.method());
+    // Of the admitted backend UI routes, only /api/backends/ and saved-server connect validate this header.
+    let relay_proof_route = backend_ui_route && (path.starts_with("/api/backends/") || path.ends_with("/connect"));
+    if proxy.is_some() {
+        let headers = req.headers_mut();
+        strip_authority_headers(headers, relay_proof_route);
+        let forwarded: Vec<_> =
+            headers.keys().filter(|name| name.as_str().starts_with("x-forwarded-")).cloned().collect();
+        for name in forwarded {
+            headers.remove(name);
+        }
+    }
     req.extensions_mut().insert(channel.clone());
     let h = req.headers();
     let only = |name: axum::http::HeaderName| h.get_all(name).iter().count() <= 1;
@@ -434,8 +452,7 @@ async fn admit_inner(
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), supplied);
     }
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
-    let preview_ui =
-        multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
+    let preview_ui = multi_backend && backend_ui_route;
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
     let catalog_ok = in_catalog(&method, &path);
@@ -523,7 +540,17 @@ async fn admit_inner(
     if live_voice_upgrade && (!origin_ok || (server && !paired_server)) {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
-    {
+    let active_request = if let Some(proxy) = &proxy {
+        // A pooled socket carries multiple clients. Downstream sees this request's device,
+        // and the per-device principal only cancels work owned by this device.
+        channel.principal = std::sync::Arc::new(std::sync::Mutex::new(Some(id)));
+        if live_voice_upgrade {
+            // Hyper drops the HTTP connection scope when it hands off the upgrade.
+            channel.socket = principal.clone();
+        }
+        req.extensions_mut().insert(channel.clone());
+        Some(proxy.requests.begin())
+    } else {
         let mut socket = channel.principal.lock().unwrap_or_else(|e| e.into_inner());
         if socket.is_some_and(|previous| previous != id) {
             return reply(Status::FORBIDDEN, "Device socket authority changed");
@@ -535,17 +562,15 @@ async fn admit_inner(
                 tokio::select! {_ = principal.cancelled()=>socket.cancel(),_ = socket.cancelled()=>{}}
             });
         }
-    }
+        None
+    };
     if path == "/api/auth/status" {
         let mut response = status(!principal.is_cancelled());
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
-    for name in super::AUTHORITY_HEADERS {
-        if !preview_ui || name != crate::previews::backend::PROOF {
-            req.headers_mut().remove(name);
-        }
-    }
+    let keep_backend_proof = preview_ui && (proxy.is_none() || relay_proof_route && !paired_server);
+    strip_authority_headers(req.headers_mut(), keep_backend_proof);
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
@@ -576,8 +601,19 @@ async fn admit_inner(
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     let (parts, body) = response.into_parts();
-    let body = axum::body::Body::from_stream(body.into_data_stream().take_until(principal.cancelled_owned()));
-    cors(Response::from_parts(parts, body), supplied)
+    let body = body.into_data_stream().take_until(principal.cancelled_owned()).map(move |chunk| {
+        let _active = &active_request;
+        chunk
+    });
+    cors(Response::from_parts(parts, axum::body::Body::from_stream(body)), supplied)
+}
+
+fn strip_authority_headers(headers: &mut HeaderMap, keep_backend_proof: bool) {
+    for name in super::AUTHORITY_HEADERS {
+        if !keep_backend_proof || name != crate::previews::backend::PROOF {
+            headers.remove(name);
+        }
+    }
 }
 
 fn host_matches_origin(origin: &str, host: &str) -> bool {

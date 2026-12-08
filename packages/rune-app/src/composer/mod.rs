@@ -45,6 +45,7 @@ pub(crate) mod view;
 mod web_bang;
 #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "test-support")))]
 pub(crate) use actions::command_held;
+pub(crate) use actions::recover_draft::poll as poll_draft_check;
 pub(crate) use actions::{
     Owner, UnconfirmedPrompt, acknowledge, can_send, cancel_queued_input, confirm_shell,
     confirm_unconfirmed_id, confirmed_rows, current_session_instructions, interrupt, observe_shell,

@@ -91,6 +91,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `CODENOMAD_REMOTE_CONTROL_API` | unset: hosted OpenTunnel API। self-hosted relay deployment का लागि `http`/`https` origin सेट गर्नुहोस्। |
 | `CODENOMAD_REMOTE_CONTROL` | सेट नगरिएको वा खाली: प्रशासकको नीति छैन। `disabled` ले रिमोट कन्ट्रोल बन्द गर्छ ([नीति](remote-control.md#administrator-policy)); ठूला वा साना अक्षरको भेद र सुरु वा अन्त्यको खाली ठाउँलाई बेवास्ता गरिन्छ। खाली ठाउँ मात्र भएको मानसहित अरू मानले सर्भर सुरु हुन दिँदैनन्। |
 | `CODENOMAD_LOCKED_HOST` | सेट नगरिएको वा खाली भए ठेगाना तोकिँदैन; खाली ठाउँ मात्र भए सर्भर सुरु हुँदैन। तोकिएको ठेगानाले `--host`, `CLI_HOST` र सुन्ने स्विचलाई उछिन्छ ([नीति](remote-access.md#administrator-policy))। HTTP `127.0.0.1` मै रहन्छ; `0.0.0.0` जस्तो loopback बाहिरको ठेगाना तोक्दा स्वतन्त्र सर्भर HTTP मात्रको मोडमा सुरु हुँदैन। |
+| `CODENOMAD_ALLOWED_ORIGINS` | अल्पविरामले छुट्याइएका ठ्याक्कै मिल्ने HTTP(S) ओरिजिनहरू; अमान्य प्रविष्टि भए सर्भर सुरु हुँदैन। जोडीका लागि योग्य HTTPS प्रविष्टिले मात्र नयाँ ठेगाना थप्छन्। [अनुमति प्राप्त ओरिजिनहरू](remote-access.md#upgrading) हेर्नुहोस्। |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | प्रत्यक्ष सत्र म्याद सकिने सेकेन्डमा धनात्मक पूर्ण अङ्क (पूर्वनिर्धारित: `86400` निष्क्रिय, `604800` पूर्ण)। |
 | `NODE_EXTRA_CA_CERTS` | SideCar अपस्ट्रिम HTTPS प्रमाणीकरणका लागि लोड गरिने र हराइरहेको OpenCode डेमन सुरु गर्दा पठाइने ऐच्छिक अतिरिक्त PEM CA फाइल। चलिरहेको डेमन बदल्दैन। |
 

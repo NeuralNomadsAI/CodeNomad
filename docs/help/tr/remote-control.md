@@ -40,7 +40,9 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. Önce bu adres için ana bilgisayarda ve istemcide [güvenilir TLS ayarlayın](remote-access.md#tls).
+Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) de buna dahildir. Önce cihazın kullanacağı adres için [güvenilir TLS ayarlayın](remote-access.md#tls).
+
+Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı ana makine adları kullanın. Aynı ana makine adının tüm bağlantı noktaları çerezleri paylaşır; başka bir bağlantı noktasında eşleştirme yapmak tarayıcının önceki eşleştirme çerezini değiştirir.
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
 2. **Doğrudan HTTPS eşleştirme** altında, sertifikanın kapsadığı adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.

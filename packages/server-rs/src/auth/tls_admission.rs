@@ -2,11 +2,14 @@
 //! anonymous until a paired device is bound to its socket. Idle anonymous
 //! connections can never exhaust the listener: past the per-address or global
 //! anonymous budget, the oldest anonymous connection is closed so the newest
-//! one is served. Device-bound connections (requests, event streams) are
+//! one is served. Device-bound connections and active authenticated proxy requests are
 //! outside the anonymous budget and are never evicted for an anonymous one.
 use std::{
     net::IpAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -16,16 +19,36 @@ pub const ANONYMOUS: usize = 128;
 pub const TOTAL: usize = 1024;
 
 type Bound = Arc<Mutex<Option<uuid::Uuid>>>;
+
+#[derive(Clone, Default)]
+pub(super) struct ActiveRequests(Arc<AtomicUsize>);
+
+impl ActiveRequests {
+    pub(super) fn begin(&self) -> ActiveRequest {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        ActiveRequest(self.0.clone())
+    }
+}
+
+pub(super) struct ActiveRequest(Arc<AtomicUsize>);
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 struct Entry {
     id: u64,
     address: IpAddr,
     born: Instant,
     principal: Bound,
+    requests: ActiveRequests,
     socket: CancellationToken,
 }
 impl Entry {
     fn anonymous(&self) -> bool {
-        self.principal.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+        self.requests.0.load(Ordering::Relaxed) == 0
+            && self.principal.lock().unwrap_or_else(|e| e.into_inner()).is_none()
     }
 }
 
@@ -64,8 +87,14 @@ fn evict_oldest(entries: &mut Vec<Entry>, matches: impl Fn(&Entry) -> bool) -> b
 
 impl Gate {
     /// Admits a new connection, closing older anonymous ones when a budget is
-    /// full; `None` only when every slot belongs to a device-bound connection.
-    pub fn admit(self: &Arc<Self>, address: IpAddr, principal: Bound, socket: CancellationToken) -> Option<Ticket> {
+    /// full; `None` only when every slot is device-bound or serving an authenticated request.
+    pub(super) fn admit(
+        self: &Arc<Self>,
+        address: IpAddr,
+        principal: Bound,
+        requests: ActiveRequests,
+        socket: CancellationToken,
+    ) -> Option<Ticket> {
         let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let entries = &mut state.1;
         let same = entries.iter().filter(|e| e.address == address && e.anonymous()).count();
@@ -80,7 +109,7 @@ impl Gate {
         }
         state.0 += 1;
         let id = state.0;
-        state.1.push(Entry { id, address, born: Instant::now(), principal, socket });
+        state.1.push(Entry { id, address, born: Instant::now(), principal, requests, socket });
         Some(Ticket { gate: self.clone(), id })
     }
     #[cfg(test)]
@@ -96,7 +125,7 @@ mod tests {
     fn connect(gate: &Arc<Gate>, address: &str) -> (Option<Ticket>, Bound, CancellationToken) {
         let principal = Bound::default();
         let socket = CancellationToken::new();
-        let ticket = gate.admit(address.parse().unwrap(), principal.clone(), socket.clone());
+        let ticket = gate.admit(address.parse().unwrap(), principal.clone(), ActiveRequests::default(), socket.clone());
         (ticket, principal, socket)
     }
 
@@ -119,6 +148,21 @@ mod tests {
         drop(idle);
         drop(device.0);
         assert_eq!(gate.open(), 0);
+    }
+
+    #[test]
+    fn active_proxy_request_protects_its_socket_until_the_response_ends() {
+        let gate = Arc::new(Gate::default());
+        let address = "10.0.0.5".parse().unwrap();
+        let requests = ActiveRequests::default();
+        let socket = CancellationToken::new();
+        let _ticket = gate.admit(address, Bound::default(), requests.clone(), socket.clone()).unwrap();
+        let active = requests.begin();
+        let _busy: Vec<_> = (0..PER_ADDRESS_ANONYMOUS).map(|_| connect(&gate, "10.0.0.5")).collect();
+        assert!(!socket.is_cancelled());
+        drop(active);
+        let _next = connect(&gate, "10.0.0.5");
+        assert!(socket.is_cancelled());
     }
 
     #[test]

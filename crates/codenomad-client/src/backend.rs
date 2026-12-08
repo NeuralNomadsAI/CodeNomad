@@ -807,7 +807,7 @@ impl Backend {
         }
         Ok(crate::prompt::Acknowledgement { id: id.into() })
     }
-    async fn read_activity_session(&self, check_placement: bool) -> Result<Value> {
+    pub(crate) async fn read_activity_session(&self, check_placement: bool) -> Result<Value> {
         let mut request = self.client.get(format!(
             "{}workspaces/{}/instance/api/session/{}",
             self.base, self.workspace, self.session
