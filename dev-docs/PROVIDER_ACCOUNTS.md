@@ -374,8 +374,8 @@ publication. Shared Console transports keep their own 15-second deadline.
   the selection after the last read; the serialization fence covers only this
   backend's decisions.
 - Validation: server policy/ownership/admission regressions, real Chromium
-  controls and `scripts/test-provider-account-selection-native.mjs` against an
-  isolated CLI/database, with synthetic OAuth and injected quota responses.
+  controls and `npm run test:native:provider-account-selection -- <isolated-cli>`
+  against the [Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures), with synthetic OAuth and loopback quota responses.
   The native fixture covers concurrency, exhaustion, alias preservation and a
   fresh read of persisted YAML. Adapter, Go parser, reactive-mark and per-integration
   rotation regressions (`provider-accounts/*.test.ts`, `usage/opencode-go-quota.test.ts`)

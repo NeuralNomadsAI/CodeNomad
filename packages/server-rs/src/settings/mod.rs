@@ -86,6 +86,7 @@ pub enum Failure {
     HostOnly,
     /// `MissionPreferenceConflictError`
     Conflict,
+    ServerProfilesConflict,
 }
 impl Failure {
     pub fn message(self) -> String {
@@ -94,6 +95,7 @@ impl Failure {
             Failure::Unreadable => "Settings document could not be read authoritatively".into(),
             Failure::HostOnly => "This setting can be changed on the host only".into(),
             Failure::Conflict => "Mission preferences changed; reload before saving".into(),
+            Failure::ServerProfilesConflict => "Saved servers changed; reload before saving".into(),
         }
     }
     fn response(self) -> Error {
@@ -101,7 +103,7 @@ impl Failure {
             Failure::Invalid(_) => Status::BAD_REQUEST,
             Failure::Unreadable => Status::SERVICE_UNAVAILABLE,
             Failure::HostOnly => Status::FORBIDDEN,
-            Failure::Conflict => Status::CONFLICT,
+            Failure::Conflict | Failure::ServerProfilesConflict => Status::CONFLICT,
         };
         error(status, &self.message())
     }
@@ -573,6 +575,13 @@ async fn patch_config(
     Ok(Json(sanitized(&name, saved)).into_response())
 }
 
+const SERVER_PROFILES_REVISION: &str = "x-codenomad-server-profiles-revision";
+
+fn server_profiles_revision(profiles: Option<&Value>) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(profiles.map(Value::to_string).unwrap_or_default()))
+}
+
 async fn read_state(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> Result<Response, Error> {
     let authoritative = query.iter().any(|(key, value)| key == "authoritative" && value == "1");
     let (doc, order) = if authoritative {
@@ -581,7 +590,12 @@ async fn read_state(State(app): State<Shared>, Query(query): Query<Vec<(String, 
     } else {
         app.settings.state_owner_with_order("ui")
     };
-    Ok(Json(remote_project_history::OrderedStateOwner(&doc, &order)).into_response())
+    let revision = authoritative.then(|| server_profiles_revision(doc.get("remoteServers")));
+    let json = Json(remote_project_history::OrderedStateOwner(&doc, &order));
+    Ok(match revision {
+        Some(revision) => ([(SERVER_PROFILES_REVISION, revision)], json).into_response(),
+        None => json.into_response(),
+    })
 }
 async fn patch_state(State(app): State<Shared>, request: axum::extract::Request) -> Result<Response, Error> {
     let local = crate::auth::tls::https_only(&request).is_none();
@@ -607,6 +621,12 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
         return Ok(unavailable());
     }
     let history_order = remote_project_history::json_history_key_order(&bytes);
+    let revisions = head.headers.get_all(SERVER_PROFILES_REVISION);
+    let mut revisions = revisions.iter();
+    let expected = revisions.next();
+    if expected.is_some() && (!profiles || revisions.next().is_some()) {
+        return Err(Failure::Invalid("Invalid server profiles precondition".into()).response());
+    }
     let (saved, final_order) = app
         .settings
         .patch_checked_committed(
@@ -616,8 +636,14 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
             &history_order,
             |before, after| {
                 let profiles = |doc: &Doc| doc.get("ui").and_then(|ui| ui.get("remoteServers")).cloned();
-                if profiles(before) != profiles(after) && !allow_profiles() {
+                let current = profiles(before);
+                if current != profiles(after) && !allow_profiles() {
                     return Err(Failure::HostOnly);
+                }
+                if let Some(expected) = expected
+                    && expected != server_profiles_revision(current.as_ref()).as_str()
+                {
+                    return Err(Failure::ServerProfilesConflict);
                 }
                 Ok(())
             },
