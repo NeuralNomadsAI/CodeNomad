@@ -67,7 +67,7 @@ pub(crate) async fn root_only_with_slot(
         crate::bench::route_trace(format_args!("root-proof canonical path changed"));
         return Err(probe_error());
     }
-    match crate::git::run(&workspace.path, &["rev-parse", "--show-toplevel"], 16 * 1024).await {
+    match crate::git::CheckoutProbe::TopLevel.read(&workspace.path).await {
         Ok(output) if output.code == 0 => Ok(None),
         Ok(output) if output.not_a_repository() => Ok(Some(true)),
         Err(err) if crate::git::is_missing_git(&err) => Ok(Some(false)),
@@ -653,8 +653,8 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(lookup_owned_tree_proof(app, w, directory).await?.map(|(tree, root_tree, stamp, project, authority)| {
-        OwnedProof::Linked {
+    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory)).await?.map(
+        |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),
             tree,
@@ -662,8 +662,8 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
             stamp,
             project,
             authority,
-        }
-    }))
+        },
+    ))
 }
 
 pub(crate) async fn owns_checked(app: &App, w: &Workspace, directory: &str) -> Result<bool, ()> {

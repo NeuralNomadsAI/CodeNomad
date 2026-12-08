@@ -108,6 +108,8 @@ Prüfen Sie bei einer Zertifikatswarnung Hostname, SANs, Truststore und Ablaufda
 
 Gekoppelte und lokale Clients können dieselben gespeicherten Server nutzen und verwalten. Verwenden Sie für die direkte Netzwerkverbindung den HTTPS-Kopplungslink des Zielservers. Für dessen Loopback-HTTP-Listener verwenden Sie einen gespeicherten SSH-Server.
 
+Wenn Rune **Kein Kopplungslink für diesen Server.** meldet, kopieren Sie den vollständigen Kopplungslink für den ausgewählten Server.
+
 Öffnen Sie **Einstellungen → Server**: Fügen Sie eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein oder bestätigen Sie die Eingabe mit Enter. Das speichert den Server, ohne ein Projekt zu öffnen. **Server bearbeiten** ändert **URL** oder den optionalen **Name**; Umbenennen bei gleicher URL und TLS-Richtlinie funktioniert offline. Nach der Bestätigung schließt **Entfernen** die Tabs des Servers in diesem Fenster und entfernt seine Einträge aus der Liste der zuletzt verwendeten Projekte. Bei temporären Projekten wählen Sie **Behalten** oder **Verwerfen**; **Verwerfen** löscht ihre Dateien und Unterhaltungen. Andere Projekte und Unterhaltungen bleiben auf dem Server.
 
 Auf dem CodeNomad-Host muss OpenSSH installiert sein, und am Ziel muss CodeNomad bereits laufen. Wählen Sie unter **Einstellungen** → **Server** die Option **SSH-Server hinzufügen**. Geben Sie unter **URL** die am Ziel angezeigte **Local Connection URL** (`http://127.0.0.1:<port>`) und unter **SSH-Host (optional)** den SSH-Host oder Alias ein. Wählen Sie **Speichern**. OpenSSH erfordert Schlüsselauthentifizierung und einen geprüften Hostschlüssel in `known_hosts`.

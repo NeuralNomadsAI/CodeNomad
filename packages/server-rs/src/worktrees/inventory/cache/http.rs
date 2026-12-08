@@ -93,7 +93,7 @@ async fn run_http_scan(
                 return Err((crate::opencode::upstream_error(), Some(endpoint)));
             }
             let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
-            match catalogue_in_at(app, w, read, true, Some(&endpoint), remaining, Some(*local)).await {
+            match Box::pin(catalogue_in_at(app, w, read, true, Some(&endpoint), remaining, Some(*local))).await {
                 Ok(cat) => {
                     let observation = cat.observation;
                     Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation))
