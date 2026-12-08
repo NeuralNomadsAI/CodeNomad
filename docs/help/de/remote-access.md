@@ -36,7 +36,7 @@ Dies ändert den direkten Abhörmodus des Hosts, nicht ein Projekt und nicht die
 
 Eine konkrete LAN-Adresse muss keine Loopback-Verbindungen annehmen. `0.0.0.0` bedeutet alle IPv4-Schnittstellen; `::` ist der Dual-Stack-Wildcard-Listener. Verwenden Sie im Browser eine tatsächlich erreichbare Adresse, keine Wildcard. IPv6-Zonenkennungen werden in `--host` nicht unterstützt.
 
-Setzen Sie für eine eigenständige HTTPS-Bereitstellung ein Passwort über die [Ersteinrichtung](security.md) und führen Sie dann aus:
+Setzen Sie das Serverpasswort über die [Ersteinrichtung am lokalen HTTP-Listener](security.md#bootstrap) und starten Sie dann den eigenständigen HTTPS-Listener:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ Ein Administrator kann die Abhöradresse festlegen: Setzen Sie `CODENOMAD_LOCKED
 
 ## Erlaubte Ursprünge {#upgrading}
 
-Setzen Sie `CODENOMAD_ALLOWED_ORIGINS` für einen DNS-Alias oder Reverse-Proxy auf eine kommagetrennte Liste exakter HTTPS-Origins (Schema, Hostname und vom Standard abweichender Port), etwa `https://code.example.test,https://vpn.example.test:8443`. Lassen Sie Pfade, Zugangsdaten und Platzhalter weg. Der HTTPS-Listener akzeptiert diese Hosts zusätzlich zu seinen eigenen Adressen. Koppeln Sie Geräte an der Adresse, die sie verwenden werden; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
+Setzen Sie `CODENOMAD_ALLOWED_ORIGINS` für einen DNS-Alias oder Reverse-Proxy auf eine kommagetrennte Liste exakter HTTPS-Origins (Schema, Hostname und vom Standard abweichender Port), etwa `https://code.example.test,https://vpn.example.test:8443`. Lassen Sie Pfade, Zugangsdaten und Platzhalter weg. Der HTTPS-Listener akzeptiert diese Hosts zusätzlich zu seinen eigenen Adressen. HTTPS erfordert eine Kopplung an der Adresse, die das Gerät verwendet, ob es sich um eine eigene Adresse des Listeners oder einen konfigurierten Alias handelt; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
 
 Starten Sie das Backend zum Beispiel für `https://internal.vpn.example.com`:
 

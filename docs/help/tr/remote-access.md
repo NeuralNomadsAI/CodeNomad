@@ -36,7 +36,7 @@ Bu, tek projeyi veya Uzaktan Kontrolü değil, ana bilgisayarın doğrudan dinle
 
 Somut bir LAN adresinin geridöngü bağlantılarını kabul etmesi gerekmez. `0.0.0.0`, tüm IPv4 arayüzleri anlamına gelir; `::` çift yığınlı joker karakter dinleyicisidir. Bir tarayıcıda joker karakter değil, gerçek ulaşılabilir bir adres kullanın. IPv6 bölge tanımlayıcıları `--host`'de desteklenmez.
 
-Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md) aracılığıyla bir parola ayarlayın ve ardından şunu çalıştırın:
+Sunucu parolasını [yerel HTTP dinleyicisinde ilk kurulumla](security.md#bootstrap) ayarlayın, ardından bağımsız HTTPS dinleyicisini başlatın:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ Bir yönetici dinleme adresini sabitleyebilir: `CODENOMAD_LOCKED_HOST` değişke
 
 ## İzin verilen kaynaklar {#upgrading}
 
-DNS takma adı veya ters proxy için `CODENOMAD_ALLOWED_ORIGINS` değerini virgülle ayrılmış tam HTTPS origin’leriyle (şema, ana bilgisayar adı ve varsayılan değilse port) ayarlayın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Yol, kimlik bilgisi ve joker karakter eklemeyin. HTTPS dinleyicisi, kendi adreslerinin yanı sıra bu ana bilgisayarları da kabul eder. Cihazları kullanacakları adreste eşleştirin; bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
+DNS takma adı veya ters proxy için `CODENOMAD_ALLOWED_ORIGINS` değerini virgülle ayrılmış tam HTTPS origin’leriyle (şema, ana bilgisayar adı ve varsayılan değilse port) ayarlayın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Yol, kimlik bilgisi ve joker karakter eklemeyin. HTTPS dinleyicisi, kendi adreslerinin yanı sıra bu ana bilgisayarları da kabul eder. HTTPS için cihazı kullanacağı adreste eşleştirin; bu adres dinleyicinin kendi adresi veya yapılandırılan bir takma ad olabilir. Bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
 Örneğin `https://internal.vpn.example.com` için arka ucu başlatın:
 

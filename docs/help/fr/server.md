@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 Par défaut, `codenomad-rs` sert le paquet d’interface WebAssembly depuis `public/` à côté du binaire (ou `Contents/Resources/public` dans un paquet `.app` macOS). Passez `--ui-dir <path>` pour cibler un autre répertoire de paquet d’interface.
 
-1. Ouvrez la **Remote Connection URL** (ou la **Local Connection URL**) affichée dans un navigateur sur l’hôte. Effectuez l’[initialisation locale](security.md) avec le `CODENOMAD_BOOTSTRAP_TOKEN` affiché, puis enregistrez un mot de passe serveur permanent.
-2. Aux démarrages suivants, omettez `--generate-token` ; sinon, fournissez `CODENOMAD_SERVER_PASSWORD` à chaque démarrage.
+1. Sur l’hôte, ouvrez la **Local Connection URL** affichée dans un navigateur. Effectuez l’[initialisation HTTP locale](security.md#bootstrap) avec le `CODENOMAD_BOOTSTRAP_TOKEN` affiché, puis enregistrez un mot de passe serveur permanent.
+2. Aux lancements suivants, omettez `--generate-token` ou fournissez `CODENOMAD_SERVER_PASSWORD` à chaque démarrage. Utilisez le mot de passe sur l’écoute HTTP locale. Pour accéder à l’écoute HTTPS, [appairez l’appareil sur son adresse HTTPS](remote-control.md#direct-https).
 3. Utilisez `codenomad-rs --help` pour consulter les options du binaire installé.
 
 `codenomad-rs` s’exécute au premier plan. Fermer le terminal ou envoyer Ctrl+C arrête ce backend et sa connexion de Contrôle à distance. Pour une disponibilité sans surveillance, exécutez la même commande sous le gestionnaire de processus/services de votre système, avec une configuration, un répertoire de travail, un environnement et une politique de redémarrage explicites. Ne mettez pas de secrets dans les journaux du service ou un fichier d’unité public.

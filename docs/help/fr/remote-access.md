@@ -36,7 +36,7 @@ Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contr�
 
 Une adresse LAN précise n’accepte pas nécessairement les connexions de boucle locale. `0.0.0.0` désigne toutes les interfaces IPv4 ; `::` est l’écoute générique double pile. Utilisez une adresse réellement accessible dans un navigateur, pas une adresse générique. Les identifiants de zone IPv6 ne sont pas pris en charge dans `--host`.
 
-Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procédure d’initialisation](security.md), puis exécutez :
+Définissez le mot de passe serveur lors de l’[initialisation sur l’écoute HTTP locale](security.md#bootstrap), puis démarrez l’écoute HTTPS autonome :
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ Un administrateur peut fixer l’adresse d’écoute : définissez `CODENOMAD_LO
 
 ## Origines autorisées {#upgrading}
 
-Pour un alias DNS ou un proxy inverse, définissez `CODENOMAD_ALLOWED_ORIGINS` avec une liste d’origines HTTPS exactes séparées par des virgules (protocole, nom d’hôte et port s’il diffère du port par défaut), par exemple `https://code.example.test,https://vpn.example.test:8443`. Omettez les chemins, les identifiants et les jokers. L’écoute HTTPS accepte ces hôtes en plus de ses propres adresses. Appairez les appareils sur l’adresse qu’ils utiliseront ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
+Pour un alias DNS ou un proxy inverse, définissez `CODENOMAD_ALLOWED_ORIGINS` avec une liste d’origines HTTPS exactes séparées par des virgules (protocole, nom d’hôte et port s’il diffère du port par défaut), par exemple `https://code.example.test,https://vpn.example.test:8443`. Omettez les chemins, les identifiants et les jokers. L’écoute HTTPS accepte ces hôtes en plus de ses propres adresses. HTTPS exige d’appairer l’appareil sur l’adresse qu’il utilisera, qu’il s’agisse d’une adresse propre à l’écoute ou d’un alias configuré ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
 
 Par exemple, démarrez le backend pour `https://internal.vpn.example.com` :
 

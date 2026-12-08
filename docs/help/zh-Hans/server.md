@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 默认情况下，`codenomad-rs` 从二进制文件旁的 `public/` 目录（或 macOS `.app` 应用包中的 `Contents/Resources/public`）提供 WebAssembly 界面包。传入 `--ui-dir <path>` 可指向其他界面包目录。
 
-1. 在主机的浏览器中打开打印的 **Remote Connection URL**（或 **Local Connection URL**）。使用打印的 `CODENOMAD_BOOTSTRAP_TOKEN` 完成[本地初始化](security.md)，然后保存持久服务器密码。
-2. 后续启动省略 `--generate-token`；也可在每次启动时提供 `CODENOMAD_SERVER_PASSWORD`。
+1. 在主机上用浏览器打开输出中的 **Local Connection URL**。使用输出中的 `CODENOMAD_BOOTSTRAP_TOKEN` 完成[本地 HTTP 初始化](security.md#bootstrap)，然后保存持久服务器密码。
+2. 后续启动时省略 `--generate-token`，或每次都提供 `CODENOMAD_SERVER_PASSWORD`。密码用于本地 HTTP 监听器。若要使用 HTTPS 监听器，请[在其 HTTPS 地址配对设备](remote-control.md#direct-https)。
 3. 使用 `codenomad-rs --help` 查看已安装二进制文件的选项。
 
 `codenomad-rs` 在前台运行。关闭终端或发送 Ctrl+C 会停止该后端及其远程控制连接。需要无人值守可用性时，在操作系统进程/服务管理器下运行同一命令，并显式指定配置、工作目录、环境和重启策略。不要将秘密写入服务日志或公开 unit 文件。

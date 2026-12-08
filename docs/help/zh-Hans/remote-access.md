@@ -36,7 +36,7 @@ CodeNomad 使用服务器密码验证回环 HTTP 连接。若要通过 HTTPS 直
 
 具体局域网地址不一定接受回环连接。`0.0.0.0` 表示所有 IPv4 接口；`::` 是双栈通配监听器。浏览器中使用实际可达地址，不要使用通配地址。`--host` 不支持 IPv6 区域标识符。
 
-独立 HTTPS 部署请通过[初始化流程](security.md)设置密码，然后运行：
+通过[本地 HTTP 监听器初始化](security.md#bootstrap)设置服务器密码，然后启动独立 HTTPS 监听器：
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 允许的来源 {#upgrading}
 
-若使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为逗号分隔的精确 HTTPS 来源（协议、主机名及非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。请省略路径、凭据和通配符。HTTPS 监听器除了接受自身地址，还接受这些主机。请在设备实际使用的地址配对；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+若使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为逗号分隔的精确 HTTPS 来源（协议、主机名及非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。请省略路径、凭据和通配符。HTTPS 监听器除了接受自身地址，还接受这些主机。HTTPS 要求设备在实际使用的地址配对，无论是监听器自身的地址还是配置的别名；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
 
 例如，为 `https://internal.vpn.example.com` 启动后端：
 

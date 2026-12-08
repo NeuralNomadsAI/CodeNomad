@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 Standardmäßig liefert `codenomad-rs` das WebAssembly-UI-Bundle aus `public/` neben der Programmdatei aus (oder aus `Contents/Resources/public` innerhalb eines macOS-`.app`-Bundles). Übergeben Sie `--ui-dir <path>`, um auf ein anderes UI-Bundle-Verzeichnis zu verweisen.
 
-1. Öffnen Sie die ausgegebene **Remote Connection URL** (oder **Local Connection URL**) in einem Browser auf dem Host. Schließen Sie die [lokale Ersteinrichtung](security.md) mit dem ausgegebenen `CODENOMAD_BOOTSTRAP_TOKEN` ab und speichern Sie dann ein dauerhaftes Serverpasswort.
-2. Lassen Sie bei späteren Starts `--generate-token` weg; alternativ übergeben Sie bei jedem Start `CODENOMAD_SERVER_PASSWORD`.
+1. Öffnen Sie auf dem Host die ausgegebene **Local Connection URL** im Browser. Schließen Sie die [lokale HTTP-Ersteinrichtung](security.md#bootstrap) mit dem ausgegebenen `CODENOMAD_BOOTSTRAP_TOKEN` ab und speichern Sie ein dauerhaftes Serverpasswort.
+2. Lassen Sie bei späteren Starts `--generate-token` weg oder setzen Sie jedes Mal `CODENOMAD_SERVER_PASSWORD`. Verwenden Sie das Passwort am lokalen HTTP-Listener. [Koppeln Sie das Gerät an seiner HTTPS-Adresse](remote-control.md#direct-https), um den HTTPS-Listener zu verwenden.
 3. Prüfen Sie mit `codenomad-rs --help` die Optionen der installierten Programmdatei.
 
 `codenomad-rs` läuft im Vordergrund. Terminal-Schließen oder Ctrl+C stoppt dieses Backend und dessen Fernsteuerungsverbindung. Für unbeaufsichtigte Verfügbarkeit führen Sie denselben Befehl über Ihre OS-Prozess-/Dienstverwaltung mit expliziter Konfiguration, Arbeitsverzeichnis, Umgebung und Neustartrichtlinie aus. Schreiben Sie keine Geheimnisse in Dienstlogs oder öffentliche Unit-Dateien.

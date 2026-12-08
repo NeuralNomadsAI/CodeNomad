@@ -2,7 +2,6 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
-    Extension,
     extract::State,
     http::{StatusCode as Status, header},
     middleware::from_fn_with_state,
@@ -23,14 +22,27 @@ impl Drop for TempDir {
     }
 }
 
-const ORIGIN: &str = "https://192.168.1.20:9898";
-const HOST: &str = "192.168.1.20:9898";
+const ALIAS: &str = "https://internal.vpn.example.com";
 
 #[tokio::test]
 async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let dir = TempDir(std::env::temp_dir().join(format!("cn-direct-preview-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir_all(&dir.0).unwrap();
-    let devices_lock = devices::open_for_test(&dir.0, ORIGIN.into(), vec![ORIGIN.to_owned()]);
+    let tls = tls::Listener::open(
+        tls::Settings {
+            bind: crate::host::Bind { ip: "127.0.0.1".parse().unwrap(), port: 0, fallback: false },
+            name: "localhost".to_owned(),
+            dir: dir.0.join("tls"),
+            files: Default::default(),
+            sans: String::new(),
+        },
+        &[ALIAS.to_owned()],
+    )
+    .await
+    .unwrap();
+    let base = tls.origin.clone();
+    let own_host = base.strip_prefix("https://").unwrap();
+    let devices_lock = devices::open(&dir.0, Some(&tls)).unwrap();
     let auth = auth::Auth::new(auth::Settings {
         username: "codenomad".into(),
         password: Some("local-secret-password".into()),
@@ -74,34 +86,41 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let created = crate::previews::create(State(app.clone()), local).await.unwrap().0;
     let proxy_url = created["proxyUrl"].as_str().unwrap().to_owned();
 
-    let channel = tls::Channel {
-        origin: ORIGIN.to_owned(),
-        origins: Arc::from(vec![ORIGIN.to_owned()]),
-        ingress: false,
-        socket: CancellationToken::new(),
-        principal: Arc::new(std::sync::Mutex::new(None)),
-    };
     let router = auth::routes()
         .merge(auth::remote_routes())
         .merge(crate::previews::routes())
         .layer(from_fn_with_state((app.clone(), None), remote::admit))
-        .layer(Extension(channel))
         .with_state(app.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let read = || client.get(format!("http://{addr}{proxy_url}")).header(header::HOST, HOST).send();
+    let server = tokio::spawn(tls.serve(router, CancellationToken::new()));
+    let ca = std::fs::read(dir.0.join("tls/ca-cert.pem")).unwrap();
+    let ca = reqwest::Certificate::from_pem(&ca).unwrap();
+    let client = reqwest::Client::builder().no_proxy().add_root_certificate(ca).build().unwrap();
+    let read = |host: &str| client.get(format!("{base}{proxy_url}")).header(header::HOST, host);
+    let forwarded = |host: &str| {
+        read(host)
+            .header("x-forwarded-host", "wrong.example.com")
+            .header("x-forwarded-for", "127.0.0.1")
+            .header("x-forwarded-proto", "http")
+            .header("x-codenomad-backend-authority", "untrusted")
+    };
 
-    let admitted = read().await.unwrap();
-    assert_eq!(admitted.status(), Status::OK);
-    assert_eq!(admitted.text().await.unwrap(), "preview page");
+    let alias_host = ALIAS.strip_prefix("https://").unwrap();
+    for req in [read(own_host), forwarded(alias_host).header(header::ORIGIN, ALIAS)] {
+        let admitted = req.send().await.unwrap();
+        assert_eq!(admitted.status(), Status::OK);
+        assert_eq!(admitted.text().await.unwrap(), "preview page");
+    }
+    assert_eq!(forwarded(own_host).send().await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(
+        forwarded(alias_host).header(header::ORIGIN, "https://wrong.example.com").send().await.unwrap().status(),
+        Status::NOT_FOUND
+    );
 
     // With remote previews off, the direct listener refuses new content requests.
     let disabled =
         devices::set_previews(State(app.clone()), axum::body::Bytes::from_static(br#"{"enabled":false}"#)).await;
     assert_eq!(disabled.status(), Status::OK);
-    assert_eq!(read().await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(forwarded(alias_host).send().await.unwrap().status(), Status::NOT_FOUND);
 
     server.abort();
     target_server.abort();

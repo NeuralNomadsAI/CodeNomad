@@ -18,6 +18,8 @@ use std::{
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+use super::tls_admission::ActiveRequests;
+
 pub type Failure = Box<dyn std::error::Error>;
 /// Handshake, then request headers, must arrive within these.
 pub const HANDSHAKE: Duration = Duration::from_secs(5);
@@ -28,6 +30,7 @@ pub struct Listener {
     pub acceptor: tokio_rustls::TlsAcceptor,
     pub origin: String,
     pub origins: Arc<[String]>,
+    proxy_origins: Arc<[String]>,
     pub direct_origins: Vec<String>,
     pub addresses: Vec<crate::host::addresses::NetworkAddress>,
     pub fingerprint: String,
@@ -40,6 +43,12 @@ pub struct Channel {
     pub ingress: bool,
     pub socket: CancellationToken,
     pub principal: Arc<std::sync::Mutex<Option<uuid::Uuid>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct ProxyAliases {
+    pub origins: Arc<[String]>,
+    pub requests: ActiveRequests,
 }
 
 pub fn private_directory(path: &Path) -> io::Result<()> {
@@ -278,10 +287,12 @@ impl Listener {
             }
             (origin.clone(), listener_origins, vec![origin], resolved.addresses)
         };
+        let mut proxy_origins = Vec::new();
         if !ingress {
             for alias in allowed_origins.iter().filter(|origin| origin.starts_with("https://")) {
                 if !origins.contains(alias) {
                     origins.push(alias.clone());
+                    proxy_origins.push(alias.clone());
                 }
                 if super::devices::direct_origin(alias) && !direct_origins.contains(alias) {
                     direct_origins.push(alias.clone());
@@ -298,6 +309,7 @@ impl Listener {
             acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
             origin,
             origins: Arc::from(origins),
+            proxy_origins: Arc::from(proxy_origins),
             direct_origins,
             addresses,
             fingerprint,
@@ -305,7 +317,7 @@ impl Listener {
         })
     }
     pub async fn serve(self, router: Router, shutdown: CancellationToken) -> io::Result<()> {
-        let Self { socket, acceptor, origin, origins, direct_origins: _, addresses: _, fingerprint: _, ingress } = self;
+        let Self { socket, acceptor, origin, origins, proxy_origins, ingress, .. } = self;
         let gate = Arc::new(crate::auth::tls_admission::Gate::default());
         let mut tasks = tokio::task::JoinSet::new();
         loop {
@@ -330,7 +342,10 @@ impl Listener {
                 socket: CancellationToken::new(),
                 principal: Arc::new(std::sync::Mutex::new(None)),
             };
-            let Some(ticket) = gate.admit(peer.ip(), channel.principal.clone(), channel.socket.clone()) else {
+            let aliases = ProxyAliases { origins: proxy_origins.clone(), requests: ActiveRequests::default() };
+            let Some(ticket) =
+                gate.admit(peer.ip(), channel.principal.clone(), aliases.requests.clone(), channel.socket.clone())
+            else {
                 continue;
             };
             tasks.spawn(async move {
@@ -353,7 +368,7 @@ impl Listener {
                 };
                 let cancel = crate::shared::WriteCancel::new();
                 let io = crate::shared::WriteStallIo::new(io, Duration::from_secs(30), cancel.clone());
-                let service = router.layer(axum::Extension(channel));
+                let service = router.layer(axum::Extension(channel)).layer(axum::Extension(aliases));
                 let connection = http1::Builder::new()
                     .timer(TokioTimer::new())
                     // Also bounds the wait for a request's first byte, after the

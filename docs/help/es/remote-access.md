@@ -36,7 +36,7 @@ Esto cambia el modo de escucha directa del anfitrión, no un proyecto ni Control
 
 Una dirección LAN concreta no tiene por qué aceptar conexiones loopback. `0.0.0.0` significa todas las interfaces IPv4; `::` es el listener comodín de doble pila. Usa en el navegador una dirección accesible real, no un comodín. Los identificadores de zona IPv6 no se admiten en `--host`.
 
-Para un despliegue HTTPS independiente, establece una contraseña mediante el [procedimiento de inicialización](security.md) y ejecuta:
+Establece la contraseña del servidor mediante la [inicialización en el listener HTTP local](security.md#bootstrap) y, a continuación, inicia el listener HTTPS independiente:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ Un administrador puede fijar la dirección de escucha: define `CODENOMAD_LOCKED_
 
 ## Orígenes permitidos {#upgrading}
 
-Para un alias DNS o un proxy inverso, configura `CODENOMAD_ALLOWED_ORIGINS` con una lista de orígenes HTTPS exactos separados por comas (esquema, nombre de host y puerto si no es el predeterminado), por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Omite rutas, credenciales y comodines. El listener HTTPS acepta estos hosts además de sus propias direcciones. Empareja los dispositivos en la dirección que vayan a usar; consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
+Para un alias DNS o un proxy inverso, configura `CODENOMAD_ALLOWED_ORIGINS` con una lista de orígenes HTTPS exactos separados por comas (esquema, nombre de host y puerto si no es el predeterminado), por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Omite rutas, credenciales y comodines. El listener HTTPS acepta estos hosts además de sus propias direcciones. HTTPS requiere emparejar el dispositivo en la dirección que vaya a usar, sea una dirección propia del listener o un alias configurado; consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
 
 Por ejemplo, inicia el backend para `https://internal.vpn.example.com`:
 

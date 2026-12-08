@@ -36,7 +36,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 
 ठोस LAN ठेगानाले loopback connection स्वीकार नगर्न सक्छ। `0.0.0.0` सबै IPv4 interface हुन्; `::` dual-stack wildcard listener हो। browser मा wildcard होइन वास्तविक पहुँचयोग्य ठेगाना प्रयोग गर्नुहोस्। `--host` मा IPv6 zone identifier समर्थित छैनन्।
 
-standalone HTTPS deployment मा [bootstrap प्रक्रिया](security.md) बाट password सेट गरी चलाउनुहोस्:
+[स्थानीय HTTP listener मा सुरुवाती सेटअप](security.md#bootstrap) गरी सर्भरको पासवर्ड राख्नुहोस्, त्यसपछि standalone HTTPS listener सुरु गर्नुहोस्:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## अनुमति प्राप्त ओरिजिनहरू {#upgrading}
 
-DNS उपनाम वा रिभर्स प्रोक्सीका लागि `CODENOMAD_ALLOWED_ORIGINS` मा अल्पविरामले छुट्याइएका ठ्याक्कै HTTPS ओरिजिनहरू (स्किम, होस्टनाम र पूर्वनिर्धारितभन्दा फरक पोर्ट) राख्नुहोस्, जस्तै `https://code.example.test,https://vpn.example.test:8443`। पथ, लगइन विवरण र wildcard नराख्नुहोस्। HTTPS listener ले आफ्ना ठेगानासँगै यी होस्टहरू स्वीकार गर्छ। उपकरणले प्रयोग गर्ने ठेगानामै जोडी बनाउनुहोस्; [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https) हेर्नुहोस्।
+DNS उपनाम वा रिभर्स प्रोक्सीका लागि `CODENOMAD_ALLOWED_ORIGINS` मा अल्पविरामले छुट्याइएका ठ्याक्कै HTTPS ओरिजिनहरू (स्किम, होस्टनाम र पूर्वनिर्धारितभन्दा फरक पोर्ट) राख्नुहोस्, जस्तै `https://code.example.test,https://vpn.example.test:8443`। पथ, लगइन विवरण र wildcard नराख्नुहोस्। HTTPS listener ले आफ्ना ठेगानासँगै यी होस्टहरू स्वीकार गर्छ। HTTPS प्रयोग गर्दा listener कै ठेगाना वा कन्फिगर गरिएको उपनाम जुन प्रयोग गरिन्छ, उपकरणलाई त्यही ठेगानामा जोडी बनाउनुपर्छ; [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https) हेर्नुहोस्।
 
 उदाहरणका लागि, `https://internal.vpn.example.com` का लागि ब्याकएन्ड सुरु गर्नुहोस्:
 

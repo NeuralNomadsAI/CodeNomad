@@ -112,7 +112,7 @@ fn hex(b: &[u8]) -> String {
 }
 pub fn direct_origin(origin: &str) -> bool {
     reqwest::Url::parse(origin).is_ok_and(|url|url.scheme()=="https" && url.host_str().is_some_and(|host| {
-            let host=host.trim_matches(['[',']']).to_ascii_lowercase();
+            let host=host.trim_matches(['[',']']).trim_end_matches('.').to_ascii_lowercase();
             !host.starts_with("0.") && host.parse::<std::net::IpAddr>().map_or_else(|_|host!="localhost"&&!host.ends_with(".localhost"),
                 |ip| !ip.is_unspecified()&&!ip.is_loopback()&&!matches!(ip,std::net::IpAddr::V6(v) if v.to_ipv4_mapped().is_some_and(|v|v.is_loopback()||v.is_unspecified())))
         }))

@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 By default, `codenomad-rs` serves the WebAssembly UI bundle from `public/` beside the binary (or `Contents/Resources/public` inside a macOS `.app` bundle). Pass `--ui-dir <path>` to point to another UI bundle directory.
 
-1. Open the printed **Remote Connection URL** (or **Local Connection URL**) in a browser on the host. Complete [local bootstrap](security.md) with the printed `CODENOMAD_BOOTSTRAP_TOKEN`, then save a persistent server password.
-2. On subsequent starts, omit `--generate-token`; alternatively supply `CODENOMAD_SERVER_PASSWORD` on every start.
+1. On the host, open the printed **Local Connection URL** in a browser. Complete [local HTTP bootstrap](security.md#bootstrap) with the printed `CODENOMAD_BOOTSTRAP_TOKEN`, then save a persistent server password.
+2. On subsequent starts, omit `--generate-token`; alternatively supply `CODENOMAD_SERVER_PASSWORD` on every start. Use the password on the local HTTP listener. For the HTTPS listener, [pair the device on its HTTPS address](remote-control.md#direct-https).
 3. Use `codenomad-rs --help` to inspect the installed binary's options.
 
 `codenomad-rs` runs in the foreground. Closing the terminal or sending Ctrl+C stops that backend and its Remote Control connection. For unattended availability, run the same command under your OS process/service manager with explicit configuration, working directory, environment and restart policy. Do not put secrets in service logs or a public unit file.

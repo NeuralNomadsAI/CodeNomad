@@ -36,7 +36,7 @@ This changes the host's direct listening mode, not one project and not Remote Co
 
 A concrete LAN address need not accept loopback connections. `0.0.0.0` means all IPv4 interfaces; `::` is the dual-stack wildcard listener. Use an actual reachable address in a browser, not a wildcard. IPv6 zone identifiers are not supported in `--host`.
 
-For a standalone HTTPS deployment, set a password through the [bootstrap procedure](security.md), then run:
+Set the server password through [bootstrap on the local HTTP listener](security.md#bootstrap), then start the standalone HTTPS listener:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Allowed origins {#upgrading}
 
-For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. The HTTPS listener accepts these hosts in addition to its own addresses. Pair devices on the address they will use; see [Pair over direct HTTPS](remote-control.md#direct-https).
+For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. The HTTPS listener accepts these hosts in addition to its own addresses. HTTPS requires pairing on the address the device will use, whether it is one of the listener’s own addresses or a configured alias; see [Pair over direct HTTPS](remote-control.md#direct-https).
 
 For example, start the backend for `https://internal.vpn.example.com`:
 

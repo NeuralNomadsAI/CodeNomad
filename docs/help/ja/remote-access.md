@@ -36,7 +36,7 @@ CodeNomad はループバック上の HTTP 接続をサーバーパスワード�
 
 具体的な LAN アドレスは、ループバック接続を受け付けるとは限りません。`0.0.0.0` はすべての IPv4 インターフェース、`::` はデュアルスタックのワイルドカードリスナーです。ブラウザーにはワイルドカードではなく、実際に到達可能なアドレスを使用してください。`--host` は IPv6 ゾーン識別子に対応しません。
 
-スタンドアロン HTTPS 環境では、[初期設定手順](security.md)でパスワードを設定してから実行します。
+[ローカル HTTP リスナーでの初期設定](security.md#bootstrap)でサーバーパスワードを設定し、スタンドアロンの HTTPS リスナーを起動します。
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -56,7 +56,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 許可するオリジン {#upgrading}
 
-DNS の別名やリバースプロキシを使う場合は、`CODENOMAD_ALLOWED_ORIGINS` に正確な HTTPS オリジン（スキーム、ホスト名、既定以外のポート）をカンマ区切りで指定します。例：`https://code.example.test,https://vpn.example.test:8443`。パス、認証情報、ワイルドカードは省きます。HTTPS リスナーは自身のアドレスに加えて、これらのホストも受け付けます。端末は実際に使用するアドレスでペアリングします。[直接 HTTPS でペアリングする](remote-control.md#direct-https)を参照してください。
+DNS の別名やリバースプロキシを使う場合は、`CODENOMAD_ALLOWED_ORIGINS` に正確な HTTPS オリジン（スキーム、ホスト名、既定以外のポート）をカンマ区切りで指定します。例：`https://code.example.test,https://vpn.example.test:8443`。パス、認証情報、ワイルドカードは省きます。HTTPS リスナーは自身のアドレスに加えて、これらのホストも受け付けます。HTTPS では、リスナー自身のアドレスでも設定した別名でも、端末が使用するアドレスでペアリングが必要です。[直接 HTTPS でペアリングする](remote-control.md#direct-https)を参照してください。
 
 たとえば、`https://internal.vpn.example.com` 向けにバックエンドを起動します。
 
