@@ -81,6 +81,11 @@ Confirmed deletion recovers unsent text and attachments together. An active
 editor can defer transfer until leaving the conversation. Recovery places
 the bundle in the new-conversation slot if free, otherwise in a separate
 recoverable local draft; it preserves sibling drafts and clear authority.
+When closing a tab and keeping its drafts, Rune drains queued confirmations,
+captures the draft state, then processes deletion recovery. This keeps a
+confirmed prompt from resurfacing as an unsent draft
+(`packages/rune-app/src/workspace/state/tabs.rs`).
+
 An observed `session.deleted` event or an exact owned-session `NotFound` probe
 authorizes transfer. Reopening carries matching closed-occurrence deletion
 markers into the tab, where they remain evidence for deferred recovery
@@ -92,15 +97,21 @@ result (`packages/rune-app/src/workspace/state/drafts/probes.rs`). Partial
 inventories, a verified move elsewhere and uncertain reads retain the
 original association.
 
-A closed occurrence stashes its draft bundles. Each window retains up to 16
-ordinary closed occurrences and evicts the oldest first. Occurrences with
-pending prompts or commands are exempt from this eviction rule
-(`packages/rune-app/src/workspace/state/tabs.rs`). Opening in the same project
-can claim eligible bundles after loading its own snapshot. An exact saved
-workspace ID establishes precedence for that occurrence; folder-only
-fallback fills untouched slots. While delivery is pending, snapshots preserve
-each distinct eligible claimed bundle once for restart, reconciling pending
-copies across matching open and stashed tabs
+A closed occurrence stashes its draft bundles in memory. Each window retains
+up to 16 ordinary closed occurrences and evicts the oldest first. Pending
+prompts or commands exempt an occurrence from this eviction rule
+(`packages/rune-app/src/workspace/state/tabs.rs`). The snapshot saves a
+standalone closed occurrence only if it has pending prompts or commands,
+or if it is marked for prompt receipts and has a saved draft
+(`packages/rune-app/src/workspace/mod.rs`,
+`packages/rune-app/src/workspace/state/snapshot.rs`). Ordinary closed drafts
+can enter the snapshot through an eligible matching tab.
+
+Opening in the same project can claim eligible bundles after loading its
+own snapshot. An exact saved workspace ID establishes precedence for that
+occurrence; folder-only fallback fills untouched slots. While delivery is
+pending, snapshots preserve each distinct eligible claimed bundle once for
+restart, reconciling pending copies across matching open and stashed tabs
 (`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
 `packages/rune-app/src/workspace/state/snapshot.rs`). A failed or early close
 returns undelivered bundles, and a delivered bundle follows the receiving

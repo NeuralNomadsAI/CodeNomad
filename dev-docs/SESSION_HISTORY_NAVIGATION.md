@@ -77,6 +77,8 @@ The bundled plugin implements these operations in
   within 256 bytes and with no whitespace. An invalid value selects the
   unfiltered window. The filtered RPC scans batches of
   256, up to 16,384 rows per scan, preserving anchors, errors and active tools.
+  For completed assistant messages, it strips hidden reasoning and hidden
+  inactive tool parts before projecting stored media.
   Kept parts carry native ordinals; deferred tool-media references use the
   original `partIndex` rather than the filtered array offset
   (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical

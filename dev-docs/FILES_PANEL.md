@@ -45,8 +45,12 @@ Commits. The server verifies the exact opened folder and native project's
 directory, rejects an existing or ancestor repository, holds the worktree
 deletion permit and sends one native `vcs.init`. It reports an unsupported
 runtime explicitly. Directory-only mode reports `git_required` for Git actions.
-Reconcile inventory after settlement rather than replaying initialization
-(`packages/server-rs/src/git/mod.rs`, `packages/rune-app/src/git/refresh.rs`).
+On success or failure, Rune schedules inventory and session readback
+(`packages/rune-app/src/git/settle.rs`, `packages/rune-app/src/git/refresh.rs`).
+Before fetching sessions, the client checks that the root's native Location
+matches its service directory (or the host directory if no service directory
+is supplied) and has a valid project ID (`crates/codenomad-client/src/git.rs`).
+Reconcile after settlement rather than replaying initialization.
 
 ## Central reader
 
