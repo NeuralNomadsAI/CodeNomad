@@ -180,6 +180,7 @@ fn draft_admissible(s: &State, paste: bool) -> bool {
     if !s.draft.text.is_empty() && !oversized(&s.draft.text) {
         saved.drafts.insert(id.into(), s.draft.text.clone());
     }
+    crate::workspace::save_snapshot::trim_archives(&mut snapshot);
     if crate::workspace::encode(&snapshot).is_ok() {
         return true;
     }

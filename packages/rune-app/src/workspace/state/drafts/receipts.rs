@@ -185,12 +185,13 @@ pub fn prompt_receipts_full(s: &State) -> bool {
     let Some(ui) = s.workspace.as_ref() else {
         return false;
     };
-    ui.entries
-        .iter()
-        .filter_map(|entry| match &entry.saved {
+    let open = || {
+        ui.entries.iter().filter_map(|entry| match &entry.saved {
             Tab::Workspace(workspace) => Some(workspace),
             Tab::Blank | Tab::SideCar(_) => None,
         })
+    };
+    open()
         .chain(ui.closed.iter())
         .chain(
             s.temporary
@@ -201,7 +202,24 @@ pub fn prompt_receipts_full(s: &State) -> bool {
                 }),
         )
         .map(|workspace| {
-            workspace.view.pending_prompts.len() + workspace.view.pending_commands.len()
+            let visible = |session: &str| {
+                open().any(|tab| {
+                    same_backend(tab, workspace)
+                        && tab.active_session_id.as_deref() == Some(session)
+                })
+            };
+            workspace
+                .view
+                .pending_prompts
+                .keys()
+                .filter(|id| visible(id))
+                .count()
+                + workspace
+                    .view
+                    .pending_commands
+                    .values()
+                    .filter(|cmd| visible(&cmd.session))
+                    .count()
         })
         .sum::<usize>()
         >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
