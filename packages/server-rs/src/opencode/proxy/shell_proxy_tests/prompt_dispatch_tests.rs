@@ -141,9 +141,25 @@ async fn dropping_the_response_after_receiving_a_prompt_does_not_replay_it() {
     server.abort();
 }
 
+async fn permission_mode_server(h: &Harness) -> (String, tokio::task::JoinHandle<()>) {
+    use axum::Extension;
+    use tokio_util::sync::CancellationToken;
+
+    let downstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/api/workspaces/{}/sessions/ses_shell_owned/permission-mode",
+        downstream.local_addr().unwrap(),
+        h.ws_id
+    );
+    let relay = crate::sessions::routes(CancellationToken::new())
+        .layer(Extension(crate::auth::Principal(CancellationToken::new())))
+        .with_state(h.app.clone());
+    (url, tokio::spawn(async move { axum::serve(downstream, relay).await.unwrap() }))
+}
+
 #[tokio::test]
 async fn disconnect_cancels_permission_mode_put_before_patch() {
-    use axum::{Extension, Router, extract::Request, routing::any};
+    use axum::{Router, extract::Request, routing::any};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use tokio_util::sync::CancellationToken;
 
@@ -177,16 +193,7 @@ async fn disconnect_cancels_permission_mode_put_before_patch() {
         }
     }));
     let native = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let downstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!(
-        "http://{}/api/workspaces/{}/sessions/{session}/permission-mode",
-        downstream.local_addr().unwrap(),
-        h.ws_id
-    );
-    let relay = crate::sessions::routes(CancellationToken::new())
-        .layer(Extension(crate::auth::Principal(CancellationToken::new())))
-        .with_state(h.app.clone());
-    let server = tokio::spawn(async move { axum::serve(downstream, relay).await.unwrap() });
+    let (url, server) = permission_mode_server(&h).await;
     let caller = tokio::spawn(h.app.native.client.put(url).json(&json!({"mode":"supervised"})).send());
     tokio::time::timeout(Duration::from_secs(15), locked_read.notified()).await.unwrap();
     caller.abort();
@@ -196,6 +203,100 @@ async fn disconnect_cancels_permission_mode_put_before_patch() {
     let _guard = tokio::time::timeout(Duration::from_secs(2), lock).await.unwrap().unwrap();
     server.abort();
     native.abort();
+}
+
+#[tokio::test]
+async fn permission_mode_patch_and_readback_can_settle_after_preflight_expires() {
+    use axum::{Json, Router, extract::Request, routing::any};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+    use tokio::sync::{mpsc, oneshot};
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("permission-mode-put-late-settlement").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let (stage, mut stages) = mpsc::unbounded_channel();
+    let permissions = Arc::new(Mutex::new(Value::Null));
+    let router = Router::new().fallback(any({
+        let native = h.native.clone();
+        let reads = Arc::new(AtomicUsize::new(0));
+        move |request: Request| {
+            let (native, reads, stage, permissions) =
+                (native.clone(), reads.clone(), stage.clone(), permissions.clone());
+            async move {
+                let path = request.uri().path();
+                if path == "/api/config" {
+                    return Json(json!([])).into_response();
+                }
+                if path != "/api/session/ses_shell_owned" {
+                    return super::fake_native(State(native), request).await;
+                }
+                let method = request.method().clone();
+                if method == Method::PATCH || reads.fetch_add(1, Relaxed) < 2 {
+                    let (release, held) = oneshot::channel();
+                    stage.send((method.clone(), release)).unwrap();
+                    held.await.unwrap();
+                }
+                if method == Method::PATCH {
+                    let body = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
+                    *permissions.lock().unwrap() =
+                        serde_json::from_slice::<Value>(&body).unwrap()["permissions"].clone();
+                    return Status::NO_CONTENT.into_response();
+                }
+                Json(json!({"data": {
+                    "id": "ses_shell_owned", "projectID": "project_shell_proxy", "location": {"directory": native.root},
+                    "time": {"created": 1}, "permissions": *permissions.lock().unwrap()
+                }}))
+                .into_response()
+            }
+        }
+    }));
+    let native = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (url, server) = permission_mode_server(&h).await;
+    let caller = tokio::spawn(h.app.native.client.put(url).json(&json!({"mode":"supervised"})).send());
+    for expected in [Method::GET, Method::GET, Method::PATCH] {
+        let (method, release) = tokio::time::timeout(Duration::from_secs(5), stages.recv()).await.unwrap().unwrap();
+        assert_eq!(method, expected);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(7)).await;
+        tokio::time::resume();
+        release.send(()).unwrap();
+    }
+    let response = tokio::time::timeout(Duration::from_secs(5), caller).await.unwrap().unwrap().unwrap();
+    assert_eq!(response.status(), Status::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!({"mode":"supervised"}));
+    server.abort();
+    native.abort();
+}
+
+#[tokio::test]
+async fn permission_summary_gets_a_fresh_post_response_ownership_budget() {
+    use crate::opencode::proof_read::ProofReadBudget;
+    use axum::{Json, Router, routing::get};
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("permission-summary-post-response-proof").await;
+    let path = "/api/session/ses_shell_owned/permission";
+    let mut request = h.post_req(path, None, None, None, None);
+    *request.method_mut() = Method::GET;
+    request.headers_mut().insert("x-codenomad-permission-diff", "summary-v1".parse().unwrap());
+    let prepare::PreparedRelay::Dispatch(mut ctx) =
+        Box::pin(prepare::prepare_relay(h.app.clone(), request, false)).await.unwrap()
+    else {
+        panic!("permission summary did not reach dispatch");
+    };
+    ctx.proof_budget = ProofReadBudget::ending_at(tokio::time::Instant::now());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = Router::new().route(path, get(|| async { Json(json!({"data": []})) }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    ctx.upstream = h.app.native.client.get(format!("http://{address}{path}"));
+    let response = Box::pin(dispatch::dispatch_upstream(*ctx)).await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    server.abort();
 }
 
 #[tokio::test]

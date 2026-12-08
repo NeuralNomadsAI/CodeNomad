@@ -148,8 +148,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
             let (_lock, _permit, _cleanup_guards) = (lock, permit, cleanup_guards);
             let dispatched = CancellationToken::new();
             let authority = || {
-                (!disconnected.is_cancelled() || dispatched.is_cancelled())
-                    && Instant::now() < deadline
+                (dispatched.is_cancelled() || (!disconnected.is_cancelled() && Instant::now() < deadline))
                     && p_task.live().is_ok()
                     && current(&app_task, &endpoint_task)
                     && workspace_current(&app_task, &workspace)

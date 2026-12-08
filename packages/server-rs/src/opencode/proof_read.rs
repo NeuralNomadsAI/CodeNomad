@@ -63,33 +63,33 @@ impl ProofReadBudget {
             .first_attempt
             .filter(|_| self.retry_available.load(Relaxed))
             .map_or(deadline, |limit| deadline.min(start + limit));
-        let attempt = |until| {
-            let (url, consume) = (&url, &consume);
-            async move {
-                if Instant::now() >= until {
-                    return Err(ReadFailure::Timeout);
-                }
-                timeout_at(until, async {
-                    let response =
-                        native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)).send().await?;
-                    if matches!(response.status(), Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE) {
-                        response.error_for_status_ref()?;
-                    }
-                    consume(response).await
-                })
-                .await
-                .unwrap_or(Err(ReadFailure::Timeout))
+        let attempt = || async {
+            if Instant::now() >= deadline {
+                return Err(ReadFailure::Timeout);
             }
+            let response =
+                native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)).send().await?;
+            if matches!(response.status(), Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE) {
+                response.error_for_status_ref()?;
+            }
+            consume(response).await
         };
-        let result = attempt(first).await;
-        if result.as_ref().is_err_and(ReadFailure::transient)
-            && Instant::now() < deadline
-            && self.retry_available.swap(false, Relaxed)
         {
-            attempt(deadline).await
-        } else {
-            result
+            let claim_retry = || Instant::now() < deadline && self.retry_available.swap(false, Relaxed);
+            let in_flight = attempt();
+            tokio::pin!(in_flight);
+            match timeout_at(first, &mut in_flight).await {
+                Ok(result) if !result.as_ref().is_err_and(ReadFailure::transient) || !claim_retry() => return result,
+                Ok(_) => {}
+                Err(_) if Instant::now() >= deadline => return Err(ReadFailure::Timeout),
+                Err(_) if !claim_retry() => {
+                    // Another read used the retry. Keep this request alive until the hard deadline.
+                    return timeout_at(deadline, in_flight).await.unwrap_or(Err(ReadFailure::Timeout));
+                }
+                Err(_) => {}
+            }
         }
+        timeout_at(deadline, attempt()).await.unwrap_or(Err(ReadFailure::Timeout))
     }
 }
 
@@ -208,6 +208,57 @@ mod tests {
         assert_eq!(hits.load(Relaxed), 2);
         assert!(budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.is_err());
         assert_eq!(hits.load(Relaxed), 2, "a later proof must not dispatch after the deadline");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_concurrent_get_keeps_its_first_attempt_when_another_get_retries() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let retries = Arc::new(AtomicUsize::new(0));
+        let routes = Router::new()
+            .route(
+                "/slow",
+                get({
+                    let (entered, release) = (entered.clone(), release.clone());
+                    move || {
+                        let (entered, release) = (entered.clone(), release.clone());
+                        async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Status::OK
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/retry",
+                get({
+                    let retries = retries.clone();
+                    move || {
+                        let first = retries.fetch_add(1, Relaxed) == 0;
+                        async move { if first { Status::SERVICE_UNAVAILABLE } else { Status::OK } }
+                    }
+                }),
+            );
+        let (native, server) = serve(routes).await;
+        let endpoint = native.endpoint().unwrap();
+        let budget = ProofReadBudget::new();
+        let slow = budget.get(&native, &endpoint, endpoint.url.join("slow").unwrap(), checked);
+        tokio::pin!(slow);
+        tokio::select! {
+            ready = tokio::time::timeout(Duration::from_secs(2), entered.notified()) => ready.unwrap(),
+            _ = &mut slow => panic!("slow GET completed before its response was released"),
+        }
+        budget.get(&native, &endpoint, endpoint.url.join("retry").unwrap(), checked).await.unwrap();
+        assert_eq!(retries.load(Relaxed), 2);
+
+        tokio::time::pause();
+        tokio::time::advance(FIRST_ATTEMPT + Duration::from_secs(1)).await;
+        assert!(futures_util::poll!(&mut slow).is_pending());
+        tokio::time::resume();
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(2), slow).await.unwrap().unwrap();
         server.abort();
     }
 

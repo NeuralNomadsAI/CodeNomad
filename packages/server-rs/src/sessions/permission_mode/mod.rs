@@ -242,9 +242,15 @@ struct Target<'a> {
     dispatched: Option<&'a tokio_util::sync::CancellationToken>,
 }
 
+const PATCH_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl Target<'_> {
+    fn patch_dispatched(&self) -> bool {
+        self.dispatched.is_some_and(|dispatched| dispatched.is_cancelled())
+    }
+
     fn check(&self) -> Result<(), Error> {
-        if tokio::time::Instant::now() >= self.budget.deadline {
+        if !self.patch_dispatched() && tokio::time::Instant::now() >= self.budget.deadline {
             return Err(unavailable());
         }
         if current(self.app, self.endpoint) && (self.authority)() { Ok(()) } else { Err(conflict()) }
@@ -253,7 +259,11 @@ impl Target<'_> {
     async fn read(&self) -> Result<Vec<Rule>, Error> {
         self.check()?;
         let id = self.session["id"].as_str().ok_or_else(unavailable)?;
-        let latest = opencode::session_record_before(self.app, self.endpoint, id, self.budget).await?;
+        let latest = if self.patch_dispatched() {
+            opencode::session_record_with_timeout_at(self.app, self.endpoint, id, PATCH_TIMEOUT).await?
+        } else {
+            opencode::session_record_before(self.app, self.endpoint, id, self.budget).await?
+        };
         self.check()?;
         if !["id", "projectID", "location", "parentID", "fork"].iter().all(|k| latest[k] == self.session[k])
             || latest["time"]["created"] != self.session["time"]["created"]
@@ -283,6 +293,7 @@ impl Target<'_> {
         if remaining.is_zero() {
             return Err(unavailable());
         }
+        let timeout = if self.dispatched.is_some() { PATCH_TIMEOUT } else { PATCH_TIMEOUT.min(remaining) };
         let patch = self
             .app
             .native
@@ -290,7 +301,8 @@ impl Target<'_> {
             .request(Method::PATCH, url)
             .basic_auth("opencode", Some(&self.endpoint.password))
             .json(&json!({"permissions":updated}))
-            .timeout(Duration::from_secs(10).min(remaining));
+            .timeout(timeout);
+        self.check()?;
         if let Some(dispatched) = self.dispatched {
             dispatched.cancel();
         }

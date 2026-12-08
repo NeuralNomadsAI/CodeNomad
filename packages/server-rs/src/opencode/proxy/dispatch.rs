@@ -312,7 +312,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     actual: &actual,
                     initial_identity: &initial_identity,
                     input_checkout: &input_checkout,
-                    proof_budget: &proof_budget,
+                    proof_budget: &ProofReadBudget::new(),
                 };
                 Box::pin(placement.verify()).await?;
                 return Ok(summary);
