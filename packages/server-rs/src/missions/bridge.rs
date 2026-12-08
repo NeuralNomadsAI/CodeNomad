@@ -22,7 +22,8 @@ pub(super) async fn owner(app: &App, sid: &str, lifecycle: bool) -> Result<(Scop
     }
     let endpoint = app.native.endpoint().ok_or_else(held)?;
     let who = if lifecycle {
-        crate::opencode::session_record_with_timeout_at(app, &endpoint, sid, std::time::Duration::from_secs(10)).await?
+        crate::opencode::session_record_with_timeout_at(app, &endpoint, sid, super::run::LIFECYCLE_OWNER_TIMEOUT)
+            .await?
     } else {
         crate::opencode::session_record_at(app, &endpoint, sid).await?
     };

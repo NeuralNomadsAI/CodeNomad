@@ -102,7 +102,7 @@ pub(crate) fn browser_or_forwarded(headers: &HeaderMap) -> bool {
     })
 }
 
-async fn handle(State(app): State<Shared>, request: Request) -> Response {
+pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     if !authorized(&app, &parts.headers) {
         // The reference's session guard answers before its route sees the request.
@@ -193,13 +193,24 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
     // The desktop window can be ready before the successor has discovered OpenCode.
     // Developer discovery treats an unavailable endpoint as a retry, not a proxy fault.
     let developer = mode.starts_with("developer-");
+    let lifecycle_lookup = crate::missions::run::uses_lifecycle_owner_timeout(
+        mode,
+        purpose,
+        body.get("purpose").is_some_and(|v| !v.is_null()),
+        body.get("command").filter(|v| !v.is_null()),
+    );
     let record = if developer {
         let Some(record) = crate::opencode::probe_session_record(&app.native, id).await else {
             return not_owner("Session not found");
         };
         record
     } else {
-        match crate::opencode::session_record(&app, id).await {
+        let lookup = if lifecycle_lookup {
+            crate::opencode::session_record_with_timeout(&app, id, crate::missions::run::LIFECYCLE_OWNER_TIMEOUT).await
+        } else {
+            crate::opencode::session_record(&app, id).await
+        };
+        match lookup {
             Ok(record) => record,
             Err((status, Json(e)))
                 if preference && !(status == Status::NOT_FOUND && e["_tag"] == "SessionNotFoundError") =>

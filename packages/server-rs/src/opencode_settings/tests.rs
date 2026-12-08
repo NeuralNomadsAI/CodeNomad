@@ -975,8 +975,10 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
     let get_url = format!("{}?directory={}", h.url("/image-settings"), encode_q(&project));
     let put_url = h.url("/image-settings");
 
-    // 1. Initial read with both capabilities and image models.
+    // 1. Initial read with both capabilities and image models, without plugin inventory.
+    h.mock.lock().unwrap().plugin_unavailable = true;
     let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(h.mock.lock().unwrap().plugin_reads, 0);
     assert_eq!(
         snap["generation"],
         json!({
@@ -1264,6 +1266,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
     }
     let fenced_read = h.client.get(&get_url).send().await.unwrap();
     assert_eq!(fenced_read.status(), Status::SERVICE_UNAVAILABLE);
+    assert_eq!(h.mock.lock().unwrap().plugin_reads, 0);
 }
 
 #[tokio::test]

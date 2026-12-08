@@ -29,7 +29,7 @@ struct FakeState {
     snapshot_calls: usize,
     hold_owner: Option<Arc<tokio::sync::Notify>>,
     control_action: Option<&'static str>,
-    slow_owner: bool,
+    slow_owner: usize,
     queued: Vec<Value>,
 }
 
@@ -64,7 +64,13 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                         if id == "ses_co" {
                             let (held, slow) = {
                                 let mut state = st.lock().unwrap();
-                                (state.hold_owner.take(), std::mem::take(&mut state.slow_owner))
+                                let slow = if state.slow_owner > 0 {
+                                    state.slow_owner -= 1;
+                                    true
+                                } else {
+                                    false
+                                };
+                                (state.hold_owner.take(), slow)
                             };
                             if let Some(entered) = held {
                                 entered.notify_one();
@@ -298,6 +304,21 @@ async fn bridge_call_as(
     super::run::dispatch(axum::extract::State(app.clone()), req).await.map(|Json(v)| v)
 }
 
+async fn automation_call(app: &Arc<App>, secret: &str, body: Value) -> (StatusCode, Value) {
+    let payload = serde_json::to_vec(&body).unwrap();
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(crate::automation::PATH)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .header("x-codenomad-automation-token", HeaderValue::from_str(secret).unwrap())
+        .body(Body::from(payload))
+        .unwrap();
+    let res = crate::automation::handle(axum::extract::State(app.clone()), req).await;
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
 #[tokio::test]
 async fn m8_bridge_commands_dispatch_end_to_end() {
     let dir = dunce::canonicalize(crate::shared::test_dir("missions-m8-bridge")).unwrap();
@@ -336,6 +357,7 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     );
     let secret = "test-bridge-secret".to_owned();
     app.mission_bridge = Some(secret.clone());
+    app.bridge_token = Some(secret.clone());
     app.mission_reads = true;
     let wid = uuid::Uuid::new_v4();
     app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -379,6 +401,58 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
         tokio::time::resume();
         let response = tokio::time::timeout(Duration::from_secs(1), response).await.expect("ownership deadline elapsed");
         assert_eq!(response.unwrap_err().0, StatusCode::BAD_GATEWAY);
+        let observed = state.lock().unwrap();
+        assert_eq!(observed.snapshot_calls, 0, "expired ownership must prevent lifecycle admission");
+        assert!(observed.interrupted.is_empty());
+    }
+
+    for (payload, expected_status, extended) in [
+        (
+            json!({"mode":"browser-claim","sessionID":"ses_co","purpose":"mission-preferences"}),
+            StatusCode::SERVICE_UNAVAILABLE,
+            false,
+        ),
+        (
+            json!({"mode":"mission-input","sessionID":"ses_co","command":{"kind":"configurations","input":{}}}),
+            StatusCode::SERVICE_UNAVAILABLE,
+            false,
+        ),
+        (
+            json!({"mode":"mission-input","sessionID":"ses_co","command":{"kind":"prompt","input":{}}}),
+            StatusCode::NOT_FOUND,
+            false,
+        ),
+        (json!({"mode":"browser-claim","sessionID":"ses_co","purpose":"mission"}), StatusCode::NOT_FOUND, true),
+        (
+            json!({"mode":"mission-input","sessionID":"ses_co","command":{"kind":"lifecycle","input":{
+                "missionID":"msn_test", "operationID":"pause", "sessionID":"ses_co"
+            }}}),
+            StatusCode::NOT_FOUND,
+            true,
+        ),
+    ] {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        state.lock().unwrap().hold_owner = Some(entered.clone());
+        let response = automation_call(&app, &secret, payload);
+        tokio::pin!(response);
+        tokio::select! {
+            ready = tokio::time::timeout(Duration::from_secs(3), entered.notified()) => ready.unwrap(),
+            _ = &mut response => panic!("automation bridge settled before the ownership lookup"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(5)).await;
+        if extended {
+            tokio::select! {
+                biased;
+                _ = &mut response => panic!("lifecycle lookup timed out before its 10 s deadline"),
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+            tokio::time::advance(Duration::from_secs(6)).await;
+        }
+        tokio::time::resume();
+        let (status, _) =
+            tokio::time::timeout(Duration::from_secs(1), response).await.expect("ownership deadline elapsed");
+        assert_eq!(status, expected_status);
         let observed = state.lock().unwrap();
         assert_eq!(observed.snapshot_calls, 0, "expired ownership must prevent lifecycle admission");
         assert!(observed.interrupted.is_empty());
@@ -502,12 +576,23 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     assert_eq!(refused.0, StatusCode::CONFLICT);
     assert_eq!(refused.1.0["code"], "task-not-retired");
 
+    state.lock().unwrap().slow_owner = 2;
+    let (claim_status, claim_body) = automation_call(
+        &app,
+        &secret,
+        json!({"mode":"browser-claim","sessionID":"ses_co","purpose":"mission"}),
+    )
+    .await;
+    assert_eq!(claim_status, StatusCode::OK, "mission claim must survive five-second lookups: {claim_body}");
+    assert_eq!(claim_body["result"], json!({"available":true}));
+    assert_eq!(state.lock().unwrap().slow_owner, 0, "both automation and bridge lookups must run");
+
     for action in ["pause", "stop"] {
         {
             let mut state = state.lock().unwrap();
             state.snapshot_padding = 0;
             state.control_action = Some(action);
-            state.slow_owner = true;
+            state.slow_owner = 2;
             state.interrupted.clear();
             if action == "stop" {
                 state.queued.push(json!({
@@ -516,19 +601,24 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
                 }));
             }
         }
-        let control = bridge_call(
+        let (status, control) = automation_call(
             &app,
             &secret,
-            json!({"kind":"lifecycle","input":{
-                "missionID":"msn_test", "operationID":format!("op_{action}"), "sessionID":"ses_co"
-            }}),
+            json!({
+                "mode": "mission-input",
+                "sessionID": "ses_co",
+                "command": {"kind":"lifecycle","input":{
+                    "missionID":"msn_test", "operationID":format!("op_{action}"), "sessionID":"ses_co"
+                }}
+            }),
         )
-        .await
-        .unwrap_or_else(|error| panic!("{action} must dispatch after the five-second ownership lookup: {error:?}"));
+        .await;
+        assert_eq!(status, StatusCode::OK, "{action} must dispatch after five-second lookups: {control}");
         let acknowledgement = &control["result"]["nativeAcknowledgement"];
         assert_eq!(acknowledgement["action"], action);
         assert_eq!(acknowledgement["disposition"], "interrupt-observed");
         let observed = state.lock().unwrap();
+        assert_eq!(observed.slow_owner, 0, "both automation and bridge lookups must run");
         assert_eq!(observed.interrupted, ["ses_co"]);
         if action == "stop" {
             assert_eq!(acknowledgement["cancellations"], json!([
