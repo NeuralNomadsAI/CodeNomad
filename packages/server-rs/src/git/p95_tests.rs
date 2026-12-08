@@ -240,6 +240,19 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     assert_eq!(err.0, Status::CONFLICT);
     assert_eq!(std::fs::read_to_string(f.root.join("user-amend-hook-ran")).unwrap(), "ran");
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), second_sha);
+    let tree = raw_git(&f.root, &["write-tree"]);
+    let newer = raw_git(&f.root, &["commit-tree", &tree, "-p", &second_sha, "-m", "concurrent commit"]);
+    std::fs::write(&user_hook, format!("#!/bin/sh\ngit update-ref HEAD {newer} {second_sha}\n")).unwrap();
+    let err = commit_amend(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into(), second_sha)),
+        Json(Commit { message: "rewrite while HEAD moves".into() }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(err.1.0["code"], "git_head_changed");
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), newer);
 }
 
 #[tokio::test]

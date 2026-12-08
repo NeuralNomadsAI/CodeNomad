@@ -126,7 +126,15 @@ pub(super) async fn amend(dir: &Path, data: &Path, head: &str, message: &str) ->
         command.env_remove("CN_ORIGINAL_GIT_CONFIG_PARAMETERS");
     }
     let result = user_command::execute(command).await?;
-    if path.join("head-conflict").is_file() {
+    // Git can reject the old ref under lock before invoking the prepared hook.
+    // Qualify that refusal against HEAD so the client also refreshes this case.
+    let hook_rejected = path.join("head-conflict").is_file();
+    let moved = !hook_rejected
+        && result.code != 0
+        && user_command::run(dir, &["rev-parse", "--verify", "--quiet", "HEAD"])
+            .await
+            .is_ok_and(|current| current.code == 1 || current.code == 0 && current.text().trim() != head);
+    if hook_rejected || moved {
         return Err(coded(Status::CONFLICT, "HEAD changed", "git_head_changed"));
     }
     result.mutation()
