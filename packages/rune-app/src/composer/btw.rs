@@ -111,10 +111,16 @@ pub(crate) fn parse_btw(text: &str) -> Option<&str> {
     super::tokens::whitespace(first).then(|| rest.trim_start_matches(super::tokens::whitespace))
 }
 
-fn active_session(s: &State) -> Option<(String, String)> {
+fn bound_session(s: &State) -> Option<(String, String)> {
     if s.screen.is_launcher()
         || s.no_session_composer_active()
-        || !matches!(s.phase, Phase::Ready | Phase::Streaming)
+        || !matches!(
+            s.phase,
+            Phase::Ready
+                | Phase::Streaming
+                | Phase::StreamDisconnected { .. }
+                | Phase::Reconnecting
+        )
     {
         return None;
     }
@@ -123,6 +129,13 @@ fn active_session(s: &State) -> Option<(String, String)> {
         return None;
     }
     Some((backend.workspace.clone(), backend.session.clone()))
+}
+
+fn active_session(s: &State) -> Option<(String, String)> {
+    if !matches!(s.phase, Phase::Ready | Phase::Streaming) {
+        return None;
+    }
+    bound_session(s)
 }
 
 pub(crate) fn can_launch(s: &State) -> bool {
@@ -279,12 +292,12 @@ fn copy_answer(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
-    let current = active_session(s);
+    let current = bound_session(s);
     if s.composer.aside.bound.is_some() && s.composer.aside.bound != current {
         s.composer.aside.bound = current.clone();
         s.composer.aside.close_and_reset();
         changed = true;
-    } else if (current.is_none() || s.stream_offline) && s.composer.aside.pending() {
+    } else if (active_session(s).is_none() || s.stream_offline) && s.composer.aside.pending() {
         let restore_question = tx.focused().is_none() || tx.focus_within("composer-btw-window");
         s.composer.aside.cancel();
         if s.composer.aside.open && restore_question {

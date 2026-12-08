@@ -570,6 +570,29 @@ fn failed_auto_session_creation_preserves_draft_and_shows_error() {
 }
 
 #[test]
+fn typing_bang_in_no_session_composer_invokes_draft_changed() {
+    let mut rt = no_session_project_runtime(None);
+    rt.poll = None;
+    rt.update(|s, tx| {
+        s.composer.no_session_bound = false;
+        s.draft.clear();
+        tx.focus("composer", false);
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.composer.no_session_bound);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("!".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(rt.state.composer.shell_mode);
+    assert!(
+        rt.state.composer.no_session_bound,
+        "typing ! in no-session composer must invoke workspace::draft_changed"
+    );
+}
+
+#[test]
 fn shell_command_from_no_session_creates_session_and_dispatches_shell() {
     let server = spawn_mock_server(false);
     let mut rt = no_session_project_runtime(Some(&server.base));
