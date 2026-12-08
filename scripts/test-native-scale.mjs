@@ -178,7 +178,9 @@ async function seedHistory(client, directories, signal) {
       type: "user", text: `Scale fixture history message ${index}`, time: { created: seed.time.created + index },
     }))
     const session = await client.session.import({ ...exported, location, messages }, options)
-    const read = cursor => client.message.list({ sessionID: session.id, limit: 4, order: "desc", cursor }, options)
+    const read = cursor => client.message.list({
+      sessionID: session.id, limit: 4, ...(cursor ? { cursor } : { order: "desc" }),
+    }, options)
     const first = await read()
     assert.equal(first.data.length, 4)
     assertCursor(first.cursor?.next)
