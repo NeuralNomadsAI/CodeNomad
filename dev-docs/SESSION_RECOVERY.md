@@ -121,10 +121,13 @@ An unconfirmed prompt blocks further ordinary sends in that conversation,
 including after reopening. Unconfirmed slash and shell receipts block
 matching commands in the same conversation. Rune restores the attempted
 draft only when the composer can accept it without displacing newer edits.
-Never replay an unconfirmed attempt. A matching confirmation clears only
-the draft that still matches the attempt
+Never replay an unconfirmed attempt. A late confirmation clears only an
+unchanged draft owned by that attempt. On reopening, an independent draft
+from another tab inherits only the send hold, so the draft survives
+confirmation even if its text is identical
 (`packages/rune-app/src/composer/command_receipts.rs`,
 `packages/rune-app/src/composer/actions/reconcile.rs`,
+`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
 `packages/rune-app/src/workspace/state/drafts/receipts.rs`).
 
 Clearing a draft derived from a restored copy retires matching copies and

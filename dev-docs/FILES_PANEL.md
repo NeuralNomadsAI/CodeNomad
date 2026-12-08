@@ -77,9 +77,11 @@ Stage, unstage and commit settlement invalidate shared Changes, History and
 Files data. A local Git preview refresh or action UI update requires the
 original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).
 
-Desktop and web HTML previews use a sandboxed inner document and an offline
-CSP inside a `frame-src 'none'` harness. Fragment links scroll within the
-document; the harness suppresses network loads, forms and nested frames.
+Desktop and web HTML previews put the document in an `allow-scripts`-only
+sandbox inside a `frame-src 'none'` harness. The sandbox blocks modal
+dialogs, popups and downloads. The offline CSP allows inline scripts and
+blocks `eval`. Fragment links scroll within the document; the preview
+blocks network loads, forms and nested frames.
 Rune returns to source when the native WebView blocks navigation or the web
 preview reports a leaving notification matching the mounted frame's nonce.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
