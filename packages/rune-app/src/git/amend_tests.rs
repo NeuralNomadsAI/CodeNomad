@@ -144,6 +144,45 @@ fn amend_toggle_hidden_without_staged_prefills_when_staged_and_disables_on_unbor
 }
 
 #[test]
+fn replace_is_disabled_when_head_is_detached() {
+    let mut state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("a".repeat(40)),
+        vec![modified("src/lib.rs", true, false)],
+        vec![],
+    );
+    state
+        .git
+        .owner
+        .as_mut()
+        .unwrap()
+        .inventory
+        .as_mut()
+        .unwrap()
+        .trees[0]
+        .branch = None;
+    let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        find_node(&tree, "git-commit-amend").unwrap(),
+        "disabled"
+    ));
+    rt.update(|s, _| {
+        let ui = s.git.owner.as_mut().unwrap();
+        ui.changes.amend = true;
+        ui.changes.draft = TextEdit::new("replacement");
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        find_node(&tree, "git-commit").unwrap(),
+        "disabled"
+    ));
+}
+
+#[test]
 fn amend_rejects_stale_history_and_loads_full_multiline_commit_body_from_details() {
     crate::platform::block_on(async {
         let http = Http::new().await;
@@ -324,6 +363,27 @@ fn amend_details_never_clobbers_selected_history_commit_on_success_or_error() {
 }
 
 #[test]
+fn amend_refuses_an_activation_from_a_stale_head_render() {
+    let displayed = "a".repeat(40);
+    let mut state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("b".repeat(40)),
+        vec![modified("src/lib.rs", true, false)],
+        vec![],
+    );
+    let ui = state.git.owner.as_mut().unwrap();
+    ui.changes.amend = true;
+    ui.changes.draft = TextEdit::new("replacement");
+    assert!(ui.can_commit());
+    ui.commit(Some((&displayed, "main")));
+    assert!(ui.requests.mutation.is_none());
+    ui.commit(Some((&"b".repeat(40), "other")));
+    assert!(ui.requests.mutation.is_none());
+    assert_eq!(ui.changes.draft.text, "replacement");
+}
+
+#[test]
 fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
     crate::platform::block_on(async {
         let http = Http::new().await;
@@ -362,11 +422,17 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
         // 404 fail-closed: hits /git-commit-amend (never /git-commit), preserves draft & amend state.
         let req = http.accept().await;
         assert!(
-            req.header.starts_with("POST ") && req.header.contains("/git-commit-amend HTTP/"),
+            req.header.starts_with("POST ")
+                && req
+                    .header
+                    .contains(&format!("/git-commit-amend/{head} HTTP/")),
             "expected POST git-commit-amend, got {}",
             req.header
         );
-        assert_eq!(req.body, serde_json::json!({"message": "reworded commit"}));
+        assert_eq!(
+            req.body,
+            serde_json::json!({"message": "reworded commit", "reference": "refs/heads/main"})
+        );
         req.reply(404, serde_json::json!({"error": "Not Found"}))
             .await;
         wait(wake_rx.recv()).await.unwrap();
@@ -387,13 +453,47 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
         });
         settle(&mut rt);
 
-        // 200 OK: resets amend flag, clears draft, marks Worktrees + Changes + History dirty.
         click(&mut rt, "git-commit");
         let req = http.accept().await;
-        assert!(req.header.contains("/git-commit-amend HTTP/"));
+        assert!(
+            req.header
+                .contains(&format!("/git-commit-amend/{head} HTTP/"))
+        );
+        req.reply(409, serde_json::json!({"code":"git_head_changed"}))
+            .await;
+        wait(wake_rx.recv()).await.unwrap();
+        let refreshed_head = "b".repeat(40);
+        rt.update(|s, _| {
+            let owner = s.git.owner.as_mut().unwrap();
+            assert!(owner.poll_results());
+            assert!(owner.changes.amend);
+            assert_eq!(owner.changes.draft.text, "reworded commit");
+            let mut worktrees = owner.inventory.clone().unwrap();
+            worktrees.trees[0].branch = Some("new-branch".into());
+            worktrees.trees[0].head = Some(refreshed_head.clone());
+            owner.requests.slot_mut(Lane::Worktrees).dirty = false;
+            owner.accept(Lane::Worktrees, Value::Worktrees(worktrees));
+            owner.requests.slot_mut(Lane::Changes).dirty = false;
+            owner.accept(
+                Lane::Changes,
+                Value::Changes(vec![], None, owner.index_revision),
+            );
+        });
+        settle(&mut rt);
+        assert!(rt.find("git-commit-amend").is_some());
+        click(&mut rt, "git-commit");
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .contains(&format!("/git-commit-amend/{refreshed_head} HTTP/"))
+        );
+        assert_eq!(
+            req.body,
+            serde_json::json!({"message": "reworded commit", "reference": "refs/heads/new-branch"})
+        );
         req.reply(
             200,
-            serde_json::json!({"ok": true, "commitSha": "b".repeat(40)}),
+            serde_json::json!({"ok": true, "commitSha": "c".repeat(40)}),
         )
         .await;
         wait(wake_rx.recv()).await.unwrap();

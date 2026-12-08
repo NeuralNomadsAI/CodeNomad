@@ -8,7 +8,9 @@ use super::linked::{conflict, native, native_error, physical, silent_native_erro
 use crate::{App, Error, Workspace};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
-pub(crate) use cache::{HttpSnapshot, ReadMode, emit_worktrees_changed, http_read, is_http_inventory_warm};
+pub(crate) use cache::{
+    HttpSnapshot, ReadMode, emit_git_changed, emit_worktrees_changed, http_read, is_http_inventory_warm,
+};
 pub(super) use cache::{
     authority_revision, current_http_catalogue, event_revision, history_catalogue, http_list, media_http_read,
     receipt_catalogue, revision,

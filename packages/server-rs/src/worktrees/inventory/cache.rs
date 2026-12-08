@@ -471,6 +471,34 @@ pub(crate) fn emit_worktrees_changed(app: &App, workspace_id: Uuid) {
     }
 }
 
+pub(crate) fn emit_git_changed(
+    app: &App,
+    opened: &std::path::Path,
+    directory: &std::path::Path,
+    registered: &std::path::Path,
+) {
+    let store = app.inner.lock().unwrap();
+    let cache = app.linked_events.lock().unwrap();
+    for workspace in &store.workspaces {
+        let target = if workspace.path == opened {
+            Some(directory)
+        } else {
+            cache
+                .http_entries
+                .get(&(workspace.id, HttpLane::Discovery))
+                .and_then(|entry| match entry.value.as_ref()? {
+                    HttpSnapshot::Git(catalogue) => catalogue.registered_projection(registered),
+                    _ => None,
+                })
+                .filter(|tree| !tree.nested_missing)
+                .map(|tree| tree.path.as_path())
+        };
+        if let Some(target) = target {
+            app.emit(json!({"type":"workspace.filesChanged","workspaceId":workspace.id,"changes":[{"directory":target,"path":"."}]}));
+        }
+    }
+}
+
 pub fn forget(app: &App, id: Uuid) {
     let mut cache = app.linked_events.lock().unwrap();
     cache.sse_entries.remove(&id);

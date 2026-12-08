@@ -311,9 +311,12 @@ impl Catalogue {
 
     pub fn by_registered(&self, dir: &str) -> Option<&Tree> {
         let path = physical(dir)?;
-        let &idx = self.by_registered.get(&path)?;
-        let tree = &self.trees[idx];
+        let tree = self.registered_projection(&path)?;
         tree.layout.live().then_some(tree)
+    }
+
+    pub(super) fn registered_projection(&self, path: &Path) -> Option<&Tree> {
+        self.by_registered.get(path).map(|&idx| &self.trees[idx])
     }
 
     /// Finds the deepest tree containing `path` matching `pred` in O(path depth) using the
