@@ -82,7 +82,7 @@ Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kal
 
 İlk ölçüt **Bir kez, şimdi** olur. **Ölçüt ekle** bir tane daha ekler. Türünü seçin, × ile kaldırın, tutamacıyla sıralayın; odaklı tutamaçta Alt+Yukarı/Aşağı kullanabilirsiniz.
 
-Bir kez şimdi, N saatte bir, günlük, haftanın günleri, ayın günü ve cron seçenekleri vardır. Kayıtlı saat dilimi kullanılır; sistemden farklıysa dilim alanı görünür. Seçilen günün bulunmadığı ay atlanır.
+Bir kez şimdi, N saatte bir, her gün, seçilen hafta günleri, ayın günü ve **Gelişmiş (cron)** seçenekleri vardır. Kayıtlı saat dilimi kullanılır. **Gelişmiş (cron)** her zaman **Kayıtlı saat dilimi (IANA)** alanını gösterir. Seçilen günün bulunmadığı aylar atlanır.
 
 **Bir kez, şimdi**, zamanı Başlat'ta alır; koşul bu tek fırsatı çalıştırmadan tüketebilir. OpenCode hizmeti ve yürütme makinesi kullanılabilir olmalıdır.
 
@@ -148,7 +148,7 @@ Koordinatör yapabildiğini çözer; kalan karar, onay veya kimlik bilgilerini s
 
 ### İlerleme raporları {#briefings}
 
-Kilometre taşı raporları koordinatörün değerlendirmesidir. ⋯ üzerinden güncelleme isteyin ve özette okuyun.
+Koordinatörden önemli aşamalarda değerlendirmesini yayımlaması istenir. Yeni bir rapor için **Diğer eylemler** menüsünde **Güncelleme iste** seçeneğini kullanın ve raporu **Özet** bölümünde okuyun.
 
 ## Bağlam ve sonuçlar {#context-flow}
 

@@ -66,7 +66,7 @@ OpenAI は、ChatGPT のサインイン方式の 1 つについて使用量を�
 
 `anthropic`／`claude` 経由の Claude は OpenCode の Anthropic OAuth を使用します。OpenCode の **Claude Agent** プロバイダー（`claude-agent`）と `claude-code` プロバイダーは、WSL ディストリビューションを含むデーモンホストの Claude Code ログインを使用します。`CLAUDE_CODE_OAUTH_TOKEN`、次に保存済みログインの順で、`CLAUDE_SECURESTORAGE_CONFIG_DIR`／`CLAUDE_CONFIG_DIR` または `~/.claude` がファイル保存場所を決めます。ローカル macOS では Keychain を使用できます。
 
-OpenRouter の **キーの上限** は、キーの支出上限に対する USD の残額を表示します。上限のないキーにはこの行は表示されません。使用量には、パスのプレフィックスを含むプロバイダーの設定済み `baseURL` を使用し、未設定時は `https://openrouter.ai/api/v1` を使用します。認証情報、明示的なポート、クエリ、フラグメントのない公開 HTTPS ホスト名を指定してください。IP アドレスと localhost は拒否されます。キーは設定先だけに送信され、リダイレクトは拒否されます。
+OpenRouter の **キーの上限** は、キーの支出上限に対する USD の残額を表示します。上限のないキーにはこの行は表示されません。使用量には、パスのプレフィックスを含むプロバイダーの設定済み `baseURL` を使用し、未設定時は `https://openrouter.ai/api/v1` を使用します。認証情報、明示的なポート、クエリ、フラグメントのない公開 HTTPS ホスト名を指定してください。IP アドレスと localhost は拒否されます。ベース URL が無効な場合や、ゲートウェイが `/key` に対応していない場合は使用量を表示できません。キーは設定先だけに送信され、リダイレクトは拒否されます。
 
 GitHub Copilot の **使用量** は **使用済み量 / 上限 使用済み** の形式で消費量を表示します。無制限の枠について GitHub が消費クレジットを返す場合はその値を表示し、それ以外は **無制限** と表示します。Enterprise 接続では、保存された接続のホスト名または HTTPS ルート URL を使い、`https://api.<host>/copilot_internal/user` にアクセスします。認証情報、明示的なポート（`:443` も含む）、`/` 以外のパス、クエリ、フラグメントのない完全修飾ホスト名を使用してください。IP アドレスと localhost はトークン送信前に拒否されます。リダイレクトは拒否されます。Enterprise 接続は引き続きアカウントの自動選択の対象外です。
 

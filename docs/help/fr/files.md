@@ -91,7 +91,7 @@ Le réglage est activé par défaut. Il masque principalement les modifications 
 
 La détection des listes Git peut ignorer les espaces internes, les changements CRLF seuls et l’ajout/le retrait du saut de ligne final. La comparaison des espaces du lecteur de diff est plus restreinte : indentation et espaces/tabulations de fin, pas tous les espaces internes. Indexer et Valider agissent toujours sur le contenu exact, quelle que soit la préférence d’affichage.
 
-Les différences de fin de ligne et de marque d’ordre des octets peuvent produire une note factuelle plutôt que des lignes surlignées. Désactiver le réglage ne permet pas à l’éditeur de dessiner tout changement de fin de ligne/BOM ni tout remplacement d’espaces finaux de même longueur. Un diff visuellement vide ne prouve pas l’identité des octets.
+Les différences de fin de ligne ou de marque d’ordre des octets peuvent apparaître sous forme de note plutôt que de lignes surlignées. Certaines d’entre elles et certains changements d’espaces de fin de même longueur peuvent laisser un diff visuellement vide, même si les espaces sont affichés. Inspectez les octets du fichier si les différences exactes comptent.
 
 ## Initialiser Git {#initialize-git}
 

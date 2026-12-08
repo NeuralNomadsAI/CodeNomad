@@ -82,7 +82,7 @@ El botón **i** abre la [ayuda de programación](missions.md#native-scheduling).
 
 El primer criterio es **Una vez, ahora**. **Añadir un criterio** agrega otro. Elige su tipo, elimina con × o reordena por el asa; Alt+Arriba/Abajo mueve el asa enfocada.
 
-Hay una vez ahora, cada N horas, diario, días de semana, día del mes y cron. Se usa la zona guardada; su campo aparece si difiere de la del sistema. Los meses sin el día elegido se omiten.
+Puedes elegir una vez ahora, cada N horas, a diario, días de la semana, día del mes y **Avanzado (cron)**. Se usa la zona guardada. **Avanzado (cron)** siempre muestra **Zona horaria guardada (IANA)**. Se omiten los meses que carecen del día elegido.
 
 **Una vez, ahora** fija su instante al iniciar y ofrece una sola oportunidad, que una condición puede consumir sin lanzar. Se necesitan OpenCode y el equipo de ejecución disponibles.
 
@@ -148,7 +148,7 @@ El coordinador debe resolver lo posible y preguntar solo decisiones, consentimie
 
 ### Informes de progreso {#briefings}
 
-Los informes en hitos son valoraciones del coordinador. Pide una actualización desde ⋯ y léela en el resumen.
+Se pide al coordinador que publique su evaluación en los hitos clave. Para solicitar otro informe, elige **Pedir una actualización** en **Más acciones** y léelo en **Resumen**.
 
 ## Contexto y resultados {#context-flow}
 

@@ -91,7 +91,7 @@ El ajuste está activado por defecto. Su efecto principal es ocultar de la lista
 
 La detección de listas de Git puede ignorar espacios interiores, cambios solo de CRLF y saltos de línea finales añadidos/eliminados. La comparación de espacios en blanco del lector de diferencias es más limitada: sangría y espacios/tabulaciones finales, no todos los espacios interiores. Preparar y Commit siempre actúan sobre el contenido exacto, independientemente de la preferencia de visualización.
 
-Las diferencias de final de línea y marca de orden de bytes pueden producir una nota informativa en lugar de líneas resaltadas. Desactivar el ajuste no hace que el editor dibuje todos los cambios de final de línea/BOM ni todos los intercambios de espacios finales de igual longitud. Una diferencia visualmente vacía no demuestra que los bytes sean idénticos.
+Las diferencias de fin de línea y marca de orden de bytes pueden aparecer como una nota en vez de líneas resaltadas. Algunos de esos cambios y los cambios de espacios finales de igual longitud pueden dejar la comparación visualmente vacía aun con el filtro de espacios desactivado. Inspecciona los bytes del archivo si te importan las diferencias exactas.
 
 ## Inicializar Git {#initialize-git}
 

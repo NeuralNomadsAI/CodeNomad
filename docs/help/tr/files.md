@@ -91,7 +91,7 @@ Ayar varsayılan olarak açıktır. Ana etkisi, uygun stage edilmemiş, izlenen 
 
 Git'in liste algılaması iç boşlukları, yalnızca CRLF değişikliklerini ve eklenen/kaldırılan son yeni satırları göz ardı edebilir. Fark okuyucunun boşluk karşılaştırması daha dardır: girinti ve sondaki boşluklar/sekmeler, iç boşlukların tamamı değil. Stage ve Commit, görüntüleme tercihinden bağımsız olarak her zaman tam içerik üzerinde hareket eder.
 
-Satır sonu ve bayt sırası işareti farklılıkları, vurgulanan satırlar yerine gerçeklere dayalı bir not üretebilir. Ayarın kapatılması, düzenleyicinin her satır sonu/BOM değişikliğini veya her aynı uzunluktaki sondaki boşluk değişimini çizmesini sağlayamaz. Görsel olarak boş bir fark, aynı baytların kanıtı değildir.
+Satır sonu ve bayt sırası işareti farkları, vurgulanmış satırlar yerine not olarak görünebilir. Bunların bazıları ve aynı uzunluktaki satır sonu boşluk değişiklikleri, boşluk gizleme kapalıyken bile fark görünümünü boş bırakabilir. Kesin farklar önemliyse dosya baytlarını inceleyin.
 
 ## Git'i başlat {#initialize-git}
 

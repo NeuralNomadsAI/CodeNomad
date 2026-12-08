@@ -82,7 +82,7 @@ The **i** button opens [scheduling help](missions.md#native-scheduling).
 
 The first criterion is **Once, now**. **Add a criterion** adds another; choose its type, remove it with ×, or reorder cards by their grip. Alt+Up/Down moves a focused grip.
 
-Schedules include Once, now, Every N hours, Every day, Selected weekdays, Day of each month and Advanced (cron). Civil schedules use the saved time zone. **Saved time zone (IANA)** appears when it differs from the system zone. Months without the chosen day are skipped.
+Schedules include Once, now, Every N hours, Every day, Selected weekdays, Day of each month and **Advanced (cron)**. Civil schedules use the saved time zone. **Advanced (cron)** always shows **Saved time zone (IANA)**. Months without the chosen day are skipped.
 
 **Once, now** takes its instant at Start, rather than when the form opens. It offers one opportunity, which a condition can consume without launching. Choose a repeating schedule for later opportunities. Scheduling runs while its OpenCode service and execution host are available.
 
@@ -148,7 +148,7 @@ The coordinator is instructed to resolve what it can and ask you only for remain
 
 ### Briefings and update requests {#briefings}
 
-The coordinator is instructed to publish briefings at key milestones. They are its assessment, not a live activity counter. **Request an update** under More actions asks for another; read it through Summary.
+The coordinator is asked to publish its assessment at key milestones. To ask for another briefing, choose **Request an update** under **More actions** and read it in **Summary**.
 
 ## Context and results {#context-flow}
 

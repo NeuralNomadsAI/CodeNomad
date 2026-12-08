@@ -82,7 +82,7 @@ Le bouton **i** ouvre [l’aide de programmation](missions.md#native-scheduling)
 
 Le premier critère est **Une fois, maintenant**. **Ajouter un critère** en ajoute un autre ; choisissez son type, retirez-le avec × ou réordonnez les cartes par leur poignée. Alt+Haut/Bas déplace la poignée ayant le focus.
 
-Les horaires proposent Une fois, maintenant, Toutes les N heures, Tous les jours, Jours de semaine choisis, Jour de chaque mois et Avancé (cron). Ils suivent le fuseau enregistré. **Fuseau enregistré (IANA)** apparaît lorsqu’il diffère de celui du système. Les mois sans le jour choisi sont ignorés.
+Les horaires proposent Une fois, maintenant, Toutes les N heures, Tous les jours, Jours de semaine choisis, Jour de chaque mois et **Avancé (cron)**. Ils suivent le fuseau enregistré. **Avancé (cron)** affiche toujours **Fuseau enregistré (IANA)**. Les mois sans le jour choisi sont sautés.
 
 **Une fois, maintenant** prend son instant au démarrage, pas à l’ouverture du formulaire. Il offre une seule occasion, qu’une condition peut consommer sans lancement. Choisissez une récurrence pour des occasions ultérieures. La programmation fonctionne tant que son service OpenCode et son hôte d’exécution sont disponibles.
 
@@ -148,7 +148,7 @@ Le coordinateur a pour consigne de résoudre ce qu’il peut et de vous demander
 
 ### Points d’avancement {#briefings}
 
-Le coordinateur a pour consigne de publier des points aux étapes importantes. C’est son évaluation, pas un compteur d’activité en direct. **Demander un point**, sous Plus d’actions, en demande un autre ; lisez-le via Résumé.
+Le coordinateur est invité à publier son évaluation aux étapes importantes. Pour demander un autre point, choisissez **Demander un point** dans **Plus d'actions**, puis lisez-le dans **Résumé**.
 
 ## Contexte et résultats {#context-flow}
 

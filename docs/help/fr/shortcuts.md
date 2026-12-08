@@ -54,7 +54,7 @@ Si l’envoi par Entrée est désactivé, **Envoyer la saisie** vaut par défaut
 
 ## Touches natives et interception par la plateforme {#native-keys}
 
-Les touches natives sont fixes et restent actives même après modification ou désactivation des affectations du moteur de rendu. Sous Windows, **Nouvelle fenêtre** utilise `Ctrl+Shift+N`, si bien que **Nouvelle session** vaut par défaut `Ctrl+Alt+N`. `Mod+W` reste affecté à **Fermer l’onglet de l’application**, tandis que **Fermer la fenêtre** utilise `Ctrl+Alt+W` sous Linux et `Cmd+Option+W` sous macOS. `F6` et `Shift+F6` seuls restent réservés à la navigation entre régions.
+Les touches natives sont fixes et restent actives même après modification ou désactivation des affectations du moteur de rendu. Sous Windows, **Nouvelle fenêtre** utilise `Ctrl+Shift+N`, si bien que **Nouvelle session** vaut par défaut `Ctrl+Alt+N`. `Mod+W` reste affecté à **Fermer l’onglet d’application**, tandis que **Fermer la fenêtre** utilise `Ctrl+Alt+W` sous Linux et `Cmd+Option+W` sous macOS. `F6` et `Shift+F6` seuls restent réservés à la navigation entre régions.
 
 | Action native | Windows | Linux | macOS |
 | --- | --- | --- | --- |

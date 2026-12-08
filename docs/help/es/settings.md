@@ -14,7 +14,7 @@ La mayoría de las elecciones se aplican inmediatamente, incluidas las preferenc
 | --- | --- |
 | Configuración de CodeNomad | Preferencias de interfaz compartidas y opciones marcadas como **Configuración del servidor**, como la API de voz, SideCars, Control remoto y Variables de entorno. |
 | Motores de voz | El [motor de dictado de escritorio](voice.md#desktop-dictation) se aplica a todos los proyectos del dispositivo. El [motor de conversación](voice.md#conversation) se elige para el perfil de escritorio o para el perfil del navegador y el servidor conectado. |
-| Disposición de ventana/pestaña de proyecto | Paneles abiertos, pestañas seleccionadas, estado del lector y borradores/disposición restaurables. No son configuración de OpenCode. |
+| Disposición de ventana/pestaña de proyecto | Estado de visualización de CodeNomad: paneles abiertos, pestañas seleccionadas, estado del lector y borradores y diseño que se pueden restaurar. |
 | Ajustes Global/Proyecto de OpenCode | Cambios nativos de plugins/configuración en el ámbito mostrado. Los controles de Proyecto requieren un proyecto/Location activo. |
 | Perfil de datos de escritorio | Ventanas nativas, estado de restauración y almacenamiento del navegador, independientemente del archivo de configuración y del servicio compartido de OpenCode. Consulta [Ventanas y datos de escritorio](desktop.md). |
 

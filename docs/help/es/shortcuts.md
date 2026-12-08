@@ -54,7 +54,7 @@ En una configuración con envío mediante Enter desactivado, **Enviar entrada** 
 
 ## Teclas nativas e interceptación de la plataforma {#native-keys}
 
-Las teclas nativas son fijas y siguen activas incluso tras cambiar o desactivar asignaciones del renderer. En Windows, **Nueva ventana** usa `Ctrl+Shift+N`, por lo que **Nueva sesión** usa por defecto `Ctrl+Alt+N`. `Mod+W` permanece asignado a **Cerrar pestaña de la aplicación**, mientras que **Cerrar ventana** usa `Ctrl+Alt+W` en Linux y `Cmd+Option+W` en macOS. `F6` y `Shift+F6` solos quedan siempre reservados para la navegación entre regiones.
+Las teclas nativas son fijas y siguen activas incluso tras cambiar o desactivar asignaciones del renderer. En Windows, **Nueva ventana** usa `Ctrl+Shift+N`, por lo que **Nueva sesión** usa por defecto `Ctrl+Alt+N`. `Mod+W` permanece asignado a **Cerrar pestaña de aplicación**, mientras que **Cerrar ventana** usa `Ctrl+Alt+W` en Linux y `Cmd+Option+W` en macOS. `F6` y `Shift+F6` solos quedan siempre reservados para la navegación entre regiones.
 
 | Acción nativa | Windows | Linux | macOS |
 | --- | --- | --- | --- |

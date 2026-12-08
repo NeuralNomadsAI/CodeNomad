@@ -91,7 +91,7 @@ The setting is on by default. Its main effect is hiding qualifying unstaged trac
 
 Git's list detection can ignore inner whitespace, CRLF-only changes and added/removed final newlines. The diff reader's whitespace comparison is narrower: indentation and trailing spaces/tabs, not all inner whitespace. Stage and Commit always act on exact content, regardless of the display preference.
 
-Line-ending and byte-order-mark differences may produce a factual note instead of highlighted lines. Turning the setting off cannot make the editor draw every line-ending/BOM change or every same-length trailing-whitespace swap. A visually empty diff is not proof of identical bytes.
+Line-ending and byte-order-mark differences may appear as a note instead of highlighted lines. Some of these changes and same-length trailing-whitespace changes can leave the diff visually empty even with whitespace hiding off. Inspect the file bytes when exact differences matter.
 
 ## Initialize Git {#initialize-git}
 

@@ -91,7 +91,7 @@ Die Einstellung ist standardmäßig aktiviert. Sie blendet hauptsächlich passen
 
 Gits Listenerkennung kann inneren Leerraum, reine CRLF-Änderungen und hinzugefügte/entfernte abschließende Zeilenumbrüche ignorieren. Der Leerraumvergleich in der Diff-Leseansicht ist enger: Einrückung und abschließende Leerzeichen/Tabulatoren, nicht sämtlicher innerer Leerraum. Stagen und Committen arbeiten unabhängig von der Anzeigeeinstellung immer mit dem exakten Inhalt.
 
-Unterschiede bei Zeilenenden und Byte-Order-Mark können statt hervorgehobener Zeilen einen sachlichen Hinweis erzeugen. Das Deaktivieren der Einstellung kann den Editor nicht dazu bringen, jede Zeilenende-/BOM-Änderung oder jeden gleich langen Austausch abschließenden Leerraums darzustellen. Ein optisch leerer Diff beweist keine identischen Bytes.
+Unterschiede bei Zeilenenden oder Byte-Reihenfolge-Markierungen können als Hinweis statt als hervorgehobene Zeilen erscheinen. Einige dieser Änderungen und gleich lange Änderungen an nachgestellten Leerzeichen können auch bei ausgeschaltetem Leerzeichenfilter einen optisch leeren Diff ergeben. Prüfen Sie die Dateibytes, wenn es auf die genauen Unterschiede ankommt.
 
 ## Git initialisieren {#initialize-git}
 

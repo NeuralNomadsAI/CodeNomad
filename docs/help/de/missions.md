@@ -82,7 +82,7 @@ Die Schaltfläche **i** öffnet die [Zeitplanungshilfe](missions.md#native-sched
 
 Erstes Kriterium ist **Einmal, jetzt**. **Kriterium hinzufügen** ergänzt ein weiteres. Wählen Sie den Typ, entfernen Sie eine Karte mit × oder verschieben Sie sie am Griff; Alt+Auf/Ab bewegt den fokussierten Griff.
 
-Verfügbar sind einmal jetzt, alle N Stunden, täglich, ausgewählte Wochentage, Monatstag und Cron. Es gilt die gespeicherte Zeitzone; das Zonenfeld erscheint bei Abweichung vom System. Monate ohne den gewählten Tag werden übersprungen.
+Verfügbar sind einmal jetzt, alle N Stunden, täglich, ausgewählte Wochentage, Monatstag und **Erweitert (cron)**. Es gilt die gespeicherte Zeitzone. **Erweitert (cron)** zeigt immer **Gespeicherte Zeitzone (IANA)**. Monate ohne den gewählten Tag werden übersprungen.
 
 Einmal jetzt erhält seinen Zeitpunkt beim Start und bietet nur eine Gelegenheit; eine nicht erfüllte Bedingung kann diese verbrauchen. Zeitplanung benötigt den verfügbaren OpenCode-Dienst und Ausführungshost.
 
@@ -148,7 +148,7 @@ Der Koordinator soll selbst klären, was möglich ist, und verbleibende Entschei
 
 ### Fortschrittsberichte {#briefings}
 
-Berichte an Meilensteinen sind Einschätzungen des Koordinators. Fordern Sie über ⋯ ein Update an und lesen Sie die Zusammenfassung.
+Der Koordinator soll an wichtigen Meilensteinen seine Einschätzung veröffentlichen. Wählen Sie für einen weiteren Bericht unter **Weitere Aktionen** die Option **Update anfordern** und lesen Sie ihn unter **Zusammenfassung**.
 
 ## Kontext und Ergebnisse {#context-flow}
 
