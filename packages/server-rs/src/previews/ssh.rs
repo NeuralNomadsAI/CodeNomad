@@ -30,6 +30,7 @@ pub(super) enum Error {
     Auth,
     Network,
     Certificate,
+    PinMismatch,
     Credentials,
     Identity,
 }
@@ -42,6 +43,7 @@ impl Error {
             Self::Auth => "ssh_auth",
             Self::Network => "unreachable",
             Self::Certificate => "tls_error",
+            Self::PinMismatch => "tls_pin_mismatch",
             Self::Credentials => "needs_credentials",
             Self::Identity => "unknown_server",
         }

@@ -16,6 +16,7 @@ pub enum Error {
     Incorrect,
     Limited,
     Refused,
+    PinMismatch,
 }
 
 impl Error {
@@ -28,6 +29,7 @@ impl Error {
             Self::Incorrect => "remoteControl.approval.incorrect",
             Self::Limited => "remoteBrowse.pairingRateLimited",
             Self::Refused => "remoteControl.approval.refused",
+            Self::PinMismatch => "remoteBrowse.tlsPinMismatch",
         }
     }
 }
@@ -112,6 +114,16 @@ pub struct Request {
     base: String,
     client: reqwest::Client,
     ticket: Ticket,
+    tls_pin: Option<crate::pairing::TlsPin>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn transport_error(error: reqwest::Error) -> Error {
+    if crate::pairing::is_pin_mismatch(&error) {
+        Error::PinMismatch
+    } else {
+        Error::Unavailable
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -155,28 +167,35 @@ pub fn https_origin(address: &str) -> Option<String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Request {
-    pub async fn create(address: &str) -> Result<Self, Error> {
-        Self::create_request(address, false, None).await
+    pub async fn create(
+        address: &str,
+        tls_pin: Option<crate::pairing::TlsPin>,
+    ) -> Result<Self, Error> {
+        Self::create_request(address, false, None, tls_pin).await
     }
 
-    pub async fn create_saved(address: &str) -> Result<Self, Error> {
-        Self::create_request(address, true, None).await
+    pub async fn create_saved(
+        address: &str,
+        tls_pin: Option<crate::pairing::TlsPin>,
+    ) -> Result<Self, Error> {
+        Self::create_request(address, true, None, tls_pin).await
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub async fn create_saved_loopback(address: &str, base: &str) -> Result<Self, Error> {
         let base = crate::http::loopback_endpoint(base).map_err(|_| Error::Unavailable)?;
-        Self::create_request(address, true, Some(base)).await
+        Self::create_request(address, true, Some(base), None).await
     }
 
     async fn create_request(
         address: &str,
         saved: bool,
         base: Option<String>,
+        tls_pin: Option<crate::pairing::TlsPin>,
     ) -> Result<Self, Error> {
         let origin = https_origin(address).ok_or(Error::Unavailable)?;
         let base = base.unwrap_or_else(|| origin.clone());
-        let client = reqwest::Client::builder()
+        let client = crate::http::with_tls_pin(reqwest::Client::builder(), tls_pin.as_ref())
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(crate::pairing::native_user_agent())
@@ -191,7 +210,7 @@ impl Request {
         } else {
             request
         };
-        let response = request.send().await.map_err(|_| Error::Unavailable)?;
+        let response = request.send().await.map_err(transport_error)?;
         let ticket: Ticket = decode(checked(response).await?).await?;
         if ticket.code.len() != 6
             || !ticket
@@ -212,6 +231,7 @@ impl Request {
             base,
             client,
             ticket,
+            tls_pin,
         })
     }
 
@@ -227,7 +247,7 @@ impl Request {
             .json(&json!({"proof":self.ticket.proof}))
             .send()
             .await
-            .map_err(|_| Error::Unavailable)?;
+            .map_err(transport_error)?;
         checked(response).await.map(drop)
     }
 
@@ -238,12 +258,14 @@ impl Request {
         let Approved::Device(token) = self.poll(capacity).await? else {
             return Err(Error::Unavailable);
         };
-        let backend = Backend::connect_with_device_cookie(&self.origin, &token)
-            .map_err(|_| Error::Unavailable)?;
+        let backend =
+            Backend::connect_with_pinned_device_cookie(&self.origin, &token, self.tls_pin.as_ref())
+                .map_err(|_| Error::Unavailable)?;
         Ok(crate::pairing::PairedConnection::new(
             backend,
             self.origin,
             token,
+            self.tls_pin,
         ))
     }
 
@@ -252,7 +274,12 @@ impl Request {
         let Approved::SavedServer = self.poll(capacity).await? else {
             return Err(Error::Unavailable);
         };
-        Ok(format!("{}/remote-pair#{}", self.origin, self.ticket.proof))
+        let mut link = format!("{}/remote-pair#{}", self.origin, self.ticket.proof);
+        if let Some(pin) = &self.tls_pin {
+            link.push_str(codenomad_tls_pin::PAIRING_PIN_SEPARATOR);
+            link.push_str(pin.as_str());
+        }
+        Ok(link)
     }
 
     async fn poll(&self, capacity: impl Fn(bool)) -> Result<Approved, Error> {
@@ -272,6 +299,11 @@ impl Request {
                 .json(&json!({"proof":self.ticket.proof}))
                 .send()
                 .await;
+            if let Err(error) = &response
+                && crate::pairing::is_pin_mismatch(error)
+            {
+                return Err(Error::PinMismatch);
+            }
             if let Ok(response) = response {
                 let retry_unavailable = response.status() == StatusCode::SERVICE_UNAVAILABLE;
                 let response = match checked(response).await {

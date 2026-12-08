@@ -41,6 +41,7 @@ pub(super) enum Admission {
     Refused,
     Unauthorized,
     Unreachable,
+    PinMismatch,
 }
 
 #[derive(Default)]
@@ -151,6 +152,7 @@ impl State {
             RemoteAdmissionError::Refused => Admission::Refused,
             RemoteAdmissionError::Unauthorized => Admission::Unauthorized,
             RemoteAdmissionError::Unreachable => Admission::Unreachable,
+            RemoteAdmissionError::PinMismatch => Admission::PinMismatch,
         });
         true
     }
@@ -335,6 +337,10 @@ impl State {
                         self.backend = None;
                         self.admission = Some(Admission::Unreachable);
                     }
+                    Err(RemoteAdmissionError::PinMismatch) => {
+                        self.backend = None;
+                        self.admission = Some(Admission::PinMismatch);
+                    }
                 }
                 changed = true;
             }
@@ -499,6 +505,7 @@ impl State {
             Admission::Refused => ("remoteRestore.refused", true, false),
             Admission::Unauthorized => ("authRecovery.title", true, true),
             Admission::Unreachable => ("remoteRestore.unreachable", true, true),
+            Admission::PinMismatch => ("remoteBrowse.tlsPinMismatch", true, false),
             Admission::Admitting | Admission::Compatible => {
                 ("remoteRestore.admitting", false, false)
             }
