@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File as OpenFile, OpenOptions},
-    io::{self, Read, Seek, Write},
+    io::{self, Read, Write},
     path::{Path as HostPath, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -82,7 +82,7 @@ async fn read(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<
     let target = absolute(&config_directory(&app).await?.0, file)?;
     tokio::task::spawn_blocking(move || {
         let target = resolved(&target)?;
-        let contents = read_current(&target, false).map_err(file_error)?.map(|(_, contents)| contents);
+        let contents = read_current(&target).map_err(file_error)?;
         Ok(Json(json!({
             "id": file.id, "path": target.to_str(), "exists": contents.is_some(),
             "contents": String::from_utf8_lossy(contents.as_deref().unwrap_or_default()),
@@ -184,28 +184,54 @@ fn version(path: &HostPath, contents: Option<&[u8]>) -> String {
     format!("{:x}", hash.finalize())
 }
 
-fn read_current(path: &HostPath, write: bool) -> io::Result<Option<(OpenFile, Vec<u8>)>> {
+fn open_current(path: &HostPath, write: bool) -> io::Result<OpenFile> {
     let mut options = OpenOptions::new();
-    options.read(true).write(write);
+    options.read(!write).write(write);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let mut file = match options.open(path) {
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("OpenCode configuration target is not a regular file"));
+    }
+    Ok(file)
+}
+
+fn read_current(path: &HostPath) -> io::Result<Option<Vec<u8>>> {
+    let mut file = match open_current(path, false) {
         Ok(file) => file,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("OpenCode configuration target is not a regular file"));
-    }
     let mut contents = Vec::new();
     (&mut file).take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut contents)?;
     if contents.len() > MAX_FILE_BYTES {
         return Err(io::Error::other("OpenCode configuration file is too large"));
     }
-    Ok(Some((file, contents)))
+    Ok(Some(contents))
+}
+
+fn write_current(path: &HostPath, exists: bool, contents: &[u8]) -> io::Result<()> {
+    let mut file = if exists {
+        open_current(path, true)?
+    } else {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)?
+    };
+    file.write_all(contents)?;
+    file.set_len(contents.len() as u64)?;
+    file.sync_all()
 }
 
 fn save_current<G>(
@@ -217,35 +243,18 @@ fn save_current<G>(
     let _locked = CONFIG_FILE_WRITES.lock().unwrap();
     let _guard = recheck()?;
     let target = resolved(target)?;
-    let previous = read_current(&target, true).map_err(file_error)?;
+    let previous = read_current(&target).map_err(file_error)?;
     let changed = || error(Status::CONFLICT, "OpenCode configuration changed since it was opened");
-    if expected
-        .is_some_and(|expected| version(&target, previous.as_ref().map(|(_, bytes)| bytes.as_slice())) != expected)
-    {
+    if expected.is_some_and(|expected| version(&target, previous.as_deref()) != expected) {
         return Err(changed());
     }
-    let mut file = if let Some((mut file, _)) = previous {
-        file.rewind().map_err(file_error)?;
-        file
-    } else {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(file_error)?;
-        }
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options
-            .open(&target)
-            .map_err(|err| if err.kind() == io::ErrorKind::AlreadyExists { changed() } else { file_error(err) })?
-    };
-    file.write_all(contents)
-        .and_then(|()| file.set_len(contents.len() as u64))
-        .and_then(|()| file.sync_all())
-        .map_err(file_error)?;
+    // Reopen the live name immediately after checking its version. The lock
+    // excludes other Config Files saves; external editors can still race the reopen.
+    write_current(&target, previous.is_some(), contents).map_err(|err| match err.kind() {
+        io::ErrorKind::AlreadyExists => changed(),
+        io::ErrorKind::NotFound if previous.is_some() => changed(),
+        _ => file_error(err),
+    })?;
     Ok(version(&target, Some(contents)))
 }
 
@@ -263,7 +272,7 @@ fn raw_save_preserves_external_changes_and_can_repair_invalid_utf8() {
     assert!(matches!(save(&opened, b"stale"), Err((Status::CONFLICT, _))));
     assert_eq!(std::fs::read(&path).unwrap(), b"broken \xff");
     let identity = crate::files::host_identity(&path).unwrap();
-    let (_, reloaded) = read_current(&target, false).unwrap().unwrap();
+    let reloaded = read_current(&target).unwrap().unwrap();
     assert_eq!(String::from_utf8_lossy(&reloaded), "broken \u{fffd}");
     let repaired = save(&version(&target, Some(&reloaded)), b"{}").unwrap();
     assert_eq!(repaired, version(&target, Some(b"{}")));
@@ -272,6 +281,23 @@ fn raw_save_preserves_external_changes_and_can_repair_invalid_utf8() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(save(&missing, b"[]").unwrap(), version(&target, Some(b"[]")));
     assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn raw_save_reopens_the_live_file_after_an_external_replacement() {
+    let directory = crate::shared::test_dir("raw-config-reopen");
+    let path = directory.join("opencode.json");
+    let detached = directory.join("old.json");
+    std::fs::write(&path, b"old baseline").unwrap();
+    let previous = read_current(&path).unwrap();
+    let replacement = directory.join("replacement.json");
+    std::fs::write(&replacement, b"external revision").unwrap();
+    std::fs::hard_link(&path, &detached).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    write_current(&path, previous.is_some(), b"saved").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"saved");
+    assert_eq!(std::fs::read(&detached).unwrap(), previous.unwrap());
     std::fs::remove_dir_all(directory).unwrap();
 }
 

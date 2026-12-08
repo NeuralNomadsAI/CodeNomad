@@ -167,6 +167,16 @@ impl Editor {
             })
     }
 
+    fn preserve_draft_on_reconnect(&self, index: usize) -> bool {
+        self.dirty()
+            || self.busy()
+            || self
+                .files
+                .as_ref()
+                .and_then(|files| files.get(index))
+                .is_some_and(|file| self.unconfirmed_writes.contains_key(&file.id))
+    }
+
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker, visible: bool) -> bool {
         let mut changed = false;
         if let Some(backend) = prefs.backend.as_ref()
@@ -185,7 +195,8 @@ impl Editor {
                     if let Some(index) = self.active {
                         self.conflict = false;
                         self.notice = None;
-                        if self.dirty() {
+                        if self.preserve_draft_on_reconnect(index) {
+                            self.goal = None;
                             self.reverify = true;
                         } else {
                             self.reverify = false;
@@ -275,7 +286,8 @@ impl Editor {
                 && !self.busy()
             {
                 self.notice = None;
-                if self.dirty() {
+                if self.preserve_draft_on_reconnect(index) {
+                    self.goal = None;
                     self.reverify = true;
                     self.conflict = false;
                 } else {
@@ -289,8 +301,9 @@ impl Editor {
             && self.verified_stamp != Some(stamp)
             && !self.busy()
         {
-            if self.dirty() {
+            if self.preserve_draft_on_reconnect(index) {
                 if !self.reverify && !self.conflict {
+                    self.goal = None;
                     self.reverify = true;
                     self.notice = None;
                     changed = true;
@@ -1569,7 +1582,8 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             assert!(editor.has_unconfirmed_write());
-            editor.draft = TextEdit::new("locale: newer\n");
+            editor.draft = TextEdit::new("locale: after-drop\n");
+            assert!(!editor.dirty());
             prefs.authority_handle().fetch_add(1, Ordering::SeqCst);
             for _ in 0..100 {
                 editor.poll(&prefs, &wake, true);
@@ -1584,7 +1598,7 @@ mod tests {
                 editor.original.as_deref(),
                 Some("locale: saved-before-reconnect\n")
             );
-            assert_eq!(editor.draft.text, "locale: newer\n");
+            assert_eq!(editor.draft.text, "locale: after-drop\n");
 
             // Matching bytes at a different directory cannot confirm an uncertain save.
             editor.draft = TextEdit::new("locale: elsewhere\n");
