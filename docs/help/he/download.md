@@ -50,6 +50,8 @@ WinGet מציע את CodeNomad 1.x בשם `NeuralNomadsAI.CodeNomad`. ל־CodeNo
 codenomad-rs serve --generate-token
 ```
 
+ב־Windows, לאחר התקנה בפקודה אחת, פתחו את המסוף מחדש כדי לטעון את `PATH` של המשתמש. במידת הצורך, השתמשו ב־`& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` ב־PowerShell במקום `codenomad-rs`. ב־macOS וב־Linux הקישור הסמלי כברירת מחדל הוא `~/.local/bin/codenomad-rs`; השתמשו בנתיב זה אם `~/.local/bin` מחוץ ל־`PATH`. ב־macOS וב־Linux המתקין משאיר את `PATH` כפי שהוא.
+
 העמוד [שרת עצמאי](server.md#run) מכסה את ההתחברות הראשונה, מיקום חבילת הממשק, הכתובות והאימות; [הדרישות](install.md#requirements) מפרטות את Git ו־OpenCode (אין צורך בסביבת Node.js במארח השרת).
 
 ## התקנה והפעלה ראשונה {#verify-and-install}

@@ -46,7 +46,7 @@ The final report states what was delivered, what remains and what needs your dec
 
 ### What CodeNomad checks in every mission {#common-checks}
 
-- Each task requests the agent and model chosen for its role at creation, unless the coordinator names another one from the project's catalog.
+- Each task requests the agent and model chosen for its role at creation, unless the coordinator names another one from the project's catalog. For the two Compare runs, the chosen model and **Thinking** level are fixed.
 
 ## Flexible mission {#custom}
 

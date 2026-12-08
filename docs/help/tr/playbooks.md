@@ -46,7 +46,7 @@ Son rapor teslim edileni, kalan işi ve kararlarınızı belirtir. Tek seferlik 
 
 ### CodeNomad'in her görevde denetledikleri {#common-checks}
 
-- Her iş, oluşturma sırasında rolü için seçilen ajanı ve modeli ister; koordinatör projenin kataloğundan başka birini belirtirse hariç.
+- Her iş, oluşturma sırasında rolü için seçilen ajanı ve modeli ister; koordinatör projenin kataloğundan başka birini belirtirse hariç. İki karşılaştırma çalıştırmasında seçilen model ve **Düşünme** düzeyi sabittir.
 
 ## Esnek görev {#custom}
 

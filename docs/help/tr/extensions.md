@@ -45,12 +45,11 @@ Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etki
 
 ## Bağlam, varlık izni ve korumalı alan sınırları {#permissions-sandbox}
 
+Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İnceleme, paketin istediği ek izinlerin her birini gösterir. Etkinleştirme bildirilen izinleri birlikte verir; elle değiştirme yeniden inceleme gerektirir. **Design**, API 1 ile ek görsel, yazma alanı, ajan ve panel ayarı izinlerini kullanır.
+
 | Sözleşme | Etkinleştirmeye izin verilenler |
 | --- | --- |
-| API 1 / `session.context` | Geçerli oturum tanımlayıcısı (veya hiçbiri), arayüz dili ve görünümü. Konuşma dökümü metni veya dosya sistemi erişimi yok. |
-| API 2 / `session.assets.read` artı bağlam | Sınırlı geçerli oturum aracı-sonuç resmini/ek meta verilerini listelemek ve desteklenen gömülü baytları okumak için açıkça gözden geçirilmiş izin. Genel konuşma dökümü, dosya veya URL erişimi değildir. |
-| API 3 / `repository.workItems.read` ve bağlam | GitHub, GitLab veya Gitea/Forgejo üzerindeki proje deposunun issue ve pull request'lerini sınırlı sayfalar halinde listelemek ve birini tarayıcıda açmak için açıkça incelenmiş izin. Dosya, kimlik bilgisi veya genel ağ erişimi değildir. |
-| API 4 / bağlam artı aşağıdaki izinlerden bir veya daha fazlası | İnceleme, bildirilen her izin için bir cümle listeler; etkinleştirme hepsini birlikte verir ve bir değiştirme hepsini iptal eder. |
+| `session.context` | Varsa geçerli oturumun kimliği, arayüz dili ve görünüm. |
 | `session.images.read` | Görüntülenen konuşmada read aracının döndürdüğü görselleri, doğrulanabildiğinde oluşturma durumu ve kökeniyle birlikte okumak. |
 | `session.images.prompts` (`session.images.read` gerektirir) | Projenin Design konuşmasında oluşturulan her görselin istemini ve modelini okumak. |
 | `composer.prefill` | Görüntülenen konuşmanın ileti düzenleyicisine metin eklemek. Asla mesaj göndermez. |
@@ -83,13 +82,13 @@ Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu ga
 
 1. Görsel modeli sunan bir sağlayıcı bağlayın. Görsel oluşturma, **Ayarlar → Provider'lar → Görseller** içinde kapatılmadıkça açıktır ([Görsel oluşturma ve saklama](providers.md#images)).
 2. Yerel uygulamada **Sağ paneli özelleştir → Uzantılar** bölümünü açın. İnceleyip [**Design** uzantısını kurun](#install), ardından [kutusunu işaretleyin](#activate-scope).
-3. **Design** panelini açın ve **Design sohbetini aç** öğesini seçin.
+3. **Design** panelini açın ve **Design konuşmasını aç** öğesini seçin.
 
 Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.
 
 ### Design sohbeti {#design-conversation}
 
-Her proje klasörünün veya worktree'nin, başlığı **Design** olan kendi Design sohbeti vardır. **Design sohbetini aç** onu bulur ya da Design ajanı ve CodeNomad'in bu ajanla yeni bir sohbet için seçtiği modelle oluşturur, ardından odak mesaj kutusundayken gösterir; açmak hiçbir şey göndermez. Mevcut bir Design sohbeti kendi modelini korur. **Yeni Design sohbeti** boş bir ışık masasıyla başka bir sohbet başlatır; bir sohbette çok sayıda görsel olduğunda panel bunu önerir ve ardından **Aç** en yenisini gösterir. Arşivlenmiş ve silinmiş Design sohbetleri atlanır.
+Her proje klasörünün veya worktree'nin, başlığı **Design** olan kendi Design sohbeti vardır. **Design konuşmasını aç** onu bulur ya da Design ajanı ve CodeNomad'in bu ajanla yeni bir sohbet için seçtiği modelle oluşturur, ardından odak mesaj kutusundayken gösterir; açmak hiçbir şey göndermez. Mevcut bir Design sohbeti kendi modelini korur. **Yeni Design konuşması** boş bir ışık masasıyla başka bir sohbet başlatır; bir sohbette çok sayıda görsel olduğunda panel bunu önerir ve ardından **Aç** en yenisini gösterir. Arşivlenmiş ve silinmiş Design sohbetleri atlanır.
 
 İhtiyacınızı yazıp gönderin: ajan birkaç çerçeveleme sorusu sorar, kaç görsel üreteceğini söyler, onları üretir, her birini geri okur ve değerlendirir. Görseller proje klasörünün `.codenomad/design/` klasörüne kaydedilir. CodeNomad bu klasörü deponun yerel Git hariç tutmalarına (`.git/info/exclude`) ekler ve `.gitignore` dosyasına dokunmaz; ekleyemediğinde panel **Bu konumdaki görseller Git’te görünebilir.** gösterir. Bir turu geri almak, görsellerini ışık masasından kaldırır ama dosyalarını korur; ajanın üzerine yazdığı bir görsel ise geri getirilemez.
 

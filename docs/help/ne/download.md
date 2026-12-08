@@ -50,6 +50,8 @@ CodeNomad लाई स्वतन्त्र सर्भरका रूप�
 codenomad-rs serve --generate-token
 ```
 
+Windows मा एउटै आदेशबाट स्थापना गरेपछि प्रयोगकर्ताको `PATH` लोड गर्न टर्मिनल फेरि खोल्नुहोस्। आवश्यक परे PowerShell मा `codenomad-rs` को साटो `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` प्रयोग गर्नुहोस्। macOS र Linux मा पूर्वनिर्धारित सिमलिङ्क `~/.local/bin/codenomad-rs` हो; `~/.local/bin` `PATH` बाहिर भए सोही पथ प्रयोग गर्नुहोस्। macOS र Linux मा स्थापनाकर्ताले `PATH` जस्ताको तस्तै राख्छ।
+
 [स्वतन्त्र सर्भर](server.md#run) पृष्ठले पहिलो साइन-इन, UI बन्डल राख्ने स्थान, ठेगाना र प्रमाणीकरण समेट्छ; [आवश्यकता](install.md#requirements) मा Git र OpenCode सूचीबद्ध छन् (सर्भर होस्टमा Node.js रनटाइम आवश्यक पर्दैन)।
 
 ## स्थापना र पहिलो सुरुवात {#verify-and-install}

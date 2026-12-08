@@ -16,8 +16,8 @@
 ## 启用直接访问 {#enable-direct-access}
 
 1. 在主机设置中打开 **远程访问**，展开 **直接访问（局域网，高级）**。
-2. 在 **监听模式** 下打开 **允许其他 IP 连接**，选择 **确认**，关闭该配置文件的所有窗口，再重新打开 CodeNomad。
-3. 查看 **可访问地址**，并为要使用的客户端配置[证书信任](#tls)。
+2. 在 **监听模式** 中开启 **允许其他 IP 连接**，选择 **确认**，然后关闭该配置文件的所有窗口。
+3. 重新启动 CodeNomad 前，请将 `CLI_TLS_SANS` 设置为浏览器实际使用的局域网 IP 地址，多个地址以逗号分隔。例如，在 PowerShell 中使用 `$env:CLI_TLS_SANS = "192.168.1.10"`，或在 POSIX shell 中使用 `export CLI_TLS_SANS="192.168.1.10"`。从同一终端运行 CodeNomad 桌面可执行文件，查看 **可访问地址**，并在浏览器中配置[证书信任](#tls)。
 4. 在主机的 **远程控制 → HTTPS 直接配对** 下选择 **创建 HTTPS 配对链接**，然后在该设备上打开链接。参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
 
 此开关用于桌面应用的后端。独立服务器应在启动时设置 `--host`。要恢复环回绑定，请关闭开关并重启应用，或使用 `--host 127.0.0.1` 启动独立服务器。请在[远程控制](remote-control.md)中管理隧道和已配对设备。
@@ -35,10 +35,10 @@
 
 HTTPS 监听器接受环回地址、私有 IPv4、唯一本地 IPv6 和通配绑定。`--host` 接受 IP 地址或 `localhost`。`0.0.0.0` 监听所有 IPv4 接口；`::` 监听 IPv6，系统允许双栈时也监听 IPv4。请使用显示的可达地址。
 
-独立 HTTPS 部署请通过[初始化流程](security.md#bootstrap)设置密码，然后运行：
+对独立 HTTPS 部署，请先按[初始化流程](security.md#bootstrap)设置本地管理。将示例中的 `192.168.1.10` 换成服务器的实际局域网 IP：
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs "192.168.1.10"
 ```
 
 仅使用环回 HTTP 时，请使用已配置的密码。首次设置时，请加上 `--generate-token` 并按[初始化流程](security.md#bootstrap)操作。
@@ -55,7 +55,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-请使用配对链接中的确切 HTTPS IP 地址及端口。服务器根据绑定 IP（通配绑定时为接口 IP）推导直接配对 URL 和接受的源。证书 SAN 中的 DNS 名称不会增加配对地址。浏览器写入请求必须来自匹配的源。
+直接配对使用链接中公布的 HTTPS IP 地址及端口。服务器根据绑定 IP（通配绑定时为接口 IP）推导接受的源。证书 SAN 用于标识 TLS 验证的主机；浏览器写入请求必须来自匹配的源。
 
 使用环回 HTTP 管理密码和远程控制、提交初始化令牌，以及直接访问 [SideCar](browser-sidecars.md#register-sidecar) 内容。参阅[可用和不可用界面](remote-control.md#remote-surface)。
 
@@ -80,7 +80,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 | `tls/server-cert.pem` | 服务器证书。 |
 | `tls/server-key.pem` | 服务器私钥；绝不分发。 |
 
-1. 在证书中加入公布的 IP 地址，例如 `--tlsSANs "192.168.1.10,192.168.1.11"`。
+1. 通配监听器会公布接口 IP。请将这些 IP 显式提供给要生成的证书：启动前为桌面应用设置 `CLI_TLS_SANS`，或向 `codenomad-rs serve` 传入 `--tlsSANs "192.168.1.10,192.168.1.11"`。请填写浏览器实际使用的局域网地址。
 2. 重启后端以生成/重新检查证书。
 3. 通过可信渠道核实主机和 CA，仅将 **CA 证书**导入每个目标浏览器使用的信任存储。
 
@@ -102,7 +102,7 @@ CodeNomad 主机需要安装 OpenSSH，且目标端必须已运行 CodeNomad。 
 
 ## 在标签页中打开远程项目 {#remote-project-tabs}
 
-在空白标签页中选择 **浏览**，再选择服务器。将地址或配对链接粘贴到 **服务器地址或链接** 以保存服务器。需要时请登录。点击文件夹进入；在路径字段按 Enter，或选择 **打开** 将其打开。点 **返回浏览** 回到服务器列表。
+在空白标签页中，选择 **浏览**，再选择服务器。将地址或配对链接粘贴到 **服务器地址或链接** 以保存服务器。若有提示，请登录。点击文件夹可进入；在路径字段中按 Enter 或选择 **打开**（箭头）即可打开。**返回浏览** 返回服务器列表。
 
 本地和远程项目在同一窗口中打开。浏览时，**最近的标签页** 显示所选服务器的快捷方式。混合列表为在此打开的远程项目显示服务器图标和名称。 [恢复远程标签页](projects.md#restore-remote-tabs)。
 

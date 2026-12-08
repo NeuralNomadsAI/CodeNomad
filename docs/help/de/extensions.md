@@ -45,12 +45,11 @@ Jeder Ersatz widerruft die Aktivierung in allen Projekten, selbst bei unverände
 
 ## Kontext, Asset-Zustimmung und Sandbox-Grenzen {#permissions-sandbox}
 
+Rune-Pakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Prüfung listet jede zusätzlich angeforderte Berechtigung. Die Aktivierung erteilt die deklarierten Berechtigungen zusammen; beim manuellen Ersetzen ist eine neue Prüfung nötig. **Design** nutzt API 1 mit weiteren Berechtigungen für Bilder, Eingabefeld, Agent und Panel-Einstellungen.
+
 | Vertrag | Was Aktivierung erlaubt |
 | --- | --- |
-| API 1 / `session.context` | Aktuelle Sitzungskennung (oder keine), Oberflächensprache und Darstellung. Kein Verlaufstext oder Dateisystemzugriff. |
-| API 2 / `session.assets.read` plus Kontext | Ausdrücklich geprüfte Berechtigung, begrenzte Bild-/Anhangsmetadaten aktueller Sitzungs-Werkzeugergebnisse aufzulisten und unterstützte eingebettete Bytes zu lesen. Kein allgemeiner Verlaufs-, Datei- oder URL-Zugriff. |
-| API 3 / `repository.workItems.read` plus Kontext | Ausdrücklich geprüfte Berechtigung, begrenzte Seiten der Issues und Pull Requests des Projekt-Repositorys auf GitHub, GitLab oder Gitea/Forgejo aufzulisten und eines davon im Browser zu öffnen. Kein Zugriff auf Dateien, Anmeldedaten oder das Netzwerk allgemein. |
-| API 4 / Kontext plus eine oder mehrere der folgenden Berechtigungen | Die Prüfung listet einen Satz je deklarierter Berechtigung; die Aktivierung gewährt alle zusammen, und ein Ersatz widerruft sie alle. |
+| `session.context` | Aktuelle Sitzungskennung (falls vorhanden), Oberflächensprache und Darstellung. |
 | `session.images.read` | Die vom read-Werkzeug zurückgegebenen Bilder in der angezeigten Unterhaltung lesen, mit Generierungsstatus und Herkunft, sofern sie überprüfbar sind. |
 | `session.images.prompts` (benötigt `session.images.read`) | Prompt und Modell jedes Bildes lesen, das in der Design-Unterhaltung des Projekts generiert wurde. |
 | `composer.prefill` | Text zum Eingabefeld der angezeigten Unterhaltung hinzufügen. Sendet nie eine Nachricht. |

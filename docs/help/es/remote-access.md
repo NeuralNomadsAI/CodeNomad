@@ -16,8 +16,8 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 ## Activar el acceso directo {#enable-direct-access}
 
 1. En los ajustes del host, abre **Acceso remoto** y despliega **Acceso directo (red local, avanzado)**.
-2. En **Modo de escucha**, activa **Permitir conexiones desde otras IP**, pulsa **Confirmar**, cierra todas las ventanas del perfil y vuelve a abrir CodeNomad.
-3. Comprueba **Direcciones accesibles** y configura la [confianza del certificado](#tls) para el cliente que usarás.
+2. En **Modo de escucha**, activa **Permitir conexiones desde otras IP**, elige **Confirmar** y cierra todas las ventanas del perfil.
+3. Antes de volver a abrir CodeNomad, establece `CLI_TLS_SANS` con las IP reales que usarán los navegadores, separadas por comas. Por ejemplo, usa `$env:CLI_TLS_SANS = "192.168.1.10"` en PowerShell o `export CLI_TLS_SANS="192.168.1.10"` en una shell POSIX. Ejecuta la aplicación de escritorio en ese terminal, revisa **Direcciones accesibles** y configura la [confianza del certificado](#tls) en el navegador.
 4. En el host, pulsa **Crear enlace de emparejamiento HTTPS** en **Control remoto → Emparejamiento HTTPS directo** y abre el enlace en ese dispositivo. Consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
 
 El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host` al arrancar. Para volver al bucle local, desactiva el ajuste y reinicia, o usa `--host 127.0.0.1`. Gestiona el túnel y los dispositivos emparejados en [Control remoto](remote-control.md).
@@ -35,10 +35,10 @@ El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host`
 
 El listener HTTPS acepta el bucle local, IPv4 privadas, IPv6 locales únicas y enlaces comodín. Para `--host`, indica una IP o `localhost`. `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en IPv6 y también en IPv4 si el sistema admite doble pila. Usa la dirección accesible indicada.
 
-Para un despliegue HTTPS independiente, establece una contraseña mediante el [procedimiento de inicialización](security.md#bootstrap) y ejecuta:
+Para un servidor HTTPS autónomo, configura primero la administración local con el [procedimiento de inicialización](security.md#bootstrap). En el ejemplo, cambia `192.168.1.10` por la IP real del servidor en la red local:
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs "192.168.1.10"
 ```
 
 Para HTTP de bucle local, usa una contraseña configurada. En una instalación nueva, añade `--generate-token` y sigue el [procedimiento de inicialización](security.md#bootstrap).
@@ -55,7 +55,7 @@ Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
-Usa la IP HTTPS y el puerto exactos del enlace de emparejamiento. El servidor obtiene las URL de emparejamiento directo y los orígenes aceptados de la IP de escucha o de las IP de las interfaces cuando se enlaza a todas. Un nombre DNS en el SAN no añade una dirección de emparejamiento. Las escrituras del navegador deben proceder del origen correspondiente.
+El emparejamiento directo usa la IP HTTPS y el puerto anunciados tal como aparecen en el enlace. El servidor obtiene los orígenes aceptados de la IP de escucha o de las IP de interfaces con enlace comodín. Los SAN identifican hosts para la validación TLS; las escrituras del navegador deben proceder del origen correspondiente.
 
 Usa HTTP de bucle local para contraseñas, el token inicial, la gestión remota y el contenido directo de [SideCars](browser-sidecars.md#register-sidecar). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
 
@@ -80,7 +80,7 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 | `tls/server-cert.pem` | Certificado del servidor. |
 | `tls/server-key.pem` | Clave privada del servidor; nunca la distribuyas. |
 
-1. Incluye las IP anunciadas en el certificado, por ejemplo con `--tlsSANs "192.168.1.10,192.168.1.11"`.
+1. Un listener comodín anuncia las IP de las interfaces. Proporciónalas explícitamente para el certificado generado: antes de arrancar usa `CLI_TLS_SANS` para la aplicación de escritorio o pasa `--tlsSANs "192.168.1.10,192.168.1.11"` a `codenomad-rs serve`, con las IP reales que usarán los navegadores.
 2. Reinicia el backend para generar/volver a comprobar el certificado.
 3. Verifica el host y la CA por un canal de confianza e importa **solo el certificado de la CA** en el almacén que usa cada navegador previsto.
 
@@ -102,7 +102,7 @@ El editor del servidor tiene la casilla **Omitir la verificación TLS**. El camp
 
 ## Abrir un proyecto remoto en una pestaña {#remote-project-tabs}
 
-En una pestaña vacía, elige **Explorar** y selecciona un servidor. Pega la dirección o el enlace de emparejamiento en **Dirección o enlace del servidor** para guardarlo. Inicia sesión si se te pide. Selecciona una carpeta para explorarla; pulsa Intro en el campo de ruta o elige **Abrir** para abrirla. **Volver a Explorar** vuelve a la lista de servidores.
+En una pestaña vacía, elige **Explorar** y luego un servidor. Pega una dirección o un enlace de emparejamiento en **Dirección o enlace del servidor** para guardar un servidor. Inicia sesión si se solicita. Haz clic en una carpeta para entrar; pulsa Enter en el campo de ruta o elige **Abrir** (la flecha) para abrirla. **Volver a Explorar** vuelve a la lista de servidores.
 
 Los proyectos locales y remotos comparten ventana. **Pestañas recientes** muestra los accesos directos del servidor seleccionado mientras exploras. Los proyectos abiertos aquí conservan el icono y el nombre del servidor en la lista mixta. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 

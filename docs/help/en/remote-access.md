@@ -16,8 +16,8 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not pu
 ## Enable direct access {#enable-direct-access}
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
-2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Check **Reachable addresses** and [set up certificate trust](#tls) for the client you plan to use.
+2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile.
+3. Before relaunching CodeNomad, set `CLI_TLS_SANS` to the actual LAN IP addresses browsers will use, separated by commas. For example, use `$env:CLI_TLS_SANS = "192.168.1.10"` in PowerShell or `export CLI_TLS_SANS="192.168.1.10"` in a POSIX shell. Run the CodeNomad desktop executable from that terminal, check **Reachable addresses**, and [set up certificate trust](#tls) in the browser.
 4. On the host, choose **Create HTTPS pairing link** under **Remote Control → Direct HTTPS pairing** and open the link on that device. See [Pair over direct HTTPS](remote-control.md#direct-https).
 
 The switch applies to the desktop backend. For a standalone server, set `--host` at launch. To return to loopback binding, turn the switch off and restart the app, or relaunch the standalone server with `--host 127.0.0.1`. Manage tunnel access and paired devices separately in [Remote Control](remote-control.md).
@@ -35,10 +35,10 @@ The switch applies to the desktop backend. For a standalone server, set `--host`
 
 The HTTPS listener accepts loopback, private IPv4, unique-local IPv6 and wildcard bindings. `0.0.0.0` listens on all IPv4 interfaces; `::` listens on IPv6 and also IPv4 when the OS permits dual stack. Use a reachable advertised address in the browser. Pass an IP address (or `localhost`) to `--host`.
 
-For a standalone HTTPS deployment, first configure local administration through the [bootstrap procedure](security.md#bootstrap), then run:
+For a standalone HTTPS deployment, first configure local administration through the [bootstrap procedure](security.md#bootstrap). In this example, replace `192.168.1.10` with the server's actual LAN IP:
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs "192.168.1.10"
 ```
 
 For loopback-only HTTP, use a configured password. On a fresh setup, add `--generate-token` and follow the [bootstrap procedure](security.md#bootstrap).
@@ -55,7 +55,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-Use the exact HTTPS IP address and port in the pairing link. The server derives direct pairing URLs and accepted origins from the bound IP or the interface IPs for a wildcard listener. A DNS name in a certificate SAN does not add a pairing address. Browser writes must come from the matching origin.
+Direct pairing uses the advertised HTTPS IP address and port, exactly as shown in the link. The server derives accepted origins from the bound IP or, for a wildcard listener, its interface IPs. Certificate SANs identify hosts for TLS validation; browser writes must come from the matching origin.
 
 Use the loopback HTTP listener for password administration, token bootstrap, Remote Control management and direct [SideCar](browser-sidecars.md#register-sidecar) content. See [paired-device access](remote-control.md#remote-surface) for what a paired client can use.
 
@@ -80,7 +80,7 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 | `tls/server-cert.pem` | Server certificate. |
 | `tls/server-key.pem` | Server private key; never distribute. |
 
-1. Include the advertised IP addresses clients use in the certificate. For example, `--tlsSANs "192.168.1.10,192.168.1.11"` adds SANs explicitly.
+1. A wildcard listener advertises interface IPs, but its generated certificate needs those IPs supplied explicitly. Before starting CodeNomad, set `CLI_TLS_SANS` for the desktop app or pass `--tlsSANs "192.168.1.10,192.168.1.11"` to `codenomad-rs serve`, using the actual LAN addresses browsers will use.
 2. Restart the backend to generate/recheck the certificate.
 3. Verify the host and CA through a trusted channel, then import **only the CA certificate** into the trust store used by each intended browser.
 

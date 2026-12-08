@@ -46,7 +46,7 @@ Der Abschlussbericht nennt Ergebnis, Restarbeit und Ihre Entscheidungen. Für ei
 
 ### Was CodeNomad in jeder Mission prüft {#common-checks}
 
-- Jede Aufgabe fordert den bei der Erstellung für ihre Rolle gewählten Agenten und das Modell an, sofern der Koordinator keinen anderen aus dem Katalog des Projekts nennt.
+- Jede Aufgabe fordert den bei der Erstellung für ihre Rolle gewählten Agenten und das Modell an, sofern der Koordinator keinen anderen aus dem Katalog des Projekts nennt. Für beide Vergleichsläufe bleiben das gewählte Modell und die Stufe **Denken** fest.
 
 ## Flexible Mission {#custom}
 

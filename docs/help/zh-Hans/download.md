@@ -50,6 +50,8 @@ WinGet 以 `NeuralNomadsAI.CodeNomad` 提供 CodeNomad 1.x。在 Windows 上安�
 codenomad-rs serve --generate-token
 ```
 
+在 Windows 上使用一条命令安装后，请重新打开终端以加载用户 `PATH`。如有需要，在 PowerShell 中用 `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` 代替 `codenomad-rs`。在 macOS 和 Linux 上，默认符号链接为 `~/.local/bin/codenomad-rs`；若 `~/.local/bin` 不在 `PATH` 中，请使用该路径。macOS 和 Linux 上的安装脚本会保留原有 `PATH`。
+
 [独立服务器](server.md#run)页面介绍首次登录、界面包位置、地址和认证；[要求](install.md#requirements)列出了 Git 和 OpenCode（服务器主机无需 Node.js 运行时）。
 
 ## 安装与首次启动 {#verify-and-install}

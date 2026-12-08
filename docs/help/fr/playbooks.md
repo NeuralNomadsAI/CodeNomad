@@ -46,7 +46,7 @@ Le rapport final indique le résultat, le travail restant et les décisions qui 
 
 ### Ce que CodeNomad vérifie dans chaque mission {#common-checks}
 
-- Chaque tâche demande l’agent et le modèle choisis pour son rôle à la création, sauf si le coordinateur en désigne un autre dans le catalogue du projet.
+- Chaque tâche demande l’agent et le modèle choisis pour son rôle à la création, sauf si le coordinateur en désigne un autre dans le catalogue du projet. Pour les deux exécutions de comparaison, le modèle et le niveau **Réflexion** choisis restent fixes.
 
 ## Mission flexible {#custom}
 

@@ -24,7 +24,7 @@ binding CodeNomad UI configuration मा बचत हुन्छन् र �
 | कार्य | Default |
 | --- | --- |
 | command palette खोल्ने | `Mod+Shift+P` |
-| नयाँ instance / खाली ट्याब खोल्नुहोस् | `Mod+N` |
+| **नयाँ इन्स्ट्यान्स** (परियोजना ट्याब) / **फोल्डर खोज्नुहोस्** (तयार खाली ट्याब) | `Mod+N` |
 | app ट्याब बन्द | `Mod+W` |
 | अघिल्लो / अर्को app ट्याब | `Mod+[` / `Mod+]` |
 | app ट्याब 1–9 | `Mod+1` देखि `Mod+9` |

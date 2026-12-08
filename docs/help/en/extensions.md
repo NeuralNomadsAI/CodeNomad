@@ -45,12 +45,11 @@ Every replacement revokes activation across all projects, even if the permission
 
 ## Context, asset consent and sandbox limits {#permissions-sandbox}
 
+Rune packages use `apiVersion: 1` and declare `session.context`. The review lists each additional permission the package requests. Activation grants the declared permissions together; manual replacement requires a new review. **Design** uses API 1 with additional image, composer, agent and panel settings permissions.
+
 | Contract | What activation permits |
 | --- | --- |
-| API 1 / `session.context` | Current session identifier (or none), interface language and appearance. No transcript text or filesystem access. |
-| API 2 / `session.assets.read` plus context | Explicitly reviewed permission to list bounded current-session tool-result image/attachment metadata and read supported embedded bytes. It is not general transcript, file or URL access. |
-| API 3 / `repository.workItems.read` plus context | Explicitly reviewed permission to list bounded pages of the project repository's issues and pull requests on GitHub, GitLab or Gitea/Forgejo, and to open one of them in the browser. It is not file, credential or general network access. |
-| API 4 / context plus one or more of the permissions below | The review lists one sentence per declared permission; activation grants all of them together, and a replacement revokes them all. |
+| `session.context` | Current session identifier (or none), interface language and appearance. |
 | `session.images.read` | Read the images returned by the read tool in the displayed conversation, with generation status and lineage when they can be verified. |
 | `session.images.prompts` (needs `session.images.read`) | Read the prompt and model of each image generated in the project's Design conversation. |
 | `composer.prefill` | Add text to the message box of the displayed conversation. It never sends a message. |

@@ -45,12 +45,11 @@ Chaque remplacement révoque l’activation dans tous les projets, même si les 
 
 ## Contexte, consentement aux ressources et limites du bac à sable {#permissions-sandbox}
 
+Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La revue indique chaque permission supplémentaire demandée. L’activation accorde l’ensemble des permissions déclarées ; un remplacement manuel exige une nouvelle revue. **Design** utilise l’API 1 avec des permissions d’images, de composition, d’agent et de réglages du panneau.
+
 | Contrat | Ce que l’activation permet |
 | --- | --- |
-| API 1 / `session.context` | Identifiant de session courante (ou aucun), langue et apparence d’interface. Aucun texte de transcription ni accès aux fichiers. |
-| API 2 / `session.assets.read` plus contexte | Permission explicitement examinée pour lister des métadonnées bornées d’images de résultats d’outils/pièces jointes de la session courante et lire les octets intégrés pris en charge. Ce n’est pas un accès général aux transcriptions, fichiers ou URL. |
-| API 3 / `repository.workItems.read` plus le contexte | Permission examinée explicitement pour lister des pages bornées d’issues et de pull requests du dépôt du projet sur GitHub, GitLab ou Gitea/Forgejo, et en ouvrir une dans le navigateur. Ce n’est pas un accès aux fichiers, aux identifiants ni au réseau en général. |
-| API 4 / contexte plus une ou plusieurs des permissions ci-dessous | L’examen liste une phrase par permission déclarée ; l’activation les accorde toutes ensemble, et un remplacement les révoque toutes. |
+| `session.context` | Identifiant de la conversation active (s’il existe), langue de l’interface et apparence. |
 | `session.images.read` | Lire les images renvoyées par l’outil read dans la conversation affichée, avec leur état de génération et leur filiation lorsqu’ils peuvent être vérifiés. |
 | `session.images.prompts` (nécessite `session.images.read`) | Lire le prompt et le modèle de chaque image générée dans la conversation Design du projet. |
 | `composer.prefill` | Ajouter du texte à la zone de saisie de la conversation affichée. N’envoie jamais de message. |

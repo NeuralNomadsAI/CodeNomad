@@ -50,6 +50,8 @@ To run CodeNomad as a standalone server and use it in a browser, start `codenoma
 codenomad-rs serve --generate-token
 ```
 
+After the one-command install on Windows, reopen your terminal to pick up the user `PATH`. If needed, use `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` in PowerShell in place of `codenomad-rs`. On macOS and Linux, the installer leaves `PATH` unchanged. Use the default symlink `~/.local/bin/codenomad-rs` if `~/.local/bin` is outside your `PATH`.
+
 The [standalone server](server.md#run) page covers first sign-in, UI bundle placement, addresses and authentication; the [requirements](install.md#requirements) list Git and OpenCode (no Node.js runtime is needed on the server host).
 
 ## Install and first launch {#verify-and-install}

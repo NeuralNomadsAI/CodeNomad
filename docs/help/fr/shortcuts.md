@@ -24,7 +24,7 @@ Les affectations sont enregistrées dans la configuration d’interface CodeNoma
 | Action | Valeur par défaut |
 | --- | --- |
 | Ouvrir la palette de commandes | `Mod+Shift+P` |
-| Nouvelle instance / Ouvrir un onglet vide | `Mod+N` |
+| **Nouvelle instance** (onglet de projet) / **Parcourir les dossiers** (onglet vide et prêt) | `Mod+N` |
 | Fermer l’onglet de l’application | `Mod+W` |
 | Onglet d’application précédent / suivant | `Mod+[` / `Mod+]` |
 | Onglet d’application 1–9 | `Mod+1` à `Mod+9` |

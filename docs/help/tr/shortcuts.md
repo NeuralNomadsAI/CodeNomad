@@ -24,7 +24,7 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | Eylem | Varsayılan |
 | --- | --- |
 | Komut paletini aç | `Mod+Shift+P` |
-| Yeni örnek / Boş sekme açın | `Mod+N` |
+| **Yeni örnek** (proje sekmesi) / **Klasör seç** (hazır boş sekme) | `Mod+N` |
 | Uygulama sekmesini kapat | `Mod+W` |
 | Önceki / sonraki uygulama sekmesi | `Mod+[` / `Mod+]` |
 | Uygulama sekmesi 1-9 | `Mod+1`'den `Mod+9`'ye kadar |

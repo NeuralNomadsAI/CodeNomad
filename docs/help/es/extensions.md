@@ -45,12 +45,11 @@ Cada reemplazo revoca la activación en todos los proyectos, incluso si la lista
 
 ## Contexto, consentimiento de recursos y límites del aislamiento {#permissions-sandbox}
 
+Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisión enumera cada permiso adicional solicitado. Al activar se conceden juntos los permisos declarados; un reemplazo manual exige otra revisión. **Design** usa la API 1 con permisos adicionales de imágenes, editor, agente y ajustes del panel.
+
 | Contrato | Qué permite la activación |
 | --- | --- |
-| API 1 / `session.context` | Identificador de sesión actual (o ninguno), idioma y apariencia de la interfaz. Sin texto de transcripción ni acceso al sistema de archivos. |
-| API 2 / `session.assets.read` más contexto | Permiso revisado explícitamente para enumerar metadatos acotados de imágenes/adjuntos de resultados de herramientas de la sesión actual y leer bytes incrustados compatibles. No es acceso general a transcripciones, archivos o URL. |
-| API 3 / `repository.workItems.read` más contexto | Permiso revisado explícitamente para listar páginas limitadas de issues y pull requests del repositorio del proyecto en GitHub, GitLab o Gitea/Forgejo, y abrir uno en el navegador. No es acceso a archivos, credenciales ni a la red en general. |
-| API 4 / contexto más uno o varios de los permisos siguientes | La revisión muestra una frase por permiso declarado; la activación los concede todos juntos y un reemplazo los revoca todos. |
+| `session.context` | Identificador de la sesión actual, si existe, idioma de la interfaz y aspecto. |
 | `session.images.read` | Leer las imágenes devueltas por la herramienta read en la conversación mostrada, con el estado de generación y el linaje cuando puedan verificarse. |
 | `session.images.prompts` (requiere `session.images.read`) | Leer el prompt y el modelo de cada imagen generada en la conversación Design del proyecto. |
 | `composer.prefill` | Añadir texto al editor de mensajes de la conversación mostrada. Nunca envía un mensaje. |

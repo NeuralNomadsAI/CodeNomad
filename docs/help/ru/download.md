@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 codenomad-rs serve --generate-token
 ```
 
+В Windows после установки одной командой откройте терминал заново, чтобы загрузить пользовательский `PATH`. При необходимости вместо `codenomad-rs` используйте в PowerShell `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"`. В macOS и Linux символическая ссылка по умолчанию — `~/.local/bin/codenomad-rs`; используйте этот путь, если `~/.local/bin` отсутствует в `PATH`. В macOS и Linux установщик оставляет `PATH` без изменений.
+
 Страница [отдельного сервера](server.md#run) описывает первый вход, размещение пакета интерфейса, адреса и аутентификацию; в [требованиях](install.md#requirements) перечислены Git и OpenCode (среда выполнения Node.js на сервере не требуется).
 
 ## Установка и первый запуск {#verify-and-install}

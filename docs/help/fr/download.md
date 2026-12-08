@@ -50,6 +50,8 @@ Pour exécuter CodeNomad comme serveur autonome et l’utiliser dans un navigate
 codenomad-rs serve --generate-token
 ```
 
+Sous Windows, après l’installation en une commande, rouvrez le terminal pour charger le `PATH` utilisateur. Au besoin, remplacez `codenomad-rs` par `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` dans PowerShell. Sous macOS et Linux, le lien symbolique par défaut est `~/.local/bin/codenomad-rs` ; utilisez ce chemin si `~/.local/bin` est hors du `PATH`. Sous macOS et Linux, le programme d’installation conserve le `PATH` existant.
+
 La page du [serveur autonome](server.md#run) couvre la première connexion, l’emplacement du paquet d’interface, les adresses et l’authentification ; les [prérequis](install.md#requirements) indiquent Git et OpenCode (aucun environnement Node.js n’est requis sur l’hôte serveur).
 
 ## Installation et premier lancement {#verify-and-install}

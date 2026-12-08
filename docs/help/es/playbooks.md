@@ -46,7 +46,7 @@ El informe final indica el resultado, lo pendiente y las decisiones que necesita
 
 ### Lo que CodeNomad comprueba en cada misión {#common-checks}
 
-- Cada tarea solicita el agente y el modelo elegidos para su rol al crear la misión, salvo que el coordinador indique otro del catálogo del proyecto.
+- Cada tarea solicita el agente y el modelo elegidos para su rol al crear la misión, salvo que el coordinador indique otro del catálogo del proyecto. Para las dos ejecuciones de comparación, el modelo y el nivel de **Razonamiento** elegidos son fijos.
 
 ## Misión flexible {#custom}
 

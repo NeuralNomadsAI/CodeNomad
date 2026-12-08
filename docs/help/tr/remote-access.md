@@ -16,8 +16,8 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 ## Doğrudan erişimi etkinleştir {#enable-direct-access}
 
 1. Ana makinenin ayarlarında **Uzak Erişim** bölümünü açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** bölümünü genişletin.
-2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın, **Onayla** düğmesini seçin, profilin tüm pencerelerini kapatıp CodeNomad’ı yeniden açın.
-3. **Erişilebilir adresler** listesini kontrol edin ve kullanacağınız istemci için [sertifika güvenini](#tls) ayarlayın.
+2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın, **Onayla** düğmesini seçip profilin tüm pencerelerini kapatın.
+3. CodeNomad’ı yeniden başlatmadan önce `CLI_TLS_SANS` değerini tarayıcıların kullanacağı gerçek LAN IP’leriyle, virgülle ayrılmış olarak ayarlayın. Örneğin PowerShell’de `$env:CLI_TLS_SANS = "192.168.1.10"` veya POSIX kabuğunda `export CLI_TLS_SANS="192.168.1.10"` kullanın. Masaüstü yürütülebilir dosyasını aynı terminalde çalıştırın, **Erişilebilir adresler** listesini kontrol edip tarayıcıda [sertifika güvenini](#tls) kurun.
 4. Ana makinede **Uzaktan Kontrol → Doğrudan HTTPS eşleştirme** altında **HTTPS eşleştirme bağlantısı oluştur** seçeneğini seçin ve bağlantıyı o cihazda açın. Bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
 Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--host` ayarlayın. Döngüye dönmek için anahtarı kapatıp yeniden başlatın veya `--host 127.0.0.1` kullanın. Tüneli ve eşleştirilmiş cihazları [Uzaktan Denetim](remote-control.md) üzerinden yönetin.
@@ -35,10 +35,10 @@ Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--h
 
 HTTPS dinleyicisi geri döngü, özel IPv4, benzersiz yerel IPv6 ve joker adresleri kabul eder. `--host` için IP adresi veya `localhost` kullanın. `0.0.0.0` tüm IPv4 arayüzlerini dinler; `::` IPv6’yı ve işletim sistemi çift yığını destekliyorsa IPv4’ü de dinler. Gösterilen erişilebilir adresi kullanın.
 
-Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md#bootstrap) aracılığıyla bir parola ayarlayın ve ardından şunu çalıştırın:
+Bağımsız HTTPS için önce [başlangıç yordamıyla](security.md#bootstrap) yerel yönetimi ayarlayın. Örnekteki `192.168.1.10` adresini sunucunun gerçek LAN IP’siyle değiştirin:
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs "192.168.1.10"
 ```
 
 Geri döngü HTTP için yapılandırılmış parolayı kullanın. İlk kurulumda `--generate-token` ekleyip [başlangıç yordamını](security.md#bootstrap) izleyin.
@@ -55,7 +55,7 @@ Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeN
 
 ## Kabul edilen HTTPS adresleri {#upgrading}
 
-Eşleştirme bağlantısındaki HTTPS IP adresini ve bağlantı noktasını aynen kullanın. Sunucu, doğrudan eşleştirme adreslerini ve kabul edilen kaynakları bağlı IP’den veya joker bağlamada arayüz IP’lerinden türetir. Sertifikanın SAN alanındaki DNS adı eşleştirme adresi eklemez. Tarayıcı yazmaları eşleşen kaynaktan gelmelidir.
+Doğrudan eşleştirme, bağlantıda gösterilen HTTPS IP adresini ve bağlantı noktasını aynen kullanır. Sunucu kabul edilen kaynakları bağlı IP’den, joker bağlamada arayüz IP’lerinden türetir. Sertifikanın SAN alanı TLS doğrulamasında ana makineleri tanımlar; tarayıcı yazmaları eşleşen kaynaktan gelmelidir.
 
 Parolalar, ilk kurulum belirteci, uzaktan denetim yönetimi ve doğrudan [SideCar](browser-sidecars.md#register-sidecar) içeriği için döngüsel HTTP kullanın. Bkz. [Mevcut ve mevcut olmayan yüzeyler](remote-control.md#remote-surface).
 
@@ -80,7 +80,7 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 | `tls/server-cert.pem` | Sunucu sertifikası. |
 | `tls/server-key.pem` | Sunucu özel anahtarı; asla dağıtmayın. |
 
-1. Gösterilen IP adreslerini sertifikaya ekleyin; örneğin `--tlsSANs "192.168.1.10,192.168.1.11"`.
+1. Joker dinleyici arayüz IP’lerini duyurur. Oluşturulan sertifika için IP’leri açıkça verin: başlatmadan önce masaüstü uygulaması için `CLI_TLS_SANS` ayarlayın veya `codenomad-rs serve` komutuna `--tlsSANs "192.168.1.10,192.168.1.11"` verin. Tarayıcıların kullanacağı gerçek LAN adreslerini girin.
 2. Sertifikayı oluşturmak/yeniden kontrol etmek için arka ucu yeniden başlatın.
 3. Ana makineyi ve CA’yı güvenilir bir kanaldan doğrulayın. Kullanacağınız her tarayıcının güven deposuna **yalnızca CA sertifikasını** alın.
 
@@ -102,7 +102,7 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 ## Uzak projeyi sekmede açma {#remote-project-tabs}
 
-Boş sekmede **Gözat** bölümünden sunucuyu seçin. Sunucuyu kaydetmek için adresini veya eşleme bağlantısını yapıştırın. Gerekirse oturum açın. Klasörde gezinmek için klasöre tıklayın; açmak için yol alanında Enter tuşuna basın veya **Aç** düğmesine basın. Geri düğmesi sunucu listesine döner.
+Boş sekmede **Gözat** bölümünü ve ardından bir sunucuyu seçin. Sunucuyu kaydetmek için **Sunucu adresi veya bağlantısı** alanına adres veya eşleştirme bağlantısı yapıştırın. İstenirse oturum açın. Klasöre girmek için tıklayın; açmak için yol alanında Enter’a basın ya da **Aç** (ok) düğmesini seçin. **Gözat'a dön** sunucu listesine döndürür.
 
 Yerel ve uzak projeler aynı pencerede açılır. Gezinirken **Son sekmeler** seçili sunucunun kısayollarını gösterir. Karma listede burada açtığınız projelerin sunucu simgesi ve adı görünür. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 

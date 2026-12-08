@@ -45,12 +45,11 @@
 
 ## 上下文、资源同意和沙箱限制 {#permissions-sandbox}
 
+Rune 软件包使用 `apiVersion: 1` 并声明 `session.context`。审查会列出软件包请求的各项额外权限。启用时一并授予已声明的权限；手动替换需要重新审查。**Design** 使用 API 1，并请求图像、输入框、代理及面板设置权限。
+
 | 契约 | 激活允许的内容 |
 | --- | --- |
-| API 1 / `session.context` | 当前会话标识符（或无）、界面语言和外观。无对话文本或文件系统访问。 |
-| API 2 / `session.assets.read` 加上下文 | 显式审查过的权限，用于列出有界的当前会话工具结果图片/附件元数据，并读取受支持的嵌入字节。不提供通用对话、文件或 URL 访问。 |
-| API 3 / `repository.workItems.read` 及上下文 | 经明确审查的权限：分页列出项目仓库在 GitHub、GitLab 或 Gitea/Forgejo 上的 issue 和 pull request（页数有上限），并在浏览器中打开其中一项。这不是文件、凭据或一般网络访问。 |
-| API 4 / 上下文加以下一项或多项权限 | 审查时每项声明的权限显示一句说明；激活会一并授予全部权限，替换会全部撤销。 |
+| `session.context` | 当前会话标识符（若有）、界面语言和外观。 |
 | `session.images.read` | 读取所显示对话中 read 工具返回的图像，并在可验证时附带生成状态和来源谱系。 |
 | `session.images.prompts`（需要 `session.images.read`） | 读取项目“Design”对话中生成的每张图像的提示词和模型。 |
 | `composer.prefill` | 向所显示对话的输入框添加文本。绝不会发送消息。 |

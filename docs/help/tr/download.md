@@ -50,6 +50,8 @@ CodeNomad'i bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kulla
 codenomad-rs serve --generate-token
 ```
 
+Windows’ta tek komutla kurulumdan sonra kullanıcı `PATH` değerini almak için terminali yeniden açın. Gerekirse PowerShell’de `codenomad-rs` yerine `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` kullanın. macOS ve Linux’ta varsayılan sembolik bağlantı `~/.local/bin/codenomad-rs` olur; `~/.local/bin` `PATH` dışında kalıyorsa bu yolu kullanın. macOS ve Linux’ta yükleyici `PATH` değerini olduğu gibi bırakır.
+
 [Bağımsız sunucu](server.md#run) sayfası ilk oturum açmayı, arayüz paketi konumunu, adresleri ve kimlik doğrulamayı kapsar; [gereksinimler](install.md#requirements) Git ve OpenCode'u listeler (sunucu ana bilgisayarında Node.js çalışma zamanı gerekmez).
 
 ## Kurulum ve ilk başlatma {#verify-and-install}

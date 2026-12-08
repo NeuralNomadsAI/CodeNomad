@@ -50,6 +50,8 @@ CodeNomad をスタンドアロンサーバーとして実行してブラウザ�
 codenomad-rs serve --generate-token
 ```
 
+Windows では 1 コマンドでインストールした後、ユーザーの `PATH` を反映するために端末を開き直します。必要に応じて、PowerShell で `codenomad-rs` の代わりに `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` を使います。macOS と Linux の既定のシンボリックリンクは `~/.local/bin/codenomad-rs` です。`~/.local/bin` が `PATH` にない場合はこのパスを使います。macOS と Linux のインストーラーは `PATH` をそのままにします。
+
 [スタンドアロンサーバー](server.md#run)のページでは、初回ログイン、UI バンドルの配置、アドレス、認証を説明しています。[要件](install.md#requirements)には Git と OpenCode が記載されています（サーバーホストに Node.js ランタイムは不要です）。
 
 ## インストールと初回起動 {#verify-and-install}
