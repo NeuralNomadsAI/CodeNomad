@@ -68,7 +68,7 @@ pub(crate) use drafts::{
     window_inline_usage_without_history,
 };
 pub(super) use lifecycle::backend_scope;
-use lifecycle::busy;
+pub(crate) use lifecycle::busy;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]

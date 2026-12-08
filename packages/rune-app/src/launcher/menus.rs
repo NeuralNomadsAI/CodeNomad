@@ -225,8 +225,18 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
 const MAX_RECENT_FOLDERS: usize = 200;
 
 /// Moves a folder opened on this connection to the front of its recent history, keeping its
-/// saved name. Saved-server opens are not recorded: their saves hold tab input while in flight.
+/// saved name (or applying `custom_name` when provided). Saved-server opens are not recorded:
+/// their saves hold tab input while in flight.
 pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
+    remember_recent_with_name(s, folder, now_ms, None);
+}
+
+pub(crate) fn remember_recent_with_name(
+    s: &mut State,
+    folder: &str,
+    now_ms: u64,
+    custom_name: Option<&str>,
+) {
     if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
         return;
     }
@@ -244,6 +254,9 @@ pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
         .unwrap_or_else(|| serde_json::json!({}));
     row["path"] = folder.into();
     row["lastAccessed"] = now_ms.into();
+    if let Some(name) = custom_name.map(str::trim).filter(|name| !name.is_empty()) {
+        row["projectName"] = name.into();
+    }
     rows.insert(0, row);
     if rows.len() > MAX_RECENT_FOLDERS {
         // Stored order may differ from access order: drop the least recently opened.

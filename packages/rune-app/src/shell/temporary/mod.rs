@@ -35,6 +35,7 @@ struct PendingKeep {
     backend: Backend,
     tab_key: String,
     folder: String,
+    project_name: Option<String>,
     backend_id: Option<String>,
     server_id: Option<String>,
     close_after: bool,
@@ -82,6 +83,7 @@ pub(crate) struct Host {
     keeping: Option<Box<PendingKeep>>,
     discarding: Option<Box<PendingDiscard>>,
     pending_restore: Option<Box<StashedTemporary>>,
+    pending_close_tab: Option<String>,
     stopped_queue: Vec<(String, bool, bool)>,
     pending_temporary_folders: Option<Vec<String>>,
     reconcile_folders: Option<Box<PendingReconcile>>,
@@ -126,6 +128,7 @@ impl Host {
             self.stale_creates.push(*pending);
         }
         self.keeping = None;
+        self.pending_close_tab = None;
         self.stopped_queue.clear();
         self.pending_temporary_folders = None;
         self.reconcile_folders = None;
@@ -382,6 +385,10 @@ pub(crate) fn keep_tab(s: &mut State, id: &str, tx: &mut Tx) -> bool {
     start_keep(s, info, false, tx)
 }
 
+pub(crate) fn queue_close_after_restore(s: &mut State, tab_key: &str) {
+    s.temporary.pending_close_tab = Some(tab_key.to_owned());
+}
+
 pub(crate) fn request_close(s: &mut State, tab_key: &str, tx: &mut Tx) {
     if s.temporary.in_flight() || blocked_by_higher_modal(s) {
         return;
@@ -571,6 +578,7 @@ fn start_keep(
         backend,
         tab_key: info.tab_key,
         folder: info.folder,
+        project_name: info.project_name,
         backend_id: info.backend_id,
         server_id: info.server_id,
         close_after,
@@ -849,6 +857,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         pending.backend_id.as_deref(),
                         pending.server_id.as_deref(),
                     );
+                    if matches!(pending.backend_id.as_deref(), None | Some("external" | "web")) {
+                        launcher::remember_recent_with_name(
+                            s,
+                            &pending.folder,
+                            launcher::recent::now_epoch_ms(),
+                            pending.project_name.as_deref(),
+                        );
+                    }
                     if pending.close_after {
                         let _ = workspace::close_after_keep(s, &pending.tab_key, tx);
                     }
@@ -864,6 +880,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         pending.backend_id.as_deref(),
                         pending.server_id.as_deref(),
                     );
+                    if matches!(pending.backend_id.as_deref(), None | Some("external" | "web")) {
+                        launcher::remember_recent_with_name(
+                            s,
+                            &pending.folder,
+                            launcher::recent::now_epoch_ms(),
+                            pending.project_name.as_deref(),
+                        );
+                    }
                     if pending.close_after {
                         let _ = workspace::close_after_keep(s, &pending.tab_key, tx);
                     }
@@ -959,6 +983,35 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                 }
             }
+        }
+    }
+    if let Some(tab_key) = s.temporary.pending_close_tab.clone() {
+        let is_active_tab = s
+            .workspace
+            .as_ref()
+            .is_some_and(|ui| ui.active_key() == tab_key);
+        if !is_active_tab {
+            s.temporary.pending_close_tab = None;
+        } else if workspace::temporary_tab_info(s, &tab_key).is_some() {
+            if !workspace::busy(s) && !s.temporary.in_flight() {
+                s.temporary.pending_close_tab = None;
+                request_close(s, &tab_key, tx);
+                changed = true;
+            }
+        } else if s
+            .screen
+            .launcher()
+            .is_some_and(|l| l.error.is_some() || (!l.pending && l.connection.is_none()))
+        {
+            s.temporary.pending_close_tab = None;
+        } else if s
+            .screen
+            .launcher()
+            .is_some_and(|l| !l.pending && l.project.as_ref().is_some_and(|p| !p.temporary))
+        {
+            s.temporary.pending_close_tab = None;
+            workspace::close_ordinary(s, &tab_key, tx);
+            changed = true;
         }
     }
     changed

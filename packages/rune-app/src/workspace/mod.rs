@@ -21,6 +21,7 @@ pub(crate) use persistence::release_window_store;
 #[cfg(test)]
 pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
+pub(crate) use state::busy;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;
 pub(crate) use state::contains_project;
