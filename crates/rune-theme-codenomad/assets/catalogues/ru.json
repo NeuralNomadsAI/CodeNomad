@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "Опишите, что нужно изменить для выбранного элемента.",
   "sessionPreview.comment.title": "Добавить комментарий к предпросмотру",
   "sessionPreview.detach": "Плавающее окно",
+  "sessionPreview.embeddedUnavailable": "Встроенный предпросмотр недоступен в этом графическом сеансе.",
   "sessionPreview.forward": "Вперёд",
   "sessionPreview.open.button": "Открыть веб-предпросмотр",
   "sessionPreview.open.cancel": "Отмена",

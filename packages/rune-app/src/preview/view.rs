@@ -182,10 +182,20 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         && let Some(reason) = s.preview.unavailable_key()
     {
         let title = t("sessionPreview.title");
+        let open = (!entry.restricted
+            && codenomad_client::previews::is_allowed_url(&entry.target_url))
+        .then(|| {
+            button_tx(
+                "web-preview-open-external-fallback",
+                t("remoteAccess.address.open"),
+                false,
+                screen::action_tx(&scope, open_external),
+            )
+        });
         return theme::viewport_shell(
             theme::dismiss_toolbar(title, close),
             None,
-            theme::status_card(title, Some(t(reason)), Vec::new()),
+            theme::status_card(title, Some(t(reason)), open.into_iter().collect()),
             |_: &mut State, _, tx| tx.live_only(),
         );
     }

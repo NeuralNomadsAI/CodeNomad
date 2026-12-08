@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "Beschreiben Sie, was sich für das ausgewählte Element ändern soll.",
   "sessionPreview.comment.title": "Vorschau-Kommentar hinzufügen",
   "sessionPreview.detach": "Schwebendes Fenster",
+  "sessionPreview.embeddedUnavailable": "Die eingebettete Vorschau ist in dieser Anzeigesitzung nicht verfügbar.",
   "sessionPreview.forward": "Vorwärts",
   "sessionPreview.open.button": "Web-Vorschau öffnen",
   "sessionPreview.open.cancel": "Abbrechen",

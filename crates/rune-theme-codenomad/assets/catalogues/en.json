@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "Describe what should change for the selected element.",
   "sessionPreview.comment.title": "Add preview comment",
   "sessionPreview.detach": "Floating window",
+  "sessionPreview.embeddedUnavailable": "Embedded preview is unavailable in this display session.",
   "sessionPreview.forward": "Forward",
   "sessionPreview.open.button": "Open web preview",
   "sessionPreview.open.cancel": "Cancel",

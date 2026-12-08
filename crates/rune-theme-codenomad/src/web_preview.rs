@@ -463,6 +463,8 @@ pub fn viewport_shell<S: 'static>(
 pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
     let t = tokens(layout::dark());
     let mut card = col()
+        .full_width()
+        .min_w(0.0)
         .max_w(480.0)
         .pad(Space::Lg)
         .separate(Space::Sm)
@@ -473,6 +475,8 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
                 .role("status")
                 .text_role(TextRole::Title)
                 .color(t.color("text-primary"))
+                .full_width()
+                .min_w(0.0)
                 .wrap(),
         );
     if let Some(detail) = detail.filter(|d| !d.is_empty()) {
@@ -481,6 +485,8 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
                 .text_role(TextRole::MonoSmall)
                 .color(t.color("text-secondary"))
                 .literal_direction()
+                .full_width()
+                .min_w(0.0)
                 .wrap(),
         );
     }
@@ -489,6 +495,7 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
     }
     el().full_width()
         .full_height()
+        .min_w(0.0)
         .center()
         .pad(Space::Lg)
         .child(card)

@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "תאר מה צריך להשתנות באלמנט שנבחר.",
   "sessionPreview.comment.title": "הוסף תגובה לתצוגה המקדימה",
   "sessionPreview.detach": "חלון צף",
+  "sessionPreview.embeddedUnavailable": "תצוגה מקדימה מוטמעת אינה זמינה בהפעלת תצוגה זו.",
   "sessionPreview.forward": "קדימה",
   "sessionPreview.open.button": "פתח תצוגה מקדימה של אתר",
   "sessionPreview.open.cancel": "ביטול",
