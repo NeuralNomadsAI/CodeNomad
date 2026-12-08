@@ -458,7 +458,7 @@ pub async fn repo(app: &crate::App, id: &str, slug: &str) -> Result<Workspace, E
     Ok(repo_target(app, id, slug).await?.0)
 }
 
-async fn repo_target(
+pub(super) async fn repo_target(
     app: &crate::App,
     id: &str,
     slug: &str,

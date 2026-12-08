@@ -64,6 +64,14 @@ impl Tree {
         &self.layout.root
     }
 
+    pub(crate) fn common_dir(&self) -> &Path {
+        &self.layout.common
+    }
+
+    pub(crate) fn layout_live_for(&self, opened: &Path) -> bool {
+        self.layout.live_for(opened)
+    }
+
     pub(crate) fn same_physical_checkout(&self, other: &Self) -> bool {
         self.layout.root == other.layout.root
             && self.layout.root_id == other.layout.root_id
