@@ -137,8 +137,9 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   backend claim with `missionCreationDefaults` and `missionPreparationStart`.
   Rust requires native document capabilities with `automaticStart: true` even
   if `startOnCreation` is false. Replaying a saved preparation returns before
-  that dispatch. The tool reports `prepared`,
-  `activated`, `refused` or `uncertain`; `prepared` and `activated` carry
+  that dispatch. Structured results report `prepared`, `activated`, `refused`
+  or `uncertain`. During creation, `prepare-uncertain` without a structured
+  preparation result surfaces as a tool error. `prepared` and `activated` carry
   `acknowledgement: "fresh" | "recovered"`. A recovered `activated` result
   confirms the original first Play from its recorded admission. A `refused`
   or `uncertain` result with `phase: "start"` can include an already-created
@@ -847,8 +848,10 @@ conversation or document cleanup after tombstoning. `documentPending` marks
 missing compaction evidence independently of the native target count.
 Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
-keeps pending cleanup and the newest 20 settled entries, and records the
-original deletion before purging eligible ranges. Without `MissionStorage.remove`,
+keeps pending cleanup and the newest 20 settled entries. For an eligible
+range, purge saves the durable deletion record first, then removes the creation
+event, tombstones, and control intents and report events before their receipts.
+Without `MissionStorage.remove`,
 settled deletions beyond the newest 20 stay in the journal until a later purge
 can remove them. When a durable deletion
 record covers events left after removal of their creation event, the journal
@@ -1001,8 +1004,11 @@ event / stream-state invalidation; exact root absence can be cached separately.
 keeps root identity, body descriptors, collection descriptors, coordinator
 and task version metadata. A compact task page covers 50 rows in dependency
 order. The map fills up to 20 task pins outside that page with attention tasks
-first, then tasks from the eight newest reports, then briefing sources. It
-includes up to eight separate reports whose task is absent from the map.
+first, then tasks from the eight newest reports, then briefing sources.
+Each included task contributes up to three reports, prioritizing the current
+report, reports with pending notifications and the newest late report, then filling with
+the newest remaining reports. The map includes up to eight separate reports
+whose task is absent.
 `GET /api/workspaces/{id}/missions/{mission}/tasks` takes exactly one selector
 mode: `offset`, `attention`, or named selection. Named selection accepts
 comma-separated `keys`, `ids` and `reports`, with at most 50 entries across

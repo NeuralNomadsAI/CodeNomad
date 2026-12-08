@@ -59,10 +59,12 @@ Paths in the table are relative to `packages/opencode-plugins/src/opencode/missi
 
 [`calendar-run.ts`](../packages/opencode-plugins/src/missions/calendar-run.ts)
 selects one reader per calendar event and checks each proof's lifetime with
-`current()` after the reads finish. Replay reuses an existing Mission only
-when the occurrence matches the slot's current launch by Automation ID and
-run number. Before event reads, an active launch with no recorded outcome
-returns `waiting`. A superseded occurrence can therefore return `waiting` for
+`current()` after the reads finish. Slot replay matches its current launch by
+Automation ID and run number. If native creation succeeded before the slot was
+saved, a retry that reaches creation again uses the same occurrence-derived
+request ID and can recover the existing Mission if the request matches.
+Before event reads, an active launch with no recorded outcome returns
+`waiting`. A superseded occurrence can therefore return `waiting` for
 the newer launch even if its own Mission still exists. The first observation
 establishes a baseline. Event reads compare exact source keys with their
 checkpoints; a changed source can launch a Mission.
