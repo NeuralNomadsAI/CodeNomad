@@ -10,7 +10,9 @@ pub use super::inventory::{
     Catalogue, EventCache, Tree, blocking_invalidation, catalogue, event_catalogue_at, forget, invalidate,
     invalidate_blocking, readable_checkout, scope,
 };
-pub(crate) use super::inventory::{HttpSnapshot, ReadMode, emit_worktrees_changed, http_read, warm_http_snapshot};
+pub(crate) use super::inventory::{
+    HttpSnapshot, ReadMode, emit_git_init_changed, emit_worktrees_changed, http_read, warm_http_snapshot,
+};
 use crate::{App, Error, Workspace, error, git};
 use axum::http::{Method, StatusCode as Status};
 #[cfg(test)]
