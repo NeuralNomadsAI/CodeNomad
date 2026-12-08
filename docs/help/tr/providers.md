@@ -40,7 +40,7 @@ Otomatik seçim gönderimden önce yapılır ve yalnızca yukarıdaki uygun kay�
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 
 1. Model sağlayıcının yanında **Modelleri yönet** öğesini seçin.
-2. Ada/kimliğe göre arama yapın ve görünürlüğü değiştirin; **Tümünü göster** ve **Tümünü gizle**, söz konusu sağlayıcının seçici listesini etkiler. Birden fazla modeli tek seferde değiştirmek için onay kutularının üzerinde sürükleyin.
+2. Ada veya kimliğe göre arayın ve her modelin görünürlüğünü kendi onay kutusuyla değiştirin. **Tümünü göster** ve **Tümünü gizle** sağlayıcının seçim listesinin tamamını etkiler.
 3. Bir konuşmanın **Model** seçicisinde model adı, sağlayıcı adı veya `provider_id/model_id` ile arama yapın ve **Favorilere ekle** veya **Favorilerden kaldır** öğesini kullanın; **Tüm modelleri göster** yalnızca favorilere yönelik filtrelemeyi bırakır. Bir arama sorgusu giriliyken yalnızca favoriler anahtarı devre dışıdır (değiştirmek için aramayı temizleyin) ve geçerli model görünmeye devam eder.
 4. Seçilen modelin sunduğu varyantlar için ileti düzenleyicisinde **Düşünme** öğesini kullanın.
 

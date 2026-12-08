@@ -40,7 +40,7 @@ Automatic selection applies before dispatch and only to the eligible saved crede
 ## Model visibility, favorites and Thinking {#models}
 
 1. Choose **Manage models** beside a model provider.
-2. Search by name/ID and change visibility; **Show all** and **Hide all** affect that provider's selector list. Drag across the checkboxes to change several models at once.
+2. Search by name or ID and toggle each model with its checkbox. **Show all** and **Hide all** change visibility for the provider's entire selector list.
 3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
 4. Use **Thinking** in the composer for variants the selected model exposes.
 

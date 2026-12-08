@@ -74,7 +74,7 @@ Dişli, tüm görevlerin veya bir rehberin varsayılanlarını açar; Tercihler 
 
 ## Zamanlama {#daily-schedules}
 
-Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kalır: her başlatma, aynı koordinatör konuşmasında öncekinin yerini alır ve önceki hâlâ etkinken bekler. Ayrıntısında **Şu durumda başlat**, **İstenen durum**, sonraki uyanma veya denetim, **Başlatılan geçişler** ve **Önceki çalıştırmalar** (en fazla 20 önceki başlatmanın tarihi ve sonucu) görünür. **Otomatik başlat** kapalıyken duraklatılmış olarak oluşturulur. **Seçili görevi düzenle** oluşturma formunu yeniden açar ve sonraki başlatma kaydettiğinizi kullanır. **Seçili görevi sil…** önce zamanlamasını kaldırır. Araç çubuğundaki ⏸ onu bütünüyle, çalışan başlatmayı ve zamanlamasını duraklatır; ▶ ikisini de sürdürür. ■ çalışan başlatmayı durdurur; hiçbir şey çalışmıyorken zamanlamayı kalıcı olarak durdurur ve görevi listede bırakır.
+Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kalır: her başlatma, aynı koordinatör konuşmasında öncekinin yerini alır ve önceki hâlâ etkinken bekler. Ayrıntısında **Şu durumda başlat**, **İstenen durum**, sonraki uyanma veya denetim, **Başlatılan geçişler** ve **Önceki çalıştırmalar** (en fazla 20 önceki başlatmanın tarihi ve sonucu) görünür. **Otomatik başlat** kapalıyken duraklatılmış olarak oluşturulur. **Seçili görevi düzenle** panel içinde bir düzenleyici açar; sonraki başlatmada kaydedilen değişiklikler kullanılır. **Seçili görevi sil…** önce zamanlamasını kaldırır. Araç çubuğundaki ⏸ onu bütünüyle, çalışan başlatmayı ve zamanlamasını duraklatır; ▶ ikisini de sürdürür. ■ çalışan başlatmayı durdurur; hiçbir şey çalışmıyorken zamanlamayı kalıcı olarak durdurur ve görevi listede bırakır.
 
 ### Ölçütler {#native-scheduling}
 
@@ -94,7 +94,7 @@ Başlatma veya sürdürme sırasında zamanlama projenin OpenCode yapılandırma
 
 Denetimler CodeNomad kapalıyken de OpenCode yürütme makinesindeki `gh`, `glab` veya `tea` aracını kullanır. Herkese açık depolara anonim erişilebilir; kendi barındırdığınız hizmet için o ana makinede CLI ile oturum açın. Yeni çekme istekleri, sorunlar, bildirimler ve Dependabot uyarıları için ayrı GitHub ölçütleri vardır. Bildirim ve uyarı denetimleri, [bildirim erişimi](https://docs.github.com/en/rest/activity/notifications) veya [uyarı okuma izni](https://docs.github.com/en/rest/dependabot/alerts) ile oturum açılmış `gh` kullanır. Okunma durumu korunur; giderilen veya kapatılan uyarılar da dahil edilir. Hesap genelindeki bildirimleri izlemek için **GitHub deposu (isteğe bağlı)** alanını boş bırakın.
 
-**Yerel dalda yeni commit'ler** için **Depo** alanına yerel depo klasörünü, **Dal** alanına dal adını yazın. **Uzak dalda yeni commit'ler** için düğmeyle sağlayıcıyı seçin, ardından **Git**, **Depo** (`owner/repository`) ve **Dal** alanlarını doldurun. **Belirtilen dosyalar değişir** için **Göreli dosya yolları (satır başına bir tane)** alanına satır başına projeye göre bir göreli yol girin.
+**Yerel dalda yeni commit'ler** için **Depo** alanına yerel depo klasörünü, **Dal** alanına dal adını yazın. **Uzak dalda yeni commit'ler** için düğmeyle sağlayıcıyı seçin, ardından **Git**, **Depo** (`owner/repository`) ve **Dal** alanlarını doldurun. **Belirtilen dosyalar değişir** için **Göreli dosya yolları (satır başına bir tane)** alanına projeye göre tek bir göreli yol girin. Tek satırlı alan, yapıştırılan satır sonlarını kaldırır. Her dosya için ayrı bir ölçüt ekleyin.
 
 - **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
 - **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, son başarılı geçişten beri bu olaylardan biri değişmiş olmalıdır.
@@ -115,7 +115,7 @@ Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denet
 
 ## Ağaç ve sonuçlar {#tracking}
 
-Şevron işleri açar; satıra tıklamak Görevi veya işi seçer. Eylemler başlıkta kalır. İşi olmayan Görevde şevron yoktur. Filtre yüklenen kayıtları daraltır. Tek seferlik ve tekrarlanan Görevler tek listede, en son etkinlik önce sıralanır; süren planlı çalıştırma en üsttedir.
+Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen dizini filtreler. Tek seferlik ve yinelenen görevler aynı listede, en yeni etkinlik başta olacak şekilde yer alır; süren zamanlanmış çalıştırma en üsttedir.
 
 Göz, merkezi özeti açar ve seçimi izler. Konuşmayı aç, ilgili koordinatöre veya işe gider. ⋯ menüsü uygun güncelleme, kesinti, yapılandırma ve düzenleme işlemlerini içerir.
 
@@ -144,7 +144,7 @@ Geri çekilen işin geçmişi tutulur.
 
 ### Sorular ve kararlar {#questions}
 
-Koordinatör yapabildiğini çözer; kalan karar, onay veya kimlik bilgilerini sorar. Kesinti alanında yanıtlayın. Keşif, koordinatör kararını sizin yanıtınızdan ayırır; bağımsız oturumlar kararları Notlara kaydeder. Bkz. [Rehberler](playbooks.md).
+Koordinatörden yapabildiği işleri çözmesi ve yalnızca kalan kararlar, onaylar veya kimlik bilgileri için size başvurması istenir. Kesinti panelinden yanıtlayın. **Yerel alt ajanlar** ile raporun sonucunu ve **Özet** bölümünü okumak için karar görevini seçin. Varsa **Önerilen sonraki adımlar** ve **Kanıt** bölümlerini de okuyabilirsiniz. Güncel raporu olmayan tamamlanmış bir görevde **Tamamlandı** ve varsa **Koordinatör notu** görünür. **Bağımsız oturumlar** ile koordinatör kararları **Notlar** bölümüne kaydeder. Bkz. [Rehberler](playbooks.md).
 
 ### İlerleme raporları {#briefings}
 
@@ -178,7 +178,7 @@ Kesintiye uğramış veya başarısız tek seferlik bir görevde **Kesintiye uğ
 
 İş konuşması temizliği tek seferlik Görevlerin seçeneğidir. Yerel programları silmek konuşmalarını korur.
 
-⋯ düzenleme aynı formu açar. İlk başlatmadan önce kilitsiz hazırlık alanları, sonra izin verilen talimat ve Notlar düzenlenebilir. Kilitli alanlar nedenini belirtir.
+**Diğer eylemler** altında **Seçili görevi düzenle** seçeneğini kullanın. Zamanlanmış görevlerde panel içi düzenleyiciyle **Başlık**, **Hedef**, **Notlar**, **Koordinatörü /goal ile etkin tut** ve zamanlama ölçütlerini değiştirebilirsiniz. Tek seferlik görevlerde ortak form, ilk başlatmadan önce kilitli olmayan hazırlık alanlarını, başlatmadan sonra da izin verildiği yerde hedefi ve notları düzenlemenizi sağlar. Kilitli alanların yanındaki açıklamalar kısıtlamayı belirtir.
 
 Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır.
 

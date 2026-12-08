@@ -74,7 +74,7 @@ El engranaje abre los valores de todas las misiones o de un guion. Preferencias 
 
 ## Programación {#daily-schedules}
 
-Una Misión con un horario repetido o un evento sigue siendo una sola fila de la lista: cada lanzamiento sustituye al anterior en la misma conversación de coordinación y espera mientras el anterior siga activo. Su detalle muestra **Lanzar cuando**, **Estado deseado**, la próxima activación o comprobación, **Pasadas iniciadas** y **Ejecuciones anteriores** (fecha y resultado de hasta 20 lanzamientos anteriores). Con **Iniciar automáticamente** desactivado, se crea en pausa. **Editar la misión seleccionada** vuelve a abrir el formulario de creación, y el siguiente lanzamiento usa lo que guarde. **Eliminar la misión seleccionada…** quita primero su programación. ⏸ de la barra de herramientas la pausa por completo, el lanzamiento en curso y su programación, y ▶ reanuda ambos. ■ detiene el lanzamiento en curso; cuando ya no se ejecuta nada, detiene definitivamente la programación y deja la Misión en la lista.
+Una Misión con un horario repetido o un evento sigue siendo una sola fila de la lista: cada lanzamiento sustituye al anterior en la misma conversación de coordinación y espera mientras el anterior siga activo. Su detalle muestra **Lanzar cuando**, **Estado deseado**, la próxima activación o comprobación, **Pasadas iniciadas** y **Ejecuciones anteriores** (fecha y resultado de hasta 20 lanzamientos anteriores). Con **Iniciar automáticamente** desactivado, se crea en pausa. **Editar la misión seleccionada** abre un editor en el panel; el próximo lanzamiento usa los cambios guardados. **Eliminar la misión seleccionada…** quita primero su programación. ⏸ de la barra de herramientas la pausa por completo, el lanzamiento en curso y su programación, y ▶ reanuda ambos. ■ detiene el lanzamiento en curso; cuando ya no se ejecuta nada, detiene definitivamente la programación y deja la Misión en la lista.
 
 ### Criterios {#native-scheduling}
 
@@ -94,7 +94,7 @@ En **Actividad del repositorio**, pulsa el botón de proveedor para recorrer Git
 
 Las comprobaciones usan `gh`, `glab` o `tea` en el host de ejecución de OpenCode, incluso con CodeNomad cerrado. Los repositorios públicos admiten acceso anónimo; para servicios autoalojados, inicia sesión en ese host con la CLI. Hay criterios de GitHub separados para solicitudes de cambios nuevas, incidencias, notificaciones y alertas de Dependabot. Las notificaciones y alertas usan `gh` con sesión iniciada y [acceso a notificaciones](https://docs.github.com/en/rest/activity/notifications) o [lectura de alertas](https://docs.github.com/en/rest/dependabot/alerts). Se conserva el estado de lectura; se incluyen las alertas resueltas o descartadas. Deja **Repositorio de GitHub (opcional)** vacío para seguir todas las notificaciones de la cuenta.
 
-En **Nuevos commits en una rama local**, escribe el directorio del repositorio local en **Repositorio** y el nombre de la rama en **Rama**. En **Nuevos commits en una rama remota**, recorre los proveedores con el botón y completa **Git**, **Repositorio** (`owner/repository`) y **Rama**. En **Cambios en archivos explícitos**, escribe una ruta relativa al proyecto por línea en **Rutas relativas de archivos (una por línea)**.
+En **Nuevos commits en una rama local**, escribe el directorio del repositorio local en **Repositorio** y el nombre de la rama en **Rama**. En **Nuevos commits en una rama remota**, recorre los proveedores con el botón y completa **Git**, **Repositorio** (`owner/repository`) y **Rama**. En **Cambios en archivos explícitos**, introduce una sola ruta relativa al proyecto en **Rutas relativas de archivos (una por línea)**. El campo admite una sola línea y elimina los saltos de línea al pegar. Añade un criterio distinto por archivo.
 
 - **o**: Combina horarios adyacentes o eventos adyacentes.
 - **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde la última ejecución correcta.
@@ -115,7 +115,7 @@ La comprobación de una rama remota lee directamente el repositorio que indicast
 
 ## Árbol y resultados {#tracking}
 
-El chevrón despliega tareas; hacer clic selecciona Misión o tarea. Sus acciones quedan en la cabecera. Sin tareas no hay chevrón. El filtro busca en las entradas cargadas. Las Misiones únicas y recurrentes comparten una lista, con la actividad más reciente primero; una ejecución programada en curso va arriba.
+El chevrón despliega o contrae las tareas de una misión. Haz clic en una fila para seleccionar la misión o la tarea; las acciones de la selección quedan en el encabezado. Una misión sin tareas no tiene chevrón. **Filtrar misiones** filtra el directorio cargado. Las misiones únicas y recurrentes comparten una lista, con la actividad más reciente primero; una ejecución programada en curso encabeza la lista.
 
 El ojo alterna el resumen central y sigue la selección. **Abrir conversación** lleva al coordinador o tarea. El menú ⋯ contiene las acciones disponibles de actualización, interrupción, configuración y edición.
 
@@ -144,7 +144,7 @@ Las tareas retiradas conservan historial.
 
 ### Preguntas y decisiones {#questions}
 
-El coordinador debe resolver lo posible y preguntar solo decisiones, consentimiento o credenciales pendientes. Contesta en el panel de interrupciones. Exploración distingue decisiones del coordinador de tus respuestas; sesiones independientes guardan decisiones en Notas. Véase [Guiones](playbooks.md).
+Se pide al coordinador que resuelva lo que pueda y solo solicite decisiones, consentimiento o credenciales pendientes. Responde en el panel de interrupciones. Con **Subagentes nativos**, selecciona la tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha** y, si está disponible, **Nota del coordinador**. Con **Sesiones independientes**, el coordinador registra las decisiones en **Notas**. Consulta los [Guiones](playbooks.md).
 
 ### Informes de progreso {#briefings}
 
@@ -178,7 +178,7 @@ Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión 
 
 La limpieza de conversaciones de tareas es una opción de Misiones puntuales. Eliminar programaciones nativas conserva sus conversaciones.
 
-La edición en ⋯ abre el mismo formulario. Antes del primer inicio se editan campos desbloqueados; después, instrucciones y Notas cuando esté permitido. Los campos bloqueados explican el motivo.
+Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión programada, el editor del panel permite cambiar **Título**, **Objetivo**, **Notas**, **Mantener activo al coordinador con /goal** y los criterios de programación. Para una misión única, el formulario compartido permite editar los campos de preparación desbloqueados antes del primer lanzamiento y, cuando se permita, el objetivo y las notas después. Las explicaciones junto a los campos bloqueados indican la restricción.
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 

@@ -21,7 +21,7 @@ La instalación no necesita reiniciar OpenCode y nunca concede activación autom
 
 ## Paquetes Rune {#rune}
 
-Usa un paquete Rune del catálogo o un ZIP de confianza. En el navegador, **Personalizar panel derecho** lista las pestañas integradas. Usa una aplicación nativa para las pestañas de extensiones, incluida **Design**.
+Instala un paquete Rune del catálogo en línea o de un ZIP de confianza en **Personalizar panel derecho**, tanto en el navegador como en una aplicación nativa. Las pestañas de extensiones, incluida **Design**, solo funcionan en aplicaciones nativas.
 
 ## Activar y comprender el ámbito {#activate-scope}
 

@@ -74,7 +74,7 @@ Das Zahnrad öffnet Vorgaben für alle Missionen oder ein Playbook. Dort wird je
 
 ## Zeitplanung {#daily-schedules}
 
-Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet das Erstellungsformular erneut, und der nächste Start verwendet, was Sie speichern. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. ⏸ in der Symbolleiste pausiert sie vollständig, den laufenden Start und ihre Zeitplanung, und ▶ setzt beides fort. ■ stoppt den laufenden Start; läuft nichts mehr, stoppt es die Zeitplanung endgültig und lässt die Mission in der Liste.
+Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet einen Editor direkt im Panel; beim nächsten Start gelten die gespeicherten Änderungen. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. ⏸ in der Symbolleiste pausiert sie vollständig, den laufenden Start und ihre Zeitplanung, und ▶ setzt beides fort. ■ stoppt den laufenden Start; läuft nichts mehr, stoppt es die Zeitplanung endgültig und lässt die Mission in der Liste.
 
 ### Kriterien {#native-scheduling}
 
@@ -94,7 +94,7 @@ Drücken Sie bei **Repository-Aktivität** die Anbieter-Schaltfläche, um GitHub
 
 Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem OpenCode-Ausführungshost, auch bei geschlossenem CodeNomad. Öffentliche Repositorys sind anonym zugänglich; selbst gehostete Dienste erfordern eine CLI-Anmeldung bei diesem Host. Separate GitHub-Kriterien decken neue Pull-Requests, Issues, Benachrichtigungen und Dependabot-Warnungen ab. Benachrichtigungen und Warnungen nutzen angemeldetes `gh` mit [Benachrichtigungszugriff](https://docs.github.com/en/rest/activity/notifications) bzw. [Lesezugriff auf Warnungen](https://docs.github.com/en/rest/dependabot/alerts). Der Lesestatus bleibt erhalten; behobene oder verworfene Warnungen werden erfasst. Lassen Sie **GitHub-Repository (optional)** für Benachrichtigungen des gesamten Kontos leer.
 
-Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den lokalen Repository-Ordner und unter **Branch** den Branch-Namen ein. Bei **Neue Commits auf einem Remote-Branch** wechseln Sie zum gewünschten Anbieter und füllen **Git**, **Repository** (`owner/repository`) und **Branch** aus. Geben Sie bei **Änderung expliziter Dateien** unter **Relative Dateipfade (einer pro Zeile)** pro Zeile einen projektbezogenen relativen Pfad ein.
+Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den lokalen Repository-Ordner und unter **Branch** den Branch-Namen ein. Bei **Neue Commits auf einem Remote-Branch** wechseln Sie zum gewünschten Anbieter und füllen **Git**, **Repository** (`owner/repository`) und **Branch** aus. Geben Sie bei **Änderung expliziter Dateien** unter **Relative Dateipfade (einer pro Zeile)** genau einen relativen Pfad zum Projekt ein. Das einzeilige Feld entfernt eingefügte Zeilenumbrüche. Fügen Sie für jede Datei ein eigenes Kriterium hinzu.
 
 - **oder**: Verbindet benachbarte Zeitpläne oder Ereignisse.
 - **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem letzten erfolgreichen Durchlauf geändert haben.
@@ -115,7 +115,7 @@ Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne
 
 ## Baum und Ergebnisse {#tracking}
 
-Der Chevron öffnet Aufgaben; ein Zeilenklick wählt Mission oder Aufgabe. Die Aktionen bleiben im Kopf. Missionen ohne Aufgaben haben keinen Chevron. Der Filter durchsucht geladene Einträge. Einmalige und wiederkehrende Missionen stehen in einer Liste, neueste Aktivität zuerst; ein laufender geplanter Durchlauf steht ganz oben.
+Der Pfeil klappt die Aufgaben einer Mission ein oder aus. Ein Klick auf eine Zeile wählt die Mission oder Aufgabe aus; ihre Aktionen bleiben in der Kopfzeile. Eine Mission ohne Aufgaben hat keinen Pfeil. **Missionen filtern** filtert das geladene Verzeichnis. Einmalige und wiederkehrende Missionen teilen eine Liste, neueste Aktivität zuerst; ein laufender geplanter Durchlauf steht ganz oben.
 
 Das Auge schaltet die zentrale Zusammenfassung um und folgt der Auswahl. **Unterhaltung öffnen** führt zum jeweiligen Koordinator oder zur Aufgabe. Das ⋯-Menü enthält anwendbare Aktualisierungs-, Unterbrechungs-, Konfigurations- und Bearbeitungsaktionen.
 
@@ -144,7 +144,7 @@ Zurückgezogene Aufgaben bleiben im Verlauf.
 
 ### Fragen und Entscheidungen {#questions}
 
-Der Koordinator soll selbst klären, was möglich ist, und verbleibende Entscheidungen, Zustimmung oder Zugangsdaten erfragen. Antworten Sie im Unterbrechungsdock. Exploration kennzeichnet eigene Entscheidungen und Ihre Antworten; unabhängige Sitzungen halten Entscheidungen in Notizen fest. Siehe [Playbooks](playbooks.md).
+Der Koordinator soll selbst klären, was er kann, und Sie nur um noch nötige Entscheidungen, Einwilligungen oder Zugangsdaten bitten. Antworten Sie im Unterbrechungsdock. Wählen Sie bei **Native Unteragenten** die Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Bei **Unabhängige Sitzungen** hält der Koordinator die Entscheidungen in den **Notizen** fest. Siehe [Playbooks](playbooks.md).
 
 ### Fortschrittsberichte {#briefings}
 
@@ -178,7 +178,7 @@ Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Missi
 
 Die Aufgabenunterhaltungs-Bereinigung ist eine Option einmaliger Missionen. Das Löschen nativer Zeitpläne erhält ihre Unterhaltungen.
 
-Die Bearbeitungsaktion im ⋯-Menü öffnet dasselbe Formular. Vor erstem Start sind entsperrte Vorbereitungsfelder bearbeitbar, danach Anweisungen und Notizen soweit erlaubt. Gesperrte Felder erklären warum.
+Wählen Sie unter **Weitere Aktionen** den Eintrag **Ausgewählte Mission bearbeiten**. Für eine geplante Mission können Sie direkt im Panel **Titel**, **Ziel**, **Notizen**, **Koordinator mit /goal aktiv halten** und die Zeitkriterien ändern. Bei einmaligen Missionen können Sie im gemeinsamen Formular vor dem ersten Start die freigegebenen Vorbereitungsfelder und danach, soweit zulässig, Ziel und Notizen ändern. Hinweise neben gesperrten Feldern erklären die Einschränkung.
 
 Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
 

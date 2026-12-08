@@ -74,7 +74,7 @@ L’engrenage des Missions ouvre les défauts pour **Toutes les missions** ou po
 
 ## Programmation {#daily-schedules}
 
-Une Mission avec un horaire répété ou un événement reste une seule ligne de la liste : chaque lancement remplace le précédent dans la même conversation de coordination, et attend tant que le précédent est encore actif. Son détail affiche **Lancer quand**, **État voulu**, le prochain réveil ou la prochaine vérification, **Passages lancés** et **Exécutions passées** (date et issue de 20 lancements passés au maximum). Si **Démarrer automatiquement** est décoché, elle est créée en pause. **Modifier la mission sélectionnée** rouvre le formulaire de création, et le prochain lancement utilise ce que vous enregistrez. **Supprimer la mission sélectionnée…** retire d’abord sa programmation. ⏸ de la barre d’outils la met en pause tout entière, lancement en cours et programmation, et ▶ fait repartir les deux. ■ arrête le lancement en cours ; quand plus rien ne tourne, il arrête définitivement la programmation et laisse la Mission dans la liste.
+Une Mission avec un horaire répété ou un événement reste une seule ligne de la liste : chaque lancement remplace le précédent dans la même conversation de coordination, et attend tant que le précédent est encore actif. Son détail affiche **Lancer quand**, **État voulu**, le prochain réveil ou la prochaine vérification, **Passages lancés** et **Exécutions passées** (date et issue de 20 lancements passés au maximum). Si **Démarrer automatiquement** est décoché, elle est créée en pause. **Modifier la mission sélectionnée** ouvre un éditeur dans le panneau ; le prochain lancement utilise les modifications enregistrées. **Supprimer la mission sélectionnée…** retire d’abord sa programmation. ⏸ de la barre d’outils la met en pause tout entière, lancement en cours et programmation, et ▶ fait repartir les deux. ■ arrête le lancement en cours ; quand plus rien ne tourne, il arrête définitivement la programmation et laisse la Mission dans la liste.
 
 ### Critères {#native-scheduling}
 
@@ -94,7 +94,7 @@ Pour **Activité du dépôt**, appuyez sur le bouton du fournisseur pour parcour
 
 Les vérifications utilisent `gh`, `glab` ou `tea` sur l’hôte d’exécution OpenCode, même si CodeNomad est fermé. Les dépôts publics sont accessibles anonymement ; pour une forge auto-hébergée, connectez le CLI à cet hôte. Des critères GitHub distincts couvrent les nouvelles demandes de tirage, les tickets, les notifications et les alertes Dependabot. Pour les notifications et les alertes, connectez `gh` avec [l’accès aux notifications](https://docs.github.com/en/rest/activity/notifications) ou [la lecture des alertes](https://docs.github.com/en/rest/dependabot/alerts). Les notifications gardent leur état de lecture ; les alertes corrigées ou ignorées sont incluses. Laissez **Dépôt GitHub (facultatif)** vide pour suivre les notifications de tout le compte.
 
-Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dans **Dépôt**, puis le nom de la branche dans **Branche**. Pour **Nouveaux commits sur une branche distante**, choisissez le fournisseur avec son bouton, puis renseignez **Git**, **Dépôt** (`owner/repository`) et **Branche**. Pour **Modification de fichiers explicites**, saisissez un chemin relatif au projet par ligne dans **Chemins relatifs des fichiers (un par ligne)**.
+Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dans **Dépôt**, puis le nom de la branche dans **Branche**. Pour **Nouveaux commits sur une branche distante**, choisissez le fournisseur avec son bouton, puis renseignez **Git**, **Dépôt** (`owner/repository`) et **Branche**. Pour **Modification de fichiers explicites**, saisissez un seul chemin relatif au projet dans **Chemins relatifs des fichiers (un par ligne)**. Le champ est sur une seule ligne et supprime les sauts de ligne collés. Ajoutez un critère distinct par fichier.
 
 - **ou** combine des horaires voisins, ou des événements voisins.
 - **si** : les événements après des horaires sont leurs conditions. À chaque horaire, l’un d’eux doit avoir changé depuis le dernier passage réussi.
@@ -115,7 +115,7 @@ La vérification d’une branche distante lit directement le dépôt saisi, sans
 
 ## Suivre l’arbre et lire les résultats {#tracking}
 
-Le chevron déplie ou replie les tâches. Cliquer une ligne sélectionne la Mission ou la tâche ; les actions de cette sélection restent dans l’en-tête. Une Mission sans tâche n’a pas de chevron. **Filtrer les missions** filtre le répertoire chargé. Missions ponctuelles et récurrentes partagent une seule liste, activité la plus récente en premier ; une exécution planifiée en cours passe en tête.
+Le chevron déplie ou replie les tâches d’une mission. Cliquez sur une ligne pour sélectionner la mission ou la tâche ; les actions de la sélection restent dans l’en-tête. Une mission sans tâche n’a pas de chevron. **Filtrer les missions** filtre le répertoire chargé. Les missions ponctuelles et récurrentes partagent une liste triée par activité récente, avec une exécution programmée en cours en tête.
 
 L’œil active **Résumé** dans le lecteur central et suit la sélection tant qu’il est enfoncé. **Ouvrir la conversation** mène au coordinateur ou à la tâche sélectionnée. **Plus d'actions** (⋯) contient les commandes applicables de point d’avancement, interruption, enregistrement de configuration et modification.
 
@@ -144,7 +144,7 @@ Retirer une tâche conserve son historique.
 
 ### Questions et décisions {#questions}
 
-Le coordinateur a pour consigne de résoudre ce qu’il peut et de vous demander seulement les décisions restantes, accords ou identifiants. Répondez dans le panneau d’interruption. Exploration distingue **Décision du coordinateur** et **Votre réponse** ; avec les Sessions indépendantes, les décisions sont consignées dans Notes. [Scénarios](playbooks.md) détaille ces méthodes.
+Le coordinateur est invité à résoudre ce qu’il peut et à solliciter seulement les décisions, consentements ou identifiants qui restent nécessaires. Répondez dans le dock d’interruption. Avec **Sous-agents natifs**, sélectionnez la tâche de décision pour lire le résultat et le **Résumé**, ainsi que les **Prochaines étapes recommandées** et les **Preuves** si elles sont fournies. Une tâche terminée sans rapport actuel affiche **Terminée** et, si elle existe, une **Note du coordinateur**. Avec **Sessions indépendantes**, le coordinateur consigne les décisions dans les **Notes**. Les [Scénarios](playbooks.md) détaillent ces modalités.
 
 ### Points d’avancement {#briefings}
 
@@ -178,7 +178,7 @@ Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mis
 
 Le nettoyage des conversations de tâches est une option des Missions ponctuelles. Supprimer un programme natif conserve ses conversations.
 
-**Modifier la mission sélectionnée**, sous Plus d’actions, ouvre le formulaire commun. Avant le premier lancement, les champs de préparation se modifient lorsqu’ils sont déverrouillés. Après lancement, instructions et Notes restent modifiables là où c’est permis ; les champs verrouillés indiquent leur restriction.
+Choisissez **Modifier la mission sélectionnée** dans **Plus d'actions**. Pour une mission programmée, l’éditeur intégré au panneau permet de modifier **Titre**, **Objectif**, **Notes**, **Maintenir le coordinateur actif avec /goal** et les critères de programmation. Pour une mission ponctuelle, le formulaire partagé permet de modifier les champs de préparation déverrouillés avant le premier lancement, puis l’objectif et les notes lorsque c’est autorisé. Les explications près des champs verrouillés indiquent la restriction.
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 

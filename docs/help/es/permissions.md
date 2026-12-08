@@ -43,7 +43,7 @@ Las herramientas nativas de preguntas completadas muestran en el historial la pr
 
 La aprobación puede permitir que la herramienta se ejecute de inmediato. Los límites de lectura o de diferencias y las comprobaciones de identidad del origen pueden impedir la aprobación si no se puede validar el contenido solicitado. Actualiza y revisa la solicitud real antes de aprobarla.
 
-Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Un tiempo de espera agotado o una respuesta fallida no demuestra si el servicio nativo aceptó la decisión: deja que la reconciliación de solicitudes pendientes actualice el panel antes de tomar otra decisión deliberada.
+Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Tras un tiempo de espera agotado o un fallo al responder, espera a que el panel actualice la solicitud pendiente antes de decidir si respondes de nuevo.
 
 ## Leer los comprobantes de permisos {#permission-receipts}
 
@@ -64,7 +64,7 @@ Selecciona una conversación, abre **Estado → Permisos** y haz clic en un modo
 
 Ambos modos usan las reglas de sesión de OpenCode, también en su interfaz de terminal si abres la misma conversación en el mismo servicio. Volver a **Autónomo** solo quita las reglas añadidas para la supervisión. Los archivos de configuración de OpenCode no cambian. CodeNomad no aprueba solicitudes automáticamente en ninguno de los dos modos.
 
-El modo Supervisado no es un entorno aislado. Las lecturas, el acceso fuera del proyecto y las herramientas MCP conservan sus propias reglas. Las solicitudes abiertas conservan sus reglas originales.
+En el modo **Supervisado**, las lecturas, el acceso fuera del proyecto y las herramientas MCP conservan sus propias reglas. Las solicitudes abiertas mantienen las reglas con las que se crearon.
 
 En un subagente, **Permisos** muestra y cambia el modo de la conversación raíz. Los subagentes existentes conservan sus reglas al cambiar el modo. Si un subagente inicia otro, el nuevo copia las reglas de su padre inmediato.
 

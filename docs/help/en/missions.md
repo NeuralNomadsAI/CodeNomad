@@ -74,7 +74,7 @@ The Missions gear opens the defaults for **All missions** or a particular playbo
 
 ## Scheduling {#daily-schedules}
 
-A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** reopens the creation form, and the next launch uses what you save. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. ■ stops the launch under way; once nothing runs, it stops the scheduling permanently and leaves the Mission in the list.
+A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. ■ stops the launch under way; once nothing runs, it stops the scheduling permanently and leaves the Mission in the list.
 
 ### Criteria {#native-scheduling}
 
@@ -94,7 +94,7 @@ For **Repository activity**, press the provider button to cycle through GitHub, 
 
 Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including with CodeNomad closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. Separate GitHub criteria cover new pull requests, issues, notifications and Dependabot alerts. Notification and alert checks use signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Leave **GitHub repository (optional)** empty to follow account-wide notifications.
 
-For **New commits on a local branch**, type the local repository directory in **Repository** and the branch name in **Branch**. For **New commits on a remote branch**, cycle the provider, then fill in **Git**, **Repository** (`owner/repository`) and **Branch**. For **Explicit files change**, enter one path relative to the project per line in **Relative file paths (one per line)**.
+For **New commits on a local branch**, type the local repository directory in **Repository** and the branch name in **Branch**. For **New commits on a remote branch**, cycle the provider, then fill in **Git**, **Repository** (`owner/repository`) and **Branch**. For **Explicit files change**, enter one project-relative path in **Relative file paths (one per line)**. This is a single-line field: pasted line breaks are stripped. Add a separate criterion for each file.
 
 - **or** combines adjacent schedules, or adjacent events.
 - **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last successful passage.
@@ -144,7 +144,7 @@ Retiring a task keeps its history.
 
 ### Questions and decisions {#questions}
 
-The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. Exploration results distinguish **Coordinator decision** from **Your answer**; with Independent sessions, decisions are recorded in Notes. [Playbooks](playbooks.md) explains those workflows.
+The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. With **Native subagents**, select the decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. With **Independent sessions**, the coordinator records the decisions in **Notes**. [Playbooks](playbooks.md) explains those workflows.
 
 ### Briefings and update requests {#briefings}
 
@@ -178,7 +178,7 @@ An interrupted or failed one-time Mission can offer **Recover interrupted missio
 
 Task-conversation cleanup is a one-time Mission option. Native schedule deletion retains conversations.
 
-**Edit selected mission**, under More actions, opens the shared form. Before first launch, preparation fields can be edited when unlocked. After launch, instructions and Notes remain editable where allowed; explanations beside locked fields name the restriction.
+Choose **Edit selected mission** under **More actions**. For a programmed Mission, the inline editor lets you change **Title**, **Objective**, **Notes**, **Keep coordinator active with /goal**, and scheduling criteria. For a one-time Mission, the shared form lets you change unlocked preparation fields before first launch and the objective and notes where allowed after launch. Explanations beside locked fields name the restriction.
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 

@@ -43,7 +43,7 @@ Les outils de question natifs terminés montrent dans l’historique la question
 
 L’approbation peut déclencher immédiatement l’exécution de l’outil. Les limites de lecture ou de diff et les contrôles d’identité de la source peuvent empêcher l’approbation quand le contenu demandé ne peut pas être validé. Actualisez et examinez la demande réelle avant de l’approuver.
 
-Si un autre client règle une demande, elle peut disparaître ici. Un délai dépassé ou une réponse échouée ne prouve pas si le service natif a accepté la décision : laissez la réconciliation des demandes actualiser le dock avant de faire un autre choix délibéré.
+Si un autre client traite une demande, elle peut disparaître ici. Après un délai dépassé ou un échec d’envoi, attendez que le dock actualise la demande en attente avant de décider s’il faut répondre de nouveau.
 
 ## Lire les reçus d’autorisation {#permission-receipts}
 
@@ -64,7 +64,7 @@ Sélectionnez une conversation, ouvrez **Statut → Permissions** et choisissez 
 
 Les deux modes utilisent les règles de session d’OpenCode, y compris dans son interface terminal lorsqu’elle est connectée au même service et ouverte sur la même conversation. Revenir à **Autonome** retire seulement les règles ajoutées pour la supervision. Les fichiers de configuration d’OpenCode restent inchangés. CodeNomad n’approuve pas automatiquement les demandes, quel que soit le mode.
 
-Le mode Supervisé n’est pas un bac à sable. Les lectures, les accès hors projet et les outils MCP gardent leurs propres règles. Les demandes ouvertes gardent leurs règles initiales.
+En mode **Supervisé**, les lectures, les accès hors projet et les outils MCP gardent leurs propres règles. Les demandes en cours gardent les règles en vigueur lors de leur création.
 
 Dans un sous-agent, **Permissions** affiche et modifie le mode de la conversation racine. Les sous-agents existants gardent leurs règles quand le mode change ; lorsqu’un sous-agent en lance un autre, le nouveau copie les règles de son parent direct.
 

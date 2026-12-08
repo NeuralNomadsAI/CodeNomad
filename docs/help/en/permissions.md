@@ -43,7 +43,7 @@ Completed native question tools show the question, selected answer, option descr
 
 Permission approval can release tool execution immediately. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated. Refresh and review the actual request before approving.
 
-If another client settles a request, it may disappear here. A timeout or failed reply does not prove whether the native service accepted the decision: let pending-request reconciliation update the dock before making another deliberate choice.
+If another client settles a request, it may disappear here. After a timeout or failed reply, wait for the dock to refresh the pending request before deciding whether to answer again.
 
 ## Read permission receipts {#permission-receipts}
 
@@ -64,7 +64,7 @@ Select a conversation, open **Status → Permissions**, and click a mode. The co
 
 Both modes use OpenCode’s session rules, including in its terminal UI when connected to the same service and conversation. Switching to **Autonomous** removes only the rules added for supervision. OpenCode’s configuration files stay unchanged. CodeNomad does not auto-approve requests in either mode.
 
-Supervised is not a sandbox. Reads, access outside the project and MCP tools keep their own rules. Open requests keep their original rules.
+In **Supervised** mode, reads, access outside the project and MCP tools keep their own rules. Open requests keep the rules they were created with.
 
 In a subagent, **Permissions** shows and changes the root conversation’s mode. Existing subagents keep their rules when the mode changes; when a subagent starts another, the new one copies its immediate parent’s rules.
 

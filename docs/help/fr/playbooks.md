@@ -147,7 +147,7 @@ Les responsables ne vous interrogent jamais ; ils renvoient au coordinateur des 
 
 Il n’écrit jamais votre réponse lui-même et ne présente jamais sa propre décision comme la vôtre. L’endroit où lire l’issue dépend de **Sessions des tâches** :
 
-- Avec **Sous-agents natifs**, chaque question du formulaire tranche une seule décision et se termine par l’étiquette de cette décision, par exemple `[decision choose-seam 3fa9c21b]`. Le résultat de la tâche de décision porte le libellé **Décision du coordinateur**, avec sa justification et les éventuelles indications pour revenir dessus que le coordinateur a fournies, ou **Votre réponse** ; [Questions et décisions](missions.md#questions) décrit les deux libellés.
+- Avec **Sous-agents natifs**, chaque question du formulaire règle une décision et se termine par son tag, par exemple `[decision choose-seam 3fa9c21b]`. Sélectionnez la tâche de décision pour lire son résultat et son **Résumé**. Voir [Questions et décisions](missions.md#questions).
 - Avec **Sessions indépendantes**, le coordinateur consigne chaque issue dans les **Notes**, en précisant qui, de lui ou de vous, a décidé.
 
 ### Ce que CodeNomad vérifie {#wayfinder-checks}
@@ -162,7 +162,7 @@ Vous obtenez une carte : la destination, les décisions enregistrées avec leur 
 
 - Exploration planifie ; elle ne construit pas la destination. Utilisez un autre scénario, ou la mission de suite préparée, pour implémenter.
 - Répondez dans le dock d’interruption ouvert depuis la ligne rouge, pas dans le chat : seule une réponse donnée dans le dock d’interruption compte comme la vôtre.
-- Avec **Sous-agents natifs**, lisez les résultats libellés **Décision du coordinateur** ; avec **Sessions indépendantes**, lisez les issues dans les **Notes**. Pour modifier une décision, écrivez au coordinateur depuis **Ouvrir la conversation**.
+- Avec **Sous-agents natifs**, lisez le **Résumé** ou la **Note du coordinateur** de la tâche de décision ; avec **Sessions indépendantes**, lisez les résultats dans les **Notes**. Pour modifier une décision, écrivez au coordinateur via **Ouvrir la conversation**.
 - Une destination formulée vaguement laisse l’essentiel de la carte dans le brouillard.
 
 ## Livraison produit {#delivery}

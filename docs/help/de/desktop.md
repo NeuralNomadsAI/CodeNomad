@@ -80,7 +80,7 @@ Unter macOS 14 und neuer verwenden eingebettete WebKit-Vorschauen und SideCars p
 
 1. Klappen Sie **Datenprofil** wie oben auf und aktualisieren Sie bei Bedarf die Liste.
 2. Wählen Sie die Löschschaltfläche des zu entfernenden Profils. Das geöffnete Profil hat keine.
-3. Bestätigen Sie erst nach Sicherung benötigter Entwürfe/Anmeldungen. Prüfen Sie vor Wiederholung Berichte zu unvollständiger Entfernung.
+3. Bestätigen Sie erst, nachdem Sie benötigte Entwürfe andernorts gespeichert und benötigte Anmeldungen gesichert haben. Das Löschen eines Profils entfernt seine ungesendeten Entwürfe dauerhaft. Prüfen Sie vor einem erneuten Versuch jeden Bericht über eine unvollständige Löschung.
 
 Die Löschung entfernt gespeicherte Tabs, Entwürfe, Layout und Webdaten in den Ordnern des Profils, auch bei einem aufgelisteten Profil einer anderen Konfiguration. Das geöffnete Profil, OpenCode-Unterhaltungen und Projektdateien bleiben erhalten. Ein geöffnetes Profil oder eines mit unbekanntem Zustand kann nicht gelöscht werden; schließen Sie die betreffenden CodeNomad-Fenster, aktualisieren Sie die Liste und versuchen Sie es erneut. Unbekannte Inhalte bleiben erhalten und werden gemeldet.
 

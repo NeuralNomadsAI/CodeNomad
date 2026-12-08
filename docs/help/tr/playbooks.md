@@ -147,7 +147,7 @@ Sorumlular size asla sormaz; özetleri ve hazır soruları koordinatöre döndü
 
 Yanıtınızı asla kendisi yazmaz ve kendi kararını sizinki gibi sunmaz. Sonucu nerede okuyacağınız **Görev oturumları** ayarına bağlıdır:
 
-- **Yerel alt ajanlar** ile formdaki her soru tek bir kararı sonuçlandırır ve o kararın etiketiyle biter, örneğin `[decision choose-seam 3fa9c21b]`. Karar işinin sonucu, gerekçesi ve koordinatör verdiyse geri alma yönergesiyle **Koordinatör kararı** ya da **Yanıtınız** etiketini taşır; iki etiket [Sorular ve kararlar](missions.md#questions) bölümünde açıklanır.
+- **Yerel alt ajanlar** ile formdaki her soru tek bir kararı sonuçlandırır ve `[decision choose-seam 3fa9c21b]` gibi o kararın etiketiyle biter. Sonucu ve **Özet** bölümünü okumak için karar görevini seçin. Bkz. [Sorular ve kararlar](missions.md#questions).
 - **Bağımsız oturumlar** ile koordinatör her sonucu, kararı kendisinin mi sizin mi verdiğini belirterek **Notlar** içine kaydeder.
 
 ### CodeNomad'in denetledikleri {#wayfinder-checks}
@@ -162,7 +162,7 @@ Bir harita alırsınız: varış noktası, kimin verdiğiyle birlikte kayıtlı 
 
 - Keşif planlar; varış noktasını inşa etmez. Uygulamak için başka bir rehber veya hazırlanan devam görevini kullanın.
 - Sohbette değil, kırmızı satırdan açılan istek panelinde yanıtlayın: yalnızca istek panelinde verilen yanıt sizinki sayılır.
-- **Yerel alt ajanlar** ile **Koordinatör kararı** etiketli sonuçları, **Bağımsız oturumlar** ile **Notlar** içindeki sonuçları okuyun. Bir kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
+- **Yerel alt ajanlar** ile karar görevinin **Özet** veya **Koordinatör notu** bölümünü; **Bağımsız oturumlar** ile sonuçları **Notlar** bölümünde okuyun. Kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
 - Belirsiz ifade edilmiş bir varış noktası haritanın çoğunu siste bırakır.
 
 ## Ürün teslimi {#delivery}

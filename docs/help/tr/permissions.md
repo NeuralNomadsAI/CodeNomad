@@ -43,7 +43,7 @@ Tamamlanan OpenCode soru araçları geçmişte soruyu, seçili yanıtı, seçene
 
 İzin onayı aracın hemen çalışmasını sağlayabilir. İstenen içerik doğrulanamadığında fark ve okuma sınırları ya da kaynak kimliği denetimleri onayı engelleyebilir. Onaylamadan önce yenileyip asıl isteği inceleyin.
 
-Başka istemci isteği sonuçlandırırsa burada kaybolabilir. Zaman aşımı veya başarısız yanıt, OpenCode hizmetinin kararı kabul edip etmediğini kanıtlamaz: yeniden bilinçli seçim yapmadan önce bekleyen istek uzlaştırmasının paneli güncellemesini bekleyin.
+Başka bir istemci isteği sonuçlandırırsa istek buradan kaybolabilir. Zaman aşımından veya başarısız bir yanıttan sonra tekrar yanıt vermeye karar vermeden önce kesinti panelinin bekleyen isteği güncellemesini bekleyin.
 
 ## İzin makbuzlarını okuma {#permission-receipts}
 
@@ -64,7 +64,7 @@ Bir konuşma seçin, **Durum → İzinler** bölümünü açın ve bir moda tık
 
 Her iki mod da OpenCode’un oturum kurallarını kullanır. Aynı hizmette aynı konuşmayı açtığınızda bu kurallar OpenCode’un terminal arayüzünde de geçerlidir. **Özerk** moda dönmek yalnızca denetim için eklenen kuralları kaldırır. OpenCode yapılandırma dosyaları değişmez. CodeNomad hiçbir modda istekleri otomatik olarak onaylamaz.
 
-Denetimli mod bir yalıtım ortamı değildir. Okuma, proje dışına erişim ve MCP araçları kendi kurallarına tabi kalır. Açık istekler ilk kurallarını korur.
+**Denetimli** modunda okumalar, proje dışına erişim ve MCP araçları kendi kurallarına uyar. Açık isteklerde, oluşturuldukları sıradaki kurallar geçerli kalır.
 
 Bir alt ajanda **İzinler**, kök konuşmanın modunu gösterir ve değiştirir. Mod değişince mevcut alt ajanlar kurallarını korur. Bir alt ajan başka bir alt ajan başlattığında, yeni ajan doğrudan üst ajanının kurallarını kopyalar.
 

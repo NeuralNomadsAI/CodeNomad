@@ -48,7 +48,7 @@ Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken
 
 Proje belleğini yerel istemcide veya ana makine uzaktan erişimi açtığında eşleştirilmiş tarayıcıda inceleyip düzenleyin (`ui.settings.multiBackend: true`).
 
-**Ayarlar → Genel** bölümünde **Bellek** öğesini açın. Bellek varsayılan olarak kapalıdır. Ajanın konuşmalar arasında yararlı bilgileri ve tercihleri saklaması için açın. Seçim bağlı CodeNomad yapılandırmasına uygulanır; kapatıldığında kayıtlar ve geçmiş korunur. Bellek açıkken araç ajanlara sunulur. Değişiklik çalışan konuşmalara da birkaç saniyede uygulanır.
+**Ayarlar → Genel** bölümünde **Bellek** öğesini açın. Bellek varsayılan olarak kapalıdır. Ajanın konuşmalar arasında yararlı bilgileri ve tercihleri saklaması için açın. Seçim bağlı CodeNomad yapılandırmasına uygulanır; kapatıldığında kayıtlar ve geçmiş korunur. Bellek kapalıyken ajanlar bellek aracını kullanamaz. Değişiklik yeniden başlatmadan birkaç saniyede uygulanır. Sonraki istemde CodeNomad, konuşmaya önceden eklenmiş bellek talimatlarını kaldırmayı dener. Temizlik başarısız olursa bu talimatlar konuşmaya bağlı kalabilir.
 
 - **Hakkınızda**: bu yapılandırmayı kullanan projeler arasında paylaşılan en fazla 60 kayıt.
 - **Proje**: en fazla 200 kayıt. Masaüstü **Ayarlar** penceresinde seçilen proje veya gömülü ayarlarda ana pencerenin etkin projesi kullanılır. Sunucu depoyu normalleştirilmiş uzak Git adresiyle, yoksa yerel yolla tanır. Çalışma ağaçları belleği paylaşır. Bu kapsamı seçmek için bir proje açın.

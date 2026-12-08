@@ -21,7 +21,7 @@ Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch
 
 ## Rune-Pakete {#rune}
 
-Verwenden Sie ein Rune-Paket aus dem Katalog oder eine vertrauenswürdige ZIP-Datei. Im Browser listet **Rechtes Panel anpassen** die integrierten Tabs. Erweiterungstabs wie **Design** verwenden Sie in einer nativen App.
+Installieren Sie unter **Rechtes Panel anpassen** ein Rune-Paket aus dem Online-Katalog oder einer vertrauenswürdigen ZIP-Datei, im Browser oder in einer nativen App. Erweiterungs-Tabs, darunter **Design**, laufen nur in nativen Apps.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 

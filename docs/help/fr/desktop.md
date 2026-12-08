@@ -80,7 +80,7 @@ Sur macOS 14 et versions ultérieures, les aperçus WebKit intégrés et les Sid
 
 1. Dépliez **Profil de données** comme ci-dessus et actualisez la liste au besoin.
 2. Choisissez le bouton de suppression du profil à retirer. Le profil ouvert n’en a pas.
-3. Confirmez seulement après préservation des brouillons/connexions nécessaires. Inspectez tout rapport de suppression incomplète avant de réessayer.
+3. Confirmez seulement après avoir enregistré ailleurs les brouillons utiles et préservé les connexions nécessaires. Supprimer un profil efface définitivement ses brouillons non envoyés. Avant de réessayer, consultez tout rapport de suppression incomplète.
 
 La suppression retire les onglets, brouillons, la disposition et les données web dans les dossiers du profil, même si le profil listé relève d’une autre configuration. Le profil ouvert, les conversations OpenCode et les fichiers de projet sont préservés. Un profil ouvert ou dans un état inconnu ne peut pas être supprimé ; fermez les fenêtres CodeNomad concernées, actualisez la liste et réessayez. Le contenu non reconnu est conservé et signalé.
 

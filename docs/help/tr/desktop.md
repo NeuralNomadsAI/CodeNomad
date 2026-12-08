@@ -80,7 +80,7 @@ macOS 14 ve sonraki sürümlerde gömülü WebKit önizlemeleri ve SideCar’lar
 
 1. **Veri profili** öğesini yukarıdaki gibi genişletin ve gerekirse listeyi yenileyin.
 2. Kaldırılacak profildeki silme düğmesini seçin. Açık profilde bu düğme yoktur.
-3. Yalnızca ihtiyacınız olan taslakları/oturum açma bilgilerini koruduktan sonra onaylayın. Yeniden denemeden önce eksik kaldırma raporlarını inceleyin.
+3. İhtiyacınız olan taslakları başka bir yere kaydettikten ve gerekli oturumları koruduktan sonra onaylayın. Profili silmek, gönderilmemiş taslaklarını kalıcı olarak siler. Yeniden denemeden önce varsa tamamlanmamış kaldırma raporunu inceleyin.
 
 Silme işlemi, başka bir yapılandırmadan listelenenler dahil, profilin kayıtlı sekmelerini, taslaklarını, düzenini ve profil klasörlerindeki web verilerini kaldırır. Açık profil, OpenCode konuşmaları ve proje dosyaları korunur. Açık veya durumu bilinmeyen bir profili silmek için ilgili CodeNomad pencerelerini kapatın, listeyi yenileyin ve tekrar deneyin. Tanınmayan içerik saklanır ve raporlanır.
 

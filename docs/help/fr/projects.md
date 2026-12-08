@@ -14,7 +14,7 @@ Pour une copie de dépôt, choisissez **Cloner un dépôt**, saisissez **URL du 
 
 Parcourir un serveur distant signifie parcourir son système de fichiers, pas votre téléphone ou ordinateur portable. Ouvrir un projet ne crée pas un démon OpenCode distinct par onglet. Les conversations sont des sessions natives OpenCode ; leur durée de vie n’est pas celle de l’onglet.
 
-Le clonage écrit un dépôt dans la destination. **Supprimer d'abord le dossier de destination s'il existe deja.** est destructeur : n’activez cette option que si tout ce qui s’y trouve peut être supprimé. Dans le doute, utilisez une nouvelle destination. Un échec de clonage n’est pas une raison de supprimer un projet existant ; vérifiez la destination et l’erreur signalées avant de réessayer.
+Le clonage écrit un dépôt dans la destination. **Supprimer d'abord le dossier de destination s'il existe déjà.** est destructeur : n'activez cette option que si tout ce qui s'y trouve peut être supprimé. Dans le doute, utilisez une nouvelle destination. Un échec de clonage n'est pas une raison de supprimer un projet existant ; vérifiez la destination et l'erreur signalées avant de réessayer.
 
 Les récents sont des raccourcis. Le menu d’actions de l’onglet vide propose **Renommer l'espace de travail** et **Retirer des récents** selon l'entrée ; retirer conserve fichiers et conversations. Dans l’onglet vide et le lanceur rapide, cliquer sur un projet local, distant ou un SideCar crée une nouvelle occurrence, même déjà ouvert. L'action séparée **Ouvert** (**Basculer vers le projet ouvert**) rejoint l'occurrence existante. Le champ **Rechercher dans les onglets récents** filtre les **Onglets récents** par nom ou par chemin. **Onglets récents** garde les 200 derniers ouverts.
 

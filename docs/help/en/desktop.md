@@ -80,7 +80,7 @@ On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WK
 
 1. Unfold **Data profile** as above and refresh the list if needed.
 2. Choose the delete button on the profile to remove. The open profile has none.
-3. Confirm only after preserving any drafts/sign-ins you need. Inspect any incomplete-removal report before retrying.
+3. Confirm only after saving any drafts you need elsewhere and preserving any sign-ins you need. Deleting a profile permanently deletes its unsent drafts. Inspect any incomplete-removal report before retrying.
 
 Deletion removes that profile’s saved tabs, drafts, layout and web data in its profile folders, including for a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported.
 

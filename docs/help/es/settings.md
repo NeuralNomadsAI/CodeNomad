@@ -48,7 +48,7 @@ En **Configuración → General**, **Permisos autónomos para conversaciones nue
 
 Consulta y edita la memoria del proyecto en el cliente local o en un navegador emparejado si el host habilita el acceso remoto (`ui.settings.multiBackend: true`).
 
-En **Configuración → General**, abre **Memoria**. Está desactivada por defecto. Actívala para que los agentes conserven datos y preferencias útiles entre conversaciones. El ajuste se aplica a la configuración de CodeNomad conectada; al desactivarlo se conservan las entradas y su historial. Si está activa, los agentes reciben la herramienta de memoria. El cambio se aplica a las conversaciones en marcha en unos segundos.
+En **Configuración → General**, abre **Memoria**. La memoria está desactivada por defecto. Actívala para que el agente conserve datos y preferencias útiles entre conversaciones. El ajuste se aplica a la configuración de CodeNomad conectada; al desactivarlo se conservan las entradas y su historial. Mientras esté desactivada, los agentes no pueden usar la herramienta de memoria. El cambio surte efecto en unos segundos sin reiniciar. En el siguiente prompt, CodeNomad intenta quitar las instrucciones de memoria ya adjuntas a la conversación. Si falla la limpieza, pueden seguir adjuntas.
 
 - **Acerca de ti**: hasta 60 entradas compartidas entre los proyectos de esta configuración.
 - **Proyecto**: hasta 200 entradas. Este ámbito usa el proyecto seleccionado en la ventana de escritorio **Configuración** o el proyecto activo de la ventana principal en los ajustes integrados. El servidor identifica el repositorio por su dirección remota de Git normalizada o, si falta, por su ruta local. Los worktrees comparten la memoria. Abre un proyecto para usar este ámbito.

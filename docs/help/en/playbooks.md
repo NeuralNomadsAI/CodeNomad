@@ -147,7 +147,7 @@ Workers never ask you; they return briefs and ready questions to the coordinator
 
 It never writes your answer itself or presents its own decision as yours. Where you read the outcome depends on **Task sessions**:
 
-- With **Native subagents**, each question in the form settles one decision and ends with that decision's tag, such as `[decision choose-seam 3fa9c21b]`. The decision task's result is labelled **Coordinator decision**, with its rationale and any reversal guidance the coordinator supplied, or **Your answer**; [Questions and decisions](missions.md#questions) describes both labels.
+- With **Native subagents**, each question in the form settles one decision and ends with that decision's tag, such as `[decision choose-seam 3fa9c21b]`. Select the decision task to read its outcome and **Summary**. See [Questions and decisions](missions.md#questions).
 - With **Independent sessions**, the coordinator records each outcome in the **Notes**, stating whether it or you decided.
 
 ### What CodeNomad checks {#wayfinder-checks}
@@ -162,7 +162,7 @@ You get a map: the destination, recorded decisions with who made them, research 
 
 - Exploration plans; it does not build the destination. Use another playbook, or the prepared follow-up, to implement.
 - Answer in the interruption dock opened from the red row, not in the chat: only an answer given in the interruption dock counts as yours.
-- With **Native subagents**, read the results labelled **Coordinator decision**; with **Independent sessions**, read the outcomes in the **Notes**. To change a decision, write to the coordinator from **Open conversation**.
+- With **Native subagents**, read the decision task's **Summary** or **Coordinator note**; with **Independent sessions**, read the outcomes in **Notes**. To change a decision, write to the coordinator from **Open conversation**.
 - A destination stated vaguely leaves most of the map in fog.
 
 ## Product delivery {#delivery}

@@ -21,7 +21,7 @@ Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi h
 
 ## Rune paketleri {#rune}
 
-Katalogdan bir Rune paketi veya güvenilir bir ZIP kullanın. Tarayıcıda **Sağ paneli özelleştir** yerleşik sekmeleri listeler. **Design** dahil uzantı sekmeleri için yerel uygulamayı kullanın.
+Tarayıcı istemcisinde veya yerel uygulamada **Sağ paneli özelleştir** üzerinden çevrimiçi katalogdan ya da güvenilir bir ZIP dosyasından Rune paketi yükleyin. **Design** dahil uzantı sekmeleri yalnızca yerel uygulamalarda çalışır.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 

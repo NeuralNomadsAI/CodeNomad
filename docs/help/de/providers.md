@@ -40,7 +40,7 @@ Die automatische Auswahl greift vor dem Senden und nur für die oben genannten g
 ## Modellsichtbarkeit, Favoriten und Denken {#models}
 
 1. Wählen Sie **Modelle verwalten** neben einem Modellanbieter.
-2. Suchen Sie nach Name/ID und ändern Sie die Sichtbarkeit; **Alle anzeigen** und **Alle ausblenden** betreffen dessen Auswahlliste. Ziehen Sie über die Kontrollkästchen, um mehrere Modelle auf einmal zu ändern.
+2. Suchen Sie nach Name oder ID und ändern Sie die Sichtbarkeit jedes Modells mit seinem Kontrollkästchen. **Alle anzeigen** und **Alle ausblenden** gelten für die gesamte Auswahlliste des Anbieters.
 3. Suchen Sie in der **Modell**-Auswahl einer Unterhaltung nach Modellnamen, Anbieternamen oder `provider_id/model_id` und verwenden Sie **Zu Favoriten hinzufügen** oder **Aus Favoriten entfernen**; **Alle Modelle anzeigen** verlässt den Nur-Favoriten-Filter. Solange eine Suchanfrage eingegeben ist, bleibt der Nur-Favoriten-Schalter deaktiviert (leeren Sie die Suche zum Umschalten) und das aktuelle Modell bleibt sichtbar.
 4. Verwenden Sie **Denken** im Eingabefeld für die Varianten des ausgewählten Modells.
 

@@ -21,7 +21,7 @@ Installation needs no OpenCode restart and never grants activation automatically
 
 ## Rune packages {#rune}
 
-Use a Rune package from the online catalogue or a trusted ZIP containing the manifest and entry script. Installed extensions run in the native apps. The browser lists built-in tabs in **Customize right panel**; use a native app for extension tabs, including **Design**.
+Install a Rune package from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app. Extension tabs, including **Design**, run only in native apps.
 
 ## Activate and understand the scope {#activate-scope}
 

@@ -80,7 +80,7 @@ En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars u
 
 1. Despliega **Perfil de datos** como se indica arriba y actualiza la lista si es necesario.
 2. Elige el botón de eliminar del perfil que quieras quitar. El perfil abierto no lo tiene.
-3. Confirma solo después de conservar los borradores/inicios de sesión que necesites. Inspecciona cualquier informe de eliminación incompleta antes de reintentar.
+3. Confirma solo después de guardar en otro lugar los borradores que necesites y conservar los inicios de sesión necesarios. Eliminar un perfil borra definitivamente sus borradores sin enviar. Revisa cualquier informe de eliminación incompleta antes de reintentar.
 
 La eliminación borra las pestañas, borradores, disposición y datos web de las carpetas del perfil, incluso si es un perfil de otra configuración que aparece en la lista. Conserva el perfil abierto, las conversaciones de OpenCode y los archivos del proyecto. Si el perfil está abierto o su estado se desconoce, cierra las ventanas de CodeNomad correspondientes, actualiza la lista y vuelve a intentarlo. El contenido no reconocido se conserva y se notifica.
 

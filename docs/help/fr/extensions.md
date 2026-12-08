@@ -21,7 +21,7 @@ L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamai
 
 ## Paquets Rune {#rune}
 
-Utilisez un paquet Rune du catalogue ou un ZIP de confiance. Dans le navigateur, **Personnaliser le panneau droit** liste les onglets intégrés. Pour exécuter une extension, dont **Design**, utilisez une application native.
+Installez un paquet Rune du catalogue en ligne ou d’un ZIP de confiance dans **Personnaliser le panneau droit**, depuis le navigateur ou une application native. Les onglets d’extension, dont **Design**, s’exécutent uniquement dans les applications natives.
 
 ## Activer et comprendre la portée {#activate-scope}
 

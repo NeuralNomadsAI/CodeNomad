@@ -48,7 +48,7 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 Use the local client to review and edit memory for the selected project, or a paired browser when the host enables remote memory access (`ui.settings.multiBackend: true`).
 
-In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents receive no memory tool; switching applies to running conversations within a few seconds, without restarting.
+In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents cannot use the memory tool. Changes take effect within a few seconds without restarting. On the next prompt, CodeNomad attempts to remove memory instructions already attached to the conversation. If cleanup fails, those instructions can remain attached.
 
 - **About you**: up to 60 entries shared across projects using this configuration.
 - **Project**: up to 200 entries. This interface uses the project selected in the desktop **Settings** window, or the main window's active project in embedded **Settings**. The server identifies the repository by its normalized Git remote address, falling back to its local repository path; worktrees share this memory. Open a project to select this scope.

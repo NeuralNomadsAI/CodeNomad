@@ -40,7 +40,7 @@ La sélection automatique s’effectue avant l’envoi et s’applique uniquemen
 ## Visibilité des modèles, favoris et Réflexion {#models}
 
 1. Choisissez **Gérer les modèles** à côté d’un fournisseur de modèles.
-2. Recherchez par nom/ID et changez la visibilité ; **Tout afficher** et **Tout masquer** affectent sa liste de sélection. Faites glisser le pointeur sur les cases pour changer plusieurs modèles d'un coup.
+2. Recherchez par nom ou identifiant et changez la visibilité de chaque modèle avec sa case. **Tout afficher** et **Tout masquer** agissent sur toute la liste du fournisseur dans le sélecteur.
 3. Dans le sélecteur **Modèle** d’une conversation, recherchez par nom de modèle, nom de fournisseur ou `provider_id/model_id`, et utilisez **Ajouter aux favoris** ou **Retirer des favoris** ; **Afficher tous les modèles** quitte le filtrage limité aux favoris. Lorsqu’une recherche est saisie, le bouton de filtrage par favoris est désactivé (effacez la recherche pour le basculer) et le modèle actuel reste affiché.
 4. Utilisez **Réflexion** dans la zone de saisie pour les variantes exposées par le modèle sélectionné.
 
