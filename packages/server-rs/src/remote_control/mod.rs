@@ -336,6 +336,11 @@ impl Manager {
         (state.enabled).then(|| state.tunnel.as_ref().map(|t| t.url.clone())).flatten()
     }
 
+    pub(crate) fn with_active_tunnel<T>(&self, origin: &str, action: impl FnOnce() -> T) -> Option<T> {
+        let state = self.state.lock().unwrap();
+        (Self::cli_tunnel_url(&state) == Ok(origin)).then(action)
+    }
+
     fn cli_tunnel_url(state: &ManagerState) -> Result<&str, &'static str> {
         state
             .tunnel
