@@ -73,6 +73,9 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; one-use, 60-second local bootstrap token छाप्छ। |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; पासवर्डबिना Remote Control सुरु गर्छ। standard output टर्मिनलमा जोडिएको भए एकपटक मात्र प्रयोग गर्न मिल्ने pairing link र QR कोड छाप्छ। |
 | `pair [--config <path>]` | `CLI_CONFIG` | Remote Control को नयाँ pairing link र QR कोड छाप्छ। सर्भर चलिरहेको होस्टको टर्मिनलमा `serve` कै प्रयोगकर्ता खाताबाट उही configuration सहित यो आदेश चलाउनुहोस्। |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टर्मिनलमा एक पटक प्रयोग हुने निमन्त्रणा लिंक र QR कोड छाप्छ। पूर्वनिर्धारित अवधि ७ दिन, दायरा १–३० दिन हो। |
+| `pair --invites` | `CLI_CONFIG` | निमन्त्रणाको नाम, सिर्जना र म्याद सकिने मिति, प्रयोगको स्थिति र अन्तिम प्रयोग देखाउँछ। |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | निमन्त्रणा रद्द गर्छ। त्यसबाट pair भएको उपकरणको पहुँच पनि हटाउन `--with-devices` थप्नुहोस्। |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; loopback HTTP मा मात्र पासवर्ड प्रमाणीकरण छोड्छ। सिधा HTTPS र OpenTunnel मा अझै जोडी बनाइएको उपकरण चाहिन्छ। [सुरक्षा](security.md) हेर्नुहोस्। |
 | `--ui-dir <path>` | `CLI_UI_DIR` | बाइनरी छेउको `public/` (वा macOS `.app` बन्डलमा `Contents/Resources/public`); स्पष्ट ओभरराइडले त्यो WebAssembly UI बन्डल serve गर्छ। |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |

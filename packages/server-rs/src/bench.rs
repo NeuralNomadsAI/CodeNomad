@@ -10,7 +10,11 @@ use std::{
     time::Duration,
 };
 
-use axum::{body::Body, extract::Request, middleware::Next, response::Response};
+use axum::{
+    extract::{MatchedPath, Request},
+    middleware::Next,
+    response::Response,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{auth, host};
@@ -303,114 +307,73 @@ pub fn trace_elapsed(label: &str, started: std::time::Instant) {
     ))
 }
 
-/// Refused requests on the HTTPS listener: method, path, query parameter names and the
-/// short error body. No query values, headers or request bodies are logged.
+/// Refused requests on the HTTPS listener: log the static route, never a request target or body.
 pub async fn refusal_trace(req: Request, next: Next) -> Response {
     if !*ROUTE_TRACE {
         return next.run(req).await;
     }
     let method = req.method().clone();
-    let raw_path = req.uri().path().to_owned();
-    let sensitive_path = crate::auth::remote::is_no_store_account_path(&raw_path);
-    let integrations = crate::integrations::is_integrations_path(&raw_path);
-    let path = if sensitive_path { "<account-route>".to_owned() } else { sanitize_trace_path(&raw_path) };
-    let keys = if sensitive_path || integrations {
-        Vec::new()
-    } else {
-        req.uri()
-            .query()
-            .map(|q| q.split('&').map(|p| p.split('=').next().unwrap_or("").to_owned()).collect::<Vec<_>>())
-            .unwrap_or_default()
-    };
+    let path = trace_route(&req).to_owned();
     let started = chrono::Utc::now().timestamp_millis();
     let response = next.run(req).await;
     let status = response.status();
-    if status.as_u16() < 400 || status.as_u16() == 404 && path.ends_with("/session-favorites") {
-        return response;
-    }
-    if integrations {
+    if status.as_u16() >= 400 && !(status.as_u16() == 404 && path.ends_with("/session-favorites")) {
         route_trace(format_args!(
             "refusal {} {method} {path} at {started} took {}ms",
             status.as_u16(),
             chrono::Utc::now().timestamp_millis() - started
         ));
-        return response;
     }
-    let no_store = sensitive_path
-        || response
-            .headers()
-            .get(axum::http::header::CACHE_CONTROL)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.to_ascii_lowercase().contains("no-store"));
-    let small = response
-        .headers()
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
-        .is_some_and(|n| n <= 16 * 1024);
-    let took = || chrono::Utc::now().timestamp_millis() - started;
-    let line = |body: &str| {
-        route_trace(format_args!(
-            "refusal {} {method} {path} keys={keys:?} at {started} took {}ms body={body}",
-            status.as_u16(),
-            took()
-        ))
-    };
-    if no_store {
-        line("<redacted>");
-        return response;
-    }
-    if !small {
-        line("<stream>");
-        return response;
-    }
-    let (parts, body) = response.into_parts();
-    let bytes = axum::body::to_bytes(body, 16 * 1024).await.unwrap_or_default();
-    line(&String::from_utf8_lossy(&bytes));
-    Response::from_parts(parts, Body::from(bytes))
+    response
 }
 
-fn sanitize_trace_path(path: &str) -> String {
-    if !crate::integrations::is_integrations_path(path) {
-        return path.to_owned();
-    }
-    let Some(rest) = path.strip_prefix("/api/workspaces/") else {
-        return "<unmatched>".to_owned();
-    };
-    let mut parts = rest.split('/');
-    let _ws = parts.next();
-    let Some(seg) = parts.next() else { return "<unmatched>".to_owned() };
-    if seg != "integrations" {
-        return "<unmatched>".to_owned();
-    }
-    match (parts.next(), parts.next(), parts.next()) {
-        (None, None, None) => "/api/workspaces/:id/integrations".to_owned(),
-        (Some(_), Some(action @ ("hosts" | "binding" | "install" | "install-host" | "attach" | "detach")), None) => {
-            format!("/api/workspaces/:id/integrations/:integrationId/{action}")
-        }
-        _ => "<unmatched>".to_owned(),
-    }
+fn trace_route(req: &Request) -> &str {
+    req.extensions().get::<MatchedPath>().map(MatchedPath::as_str).unwrap_or("<unmatched>")
 }
 
 #[cfg(test)]
 mod trace_tests {
-    use super::sanitize_trace_path;
+    use super::*;
+    use axum::{Router, http::StatusCode, middleware::from_fn, routing::get};
 
-    #[test]
-    fn integrations_trace_paths_redact_ids_and_encoded_segments() {
-        assert_eq!(sanitize_trace_path("/api/workspaces/ws-secret/integrations"), "/api/workspaces/:id/integrations");
-        assert_eq!(
-            sanitize_trace_path("/api/workspaces/ws-secret/integrations/blender/attach"),
-            "/api/workspaces/:id/integrations/:integrationId/attach"
-        );
-        assert_eq!(sanitize_trace_path("/api/workspaces/ws-secret/%69ntegrations/blender/attach"), "<unmatched>");
-        assert_eq!(sanitize_trace_path("/%61pi/workspaces/ws-secret/integrations/blender/attach"), "<unmatched>");
-        assert_eq!(sanitize_trace_path("/api/%77orkspaces/ws-secret/integrations"), "<unmatched>");
-        assert_eq!(sanitize_trace_path("/api/workspaces/ws-secret/integrations;directory=/top/secret"), "<unmatched>");
-        assert_eq!(
-            sanitize_trace_path("/api/workspaces/ws-secret/integrations/blender/hosts;directory=/top/secret"),
-            "<unmatched>"
-        );
-        assert_eq!(sanitize_trace_path("/api/workspaces/ws-secret/integrations/blender/other"), "<unmatched>");
-        assert_eq!(sanitize_trace_path("/api/workspaces/ws-secret/files"), "/api/workspaces/ws-secret/files");
+    #[tokio::test]
+    async fn refusal_trace_uses_only_static_route_patterns() {
+        const CHILD: &str = "CODENOMAD_TEST_INVITATION_TRACE";
+        const SECRET: &str = "invitationSecretSentinel12345678";
+        if env::var_os(CHILD).is_none() {
+            let mut command = tokio::process::Command::new(env::current_exe().unwrap());
+            #[cfg(windows)]
+            command.creation_flags(0x0800_0000);
+            let output = command
+                .args(["--exact", "bench::trace_tests::refusal_trace_uses_only_static_route_patterns", "--nocapture"])
+                .env(CHILD, "1")
+                .env("CNRS_FIXTURE_ROUTE_TRACE", "1")
+                .output()
+                .await
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains("route-trace refusal 404 GET /remote-pair/{bad}"));
+            assert!(stdout.contains("route-trace refusal 404 GET <unmatched>"));
+            assert!(!stdout.contains(SECRET) && !stderr.contains(SECRET));
+            return;
+        }
+
+        let refuse = || async { (StatusCode::NOT_FOUND, SECRET) };
+        let routes =
+            Router::new().route("/remote-pair/{bad}", get(refuse)).fallback(refuse).layer(from_fn(refusal_trace));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let stop = CancellationToken::new();
+        let server = tokio::spawn(crate::shared::serve_local(listener, routes, stop.clone(), || {}));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for target in [format!("/remote-pair/{SECRET}?{SECRET}"), format!("/{SECRET}?{SECRET}")] {
+            let response = client.get(format!("{base}{target}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.text().await.unwrap(), SECRET);
+        }
+        stop.cancel();
+        server.await.unwrap().unwrap();
     }
 }

@@ -73,6 +73,9 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; muestra un token de inicialización local de un uso y 60 segundos. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; inicia Control remoto sin necesidad de contraseña. Muestra un enlace de emparejamiento de un solo uso y un código QR cuando la salida estándar está conectada a una terminal. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Muestra un nuevo enlace de emparejamiento de Control remoto y un código QR. Ejecuta el comando en una terminal del equipo donde se ejecuta el servidor, con la misma cuenta de usuario y la misma configuración que `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Muestra un enlace de invitación de un solo uso y un código QR en una terminal. Por defecto: 7 días; intervalo: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | Lista los nombres, las fechas de creación y caducidad, el estado y el último uso de las invitaciones. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoca una invitación. Añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; omite la autenticación por contraseña solo en HTTP de bucle local. HTTPS directo y OpenTunnel siguen requiriendo un dispositivo emparejado. Consulta [Seguridad](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` junto al binario (o `Contents/Resources/public` en un paquete `.app` de macOS); un valor explícito sirve ese paquete de interfaz WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |
