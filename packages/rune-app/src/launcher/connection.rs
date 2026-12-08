@@ -66,6 +66,7 @@ fn pairing_error_key(error: codenomad_client::pairing::PairingError) -> &'static
     use codenomad_client::pairing::PairingError;
     match error {
         PairingError::InvalidOrExpired => "remoteBrowse.pairingExpired",
+        PairingError::Full => "remoteControl.approval.full",
         PairingError::RateLimited => "remoteBrowse.pairingRateLimited",
         PairingError::Unavailable => "remoteBrowse.pairingUnavailable",
         PairingError::InvalidResponse => "remoteBrowse.incompatible",

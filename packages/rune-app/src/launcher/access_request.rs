@@ -83,18 +83,63 @@ pub(super) async fn saved_link(
     wake: &rune::Waker,
     #[cfg(all(test, feature = "test-support"))] loopback: Option<&str>,
 ) -> Result<String, device_approval::Error> {
+    let origin = origin.to_owned();
     #[cfg(all(test, feature = "test-support"))]
-    let request = match loopback {
-        Some(base) => device_approval::Request::create_saved_loopback(origin, base).await?,
-        None => device_approval::Request::create_saved(origin).await?,
-    };
-    #[cfg(not(all(test, feature = "test-support")))]
-    let request = device_approval::Request::create_saved(origin).await?;
-    code.send(request.code().to_owned())
+    let loopback = loopback.map(str::to_owned);
+    wait_for_access(
+        code,
+        wake.clone(),
+        async move {
+            #[cfg(all(test, feature = "test-support"))]
+            if let Some(base) = loopback {
+                return device_approval::Request::create_saved_loopback(&origin, &base).await;
+            }
+            device_approval::Request::create_saved(&origin).await
+        },
+        device_approval::Request::wait_saved,
+    )
+    .await
+}
+
+async fn wait_for_access<
+    T: Send + 'static,
+    F: Future<Output = Result<T, device_approval::Error>> + Send,
+>(
+    code: Sender<String>,
+    wake: rune::Waker,
+    create: impl Future<Output = Result<device_approval::Request, device_approval::Error>>
+    + Send
+    + 'static,
+    wait: impl FnOnce(device_approval::Request) -> F + Send + 'static,
+) -> Result<T, device_approval::Error> {
+    let (out, result) = bounded(1);
+    // Keep creation alive long enough to cancel by proof if the screen closes before the reply.
+    crate::platform::spawn(async move {
+        if code.is_closed() {
+            return;
+        }
+        let response = match create.await {
+            Ok(request) => {
+                let approved = if code.send(request.code().to_owned()).await.is_ok() {
+                    wake();
+                    codenomad_client::runtime::until_closed(&code, wait(request.clone())).await
+                } else {
+                    None
+                };
+                let Some(approved) = approved else {
+                    let _ = request.cancel().await;
+                    return;
+                };
+                approved
+            }
+            Err(error) => Err(error),
+        };
+        let _ = out.send(response).await;
+    });
+    result
+        .recv()
         .await
-        .map_err(|_| device_approval::Error::Unavailable)?;
-    wake();
-    request.wait_saved().await
+        .map_err(|_| device_approval::Error::Unavailable)?
 }
 
 pub(super) fn available(l: &Launcher) -> bool {
@@ -130,14 +175,12 @@ fn request(s: &mut State, _: &mut Tx) {
     let out = l.access_request.begin();
     let wake = l.wake.clone();
     l.launch_job("remoteBrowse.pairingUnavailable", true, async move {
-        let result = async {
-            let request = device_approval::Request::create(&origin).await?;
-            if out.send(request.code().to_owned()).await.is_err() {
-                return Err(device_approval::Error::Unavailable);
-            }
-            wake();
-            request.wait().await
-        }
+        let result = wait_for_access(
+            out,
+            wake,
+            async move { device_approval::Request::create(&origin).await },
+            device_approval::Request::wait,
+        )
         .await;
         match result {
             Ok(paired) => {

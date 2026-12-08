@@ -105,8 +105,8 @@ pub(crate) async fn create(devices: &Arc<Lock<Devices>>, base: &str, name: Strin
 }
 
 pub(crate) async fn list(devices: &Arc<Lock<Devices>>) -> Result<Value, String> {
-    Ok(access_persisted_async(devices, false, true, |doc| {
-        Ok::<_, &'static str>(Value::Array(doc.invitations.iter().map(Invitation::public).collect()))
+    Ok(access_persisted_async(devices, true, |_, doc| {
+        Ok(Ok::<_, &'static str>((Value::Array(doc.invitations.iter().map(Invitation::public).collect()), false)))
     })
     .await??)
 }

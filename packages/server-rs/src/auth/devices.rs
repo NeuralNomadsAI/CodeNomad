@@ -2,7 +2,7 @@
 //! folder and the HTTPS pairing exchange that binds a device cookie.
 use crate::{
     Shared,
-    auth::tls::{self, Channel, write_private},
+    auth::tls::{self, Channel},
     shared::panic_guard::Lock,
 };
 use axum::{
@@ -249,7 +249,7 @@ impl Devices {
     }
     /// Cancels an unused tunnel code; a direct HTTPS code is independent of the tunnel.
     pub fn cancel_tunnel_pairing(&mut self) {
-        self.approvals.clear();
+        self.approvals.clear_tunnel();
         if self.pairing.as_ref().is_some_and(|p| p.origin.is_none()) {
             self.pairing = None;
         }
@@ -622,12 +622,20 @@ fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
 }
 
 fn persist_doc(file: &Path, doc: &Document) -> Result<(), Fail> {
+    persist_doc_with(file, doc, |temporary, target| fs::rename(temporary, target))
+}
+
+fn persist_doc_with(
+    file: &Path,
+    doc: &Document,
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), Fail> {
     let mut bytes = serde_json::to_vec_pretty(doc)?;
     bytes.push(b'\n');
     if bytes.len() > MAX_REGISTRY_BYTES {
         return Err("Device registry exceeds limit".into());
     }
-    Ok(write_private(file, &bytes)?)
+    Ok(super::tls::write_private_with(file, &bytes, publish)?)
 }
 
 async fn mutate_persisted_async<R, F>(
@@ -638,34 +646,27 @@ where
     R: Send + 'static,
     F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
 {
-    try_mutate_persisted_async(devices, true, update).await
-}
-
-async fn try_mutate_persisted_async<R, E, F>(
-    devices: &Arc<Lock<Devices>>,
-    allow_missing: bool,
-    update: F,
-) -> Result<Result<R, E>, String>
-where
-    R: Send + 'static,
-    E: Send + 'static,
-    F: FnOnce(&mut Document) -> Result<R, E> + Send + 'static,
-{
-    access_persisted_async(devices, true, allow_missing, update).await
+    access_persisted_async(devices, true, |file, doc| match update(doc) {
+        Ok(result) => {
+            persist_doc(file, doc).map_err(|e| e.to_string())?;
+            Ok(Ok((result, true)))
+        }
+        Err(reason) => Ok(Err(reason)),
+    })
+    .await
 }
 
 /// Serializes registry access across backends and offloads the blocking file lock and disk I/O
 /// inside a detached task. Caller cancellation cannot release the gate before publication.
 async fn access_persisted_async<R, E, F>(
     devices: &Arc<Lock<Devices>>,
-    write: bool,
     allow_missing: bool,
     update: F,
 ) -> Result<Result<R, E>, String>
 where
     R: Send + 'static,
     E: Send + 'static,
-    F: FnOnce(&mut Document) -> Result<R, E> + Send + 'static,
+    F: FnOnce(&Path, &mut Document) -> Result<Result<(R, bool), E>, String> + Send + 'static,
 {
     let devices = devices.clone();
     tokio::spawn(async move {
@@ -687,14 +688,11 @@ where
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                let result = match update(&mut doc) {
+                let (result, written) = match update(&file, &mut doc)? {
                     Ok(result) => result,
                     Err(reason) => return Ok(Err(reason)),
                 };
-                if write {
-                    persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                }
-                Ok(Ok((write.then_some(doc), result)))
+                Ok(Ok((written.then_some(doc), result)))
             })();
             (io, res)
         })

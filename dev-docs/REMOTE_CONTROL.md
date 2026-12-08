@@ -53,8 +53,9 @@ inherits, so machine-wide values reach every desktop launch and the UI cannot
 override them. An unknown value refuses startup.
 
 - `CODENOMAD_REMOTE_CONTROL=disabled`: the manager opens no tunnel, skips the
-  launch resume (keeping the registry's choice), refuses Start and pairing links
-  (`403`, `code: "remote_control_disabled"`) and authorizes no device. Its status
+  launch resume (keeping the registry's choice), refuses Start and link creation
+  (`403`, `code: "remote_control_disabled"`), refuses pairing exchanges (`503`)
+  and authorizes no device. Its status
   carries `disabledByAdministrator`; Settings shows that state, hides Start,
   pairing and previews, and keeps paired devices listed for revocation.
 - `CODENOMAD_LOCKED_HOST=<address>`: the listening address, validated like
@@ -72,12 +73,13 @@ override them. An unknown value refuses startup.
 - Invitations persist in `remote-control-devices.json` across restarts. Listing, redemption and revocation read the registry under its lock. CLI invitation writes hold the lease lock and recheck ownership before returning success. The 192-bit code travels in the URL fragment and is submitted in the existing pairing POST body. The registry stores a SHA-256 hash and checks it in constant time. A successful write consumes the invitation and registers the device together; a full 32-device registry refuses redemption and leaves the invitation usable. The device API and Rune's paired-device list show its invitation name.
 - Rust shares the failed-attempt rate limit across tunnel browser, direct HTTPS browser, server pairing and approval-code entry. Correct codes remain usable while invalid attempts are rate-limited. Administrator policy or a revocation write lock returns 503; a refused pairing code returns 401 when the failure bucket allows it. Refusal tracing records only static route patterns, method, status and timing.
 
-### Device approval on the tunnel
+### Device approval
 
-- After pairing a first device, new devices can request access on the Rust server's tunnel. The pairing page and Rune's direct connection screen show a six-character code and poll for the outcome. The pairing page offers the action when unauthenticated `/api/auth/status` advertises `deviceApprovalAvailable`.
-- `POST /api/remote-control/device-requests` and `POST …/claim` require physical ingress, the exact tunnel Host and Origin, and production `serve` mode. One request lasts three minutes; new requests are admitted at most once per minute. The requester alone receives the code and a separate claim proof. Direct clients redeem the 256-bit proof once to create the paired record and receive the Secure device cookie. Stop, tunnel failure, and expiry discard unclaimed approvals.
-- From **Browse → Server address or link**, native Rune requests a 192-bit saved-server grant. After approval, the app submits the grant as a pairing link through the home server's existing saved-profile connect route; the home server redeems it once through `server-pair` and stores the credential with that profile. The destination checks the approver again at redemption. Approval and redemption refuse at 32 devices.
-- `GET /api/remote-control/device-requests` exposes the pending request and tunnel device inventory to paired UI devices and authenticated saved-server relays on that channel. Both decisions check the paired principal against the locked persisted registry. Approval also requires the typed code; incorrect codes count in the shared pairing failure bucket, with a five-attempt ceiling per request. Approval and redemption check the 32-device limit; redemption rechecks authority and stores the approver's name.
+- After pairing a first device, new devices can request access on the same tunnel or verified direct HTTPS origin. The pairing page and Rune's connection screen show a six-character code and poll for the outcome. The pairing page offers the action when unauthenticated `/api/auth/status` advertises `deviceApprovalAvailable`.
+- `POST /api/remote-control/device-requests`, `POST …/claim` and `POST …/cancel` require production `serve` mode and exact Host and Origin on the tunnel ingress or a verified direct HTTPS listener. The requester alone receives the code and a claim proof. It can withdraw the request with that proof. A request lasts three minutes and new requests are admitted at most once per minute. Tunnel Stop and failure discard tunnel requests and approvals; direct HTTPS requests retain their own lifetime.
+- A browser or native direct connection redeems the 256-bit proof for its Secure device cookie. From **Browse → Server address or link**, native Rune requests a 192-bit grant instead. The home server redeems it through `server-pair` on the same channel and stores the credential with the saved profile.
+- `GET /api/remote-control/device-requests` exposes the pending request and paired inventory for the caller's channel. Reads and both decisions check the paired principal against the locked persisted registry. Approval requires the typed code; incorrect codes count in the shared pairing failure bucket, with a five-attempt ceiling per request.
+- Approval and claim both check the 32-device limit. Claim reserves the proof during persistence and releases it after a full-registry or storage failure. The atomic registry replacement holds the channel, approver and logout checks through publication. A successful claim consumes the proof and stores the approver's name.
 - `remoteControl.deviceRequestsChanged` invalidates the authorized read on the existing event stream. Rune reads on connection and reconnect. It uses the in-app notification mechanism and shows the request for the connected server in **Settings → Remote Access → Paired devices**.
 
 ## Admission
@@ -235,7 +237,7 @@ An authenticated device request carrying `X-CodeNomad-Server-Request: 1` can mut
 
 | Reviewed device-route family | Admission surface |
 |---|---|
-| Identity and connection | GET auth status, metadata, events and read-only Remote Control status; POST connection pong. |
+| Identity and connection | GET auth status, metadata, events and read-only Remote Control status; POST connection pong. Rust also admits the exact approval snapshot and decision routes on the device's pairing channel. |
 | Backend data and preferences | Explicit filesystem, config-file, storage owner/instance, usage, runtime, speech, SideCar/previews, browser-hold and panel-extension method/path pairs in `SERVER_DEVICE_ROUTES`; existing host-only exclusions still apply. |
 | Project operations | Workspace inventory/lifecycle, repository-source discovery, directory-owned background Shell inventory (GET), worktrees, files/Git, plugin/integration settings, accounts/usage, session media/history/pruning preview and mutation, pending requests, Missions and conversation permission-mode reads/writes. |
 | Agent memory | UI clients use exact POST `/api/memory` and GET/PUT `/api/memory/settings`; remote browser admission requires the strict host flag and channel provenance. Relayed memory requires its current proof. The explicit server-device catalog retains its authenticated direct transport and ingress boundary. Project-directory ownership and strict schemas apply at the destination. |

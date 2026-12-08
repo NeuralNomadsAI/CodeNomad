@@ -379,7 +379,7 @@ async fn admit_inner(
         return cors(next.run(req).await, supplied);
     }
     if devices::approval::public(&path, &method) {
-        if !channel.ingress || !origin_ok || has_server_header || h.contains_key("x-codenomad-server-pairing") {
+        if !direct || !origin_ok || has_server_header || h.contains_key("x-codenomad-server-pairing") {
             return cors(reply(Status::FORBIDDEN, "Device access request rejected"), None);
         }
         return cors(next.run(req).await, supplied);
@@ -418,7 +418,7 @@ async fn admit_inner(
         multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let catalog_ok = in_catalog(&method, &path);
-    let device_approval = channel.ingress
+    let device_approval = direct
         && (!has_server_header || server_authenticated)
         && !h.contains_key("x-codenomad-server-pairing")
         && devices::approval::paired(&path, &method);
@@ -433,7 +433,7 @@ async fn admit_inner(
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
-        let mut response = if devices::approval::enabled(&app, &channel) {
+        let mut response = if devices::approval::can_request(&app, &channel) {
             (
                 [(header::CACHE_CONTROL, "no-store")],
                 Json(json!({"authenticated":false,"pairingRequired":true,"deviceApprovalAvailable":true})),

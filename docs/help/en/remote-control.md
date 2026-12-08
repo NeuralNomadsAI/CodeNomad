@@ -33,10 +33,10 @@ To pair again, paste the new link into the connection form on the server or proj
 
 ## Add a device from a paired one {#add-device-from-paired-one}
 
-1. On the new device, open the Remote Control address in any browser, or enter it in Rune under **Browse → Server address or link**, then choose **Request access**. If Rune is at its initial connection screen, use **Server address or link**.
+1. On the new device, open the Remote Control address or a [verified direct HTTPS address](#direct-https) in a browser, or enter it in Rune under **Browse → Server address or link**, then choose **Request access**. If Rune is at its initial connection screen, use **Server address or link**.
 2. To approve or refuse a request, use the Rune app or Rune web client on a paired device connected to the same address. Open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
 
-Requests expire after three minutes. Keep CodeNomad open on a paired device to see the in-app notice.
+Only a device paired on the same connection can approve: use the same tunnel or the same direct HTTPS address on both devices. Requests expire after three minutes. Choose **Cancel** in Rune to withdraw a waiting request. Keep CodeNomad open on a paired device to see the in-app notice.
 
 ## Pair over direct HTTPS {#direct-https}
 
@@ -92,7 +92,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | --- | --- |
 | Normal authenticated UI, workspaces, conversations and SSE | Available to a paired device. |
 | Password login/logout, password changes, local token bootstrap | Unavailable; device credentials are required even if direct authentication is disabled. |
-| Remote Control status | Paired devices can read the status. On the tunnel, they can also see the device list and pending access requests. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
+| Remote Control status | Paired devices can read the status and see the device list and pending access requests for their tunnel or direct HTTPS address. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
 | Saved servers and backend relay | Authenticated remote clients can use/manage all host-saved servers when the feature and host capabilities allow it. New server passwords/pairing links require Remote Control or HTTPS, not plain LAN HTTP. See [saved servers](remote-access.md#saved-servers). |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
 | SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |

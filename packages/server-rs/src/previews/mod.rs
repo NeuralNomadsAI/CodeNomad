@@ -150,6 +150,11 @@ impl Previews {
     pub(crate) fn logout_epoch(&self, id: Uuid) -> u64 {
         self.device_logout.lock().unwrap().get(&id).copied().unwrap_or(0)
     }
+
+    pub(crate) fn with_logout_epoch<T>(&self, id: Uuid, epoch: u64, action: impl FnOnce() -> T) -> Option<T> {
+        let epochs = self.device_logout.lock().unwrap();
+        (epochs.get(&id).copied().unwrap_or(0) == epoch).then(action)
+    }
 }
 
 #[cfg(test)]

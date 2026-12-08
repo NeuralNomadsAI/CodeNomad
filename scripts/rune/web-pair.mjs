@@ -32,7 +32,11 @@ if (code && location.protocol === 'https:') {
       body: JSON.stringify({code}), signal: AbortSignal.timeout(15000),
     })
     if (response.ok) ready()
-    else status.textContent = response.status === 429 ? t.limited : response.status === 401 ? t.expired : t.failed
+    else if (response.status === 401) status.textContent = t.expired
+    else if (response.status === 429) status.textContent = t.limited
+    else if (response.status === 503) status.textContent = t.unavailable
+    else if (response.status === 409 && (await response.json()).code === 'invitation_full') status.textContent = t.full
+    else status.textContent = t.failed
   } catch {
     status.textContent = t.failed
   }
@@ -94,11 +98,19 @@ if ((!code || status.textContent !== t.loading) && await approvalAvailable()) {
           })
         } catch {
           continue
+      }
+      if (!poll.ok) {
+        if (poll.status === 503) {
+          status.textContent = t.unavailable
+          continue
         }
-        if (!poll.ok) {
-          status.textContent = poll.status === 410 ? t.requestExpired : t.unavailable
-          return
+        if (poll.status === 409 && (await poll.json()).code === 'approval_full') {
+          status.textContent = t.full
+          continue
         }
+        status.textContent = poll.status === 410 ? t.requestExpired : t.unavailable
+        return
+      }
         const {state} = await poll.json()
         if (state === 'approved') {
           ready()

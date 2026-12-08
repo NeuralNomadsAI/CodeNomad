@@ -1,4 +1,4 @@
-//! Device approval on an authenticated Remote Control tunnel or its public pairing page.
+//! Request and approve devices on a Remote Control tunnel or verified HTTPS origin.
 use crate::{backend::Backend, settings::remote::Device};
 use reqwest::{Response, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -106,6 +106,7 @@ pub async fn decide(backend: &Backend, id: &str, code: Option<&str>) -> Result<(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
 pub struct Request {
     origin: String,
     base: String,
@@ -120,7 +121,7 @@ enum Approved {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Ticket {
     code: String,
@@ -131,7 +132,18 @@ struct Ticket {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn https_origin(address: &str) -> Option<String> {
     let url = reqwest::Url::parse(address.trim()).ok()?;
+    let host = url
+        .host_str()?
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.');
+    let local = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || ip.is_unspecified()
+        });
     (url.scheme() == "https"
+        && !local
         && url.username().is_empty()
         && url.password().is_none()
         && !crate::pairing::carries_credentials(address)
@@ -207,6 +219,18 @@ impl Request {
         &self.ticket.code
     }
 
+    pub async fn cancel(&self) -> Result<(), Error> {
+        let response = self
+            .client
+            .post(format!("{}{ROOT}/cancel", self.base.trim_end_matches('/')))
+            .header(reqwest::header::ORIGIN, &self.origin)
+            .json(&json!({"proof":self.ticket.proof}))
+            .send()
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        checked(response).await.map(drop)
+    }
+
     pub async fn wait(self) -> Result<crate::pairing::PairedConnection, Error> {
         let Approved::Device(token) = self.poll().await? else {
             return Err(Error::Unavailable);
@@ -231,10 +255,11 @@ impl Request {
     async fn poll(&self) -> Result<Approved, Error> {
         use std::time::{Duration, Instant};
         let until = Instant::now() + Duration::from_secs(self.ticket.expires_in);
+        let mut last_error = None;
         loop {
             let remaining = until.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(Error::Expired);
+                return Err(last_error.unwrap_or(Error::Expired));
             }
             let response = self
                 .client
@@ -245,7 +270,17 @@ impl Request {
                 .send()
                 .await;
             if let Ok(response) = response {
-                let response = checked(response).await?;
+                let retry_unavailable = response.status() == StatusCode::SERVICE_UNAVAILABLE;
+                let response = match checked(response).await {
+                    Ok(response) => response,
+                    Err(error) if retry_unavailable || error == Error::Full => {
+                        last_error = Some(error);
+                        crate::runtime::sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                last_error = None;
                 let token = crate::pairing::extract_device_cookie(response.headers());
                 match decode::<Value>(response).await?["state"].as_str() {
                     Some("pending") => {}

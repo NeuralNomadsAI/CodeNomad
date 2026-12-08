@@ -33,10 +33,10 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 
 ## Ajouter un appareil depuis un appareil appairé {#add-device-from-paired-one}
 
-1. Sur le nouvel appareil, ouvrez l’adresse de Contrôle à distance dans n’importe quel navigateur ou saisissez-la dans Rune sous **Parcourir → Adresse ou lien du serveur**, puis choisissez **Demander l’accès**. Si Rune affiche son écran de première connexion, utilisez **Adresse ou lien du serveur**.
+1. Sur le nouvel appareil, ouvrez l’adresse de Contrôle à distance ou une [adresse HTTPS directe vérifiée](#direct-https) dans un navigateur, ou saisissez-la dans Rune sous **Parcourir → Adresse ou lien du serveur**. Choisissez **Demander l’accès**. Sur l’écran de première connexion de Rune, utilisez **Adresse ou lien du serveur**.
 2. Pour approuver ou refuser une demande, utilisez l’application Rune ou son client web sur un appareil appairé et connecté à la même adresse. Ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande. Pour un serveur enregistré, sélectionnez-le dans **Parcourir** avant d’ouvrir les paramètres.
 
-La demande expire après trois minutes. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
+Seul un appareil appairé sur la même connexion peut approuver la demande : utilisez le même tunnel ou la même adresse HTTPS directe sur les deux appareils. La demande expire au bout de trois minutes. Dans Rune, choisissez **Annuler** pour retirer une demande en attente. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
 
 ## Appairer en HTTPS direct {#direct-https}
 
@@ -92,7 +92,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | --- | --- |
 | Interface authentifiée normale, espaces de travail, conversations et SSE | Disponible à un appareil appairé. |
 | Connexion/déconnexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Indisponibles ; les identifiants d’appareil sont requis même si l’authentification directe est désactivée. |
-| État du Contrôle à distance | Les appareils appairés peuvent lire l’état. Via le tunnel, ils voient aussi la liste des appareils et les demandes d’accès en attente. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
+| État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
 | Serveurs enregistrés et relais | Les clients distants authentifiés peuvent utiliser/gérer tous les serveurs enregistrés sur l’hôte si la fonction et ses capacités l’autorisent. Les nouveaux mots de passe/liens d’appairage nécessitent le Contrôle à distance ou HTTPS, pas le HTTP simple sur le réseau local. Voir [Serveurs enregistrés](remote-access.md#saved-servers). |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
 | Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
