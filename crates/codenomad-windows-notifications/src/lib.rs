@@ -167,7 +167,9 @@ fn toast_xml(title: &str, body: &str) -> String {
                 '&' => out.push_str("&amp;"),
                 '<' => out.push_str("&lt;"),
                 '>' => out.push_str("&gt;"),
-                '\t' | '\n' | '\r'
+                '\t'
+                | '\n'
+                | '\r'
                 | '\u{20}'..='\u{D7FF}'
                 | '\u{E000}'..='\u{FFFD}'
                 | '\u{10000}'..='\u{10FFFF}' => out.push(ch),
@@ -254,11 +256,13 @@ mod tests {
     fn toast_xml_strips_xml_illegal_control_characters_and_loads_in_winrt() {
         let _apartment = Apartment::enter().expect("enter WinRT apartment");
         let raw = super::toast_xml(
-            "Title \x1b[32mgreen\x1b[0m\0",
-            "Line 1\nLine\t2\r\nBell\x07\x0b\x0c\x1f\u{FFFE}\u{FFFF}🦀",
+            "Title \x1b[32mgreen\x1b[0m\0\u{8}\u{E}\u{D7FF}\u{E000}\u{FFFD}\u{10000}\u{10FFFF}",
+            "Line 1\nLine\t2\r\n&<>\"']]>Bell\x07\x0b\x0c\x1f\u{FFFE}\u{FFFF}🦀",
         );
-        assert!(raw.contains("<text>Title [32mgreen[0m</text>"));
-        assert!(raw.contains("<text>Line 1\nLine\t2\r\nBell🦀</text>"));
+        assert!(raw.contains(
+            "<text>Title [32mgreen[0m\u{D7FF}\u{E000}\u{FFFD}\u{10000}\u{10FFFF}</text>"
+        ));
+        assert!(raw.contains("<text>Line 1\nLine\t2\r\n&amp;&lt;&gt;\"']]&gt;Bell🦀</text>"));
         let doc = XmlDocument::new().expect("create XmlDocument");
         doc.LoadXml(&HSTRING::from(raw))
             .expect("WinRT XmlDocument accepts sanitized toast XML");
