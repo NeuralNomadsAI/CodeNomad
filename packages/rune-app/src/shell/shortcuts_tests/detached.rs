@@ -533,7 +533,9 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
         };
         assert_eq!(
             help_of(&rt, "c-tab-0"),
-            crate::strings::t("instanceTab.actions.close.ariaLabel")
+            crate::strings::with_locale("en", || {
+                crate::strings::t("instanceTab.actions.close.ariaLabel")
+            })
         );
         settings::fixture_shortcuts(
             &rt.state,
@@ -574,7 +576,9 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
         settle(&mut rt);
         assert_eq!(
             help_of(&rt, "c-tab-0"),
-            crate::strings::t("instanceTab.actions.close.ariaLabel")
+            crate::strings::with_locale("en", || {
+                crate::strings::t("instanceTab.actions.close.ariaLabel")
+            })
         );
         send_key(&mut rt, Key::Command('f'), primary_mods(false));
         assert_eq!(
