@@ -222,11 +222,19 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       res.setHeader("Content-Type", "text/event-stream")
       const scripted = await respond?.(request, res)
       if (res.destroyed) return
-      const firstDelta = scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }
-      for (const [delta, finish_reason] of [[firstDelta, null], [{}, firstDelta.tool_calls ? "tool_calls" : "stop"]]) {
+      const deltas = scripted?.[Symbol.asyncIterator] ? scripted : [scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }]
+      const write = (delta, finish_reason) => {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
       }
+      let tools = false
+      for await (const delta of deltas) {
+        if (res.destroyed) return
+        tools ||= !!delta.tool_calls
+        write(delta, null)
+      }
+      if (res.destroyed) return
+      write({}, tools ? "tool_calls" : "stop")
       res.end("data: [DONE]\n\n")
     } catch (error) { providerError ??= error; res.destroy(error) }
   })
@@ -299,7 +307,12 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     await verifyLoopbackListenerOwner(port, pid)
     attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
     const boundedFetch = fixtureOpenCodeFetch(root, request => {
-      const timeout = nativeRequestTimeout?.(request.method, new URL(request.url).pathname) ?? 30_000
+      const { pathname } = new URL(request.url)
+      // Event subscribers are cancelled by their consumer or fixture teardown.
+      if (request.method === "GET" && pathname === "/api/event") {
+        return attestedFetch(request)
+      }
+      const timeout = nativeRequestTimeout?.(request.method, pathname) ?? 30_000
       return attestedFetch(request, {
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]),
       })

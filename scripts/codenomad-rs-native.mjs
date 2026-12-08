@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants, accessSync, realpathSync } from "node:fs"
 import { access } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import { launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedRelay, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { withProductRuntime } from "./native-product-fixture.mjs"
@@ -13,6 +15,7 @@ import { sseReader } from "./perf/lib.mjs"
 const repo = path.resolve(import.meta.dirname, "..")
 const bundles = path.join(repo, "packages/opencode-plugins/dist/plugins")
 const executable = `codenomad-rs${process.platform === "win32" ? ".exe" : ""}`
+const execFileAsync = promisify(execFile)
 const postJson = body => ({
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -22,8 +25,8 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, missions = false,
-  routeTrace = false, rejectNativeRequest, observeNativeRequest, ...runtimeOptions
+  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, missions = false,
+  routeTrace = false, onNativeRequest, rejectNativeRequest, observeNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -68,6 +71,10 @@ export async function withCodenomadRs({
   let callback, handlerFailure
   const handlers = new Set()
   const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
+    if (beforeServer) {
+      callback = Promise.resolve().then(() => beforeServer({ client, root, signal: AbortSignal.timeout(30_000) }))
+      await callback
+    }
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
     const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
@@ -75,7 +82,7 @@ export async function withCodenomadRs({
       injectAuthorization: authorization,
       onRequest(req, res, url) {
         observeNativeRequest?.(req.method, url.pathname, url.search)
-        if (!rejectNativeRequest?.(req.method, url.pathname)) return
+        if (!rejectNativeRequest?.(req.method, url.pathname)) return onNativeRequest?.(req.method, url)
         req.resume()
         res.writeHead(503, { "content-type": "application/json", connection: "close" })
         res.end('{"error":"Fixture refused this native request"}')
@@ -166,8 +173,15 @@ export async function withCodenomadRs({
         subscriptions.add(close)
         return close
       }
+      const git = async (directory, ...args) => {
+        const { stdout } = await execFileAsync("git", ["-c", "core.hooksPath=", ...args], {
+          cwd: fixturePath(root, directory), env, windowsHide: true, timeout: 15_000, signal: lifetime.signal,
+        })
+        return stdout.trim()
+      }
       callback = Promise.resolve().then(() => run({
-        root, fetch, openWorkspace, subscribeEvents, client, requests, signal: lifetime.signal,
+        root, fetch, openWorkspace, subscribeEvents, client, requests, git, signal: lifetime.signal,
+        stopServer: () => host.stop(), serverOutput: () => host.output(),
         countRouteTrace: label => host.stdout().split(/\r?\n/).filter(line => line === `route-trace ${label}`).length,
       }))
       return await Promise.race([eventsFailed, callback])

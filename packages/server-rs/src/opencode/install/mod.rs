@@ -22,7 +22,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{admission, launch};
-use crate::{Shared, bench, shared::fastify};
+use crate::{Shared, shared::fastify};
 use layout::Prefix;
 use legacy::LegacyConsent;
 
@@ -292,9 +292,7 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
     if !verified.as_deref().is_some_and(|v| package::exact(v) && !newer(&target, v)) {
         return Err(Error::failed("Installed OpenCode version verification failed"));
     }
-    if !bench::skip_user_path() {
-        layout::register_path(&prefix.commands()).await?;
-    }
+    layout::register_path(&prefix.commands()).await?;
     Ok(installed(prefix))
 }
 

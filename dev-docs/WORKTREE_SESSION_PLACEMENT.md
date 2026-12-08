@@ -138,10 +138,9 @@ Implementation:
   Search traverses every local worktree's native cursor chain. A move settled
   as missing excludes its row from both cache and result publication by the
   overlapping search in that instance. The exclusion lasts only for that search.
-- `scripts/test-native-worktree-management.mjs` (run by `test-opencode-location-native.mjs`,
-  isolated: no shared daemon or user database) covers selected HEAD, default parent,
-  named branches, externally-created checkouts, independent clones, branch rename,
-  nested workspaces, dirty removal and checked-out branch refusal.
+- `npm run test:native:opencode-location -- <absolute-private-cli>` covers native
+  project identity, worktree families, evacuation rollback, selected HEAD,
+  checkout identities, nested workspaces, create/remove and held discovery.
 
 References: [Git worktree](https://git-scm.com/docs/git-worktree) and
 [OpenCode V2 worktree configuration](https://opencode.ai/v2/docs/config/#worktrees).
