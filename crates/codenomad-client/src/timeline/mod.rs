@@ -1,8 +1,7 @@
 //! Read the global structural outline independently of resident transcript windows.
 use crate::{
     backend::{
-        Backend, HISTORY_PLACEMENT_HEADER, HistoryFence, history_stamp_header, read_json,
-        read_json_typed_limited,
+        Backend, HISTORY_PLACEMENT_HEADER, history_stamp_header, read_json, read_json_typed_limited,
     },
     history::{Result, valid_id},
 };
@@ -21,6 +20,7 @@ mod jump;
 mod previews;
 mod rail;
 mod saved;
+mod user_jump;
 pub use anchor::AnchorWindow;
 pub use jump::{Admission, Jump};
 pub(crate) use jump::{JumpOffer, page_offer, until_cancelled};
@@ -28,6 +28,7 @@ pub use previews::{Excerpt, PREVIEW_BATCH};
 pub use rail::{Marker, MarkerKind, Resident, UnplacedWindow, WindowPosition, project};
 use saved::Identity;
 pub use saved::{SAVED_BYTES, SAVED_MEMORY_BYTES, decode_saved_outlines, encode_saved_outlines};
+pub use user_jump::{OutlineJump, OutlineJumpTimeout};
 
 const PAGE_ENTRIES: usize = 16_384;
 const PAGE_BYTES: usize = 24 * 1024 * 1024;
@@ -161,74 +162,7 @@ impl std::fmt::Display for OutlineIdentityChanged {
 }
 impl std::error::Error for OutlineIdentityChanged {}
 
-#[derive(Debug)]
-pub struct OutlineJumpTimeout;
-
-impl std::fmt::Display for OutlineJumpTimeout {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("user message outline lookup timed out; retry to resume")
-    }
-}
-impl std::error::Error for OutlineJumpTimeout {}
-
-/// One interactive outline scan. A timeout keeps the last accepted cursor and its scope.
-pub struct OutlineJump {
-    backend: Backend,
-    fence: HistoryFence,
-    placement: Option<String>,
-    scan: Scan,
-}
-
-impl OutlineJump {
-    pub fn is_current(&self) -> bool {
-        self.fence.is_current()
-    }
-
-    pub async fn read(&mut self) -> Result<Outline> {
-        let current = || {
-            self.fence
-                .is_current()
-                .then_some(())
-                .ok_or(Blocked::Conflict)
-        };
-        let result = crate::runtime::timeout(std::time::Duration::from_secs(15), async {
-            current()?;
-            let (placement, _) = self.backend.outline_session(None).await?;
-            current()?;
-            if self
-                .placement
-                .as_ref()
-                .is_some_and(|prior| prior != &placement)
-            {
-                return Err(OutlineIdentityChanged.into());
-            }
-            self.placement = Some(placement.clone());
-            self.backend
-                .read_outline_pages(&mut self.scan, (placement, None), None, None, current)
-                .await
-        })
-        .await;
-        match result {
-            None if current().is_ok() => Err(OutlineJumpTimeout.into()),
-            other => {
-                self.scan = Scan::default();
-                self.placement = None;
-                other.unwrap_or_else(|| Err(Blocked::Conflict.into()))
-            }
-        }
-    }
-}
-
 impl Backend {
-    pub fn outline_jump(&self) -> OutlineJump {
-        OutlineJump {
-            backend: self.clone(),
-            fence: self.history_fence(),
-            placement: None,
-            scan: Scan::default(),
-        }
-    }
-
     /// A cold scan publishes only after the last page. Drop the future to cancel the read.
     pub async fn read_outline(&self, revision: &OutlineRevision) -> Result<Outline> {
         self.read_outline_cached(revision, None, None, |_| ()).await
@@ -260,74 +194,28 @@ impl Backend {
         if check_seed {
             show_saved(saved.clone());
         }
-        self.read_outline_pages(
-            &mut Scan::default(),
-            (placement, identity),
-            project,
-            saved.as_deref(),
-            current,
-        )
-        .await
-    }
-
-    async fn read_outline_pages(
-        &self,
-        scan: &mut Scan,
-        (placement, identity): (String, Option<Identity>),
-        project: Option<&str>,
-        saved: Option<&Outline>,
-        current: impl Fn() -> std::result::Result<(), Blocked>,
-    ) -> Result<Outline> {
-        let url = format!(
-            "{}api/workspaces/{}/session-history/outline",
-            self.base, self.workspace
-        );
+        let saved = saved.as_deref();
         let mut known = saved
             .filter(|seed| seed.has_complete_metadata())
             .and_then(|seed| seed.saved.as_ref())
             .map_or(&[][..], |m| m.checkpoints.as_slice());
+        let mut scan = Scan::default();
         loop {
-            current()?;
-            let mut body = match scan.cursor {
-                None => json!({"sessionID": self.session}),
-                Some(cursor) => json!({"sessionID": self.session, "cursor": cursor}),
-            };
-            if !known.is_empty() {
-                body["known"] = json!(known);
-            }
-            let response = self
-                .client
-                .post_history_navigation(&url)
-                .header(HISTORY_PLACEMENT_HEADER, "1")
-                .json(&body)
-                .send()
-                .await?;
-            if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
+            let Some(page) = self
+                .read_outline_page(
+                    scan.cursor,
+                    known,
+                    (&placement, identity.as_ref()),
+                    project,
+                    &current,
+                )
+                .await?
+            else {
                 known = &[];
-                *scan = Scan::default();
+                scan = Scan::default();
                 continue;
-            }
-            let response = response.error_for_status()?;
-            let attested = match history_stamp_header(&response) {
-                Some(returned) if returned != placement => {
-                    return Err(OutlineIdentityChanged.into());
-                }
-                Some(_) => true,
-                None => false,
             };
-            let page = read_json_typed_limited(response, PAGE_BYTES).await?;
-            current()?;
-            // Attested broker pages already recheck placement and undo at the end of their read.
-            // Commit the page only after its last awaited check, so a timeout leaves a valid cursor.
-            if matches!(&page, Page::Outline { cursor, .. } if !attested || cursor.is_none()) {
-                let (latest_placement, latest_identity) = self.outline_session(project).await?;
-                if latest_placement != placement || latest_identity != identity {
-                    return Err(OutlineIdentityChanged.into());
-                }
-            }
-            current()?;
             if let Some(total) = scan.accept_with(page, saved.filter(|_| !known.is_empty()))? {
-                let scan = std::mem::take(scan);
                 let saved = identity
                     .filter(|_| {
                         scan.cacheable
@@ -346,6 +234,55 @@ impl Backend {
                 });
             }
         }
+    }
+
+    async fn read_outline_page(
+        &self,
+        cursor: Option<Cursor>,
+        known: &[Checkpoint],
+        (placement, identity): (&str, Option<&Identity>),
+        project: Option<&str>,
+        current: &impl Fn() -> std::result::Result<(), Blocked>,
+    ) -> Result<Option<Page>> {
+        current()?;
+        let url = format!(
+            "{}api/workspaces/{}/session-history/outline",
+            self.base, self.workspace
+        );
+        let mut body = match cursor {
+            None => json!({"sessionID": self.session}),
+            Some(cursor) => json!({"sessionID": self.session, "cursor": cursor}),
+        };
+        if !known.is_empty() {
+            body["known"] = json!(known);
+        }
+        let response = self
+            .client
+            .post_history_navigation(&url)
+            .header(HISTORY_PLACEMENT_HEADER, "1")
+            .json(&body)
+            .send()
+            .await?;
+        if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
+            return Ok(None);
+        }
+        let response = response.error_for_status()?;
+        let attested = match history_stamp_header(&response) {
+            Some(returned) if returned != placement => return Err(OutlineIdentityChanged.into()),
+            Some(_) => true,
+            None => false,
+        };
+        let page = read_json_typed_limited(response, PAGE_BYTES).await?;
+        current()?;
+        // Attested broker pages already recheck placement and undo at the end of their read.
+        if matches!(&page, Page::Outline { cursor, .. } if !attested || cursor.is_none()) {
+            let (latest_placement, latest_identity) = self.outline_session(project).await?;
+            if latest_placement != placement || latest_identity.as_ref() != identity {
+                return Err(OutlineIdentityChanged.into());
+            }
+        }
+        current()?;
+        Ok(Some(page))
     }
 
     async fn outline_session(&self, project: Option<&str>) -> Result<(String, Option<Identity>)> {

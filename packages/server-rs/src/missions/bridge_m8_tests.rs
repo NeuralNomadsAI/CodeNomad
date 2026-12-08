@@ -28,6 +28,8 @@ struct FakeState {
     snapshot_padding: usize,
     snapshot_calls: usize,
     hold_owner: Option<Arc<tokio::sync::Notify>>,
+    pause_operation: bool,
+    slow_owner: bool,
 }
 
 async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::net::SocketAddr {
@@ -59,14 +61,17 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                     let d = d.clone();
                     async move {
                         if id == "ses_co" {
-                            let held = st.lock().unwrap().hold_owner.take();
+                            let (held, slow) = {
+                                let mut state = st.lock().unwrap();
+                                (state.hold_owner.take(), std::mem::take(&mut state.slow_owner))
+                            };
                             if let Some(entered) = held {
                                 entered.notify_one();
                                 std::future::pending::<()>().await;
                             }
-                        }
-                        if id == "ses_slow_owner" {
-                            tokio::time::sleep(Duration::from_secs(5)).await;
+                            if slow {
+                                tokio::time::sleep(Duration::from_secs(5)).await;
+                            }
                         }
                         let parent = if matches!(id.as_str(), "ses_child" | "ses_sub") { json!("ses_co") } else { Value::Null };
                         Json(json!({
@@ -175,10 +180,10 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                         let input = body["input"].clone();
                         match method.as_str() {
                             "snapshot" => {
-                                let (status, extra, padding) = {
+                                let (status, extra, padding, pause_operation) = {
                                     let mut g = st.lock().unwrap();
                                     g.snapshot_calls += 1;
-                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding))
+                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding), g.pause_operation)
                                 };
                                 let mut tasks = vec![json!({
                                     "key": "task-a",
@@ -200,7 +205,12 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                                             "template": "custom",
                                             "taskMode": "native",
                                             "status": "active",
-                                            "runState": "running",
+                                            "runState": if pause_operation { "paused" } else { "running" },
+                                            "control": pause_operation.then(|| json!({
+                                                "id": "op_pause", "action": "pause", "requestID": "requested_pause",
+                                                "expectedRevision": 3, "pending": ["ses_co"],
+                                                "targets": [{"sessionID": "ses_co", "location": { "directory": d }}]
+                                            })),
                                             "revision": 3,
                                             "coordinatorSessionId": "ses_co",
                                             "actors": [{ "sessionId": "ses_co", "location": { "directory": d } }],
@@ -357,10 +367,6 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
         assert_eq!(observed.snapshot_calls, 0, "expired ownership must prevent lifecycle admission");
         assert!(observed.interrupted.is_empty());
     }
-    let slow = bridge_call_as(&app, &secret, "ses_slow_owner", json!({"kind":"configurations","input":{}}))
-        .await
-        .expect("an owned session can take longer than four seconds to answer the bridge");
-    assert_eq!(slow["result"], json!([]));
 
     // 2. settings: read, save, conflict on stale expectation, invalid input -> 200 refused
     let read_pref = bridge_call(
@@ -479,6 +485,26 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
             .unwrap_err();
     assert_eq!(refused.0, StatusCode::CONFLICT);
     assert_eq!(refused.1.0["code"], "task-not-retired");
+
+    {
+        let mut state = state.lock().unwrap();
+        state.snapshot_padding = 0;
+        state.pause_operation = true;
+        state.slow_owner = true;
+    }
+    let pause = bridge_call(
+        &app,
+        &secret,
+        json!({"kind":"lifecycle","input":{
+            "missionID":"msn_test", "operationID":"op_pause", "sessionID":"ses_co"
+        }}),
+    )
+    .await
+    .expect("Pause reaches native dispatch after the five-second ownership lookup");
+    let acknowledgement = &pause["result"]["nativeAcknowledgement"];
+    assert_eq!(acknowledgement["action"], "pause");
+    assert_eq!(acknowledgement["disposition"], "interrupt-observed");
+    assert_eq!(state.lock().unwrap().interrupted, ["ses_child", "ses_co"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

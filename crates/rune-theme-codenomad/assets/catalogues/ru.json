@@ -443,7 +443,7 @@
   "history.technical": "Включать инструменты и рассуждения",
   "history.text": "Текст",
   "history.tool": "Инструмент",
-  "history.userJumpTimeout": "Время поиска сообщения истекло. Повторите команду, чтобы продолжить.",
+  "history.userJumpTimeout": "Время поиска сообщения истекло.",
   "history.workspace": "Всё рабочее пространство",
   "hotkeys.action.app-tab": "Вкладка приложения {index}",
   "hotkeys.action.aside-send": "Отправить побочный вопрос",

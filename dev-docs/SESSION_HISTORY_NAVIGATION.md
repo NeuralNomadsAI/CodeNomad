@@ -80,9 +80,11 @@ challenge as history queries. Never expose generic RPC or SQL access through the
 - The Rust server budgets 30 seconds for navigation admission, readiness and permit
   acquisition, 15 seconds per RPC, and 15 seconds each for fallback revalidation
   and publication. Rune uses a 25-second deadline for interactive history pages;
-   Previous/Next User Message budgets 15 seconds per outline attempt. Repeating
-   the same command after a timeout resumes at the last validated cursor if the
-   reading position, placement, undo boundary and history generation still agree.
+   Previous/Next User Message budgets 15 seconds per outline attempt. A timeout
+   appears inline in the conversation. Retry or the same command resumes from
+   the last validated cursor and candidate while the reading position, placement,
+   undo boundary and history generation still agree. Only the current outline
+   page is held while scanning; a revoked history fence releases progress.
 
 ## UI navigation
 

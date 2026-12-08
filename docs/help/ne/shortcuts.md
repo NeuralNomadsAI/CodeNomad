@@ -35,7 +35,7 @@ binding CodeNomad UI configuration मा बचत हुन्छन् र �
 | सत्र ट्याब 1–9 | `Mod+Shift+1` देखि `Mod+Shift+9` |
 | OpenCode | `Mod+Shift+L` |
 | सत्र इतिहास खोज | `Mod+F` |
-| **अघिल्लो प्रयोगकर्ता सन्देश** / **अर्को प्रयोगकर्ता सन्देश**, प्रम्प्टको **थप कार्यहरू** मेनुमा पनि उपलब्ध। खोज्ने समय सकिएमा, पढिरहेकै ठाउँबाट सोही आदेश फेरि चलाउनुहोस्। | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) वा `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
+| **अघिल्लो प्रयोगकर्ता सन्देश** / **अर्को प्रयोगकर्ता सन्देश**, प्रम्प्टको **थप कार्यहरू** मेनुमा पनि उपलब्ध। समय सकिएमा कुराकानीमै **पुन: प्रयास गर्नुहोस्** छान्नुहोस् वा पढिरहेकै ठाउँबाट उही आदेश चलाउनुहोस्। | `Alt+ArrowUp` / `Alt+ArrowDown` (Windows, Linux) वा `Mod+Alt+ArrowUp` / `Mod+Alt+ArrowDown` (macOS) |
 | अर्को / अघिल्लो खोज नतिजा (खोज focus मा) | `Enter` / `Shift+Enter` |
 | prompt focus / prompt खाली | `Mod+P` / `Mod+K` |
 | model / agent selector खोल्ने | `Mod+Shift+M` / `Mod+Shift+A` |

@@ -227,6 +227,8 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
     use std::time::Duration;
     let session = json!({"data":{"id":"session","projectID":"project","location":{"directory":"/owned/project"}}});
     let tail_request = json!({"sessionID":"session","cursor":{"after":40,"through":2000}});
+    let mut previous = entry("first", 1);
+    previous["type"] = json!("user");
     let (page_entered, entered) = crate::bounded(1);
     let (release, held) = crate::bounded::<()>(1);
     http_probe_before_reply(
@@ -235,7 +237,7 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
             (
                 OUTLINE,
                 Some(json!({"sessionID":"session"})),
-                page(-1, 40, Some(2000), vec![entry("first", 1)]),
+                page(-1, 40, Some(2000), vec![previous]),
                 false,
             ),
             (RECORD, None, session.clone(), false),
@@ -258,7 +260,7 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
             false
         },
         async |backend, _| {
-            let mut outline = backend.outline_jump();
+            let mut outline = backend.outline_jump(Some("last".into()), true);
             let error = {
                 let lookup = outline.read();
                 tokio::pin!(lookup);
@@ -279,9 +281,7 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
             };
             let _ = release.try_send(());
             assert!(error.is::<OutlineJumpTimeout>());
-            let result = outline.read().await.unwrap();
-            let ids: Vec<_> = result.entries.iter().map(|row| row.id.as_str()).collect();
-            assert_eq!(ids, ["first", "last"]);
+            assert_eq!(outline.read().await.unwrap().as_deref(), Some("first"));
         },
     );
 }

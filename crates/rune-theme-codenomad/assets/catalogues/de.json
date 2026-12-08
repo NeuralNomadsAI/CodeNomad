@@ -443,7 +443,7 @@
   "history.technical": "Werkzeuge und Denkblöcke einbeziehen",
   "history.text": "Text",
   "history.tool": "Werkzeug",
-  "history.userJumpTimeout": "Zeitlimit für die Nachrichtensuche erreicht. Wiederhole den Befehl, um fortzufahren.",
+  "history.userJumpTimeout": "Zeitlimit für die Nachrichtensuche erreicht.",
   "history.workspace": "Gesamter Arbeitsbereich",
   "hotkeys.action.app-tab": "App-Tab {index}",
   "hotkeys.action.aside-send": "Nebenfrage senden",

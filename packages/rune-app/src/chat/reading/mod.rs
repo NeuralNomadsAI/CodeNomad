@@ -25,7 +25,10 @@ pub(super) use long_reply::{
 };
 pub(crate) use long_reply::{poll as poll_long_reply, probe as long_reply_probe};
 pub(super) use navigation::passage;
-pub(crate) use navigation::{can_jump_user, jump_user, keep_passage, passage_target, poll_jump};
+pub(crate) use navigation::{
+    can_jump_user, jump_user, keep_passage, passage_target, poll_jump, retry_user_jump,
+    timed_out_direction,
+};
 pub(crate) use replay::{flush_wheel_replay, rearm_replay_on_layout_change, wheel_restore_probe};
 pub(crate) use viewport::{
     HOVER_COMPOSER, HOVER_MODEL_LIST, HOVER_PENDING_FIELDS, HOVER_RIGHT_PANEL, HOVER_SEARCH_BODY,

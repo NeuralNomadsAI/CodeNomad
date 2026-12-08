@@ -316,6 +316,24 @@ fn user_navigation_skips_answers_and_preserves_the_draft() {
 }
 
 #[test]
+fn jump_timeout_renders_inline_only_in_its_issuing_conversation() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    let backend =
+        codenomad_client::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+    s.transcript_display.reading_mut().lookup = Some(Jump {
+        scope: s.input_scope.clone(),
+        position: None,
+        previous: true,
+        manual_seq: 0,
+        lookup: navigation::JumpLookup::TimedOut(Box::new(backend.outline_jump(None, true))),
+    });
+    assert_eq!(crate::timeline::notice_key(&s), Some("user-jump-timeout"));
+    s.renew_scope();
+    assert_eq!(crate::timeline::notice_key(&s), None);
+}
+
+#[test]
 fn collapsed_group_passage_target_resets_negative_offset_to_header_top() {
     use serde_json::json;
     let m1 = crate::history::decode_message(&json!({

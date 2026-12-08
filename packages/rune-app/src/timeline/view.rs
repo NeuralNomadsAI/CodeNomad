@@ -459,7 +459,9 @@ pub(crate) fn notice_key(s: &State) -> Option<&'static str> {
         return None;
     }
     let t = &s.transcript_display.timeline;
-    if t.jump.filtered && !super::search::is_open(s) {
+    if crate::chat::reading::timed_out_direction(s).is_some() {
+        Some("user-jump-timeout")
+    } else if t.jump.filtered && !super::search::is_open(s) {
         Some("timeline-destination-filtered")
     } else if t.jump.retry.is_some() {
         Some("timeline-jump-retry")
@@ -521,16 +523,13 @@ pub(crate) fn transcript_area(
             crate::strings::t("history.destinationFiltered"),
         )),
         Some(key) => {
-            let (label, action) = if key == "timeline-jump-retry" {
-                (
-                    "history.sessionUnavailable",
-                    super::navigation::retry as fn(&mut State, &mut rune::Tx),
-                )
-            } else {
-                (
-                    "history.navigation.outlineUnavailable",
-                    retry_outline as fn(&mut State, &mut rune::Tx),
-                )
+            let (label, action): (&str, fn(&mut State, &mut rune::Tx)) = match key {
+                "user-jump-timeout" => (
+                    "history.userJumpTimeout",
+                    crate::chat::reading::retry_user_jump,
+                ),
+                "timeline-jump-retry" => ("history.sessionUnavailable", super::navigation::retry),
+                _ => ("history.navigation.outlineUnavailable", retry_outline),
             };
             Some(timeline::status_notice(
                 key,
