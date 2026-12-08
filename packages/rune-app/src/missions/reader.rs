@@ -18,10 +18,7 @@ use self::reports::{
     coordinator_readout_report, current_task_report, overview_progress, task_history_reports,
 };
 use super::detail::{CancelToken, Snapshot};
-use crate::{
-    components::window_close_button::WindowCloseState,
-    platform::{self, reads::Reads},
-};
+use crate::platform::{self, reads::Reads};
 use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
@@ -57,7 +54,6 @@ impl ReaderTarget {
 
 pub(crate) struct Reader {
     target: Option<ReaderTarget>,
-    pub(super) close: WindowCloseState,
     cache: BodyCache,
     pages: HashMap<String, usize>,
     disclosures: HashSet<String>,
@@ -82,7 +78,6 @@ impl Default for Reader {
         let (playbook_out, playbook_in) = bounded(4);
         Self {
             target: None,
-            close: WindowCloseState::default(),
             cache: BodyCache::default(),
             pages: HashMap::new(),
             disclosures: HashSet::new(),

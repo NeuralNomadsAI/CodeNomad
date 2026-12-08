@@ -531,10 +531,9 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
                 .and_then(|el| el.help)
                 .unwrap()
         };
-        assert!(
-            !help_of(&rt, "c-tab-0").contains('('),
-            "unexpected shadowed close hint: {}",
-            help_of(&rt, "c-tab-0")
+        assert_eq!(
+            help_of(&rt, "c-tab-0"),
+            crate::strings::t("instanceTab.actions.close.ariaLabel")
         );
         settings::fixture_shortcuts(
             &rt.state,
@@ -562,7 +561,6 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
         rt.state.transcript_display.pictures.fixture_preview(false);
 
         // Remapping new-instance to Ctrl+F opens search when session-search is still active (matching Solid),
-        // hides Ctrl+F from close-instance tooltip while shadowed by session-search,
         // and runs new-instance once session-search is remapped to Ctrl+G or disabled.
         let tabs_before = rt.state.workspace.as_ref().unwrap().tab_count();
         settings::fixture_shortcuts(
@@ -574,7 +572,10 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
         );
         rt.update(|s, _| s.revision += 1);
         settle(&mut rt);
-        assert!(!help_of(&rt, "c-tab-0").contains('('));
+        assert_eq!(
+            help_of(&rt, "c-tab-0"),
+            crate::strings::t("instanceTab.actions.close.ariaLabel")
+        );
         send_key(&mut rt, Key::Command('f'), primary_mods(false));
         assert_eq!(
             rt.state.workspace.as_ref().unwrap().tab_count(),

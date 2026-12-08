@@ -867,8 +867,12 @@ mod tests {
                         |e| e,
                         |_, _| {},
                         Some(picker),
-                        crate::window_control::close_button(layout::dark(), false)
-                            .key("preview-test-close"),
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            "Close",
+                            |_: &mut TextEdit, _| {},
+                        )
+                        .key("preview-test-close"),
                     );
                     viewport_shell(
                         bar,

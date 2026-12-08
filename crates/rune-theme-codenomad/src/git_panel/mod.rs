@@ -22,8 +22,7 @@ pub use commit::{
 pub(crate) use controls::icon_button_mirrored;
 pub use controls::*;
 pub use diff::{
-    changes, chrome, diff_body, diff_close_button, diff_notice, diff_subtitle, diff_title,
-    header_icon_button, note,
+    changes, chrome, diff_body, diff_notice, diff_subtitle, diff_title, header_icon_button, note,
 };
 pub use history::{
     branch, count, history_back, history_meta, history_refs, history_row, history_subject,

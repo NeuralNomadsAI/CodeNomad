@@ -62,7 +62,6 @@ fn view(s: &StripApp, cx: &mut Cx<StripApp>) -> El {
             &descriptors,
             Some(s.active.as_str()),
             word("instanceTabs.new.title"),
-            word("instanceTab.actions.close.ariaLabel"),
             false,
             StripInteraction {
                 on_tab_context: None,

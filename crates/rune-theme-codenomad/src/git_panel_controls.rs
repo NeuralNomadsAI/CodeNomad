@@ -1,4 +1,3 @@
-pub use crate::window_control::CLOSE;
 use crate::{
     Space, field_kit,
     icon_button::{IconButton as ThemeIconButton, IconButtonSurface, IconButtonTemplate},

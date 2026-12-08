@@ -259,16 +259,16 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
         "preview-comment",
         t("sessionPreview.comment.title"),
         t("sessionPreview.comment.cancel"),
+        move |s: &mut App| {
+            if s.current_scope(&scope) {
+                s.preview.comment.pending = None;
+                super::sync(s);
+            }
+        },
     )
     .open(true)
     .fit()
     .child(body)
-    .on_close(move |s: &mut App| {
-        if s.current_scope(&scope) {
-            s.preview.comment.pending = None;
-            super::sync(s);
-        }
-    })
     .build(&kit(layout::dark()), layer);
 }
 

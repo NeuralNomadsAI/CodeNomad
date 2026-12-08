@@ -6,8 +6,7 @@
 //! - [`IconButtonTemplate::Toggle`]: inactive shows subtle hover fill + real `accent-primary`
 //!   icon (`icon_accent`) on hover and press; active rests on the shared accent-tinted fill
 //!   (`icon_toggle_active_fills`) with a bright `text-primary` icon.
-//! - [`IconButtonTemplate::Danger`]: muted icon at rest; subtle neutral hover/press fill + vivid
-//!   `status-error-fg` icon on hover and press.
+//! - [`IconButtonTemplate::Danger`]: muted icon at rest; light ink on red hover and press fills.
 //!
 //! Geometry, surface fill, border, RTL mirroring, disabled state, keyboard activation, and
 //! reveal-on-row-hover isolation are orthogonal options rather than separate templates.
@@ -29,7 +28,7 @@ pub enum IconButtonTemplate {
     /// Stateful toggle icon button: accent icon on hover/press when inactive; accent-tinted fill +
     /// bright `text-primary` icon when active.
     Toggle(bool),
-    /// Destructive icon button (delete/remove): muted icon at rest, danger red on hover/press.
+    /// Close or destructive action: muted at rest, light ink on red on hover and press.
     Danger,
 }
 
@@ -357,21 +356,19 @@ impl<S: 'static> IconButton<S> {
                     k.c.icon_muted,
                     k.c.icon_accent,
                 ),
-                IconButtonTemplate::Danger => (
-                    rest_fill,
-                    k.c.hover,
-                    k.c.pressed,
-                    k.c.icon_muted,
-                    k.c.danger.fg,
-                ),
+                IconButtonTemplate::Danger => {
+                    let [hover, press, ink] = crate::tokens::danger_icon_colors();
+                    (rest_fill, hover, press, k.c.icon_muted, ink)
+                }
             }
         };
 
-        let rest_ink = if !active_toggle && !self.disabled {
-            self.rest_ink.unwrap_or(rest_ink)
-        } else {
-            rest_ink
-        };
+        let rest_ink =
+            if !active_toggle && !self.disabled && self.template != IconButtonTemplate::Danger {
+                self.rest_ink.unwrap_or(rest_ink)
+            } else {
+                rest_ink
+            };
         let (rest_fill, rest_ink) = if self.force_hovered && !self.disabled {
             (hover_fill, lit_ink)
         } else {
@@ -598,12 +595,12 @@ mod tests {
         rt.pointer_up(tx, ty);
         rt.frame(0.3);
 
-        // Danger hover + press -> danger.fg icon with neutral hover/press fill (never danger.bg)
         let (dx, dy) = center(&rt, "btn-danger");
+        let [_, _, danger_ink] = crate::tokens::danger_icon_colors();
         rt.pointer_move(dx, dy);
         rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-danger"), k.c.danger.fg, "danger hover");
-        // The neutral hover/press overlay draws over an unchanged transparent fill.
+        assert_color_eq(icon_color(&rt, "btn-danger"), danger_ink, "danger hover");
+        // The hover/press overlay draws over an unchanged transparent fill.
         let danger = |rt: &Runtime<()>| {
             rt.elements()
                 .into_iter()
@@ -615,7 +612,7 @@ mod tests {
         assert_color_eq(hovered.fill, Color::TRANSPARENT, "danger hover fill");
         rt.pointer_down(dx, dy);
         rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-danger"), k.c.danger.fg, "danger press");
+        assert_color_eq(icon_color(&rt, "btn-danger"), danger_ink, "danger press");
         let pressed = danger(&rt);
         assert!(pressed.press > 0.0, "danger press overlay applies");
         assert_color_eq(pressed.fill, Color::TRANSPARENT, "danger press fill");

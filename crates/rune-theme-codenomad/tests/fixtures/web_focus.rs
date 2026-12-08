@@ -3,21 +3,13 @@ use rune::{Cx, El, TextEdit};
 use rune_theme_codenomad::{
     Space, action_menu,
     layout::{self, Layout},
+    window_control::{CloseKind, close_button},
 };
 use std::rc::Rc;
-
-#[path = "../../../../packages/rune-app/src/components/window_close_button.rs"]
-mod close;
-mod strings {
-    pub fn t(key: &str) -> &'static str {
-        rune_theme_codenomad::catalogue::message("en", key).expect("fixture catalogue key")
-    }
-}
 
 #[derive(Default)]
 struct State {
     focused: String,
-    close: close::WindowCloseState,
     menu: action_menu::State<State>,
     field: TextEdit,
     submit_field: TextEdit,
@@ -84,14 +76,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         })
                         .key("disabled"),
                     )
-                    .child(close::close_button(
-                        &s.close,
-                        "close",
-                        cx.system_dark(),
-                        Some("Shared close"),
-                        |s: &mut State| &mut s.close,
-                        |s, _| s.closes += 1,
-                    )),
+                    .child(
+                        close_button(CloseKind::Window, "Shared close", |s: &mut State, _| {
+                            s.closes += 1
+                        })
+                        .key("close"),
+                    ),
             )
             .child(
                 layout::input(&s.submit_field)

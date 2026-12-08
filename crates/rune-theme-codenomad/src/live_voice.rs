@@ -186,28 +186,6 @@ fn text_action<S: 'static>(
     btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-fn close_action<S: 'static>(key: &'static str, label: &str, close: Action<S>) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (
-            t.metric("windowIcon", "width").px(),
-            t.metric("windowIcon", "height").px(),
-        )
-    };
-    let click = close.clone();
-    IconButton::<S>::action(&window_control::CLOSE, label)
-        .key(key)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .build()
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(activate_key(close.clone(), Some(close)))
-}
-
 fn icon_action<S: 'static>(
     key: &'static str,
     label: &str,
@@ -341,11 +319,17 @@ pub fn dock<S: 'static>(
                     Rc::new(on_stop),
                     Some(close_rc.clone()),
                 ))
-                .child(close_action(
-                    "live-voice-close",
-                    props.close_label,
-                    close_rc.clone(),
-                )),
+                .child(
+                    window_control::close_button(
+                        window_control::CloseKind::Window,
+                        props.close_label,
+                        {
+                            let close = close_rc.clone();
+                            move |s, tx| close(s, tx)
+                        },
+                    )
+                    .key("live-voice-close"),
+                ),
         );
 
     let mut status_row = row().center_y().separate(Space::Xs).min_w(0.0);
@@ -748,6 +732,7 @@ pub fn classic_bar<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let disable_rc: Action<S> = Rc::new(on_disable);
+    let disable_on_escape = disable_rc.clone();
     let pause_glyph = if props.paused {
         &theme_composer::icons::SEND_PLAY
     } else {
@@ -766,6 +751,13 @@ pub fn classic_bar<S: 'static>(
         .separate(Space::Sm)
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
+        .on_key(move |s, event, tx| {
+            if event.key == Key::Escape && event.mods == Mods::default() {
+                disable_on_escape(s, tx);
+                return true;
+            }
+            false
+        })
         .child(
             row()
                 .center_y()
@@ -812,11 +804,14 @@ pub fn classic_bar<S: 'static>(
                     Rc::new(on_stop),
                     Some(disable_rc.clone()),
                 ))
-                .child(close_action(
-                    "classic-conversation-close",
-                    props.disable_label,
-                    disable_rc,
-                )),
+                .child(
+                    window_control::close_button(
+                        window_control::CloseKind::Toolbar,
+                        props.disable_label,
+                        move |s, tx| disable_rc(s, tx),
+                    )
+                    .key("classic-conversation-close"),
+                ),
         );
 
     let pad_x = t

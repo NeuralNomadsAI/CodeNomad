@@ -1166,7 +1166,9 @@ impl Servers {
                         },
                     )),
             );
-            let close_btn = layout::button_tx(
+            use rune_theme_codenomad::window_control::{CloseKind, close_button_with_disabled};
+            let close_btn = close_button_with_disabled(
+                CloseKind::Window,
                 t("settings.providers.actions.close"),
                 !interactive,
                 move |s: &mut S, _| {
@@ -1176,7 +1178,6 @@ impl Servers {
                     access(s).dismiss_overlay();
                 },
             )
-            .label(t("settings.providers.actions.close"))
             .key("server-editor-close");
             layers.push(chrome::modal_dialog(
                 "server-editor-dialog",

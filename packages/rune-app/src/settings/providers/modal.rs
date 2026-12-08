@@ -275,14 +275,14 @@ pub(super) fn view<S: 'static>(
     };
     body = body.child(footer);
 
-    let close_btn = layout::button_tx(
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
+    let close_btn = close_button(
+        CloseKind::Window,
         t("settings.providers.actions.close"),
-        false,
         move |s: &mut S, tx| {
             access(s).manager.close_connect_modal(tx);
         },
     )
-    .label(t("settings.providers.actions.close"))
     .key("provider-auth-close");
 
     let dialog = chrome::modal_dialog(

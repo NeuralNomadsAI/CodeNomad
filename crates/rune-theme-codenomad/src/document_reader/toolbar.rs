@@ -1,7 +1,7 @@
 use super::*;
 pub use crate::icons::PAPERCLIP;
 use crate::{
-    icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, COPY, X_MARK as CLOSE},
+    icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, COPY},
     primitives::{BorderedIconButtonSpec, bordered_icon_button},
 };
 use rune::{TextEdit, Tx};
@@ -191,13 +191,9 @@ pub fn search_bar<S: 'static>(
             .key("file-search-next"),
         )
         .child(
-            header_icon_button(
-                dark,
-                &CLOSE,
+            crate::window_control::close_button(
+                crate::window_control::CloseKind::Toolbar,
                 close_label,
-                None,
-                None,
-                false,
                 move |s, tx| on_close(s, tx),
             )
             .key("file-search-close"),

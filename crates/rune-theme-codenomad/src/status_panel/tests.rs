@@ -453,7 +453,14 @@ fn touch_controls_expand_status_panel_and_window_controls_to_touch_target() {
                 col()
                     .w(360.0)
                     .h(480.0)
-                    .child(crate::window_control::close_button(true, false).key("win-close"))
+                    .child(
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            "Close",
+                            |_: &mut (), _| {},
+                        )
+                        .key("win-close"),
+                    )
                     .child(
                         compact_icon_button(&PLUS, "Add", false, false, |_: &mut (), _| {})
                             .key("compact-add"),

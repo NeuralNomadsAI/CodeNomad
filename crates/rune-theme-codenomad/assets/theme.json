@@ -3,6 +3,11 @@
     "mode": "srgb",
     "over": "surface-canvas"
   },
+  "dangerIcon": {
+    "hover": "#e81123",
+    "pressed": "#bd0e1d",
+    "ink": "#ffffff"
+  },
   "dark": {
     "accent-hover": "#0066ccff",
     "accent-primary": "#0080ffff",

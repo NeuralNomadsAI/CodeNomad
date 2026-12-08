@@ -10,10 +10,9 @@ pub(crate) use chat::{actions as transcript_state, transcript, transport};
 mod components;
 mod composer;
 mod files;
-mod git;
-pub(crate) use components::window_close_button as window_control;
 #[cfg(any(test, feature = "test-support"))]
 mod gallery;
+mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::host;
 mod launcher;

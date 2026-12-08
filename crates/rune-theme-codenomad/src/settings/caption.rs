@@ -2,7 +2,7 @@ use crate::{
     Length, Space, TextRole,
     layout::{self, Layout},
     tokens,
-    window_control::CLOSE,
+    window_control::{CloseKind, close_button},
 };
 use rune::{Cx, El, Icon, Titlebar, Tx, text};
 use rune_kit::WindowTitlebar;
@@ -60,7 +60,9 @@ pub fn bar<S: 'static>(
                 })
                 .key("preferences-maximize"),
             )
-            .trailing(button(&CLOSE, close, on_close).key("preferences-caption-close"))
+            .trailing(
+                close_button(CloseKind::Window, close, on_close).key("preferences-caption-close"),
+            )
             .build(&crate::kit(dark)),
     )
 }

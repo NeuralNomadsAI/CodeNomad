@@ -1,6 +1,5 @@
 use super::{CONSENT_DELAY_S, Kind, PluginsPanel, barrier};
 use crate::{
-    components::window_close_button::WindowCloseState,
     platform,
     settings::integrations::{Install, InstallReply, ScopeChoices, host_action_key},
 };
@@ -25,7 +24,6 @@ const PLUGINS_HEADING: &str = "status-section-header-plugins";
 #[derive(Default)]
 pub(in crate::shell) struct IntegrationActions {
     pub(in crate::shell) catalog_open: bool,
-    pub(in crate::shell) close_button: WindowCloseState,
     pub(in crate::shell) choices: ScopeChoices,
     pub(in crate::shell) open_info: Option<String>,
     pub(in crate::shell) open_picker: Option<String>,
@@ -61,7 +59,6 @@ impl Drop for Flight {
 impl IntegrationActions {
     pub(super) fn close(&mut self) {
         self.catalog_open = false;
-        self.close_button = WindowCloseState::default();
         self.choices = ScopeChoices::default();
         self.open_info = None;
         self.open_picker = None;
