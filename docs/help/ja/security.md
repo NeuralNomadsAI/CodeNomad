@@ -50,7 +50,9 @@ CodeNomad へのアクセスにより、OpenCode を通じてバックエンド�
 
 直接リモートアクセスには信頼できる HTTPS を使います。平文 HTTP はループバックに限られ、LAN や VPN のクライアントは HTTPS でペアリングします。
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` はローカルログインを省略します。直接 HTTPS とリモートコントロールには引き続きペアリングが必要です。
+`--dangerously-skip-auth`／`CODENOMAD_SKIP_AUTH` はループバック HTTP のパスワード認証のみ省略します。リバースプロキシ経由も含め、このリスナーに到達できる人は誰でもパスワードなしで利用できます。すべてのアクセス経路が保護されるまでは、パスワード認証を有効にしてください。直接 HTTPS と OpenTunnel では引き続きペアリング済みの端末が必要です。
+
+[信頼できる TLS の設定](remote-access.md#tls)を参照してください。証明書エラーを検証の無効化で解決しないでください。
 
 **`CODENOMAD_SKIP_AUTH=false` は、`--dangerously-skip-auth` を指定しない限り認証を有効に保ちます。** `1`、`true`、`yes`、`on` は認証のバイパスを有効にし、大文字・小文字と前後の空白は無視されます。`0`、`false`、`no`、`off`、空または空白のみの値、未定義の変数ではバイパスは無効のままです。それ以外の値では、CLI フラグを指定してもサーバーは起動しません。フラグは有効な無効化値より優先します。[CLI リファレンス](server.md#cli-reference)を参照してください。
 

@@ -50,9 +50,9 @@ See [Remote Control](remote-control.md) for its distinct 30-day inactivity expir
 
 Use trusted HTTPS for direct remote access. Plain HTTP is limited to loopback; clients on a LAN or VPN pair over HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` skips local sign-in. Direct HTTPS and Remote Control still require device pairing.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` bypasses password authentication on loopback HTTP only. Anyone who can reach that listener, including through a reverse proxy, can use it without a password. Keep password authentication enabled unless every access path is protected. Direct HTTPS and OpenTunnel still require a paired device.
 
-Follow the [binding and TLS procedures](remote-access.md). Never solve certificate errors by disabling verification.
+See [Configure trusted TLS](remote-access.md#tls). Never solve certificate errors by disabling verification.
 
 **`CODENOMAD_SKIP_AUTH=false` keeps authentication enabled unless `--dangerously-skip-auth` is passed.** `1`, `true`, `yes` or `on` enable the auth bypass, ignoring case and surrounding whitespace; `0`, `false`, `no`, `off`, empty/whitespace-only values or an unset variable leave it off. Any other value prevents server startup, even with the CLI flag. The flag overrides a valid off value; see the [CLI reference](server.md#cli-reference).
 

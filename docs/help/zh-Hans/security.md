@@ -50,7 +50,9 @@
 
 直接远程访问请使用受信任的 HTTPS。明文 HTTP 仅限回环连接；局域网或 VPN 上的客户端通过 HTTPS 配对。
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` 跳过本机登录。直接 HTTPS 和远程控制仍要求设备配对。
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` 仅跳过回环 HTTP 的密码验证。任何能访问该监听器的人（包括通过反向代理访问的人）都可以不输入密码直接使用。除非所有访问路径均已受到保护，否则请保持密码验证启用。直接 HTTPS 和 OpenTunnel 仍要求设备已配对。
+
+参阅[配置受信任的 TLS](remote-access.md#tls)。切勿通过禁用验证解决证书错误。
 
 **`CODENOMAD_SKIP_AUTH=false` 会保持认证启用，除非指定了 `--dangerously-skip-auth`。**`1`、`true`、`yes` 或 `on` 会启用认证绕过，忽略大小写及两端空白；`0`、`false`、`no`、`off`、空值、仅含空白的值或未设置的变量均让绕过保持关闭。任何其他值都会阻止服务器启动，即使指定了 CLI 标志。该标志可覆盖有效的关闭值；参阅 [CLI 参考](server.md#cli-reference)。
 

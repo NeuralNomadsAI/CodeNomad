@@ -50,7 +50,9 @@ Consulta [Control remoto](remote-control.md) para su caducidad independiente de 
 
 Usa HTTPS de confianza para el acceso remoto directo. El HTTP sin cifrar se limita al bucle local; los clientes en la LAN o VPN se vinculan por HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` omite el inicio de sesión local. Tanto HTTPS directo como Control remoto siguen requiriendo la vinculación.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` omite la autenticación por contraseña solo en HTTP de bucle local. Cualquiera que pueda llegar a ese listener, incluso mediante un proxy inverso, puede usarlo sin contraseña. Mantén la autenticación por contraseña activada salvo que todas las vías de acceso estén protegidas. HTTPS directo y OpenTunnel siguen requiriendo un dispositivo emparejado.
+
+Consulta cómo [configurar TLS de confianza](remote-access.md#tls). Nunca resuelvas errores de certificado desactivando la verificación.
 
 **`CODENOMAD_SKIP_AUTH=false` mantiene la autenticación activada salvo que se pase `--dangerously-skip-auth`.** `1`, `true`, `yes` u `on` activan la omisión de autenticación, sin distinguir mayúsculas y minúsculas e ignorando los espacios alrededor; `0`, `false`, `no`, `off`, un valor vacío o solo con espacios o una variable sin definir la dejan desactivada. Cualquier otro valor impide que el servidor arranque, incluso con la opción CLI. La opción prevalece sobre un valor válido de desactivación; consulta la [referencia CLI](server.md#cli-reference).
 
