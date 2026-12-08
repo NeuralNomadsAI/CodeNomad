@@ -36,6 +36,14 @@ pub(crate) fn bump_capabilities_change_epoch() {
     CAPABILITIES_CHANGE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
+fn permission_error_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "promptInput.voiceInput.error.permissionDenied"
+    } else {
+        "promptInput.voiceInput.error.permission"
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Picker {
     // Constructed on desktop native builds; matched cross-platform.
@@ -625,7 +633,7 @@ impl Speech {
                 };
             }
             Err(platform::speech::CaptureError::PermissionDenied) => {
-                self.test_input_error = Some("promptInput.voiceInput.error.permissionDenied");
+                self.test_input_error = Some(permission_error_key());
             }
             Err(_) => {
                 self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
@@ -691,6 +699,7 @@ impl Speech {
             Result<platform::speech::RecordedAudio, platform::speech::CaptureError>,
             bool,
         )> = None;
+        let mut recording_closed = false;
         if let TestInputPhase::Recording {
             started,
             use_hex,
@@ -707,8 +716,15 @@ impl Speech {
                     }
                 }
             }
+            if finish_recording.is_none() && handle.events.is_closed() {
+                recording_closed = true;
+            }
         }
-        if let Some((result, use_hex)) = finish_recording {
+        if recording_closed {
+            self.test_input = TestInputPhase::Idle;
+            self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
+            changed = true;
+        } else if let Some((result, use_hex)) = finish_recording {
             self.test_input = TestInputPhase::Idle;
             match result {
                 Ok(audio) => {
@@ -778,7 +794,7 @@ impl Speech {
                     self.test_input_error = Some("settings.speech.testInput.empty");
                 }
                 Err(platform::speech::CaptureError::PermissionDenied) => {
-                    self.test_input_error = Some("promptInput.voiceInput.error.permissionDenied");
+                    self.test_input_error = Some(permission_error_key());
                 }
                 Err(_) => {
                     self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
@@ -786,35 +802,51 @@ impl Speech {
             }
             changed = true;
         }
-        if let TestInputPhase::Transcribing { replies, .. } = &self.test_input
-            && let Ok(res) = replies.try_recv()
-        {
+        let mut transcribe_done: Option<Option<Result<String, &'static str>>> = None;
+        if let TestInputPhase::Transcribing { replies, .. } = &self.test_input {
+            match replies.try_recv() {
+                Ok(res) => transcribe_done = Some(Some(res)),
+                Err(codenomad_client::TryRecvError::Closed) => transcribe_done = Some(None),
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(done) = transcribe_done {
             self.test_input = TestInputPhase::Idle;
-            match res {
-                Ok(text) if !text.trim().is_empty() => {
+            match done {
+                Some(Ok(text)) if !text.trim().is_empty() => {
                     self.test_input_result = Some(text.trim().to_owned());
                     self.test_input_error = None;
                 }
-                Ok(_) => {
+                Some(Ok(_)) => {
                     self.test_input_error = Some("settings.speech.testInput.empty");
                 }
-                Err(err) => {
+                Some(Err(err)) => {
                     self.test_input_error = Some(err);
                 }
+                None => {}
             }
             changed = true;
         }
 
-        let mut synth_done = None;
-        if let TestPlaybackPhase::Generating { replies, .. } = &self.test_playback
-            && let Ok(res) = replies.try_recv()
-        {
-            synth_done = Some(res);
+        let mut synth_done: Option<
+            Option<
+                Result<
+                    codenomad_client::speech::SynthesizedAudio,
+                    codenomad_client::speech::SpeechApiError,
+                >,
+            >,
+        > = None;
+        if let TestPlaybackPhase::Generating { replies, .. } = &self.test_playback {
+            match replies.try_recv() {
+                Ok(res) => synth_done = Some(Some(res)),
+                Err(codenomad_client::TryRecvError::Closed) => synth_done = Some(None),
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
         }
-        if let Some(res) = synth_done {
+        if let Some(done) = synth_done {
             self.test_playback = TestPlaybackPhase::Idle;
-            match res {
-                Ok(audio) => {
+            match done {
+                Some(Ok(audio)) => {
                     match platform::speech::play_audio(audio.bytes, audio.mime_type, wake.clone()) {
                         Ok(handle) => self.test_playback = TestPlaybackPhase::Playing(handle),
                         Err(()) => {
@@ -823,17 +855,24 @@ impl Speech {
                         }
                     }
                 }
-                Err(_) => {
+                Some(Err(_)) => {
                     self.test_playback_error = Some("messageItem.actions.speak.error.generate");
                 }
+                None => {}
             }
             changed = true;
         }
-        if let TestPlaybackPhase::Playing(handle) = &self.test_playback
-            && let Ok(outcome) = handle.done.try_recv()
-        {
+        let mut playback_done: Option<Option<platform::speech::PlaybackOutcome>> = None;
+        if let TestPlaybackPhase::Playing(handle) = &self.test_playback {
+            match handle.done.try_recv() {
+                Ok(outcome) => playback_done = Some(Some(outcome)),
+                Err(codenomad_client::TryRecvError::Closed) => playback_done = Some(None),
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(outcome) = playback_done {
             self.test_playback = TestPlaybackPhase::Idle;
-            if outcome == platform::speech::PlaybackOutcome::Failed {
+            if outcome == Some(platform::speech::PlaybackOutcome::Failed) {
                 self.test_playback_error = Some("messageItem.actions.speak.error.generate");
             }
             changed = true;
@@ -1147,5 +1186,71 @@ impl Speech {
         }
 
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn poll_tests_recovers_from_closed_recording_transcribing_and_playback_channels() {
+        let prefs = Preferences::default();
+        let wake: Waker = Arc::new(|| {});
+        let mut sp = Speech::default();
+
+        // 1. Closed capture events channel resets Recording -> Idle with transcribe error.
+        let (_mic, event_tx, _stop_rx) = platform::speech::capture::mock_deferred_capture();
+        let handle = platform::speech::start_capture(
+            platform::speech::HEX_PCM_RATE,
+            platform::speech::HEX_MAX_PCM_BYTES,
+            wake.clone(),
+        )
+        .expect("deferred capture handle");
+        sp.test_input = TestInputPhase::Recording {
+            started: true,
+            use_hex: true,
+            handle,
+        };
+        drop(event_tx);
+        assert!(sp.poll_tests(&prefs, &wake));
+        assert!(matches!(sp.test_input, TestInputPhase::Idle));
+        assert_eq!(
+            sp.test_input_error,
+            Some("promptInput.voiceInput.error.transcribe")
+        );
+
+        // 2. Closed transcription reply channel resets Transcribing -> Idle (no stuck disabled button).
+        let (cancel_tx, _cancel_rx) = bounded(1);
+        let (reply_tx, reply_rx) = bounded(1);
+        sp.test_input = TestInputPhase::Transcribing {
+            cancel: cancel_tx,
+            replies: reply_rx,
+        };
+        drop(reply_tx);
+        assert!(sp.poll_tests(&prefs, &wake));
+        assert!(matches!(sp.test_input, TestInputPhase::Idle));
+
+        // 3. Closed TTS synthesis reply channel resets Generating -> Idle.
+        let (cancel_tx, _cancel_rx) = bounded(1);
+        let (synth_tx, synth_rx) = bounded(1);
+        sp.test_playback = TestPlaybackPhase::Generating {
+            cancel: cancel_tx,
+            replies: synth_rx,
+        };
+        drop(synth_tx);
+        assert!(sp.poll_tests(&prefs, &wake));
+        assert!(matches!(sp.test_playback, TestPlaybackPhase::Idle));
+    }
+
+    #[test]
+    fn permission_error_key_uses_macos_specific_copy_only_on_macos() {
+        let expected = if cfg!(target_os = "macos") {
+            "promptInput.voiceInput.error.permissionDenied"
+        } else {
+            "promptInput.voiceInput.error.permission"
+        };
+        assert_eq!(permission_error_key(), expected);
     }
 }

@@ -239,8 +239,10 @@ impl Speech {
                             return;
                         };
                         if chosen == api_label {
+                            sp.stop_test_input();
                             sp.device.select(DeviceEngine::Api, &wake);
                         } else if chosen == hex_label {
+                            sp.stop_test_input();
                             sp.device.select(DeviceEngine::Hex, &wake);
                         }
                     }),
