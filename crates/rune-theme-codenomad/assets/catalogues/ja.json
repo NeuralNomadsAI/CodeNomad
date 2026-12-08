@@ -619,6 +619,7 @@
   "instanceShell.automations.status.active": "有効",
   "instanceShell.automations.status.done": "完了",
   "instanceShell.automations.status.paused": "一時停止中",
+  "instanceShell.automations.status.running": "実行中",
   "instanceShell.automations.tooltip.lastRun": "前回: {date}",
   "instanceShell.automations.tooltip.nextRun": "次回: {date}",
   "instanceShell.automations.trigger.at": "指定時刻 {value}",

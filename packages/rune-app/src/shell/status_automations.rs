@@ -32,6 +32,7 @@ const DUE_REFRESH_GRACE_MS: f64 = 1_500.0;
 const DUE_REFRESH_RETRY_MS: f64 = 5_000.0;
 const DUE_REFRESH_MAX_ATTEMPTS: u8 = 3;
 const SHELL_EXIT_SETTLE_MS: f64 = 1_500.0;
+const RUNNING_REFRESH_MS: f64 = 2_000.0;
 
 type ReadFlight = (Sender<()>, Receiver<ListOutcome>, Option<String>);
 
@@ -49,6 +50,7 @@ pub(crate) struct AutomationsPanel {
     due_refresh_next_wall_ms: Option<f64>,
     shell_exit_pending: Option<String>,
     shell_settle_at_ms: Option<f64>,
+    running_refresh_at_ms: Option<f64>,
     read: Option<ReadFlight>,
     mutations: Vec<(String, Action, Receiver<MutationOutcome>)>,
     clearing_done: Option<Receiver<DeleteDoneOutcome>>,
@@ -77,6 +79,7 @@ impl Default for AutomationsPanel {
             due_refresh_next_wall_ms: None,
             shell_exit_pending: None,
             shell_settle_at_ms: None,
+            running_refresh_at_ms: None,
             read: None,
             mutations: Vec::new(),
             clearing_done: None,
@@ -502,6 +505,9 @@ impl AutomationsPanel {
             if !self.dirty {
                 self.schedule_due_refresh(wall_ms, tx);
             }
+            if !self.dirty {
+                self.schedule_running_refresh(wall_ms, tx);
+            }
         }
 
         if self.visible
@@ -552,6 +558,24 @@ impl AutomationsPanel {
             self.dirty = true;
         } else {
             let wait_ms = (target_ms - wall_ms).clamp(50.0, SHELL_EXIT_SETTLE_MS);
+            tx.wake_after(std::time::Duration::from_millis(wait_ms.ceil() as u64));
+        }
+    }
+
+    /// Rereads the list while a run is in progress, so its outcome appears once it finishes.
+    fn schedule_running_refresh(&mut self, wall_ms: f64, tx: &mut Tx) {
+        if !self.items.iter().any(|item| item.running) {
+            self.running_refresh_at_ms = None;
+            return;
+        }
+        let target_ms = *self
+            .running_refresh_at_ms
+            .get_or_insert(wall_ms + RUNNING_REFRESH_MS);
+        if wall_ms >= target_ms {
+            self.running_refresh_at_ms = None;
+            self.dirty = true;
+        } else {
+            let wait_ms = (target_ms - wall_ms).clamp(50.0, RUNNING_REFRESH_MS);
             tx.wake_after(std::time::Duration::from_millis(wait_ms.ceil() as u64));
         }
     }
@@ -745,7 +769,11 @@ fn render_row(
     let name = bounded_text(&item.name, NAME_DISPLAY_LIMIT);
     let meta = format_meta(item, loc);
     let tooltip = format_tooltip(item, loc);
-    let status_label = t(item.status.i18n_key());
+    let status_label = t(if item.running {
+        "instanceShell.automations.status.running"
+    } else {
+        item.status.i18n_key()
+    });
     let tone = badge_tone(item);
 
     let detail_id = id.clone();
@@ -762,6 +790,7 @@ fn render_row(
     };
 
     let run_action = (panel.can_run_now
+        && !item.running
         && item.status == AutomationStatus::Active
         && !item.trigger.is_event())
     .then(|| {
@@ -1220,6 +1249,7 @@ mod tests {
             last_output: None,
             expires: None,
             state_json: None,
+            running: false,
             created_at: 1000.0,
             updated_at: 1000.0,
         }
@@ -1371,6 +1401,7 @@ mod tests {
             last_output: last_output.map(str::to_owned),
             expires: None,
             state_json: None,
+            running: false,
             created_at: 1000.0,
             updated_at: 1000.0,
         }

@@ -8,7 +8,7 @@ Browser and mobile access do not move execution off the host.
 
 1. Extract the complete server archive, or [build from source](support.md#build-from-source) and place `public/` (WebAssembly UI) and `plugins/` (bundled OpenCode plugins) beside `codenomad-rs`. No Node.js runtime is required on the host to run `codenomad-rs`.
 2. Put Git on the **backend process's PATH**. Git inside WSL alone does not satisfy a Windows backend.
-3. Install or select OpenCode: **2.4.2** is the required minimum (**2.4.5** recommended). See [OpenCode setup](opencode.md).
+3. Install or select OpenCode: **2.4.2** is the required minimum (**2.4.6** recommended). See [OpenCode setup](opencode.md).
 4. Choose the folder from which to start the server, or pass `--workspace-root` explicitly.
 
 Without Git, conversations remain available only in the explicitly opened physical folder; Git and worktree operations fail. Install Git and restart the backend after a PATH change. A workspace root limits opening/browsing, not agent execution: see [Security](security.md).

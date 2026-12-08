@@ -619,6 +619,7 @@
   "instanceShell.automations.status.active": "Etkin",
   "instanceShell.automations.status.done": "Tamamlandı",
   "instanceShell.automations.status.paused": "Duraklatıldı",
+  "instanceShell.automations.status.running": "Çalışıyor",
   "instanceShell.automations.tooltip.lastRun": "Son: {date}",
   "instanceShell.automations.tooltip.nextRun": "Sonraki: {date}",
   "instanceShell.automations.trigger.at": "{value} zamanında",

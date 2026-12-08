@@ -8,7 +8,7 @@
 
 1. पूरा सर्भर आर्काइभ खोल्नुहोस्, वा [स्रोतबाट सर्भर बनाउनुहोस्](support.md#build-from-source) र `public/` (WebAssembly इन्टरफेस) तथा `plugins/` (सँगै आउने OpenCode प्लगइनहरू) लाई `codenomad-rs` सँगै राख्नुहोस्। `codenomad-rs` चलाउन होस्टमा Node.js रनटाइम आवश्यक पर्दैन।
 2. Git लाई **backend प्रक्रियाको PATH** मा राख्नुहोस्। WSL भित्रको Git मात्र Windows backend का लागि पुग्दैन।
-3. OpenCode स्थापना वा चयन गर्नुहोस्: आवश्यक न्यूनतम **2.4.2** (**2.4.5** सिफारिस)। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
+3. OpenCode स्थापना वा चयन गर्नुहोस्: आवश्यक न्यूनतम **2.4.2** (**2.4.6** सिफारिस)। [OpenCode सेटअप](opencode.md) हेर्नुहोस्।
 4. server सुरु गर्ने फोल्डर रोज्नुहोस्, वा `--workspace-root` स्पष्ट दिनुहोस्।
 
 Git बिना स्पष्ट खोलिएको physical folder मा मात्र कुराकानी उपलब्ध हुन्छन्; Git र worktree कार्य असफल हुन्छन्। Git स्थापना र PATH परिवर्तनपछि backend restart गर्नुहोस्। workspace root ले opening/browsing सीमित गर्छ, agent execution होइन: [सुरक्षा](security.md) हेर्नुहोस्।

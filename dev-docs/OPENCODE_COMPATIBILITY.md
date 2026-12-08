@@ -2,7 +2,7 @@
 
 ## Qualification policy
 
-The minimum is **2.4.2** (`packages/server-rs/src/opencode/admission.rs`), with **2.4.5** recommended (`packages/server-rs/src/opencode/update.rs`). The bundled plugins pin OpenCode client/schema/plugin **2.4.5** and Effect **4.1.0** in `packages/opencode-plugins/package.json`. Admission checks authenticated runtime contracts independently of these pins. See [runtime setup](OPENCODE_RUNTIME_SETUP.md#admission).
+The minimum is **2.4.2** (`packages/server-rs/src/opencode/admission.rs`), with **2.4.6** recommended (`packages/server-rs/src/opencode/update.rs`). The bundled plugins pin OpenCode client/schema/plugin **2.4.6** and Effect **4.1.0** in `packages/opencode-plugins/package.json`. Admission checks authenticated runtime contracts independently of these pins. See [runtime setup](OPENCODE_RUNTIME_SETUP.md#admission).
 
 The minimum covers background subagent results, native image generation in Code Mode, replay, JavaScript job ordering, native Mission Automations, browser tool permission checks and native family-cascading `Session.move`. The placement broker uses that cascade for same-Location descendants (`packages/server-rs/src/worktrees/linked/placement.rs` and `packages/server-rs/src/worktrees/linked_move_tests.rs`). `packages/opencode-plugins/src/opencode/runtime-support.ts` records the upstream contract references and `runtime-version-fixture.ts` supplies test versions. Qualify changes against the minimum and `@opencode/cli@latest`. Compare exact published packages and an authenticated isolated `/openapi.json`; retain qualification results in the PR and CI. Optional capabilities use their consumed API shape, such as `POST /api/experimental/automation/{automationID}/run`.
 

@@ -619,6 +619,7 @@
   "instanceShell.automations.status.active": "Active",
   "instanceShell.automations.status.done": "Terminée",
   "instanceShell.automations.status.paused": "En pause",
+  "instanceShell.automations.status.running": "En cours",
   "instanceShell.automations.tooltip.lastRun": "Dernière : {date}",
   "instanceShell.automations.tooltip.nextRun": "Prochaine : {date}",
   "instanceShell.automations.trigger.at": "À {value}",

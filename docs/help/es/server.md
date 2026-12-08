@@ -8,7 +8,7 @@ El acceso desde navegador y móvil no traslada la ejecución fuera del anfitrió
 
 1. Extrae el archivo completo del servidor o [compílalo desde el código fuente](support.md#build-from-source) y coloca `public/` (interfaz WebAssembly) y `plugins/` (complementos incluidos de OpenCode) junto a `codenomad-rs`. No se requiere ningún entorno Node.js en el anfitrión para ejecutar `codenomad-rs`.
 2. Pon Git en el **PATH del proceso del backend**. Git solo dentro de WSL no satisface a un backend Windows.
-3. Instala o selecciona OpenCode: **2.4.2** es el mínimo requerido (**2.4.5** recomendada). Consulta [configuración de OpenCode](opencode.md).
+3. Instala o selecciona OpenCode: **2.4.2** es el mínimo requerido (**2.4.6** recomendada). Consulta [configuración de OpenCode](opencode.md).
 4. Elige la carpeta desde la que iniciar el servidor o pasa `--workspace-root` explícitamente.
 
 Sin Git, las conversaciones siguen disponibles solo en la carpeta física abierta explícitamente; las operaciones Git y worktree fallan. Instala Git y reinicia el backend tras cambiar PATH. Una raíz de espacio de trabajo limita la apertura/exploración, no la ejecución del agente: consulta [Seguridad](security.md).

@@ -145,6 +145,8 @@ pub struct SessionAutomation {
     pub last_output: Option<String>,
     pub expires: Option<f64>,
     pub state_json: Option<String>,
+    /// A run is in progress (OpenCode 2.4.6 and later report it).
+    pub running: bool,
     pub created_at: f64,
     pub updated_at: f64,
 }
@@ -507,6 +509,7 @@ pub fn parse_automation(value: &Value) -> Option<SessionAutomation> {
         last_output: value["lastOutput"].as_str().map(str::to_owned),
         expires: value["expires"].as_f64().filter(|n| n.is_finite()),
         state_json: value["stateJson"].as_str().map(str::to_owned),
+        running: value["running"].as_bool().unwrap_or(false),
         created_at,
         updated_at,
     })

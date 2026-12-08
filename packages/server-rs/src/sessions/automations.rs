@@ -189,6 +189,9 @@ fn project_automation(raw: &Value) -> Option<Projected> {
     if let Some(v) = epoch_millis(raw.get("expires")) {
         out.insert("expires".into(), json!(v));
     }
+    if raw["running"].as_bool() == Some(true) {
+        out.insert("running".into(), json!(true));
+    }
     if let Some(state) = raw.get("state").filter(|v| !v.is_null())
         && let Ok(encoded) = serde_json::to_string_pretty(state)
     {

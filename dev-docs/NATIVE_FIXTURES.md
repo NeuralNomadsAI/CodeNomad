@@ -140,11 +140,11 @@ node scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-bin
 `RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
 With `CARGO_TARGET_DIR` set, both debug binaries are read from that directory.
 Otherwise the server uses `packages/server-rs/target/debug` and the launcher uses
-`target/debug` at the checkout root. Install the OpenCode 2.4.5 platform package in
+`target/debug` at the checkout root. Install the OpenCode 2.4.6 platform package in
 a private prefix and pass its native executable. For Windows x64:
 
 ```sh
-npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.4.5
+npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.4.6
 ```
 
 Use `<private-prefix>/node_modules/@opencode/cli-windows-x64/bin/opencode.exe`.
@@ -169,7 +169,7 @@ After building the server, launcher and bundled plugins, run each script with
 
 | Script | Coverage |
 |---|---|
-| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.4.5 in separate private prefixes. |
+| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.4.6 in separate private prefixes. |
 | `test:mission-document-native` | Prepared document, creation receipt, and authenticated exactly-once Play. |
 | `test:missions-activation-native` | Global plugin controls, two Locations, and tool visibility in one existing conversation. |
 | `test:missions-native-family-control` | Depth-three Pause, Play and Stop with parked native child results. |
