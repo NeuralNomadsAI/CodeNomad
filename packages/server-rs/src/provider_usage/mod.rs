@@ -483,7 +483,12 @@ async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Re
             owned.provider(requested).await.ok()
         };
         if p.id == "claude-code" {
-            auth["claude-code"] = subscriptions::claude_host(app).await.map_err(|_| Refusal::Unavailable)?;
+            // Only the running daemon can establish the account. Profile edits apply to a
+            // subsequent launch, and a host login can differ from the daemon's environment.
+            auth = match info.as_ref().and_then(|provider| text(&provider["integrationID"])) {
+                Some(id @ ("claude-agent" | "claude-code")) => json!({"claude-code":auth[id]}),
+                _ => json!({}),
+            };
         }
         if p.id == "opencode-go" {
             let info = info.as_ref().filter(|p| p["id"] == "opencode-go" || p["canonical"] == "opencode-go");

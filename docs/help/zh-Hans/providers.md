@@ -64,7 +64,7 @@ Google 的 [Antigravity 常见问题](https://antigravity.google/docs/faq/)指�
 
 OpenAI 不为某一种 ChatGPT 登录方式提供用量：此时用量面板会说明这一点，而不显示配额窗口。选择[查看 ChatGPT 用量](https://chatgpt.com/settings/usage)，即可在 ChatGPT 中查看应用用量，并管理应用对您的套餐和额度的访问。
 
-通过 `anthropic`/`claude` 使用 Claude 时，采用 OpenCode 的 Anthropic OAuth。OpenCode 的 **Claude Agent** 提供商（`claude-agent`）和 `claude-code` 提供商使用守护进程主机上的 Claude Code 登录，包括其 WSL 发行版：先用 `CLAUDE_CODE_OAUTH_TOKEN`，再用已存储登录，文件存储由 `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` 或 `~/.claude` 决定；本地 macOS 可使用钥匙串。
+通过 `anthropic`/`claude` 使用 Claude 时，采用 OpenCode 的 Anthropic OAuth。对于 **Claude Agent**（`claude-agent`）和 `claude-code`，运行中的 OpenCode 服务报告该集成的活动 OAuth 账户时，才会显示用量。
 
 OpenRouter 的 **密钥限额** 显示密钥支出上限及其剩余美元金额；没有支出上限的密钥不显示此行。用量使用提供商配置的 `baseURL`（保留路径前缀），未配置时使用 `https://openrouter.ai/api/v1`。请使用不含凭据、显式端口、查询或片段的公共 HTTPS 主机名；IP 地址和 localhost 会被拒绝。URL 无效或网关不支持 `/key` 时，用量不可用；密钥仅发送至配置的目标，重定向会被拒绝。
 

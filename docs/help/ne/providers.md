@@ -64,7 +64,7 @@ Console जडान त्रुटि (401 वा 403) आएमा **से�
 
 OpenAI ले एउटा ChatGPT sign-in विधिका लागि usage दिँदैन: त्यसमा **प्रयोग** ले quota window देखाउनुको सट्टा त्यही बताउँछ। ChatGPT मा एपहरूको प्रयोग हेर्न र आफ्नो योजना तथा क्रेडिटमा तिनको पहुँच व्यवस्थापन गर्न [ChatGPT को प्रयोग हेर्नुहोस्](https://chatgpt.com/settings/usage) रोज्नुहोस्।
 
-`anthropic`/`claude` मार्फत Claude ले OpenCode को Anthropic OAuth प्रयोग गर्छ। OpenCode को **Claude Agent** provider (`claude-agent`) र `claude-code` provider ले daemon होस्टको Claude Code login, त्यसको WSL वितरणसमेत, प्रयोग गर्छ: `CLAUDE_CODE_OAUTH_TOKEN`, त्यसपछि सुरक्षित login; `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` वा `~/.claude` ले फाइल भण्डारण निर्धारण गर्छन्; स्थानीय macOS ले Keychain प्रयोग गर्न सक्छ।
+`anthropic`/`claude` मार्फत Claude ले OpenCode को Anthropic OAuth प्रयोग गर्छ। **Claude Agent** (`claude-agent`) र `claude-code` को प्रयोग विवरण चलिरहेको OpenCode सेवाले एकीकरणको सक्रिय OAuth खाता जनाएको बेला उपलब्ध हुन्छ।
 
 OpenRouter को **कुञ्जीको सीमा** ले कुञ्जीको खर्च सीमाको तुलनामा बाँकी USD रकम देखाउँछ; सीमा नभएको कुञ्जीमा यो पङ्क्ति हुँदैन। प्रयोगले प्रदायकको कन्फिगर गरिएको `baseURL` र त्यसको पथ उपसर्ग प्रयोग गर्छ; नभएमा `https://openrouter.ai/api/v1` प्रयोग गर्छ। लगइन विवरण, स्पष्ट पोर्ट, क्वेरी वा फ्र्याग्मेन्टबिनाको सार्वजनिक HTTPS होस्टनाम प्रयोग गर्नुहोस्; IP ठेगाना र localhost अस्वीकार गरिन्छ। अमान्य URL वा `/key` नभएको गेटवेमा प्रयोग उपलब्ध हुँदैन; कुञ्जी कन्फिगर गरिएको गन्तव्यमै रहन्छ र रिडाइरेक्ट अस्वीकार गरिन्छ।
 

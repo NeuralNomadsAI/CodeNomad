@@ -64,7 +64,7 @@ L’utilisation gratuite et les compteurs Console payants servent uniquement à 
 
 OpenAI ne fournit pas l’utilisation pour l’une des méthodes de connexion ChatGPT : Utilisation l’indique au lieu d’afficher les fenêtres de quota. Choisissez [Consulter l’utilisation ChatGPT](https://chatgpt.com/settings/usage) pour consulter l’utilisation des applications et gérer leur accès à votre forfait et à vos crédits dans ChatGPT.
 
-Claude via `anthropic`/`claude` utilise l’OAuth Anthropic d’OpenCode. Le fournisseur **Claude Agent** d’OpenCode (`claude-agent`) et le fournisseur `claude-code` utilisent la connexion Claude Code sur l’hôte du démon, y compris sa distribution WSL : `CLAUDE_CODE_OAUTH_TOKEN`, puis la connexion enregistrée, avec `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` ou `~/.claude` déterminant le stockage fichier ; macOS local peut utiliser le Trousseau.
+Claude via `anthropic`/`claude` utilise l’OAuth Anthropic d’OpenCode. Pour **Claude Agent** (`claude-agent`) et `claude-code`, les données d’utilisation sont disponibles lorsque le service OpenCode en cours d’exécution indique le compte OAuth actif de l’intégration.
 
 Pour OpenRouter, **Plafond de la clé** affiche le montant restant en USD par rapport au plafond de dépenses de la clé ; une clé sans plafond n’a pas cette ligne. L’utilisation emploie le `baseURL` configuré du fournisseur, préfixe de chemin compris, ou `https://openrouter.ai/api/v1` s’il est absent. Utilisez un nom d’hôte HTTPS public sans identifiants, port explicite, paramètres ni fragment ; les adresses IP et localhost sont refusés. Une URL invalide ou une passerelle sans `/key` rend la lecture indisponible ; la clé reste à la destination configurée et les redirections sont refusées.
 

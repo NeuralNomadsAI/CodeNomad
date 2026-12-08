@@ -24,6 +24,10 @@ never persisted as a catalog.
 
 ## Supported integrations
 
+Claude Code Usage uses an active OAuth credential reported by the running
+daemon for the provider's integration. If the daemon cannot identify that
+account, quota is unavailable.
+
 `provider-accounts/adapters.ts` is the selection-adapter registry, keyed by
 native integration ID (models.dev providers use their provider ID; plugins
 declare their own). Each adapter projects one explicit, possibly inactive,
