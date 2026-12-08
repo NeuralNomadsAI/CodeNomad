@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use crate::{App, Shared, shared::panic_guard::Lock};
 
+#[cfg(test)]
+mod close_tests;
+
 /// A session's directory from its last located event or native read (TS `sessionLocations`).
 const LOCATION_TTL: Duration = Duration::from_secs(2);
 /// Bound for PTY/shell/form location caches (no TTL, matching TS `ptyLocations`/`shellLocations`/`formLocations`:

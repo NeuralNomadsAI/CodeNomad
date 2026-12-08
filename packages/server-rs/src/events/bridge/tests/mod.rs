@@ -274,7 +274,7 @@ fn integration_event_filter_sanitizes_rpc_and_preserves_integration_updated() {
     }
 }
 
-fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {
+pub(super) fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {
     let mut out = Vec::new();
     while let crate::events::hub::Next::Frame(text) = app.events.pop(sub) {
         out.push(serde_json::from_str(&text).unwrap());
