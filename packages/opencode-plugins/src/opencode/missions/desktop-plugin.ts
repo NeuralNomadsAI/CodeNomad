@@ -54,11 +54,12 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
         await (next ? ctx.storage.set(registered, true) : ctx.storage.remove(registered)).catch(() => undefined)
       }
       // Prepared and paused Missions wait for a person: only a running one resumes by itself.
-      let resumable = marked && await journal.snapshot().then(snapshot => snapshot.missions.some(mission => mission.status === "active" && missionIsRunning(mission)), () => false)
+      // A transient snapshot failure keeps the marker rather than permanently disabling restart re-registration.
+      let resumable = marked && await journal.snapshot().then(snapshot => snapshot.missions.some(mission => mission.status === "active" && missionIsRunning(mission)), () => true)
       if (!resumable) await mark(false)
       // Without a CodeNomad backend claiming the coordinator, the plugin sends through its own session API.
       const start: NonNullable<MissionInputTransport["lifecycle"]> = async (coordinatorID, input) => {
-        const mission = (await core?.snapshot())?.missions.find(mission => mission.id === input.missionID), operation = mission?.control
+        const mission = (await core?.mission(input.missionID))?.mission, operation = mission?.control
         if (!mission || mission.coordinatorSessionId !== coordinatorID || operation?.id !== input.operationID || operation.action !== "start"
           || !operation.pending.includes(input.sessionID)) throw new Error("Mission controls unavailable")
         const route = missionActorResumeInput(mission.id, operation.id, input.sessionID, coordinatorID)
@@ -117,6 +118,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
       const calendar = await registerMissionCalendarTool(ctx, async work => {
         runs++
         try {
+          await presence.reconcile()
           for (let pass = 0; !core && pass < 2; pass++) await presence.reconcile()
           if (!core) throw new Error("mission-calendar-unavailable")
           return await work()

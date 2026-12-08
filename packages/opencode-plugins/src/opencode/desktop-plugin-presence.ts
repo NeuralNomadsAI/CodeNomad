@@ -274,7 +274,7 @@ export async function followPresence(
           if (stopped || !dispose) throw new Error("Pruning readiness scope disposed")
         })
       }
-      if (dispose && (stopped || (!active && !await retainWithoutPresence()))) {
+      if (dispose && (stopped || (!active && !await retainWithoutPresence() && !registerWithoutPresence()))) {
         await readiness?.close()
         readiness = undefined
         await dispose()

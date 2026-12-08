@@ -81,3 +81,36 @@ test("a project that never had a calendar lists none, and has none to pause or d
   await assert.rejects(f.calendars.delete("cal_sync"), MissionCalendarMissing)
   assert.deepEqual(f.calls, [], "listing creates nothing")
 })
+
+test("a pause failure during save rolls back newly created rules without leaving active duplicates", async () => {
+  const f = fixture()
+  await f.calendars.save("cal_sync", [f.rule("0 9 * * *", "cal_sync")])
+  await f.calendars.pause("cal_sync")
+  const originalPause = (f.calendars as unknown)
+  void originalPause
+  // Rebuild with failing pause on the newly created rule.
+  const rows: any[] = [
+    { id: "aut_1", sessionID: f.calendars.carrier, tz: "UTC", status: "paused", runCount: 0, ...f.rule("0 9 * * *", "cal_sync") },
+  ]
+  const sessions = new Map([[f.calendars.carrier, { id: f.calendars.carrier, location: { directory: "d:/project/" }, metadata: { [MISSION_CALENDAR_CARRIER]: { version: 1 } } }]])
+  let next = 1
+  const client = {
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => { const found = sessions.get(sessionID); if (!found) throw new Error("not found"); return found },
+      create: async () => assert.fail("existing carrier should be reused across path separator/casing variants"),
+    },
+    experimental: { automation: {
+      list: async () => rows.map(row => ({ ...row })),
+      create: async (input: any) => { const row = { id: `aut_${++next}`, tz: "UTC", status: "active", runCount: 0, ...input }; rows.push(row); return row },
+      pause: async () => { throw new Error("pause failed") },
+      resume: async () => {},
+      delete: async ({ automationID }: { automationID: string }) => {
+        const idx = rows.findIndex(row => row.id === automationID)
+        if (idx >= 0) rows.splice(idx, 1)
+      },
+    } },
+  }
+  const calendars = missionCalendars(client as never, { directory: process.platform === "win32" ? "D:\\project" : "d:/project" }, "project")
+  await assert.rejects(calendars.save("cal_sync", [f.rule("0 10 * * *", "cal_sync")], true), /pause failed/)
+  assert.deepEqual(rows.map(row => [row.id, row.status]), [["aut_1", "paused"]], "created rule rolled back and previous paused rule intact")
+})

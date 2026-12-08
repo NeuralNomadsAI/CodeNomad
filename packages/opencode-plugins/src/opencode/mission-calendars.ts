@@ -24,6 +24,14 @@ export type MissionCalendarView = {
 }
 
 const TITLE = "Mission calendars"
+function sameDirectory(left: string, right: string): boolean {
+  const normalize = (value: string) => {
+    const trimmed = value.replace(/[\\/]+$/, "")
+    const normalized = process.platform === "win32" ? trimmed.replace(/\//g, "\\").toLowerCase() : trimmed
+    return normalized || value
+  }
+  return normalize(left) === normalize(right)
+}
 function last(info: AutomationInfo): MissionCalendarLast | undefined {
   const text = (info.state as { last?: unknown } | null | undefined)?.last
   if (typeof text !== "string") return undefined
@@ -61,7 +69,7 @@ export function missionCalendars(client: Client, location: { directory: string; 
   const ensureCarrier = async () => {
     const existing = await client.session.get({ sessionID: carrier }, options).catch(() => undefined)
     if (existing) {
-      if (!existing.metadata?.[MISSION_CALENDAR_CARRIER] || existing.location.directory !== location.directory) throw new Error("Mission calendar carrier differs")
+      if (!existing.metadata?.[MISSION_CALENDAR_CARRIER] || !sameDirectory(existing.location.directory, location.directory)) throw new Error("Mission calendar carrier differs")
       return
     }
     await client.session.create({ id: carrier, title: TITLE, location: { directory: location.directory },
@@ -93,18 +101,26 @@ export function missionCalendars(client: Client, location: { directory: string; 
       if (!automations.length) throw new Error("Mission calendar needs a rule")
       await ensureCarrier()
       const previous = (await own()).filter(info => calendarOf(info) === calendar), created: string[] = []
+      const shouldPause = previous.length ? previous.every(info => info.status !== "active") : paused
       try {
-        for (const automation of automations) created.push((await client.experimental.automation.create({ sessionID: carrier, directory: location.directory,
-          name: automation.name, trigger: automation.trigger, action: automation.action as never }, options)).id)
+        for (const automation of automations) {
+          const id = (await client.experimental.automation.create({ sessionID: carrier, directory: location.directory,
+            name: automation.name, trigger: automation.trigger, action: automation.action as never }, options)).id
+          created.push(id)
+          // A paused calendar stays paused through an edit; pause inside rollback so a pause failure cleans up.
+          if (shouldPause) await client.experimental.automation.pause({ automationID: id }, options)
+        }
       } catch (error) {
         // Nothing half-made stays: the previous rules were not touched yet.
         await Promise.allSettled(created.map(automationID => client.experimental.automation.delete({ automationID }, options)))
         throw error
       }
-      // A paused calendar stays paused through an edit.
-      if (previous.length ? previous.every(info => info.status !== "active") : paused)
-        for (const automationID of created) await client.experimental.automation.pause({ automationID }, options)
-      for (const info of previous) await client.experimental.automation.delete({ automationID: info.id }, options)
+      let firstDeleteError: unknown
+      for (const info of previous) {
+        try { await client.experimental.automation.delete({ automationID: info.id }, options) }
+        catch (error) { firstDeleteError ??= error }
+      }
+      if (firstDeleteError !== undefined) throw firstDeleteError
     },
     async pause(calendar: string): Promise<void> {
       for (const info of await members(calendar)) if (info.status === "active") await client.experimental.automation.pause({ automationID: info.id }, options)

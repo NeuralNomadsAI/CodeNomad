@@ -192,7 +192,9 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
     // The run already launched: only its start may be left to finish.
     const current = (await control.mission(launched!.missionID)).mission
     if (current) return finishLaunch(current, "launched")
-    launched = undefined
+    launched = { ...launched!, outcome: "removed" }
+    await save()
+    return answer("launched", "removed")
   }
   if (launched && !launched.placeholder && !launched.outcome) {
     const previous = (await control.mission(launched.missionID)).mission

@@ -15,6 +15,7 @@ import {
   type CoordinatorGoalReconcileResult,
   type LiveCoordinatorGoal,
 } from "../../missions/coordinator-goal"
+import { runMissionExclusive } from "../../missions/exclusive"
 import { MissionJournal, stableToken, type MissionStorage } from "../../missions/journal"
 import type { MissionJsonValue, MissionMap } from "../../missions/model"
 import { missionAutomationService, readMissionAutomation } from "./native-mission-automation"
@@ -133,7 +134,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
   const needsWatchdog = (mission: Pick<MissionMap, "coordinatorGoal" | "status" | "runState"> | undefined): boolean =>
     Boolean(mission?.coordinatorGoal && mission.status === "active" && mission.runState !== "stopped" && mission.runState !== "prepared")
 
-  const syncWatchdog = (shouldExist: boolean) => Effect.gen(function* () {
+  const syncWatchdogInner = (shouldExist: boolean) => Effect.gen(function* () {
     const graph = yield* Effect.context<never>()
     const found = Context.getOption(graph, missionAutomationService)
     if (Option.isNone(found)) return
@@ -145,7 +146,9 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
 
     const existingList = yield* Effect.suspend(() => automations.list({ sessionID: carrierSessionID })).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.toType(Automation.Info)).check(Schema.isMaxLength(16)))),
-      Effect.catch(() => Effect.succeed([] as const)),
+      Effect.catch(error => missingTag(error, "Session.NotFoundError") || missingTag(error, "SessionNotFoundError")
+        ? Effect.succeed([] as const)
+        : Effect.fail(error)),
     )
     const owned = existingList.filter(item =>
       item.sessionID === carrierSessionID
@@ -195,6 +198,9 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
     yield* Effect.suspend(() => automations.create(input)).pipe(Effect.flatMap(readMissionAutomation))
   }).pipe(Effect.catch(() => Effect.void))
 
+  const syncWatchdog = (shouldExist: boolean): Promise<void> =>
+    runMissionExclusive(`coordinator-goal-watchdog:${projectToken}`, () => runEffect(syncWatchdogInner(shouldExist)))
+
   const hasAnyActiveGoalMission = async (): Promise<boolean> => {
     const storage = missionStorage()
     const prefix = coordinatorGoalRecordPrefix(projectToken)
@@ -219,7 +225,10 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
     return false
   }
 
-  const reconcileMissionMap = async (mission: MissionMap): Promise<CoordinatorGoalReconcileResult | undefined> => {
+  const reconcileMissionMap = async (
+    mission: MissionMap,
+    syncWatchdogOnChange = true,
+  ): Promise<CoordinatorGoalReconcileResult | undefined> => {
     if (!active || !mission.coordinatorGoal) return undefined
     const storage = missionStorage()
     const result = await reconcileCoordinatorGoal(mission, {
@@ -230,10 +239,12 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
       readGoal,
       runGoalCommand,
     })
-    if (needsWatchdog(mission)) {
-      await runEffect(syncWatchdog(true))
-    } else if (mission.status !== "active" || mission.runState === "stopped") {
-      if (!(await hasAnyActiveGoalMission())) await runEffect(syncWatchdog(false))
+    if (syncWatchdogOnChange) {
+      if (needsWatchdog(mission)) {
+        await syncWatchdog(true)
+      } else if (mission.status !== "active" || mission.runState === "stopped") {
+        if (!(await hasAnyActiveGoalMission())) await syncWatchdog(false)
+      }
     }
     return result
   }
@@ -286,10 +297,10 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
       }
       if (!view.mission.coordinatorGoal) continue
       if (needsWatchdog(view.mission)) activeCount++
-      const result = await reconcileMissionMap(view.mission).catch(() => undefined)
+      const result = await reconcileMissionMap(view.mission, false).catch(() => undefined)
       if (result && result.decision.kind !== "noop") reconciled++
     }
-    await runEffect(syncWatchdog(activeCount > 0))
+    await syncWatchdog(activeCount > 0)
     return reconciled
   }
 
@@ -297,7 +308,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
     if (!active) return
     const storage = missionStorage()
     await storage.remove?.(coordinatorGoalRecordKey(projectToken, missionID)).catch(() => undefined)
-    if (!(await hasAnyActiveGoalMission())) await runEffect(syncWatchdog(false))
+    if (!(await hasAnyActiveGoalMission())) await syncWatchdog(false)
   }
 
   // Register the unattended Code Mode watchdog tool.
@@ -324,31 +335,42 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
   }))
 
   // Observe live `rpc.opencode.goal.changed` events to adopt queued arming IDs and clear
-  // stale mission-pause markers without polling.
-  const eventFiber = yield* Effect.forkScoped(
-    goalRpc.events.subscribe("changed").pipe(
-      Stream.runForEach(event => Effect.promise(async () => {
-        if (!active) return
-        const sessionID = event?.data?.sessionID
-        if (typeof sessionID !== "string" || !sessionID) return
-        const storage = missionStorage()
-        const prefix = coordinatorGoalRecordPrefix(projectToken)
-        let after: string | undefined
-        do {
-          const page = await storage.scan({ prefix, after, limit: WATCHDOG_SCAN_LIMIT })
-          for (const entry of page.entries) {
-            const record = parseCoordinatorGoalRecord(entry.value)
-            if (record && record.sessionID === sessionID) {
-              await reconcileMission(record.missionID).catch(() => undefined)
-              return
+  // stale mission-pause markers without polling. Retry briefly at startup if `/goal` registers later.
+  const eventFiber = yield* Effect.forkScoped(Effect.gen(function* () {
+    for (let attempt = 0; active && attempt < 6; attempt++) {
+      let failedUnavailable = false
+      yield* goalRpc.events.subscribe("changed").pipe(
+        Stream.runForEach(event => Effect.promise(async () => {
+          if (!active) return
+          const sessionID = event?.data?.sessionID
+          if (typeof sessionID !== "string" || !sessionID) return
+          const storage = missionStorage()
+          const prefix = coordinatorGoalRecordPrefix(projectToken)
+          let after: string | undefined
+          const matching: string[] = []
+          do {
+            const page = await storage.scan({ prefix, after, limit: WATCHDOG_SCAN_LIMIT })
+            for (const entry of page.entries) {
+              const record = parseCoordinatorGoalRecord(entry.value)
+              if (record && record.sessionID === sessionID) matching.push(record.missionID)
             }
+            after = page.next
+          } while (after)
+          for (const missionID of matching) {
+            if (!active) return
+            await reconcileMission(missionID).catch(() => undefined)
           }
-          after = page.next
-        } while (after)
-      })),
-      Effect.catch(() => Effect.void),
-    ),
-  )
+        })),
+        Effect.catch(error => {
+          failedUnavailable = !!error && typeof error === "object" && "_tag" in error && error._tag === "RpcError"
+            && "type" in error && error.type === "rpc.unavailable"
+          return Effect.void
+        }),
+      )
+      if (!failedUnavailable || !active) break
+      yield* Effect.sleep("500 millis")
+    }
+  }))
   yield* Effect.addFinalizer(() => Fiber.interrupt(eventFiber).pipe(Effect.ignore))
 
   return {

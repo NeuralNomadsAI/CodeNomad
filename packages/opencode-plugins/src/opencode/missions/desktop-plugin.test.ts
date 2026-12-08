@@ -88,3 +88,67 @@ test("the calendar tool accepts only an Automation run of a calendar carrier", a
     await assert.rejects(run("ses_carrier", "msg_aut_01ABC_1_send"), /^Error: mission-calendar-caller$/)
   } finally { await cleanup?.(); await rm(directory, { recursive: true, force: true }) }
 })
+
+test("transient snapshot error at boot retains registered-v1 instead of clearing it", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "opencode", "missions-boot-transient-"))
+  const removed: string[] = [], registration = { dispose: async () => {} }
+  let registeredRpc = 0
+  const cleanup = await desktopPlugin(directory).setup({
+    location: { directory, project: { id: "project", canonical: directory } },
+    storage: {
+      get: async (key: string) => key.startsWith("codenomad-missions/registered-v1/") ? true : undefined,
+      set: async () => {},
+      remove: async (key: string) => { removed.push(key) },
+      scan: async () => { throw new Error("transient storage busy") },
+    },
+    session: { hook: async () => registration },
+    rpc: { register: async () => { registeredRpc++; return { ...registration, events: { emit: async () => {} } } } },
+    tool: { transform: async () => registration },
+  } as never)
+  try {
+    assert.equal(removed.filter(key => key.startsWith("codenomad-missions/registered-v1/")).length, 0)
+    assert.equal(registeredRpc, 1, "transient boot read error keeps restart registration active")
+  } finally { await cleanup?.(); await rm(directory, { recursive: true, force: true }) }
+})
+
+test("presence teardown aborts dispose when registerWithoutPresence activates mid-check", async () => {
+  const { followPresence } = await import("../desktop-plugin-presence")
+  const directory = await mkdtemp(path.join(os.tmpdir(), "opencode", "missions-presence-race-"))
+  let registered = 0, disposed = 0, needWork = true, blockRetain = false
+  let releaseRetain!: (value: boolean) => void
+  let onRetain!: () => void
+  const retainWaiting = new Promise<void>(resolve => { onRetain = resolve })
+  const stop = await followPresence(
+    directory,
+    async () => {
+      registered++
+      return async () => { disposed++ }
+    },
+    () => {},
+    async () => {
+      if (!blockRetain) return true
+      onRetain()
+      return await new Promise<boolean>(resolve => { releaseRetain = resolve })
+    },
+    undefined,
+    () => needWork,
+  )
+  try {
+    assert.equal(registered, 1)
+    assert.equal(disposed, 0)
+    needWork = false
+    blockRetain = true
+    const reconcilePromise = stop.reconcile()
+    await retainWaiting
+    // A calendar step arrives while retainWithoutPresence is still in flight.
+    needWork = true
+    releaseRetain(false)
+    await reconcilePromise
+    assert.equal(disposed, 0, "registerWithoutPresence becoming true aborts dispose")
+  } finally {
+    needWork = false
+    blockRetain = false
+    await stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
