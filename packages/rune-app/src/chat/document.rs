@@ -547,6 +547,16 @@ fn units(s: &str) -> usize {
     }
 }
 
+pub(super) fn exceeds_units(s: &str, limit: usize) -> bool {
+    if s.len() <= limit {
+        return false;
+    }
+    if s.len() > limit.saturating_mul(3) || s.is_ascii() {
+        return true;
+    }
+    s.encode_utf16().nth(limit).is_some()
+}
+
 // Offsets match Solid's UTF-16 counts; Rust slicing always lands on UTF-8 boundaries.
 fn end(parts: &[&str], budget: usize) -> (usize, usize) {
     let mut bytes = 0;
