@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 既定では、`codenomad-rs` はバイナリに隣接する `public/`（macOS `.app` バンドル内では `Contents/Resources/public`）から WebAssembly UI バンドルを配信します。別の UI バンドルディレクトリを指定するには `--ui-dir <path>` を渡します。
 
-1. ホスト上のブラウザーで、表示された **Remote Connection URL**（または **Local Connection URL**）を開きます。表示された `CODENOMAD_BOOTSTRAP_TOKEN` で[ローカル初期設定](security.md)を完了し、永続的なサーバーパスワードを保存します。
+1. ホスト上のブラウザーで、表示された **Local Connection URL**を開きます。表示された `CODENOMAD_BOOTSTRAP_TOKEN` で[ローカル初期設定](security.md)を完了し、永続的なサーバーパスワードを保存します。
 2. 以後の起動では `--generate-token` を省くか、毎回 `CODENOMAD_SERVER_PASSWORD` を指定します。
 3. `codenomad-rs --help` で、インストール済みバイナリのオプションを確認します。
 
@@ -39,7 +39,7 @@ codenomad-rs serve --generate-token
 
 HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定がなく優先ポートが使用中なら、OS 割り当てポートにフォールバックします。ゼロ以外のポートを明示した場合はフォールバックせず、`0` は OS 割り当てを要求します。ポートは 0〜65535 の整数を受け付けます。
 
-リスナー公開、証明書、VPN/SSH、リバースプロキシは、[直接リモートアクセス](remote-access.md)を参照してください。受信ポートなしのアクセスには、[リモートコントロール](remote-control.md)を使用します。
+リスナーの公開、証明書、他のデバイスのペアリングについては [直接リモートアクセス](remote-access.md) を参照してください。受信ポートを開けずに接続するには[リモートコントロール](remote-control.md)を使います。
 
 ## 公開 CLI リファレンス {#cli-reference}
 
@@ -76,7 +76,7 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 使い切りの招待リンクと QR コードをターミナルに表示します。既定は 7 日、指定範囲は 1〜30 日です。 |
 | `pair --invites` | `CLI_CONFIG` | 招待名、作成日時、有効期限、使用状況、最終使用日時を一覧表示します。 |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 招待を取り消します。`--with-devices` を付けると、その招待でペアリングした端末のアクセスも取り消します。 |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。直接リスナーの認証を無効化。危険：[セキュリティ](security.md)を参照。リモートコントロールには引き続き端末のペアリングが必要。 |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。ループバックでのログインを省略します。直接 HTTPS とリモートコントロールには引き続きデバイスのペアリングが必要です。[セキュリティ](security.md)を参照してください。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | バイナリ隣の `public/`（macOS `.app` バンドルでは `Contents/Resources/public`）。明示指定するとその WebAssembly UI バンドルを配信。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |

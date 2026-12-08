@@ -150,7 +150,7 @@ struct Prepare {
 }
 
 fn select_source_mission(missions: &[Value], who: &Value) -> Result<Option<String>, Error> {
-    let marker = who["metadata"].get("codenomad.mission");
+    let marker = if who["fork"].is_null() { who["metadata"].get("codenomad.mission") } else { None };
     if marker.is_some_and(|m| !m["missionID"].is_string()) {
         return Err(refusal(REFUSED));
     }
@@ -437,6 +437,20 @@ mod tests {
             "metadata": {"codenomad.mission": {"missionID": 42}}
         });
         assert!(select_source_mission(&missions, &bad_marker).is_err());
+    }
+
+    #[test]
+    fn a_fork_has_only_its_own_mission_membership() {
+        let mut missions = vec![mission("msn_original", "completed", 100, 300, "ses_original")];
+        let fork = json!({
+            "id": "ses_fork",
+            "location": {"directory": "/repo"},
+            "fork": {"sessionID": "ses_original", "boundary": {"type": "end"}},
+            "metadata": {"codenomad.mission": {"missionID": "msn_original"}}
+        });
+        assert_eq!(select_source_mission(&missions, &fork).unwrap(), None);
+        missions.push(mission("msn_own", "completed", 400, 500, "ses_fork"));
+        assert_eq!(select_source_mission(&missions, &fork).unwrap(), Some("msn_own".into()));
     }
 
     #[test]

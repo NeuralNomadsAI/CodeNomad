@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 כברירת מחדל, `codenomad-rs` מגיש את חבילת הממשק ב־WebAssembly מתוך `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בתוך חבילת `.app` ב־macOS). העבירו `--ui-dir <path>` כדי להצביע על תיקיית חבילת ממשק אחרת.
 
-1. פתחו בדפדפן במארח את **Remote Connection URL** (או **Local Connection URL**) המודפס. השלימו [אתחול מקומי](security.md) באמצעות `CODENOMAD_BOOTSTRAP_TOKEN` המודפס, ואז שמרו סיסמת שרת קבועה.
+1. פתחו בדפדפן במארח את **Local Connection URL** המודפס. השלימו [אתחול מקומי](security.md) באמצעות `CODENOMAD_BOOTSTRAP_TOKEN` המודפס, ואז שמרו סיסמת שרת קבועה.
 2. בהפעלות הבאות השמיטו `--generate-token`; לחלופין, ספקו `CODENOMAD_SERVER_PASSWORD` בכל הפעלה.
 3. השתמשו ב־`codenomad-rs --help` לעיון באפשרויות של קובץ ההרצה המותקן.
 
@@ -39,7 +39,7 @@ codenomad-rs serve --generate-token
 
 HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דריסת יציאה, אם היציאה המועדפת תפוסה נבחרת יציאה שמערכת ההפעלה מקצה. יציאה מפורשת שאינה אפס אינה עוברת לחלופה; `0` מבקש יציאה בהקצאת מערכת ההפעלה. יציאות מקבלות מספרים שלמים מ־0 עד 65535.
 
-לחשיפת מאזין, תעודות, VPN/SSH ומתווכים הפוכים, ראו [גישה ישירה מרחוק](remote-access.md). לגישה ללא יציאה נכנסת, השתמשו ב־[שליטה מרחוק](remote-control.md).
+ראו [גישה ישירה מרחוק](remote-access.md) לגבי האזנה, תעודות וצימוד מכשיר אחר. לגישה בלי לפתוח יציאה לחיבורים נכנסים, השתמשו ב[שליטה מרחוק](remote-control.md).
 
 ## מדריך CLI ציבורי {#cli-reference}
 
@@ -76,7 +76,7 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מציג במסוף קישור להזמנה חד־פעמית וקוד QR. ברירת מחדל: 7 ימים; טווח: 1–30. |
 | `pair --invites` | `CLI_CONFIG` | מציג את שמות ההזמנות, תאריכי היצירה והתפוגה, מצב השימוש והשימוש האחרון. |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | מבטל הזמנה. הוסיפו `--with-devices` כדי לבטל גם את הגישה של המכשיר שצומד באמצעותה. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; משבית אימות במאזין הישיר. מסוכן: ראו [אבטחה](security.md). שליטה מרחוק עדיין דורשת צימוד מכשיר. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; מדלג על כניסה בלולאה המקומית. HTTPS ישיר ושליטה מרחוק דורשים צימוד. ראו [אבטחה](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בחבילת `.app` ב־macOS); דריסה מפורשת מגישה את חבילת הממשק הזו ב־WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים לצורך תאימות CLI; `codenomad-rs` מגיש ישירות את הממשק המצורף שלו או את `--ui-dir`. |

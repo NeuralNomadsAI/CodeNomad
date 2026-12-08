@@ -1,11 +1,13 @@
 import { z } from "zod"
+import { AUTOMATIC_BRIEFING_REQUEST } from "./briefing"
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{3,100}$/)
 const request = z.string().trim().min(1).max(128)
 const revision = z.number().int().positive().safe()
+const briefingRequestID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 export const projectControlActions = ["read", "play", "resume", "pause", "interrupt", "stop", "recover-coordinator", "recover-report", "request-update"] as const
 const common = { missionID: id, requestID: request.optional(), expectedRevision: revision.optional(), retry: z.literal(true).optional() }
-export const projectControlInput = z.object({
+const storedControlInput = z.object({
   ...common, action: z.enum(projectControlActions), taskKey: z.string().regex(/^[a-z0-9][a-z0-9._-]{1,63}$/).optional(),
   language: z.enum(["en", "de", "es", "fr", "he", "ja", "ne", "ru", "tr", "zh-Hans"]).optional(),
 }).strict().superRefine((v, c) => {
@@ -13,10 +15,13 @@ export const projectControlInput = z.object({
     || v.action === "read" && v.expectedRevision !== undefined && !v.requestID
     || (v.action === "recover-report") !== (v.taskKey !== undefined)
     || v.language !== undefined && v.action !== "request-update"
-    || v.action === "request-update" && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(v.requestID ?? "")
+    || v.action === "request-update" && !briefingRequestID.test(v.requestID ?? "")
     || v.retry && !["play", "resume", "pause", "interrupt", "stop"].includes(v.action))
     c.addIssue({ code: "custom", message: "Invalid Mission control fields" })
 })
+export const availableBriefingRequestID = ({ action, requestID }: z.infer<typeof storedControlInput>) =>
+  action !== "request-update" || (requestID !== AUTOMATIC_BRIEFING_REQUEST && !requestID?.startsWith(`${AUTOMATIC_BRIEFING_REQUEST}:`))
+export const projectControlInput = storedControlInput.refine(availableBriefingRequestID, "Automatic briefing request IDs are reserved")
 export const projectConfigureInput = z.object({
   ...common, action: z.enum(["read", "save"]), objective: z.string().trim().min(1).max(20_000).optional(),
   notes: z.string().max(20_000).optional(),
@@ -36,7 +41,7 @@ export const projectDeleteInput = z.object({
     c.addIssue({ code: "custom", message: "Invalid Mission deletion fields" })
 })
 export const projectToolCommand = z.discriminatedUnion("tool", [
-  z.object({ tool: z.literal("control"), input: projectControlInput }).strict(),
+  z.object({ tool: z.literal("control"), input: storedControlInput }).strict(),
   z.object({ tool: z.literal("configure"), input: projectConfigureInput }).strict(),
   z.object({ tool: z.literal("delete"), input: projectDeleteInput }).strict(),
 ])
