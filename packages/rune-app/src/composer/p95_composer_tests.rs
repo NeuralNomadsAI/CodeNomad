@@ -583,6 +583,188 @@ fn native_slash_commands_autocomplete_and_execute_compact_undo_redo_with_guards(
 }
 
 #[test]
+fn builtin_slash_guards_send_and_scopes_sync_errors() {
+    // 1. Submitting /compact while streaming is a clean no-op (no spurious error notice).
+    let (mut rt, _) = bound_runtime("http://127.0.0.1:9/", (1280.0, 800.0));
+    rt.update(|s, tx| {
+        s.phase = Phase::Streaming;
+        s.draft = TextEdit::new("/compact");
+        send(s, tx, false);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "Enter on /compact while streaming must not show a spurious error notice"
+    );
+
+    // 2. Synchronous /undo error (no user messages) clears on draft edit and does not leak across sessions.
+    rt.update(|s, tx| {
+        s.phase = Phase::Ready;
+        s.messages.clear();
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_some(),
+        "synchronous /undo failure must show error notice"
+    );
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("hello");
+        super::view::changed(s, tx);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "editing composer draft must clear builtin slash notice"
+    );
+
+    // Trigger synchronous /undo error again, then enter shell mode -> notice must clear.
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    assert!(rt.state.composer.builtin_slash.notice.is_some());
+    rt.update(|s, tx| {
+        s.draft.clear();
+        super::view::enter_shell_mode(s, tx);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "entering shell mode must clear builtin slash notice"
+    );
+
+    // Same when entering shell mode via typing `!` on an empty draft.
+    rt.update(|s, tx| {
+        s.composer.exit_shell_mode();
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    assert!(rt.state.composer.builtin_slash.notice.is_some());
+    rt.update(|s, _| {
+        s.draft.clear();
+    });
+    rt.frame(0.02);
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("!".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(rt.state.composer.shell_mode);
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "typing ! to enter shell mode must clear builtin slash notice"
+    );
+
+    // Trigger synchronous /undo error again, then switch sessions without editing.
+    rt.update(|s, tx| {
+        s.composer.exit_shell_mode();
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    assert!(rt.state.composer.builtin_slash.notice.is_some());
+    rt.update(|s, _| {
+        let mut other = s.composer.picker.backend().unwrap().clone();
+        other.session = "ses_2".into();
+        s.composer.picker.bind(other);
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "switching conversations must clear a synchronous builtin slash error notice"
+    );
+}
+
+#[test]
+fn builtin_undo_prefill_preserves_recall_attachments_and_busy_device() {
+    let run_undo = |setup_while_inflight: fn(&mut crate::State, &mut rune::Tx)| {
+        let gate = Arc::new(Mutex::new(false));
+        let gate_c = Arc::clone(&gate);
+        let mock = spawn_mock(4, move |req, _| {
+            if req.contains("/api/speech/capabilities") {
+                return (404, "{}".into());
+            }
+            if req.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
+                let start = Instant::now();
+                while !*gate_c.lock().unwrap() && start.elapsed() < Duration::from_secs(3) {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                return (
+                    200,
+                    json!({"data": {"id": "ses_1", "revert": null}}).to_string(),
+                );
+            }
+            if req.starts_with("POST /workspaces/ws_1/instance/api/session/ses_1/revert/stage ") {
+                return (200, json!({"data": {"messageID": "msg_u1"}}).to_string());
+            }
+            (404, "{}".into())
+        });
+        let (mut rt, _) = bound_runtime(&mock.base, (1280.0, 800.0));
+        rt.update(|s, tx| {
+            s.messages.push(
+                Message {
+                    completed: true,
+                    id: "msg_u1".into(),
+                    role: "user".into(),
+                    body: "Undone prompt".into(),
+                    usage: None,
+                    parts: vec![],
+                }
+                .into(),
+            );
+            s.draft = TextEdit::new("/undo");
+            send(s, tx, false);
+        });
+        assert!(rt.state.composer.builtin_slash.pending());
+        rt.update(setup_while_inflight);
+        *gate.lock().unwrap() = true;
+        wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+        rt.frame(0.02);
+        rt
+    };
+
+    // 1. Active recall stash: /undo must skip prefill and keep the stashed draft + attachments.
+    let rt_recall = run_undo(|s, tx| {
+        s.draft = TextEdit::new("stashed draft");
+        s.composer
+            .draft
+            .attach(super::draft::Attachment::Path("src/lib.rs".into()));
+        assert!(super::recall::fixture_record(
+            s,
+            String::new(),
+            true,
+            crate::workspace::memory_budget::Limits::DEFAULT,
+        ));
+        assert!(super::recall::step(s, true, true, tx));
+        assert!(s.draft.text.is_empty());
+        assert!(s.composer.recall.is_some());
+    });
+    assert_eq!(rt_recall.state.draft.text, "");
+    let stashed = rt_recall
+        .state
+        .composer
+        .recall
+        .as_ref()
+        .expect("recall stash must remain intact when /undo settles");
+    assert_eq!(stashed.edit().text, "stashed draft");
+    assert_eq!(stashed.draft().attachments.len(), 1);
+
+    // 2. Attached files on empty text: /undo must skip prefill.
+    let rt_att = run_undo(|s, _| {
+        s.composer
+            .draft
+            .attach(super::draft::Attachment::Path("README.md".into()));
+    });
+    assert_eq!(rt_att.state.draft.text, "");
+    assert_eq!(rt_att.state.composer.draft.attachments.len(), 1);
+
+    // 3. Busy device picker: /undo must skip prefill.
+    let rt_busy = run_undo(|s, _| {
+        s.composer.device.choosing = true;
+    });
+    assert_eq!(rt_busy.state.draft.text, "");
+}
+
+#[test]
 fn btw_pending_keeps_draft_on_second_question_and_voice_menu_enables_setup_only() {
     let gate = Arc::new(Mutex::new(false));
     let gate_c = Arc::clone(&gate);
