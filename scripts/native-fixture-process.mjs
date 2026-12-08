@@ -106,7 +106,7 @@ const netstatBin=()=>{
   return candidate
 }
 
-const powershellBin=()=>{
+export const powershellBin=()=>{
   try{
     const dir=system32Dir()
     const psDir=path.win32.join(dir,'WindowsPowerShell')
@@ -126,7 +126,7 @@ const lsofBin=()=>{
   throw Error('Expected system lsof executable at /usr/sbin/lsof or /usr/bin/lsof')
 }
 
-const psSystemBin=()=>['/bin/ps','/usr/bin/ps'].find(candidate=>existsSync(candidate))
+export const psSystemBin=()=>['/bin/ps','/usr/bin/ps'].find(candidate=>existsSync(candidate))
 
 export function pidAlive(pid){
   if(!Number.isSafeInteger(pid)||pid<=0)return false
