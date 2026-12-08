@@ -384,7 +384,7 @@ pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failur
 }
 
 /// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
-type FollowTarget = (String, crate::plugin_controls::snapshot::ControlLocation);
+type FollowTarget = (String, crate::plugin_controls::snapshot::ControlLocation, std::collections::HashSet<String>);
 /// Requests made meanwhile wait their turn, one per workspace and location (the latest one for each).
 struct Following {
     running: bool,
@@ -398,7 +398,7 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
     {
         let mut state = FOLLOWING.lock().unwrap();
         if state.running {
-            let same = |(_, (workspace, location)): &(Principal, FollowTarget)| {
+            let same = |(_, (workspace, location, _)): &(Principal, FollowTarget)| {
                 *workspace == target.0 && location.directory == target.1.directory
             };
             // One per workspace and location (so bounded by them): the latest request replaces the one waiting,
