@@ -173,10 +173,11 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
   }))
   console.log(`Native child memory admission (2,000 ms budget): ${JSON.stringify(samples)}`)
 
+  assert(hasMemory(await entries(parent.id)), "the parent has a memory instruction before disabling memory")
   await enable(first, false)
   await prompt("MEMORY_DISABLED_REFRESH", parent)
   let instructions = await entries(parent.id)
-  assert(!hasMemory(instructions) && otherOwner(instructions))
+  assert(!hasMemory(instructions) && otherOwner(instructions), "disabling memory removes only the memory instruction")
   await wait(async () => !await visible(), "disabled definition withdrawal")
   await enable(first, true)
   await wait(visible, "re-enabled definition")

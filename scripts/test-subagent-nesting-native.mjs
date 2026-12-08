@@ -129,9 +129,10 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
       const childDepth = await depth(child.id, level + 1)
       const reports = history.filter(message => message.type === "synthetic" && message.metadata?.source === "subagent"
         && message.metadata.childID === child.id)
+      const expected = nestingAnswer(nestingMarker(currentFamily, level + 1))
       assert(reports.some(report => report.metadata.state === "completed" &&
-        report.text.includes("DONE") && !report.text.includes('state="running"')),
-      `${child.id} delivered its final result to its parent (${JSON.stringify(reports.map(report => ({
+        report.text.includes(expected) && !report.text.includes('state="running"')),
+      `${child.id} delivered ${expected} to its parent (${JSON.stringify(reports.map(report => ({
         state: report.metadata.state, text: report.text.slice(-240),
       })))})`)
       return 1 + childDepth

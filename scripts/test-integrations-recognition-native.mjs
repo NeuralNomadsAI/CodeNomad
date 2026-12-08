@@ -9,7 +9,7 @@ import { assertIntegrationMarker, assertIntegrationRpcOutput } from "./fixtures/
 import { assertNativeCallSet, auditNative, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
 import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
 import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
-import { jsonResponse, pluginSourcePost, workspaceApi } from "./fixtures/native-product-http.mjs"
+import { jsonRequest, jsonResponse, pluginSourcePost, workspaceApi } from "./fixtures/native-product-http.mjs"
 import { spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { fixtureFetch, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
@@ -142,18 +142,26 @@ try {
 
     const service = await fixture.registerService()
     await activePlugins(fixture, { directory: fixture.env.OPENCODE_CONFIG_DIR }, ["neuralnomads.fixture"])
+    const { id: sessionID } = await fixture.client.session.create({ location }, { signal: fixture.signal })
+    const attachment = async (action, input) => {
+      const response = await fixture.fetch(`/api/workspaces/${workspace.id}/integrations/fixture/${action}?${new URLSearchParams(location)}`,
+        input && jsonRequest("POST", input))
+      check([...response.headers], `integration ${action} headers`)
+      const result = await jsonResponse(response)
+      check(result, `integration ${action} response`)
+      return result
+    }
     assert.deepEqual(await runPython(fixture, "advertise", service), [{ service: "service.json", outcome: "accepted" }])
-    const { offers } = await rpc("fixture", "hosts")
+    const { offers } = await attachment("hosts")
     assert.equal(offers.length, 1)
     assert.deepEqual(Object.keys(offers[0]).sort(), ["label", "offerID", "protocol"])
-    const { id: sessionID } = await fixture.client.session.create({ location }, { signal: fixture.signal })
-    assert.deepEqual(await rpc("fixture", "attachHost", { offerID: offers[0].offerID, sessionID }), { outcome: "attached" })
+    assert.deepEqual(await attachment("attach", { offerID: offers[0].offerID, sessionID }), { outcome: "attached" })
     const attached = await rpc("fixture", "status")
     assert.equal(attached.host.state, "ok")
     assert.deepEqual(attached.connection, { state: "attached", offers: 1, attachedSessions: 1 })
-    assert.deepEqual(await rpc("fixture", "detachHost", { sessionID }), { outcome: "detached" })
+    assert.deepEqual(await attachment("detach", { sessionID }), { outcome: "detached" })
     assert.deepEqual(await runPython(fixture, "withdraw", service), [{ service: "service.json", outcome: "withdrawn" }])
-    assert.deepEqual(await rpc("fixture", "hosts"), { offers: [] })
+    assert.deepEqual(await attachment("hosts"), { offers: [] })
     console.log("PASS Python discovery isolation, native integration host lifecycle, and RPC secret scans")
   })
 } finally {

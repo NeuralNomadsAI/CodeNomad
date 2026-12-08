@@ -1381,7 +1381,7 @@ settings refuse simultaneous JSON/JSONC files in one layer.
 The depth snapshot exposes that selected block's document path as `origin`,
 including when its missing depth selects the native default. The editor displays
 the effective block separately from its project write target.
-`node --import tsx scripts/test-subagent-depth-settings-native.mjs <absolute-isolated-opencode-cli>`
+`npm run test:native:subagent-nesting -- <absolute-isolated-opencode-cli>`
 (also in the latest-runtime CI job) qualifies this against a private runtime: depth
 capability, JSONC save/reset preserving comments and siblings, Global image storage
 cleanup, stale-expectation conflicts and foreign-location rejection.
