@@ -69,8 +69,10 @@ focus goes directly to that section's header
 (`packages/rune-app/src/git/binding.rs`, `packages/rune-app/src/git/changes.rs`,
 `packages/rune-app/src/git/view/changes_panel.rs`).
 
-Changes previews show a symbolic link's target as text regardless of filename
-extension (`packages/server-rs/src/git/status_read.rs`).
+An unstaged Changes preview of a worktree symlink shows its target text.
+Staged diffs check both HEAD and index for symlinks only for recognized image
+filenames. At a non-image path, a staged binary-to-symlink change can show
+the binary fallback (`packages/server-rs/src/git/status_read.rs`).
 
 ## Folders without a repository
 

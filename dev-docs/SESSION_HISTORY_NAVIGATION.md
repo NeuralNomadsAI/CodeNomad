@@ -82,8 +82,11 @@ The bundled plugin implements these operations in
   active tools.
   For completed assistant messages, it strips hidden reasoning and hidden
   inactive tool parts before projecting stored media.
-  Kept parts after the first omission get explicit native ordinals. Earlier
-  parts keep their original array positions. Deferred tool-media references
+  Kept parts after the first omission carry `partIndex` and, where applicable,
+  `toolOrdinal`, `textRunOrdinal` or `reasoningRunOrdinal`. Rune uses the
+  ordinals to preserve marker identity across filtered and unfiltered
+  windows (`packages/rune-app/src/chat/anchors.rs`). Earlier parts keep their
+  original array positions. Deferred tool-media references
   use `partIndex` when present and the array position otherwise
   (`packages/server-rs/src/sessions/media_stream/scan.rs`). Skipped technical
   steps supply `priorTurnUsage`. The broker falls back to `windowUserFilesV1`

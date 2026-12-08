@@ -34,10 +34,13 @@ again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 
 Automatic cleanup and confirmed **Scrub Sessions** share
 `POST /api/workspaces/:id/session-cleanup/:sessionId`. Rune protects local
-drafts, attachments and pending generation; it skips candidates with
-incomplete native preflight. Capturing a newly protected draft aborts that
-session's pending cleanup preflight. Rune waits for the outcome of an already
-dispatched delete (`packages/rune-app/src/workspace/state/drafts/capture.rs`).
+drafts, attachments and pending generation. A held slash or shell command
+receipt or a pending conversation rebind also protects the session
+(`packages/rune-app/src/workspace/state/cleanup.rs`). Rune skips candidates
+with incomplete native preflight. Capturing a newly protected draft aborts
+that session's pending cleanup preflight. Rune waits for the outcome of an
+already dispatched delete
+(`packages/rune-app/src/workspace/state/drafts/capture.rs`).
 The server verifies exact placement and a
 worktree deletion permit. It excludes favorites, archived sessions, forks,
 schedule carriers and staged reverts, and requires complete empty child and
@@ -89,13 +92,16 @@ new-conversation slot is free across matching tabs, Rune promotes the next
 queued bundle into it (`packages/rune-app/src/workspace/state/drafts/deletion.rs`,
 `packages/rune-app/src/workspace/state/drafts/closed.rs`).
 
-When closing a tab and keeping its drafts, Rune drains queued confirmations,
-captures the draft state, then processes deletion recovery. This keeps a
-confirmed prompt from resurfacing as an unsent draft. If recovery cannot
-reserve a destination for an unsent draft, Rune leaves the tab open and keeps
-the deletion pending for retry
-(`packages/rune-app/src/workspace/state/tabs.rs`,
-`packages/rune-app/src/workspace/state/drafts/recovery.rs`).
+When unselecting or switching conversations, or closing a tab and keeping
+its drafts, Rune drains queued confirmations and captures the draft state
+before processing deletion recovery. This keeps a confirmed prompt from
+resurfacing as an unsent draft
+(`packages/rune-app/src/workspace/state/lifecycle.rs`,
+`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
+`packages/rune-app/src/workspace/state/tabs.rs`). If recovery cannot reserve a
+destination for an unsent draft during tab close, Rune leaves the tab open
+and keeps the deletion pending for retry
+(`packages/rune-app/src/workspace/state/drafts/recovery.rs`).
 
 An observed `session.deleted` event or a typed `NotFound` from an owned-session
 probe authorizes transfer. The probe requires HTTP 404 with `_tag` set to

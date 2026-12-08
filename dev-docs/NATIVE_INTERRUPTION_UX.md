@@ -159,8 +159,8 @@ Writes retain the last confirmed value while settling and use authoritative
 readback. A failed read or disconnect revokes edit authority until recovery.
 After a lost PUT acknowledgement, Rune reconciles with a GET even while the
 panel is hidden. Never replay the PUT to settle it. If the GET fails,
-ordinary sends stay blocked until readback succeeds. **Retry** schedules
-another GET
+ordinary sends stay blocked until readback succeeds. **Reload permissions**
+schedules another GET
 (`packages/rune-app/src/shell/status_permissions.rs`,
 `packages/rune-app/src/composer/actions/send.rs`).
 
