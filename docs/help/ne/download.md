@@ -18,7 +18,7 @@
 | Android 8.0 (API 26) वा पछिको | `CodeNomad-Rune-android-arm64-<version>.apk` | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्। |
 | iPhone र iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [स्थिर](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | [iPhone र iPad मा स्थापना](mobile.md#ios-app) हेर्नुहोस्। |
 
-डेस्कटप रिलिजले नेटिभ एप, `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल सँगै उपलब्ध गराउँछन्—एपभित्रै अपडेटसहित र Node.js वा npm बिना नै। Windows, macOS र Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit प्रिभ्यू प्रयोग गर्छन्। [प्लेटफर्म विवरण](install.md#desktop-downloads)।
+डेस्कटप रिलिजले नेटिभ एप, `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल सँगै उपलब्ध गराउँछन्—एपभित्रै अपडेटसहित र Node.js वा npm बिना नै। Windows, macOS र Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit प्रिभ्यू प्रयोग गर्छन्। Linux मा एम्बेडेड पूर्वावलोकनका लागि X11 सञ्झ्याल चाहिन्छ; नेटिभ Wayland सञ्झ्याल समर्थित छैनन्। [प्लेटफर्म विवरण](install.md#desktop-downloads)।
 
 ## स्वतन्त्र Rust सर्भर {#standalone-server}
 

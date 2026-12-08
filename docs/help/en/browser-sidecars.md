@@ -24,7 +24,7 @@ Preview controls appear once the host and the remote project server confirm that
 
 On desktop, remote previews behave like local ones: context menus, the clipboard, link dragging and downloads work, as do printing and page dialogs on Windows and Linux. An internal loading address copied from a link or printed with a page only opens on this computer while the preview is open. Camera, microphone, location and notifications stay denied. Save page work before closing.
 
-For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. To end previews for one paired device, choose [**Revoke** on the host](remote-control.md#paired-devices).
+For Remote Control, **Web previews** is on by default under **Settings → Remote Access → Remote Control** on the host. Turning it off ends previews and their WebSockets; reloading hides **Open web preview**. Signing out of a paired browser clears its device cookie and revokes that device’s preview access. You can also end device access with [**Revoke** on the host](remote-control.md#paired-devices).
 
 ## Shared sign-ins and automation boundaries {#signins-automation}
 
@@ -47,7 +47,7 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
 | Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate, snapshot, native input, PNG capture and file input upload. JavaScript (`browser.evaluate`) is available in direct previews. | Android/Chromium identity, touch and pixel-density emulation |
-| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; downloads; dialogs and printing on Linux | Open, navigate, snapshot and scripted selection. Native pointer and keyboard input, PNG capture, file upload and JavaScript evaluation are unavailable. | WebKit mobile identity and CSS viewport; native density/input limits |
+| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux, X11 window required) preview; downloads; dialogs and printing on Linux | Open, navigate, snapshot and scripted selection. Native pointer and keyboard input, PNG capture, file upload and JavaScript evaluation are unavailable. | WebKit mobile identity and CSS viewport; native density/input limits |
 | Android app | Embedded Android WebView preview | No local desktop preview target | Fits available preview area |
 | Web browser / remote view | Iframe fallback | No local desktop preview target | Dimensions only |
 
@@ -96,7 +96,7 @@ A SideCar is a trusted extension of CodeNomad, not a sandboxed preview: its page
 
 SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. To open them from other devices, turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host and use a [browser paired over direct HTTPS](remote-control.md#direct-https). The [Remote Control tunnel](remote-control.md#remote-surface) blocks SideCar pages and WebSockets. Paired devices can still use the registration API (`/api/sidecars`). Live web previews (`/previews/`) use their own capability tokens and remain available while enabled.
 
-While you browse a saved server in an empty tab, **Browse** lists that server's SideCars and refreshes their status automatically. You can open a SideCar once it is running. It opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Its tab is not restored after a restart.
+While you browse a saved server in an empty tab, **Browse** lists that server's SideCars and refreshes their status automatically. You can open a SideCar once it is running. It opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Reopen the SideCar from **Browse** after restarting.
 
 ## OpenVSCode Server recipe {#openvscode}
 

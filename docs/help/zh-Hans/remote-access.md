@@ -57,7 +57,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-如需使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为用逗号分隔的精确 HTTPS 来源（协议、主机名和非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。不要包含路径、凭据或通配符。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
 
 以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
 
@@ -69,7 +69,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
 
-远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程窗口代理（`/api/remote-proxy/`）、更改密码和令牌初始化均使用主机回环连接。SideCar 页面（`/sidecars/`）和 WebSocket 默认也使用回环连接。若要在[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)中使用两者，请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**。隧道会阻止两者。凭有效的访问令牌，可从局域网直接访问实时预览（`/previews/`）。
+远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程窗口代理（`/api/remote-proxy/`）、更改密码和令牌初始化均使用主机回环连接。SideCar 页面（`/sidecars/`）和 WebSocket 默认也使用回环连接。若要在[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)中使用两者（含已配置的别名），请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**。隧道会阻止两者。
 
 `/api/sidecars` 注册 API 可供本地客户端和已配对设备使用。访问网页预览内容（`/previews/`）需要有效的能力令牌，且主机已开启**网页预览**。有关服务器管理，请参阅[保存远程服务器](#saved-servers)。
 

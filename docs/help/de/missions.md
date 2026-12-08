@@ -2,7 +2,7 @@
 
 Eine Mission verbindet ein Ziel, eine Koordinator-Unterhaltung, Aufgaben und Ergebnisse. Öffnen Sie **Missionen** im rechten Panel.
 
-Ist Missions nicht verfügbar, öffnet **OpenCode-Einstellungen** die Dienstwiederherstellung für ein fehlendes oder fehlerhaftes Plugin. **Serverdiagnose** öffnet den Diagnosebericht unter Einstellungen → Info, wenn die lokale Missions-Verbindung des Servers nicht verfügbar ist.
+Der Tab **Missionen** erscheint, wenn der aktuelle Arbeitsbereich ihn unterstützt. Falls die Liste nicht geladen wird, wählen Sie **Erneut versuchen**.
 
 ## Missionen ein- oder ausblenden {#activation}
 
@@ -12,7 +12,7 @@ Aktivieren Sie unter **Rechtes Panel anpassen** das Kästchen **Missionen**, um 
 
 Gekoppelte Clients verwenden dasselbe Formular und dieselben Bedienelemente.
 
-**Mission erstellen** öffnet das Formular anstelle des Baums. Eine bestätigte Erstellung wählt die Mission aus; bei einer abgelehnten Erstellung bleibt das Formular bearbeitbar.
+Wählen Sie **Mission erstellen**, um das Formular zu öffnen. Es ersetzt den Baum, bis Sie **Erstellen** oder **Abbrechen** wählen. Eine bestätigte Erstellung wählt die Mission aus; wird sie abgelehnt, bleibt das Formular bearbeitbar.
 
 Bitten Sie einen Agenten in jeder Projektunterhaltung, auch einen Unteragenten oder geplanten Lauf, eine separate einmalige oder geplante Mission vorzubereiten. Seine Unterhaltung bleibt unverändert; standardmäßig wird eine neue Koordinator-Unterhaltung erstellt. Halten Sie das zuständige CodeNomad-Backend verfügbar. **Automatisch starten** erlaubt den ersten Start dieser neuen Mission; die Wiederherstellung liest das ursprüngliche Ergebnis. Agenten können außerdem die geplanten Missionen dieses Projekts auflisten, speichern, pausieren, fortsetzen und löschen, auch die im Editor erstellten. Unbestätigte Aktionen behalten ihre ursprüngliche Anfrage zur schreibgeschützten Statusabfrage.
 
@@ -28,7 +28,7 @@ Bei einmaligen Missions können Agenten starten, fortsetzen, sanft pausieren, so
 
 Agenten können Konfigurationen lesen, speichern, ersetzen oder umbenennen, entfernen und reparieren sowie die Anweisungen einer bestehenden Mission speichern. Sie können globale oder Playbook-spezifische Profil- und Aufgabensitzungsstandards ändern, Vererbung wiederherstellen, ungültige Einstellungen zurücksetzen und die Einstellung zum Löschen von Aufgabenunterhaltungen ändern. Bibliothek und Einstellungen gelten für alle Projekte des CodeNomad-Profils. Die Unteragententiefe des Projekts unterstützt 1–10 oder **Erben**, einschließlich der Reparatur eines leeren Konfigurationsblocks. Jede Änderung prüft den zuletzt gelesenen Wert und bewahrt zwischenzeitliche menschliche Änderungen.
 
-**Konfiguration speichern** unten neben **Abbrechen** und **Mission erstellen** benennt und speichert eine wiederverwendbare Konfiguration. Zeitplanung und **Automatisch starten** sind getrennte Optionen. Öffnen Sie über das Zahnrad der Missionsansicht die **Einstellungen** und wählen Sie **Missionen** für die Konfigurationsbibliothek. Beim Entfernen einer Konfiguration bleiben bestehende Missionen und Unterhaltungen erhalten.
+**Konfiguration speichern** unten neben **Abbrechen** und **Erstellen** benennt und speichert eine wiederverwendbare Konfiguration. Zeitplanung und **Automatisch starten** sind getrennte Optionen. Öffnen Sie über das Zahnrad der Missionsansicht die **Einstellungen** und wählen Sie **Missionen** für die Konfigurationsbibliothek. Beim Entfernen einer Konfiguration bleiben bestehende Missionen und Unterhaltungen erhalten.
 
 Um eine gespeicherte Konfiguration zu ersetzen, verwenden Sie ihren Namen und wählen **Ersetzen**. Tragen mehrere Konfigurationen diesen Namen, laden Sie zuerst die gewünschte. Mit einem neuen Namen speichern Sie eine Kopie, solange in der Bibliothek Platz ist.
 

@@ -24,7 +24,7 @@ Les commandes d’aperçu s’affichent lorsque l’hôte et le serveur du proje
 
 Sur ordinateur, les aperçus distants se comportent comme les aperçus locaux : menus contextuels, presse-papiers, glisser de liens et téléchargements fonctionnent, ainsi que l’impression et les dialogues de page sous Windows et Linux. Une adresse interne copiée depuis un lien ou imprimée avec une page ne s’ouvre que sur cet ordinateur, tant que l’aperçu est ouvert. Caméra, micro, position et notifications restent refusés. Enregistrez le travail de la page avant de fermer.
 
-Pour le contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Le désactiver met fin aux aperçus et à leurs WebSockets ; rechargez pour masquer **Ouvrir l'aperçu web**. Pour fermer les aperçus d’un appareil appairé, utilisez [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
+Pour le contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Le désactiver met fin aux aperçus et à leurs WebSockets ; rechargez pour masquer **Ouvrir l'aperçu web**. Se déconnecter d’un navigateur appairé efface son cookie d’appareil et révoque l’accès aux aperçus pour cet appareil. Vous pouvez aussi couper l’accès de l’appareil avec [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
 
 ## Connexions partagées et limites d’automatisation {#signins-automation}
 
@@ -47,7 +47,7 @@ Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aper�
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
 | Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation, instantané, saisie native, capture PNG et envoi de fichiers via un champ. JavaScript (`browser.evaluate`) est disponible dans les aperçus directs. | Émulation d’identité Android/Chromium, tactile et densité de pixels |
-| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation, instantané et sélection par script. Pas d’entrée native à la souris ou au clavier, de capture PNG, d’envoi de fichiers ni d’évaluation JavaScript. | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
+| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux, fenêtre X11 requise) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation, instantané et sélection par script. Pas d’entrée native à la souris ou au clavier, de capture PNG, d’envoi de fichiers ni d’évaluation JavaScript. | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
 | Application Android | Aperçu intégré Android WebView | Aucune cible locale de bureau | S’adapte à la zone d’aperçu disponible |
 | Navigateur web / vue distante | Iframe de repli | Aucune cible locale de bureau | Dimensions seules |
 
@@ -96,7 +96,7 @@ Un SideCar est une extension de confiance de CodeNomad, pas un aperçu en bac à
 
 Par défaut, les pages SideCar (`/sidecars/`) et leurs WebSockets passent par le bouclage de l’hôte. Pour les ouvrir depuis un autre appareil, activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte et utilisez un [navigateur appairé en HTTPS direct](remote-control.md#direct-https). Le [tunnel de contrôle à distance](remote-control.md#remote-surface) bloque ces pages et WebSockets. Les appareils appairés gardent accès à l’API d’enregistrement (`/api/sidecars`). Les aperçus web (`/previews/`) utilisent leurs propres jetons d’accès et restent disponibles tant qu’ils sont activés.
 
-Quand vous parcourez un serveur enregistré dans un onglet vide, **Parcourir** liste ses SideCars et actualise automatiquement leur état. Vous pouvez ouvrir un SideCar dès qu’il est en cours d’exécution. Il s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Son onglet n'est pas restauré après un redémarrage.
+Quand vous parcourez un serveur enregistré dans un onglet vide, **Parcourir** liste ses SideCars et actualise automatiquement leur état. Vous pouvez ouvrir un SideCar dès qu’il est en cours d’exécution. Il s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Rouvrez le SideCar depuis **Parcourir** après le redémarrage.
 
 ## Recette OpenVSCode Server {#openvscode}
 

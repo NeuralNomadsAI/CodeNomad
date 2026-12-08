@@ -57,7 +57,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
+For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to exact origins separated by commas, for example `https://code.example.test,https://vpn.example.test:8443`. Use the scheme, host and any non-default port; omit paths, credentials and wildcards. The backend trims whitespace, skips empty entries and refuses startup on an invalid entry. Only HTTPS entries extend the direct listener’s accepted origins; non-loopback, non-unspecified HTTPS entries can also be pairing addresses. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
 
 Before running this example with a proxy on the same host, make sure the server has a password. For a fresh profile, complete [first-launch setup on the host](security.md#bootstrap) first.
 
@@ -69,7 +69,7 @@ Give the proxy a certificate trusted by clients for `code.example.test`. Configu
 
 When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
 
-Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https). The tunnel blocks both. Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
+Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured aliases. The tunnel blocks both.
 
 The `/api/sidecars` registration APIs are available to local clients and paired devices. Web preview content (`/previews/`) requires a valid capability token and the host's **Web previews** setting. For server management, see [Save a remote server](#saved-servers).
 

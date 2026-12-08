@@ -24,7 +24,7 @@ Uzak önizleme, proje sunucusunu kullanır ve uygulamanın URL’sini gösterir.
 
 Masaüstünde uzak önizlemeler yerel olanlar gibi davranır: bağlam menüleri, pano, bağlantı sürükleme ve indirmeler çalışır; Windows ve Linux'ta yazdırma ve sayfa iletişim kutuları da çalışır. Bir bağlantıdan kopyalanan veya sayfayla yazdırılan dahili yükleme adresi yalnızca bu bilgisayarda ve önizleme açıkken açılır. Kamera, mikrofon, konum ve bildirimler reddedilmeye devam eder. Kapatmadan önce sayfadaki çalışmayı kaydedin.
 
-Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altında **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak önizlemeleri ve WebSocket’lerini bitirir; yeniden yükleme **Web önizlemesini aç** seçeneğini gizler. Eşleştirilmiş bir cihazın önizlemelerini bitirmek için [ana makinede **İptal et**](remote-control.md#paired-devices) seçin.
+Ana makinedeki **Ayarlar → Uzak Erişim → Uzaktan Kontrol** bölümünde **Web önizlemeleri** varsayılan olarak açıktır. Kapatmak önizlemeleri ve WebSocket bağlantılarını sonlandırır; yeniden yükleme **Web önizlemesini aç** seçeneğini gizler. Eşleştirilmiş tarayıcıda oturumu kapatmak cihaz çerezini temizler ve o cihazın önizleme erişimini iptal eder. Cihazın erişimini [ana makinede **İptal et**](remote-control.md#paired-devices) ile de sonlandırabilirsiniz.
 
 ## Paylaşılan oturum açma işlemleri ve otomasyon sınırları {#signins-automation}
 
@@ -47,7 +47,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 | İstemci | Önizleme uygulaması | Ajan tarayıcı otomasyonu | Mobil ön ayarlar |
 | --- | --- | --- | --- |
 | Windows masaüstü | Gömülü WebView2 önizlemesi; indirmeler, iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü, yerel giriş, PNG yakalama ve dosya alanından yükleme. JavaScript (`browser.evaluate`) doğrudan önizlemelerde kullanılabilir. | Android/Chromium kimliği, dokunma ve piksel yoğunluğu emülasyonu |
-| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü ve betikle seçim. Yerel fare ve klavye girişi, PNG yakalama, dosya yükleme ve JavaScript değerlendirmesi desteklenmez. | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
+| macOS ve Linux masaüstü | Gömülü WKWebView (macOS) veya WebKitGTK (Linux, X11 penceresi gerekli) önizlemesi; indirmeler; Linux'ta iletişim kutuları ve yazdırma | Açma, gezinme, anlık görüntü ve betikle seçim. Yerel fare ve klavye girişi, PNG yakalama, dosya yükleme ve JavaScript değerlendirmesi desteklenmez. | WebKit mobil kimliği ve CSS görünümü; yerel yoğunluk/giriş sınırları |
 | Android uygulaması | Gömülü Android WebView önizlemesi | Yerel masaüstü önizleme hedefi yok | Kullanılabilir önizleme alanına sığar |
 | Web tarayıcısı / uzak görünüm | Alternatif iframe görünümü | Yerel masaüstü önizleme hedefi yok | Yalnızca boyutlar |
 
@@ -96,7 +96,7 @@ SideCar, korumalı alana alınmış bir önizleme değil, CodeNomad'ın güvenil
 
 SideCar sayfaları (`/sidecars/`) ve WebSocket bağlantıları varsayılan olarak ana makinenin geri döngü adresini kullanır. Bunları başka bir cihazdan açmak için ana makinede **Ayarlar → SideCars** bölümünde **SideCars'ı HTTPS üzerinden aç** seçeneğini açın ve [doğrudan HTTPS ile eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) kullanın. [Uzaktan Kontrol tüneli](remote-control.md#remote-surface) bu sayfaları ve WebSocket bağlantılarını engeller. Eşleştirilmiş cihazlar kayıt API’sini (`/api/sidecars`) kullanmaya devam edebilir. Web önizlemeleri (`/previews/`) kendi erişim belirteçlerini kullanır ve etkin oldukları sürece erişilebilir.
 
-Boş bir sekmede kayıtlı bir sunucuya gözatarken **Gözat**, o sunucunun SideCar'larını listeler ve durumlarını otomatik olarak günceller. Bir SideCar'ı çalışmaya başladığında açabilirsiniz. SideCar, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Sekmesi yeniden başlatmadan sonra geri yüklenmez.
+Boş bir sekmede kayıtlı bir sunucuya gözatarken **Gözat**, o sunucunun SideCar'larını listeler ve durumlarını otomatik olarak günceller. Bir SideCar'ı çalışmaya başladığında açabilirsiniz. SideCar, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Yeniden başlattıktan sonra SideCar’ı **Gözat** bölümünden tekrar açın.
 
 ## OpenVSCode Sunucu tarifi {#openvscode}
 

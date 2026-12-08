@@ -18,7 +18,7 @@
 | Android 8.0 ‏(API 26) ואילך | `CodeNomad-Rune-android-arm64-<version>.apk` | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [גישה מנייד](mobile.md#android-app). |
 | iPhone ו־iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [יציבה](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
 
-גרסאות שולחן העבודה כוללות את היישום המקורי, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך היישום וללא צורך ב־Node.js או ב־npm. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Windows, ב־macOS וב־Linux; ‏macOS ו־Linux משתמשות בתצוגות WebKit עם מגבלות צפיפות וקלט התלויות במנוע. [פרטי פלטפורמות](install.md#desktop-downloads).
+גרסאות שולחן העבודה כוללות את היישום המקורי, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך היישום וללא צורך ב־Node.js או ב־npm. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Windows, ב־macOS וב־Linux; ‏macOS ו־Linux משתמשות בתצוגות WebKit עם מגבלות צפיפות וקלט התלויות במנוע. ב־Linux, תצוגות מקדימות מוטמעות דורשות חלון X11; חלונות Wayland מקוריים אינם נתמכים. [פרטי פלטפורמות](install.md#desktop-downloads).
 
 ## שרת Rust עצמאי {#standalone-server}
 

@@ -18,7 +18,7 @@ Ce guide concerne CodeNomad 2.0. Ouvrez la [préversion 2.0](https://github.com/
 | Android 8.0 (API 26) ou ultérieur | `CodeNomad-Rune-android-arm64-<version>.apk` | [APK signé, arm64](release:rune-android-arm64) | Client distant pour un hôte CodeNomad actif ; voir [Accès mobile](mobile.md#android-app). |
 | iPhone et iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Stable](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Voir [Installation sur iPhone et iPad](mobile.md#ios-app). |
 
-Les versions de bureau embarquent l’application native, le backend `codenomad-rs` et le paquet navigateur WebAssembly, avec mises à jour intégrées et sans Node.js ni npm requis. L’automatisation native du navigateur par les agents est prise en charge sous Windows, macOS et Linux ; macOS et Linux utilisent des aperçus WebKit avec des limites de densité et de saisie propres au moteur. [Détails par plateforme](install.md#desktop-downloads).
+Les versions de bureau embarquent l’application native, le backend `codenomad-rs` et le paquet navigateur WebAssembly, avec mises à jour intégrées et sans Node.js ni npm requis. L’automatisation native du navigateur par les agents est prise en charge sous Windows, macOS et Linux ; macOS et Linux utilisent des aperçus WebKit avec des limites de densité et de saisie propres au moteur. Sous Linux, les aperçus intégrés exigent une fenêtre X11 ; les fenêtres Wayland natives sont incompatibles. [Détails par plateforme](install.md#desktop-downloads).
 
 ## Serveur Rust autonome {#standalone-server}
 

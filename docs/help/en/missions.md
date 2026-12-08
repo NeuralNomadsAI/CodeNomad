@@ -2,7 +2,7 @@
 
 A Mission keeps an objective, a coordinator conversation, tasks and their results together. Open **Missions** in the right panel.
 
-If Missions is unavailable, **OpenCode settings** opens runtime recovery for a missing or failed plugin. **Server diagnostics** opens the diagnostic report in Settings → Info when the server's local Missions bridge is unavailable.
+The **Missions** tab appears when the current workspace supports it. If the list fails to load, choose **Retry**.
 
 ## Show or hide Missions {#activation}
 
@@ -12,7 +12,7 @@ In **Customize right panel**, check **Missions** to show the tab or uncheck it a
 
 Paired clients use the same form and controls.
 
-Choose **Create mission**. The form replaces the tree until you create or cancel. A confirmed creation selects the Mission; a refused creation leaves the form editable.
+Choose **Create mission** to open the form. It replaces the tree until you choose **Create** or **Cancel**. A confirmed creation selects the Mission; a refused creation leaves the form editable.
 
 Ask an agent in any project conversation, including a subagent or scheduled run, to prepare a separate one-time or scheduled Mission. Its conversation stays unchanged; a new coordinator is the default. Keep the owning CodeNomad backend available. Explicitly requesting **Start automatically** authorizes that new Mission's first start; recovery reads the original result. Agents can also list, save, pause, resume and delete the scheduled Missions of this project, including those you created in the editor. An unconfirmed action keeps its original request for read-only status recovery.
 
@@ -28,7 +28,7 @@ For one-time Missions, agents can start, resume, pause gracefully, interrupt imm
 
 Agents can read, save, replace or rename, remove and repair saved configurations, including saving an existing Mission's instructions. They can also change global or playbook-specific profile and task-session defaults, restore inheritance, reset invalid preferences, and change the task-conversation deletion preference. The library and these preferences apply across the CodeNomad profile's projects. Project subagent depth supports 1–10 or **Inherit**, including repair of an empty configuration block. Each change checks the last-read value and preserves intervening human edits.
 
-**Save configuration**, in the footer beside **Cancel** and **Create mission**, names and saves a reusable configuration. Scheduling and **Start automatically** are separate choices. Use the Missions gear to open **Settings**, then choose **Missions** for the saved-configuration library. Removing a configuration keeps existing missions and conversations.
+**Save configuration**, in the footer beside **Cancel** and **Create**, names and saves a reusable configuration. Scheduling and **Start automatically** are separate choices. Use the Missions gear to open **Settings**, then choose **Missions** for the saved-configuration library. Removing a configuration keeps existing missions and conversations.
 
 To replace a saved configuration, use its name and choose **Replace**. If several share that name, load the one you want to replace first. A new name saves a separate copy while the library has room.
 

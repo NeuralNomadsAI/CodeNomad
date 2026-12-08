@@ -57,7 +57,7 @@ Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeb
 
 ## Akzeptierte HTTPS-Adressen {#upgrading}
 
-Legen Sie für einen DNS-Alias oder Reverse-Proxy unter `CODENOMAD_ALLOWED_ORIGINS` eine kommagetrennte Liste exakter HTTPS-Ursprünge fest (Schema, Hostname und vom Standard abweichender Port), etwa `https://code.example.test,https://vpn.example.test:8443`. Lassen Sie Pfade, Zugangsdaten und Platzhalter weg. Wählen Sie nach dem Neustart den vom Gerät verwendeten Ursprung unter **HTTPS-Adresse** und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https).
+Geben Sie für einen DNS-Alias oder Reverse-Proxy unter `CODENOMAD_ALLOWED_ORIGINS` kommagetrennte exakte Origins an, etwa `https://code.example.test,https://vpn.example.test:8443`. Verwenden Sie Schema, Host und gegebenenfalls den vom Standard abweichenden Port, ohne Pfade, Zugangsdaten oder Platzhalter. Das Backend entfernt Leerraum an den Rändern, überspringt leere Einträge und verweigert bei einem ungültigen Eintrag den Start. Nur HTTPS-Einträge erweitern die akzeptierten Origins des Direkt-Listeners; Einträge ohne Loopback- oder unspezifizierte Adresse können zudem zur Kopplung dienen. Wählen Sie nach dem Neustart den vom Gerät verwendeten Origin unter **HTTPS-Adresse** und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https).
 
 Für dieses Beispiel mit einem Proxy auf demselben Host muss bereits ein Serverpasswort eingerichtet sein. Richten Sie ein neues Profil zuerst [beim ersten Start auf dem Host](security.md#bootstrap) ein.
 
@@ -69,7 +69,7 @@ Der Proxy braucht ein Zertifikat für `code.example.test`, dem die Clients vertr
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 
-Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), die Plugin-Brücke (`/api/opencode-plugin/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben. Der Tunnel blockiert beides. Live-Vorschauen (`/previews/`) sind über direkten LAN-Zugriff mit gültigem Zugriffstoken verfügbar.
+Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), die Plugin-Brücke (`/api/opencode-plugin/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
 
 Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten Geräten zur Verfügung. Web-Vorschauen (`/previews/`) erfordern ein gültiges Berechtigungstoken und die Host-Einstellung **Web-Vorschauen**. Hinweise zur Serververwaltung: [Remote-Server speichern](#saved-servers).
 

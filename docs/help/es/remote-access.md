@@ -57,7 +57,7 @@ Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
-Para un alias DNS o un proxy inverso, define `CODENOMAD_ALLOWED_ORIGINS` como una lista de orígenes HTTPS exactos separados por comas (esquema, nombre de host y puerto si no es el predeterminado), por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Omite rutas, credenciales y comodines. Tras reiniciar, selecciona el origen que usará el dispositivo en **Dirección HTTPS** y [empareja por HTTPS directo](remote-control.md#direct-https).
+Para un alias DNS o un proxy inverso, indica en `CODENOMAD_ALLOWED_ORIGINS` orígenes exactos separados por comas, por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Incluye el esquema, el host y el puerto si no es el predeterminado; omite rutas, credenciales y comodines. El servidor quita los espacios en blanco de los extremos, omite entradas vacías y rechaza el inicio si hay una entrada no válida. Solo las entradas HTTPS amplían los orígenes aceptados por el listener directo; también pueden servir para emparejar si no son direcciones de bucle local ni no especificadas. Tras reiniciar, selecciona el origen que usará el dispositivo en **Dirección HTTPS** y [empareja por HTTPS directo](remote-control.md#direct-https).
 
 Para usar este ejemplo con un proxy en el mismo anfitrión, el servidor debe tener ya una contraseña. Si el perfil es nuevo, completa primero la [configuración inicial en el anfitrión](security.md#bootstrap).
 
@@ -69,7 +69,7 @@ Configura en el proxy un certificado para `code.example.test` en el que confíen
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 
-Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), el puente de plugins (`/api/opencode-plugin/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https). El túnel bloquea ambos. Las vistas previas en directo (`/previews/`) están disponibles por acceso directo a la LAN con un token de acceso válido.
+Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), el puente de plugins (`/api/opencode-plugin/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluidos los alias configurados. El túnel bloquea ambos.
 
 Las API de registro `/api/sidecars` están disponibles para los clientes locales y los dispositivos emparejados. El contenido de las vistas previas web (`/previews/`) requiere un token de capacidad válido y el ajuste **Vistas previas web** del anfitrión. Para gestionar servidores, consulta [Guardar un servidor remoto](#saved-servers).
 

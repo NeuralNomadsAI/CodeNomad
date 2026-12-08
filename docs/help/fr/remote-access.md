@@ -57,7 +57,7 @@ Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST
 
 ## Adresses HTTPS acceptées {#upgrading}
 
-Pour un alias DNS ou un proxy inverse, définissez `CODENOMAD_ALLOWED_ORIGINS` avec une liste d’origines HTTPS exactes séparées par des virgules (schéma, nom d’hôte et port s’il diffère du port par défaut), par exemple `https://code.example.test,https://vpn.example.test:8443`. Omettez les chemins, les identifiants et les caractères génériques. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil et [appairez en HTTPS direct](remote-control.md#direct-https).
+Pour un alias DNS ou un proxy inverse, définissez dans `CODENOMAD_ALLOWED_ORIGINS` des origines exactes séparées par des virgules, par exemple `https://code.example.test,https://vpn.example.test:8443`. Indiquez le schéma, l’hôte et le port s’il diffère du port par défaut ; omettez les chemins, identifiants et caractères génériques. Le serveur retire les blancs aux extrémités, ignore les entrées vides et refuse de démarrer si une entrée est invalide. Seules les entrées HTTPS étendent les origines acceptées en accès direct ; elles peuvent aussi servir d’adresses d’appairage si leur hôte n’est ni de bouclage ni non spécifié. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil et [appairez en HTTPS direct](remote-control.md#direct-https).
 
 Pour cet exemple avec un proxy sur le même hôte, le serveur doit déjà avoir un mot de passe. Avec un nouveau profil, effectuez d’abord la [configuration au premier démarrage sur l’hôte](security.md#bootstrap).
 
@@ -69,7 +69,7 @@ Le proxy doit présenter aux clients un certificat de confiance pour `code.examp
 
 Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
 
-Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), le pont des plugins (`/api/opencode-plugin/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https). Le tunnel bloque les deux. Les aperçus en direct (`/previews/`) restent disponibles par accès LAN direct avec un jeton d’accès valide.
+Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), le pont des plugins (`/api/opencode-plugin/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les alias configurés. Le tunnel bloque les deux.
 
 Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux et aux appareils appairés. Les aperçus web (`/previews/`) exigent un jeton de capacité valide et le réglage **Aperçus web** sur l’hôte. Pour gérer les serveurs, voir [Enregistrer un serveur distant](#saved-servers).
 

@@ -24,7 +24,7 @@ Die Vorschau-Bedienelemente erscheinen, sobald der Host und der Server des entfe
 
 Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwischenablage, Link-Ziehen und Downloads funktionieren, unter Windows und Linux auch Drucken und Seitendialoge. Eine interne Ladeadresse, die aus einem Link kopiert oder mit einer Seite gedruckt wird, öffnet sich nur auf diesem Computer, solange die Vorschau geöffnet ist. Kamera, Mikrofon, Standort und Benachrichtigungen bleiben verweigert. Speichern Sie die Arbeit der Seite vor dem Schließen.
 
-Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten beendet Vorschauen und ihre WebSockets; beim Neuladen verschwindet **Web-Vorschau öffnen**. Beenden Sie die Vorschauen eines gekoppelten Geräts mit [**Widerrufen** auf dem Host](remote-control.md#paired-devices).
+Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten beendet Vorschauen und ihre WebSockets; beim Neuladen verschwindet **Web-Vorschau öffnen**. Die Abmeldung in einem gekoppelten Browser löscht sein Geräte-Cookie und entzieht dem Gerät den Vorschauzugriff. Über [**Widerrufen** auf dem Host](remote-control.md#paired-devices) können Sie auch den Gerätezugriff beenden.
 
 ## Geteilte Anmeldungen und Automatisierungsgrenzen {#signins-automation}
 
@@ -47,7 +47,7 @@ Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |
 | Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Öffnen, Navigieren, Snapshots, native Eingabe, PNG-Aufnahmen und Upload über Dateifelder. JavaScript (`browser.evaluate`) ist in direkten Vorschauen verfügbar. | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
-| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren, Snapshots und Auswahl per Skript. Native Maus- und Tastatureingaben, PNG-Aufnahmen, Datei-Uploads und JavaScript-Auswertung sind nicht verfügbar. | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
+| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux, X11-Fenster erforderlich); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren, Snapshots und Auswahl per Skript. Native Maus- und Tastatureingaben, PNG-Aufnahmen, Datei-Uploads und JavaScript-Auswertung sind nicht verfügbar. | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
 | Android-App | Eingebettete Android-WebView-Vorschau | Kein lokales Desktop-Vorschauziel | Passt sich dem verfügbaren Vorschaubereich an |
 | Webbrowser / Remote-Ansicht | Iframe-Fallback | Kein lokales Desktop-Vorschauziel | Nur Abmessungen |
 
@@ -96,7 +96,7 @@ Ein SideCar ist eine vertrauenswürdige Erweiterung von CodeNomad, keine Vorscha
 
 SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie für den Zugriff von anderen Geräten auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** und verwenden Sie einen [über direktes HTTPS gekoppelten Browser](remote-control.md#direct-https). Der [Fernsteuerungstunnel](remote-control.md#remote-surface) blockiert die Seiten und WebSockets. Gekoppelte Geräte können weiterhin die Registrierungs-API (`/api/sidecars`) nutzen. Webvorschauen (`/previews/`) verwenden eigene Zugriffstoken und bleiben verfügbar, solange sie aktiviert sind.
 
-Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** seine SideCars auf und aktualisiert ihren Status automatisch. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Sein Tab wird nach einem Neustart nicht wiederhergestellt.
+Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** seine SideCars auf und aktualisiert ihren Status automatisch. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Öffnen Sie den SideCar nach dem Neustart erneut über **Durchsuchen**.
 
 ## OpenVSCode-Server-Rezept {#openvscode}
 

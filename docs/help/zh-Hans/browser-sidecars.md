@@ -24,7 +24,7 @@ iframe 预览和 SideCar 会拒绝连接到 CodeNomad 自身的监听地址和�
 
 在桌面端，远程预览与本地预览行为一致：上下文菜单、剪贴板、拖动链接和下载都可使用，在 Windows 和 Linux 上还支持打印和页面对话框。从链接复制或随页面打印出的内部加载地址，只能在预览打开期间于本机打开。摄像头、麦克风、位置和通知仍被拒绝。关闭前请保存页面中的工作。
 
-主机的 **设置 → 远程访问 → 远程控制** 中，**网页预览** 默认开启。关闭后会结束预览及其 WebSocket；重新加载后会隐藏 **打开网页预览**。若要结束某台已配对设备的预览，请[在主机上选择 **撤销**](remote-control.md#paired-devices)。
+主机的 **设置 → 远程访问 → 远程控制** 中，**网页预览** 默认开启。关闭后会结束预览及其 WebSocket；重新加载后会隐藏 **打开网页预览**。退出已配对浏览器的登录后，设备 Cookie 会被清除，该设备的预览访问权限也会被撤销。也可在主机上选择[**撤销**](remote-control.md#paired-devices)来终止设备访问。
 
 ## 共享登录与自动化边界 {#signins-automation}
 
@@ -47,7 +47,7 @@ iframe 预览和 SideCar 会拒绝连接到 CodeNomad 自身的监听地址和�
 | 客户端 | 预览实现 | 智能体浏览器自动化 | 移动预设 |
 | --- | --- | --- | --- |
 | Windows 桌面端 | 内嵌 WebView2 预览；下载、对话框和打印 | 支持打开、导航、快照、原生输入、PNG 截图和通过文件字段上传。无需中继的预览支持运行 JavaScript（`browser.evaluate`）。 | Android/Chromium 身份、触摸和像素密度仿真 |
-| macOS 与 Linux 桌面端 | 内嵌 WKWebView（macOS）或 WebKitGTK（Linux）预览；下载；Linux 上支持对话框和打印 | 支持打开、导航、快照和通过脚本选择。不支持原生指针或键盘输入、PNG 截图、文件上传及 JavaScript 求值。 | WebKit 移动标识和 CSS 视口；密度与输入受原生限制 |
+| macOS 与 Linux 桌面端 | 内嵌 WKWebView（macOS）或 WebKitGTK（Linux，需要 X11 窗口）预览；下载；Linux 上支持对话框和打印 | 支持打开、导航、快照和通过脚本选择。不支持原生指针或键盘输入、PNG 截图、文件上传及 JavaScript 求值。 | WebKit 移动标识和 CSS 视口；密度与输入受原生限制 |
 | Android 应用 | 内嵌 Android WebView 预览 | 无本地桌面预览目标 | 适配可用预览区域 |
 | 网页浏览器 / 远程视图 | iframe 后备实现 | 无本地桌面预览目标 | 仅尺寸 |
 
@@ -96,7 +96,7 @@ SideCar 是 CodeNomad 的可信扩展，而不是沙箱预览：其页面以 Cod
 
 SideCar 页面（`/sidecars/`）及其 WebSocket 默认使用主机回环连接。要从其他设备打开，请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**，并使用[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)。[远程控制隧道](remote-control.md#remote-surface)会阻止这些页面和 WebSocket。已配对设备仍可使用注册 API（`/api/sidecars`）。网页预览（`/previews/`）使用各自的访问令牌，并在启用期间保持可用。
 
-在空白标签页中浏览已保存的服务器时，**浏览** 会列出其 SideCar 并自动刷新状态。SideCar 开始运行后即可打开。它会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后不会恢复其标签页。
+在空白标签页中浏览已保存的服务器时，**浏览** 会列出其 SideCar 并自动刷新状态。SideCar 开始运行后即可打开。它会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后，请从 **浏览** 重新打开 SideCar。
 
 ## OpenVSCode Server 示例 {#openvscode}
 

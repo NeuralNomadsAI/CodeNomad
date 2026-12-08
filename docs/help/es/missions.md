@@ -2,7 +2,7 @@
 
 Una Misión reúne un objetivo, una conversación del coordinador, tareas y resultados. Abre **Misiones** en el panel derecho.
 
-Si Misiones no está disponible, **Ajustes de OpenCode** abre la recuperación del servicio para un plugin ausente o con errores. **Diagnóstico del servidor** abre el informe de diagnóstico en Configuración → Info cuando el puente local de Misiones del servidor no está disponible.
+La pestaña **Misiones** aparece si el espacio de trabajo actual la admite. Si la lista no se carga, elige **Reintentar**.
 
 ## Mostrar u ocultar Misiones {#activation}
 
@@ -12,7 +12,7 @@ En **Personalizar panel derecho**, marca **Misiones** para mostrar la pestaña o
 
 Los clientes emparejados usan el mismo formulario y los mismos controles.
 
-**Crear misión** sustituye el árbol por el formulario hasta crear o cancelar. Una creación confirmada selecciona la misión; una creación rechazada deja el formulario editable.
+Elige **Crear misión** para abrir el formulario. Sustituye al árbol hasta que elijas **Crear** o **Cancelar**. Al confirmarse la creación, se selecciona la misión; si se rechaza, el formulario sigue editable.
 
 Pide a un agente en cualquier conversación del proyecto, incluido un subagente o una ejecución programada, que prepare una Misión separada, puntual o programada. Su conversación permanece igual; por defecto se crea una nueva conversación del coordinador. Mantén disponible el backend de CodeNomad responsable. **Iniciar automáticamente** autoriza el primer inicio de esa nueva Misión; la recuperación lee el resultado original. Los agentes también pueden listar, guardar, pausar, reanudar y eliminar las Misiones programadas del proyecto, incluidas las creadas en el editor. Una acción no confirmada conserva su solicitud original para consultar el estado en modo de solo lectura.
 
@@ -28,7 +28,7 @@ En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemen
 
 Los agentes pueden leer, guardar, reemplazar o renombrar, eliminar y reparar configuraciones, incluidas las instrucciones de una Misión existente. También pueden cambiar los perfiles y las sesiones predeterminados globalmente o por guion, restaurar la herencia, restablecer preferencias inválidas y cambiar la preferencia de eliminación de conversaciones de tareas. La biblioteca y estas preferencias se aplican a todos los proyectos del perfil de CodeNomad. La profundidad de subagentes del proyecto admite 1–10 o **Heredar**, incluida la reparación de un bloque de configuración vacío. Cada cambio comprueba el último valor leído y conserva las modificaciones humanas posteriores.
 
-**Guardar configuración**, abajo junto a **Cancelar** y **Crear misión**, asigna un nombre y guarda una configuración reutilizable. La programación y **Iniciar automáticamente** son opciones distintas. Usa el engranaje de misiones para abrir **Configuración** y elige **Misiones** para ver la biblioteca de configuraciones. Eliminar una configuración conserva las misiones y conversaciones existentes.
+**Guardar configuración**, abajo junto a **Cancelar** y **Crear**, asigna un nombre y guarda una configuración reutilizable. La programación y **Iniciar automáticamente** son opciones distintas. Usa el engranaje de misiones para abrir **Configuración** y elige **Misiones** para ver la biblioteca de configuraciones. Eliminar una configuración conserva las misiones y conversaciones existentes.
 
 Para sustituir una configuración guardada, usa su nombre y elige **Reemplazar**. Si varias tienen ese nombre, carga primero la que quieras sustituir. Un nombre nuevo guarda una copia mientras haya espacio en la biblioteca.
 

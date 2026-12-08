@@ -16,7 +16,7 @@ Install the native desktop app (`codenomad-rune` with its bundled `codenomad-rs`
 | Android | Signed APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) or later; remote client connecting to a running CodeNomad host (see [Android app](mobile.md#android-app)). |
 | iPhone, iPad | Unsigned app (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 or later; installed with a sideloading tool that signs it with your Apple account; remote client (see [iPhone and iPad app](mobile.md#ios-app)). |
 
-Desktop releases bundle the native desktop app, the native `codenomad-rs` backend and the WebAssembly browser bundle, so no Node.js or npm installation is required to run them. Git is not bundled. Native agent browser automation is supported on Windows, macOS and Linux desktop; macOS and Linux use WebKit previews with engine-specific density and input limits; see [browser previews](browser-sidecars.md#signins-automation).
+Desktop releases bundle the native desktop app, the native `codenomad-rs` backend and the WebAssembly browser bundle, so no Node.js or npm installation is required to run them. Git is not bundled. Native agent browser automation is supported on Windows, macOS and Linux desktop. macOS and Linux use WebKit previews with engine-specific density and input limits. On Linux, embedded previews require an X11 window; native Wayland windows are unsupported. See [browser previews](browser-sidecars.md#signins-automation).
 
 For a verified download blocked at launch, see [platform troubleshooting](troubleshooting.md#desktop-launch). Never run an untrusted archive merely to bypass a warning.
 

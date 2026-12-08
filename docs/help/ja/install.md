@@ -16,7 +16,7 @@
 | Android | 署名済み APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルアクセス](mobile.md#android-app)を参照）。 |
 | iPhone、iPad | 未署名アプリ(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 以降。Apple アカウントで署名するサイドロードツールでインストールします。リモートクライアントです([モバイルアクセス](mobile.md#ios-app)を参照)。 |
 
-デスクトップリリースには、ネイティブデスクトップアプリ、ネイティブの `codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが同梱されているため、実行に Node.js や npm のインストールは不要です。Git は同梱されません。エージェントによるネイティブのブラウザー自動操作は Windows、macOS、Linux のデスクトップでサポートされています。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。
+デスクトップリリースには、ネイティブデスクトップアプリ、ネイティブの `codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが同梱されているため、実行に Node.js や npm のインストールは不要です。Git は同梱されません。エージェントによるネイティブのブラウザー自動操作は Windows、macOS、Linux のデスクトップでサポートされています。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。Linux の埋め込みプレビューには X11 ウィンドウが必要です。ネイティブの Wayland ウィンドウには対応していません。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。
 
 確認済みのダウンロードが起動時にブロックされる場合は、[プラットフォーム別のトラブルシューティング](troubleshooting.md#desktop-launch)を参照してください。警告を回避するためだけに、信頼できないアーカイブを実行しないでください。
 

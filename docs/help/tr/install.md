@@ -16,7 +16,7 @@
 | Android | İmzalı APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil erişim](mobile.md#android-app)). |
 | iPhone, iPad | İmzasız uygulama (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil erişim](mobile.md#ios-app)). |
 
-Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır; bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
+Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. Bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
 
 Başlatma sırasında engellenen doğrulanmış bir indirme için bkz. [platform sorunlarını giderme](troubleshooting.md#desktop-launch). Asla güvenilmeyen bir arşivi yalnızca bir uyarıyı atlamak için çalıştırmayın.
 

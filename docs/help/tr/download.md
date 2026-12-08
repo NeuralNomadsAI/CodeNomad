@@ -18,7 +18,7 @@ Bu kılavuz CodeNomad 2.0 içindir. [2.0 önizleme sürümünü](https://github.
 | Android 8.0 (API 26) veya sonrası | `CodeNomad-Rune-android-arm64-<version>.apk` | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
 | iPhone ve iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Kararlı](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
 
-Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux'ta desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. [Platform ayrıntıları](install.md#desktop-downloads).
+Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux'ta desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. [Platform ayrıntıları](install.md#desktop-downloads).
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 

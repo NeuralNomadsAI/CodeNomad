@@ -18,7 +18,7 @@
 | Android 8.0 (API 26) или новее | `CodeNomad-Rune-android-arm64-<version>.apk` | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
 | iPhone и iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Стабильная версия](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | См. [Установка на iPhone и iPad](mobile.md#ios-app). |
 
-Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Нативная автоматизация браузера агентами поддерживается в Windows, macOS и Linux; macOS и Linux используют предпросмотры WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. [Подробности по платформам](install.md#desktop-downloads).
+Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Нативная автоматизация браузера агентами поддерживается в Windows, macOS и Linux; macOS и Linux используют предпросмотры WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. [Подробности по платформам](install.md#desktop-downloads).
 
 ## Автономный Rust-сервер {#standalone-server}
 

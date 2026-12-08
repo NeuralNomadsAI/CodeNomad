@@ -16,7 +16,7 @@
 | Android | APK חתום (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) ואילך; לקוח מרוחק המתחבר למארח CodeNomad פועל (ראו [גישה מנייד](mobile.md#android-app)). |
 | iPhone, iPad | אפליקציה לא חתומה (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 ומעלה; מותקנת בעזרת כלי חיצוני שחותם עליה בחשבון Apple שלכם; לקוח מרוחק (ראו [גישה מנייד](mobile.md#ios-app)). |
 
-גרסאות שולחן העבודה כוללות את יישום שולחן העבודה המקורי, את שרת הקצה המקורי `codenomad-rs` ואת חבילת הדפדפן ב־WebAssembly, כך שאין צורך בהתקנת Node.js או npm כדי להריץ אותן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת בשולחן העבודה ב־Windows, ב־macOS וב־Linux;‏ macOS ו־Linux משתמשים בתצוגות מקדימות של WebKit עם מגבלות צפיפות וקלט התלויות במנוע; ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
+גרסאות שולחן העבודה כוללות את יישום שולחן העבודה המקורי, את שרת הקצה המקורי `codenomad-rs` ואת חבילת הדפדפן ב־WebAssembly, כך שאין צורך בהתקנת Node.js או npm כדי להריץ אותן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת בשולחן העבודה ב־Windows, ב־macOS וב־Linux;‏ macOS ו־Linux משתמשים בתצוגות מקדימות של WebKit עם מגבלות צפיפות וקלט התלויות במנוע. ב־Linux, תצוגות מקדימות מוטמעות דורשות חלון X11; חלונות Wayland מקוריים אינם נתמכים. ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
 
 אם הורדה מאומתת נחסמת בהפעלה, ראו [פתרון בעיות לפי פלטפורמה](troubleshooting.md#desktop-launch). לעולם אל תריצו ארכיון שאינו מהימן רק כדי לעקוף אזהרה.
 

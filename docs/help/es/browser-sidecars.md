@@ -24,7 +24,7 @@ Los controles aparecen cuando el anfitrión y el servidor del proyecto remoto co
 
 En el escritorio, las vistas previas remotas se comportan como las locales: funcionan los menús contextuales, el portapapeles, arrastrar enlaces y las descargas, y también la impresión y los diálogos de página en Windows y Linux. Una dirección interna copiada de un enlace o impresa con una página solo se abre en este equipo mientras la vista previa está abierta. La cámara, el micrófono, la ubicación y las notificaciones siguen denegados. Guarda el trabajo de la página antes de cerrar.
 
-En el host, **Vistas previas web** está activado por defecto en **Configuración → Acceso remoto → Control remoto**. Desactivarlo cierra las vistas previas y sus WebSockets; al recargar se oculta **Abrir vista previa web**. Para cerrar las vistas previas de un dispositivo emparejado, usa [**Revocar** en el host](remote-control.md#paired-devices).
+En el host, **Vistas previas web** está activado por defecto en **Configuración → Acceso remoto → Control remoto**. Al desactivarlo se cierran las vistas previas y sus WebSockets; al recargar se oculta **Abrir vista previa web**. Cerrar sesión en un navegador emparejado elimina su cookie de dispositivo y revoca el acceso a las vistas previas de ese dispositivo. También puedes cortar su acceso con [**Revocar** en el host](remote-control.md#paired-devices).
 
 ## Inicios de sesión compartidos y límites de automatización {#signins-automation}
 
@@ -47,7 +47,7 @@ En Windows, un agente puede adjuntar archivos a un formulario en la vista previa
 | Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
 | --- | --- | --- | --- |
 | Escritorio Windows | Vista previa integrada WebView2; descargas, diálogos e impresión | Apertura, navegación, instantáneas, entrada nativa, capturas PNG y subida mediante campos de archivo. JavaScript (`browser.evaluate`) está disponible en las vistas previas directas. | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
-| Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux); descargas; diálogos e impresión en Linux | Apertura, navegación, instantáneas y selección por script. No admite entrada nativa de ratón o teclado, capturas PNG, subida de archivos ni evaluación de JavaScript. | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
+| Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux, requiere una ventana X11); descargas; diálogos e impresión en Linux | Apertura, navegación, instantáneas y selección por script. No admite entrada nativa de ratón o teclado, capturas PNG, subida de archivos ni evaluación de JavaScript. | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
 | Aplicación de Android | Vista previa integrada Android WebView | Sin objetivo local de escritorio | Se ajusta al área de vista previa disponible |
 | Navegador web / vista remota | Alternativa iframe | Sin objetivo local de escritorio | Solo dimensiones |
 
@@ -96,7 +96,7 @@ Un SideCar es una extensión de confianza de CodeNomad, no una vista previa aisl
 
 Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local del host. Para abrirlos desde otro dispositivo, activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host y usa un [navegador emparejado por HTTPS directo](remote-control.md#direct-https). El [túnel de Control remoto](remote-control.md#remote-surface) bloquea esas páginas y WebSockets. Los dispositivos emparejados pueden seguir usando la API de registro (`/api/sidecars`). Las vistas previas web (`/previews/`) tienen sus propios tokens de acceso y siguen disponibles mientras estén activadas.
 
-Mientras exploras un servidor guardado en una pestaña vacía, **Explorar** muestra sus SideCars y actualiza su estado automáticamente. Puedes abrir cada SideCar cuando esté en ejecución. Se abre en una pestaña como vista previa web de ese servidor: aislado en su propio origen, sin el acceso ni las cookies de CodeNomad, y nunca en el navegador del sistema. Su pestaña no se restaura tras reiniciar.
+Mientras exploras un servidor guardado en una pestaña vacía, **Explorar** muestra sus SideCars y actualiza su estado automáticamente. Puedes abrir cada SideCar cuando esté en ejecución. Se abre en una pestaña como vista previa web de ese servidor: aislado en su propio origen, sin el acceso ni las cookies de CodeNomad, y nunca en el navegador del sistema. Vuelve a abrir el SideCar desde **Explorar** tras reiniciar.
 
 ## Ejemplo de OpenVSCode Server {#openvscode}
 

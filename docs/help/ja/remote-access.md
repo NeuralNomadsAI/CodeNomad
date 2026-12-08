@@ -57,7 +57,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 受け付ける HTTPS アドレス {#upgrading}
 
-DNS エイリアスやリバースプロキシを使う場合は、`CODENOMAD_ALLOWED_ORIGINS` に正確な HTTPS オリジン（スキーム、ホスト名、既定以外のポート）をカンマ区切りで指定します。例: `https://code.example.test,https://vpn.example.test:8443`。パス、認証情報、ワイルドカードは含めません。再起動後、**HTTPS アドレス** でデバイスが使用するオリジンを選び、[直接 HTTPS でペアリング](remote-control.md#direct-https)します。
+DNS エイリアスやリバースプロキシを使う場合は、`CODENOMAD_ALLOWED_ORIGINS` に正確なオリジンをカンマ区切りで指定します。例: `https://code.example.test,https://vpn.example.test:8443`。スキーム、ホスト、既定以外のポートを指定し、パス、認証情報、ワイルドカードは含めません。バックエンドは前後の空白を取り除き、空の項目は読み飛ばし、不正な項目があると起動しません。直接リスナーの許可オリジンを追加できるのは HTTPS 項目だけです。ループバックや未指定のアドレスを除き、ペアリング用のアドレスにもできます。再起動後、**HTTPS アドレス** でデバイスが使うオリジンを選び、[直接 HTTPS でペアリング](remote-control.md#direct-https)します。
 
 同じホスト上でプロキシを動かすこの例を試すには、サーバーパスワードを設定済みであることを確認してください。新しいプロファイルでは、先に[ホストで初回セットアップ](security.md#bootstrap)を行ってください。
 
@@ -69,7 +69,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 UI を別途ホストしている場合は、サーバーを更新する前に UI をデプロイし、開いているタブとウィンドウを再読み込みしてください。サーバーが UI を配信する場合は、更新後に再読み込みしてください。
 
-リモートコントロールの管理（`/api/remote-control/`）、プラグインブリッジ（`/api/opencode-plugin/`）、リモートウィンドウプロキシ（`/api/remote-proxy/`）、パスワード変更、トークンによる初期設定にはホストのループバックを使います。SideCar ページ（`/sidecars/`）と WebSocket も既定でループバックを使います。[直接 HTTPS でペアリングしたブラウザー](remote-control.md#direct-https)に許可するには、ホストの **設定 → SideCar** で **HTTPS で SideCar を開く** をオンにします。トンネルは両方をブロックします。ライブプレビュー（`/previews/`）は、有効なアクセストークンがあれば LAN から直接利用できます。
+リモートコントロールの管理（`/api/remote-control/`）、プラグインブリッジ（`/api/opencode-plugin/`）、リモートウィンドウプロキシ（`/api/remote-proxy/`）、パスワード変更、トークンによる初期設定にはホストのループバックを使います。SideCar ページ（`/sidecars/`）と WebSocket も既定でループバックを使います。[直接 HTTPS でペアリングしたブラウザー](remote-control.md#direct-https)で設定済みのエイリアスも含めて許可するには、ホストの **設定 → SideCar** で **HTTPS で SideCar を開く** をオンにします。トンネルは両方をブロックします。
 
 `/api/sidecars` 登録 API は、ローカルクライアントとペアリング済み端末で利用できます。Web プレビュー（`/previews/`）には、有効なケイパビリティトークンと、ホスト側で有効にした **Web プレビュー** の設定が必要です。サーバー管理については、[リモートサーバーを保存する](#saved-servers)を参照してください。
 
