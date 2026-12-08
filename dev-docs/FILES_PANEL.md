@@ -9,7 +9,9 @@ reader open.
 
 Explicit commits use the host Git hooks and signing configuration within
 the Git mutation deadline (`packages/server-rs/src/git/user_command.rs`,
-`packages/server-rs/src/git/mod.rs`).
+`packages/server-rs/src/git/mod.rs`). A hook or signing failure keeps the
+commit draft, reports the error in the original checkout view and triggers
+a Changes refresh (`packages/rune-app/src/git/settle.rs`).
 
 ## Large inventories
 
@@ -84,7 +86,9 @@ profile's `workspace-file-drafts.json`. Web Rune uses a separate
 32 entries within 256 KiB of encoded data. The draft key binds the server,
 project, resolved native project identity (or its confirmed absence),
 checkout and path. While the native project identity read is unresolved,
-the editor stays read-only and waits to open the stored draft. On the first
+the editor stays read-only and waits to open the stored draft. After an
+identity read failure, explicit **Refresh** retries it. Success reattaches
+the editor to recover the draft under the resolved key. On the first
 successful file read, Rune compares the current version with the saved
 baseline. It keeps the recovered text; a mismatch is marked `ChangedOnDisk`.
 Source selections and scroll positions have a separate five-entry in-memory cache

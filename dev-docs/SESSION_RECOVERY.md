@@ -92,7 +92,10 @@ result (`packages/rune-app/src/workspace/state/drafts/probes.rs`). Partial
 inventories, a verified move elsewhere and uncertain reads retain the
 original association.
 
-A closed occurrence stashes its draft bundles. Opening in the same project
+A closed occurrence stashes its draft bundles. Each window retains up to 16
+ordinary closed occurrences and evicts the oldest first. Occurrences with
+pending prompts or commands are exempt from this eviction rule
+(`packages/rune-app/src/workspace/state/tabs.rs`). Opening in the same project
 can claim eligible bundles after loading its own snapshot. An exact saved
 workspace ID establishes precedence for that occurrence; folder-only
 fallback fills untouched slots. While delivery is pending, snapshots preserve
