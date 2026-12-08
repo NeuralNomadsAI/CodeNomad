@@ -849,3 +849,117 @@ fn toggle_activation_refreshes_integrations_without_flicker_and_recovers_after_r
         http.quiet().await;
     });
 }
+
+#[test]
+fn host_install_holds_back_sse_integration_refresh_until_settled() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = setup(&http).await;
+
+        open_menu(&mut rt, HOST_TRIGGER, 1.0);
+        click(&mut rt, HOST_ACTION, 1.0);
+        poll(&mut rt, 1.7);
+        click(&mut rt, ACCEPT, 1.7);
+
+        let install_req = http.accept().await;
+        assert!(install_req.header.starts_with(
+            "POST /api/workspaces/owned/integrations/blender/install-host?directory=%2Frepo "
+        ));
+
+        // An SSE status/hosts change while install-host is unresolved must NOT trigger a premature GET /integrations.
+        rt.update(|s, _| {
+            s.status_services
+                .event(&WorkspaceEvent::IntegrationsChanged {
+                    workspace_id: "owned".into(),
+                    session_id: None,
+                    directory: Some("/repo".into()),
+                });
+        });
+        poll(&mut rt, 1.8);
+        assert!(
+            !rt.state.status_services.plugins.catalog_reading(),
+            "must hold back integrations refresh while host install is in flight"
+        );
+        http.quiet().await;
+
+        install_req
+            .reply(200, json!({"outcome": "installed"}))
+            .await;
+        until(&mut rt, 1.9, |s| {
+            s.status_services.plugins.catalog_reading()
+        });
+        let reading = http.accept().await;
+        assert!(
+            reading
+                .header
+                .starts_with("GET /api/workspaces/owned/integrations?")
+        );
+        let mut updated = catalog();
+        updated["integrations"][0]["status"]["host"] = json!({"state": "ok"});
+        reading.reply(200, updated).await;
+        until(&mut rt, 1.9, |s| {
+            s.status_services.plugins.integrations_writable()
+        });
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn open_catalog_recovers_unavailable_catalog_and_refresh_clears_unconfirmed_state() {
+    use codenomad_client::settings::integrations::CatalogState;
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = setup(&http).await;
+
+        // Part A: opening the catalog when the last snapshot had CatalogState::Unavailable
+        // triggers a demand-driven refresh without requiring a manual Refresh click.
+        rt.update(|s, _| {
+            let panel = &mut s.status_services.plugins;
+            panel.integrations.as_mut().unwrap().catalog_state = CatalogState::Unavailable;
+        });
+        open_menu(&mut rt, ADD_TRIGGER, 1.0);
+        click(&mut rt, "plugins-add-integration", 1.0);
+        poll(&mut rt, 1.1);
+        assert!(
+            rt.state.status_services.plugins.catalog_reading(),
+            "opening catalog in Unavailable state must trigger a refresh"
+        );
+        let reading = http.accept().await;
+        assert!(
+            reading
+                .header
+                .starts_with("GET /api/workspaces/owned/integrations?")
+        );
+        reading.reply(200, catalog()).await;
+        until(&mut rt, 1.2, |s| {
+            s.status_services.plugins.catalog_writable()
+        });
+
+        // Part B: when write_unconfirmed is set (with failed == false), refresh_catalog must
+        // re-read plugin-controls first rather than leaving /integrations blocked.
+        rt.update(|s, _| {
+            let panel = &mut s.status_services.plugins;
+            panel.write_unconfirmed = true;
+            panel.failed = false;
+            panel.refresh_catalog();
+        });
+        poll(&mut rt, 2.0);
+        let ctrl = http.accept().await;
+        assert!(
+            ctrl.header.contains("/plugin-controls?"),
+            "refresh_catalog must re-read plugin-controls when write_unconfirmed is set"
+        );
+        ctrl.reply(200, controls()).await;
+        until(&mut rt, 2.1, |s| {
+            s.status_services.plugins.catalog_reading()
+        });
+        let ints = http.accept().await;
+        assert!(ints.header.contains("/integrations?"));
+        ints.reply(200, catalog()).await;
+        until(&mut rt, 2.1, |s| {
+            s.status_services.plugins.catalog_writable()
+        });
+        http.quiet().await;
+    });
+}

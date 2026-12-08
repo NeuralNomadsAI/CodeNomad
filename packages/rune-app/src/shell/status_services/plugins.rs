@@ -1275,7 +1275,12 @@ impl PluginsPanel {
                 })
         {
             self.integrations_read = None;
-            if self.write_active || self.write_unconfirmed || self.dirty || self.read.is_some() {
+            if self.write_active
+                || self.write_unconfirmed
+                || self.integration_actions.in_flight()
+                || self.dirty
+                || self.read.is_some()
+            {
                 self.integrations_dirty = true;
             } else if !self.integrations_dirty {
                 self.integrations_failed = outcome.is_none();
@@ -1306,6 +1311,7 @@ impl PluginsPanel {
             && !self.integrations_handoff
             && !self.write_active
             && !self.write_unconfirmed
+            && !self.integration_actions.in_flight()
             && self.unconfirmed_packages.is_empty()
             && self.integrations_read.is_none()
             && self.read.is_none()
