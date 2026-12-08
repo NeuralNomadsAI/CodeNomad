@@ -1,7 +1,7 @@
 // Embedded with its catalogue and theme so an unpaired device needs only this document.
 const messages = __RUNE_WEB_PAIR_MESSAGES__
 const page = new URL(location.href)
-const code = page.hash.slice(1).trim()
+const code = page.hash.slice(1).split('&tlsPin=', 1)[0].trim()
 history.replaceState(null, '', page.pathname + page.search)
 const requested = [page.searchParams.get('locale'), ...navigator.languages, 'en']
 const locale = requested.filter(Boolean).map(candidate => {

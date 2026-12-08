@@ -325,6 +325,9 @@ pub(super) fn apply_connected(
             crate::platform::paired_device::normalize_https_origin(&l.address.text)
     {
         l.saved_pairing_origin = Some(origin);
+        if l.pin_mismatch_origin == l.saved_pairing_origin {
+            l.pin_mismatch_origin = None;
+        }
     }
     l.connection = Some(b);
     l.server_id = Some(server_id);

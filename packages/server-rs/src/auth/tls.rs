@@ -34,6 +34,7 @@ pub struct Listener {
     pub direct_origins: Vec<String>,
     pub addresses: Vec<crate::host::addresses::NetworkAddress>,
     pub fingerprint: String,
+    generated_certificate: bool,
     pub ingress: bool,
 }
 #[derive(Clone)]
@@ -321,9 +322,18 @@ impl Listener {
             direct_origins,
             addresses,
             fingerprint,
+            generated_certificate: settings.files.iter().all(Option::is_none),
             ingress,
         })
     }
+    pub(super) fn pairing_pin(&self) -> Option<(String, Vec<String>)> {
+        self.generated_certificate.then(|| {
+            let origins =
+                self.direct_origins.iter().filter(|origin| !self.proxy_origins.contains(origin)).cloned().collect();
+            (self.fingerprint.clone(), origins)
+        })
+    }
+
     pub async fn serve(self, router: Router, shutdown: CancellationToken) -> io::Result<()> {
         let Self { socket, acceptor, origin, origins, proxy_origins, ingress, .. } = self;
         let gate = Arc::new(crate::auth::tls_admission::Gate::default());

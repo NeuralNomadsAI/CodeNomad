@@ -77,6 +77,9 @@ The owning local UI creates a capability with
 current `X-CodeNomad-Backend-Authority` header. The response is
 `RemotePreviewCapability`: the remote preview plus `capability` and `contentUrl`.
 Issuance retains the backend generation through remote creation and publication.
+Rune marks Web previews and embedded SideCars unavailable on certificate-pinned
+connections. The relay refuses preview capability creation for those generations
+(`packages/rune-app/src/preview/mod.rs`, `packages/server-rs/src/previews/remote.rs`).
 For isolated local capabilities, issuing-principal cancellation (including
 local logout, session expiry or password replacement) revokes the capability
 and its transfers (`packages/server-rs/src/previews/remote.rs`,
