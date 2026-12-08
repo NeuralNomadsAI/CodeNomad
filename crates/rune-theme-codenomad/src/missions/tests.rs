@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
+    shell::notices::sidebar::row_expander,
     tokens,
 };
 use rune::{col, row};
@@ -63,10 +64,11 @@ fn mission_row_measures_37px_without_duplicate_status_pill_for_short_and_long_ti
                         "row-long".into(),
                         "long-btn".into(),
                         false,
-                        Some(row_chevron::<()>(
-                            false,
+                        Some(row_expander::<()>(
+                            "expand",
                             false,
                             None,
+                            "Expand",
                             "Expand",
                             None,
                             |_, _| {},
@@ -218,10 +220,11 @@ fn ba57_and_ba49_mission_row_tooltip_and_reader_layout() {
                         "row-item".into(),
                         "row-btn".into(),
                         false,
-                        Some(row_chevron::<()>(
-                            false,
+                        Some(row_expander::<()>(
+                            "expand",
                             false,
                             None,
+                            "Expand",
                             "Expand",
                             None,
                             |_, _| {},

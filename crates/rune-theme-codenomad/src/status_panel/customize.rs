@@ -157,12 +157,6 @@ const CUSTOMIZE_WIDTH: f32 = 288.0;
 /// Solid's `.right-panel-customization-row-indent` (`1.5rem`).
 const CUSTOMIZE_INDENT: f32 = 24.0;
 
-pub(super) static DISCLOSURE_CLOSED: Icon = Icon {
-    name: "disclosure-closed",
-    view: 24.0,
-    body: r#"<path fill="currentColor" d="M8 5l11 7-11 7z"/>"#,
-};
-
 pub(super) static FILE_ARCHIVE: Icon = Icon {
     name: "lucide-file-archive",
     view: 24.0,
@@ -561,8 +555,7 @@ pub fn customization_disclosure<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let marker = crate::disclosure::glyph(&DISCLOSURE_CLOSED, expanded, 10.0, true)
-        .color(t.color("text-primary"));
+    let marker = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-primary"));
     let action = Rc::new(toggle);
     let on_press = action.clone();
     row()

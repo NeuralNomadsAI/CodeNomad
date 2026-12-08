@@ -42,7 +42,10 @@ Reconciliation stores its deduplication state at
 `codenomad-missions/coordinator-goal-v1/<projectToken>/<missionID>`, outside
 the Mission journal. Those writes leave the Mission revision and journal
 capacity unchanged.
-A completed native goal stays while the runtime record is discarded. Restart
+While the Mission runs, a completed native goal and its runtime record are
+retained (reconciliation clears only `pausedByMissionAt` if set); when the
+Mission reaches a terminal state, the completed native goal stays and the
+runtime record is discarded. Restart
 recovery allows one resume per identified dead boot and up to three per retained goal
 record. Once terminal cleanup removes the record, a recovered Mission that arms
 again starts a fresh counter. The runtime respects foreign goals and manual

@@ -6,7 +6,7 @@ mod stacked;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
     BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,
-    MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, STAR, TRASH,
+    MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, TRASH,
 };
 pub use stacked::{
     BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,
@@ -327,17 +327,25 @@ pub fn hero(logo_alt: &str, title: &str, links: Vec<El>) -> El {
         .child(link_bar)
 }
 
+pub enum LinkGlyph {
+    Icon(&'static Icon),
+    Stars,
+}
+
 pub fn link_button<S: 'static>(
     key: &str,
-    glyph: &'static Icon,
+    glyph: LinkGlyph,
     label_text: Option<&str>,
     a11y_label: &str,
     tooltip: &str,
-    compact_caption: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let Some(caption) = label_text else {
-        return IconButton::action(glyph, a11y_label)
+        let button = match glyph {
+            LinkGlyph::Icon(glyph) => IconButton::action(glyph, a11y_label),
+            LinkGlyph::Stars => crate::favorite_star::action(a11y_label),
+        };
+        return button
             .key(key)
             .help(tooltip)
             .surface(IconButtonSurface::Bordered {
@@ -353,7 +361,7 @@ pub fn link_button<S: 'static>(
     let action = Rc::new(press);
     let on_press = action.clone();
     let size = t
-        .number(if compact_caption {
+        .number(if matches!(glyph, LinkGlyph::Stars) {
             "font-size-sm"
         } else {
             "font-size-base"
@@ -376,11 +384,12 @@ pub fn link_button<S: 'static>(
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .key(key.to_owned())
-        .child(
-            icon(glyph, LINK_ICON_SIZE)
+        .child(match glyph {
+            LinkGlyph::Icon(glyph) => icon(glyph, LINK_ICON_SIZE)
                 .color(t.color("text-primary"))
                 .a11y_hidden(),
-        )
+            LinkGlyph::Stars => crate::favorite_star::mark(false, LINK_ICON_SIZE),
+        })
         .child(
             text(caption)
                 .font(caption_style)

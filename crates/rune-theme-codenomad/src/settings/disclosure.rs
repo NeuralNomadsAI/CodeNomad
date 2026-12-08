@@ -47,15 +47,7 @@ pub fn disclosure_with_badges<S: 'static>(
     let kit = &*crate::kit(dark);
     let toggle = std::rc::Rc::new(toggle);
     let press = toggle.clone();
-    let glyph = if open {
-        kit.glyph.triangle_down
-    } else {
-        kit.glyph.triangle_right
-    };
-    let mut arrow = rune::icon(glyph, 13.0).color(t.color("text-muted"));
-    if !open {
-        arrow = arrow.mirror_in_rtl();
-    }
+    let arrow = crate::disclosure::chevron_rtl(open, 13.0).color(t.color("text-muted"));
     let label_group = row()
         .shrink()
         .min_w(0.0)
@@ -262,7 +254,7 @@ pub fn disclosure<S: 'static>(
     disclosure_with_meta(label, None, None, None, open, body, toggle)
 }
 
-/// D11 leading-triangle disclosure (`▸`/`▾`) with muted summary, optional count, info tip, and
+/// Disclosure with a muted summary, optional count, info tip, and
 /// trailing badge (e.g. "Server setting").
 #[allow(clippy::too_many_arguments)]
 pub fn disclosure_with_meta<S: 'static>(
@@ -279,15 +271,7 @@ pub fn disclosure_with_meta<S: 'static>(
     let kit = &*crate::kit(dark);
     let toggle = std::rc::Rc::new(toggle);
     let press = toggle.clone();
-    let glyph = if open {
-        kit.glyph.triangle_down
-    } else {
-        kit.glyph.triangle_right
-    };
-    let mut arrow = rune::icon(glyph, 13.0).color(t.color("text-muted"));
-    if !open {
-        arrow = arrow.mirror_in_rtl();
-    }
+    let arrow = crate::disclosure::chevron_rtl(open, 13.0).color(t.color("text-muted"));
     let mut trigger_inner = row()
         .shrink()
         .min_w(0.0)

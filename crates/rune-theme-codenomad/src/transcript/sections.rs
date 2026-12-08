@@ -2,8 +2,8 @@ use super::{
     icons::LOADER,
     tool_parts::{ToolStatus, tool_status},
     typography::{
-        HEADER_BAR_MIN_HEIGHT, chevron, duration_font, focus_outline, header_label_font,
-        header_mono, header_title_font, header_type_font, hover_actions,
+        HEADER_BAR_MIN_HEIGHT, duration_font, focus_outline, header_label_font, header_mono,
+        header_title_font, header_type_font, hover_actions,
     },
 };
 use crate::{
@@ -40,7 +40,7 @@ pub fn io_section_header<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .child(
             text(title)
                 .font(header_label_font())
@@ -131,7 +131,7 @@ pub fn nested_tool_header<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .child(
             text(name)
                 .font(header_title_font())
@@ -201,7 +201,7 @@ pub fn group_header_with_actions<S: 'static>(
         .disabled(disabled)
         .focusable(!disabled)
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .children(running.then(|| {
             icon(&LOADER, t.length(crate::Length::Icon).px())
                 .key("tool-group-spinner")
@@ -289,7 +289,7 @@ pub fn patch_file_card<S: 'static>(
                 .focus_ring(outline, -outline, t.color("focus-ring-color"))
                 .on_press_tx(move |s, tx| on_press(s, tx))
                 .on_key(layout::enter_action(action))
-                .child(chevron(expanded)),
+                .child(crate::disclosure::transcript_chevron(expanded)),
         );
     }
     header = header.child(

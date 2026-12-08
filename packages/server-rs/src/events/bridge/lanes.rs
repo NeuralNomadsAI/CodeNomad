@@ -19,7 +19,7 @@ use crate::{Shared, shared::panic_guard::Lock};
 
 /// Routing work one upstream connection may hold, and one event's routing time, before it
 /// reconnects: the UI then reconciles every workspace (TS `InstanceEventQueue` limits).
-const ROUTING_JOBS: usize = 2048;
+pub(super) const ROUTING_JOBS: usize = 2048;
 pub(super) const ROUTING_BYTES: usize = 32 << 20;
 const ROUTING_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -55,6 +55,20 @@ pub(super) enum JobWork {
         session_id: Option<Arc<str>>,
         app_generation: u64,
     },
+}
+
+impl JobWork {
+    fn trace_label(&self) -> (&'static str, &str, bool) {
+        let (stage, event) = match self {
+            Self::Route { event, .. } => ("route", event),
+            Self::Deliver { event, .. } => ("deliver", event),
+        };
+        (stage, event["type"].as_str().unwrap_or("?"), event.get("location").is_some())
+    }
+}
+
+fn trace_lane(key: &str) -> &str {
+    key.split_once("location:").map_or(key, |(prefix, _)| &key[..prefix.len() + "location".len()])
 }
 
 pub(super) struct Job {
@@ -106,6 +120,14 @@ impl Lanes {
         observe_native_placement_change(app, &event);
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);
+            if crate::bench::fixture_route_tracing() {
+                crate::bench::route_trace(format_args!(
+                    "lane-failure byte-limit lane={:?} kind={} bytes={bytes} retained={}",
+                    trace_lane(&key),
+                    event["type"].as_str().unwrap_or("?"),
+                    self.bytes.load(Relaxed)
+                ));
+            }
             return false;
         }
         let lease = Arc::new(BytesLease { lanes: Arc::downgrade(self), bytes });
@@ -127,6 +149,34 @@ impl Lanes {
     pub(super) fn enqueue_job(self: &Arc<Self>, app: &Shared, routes: &Arc<Routes>, key: String, job: Job) -> bool {
         if self.jobs.fetch_add(1, Relaxed) >= ROUTING_JOBS {
             self.jobs.fetch_sub(1, Relaxed);
+            if crate::bench::fixture_route_tracing() {
+                let queues = self.queues.lock().unwrap();
+                let mut busiest: Vec<_> = queues.iter().collect();
+                busiest.sort_unstable_by_key(|(_, queue)| std::cmp::Reverse(queue.len()));
+                let leaders: Vec<_> = busiest
+                    .iter()
+                    .take(6)
+                    .map(|(lane, queue)| {
+                        (
+                            trace_lane(lane),
+                            queue.len(),
+                            queue.front().map(|job| (job.work.trace_label(), job.received_at.elapsed().as_millis())),
+                        )
+                    })
+                    .collect();
+                let routes = queues
+                    .iter()
+                    .filter(|(lane, _)| !lane.starts_with("deliver:"))
+                    .map(|(_, queue)| queue.len())
+                    .sum::<usize>();
+                crate::bench::route_trace(format_args!(
+                    "lane-failure job-limit lane={:?} event={:?} route_waiting={routes} delivery_waiting={} busy={:?}",
+                    trace_lane(&key),
+                    job.work.trace_label(),
+                    queues.values().map(VecDeque::len).sum::<usize>() - routes,
+                    leaders
+                ));
+            }
             return false;
         }
         let mut queues = self.queues.lock().unwrap();
@@ -149,6 +199,11 @@ impl Lanes {
                 job
             };
             let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());
+            let received_at = job.received_at;
+            let trace = crate::bench::fixture_route_tracing().then(|| {
+                let (stage, kind, located) = job.work.trace_label();
+                (Instant::now(), (stage, kind.to_owned(), located))
+            });
             let done = tokio::select! {
                 biased;
                 _ = self.failed.cancelled() => {
@@ -202,6 +257,14 @@ impl Lanes {
             };
             self.jobs.fetch_sub(1, Relaxed);
             if done.is_err() {
+                if let Some((started, event)) = trace {
+                    crate::bench::route_trace(format_args!(
+                        "lane-failure timeout lane={:?} event={event:?} queued_ms={} running_ms={}",
+                        trace_lane(&key),
+                        (started - received_at).as_millis(),
+                        started.elapsed().as_millis()
+                    ));
+                }
                 return self.failed.cancel();
             }
         }

@@ -21,7 +21,10 @@ use rune_theme_codenomad::{
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
-    shell,
+    shell::{
+        self,
+        notices::sidebar::{self, SessionBadgeKind},
+    },
 };
 use std::{any::Any, rc::Rc};
 
@@ -105,6 +108,31 @@ pub(crate) fn panel_body<S: 'static>(
             } else {
                 "missionsPanel.row.expand"
             });
+            let activity = ui.child_activity(item);
+            let aria = catalogue::format(
+                locale(),
+                "missionsPanel.row.expanderAriaLabel",
+                &[("action", chevron_label), ("title", name)],
+            );
+            let activity_label = match activity {
+                Some(SessionBadgeKind::Permission) => {
+                    Some(t("missionsPanel.row.childActivity.input"))
+                }
+                Some(SessionBadgeKind::Working) => {
+                    Some(t("missionsPanel.row.childActivity.working"))
+                }
+                Some(SessionBadgeKind::Idle) => Some(t("missionsPanel.row.childActivity.unread")),
+                _ => None,
+            };
+            let aria = if let Some(activity) = activity_label {
+                catalogue::format(
+                    locale(),
+                    "sessionList.expand.withChildActivity",
+                    &[("action", &aria), ("activity", activity)],
+                )
+            } else {
+                aria
+            };
             let key = format!("mission-row-expand-{}", item.id);
             let on_mark = ui.unseen_children_through(item).map(|through| {
                 let scoped = scoped.clone();
@@ -116,15 +144,15 @@ pub(crate) fn panel_body<S: 'static>(
                     }
                 }) as Rc<dyn Fn(&mut S, &mut Tx)>
             });
-            mtheme::row_chevron(
+            sidebar::row_expander(
+                &key,
                 expanded,
-                row_highlighted,
-                ui.child_activity(item),
+                activity,
+                &aria,
                 chevron_label,
-                Some(mtheme::ChevronRead {
-                    key: key.clone(),
+                Some(sidebar::MarkTreeRead {
                     label: t("sessionList.expand.markRead"),
-                    on_mark,
+                    action: on_mark,
                 }),
                 move |state, _tx| {
                     if let Some(panel) = scoped_expand.get(state).0 {
@@ -132,7 +160,6 @@ pub(crate) fn panel_body<S: 'static>(
                     }
                 },
             )
-            .key(key)
         });
         let desc = row_description(row_status, item, programming);
         list = list.child(mtheme::mission_row(
