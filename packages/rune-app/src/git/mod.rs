@@ -391,6 +391,7 @@ impl Ui {
             self.keep_scroll();
             self.placement_picker = None;
             self.pending_discard = None;
+            self.init_sessions = None;
         } else if !self.active {
             self.invalidate_index();
             self.retry_panel_reads();

@@ -1,5 +1,5 @@
 use crate::catalog::{Member, Session};
-use codenomad_client::{git::Worktree, http::ChildSession, same_server_path};
+use codenomad_client::{git::Worktree, http::ChildSession, server_path_comparison_key};
 use std::collections::{HashMap, HashSet};
 
 /// Exact host/service locations establish ownership; native project IDs only discover candidates.
@@ -17,19 +17,11 @@ pub(super) fn project(
         .filter(|m| !m.session.id.starts_with("ses_cn_schedule_"))
         .map(|m| (m.session.id.as_str(), m))
         .collect();
+    let owned_index = OwnedPaths::new(opened, trees);
     let mut roots = HashSet::new();
     let mut resolved = HashMap::new();
     for (&id, member) in &by_id {
-        if selected == Some(id)
-            || same_server_path(&member.directory, opened)
-            || trees.iter().any(|tree| {
-                same_server_path(&member.directory, &tree.directory)
-                    || tree
-                        .service_directory
-                        .as_ref()
-                        .is_some_and(|path| same_server_path(&member.directory, path))
-            })
-        {
+        if selected == Some(id) || owned_index.matches_exact(&member.directory) {
             if let Some(root) = root(id, &by_id, &mut resolved) {
                 roots.insert(root);
             }
@@ -46,7 +38,7 @@ pub(super) fn project(
         if !roots.contains(root_id) {
             continue;
         }
-        if selected == Some(id) || is_served_directory(&member.directory, opened, trees) {
+        if selected == Some(id) || owned_index.is_served(&member.directory) {
             // Keep served/selected child and every intermediate ancestor up to its root.
             let mut cur = id;
             let mut seen = HashSet::new();
@@ -189,6 +181,73 @@ pub(super) fn rows(
     project(members, opened, trees, selected).0
 }
 
+struct OwnedPaths {
+    exact: HashSet<(bool, String)>,
+    tree_prefixes: Vec<String>,
+}
+
+fn exact_key(path: &str) -> Option<(bool, String)> {
+    server_path_comparison_key(path).map(|key| (path.starts_with('/'), key.into_owned()))
+}
+
+impl OwnedPaths {
+    fn new(opened: &str, trees: &[Worktree]) -> Self {
+        let mut exact = HashSet::with_capacity(trees.len() * 2 + 1);
+        let mut tree_prefixes = Vec::with_capacity(trees.len() * 2);
+        let mut seen_prefixes = HashSet::with_capacity(trees.len() * 2);
+        if let Some(key) = exact_key(opened) {
+            exact.insert(key);
+        }
+        for tree in trees {
+            if let Some(key) = exact_key(&tree.directory) {
+                exact.insert(key);
+            }
+            let dir = normalize_dir_for_prefix(&tree.directory);
+            if !dir.is_empty() && seen_prefixes.insert(dir.clone()) {
+                tree_prefixes.push(dir);
+            }
+            if let Some(service) = tree.service_directory.as_deref() {
+                if let Some(key) = exact_key(service) {
+                    exact.insert(key);
+                }
+                let svc = normalize_dir_for_prefix(service);
+                if !svc.is_empty() && seen_prefixes.insert(svc.clone()) {
+                    tree_prefixes.push(svc);
+                }
+            }
+        }
+        Self {
+            exact,
+            tree_prefixes,
+        }
+    }
+
+    fn matches_exact(&self, directory: &str) -> bool {
+        exact_key(directory).is_some_and(|key| self.exact.contains(&key))
+    }
+
+    /// Mirror Solid `isWorkspaceServedDirectory`: a session directory is served if it matches the
+    /// opened folder exactly or lies inside any registered worktree (`directory` or `service_directory`).
+    fn is_served(&self, directory: &str) -> bool {
+        if self.matches_exact(directory) {
+            return true;
+        }
+        let target = normalize_dir_for_prefix(directory);
+        if target.is_empty() {
+            return false;
+        }
+        self.tree_prefixes.iter().any(|root| {
+            if root == "/" {
+                target.starts_with('/')
+            } else {
+                target
+                    .strip_prefix(root.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            }
+        })
+    }
+}
+
 fn normalize_dir_for_prefix(path: &str) -> String {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -202,38 +261,6 @@ fn normalize_dir_for_prefix(path: &str) -> String {
     } else {
         base.to_owned()
     }
-}
-
-fn is_within_server_path(root: &str, target: &str) -> bool {
-    if same_server_path(root, target) {
-        return true;
-    }
-    let root = normalize_dir_for_prefix(root);
-    let target = normalize_dir_for_prefix(target);
-    if root.is_empty() || target.is_empty() {
-        return false;
-    }
-    if root == "/" {
-        return target.starts_with('/');
-    }
-    target
-        .strip_prefix(&root)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// Mirror Solid `isWorkspaceServedDirectory`: a session directory is served if it matches the
-/// opened folder exactly or lies inside any registered worktree (`directory` or `service_directory`).
-fn is_served_directory(directory: &str, opened: &str, trees: &[Worktree]) -> bool {
-    if same_server_path(opened, directory) {
-        return true;
-    }
-    trees.iter().any(|tree| {
-        is_within_server_path(&tree.directory, directory)
-            || tree
-                .service_directory
-                .as_deref()
-                .is_some_and(|path| is_within_server_path(path, directory))
-    })
 }
 
 fn root<'a>(

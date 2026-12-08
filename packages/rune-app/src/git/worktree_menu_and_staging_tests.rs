@@ -515,3 +515,75 @@ fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_cop
         "remote project must not show local file manager action"
     );
 }
+
+#[test]
+fn git_init_sessions_preserves_protected_session_and_clears_on_deactivate() {
+    let mut s = crate::init();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+    backend.workspace = "ws_1".into();
+    backend.session = "ses_active".into();
+    let project = crate::catalog::Project {
+        id: "ws_1".into(),
+        path: "D:/repo".into(),
+        temporary: false,
+    };
+    let mut ws = crate::workspace::Ui::new();
+    ws.mark_ready();
+    s.workspace = Some(ws);
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.pending = false;
+    launcher.authentication_required = false;
+    launcher.project = Some(project.clone());
+    launcher.connection = Some(backend.clone());
+    launcher.sessions = vec![crate::catalog::Session {
+        id: "ses_active".into(),
+        title: "Active".into(),
+    }];
+    s.screen = crate::Screen::Chat {
+        launcher: Some(Box::new(launcher)),
+    };
+    s.phase = crate::Phase::Ready;
+    crate::workspace::opened(&mut s, &project);
+    let _ = crate::workspace::bound(&mut s, &backend);
+    super::connected(&mut s, &backend);
+
+    // Deactivating before poll must discard stale init_sessions.
+    {
+        let owner = s.git.owner.as_mut().unwrap();
+        owner.accept(
+            super::Lane::InitSessions,
+            super::Value::InitSessions(codenomad_client::catalog::Sessions {
+                rows: vec![],
+                next: None,
+            }),
+        );
+        owner.activate(false);
+        assert!(owner.init_sessions.is_none());
+        owner.activate(true);
+        owner.accept(
+            super::Lane::InitSessions,
+            super::Value::InitSessions(codenomad_client::catalog::Sessions {
+                rows: vec![crate::catalog::Session {
+                    id: "ses_new".into(),
+                    title: "New".into(),
+                }],
+                next: None,
+            }),
+        );
+    }
+
+    let mut tx = rune::Tx::default();
+    super::poll(&mut s, 0.0, &mut tx);
+    let ids: Vec<&str> = s
+        .screen
+        .launcher()
+        .unwrap()
+        .sessions
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert!(
+        ids.contains(&"ses_active") && ids.contains(&"ses_new"),
+        "git_init_sessions must preserve the active/protected session alongside returned rows: {ids:?}"
+    );
+}

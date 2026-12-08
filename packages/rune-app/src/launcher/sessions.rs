@@ -319,7 +319,7 @@ impl Launcher {
         self.apply_directory_refresh_preserving(page, selected, &HashSet::new());
     }
 
-    pub(super) fn apply_directory_refresh_preserving(
+    pub(crate) fn apply_directory_refresh_preserving(
         &mut self,
         page: Sessions,
         selected: Option<&str>,

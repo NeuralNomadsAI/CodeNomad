@@ -441,16 +441,31 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     {
         files.refresh(None);
     }
-    if owner.active
-        && let Some(sessions) = owner.init_sessions.take()
-        && let Some(launcher) = s.screen.launcher_mut()
-        && launcher
-            .project
-            .as_ref()
-            .is_some_and(|project| project.id == owner.backend.workspace)
-    {
-        launcher.sessions = sessions.rows;
-        launcher.next = sessions.next;
+    let init_sessions = if owner.active {
+        owner
+            .init_sessions
+            .take()
+            .map(|sessions| (owner.backend.workspace.clone(), sessions))
+    } else {
+        None
+    };
+    if let Some((workspace_id, sessions)) = init_sessions {
+        let selected = crate::workspace::active_session(s).map(str::to_owned);
+        let protected = crate::launcher::protected_session_ids(s);
+        let applied = if let Some(launcher) = s.screen.launcher_mut()
+            && launcher
+                .project
+                .as_ref()
+                .is_some_and(|project| project.id == workspace_id)
+        {
+            launcher.apply_directory_refresh_preserving(sessions, selected.as_deref(), &protected);
+            true
+        } else {
+            false
+        };
+        if applied {
+            crate::workspace::schedule_catalogue(s);
+        }
     }
     let closed_by_event = event_closed && !has_preview(s);
     if inventory_changed {
