@@ -39,12 +39,20 @@ fn startup_checks_archived_receipt_without_opening_a_project() {
             state.workspace = Some(ui);
 
             crate::workspace::poll(&mut state, 0.0, &mut rune::Tx::default());
-            let probe = http.accept().await;
-            assert!(
-                probe
-                    .header
-                    .starts_with("GET /api/session-absence/ses_voice_deleted ")
-            );
+            let probe = crate::files::test_http::wait(async {
+                loop {
+                    let request = http.accept().await;
+                    if request
+                        .header
+                        .starts_with("GET /api/session-absence/ses_voice_deleted ")
+                    {
+                        break request;
+                    }
+                    // The saved-project placeholder can request its own background binding.
+                    request.reply(503, serde_json::json!({})).await;
+                }
+            })
+            .await;
             probe
                 .reply(
                     404,
