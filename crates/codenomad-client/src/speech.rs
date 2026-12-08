@@ -314,7 +314,22 @@ pub fn sha256_bytes_hex(bytes: &[u8]) -> String {
 /// failing if its exact byte count differs from `expected_len`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn sha256_file_hex(path: &std::path::Path, expected_len: u64) -> std::io::Result<String> {
+    sha256_file_hex_cancellable(path, expected_len, || false)
+}
+
+/// Streams a regular non-symlink file and returns its lowercase hex SHA-256 digest,
+/// failing if its exact byte count differs from `expected_len` or returning `Interrupted`
+/// once `cancelled()` becomes true (dropping the file handle before returning).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sha256_file_hex_cancellable(
+    path: &std::path::Path,
+    expected_len: u64,
+    mut cancelled: impl FnMut() -> bool,
+) -> std::io::Result<String> {
     use std::io::Read;
+    if cancelled() {
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+    }
     let link_meta = std::fs::symlink_metadata(path)?;
     if link_meta.file_type().is_symlink() || !link_meta.is_file() || link_meta.len() != expected_len
     {
@@ -329,7 +344,14 @@ pub fn sha256_file_hex(path: &std::path::Path, expected_len: u64) -> std::io::Re
     let mut buf = vec![0u8; 256 * 1024];
     let mut total = 0u64;
     loop {
-        let n = file.read(&mut buf)?;
+        if cancelled() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+        }
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
         if n == 0 {
             break;
         }
