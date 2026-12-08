@@ -1,59 +1,23 @@
 # Native OpenCode V2 Client Reference
 
-## Package
-
-The TypeScript server pins `@opencode/client`. The runtime CLI is managed independently; startup validates authenticated loopback `/api/info`, then (only to identify an outdated daemon) `/api/status`, then `/api/health`, advancing only on HTTP 404 with the same endpoint, credentials and deadline. Each response has its own validated schema and a 64 KiB bound. The shared transport forwards canonical `server.info()` unchanged. Review official V2 docs, installed declarations, generated routes and native regression tests together when upgrading.
-
-The minimum and recommendation live in `packages/server/src/opencode/runtime-support.ts`. Native builds share the daemon's Effect/public SDK. The shared connection binds authenticated runtime identity, the canonical client and forwarding transport. Admission precedes functional requests/plugin provisioning; unlisted custom/prerelease/future labels require authenticated bounded API recognition. Never add operation-specific retry fallbacks. See `dev-docs/OPENCODE_COMPATIBILITY.md` for the consumed contracts and `dev-docs/OPENCODE_RUNTIME_SETUP.md` for admission.
-
-The Promise client preserves the full `baseUrl` path prefix. Forward its generated URL unchanged through `createInstanceFetch`; remove the proxy prefix only when classifying reads for scheduling. Declared API errors are `Error` instances retaining their native `_tag`/data fields. Client errors retain structured `reason`/`cause`, and their `message` may add status, content type or cause detail: classify by structured fields, never exact message text.
-
-- Promise client: `import { OpenCode } from "@opencode/client"`
-- Service authentication headers: `import { Service } from "@opencode/client/service"`
-- Client construction: `OpenCode.make({ baseUrl, headers?, fetch? })`
-- Declarations: `node_modules/@opencode/client/dist/promise/`
-
-Do not replace the shared network service with `@opencode-ai/sdk` unless CodeNomad intentionally changes to an embedded, process-owned host.
+Rune uses typed requests in `crates/codenomad-client`, and `codenomad-rs` uses authenticated HTTP. For each native call, consult the existing caller, wire route, upstream API schema and installed official declarations; use `packages/server-rs/src/opencode/allowlist.txt` to see the reviewed proxy surface. The JavaScript packages pinned by `packages/opencode-plugins/package.json` serve the bundled integrations.
 
 ## Used Native APIs
 
-| Area | Calls | CodeNomad caller |
+| Area | Wire contract | Implementation |
 |---|---|---|
-| Service | CLI `service status/start/get password`; authenticated `/api/info`, `/api/status`, `/api/health` in order, advancing only on 404; `Service.headers` for probes and API calls | `packages/server/src/workspaces/opencode-service.ts`, `packages/server/src/workspaces/opencode-cli-service.ts`, `packages/server/src/workspaces/host-opencode-service.ts`, `packages/server/src/workspaces/wsl-opencode-service.ts` |
-| Location | `client.location.get` | shared service wrapper; never evicts native Locations |
-| Events | `client.event.subscribe()` | `packages/server/src/workspaces/instance-events.ts` |
-| Sessions | `list/get/create/fork/remove/update/prompt/command/shell/interrupt` | Rune `chat/`, `agent/` |
-| Session environment | `client.session.environment({ sessionID, variables })` replaces a complete snapshot before prompt/command/shell admission | guarded server proxy; `workspaces/session-environment.ts` builds host/WSL values |
-| Instructions | `client.session.instructions.entry.put/remove` | conversation-mode prompt setup |
-| Permissions | `permission.request.list`, `permission.reply`, session `permissions` on create/get/update | UI, guarded permission mode and receipts routes |
-| Forms | `client.form.list`, `client.session.form.reply`, `client.session.form.cancel` | Rune `agent/`, `crates/codenomad-client/src/agent_api/` |
+| Discovery | Host CLI status/start/password; authenticated `/api/info`, then `/api/status`, then `/api/health`, advancing on 404 only | `packages/server-rs/src/opencode/daemon.rs` |
+| Location | `GET /api/location` validates the workspace directory and supplies native project metadata | `packages/server-rs/src/workspaces.rs`, `crates/codenomad-client/src/catalog/inventory.rs` |
+| Events | `/api/event` | `packages/server-rs/src/events/bridge/mod.rs` |
+| Session and input | `/api/session` and its `prompt`, `command`, `shell`, `interrupt`, `inbox` and related routes | `crates/codenomad-client/src/backend.rs`, `agent_api/`, `packages/server-rs/src/opencode/proxy/` |
+| Session environment | Native `PUT /api/session/{id}/environment` with the admitted complete variable snapshot | `packages/server-rs/src/opencode/session_environment.rs` and `packages/server-rs/src/opencode/proxy/mutation.rs` |
+| Instructions | `GET /api/experimental/session/{id}/instructions/entries`; `PUT`/`DELETE /api/experimental/session/{id}/instructions/entries/{key}` | `crates/codenomad-client/src/session_instructions.rs` |
+| Permissions and Forms | `POST /api/session/{id}/permission/{request}/reply`, `POST /api/session/{id}/form/{form}/reply`, `DELETE /api/session/{id}/form/{form}` | `crates/codenomad-client/src/agent_api/`, `packages/server-rs/src/opencode/controls.rs` |
 
-Native methods return decoded Promise values. Follow the installed declarations and existing callers; never wrap calls in response-unwrapping helpers.
+For workspace pending-request recovery with known directories, Rune tries the CodeNomad broker (`GET /api/workspaces/{id}/pending-requests`) first. Fall back to scoped native reads only when the broker is unsupported; a broker failure leaves recovery incomplete (`crates/codenomad-client/src/agent_api/{pending_scan,forms}.rs`). Native pending Forms come from session reads or scoped `GET /api/form`; the transcript's question tool output stays independent. Global Form settlement uses `global` as session ID and an encoded `x-opencode-directory` when locating a directory-owned global Form. Preserve native cursor continuation and response envelopes; session-list, active-session and pending-request adapters have dedicated validation.
 
-Native Forms own pending interruption state. Global Forms use `sessionID: "global"` and `x-opencode-directory: encodeURIComponent(directory)`; ordinary session Forms derive location from the session. Question tool output rendering is independent of pending Forms.
-
-`locationRequestOptions` (server) / `requestLocationOptions` (UI) carry location identity through an explicit private context channel, so generated-client field selection never drops it silently and the proxy rejects workspace selectors instead of authorizing them as directory-only requests. Public APIs reject workspace selectors. Session move/rollback uses `moveSessionToLocation`; never cast extra fields into a generated method input.
-
-Mutations use `permission.reply({ decision })`, `session.command({ name })`, `session.interrupt({ resume })`, `session.fork({ before? })`, `session.inbox.update({ delivery })` and `session.message.get(...)`. Credential removal is global and takes only `credentialID`. Plugin activation state comes from catalog reads and `plugin.updated`.
-
-Wait, instructions, import/export, stats and log use `/api/experimental/session/...` paths. Cancellation is `DELETE /api/session/:sessionID/form/:formID`. Preserve HTTP response envelopes in the proxy: the native active-session wire response carries `{ data }`; the public Promise client's `session.active()` returns the decoded session-ID record. `project.list` returns an array. Native `cursor.next` remains the sole continuation authority.
+Use the native payload fields: permission `decision`, command `name`, interruption `resume`, fork `before` and inbox update `delivery`. Classify declared failures by the native tag and data, and unexpected responses by status; message text is for display.
 
 ## Routing
 
-The client base is `/workspaces/:id/instance/`; native `/api/*` endpoints are appended to it (`crates/codenomad-client`).
-
-Location-sensitive list/create calls include `directory` or `location`. Session-specific calls rely on the session's native location, while the CodeNomad proxy verifies that location belongs to the selected workspace.
-
-## CodeNomad-Owned APIs
-
-Do not look for these in the OpenCode client:
-
-- Workspace create/delete and worktree workflow routes (native OpenCode owns worktree discovery/create/remove; CodeNomad supplies directory/branch policy and verified session-family moves)
-- Git status/diff/stage/unstage/commit
-- Conversation permission mode and ownership of appended session rules
-- Authentication, storage, speech, sidecars and previews
-- Multiplexed browser SSE at `/api/events`
-
-These use `crates/codenomad-client` and server routes.
-
-The instance proxy is method/path allowlisted: a route new to the upstream client becomes reachable through CodeNomad only after it is reviewed and added there.
+CodeNomad APIs use `/api/*`. The native API uses `/workspaces/:id/instance/api/*`; the server validates session placement and directory-only public selectors. Keep native internal workspace IDs out of public selectors.
