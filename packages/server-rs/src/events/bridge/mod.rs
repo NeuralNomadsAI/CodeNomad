@@ -132,6 +132,18 @@ fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
     store.generation
 }
 
+fn reset_routing(app: &App, routes: &Routes) -> (u64, u64) {
+    // Keep old publications behind the same generation change as the resync markers.
+    let mut store = app.inner.lock().unwrap();
+    let generation = routes.reset_locations();
+    store.generation += 1;
+    for w in &store.workspaces {
+        app.emit_status(w.id, "error", store.generation, Some("event routing failed"));
+        app.emit_status(w.id, "connected", store.generation, None);
+    }
+    (generation, store.generation)
+}
+
 pub async fn bridge(app: Shared, shutdown: CancellationToken) {
     // Rotate the `server.connected` daemon token whenever the underlying daemon endpoint/credentials
     // change (TS `instance-events.ts:203-210`).
@@ -141,7 +153,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
         if shutdown.is_cancelled() {
             return;
         }
-        let generation = routes.reset_locations();
+        let mut generation = routes.reset_locations();
         while {
             let store = app.inner.lock().unwrap();
             store.workspaces.is_empty() && store.generation == 0
@@ -152,7 +164,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                 _ = app.opened.notified() => {}
             }
         }
-        let app_generation = status(&app, "connecting", None);
+        let mut app_generation = status(&app, "connecting", None);
         // Reacquire the shared daemon on every subscription and prepare its bundled plugins.
         let deadline = tokio::time::Instant::now() + crate::opencode::daemon::TIMEOUT;
         let endpoint = tokio::select! {
@@ -212,8 +224,8 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             let mut stream = Box::pin(upstream::events::<Value, _, _>(Box::pin(response.bytes_stream()), move || {
                 mark.store(now(), Relaxed)
             }));
-            let lanes = Arc::new(Lanes::default());
-            let permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
+            let mut lanes = Arc::new(Lanes::default());
+            let mut permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
             let mut connected = false;
             let mut browser_source = None;
             let mut workspace_closed = std::pin::pin!(app.workspace_closed.notified());
@@ -223,6 +235,14 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     biased;
                     _ = shutdown.cancelled() => break,
                     _ = app.native.wait_retired(&endpoint) => break,
+                    _ = lanes.failed.cancelled() => {
+                        (generation, app_generation) = reset_routing(&app, &routes);
+                        lanes = Arc::new(Lanes::default());
+                        permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
+                        tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
+                        lanes.receipts.schedule();
+                        continue;
+                    }
                     _ = workspace_closed.as_mut() => {
                         workspace_closed.set(app.workspace_closed.notified());
                         routes.prune_closed_workspaces(&app);
@@ -267,14 +287,14 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::extensions::lifecycle::connected();
-                    tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.closed.clone()));
+                    tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
                 crate::missions::activity::cache::observe_event(&endpoint, &kind);
                 if kind == crate::native_browser::CONTROL_EVENT {
                     app.native_browser.control(&endpoint, &event["data"]);
                     continue;
                 }
-                permissions.enqueue(&app, &endpoint, &lanes.closed, &event);
+                permissions.enqueue(&app, &endpoint, &lanes.failed, &event);
                 if kind == "server.connected" {
                     let source_key =
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);
@@ -339,7 +359,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                 );
             }
             drop(browser_source);
-            lanes.closed.cancel();
+            lanes.failed.cancel();
             crate::missions::activity::cache::observe_status(&endpoint, false);
         }
         if shutdown.is_cancelled() {

@@ -172,14 +172,12 @@ Delivery checks ownership for each event, including physical directory identity
 and proof checks for inbox payloads. Worktree changes fence pending delivery
 through inventory revisions. Aggregate routing budgets are 2,048 retained jobs
 and 32 MiB of retained payloads; the per-job deadline is 60 s including queue wait.
-Aggregate pressure or a job timeout revokes the affected lane's admitted work
-and sends the usual error/connected pair. A gap before fanout also fences
-delivery of that lane, clears the shared session, PTY, Shell and Form location
-caches, and resynchronizes open workspaces because recipients are unresolved.
-Affected workspaces rescan pending
-permission receipts while the shared upstream stream and unaffected queues keep
-running. A single oversized frame that fails the relay's size checks disconnects
-the upstream stream before queue admission.
+On aggregate pressure or a job timeout, the relay cancels all routing and
+delivery lanes. It clears the session, PTY, Shell and Form location caches and
+emits the error/connected pair for every open workspace before admitting more
+events on the same upstream subscription. A fresh scan recovers pending
+permission receipts. A single oversized frame that fails the relay's size
+checks disconnects the upstream stream before queue admission.
 
 ### UI event stream liveness
 

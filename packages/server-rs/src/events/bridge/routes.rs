@@ -185,10 +185,10 @@ impl Routes {
         order.retain(|session| sessions.contains_key(session));
     }
 
-    /// Clears cached session directories for a new SSE subscription while preserving `held`
+    /// Clears cached locations for a new routing generation while preserving `held`
     /// recipients (so `session.moved` after reconnect still notifies the old workspace, TS
     /// `instance-events.ts:143-147, 282-309`) and bumps the generation so late workers from an
-    /// earlier subscription cannot repopulate stale locations.
+    /// earlier generation cannot repopulate stale locations.
     pub(super) fn reset_locations(&self) -> u64 {
         {
             let mut resyncs = self.resyncs.lock().unwrap();
@@ -376,15 +376,6 @@ impl Routes {
             } else {
                 guard.1.form.insert(form, loc);
             }
-        }
-    }
-
-    /// An ingress gap resyncs every workspace. Clear the shared caches together:
-    /// an entity location (such as a Form) can seed a session's placement.
-    pub(super) fn clear_locations_after_gap(&self, generation: u64) {
-        let mut guard = self.locations.lock().unwrap();
-        if guard.0 == generation {
-            guard.1.clear();
         }
     }
 
