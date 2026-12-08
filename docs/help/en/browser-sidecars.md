@@ -98,7 +98,7 @@ A SideCar is a trusted extension of CodeNomad, not a sandboxed preview: its page
 
 SideCar content (`/sidecars/`) and SideCar WebSockets require a loopback connection on the host. To open them from other devices too, turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host: browsers signed in through this server's HTTPS addresses or an HTTPS origin in `CODENOMAD_ALLOWED_ORIGINS`, such as a TLS reverse proxy, can then open SideCars. Plain HTTP, `localhost` addresses and Remote Control stay host-only. Registration through `/api/sidecars` is available to paired devices and authenticated direct LAN clients. Live preview content (`/previews/`) is available over direct LAN access with a valid capability token; [Remote Control](remote-control.md#remote-surface) web previews remain available with their capability token while enabled. See [Allowed origins](remote-access.md#upgrading) for direct-access requirements.
 
-While you browse a saved server in an empty tab, **Browse** also lists that server's running SideCars. One opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Its tab is not restored after a restart.
+While you browse a saved server in an empty tab, **Browse** lists that server's SideCars and refreshes their status automatically. You can open a SideCar once it is running. It opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Its tab is not restored after a restart.
 
 ## OpenVSCode Server recipe {#openvscode}
 
