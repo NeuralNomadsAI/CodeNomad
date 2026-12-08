@@ -1,6 +1,92 @@
 use super::*;
 
 #[test]
+fn startup_checks_archived_receipt_without_opening_a_project() {
+    crate::platform::block_on(async {
+        for project_tab_closed in [true, false] {
+            let http = crate::files::test_http::Http::new().await;
+            let mut state = draft_state();
+            state
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .connection
+                .as_mut()
+                .unwrap()
+                .base = http.backend.base.clone();
+            let mut archived = closed("ses_voice_deleted", "");
+            archived.active_session_id = None;
+            archived.drafts.clear();
+            archived.view.archived_for_prompt_receipts = project_tab_closed;
+            let id = "ses_voice_deleted";
+            archived.view.pending_prompts.insert(
+                id.into(),
+                crate::workspace::SavedPrompt {
+                    id: "msg_voice".into(),
+                    draft_fingerprint: None,
+                },
+            );
+            let mut ui = Ui::new();
+            ui.hydrate(crate::workspace::Snapshot {
+                revision: 1,
+                saved_at: 1,
+                panel_widths: [None; 2],
+                file_wrap: None,
+                tabs: vec![Tab::Blank, Tab::Workspace(archived)],
+                active: Some(0),
+            });
+            ui.fixture_ready();
+            state.workspace = Some(ui);
+
+            crate::workspace::poll(&mut state, 0.0, &mut rune::Tx::default());
+            let probe = http.accept().await;
+            assert!(
+                probe
+                    .header
+                    .starts_with("GET /api/session-absence/ses_voice_deleted ")
+            );
+            probe
+                .reply(
+                    404,
+                    serde_json::json!({"_tag":"SessionNotFoundError","sessionID":id}),
+                )
+                .await;
+            crate::files::test_http::wait(async {
+                loop {
+                    crate::workspace::poll(&mut state, 0.0, &mut rune::Tx::default());
+                    let ui = state.workspace.as_ref().unwrap();
+                    let saved = if project_tab_closed {
+                        &ui.closed[0]
+                    } else {
+                        let Tab::Workspace(saved) = &ui.entries[1].saved else {
+                            panic!("expected unbound project");
+                        };
+                        assert!(ui.entries[1].binding.is_none());
+                        saved
+                    };
+                    if saved.view.pending_prompts.is_empty() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            assert!(
+                state
+                    .workspace
+                    .as_ref()
+                    .unwrap()
+                    .startup_archived_probes
+                    .is_empty()
+            );
+            if project_tab_closed {
+                http.quiet().await;
+            }
+        }
+    });
+}
+
+#[test]
 fn exact_deletion_retires_archived_receipt_after_last_project_tab_closes() {
     let mut state = draft_state();
     let launcher = state.screen.launcher().unwrap();
@@ -47,7 +133,7 @@ fn exact_deletion_retires_archived_receipt_after_last_project_tab_closes() {
         .unwrap();
     state.workspace = Some(ui);
 
-    assert!(crate::workspace::prompt_receipts_full(&state));
+    assert!(!crate::workspace::prompt_receipts_full(&state));
     assert!(crate::workspace::state::drafts::poll_restored_draft_checks(
         &mut state
     ));
@@ -159,10 +245,10 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
                             404,
                             r#"{"_tag":"SessionNotFoundError","sessionID":"ses_probe_404"}"#.into(),
                         )
-                    } else if line.contains("/instance/api/session/ses_voice_deleted ") {
+                    } else if line.contains("/session-absence/ses_voice_deleted ") || line.contains("/instance/api/session/ses_voice_deleted ") {
                         probed_srv.lock().unwrap().push("ses_voice_deleted".into());
                         (404, r#"{"_tag":"SessionNotFoundError","sessionID":"ses_voice_deleted"}"#.into())
-                    } else if line.contains("/instance/api/session/ses_voice_unverified ") {
+                    } else if line.contains("/session-absence/ses_voice_unverified ") || line.contains("/instance/api/session/ses_voice_unverified ") {
                         probed_srv.lock().unwrap().push("ses_voice_unverified".into());
                         (404, r#"{"_tag":"SessionNotFoundError","sessionID":"different_session"}"#.into())
                     } else if line.contains("/instance/api/session/ses_probe_403 ") {

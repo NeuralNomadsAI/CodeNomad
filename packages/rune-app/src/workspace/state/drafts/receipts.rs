@@ -209,17 +209,17 @@ pub fn prompt_receipts_full(s: &State) -> bool {
             Tab::Workspace(workspace) => Some(workspace),
             Tab::Blank | Tab::SideCar(_) => None,
         })
-        .chain(ui.closed.iter())
-        .chain(
-            s.temporary
-                .stashed_for_snapshot()
-                .and_then(|stashed| match &stashed.entry.saved {
-                    Tab::Workspace(workspace) => Some(workspace),
-                    Tab::Blank | Tab::SideCar(_) => None,
-                }),
-        )
-        .map(|workspace| {
-            workspace.view.pending_prompts.len() + workspace.view.pending_commands.len()
+        .filter_map(|workspace| {
+            let session = workspace.active_session_id.as_deref()?;
+            Some(
+                usize::from(workspace.view.pending_prompts.contains_key(session))
+                    + workspace
+                        .view
+                        .pending_commands
+                        .values()
+                        .filter(|receipt| receipt.session == session)
+                        .count(),
+            )
         })
         .sum::<usize>()
         >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
@@ -535,8 +535,9 @@ pub(in crate::workspace::state) fn confirm_unconfirmed_for(
             }
         }
     }
+    let mut archived_scopes = Vec::new();
     for (closed_idx, closed) in ui.closed.iter_mut().enumerate() {
-        if same_project(closed, saved) {
+        if same_backend(closed, saved) {
             let saved_confirmation = settle_saved_prompt(closed, key, attempt_id);
             persisted_changed |= saved_confirmation.is_some();
             let owns_attempt = ui
@@ -568,11 +569,21 @@ pub(in crate::workspace::state) fn confirm_unconfirmed_for(
                 }
                 persisted_changed |= removed_closed;
             }
+            if saved_confirmation.is_some() || owns_attempt {
+                archived_scopes.push(crate::workspace::state::ProjectScope::from_workspace(
+                    closed,
+                ));
+            }
         }
     }
     if persisted_changed {
         let scope = crate::workspace::state::ProjectScope::from_workspace(saved);
         sync_pending_closed_projections(ui, &scope, key);
+        for archived in archived_scopes {
+            if !scope.same_scope(&archived) {
+                sync_pending_closed_projections(ui, &archived, key);
+            }
+        }
         ui.changed();
     }
 }

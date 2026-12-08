@@ -389,7 +389,7 @@ fn decode_user_item(id: &str, item: &Value, created: Option<u64>) -> Result<Opti
     }))
 }
 
-pub fn decode_list(value: &Value) -> Result<Vec<QueuedPrompt>> {
+fn inbox_rows(value: &Value) -> Result<impl Iterator<Item = Result<(&str, &Value)>>> {
     let rows = value
         .get("data")
         .unwrap_or(value)
@@ -397,8 +397,7 @@ pub fn decode_list(value: &Value) -> Result<Vec<QueuedPrompt>> {
         .filter(|rows| rows.len() <= MAX_ITEMS)
         .ok_or("invalid session inbox list")?;
     let mut seen = HashSet::with_capacity(rows.len());
-    let mut items = Vec::new();
-    for row in rows {
+    Ok(rows.iter().map(move |row| {
         let id = row["id"]
             .as_str()
             .filter(|id| valid_id(id))
@@ -406,6 +405,14 @@ pub fn decode_list(value: &Value) -> Result<Vec<QueuedPrompt>> {
         if !seen.insert(id) {
             return Err("duplicate inbox item id".into());
         }
+        Ok((id, row))
+    }))
+}
+
+pub fn decode_list(value: &Value) -> Result<Vec<QueuedPrompt>> {
+    let mut items = Vec::new();
+    for row in inbox_rows(value)? {
+        let (id, row) = row?;
         if let Some(prompt) = decode_user_item(id, row, None)? {
             items.push(prompt);
         }
@@ -452,7 +459,7 @@ impl Backend {
         ))
     }
 
-    pub async fn session_inbox(&self) -> Result<Option<Vec<QueuedPrompt>>> {
+    async fn read_inbox(&self) -> Result<Option<Value>> {
         let response = self
             .client
             .get(self.inbox_url()?)
@@ -466,7 +473,32 @@ impl Backend {
             return Ok(None);
         }
         let value = read_json_limited(response.error_for_status()?, MAX_INBOX_BYTES).await?;
-        decode_list(&value).map(Some)
+        Ok(Some(value))
+    }
+
+    pub async fn session_inbox(&self) -> Result<Option<Vec<QueuedPrompt>>> {
+        self.read_inbox()
+            .await?
+            .as_ref()
+            .map(decode_list)
+            .transpose()
+    }
+
+    pub(crate) async fn inbox_has_prompt(&self, attempt: &str) -> Result<Option<bool>> {
+        let Some(value) = self.read_inbox().await? else {
+            return Ok(None);
+        };
+        let mut found = false;
+        for row in inbox_rows(&value)? {
+            let (id, row) = row?;
+            if id == attempt {
+                if row["type"] != "user" {
+                    return Ok(None);
+                }
+                found = true;
+            }
+        }
+        Ok(Some(found))
     }
 
     pub async fn update_queued_prompt_delivery(

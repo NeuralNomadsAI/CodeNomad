@@ -96,6 +96,12 @@ attachments and performs no native write. Only a new Send submits the draft. An 
 session-not-found response also retires archived receipts, including when the owning
 project tab closes before the response arrives.
 
+Archived receipts stay outside the send limit for other conversations. Startup uses the
+authenticated backend's exact `GET /api/session-absence/{session}` probe for saved archives
+on that backend, including when no project is open. The route returns only deletion evidence
+or an empty response for a surviving session. Exact input confirmation settles the archived
+receipt by session and attempt ID across projects on the same backend.
+
 ## Limits
 
 - `failed` is a distinct native outcome; a missing outcome is unknown.

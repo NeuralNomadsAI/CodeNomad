@@ -382,7 +382,7 @@ pub(in crate::workspace::state) struct OutgoingPrompt {
 
 impl OutgoingPrompt {
     pub(super) fn may_post(&self, id: &str) -> bool {
-        self.id == id && self.awaiting_user_post && !self.incoming.is_closed()
+        self.id == id && self.awaiting_user_post
     }
 }
 
@@ -462,6 +462,7 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
                     }
                     prompt.awaiting_shell_post = false;
                     if std::mem::take(&mut prompt.awaiting_user_post) {
+                        s.prompt_post_settled.insert(prompt.id.clone(), codenomad_client::runtime::Instant::now());
                         changed = true;
                     }
                     confirmed |= matches!(outcome, PromptOutcome::Confirmed(_));
@@ -478,12 +479,17 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
             prompt.awaiting_shell_post = false;
             confirmed |= s.command_receipts.departed_post_settled(&prompt.id);
         }
+        if prompt.incoming.is_closed() && std::mem::take(&mut prompt.awaiting_user_post) {
+            s.prompt_post_settled.insert(prompt.id.clone(), codenomad_client::runtime::Instant::now());
+            changed = true;
+        }
         if confirmed {
             prompt.outcome = Some(PromptOutcome::Confirmed(prompt.id.clone()));
         } else if rejected && prompt.outcome.is_none() {
             prompt.outcome = Some(PromptOutcome::Rejected);
         }
         if let Some(outcome) = prompt.outcome.take() {
+            s.prompt_post_settled.remove(&prompt.id);
             crate::composer::recall::settle_recall(s, &prompt.id);
             if prompt.role == "user" {
                 let saved = ui

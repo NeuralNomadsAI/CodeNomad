@@ -1,4 +1,4 @@
-use super::{Snapshot, StashedTemporary, Tab, Ui, drafts, entry, same_project, tabs};
+use super::{Snapshot, StashedTemporary, Tab, Ui, drafts, entry, same_backend, same_project, tabs};
 use crate::platform;
 
 impl Ui {
@@ -54,6 +54,29 @@ impl Ui {
             .enumerate()
             .map(|(i, tab)| entry(format!("tab-{i}"), tab))
             .collect();
+        let open = || {
+            self.entries.iter().filter_map(|entry| match &entry.saved {
+                Tab::Workspace(saved) => Some(saved),
+                _ => None,
+            })
+        };
+        for saved in self.closed.iter().chain(open()) {
+            let scope = super::ProjectScope::from_workspace(saved);
+            for session in saved.view.pending_prompts.keys() {
+                if open().any(|current| {
+                    same_backend(current, saved)
+                        && current.active_session_id.as_ref() == Some(session)
+                }) || self
+                    .startup_archived_probes
+                    .iter()
+                    .any(|(project, id)| project.same_scope(&scope) && id == session)
+                {
+                    continue;
+                }
+                self.startup_archived_probes
+                    .push((scope.clone(), session.clone()));
+            }
+        }
         for item in &mut self.entries {
             let Tab::Workspace(saved) = &item.saved else {
                 continue;

@@ -35,6 +35,99 @@ fn current_probe_connection(s: &State) -> Option<(u64, String)> {
     Some((l.connection_generation, conn.base.clone()))
 }
 
+pub(in crate::workspace::state) fn probe_startup_archives(s: &mut State) {
+    let Some(ui) = s
+        .workspace
+        .as_mut()
+        .filter(|ui| !ui.startup_archived_probes.is_empty())
+    else {
+        return;
+    };
+    let Some(launcher) = s
+        .screen
+        .launcher()
+        .filter(|launcher| !launcher.authentication_required)
+    else {
+        return;
+    };
+    let Some(backend) = launcher.connection.clone() else {
+        return;
+    };
+    let backend_id = if launcher.local_connection() {
+        None
+    } else if cfg!(target_arch = "wasm32") {
+        Some("web")
+    } else {
+        Some("external")
+    };
+    let server_id = launcher.server_id.as_deref();
+    let connection_generation = launcher.connection_generation;
+    let mut admitted = Vec::new();
+    ui.startup_archived_probes.retain(|(scope, id)| {
+        if scope.backend_id.as_deref() != backend_id
+            || (backend_id.is_some()
+                && (server_id.is_none() || scope.server_id.as_deref() != server_id))
+        {
+            return true;
+        }
+        if ui
+            .closed
+            .iter()
+            .chain(ui.entries.iter().filter_map(|entry| match &entry.saved {
+                Tab::Workspace(saved) => Some(saved),
+                _ => None,
+            }))
+            .any(|saved| scope.matches(saved) && saved.view.pending_prompts.contains_key(id))
+            && !ui
+                .restored_draft_in_flight
+                .iter()
+                .any(|(project, key, generation)| {
+                    project.same_scope(scope) && key == id && *generation == connection_generation
+                })
+        {
+            admitted.push((scope.clone(), id.clone()));
+        }
+        false
+    });
+    if admitted.is_empty() {
+        return;
+    }
+    ui.restored_draft_in_flight.extend(
+        admitted
+            .iter()
+            .map(|(scope, id)| (scope.clone(), id.clone(), connection_generation)),
+    );
+    let presence = ui.restored_draft_presence_epoch.clone();
+    let out = ui.restored_draft_checks.0.clone();
+    let wake = s.wake.clone();
+    crate::platform::spawn(async move {
+        for (scope, id) in admitted {
+            if out.is_closed() {
+                return;
+            }
+            let started_epoch = presence
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                .wrapping_add(1);
+            let absence = backend.probe_archived_session_absence(&id).await;
+            if out
+                .send(RestoredProbeResult {
+                    scope,
+                    id,
+                    connection_generation,
+                    backend_base: backend.base.clone(),
+                    started_epoch,
+                    absence,
+                })
+                .await
+                .is_err()
+            {
+                return;
+            }
+            wake();
+        }
+    });
+}
+
 fn scope_has_restored_key(
     ui: &Ui,
     scope: &crate::workspace::state::ProjectScope,

@@ -23,6 +23,7 @@ enum Evidence {
 
 #[derive(Clone)]
 pub struct IdlePromptProof {
+    started_at: runtime::Instant,
     fence: crate::backend::HistoryFence,
     wire: Arc<stream::State>,
     stopped: Receiver<()>,
@@ -47,6 +48,7 @@ impl IdlePromptProof {
 
     fn capture(backend: &Backend, wire: &Arc<stream::State>, stopped: &Receiver<()>) -> Self {
         Self {
+            started_at: runtime::Instant::now(),
             fence: backend.history_fence(),
             wire: wire.clone(),
             stopped: stopped.clone(),
@@ -64,18 +66,19 @@ impl IdlePromptProof {
             && self.wire.execution_revision.load(SeqCst) == self.execution
             && self.wire.inbox.capture() == self.inbox
     }
+
+    pub fn started_at(&self) -> runtime::Instant {
+        self.started_at
+    }
 }
 
 async fn observe(backend: &Backend, id: &str) -> Option<Evidence> {
     // Read the inbox first: input delivered between reads can still be found in history.
-    let inbox = runtime::timeout(READ_DEADLINE / 2, backend.session_inbox())
+    let inbox = runtime::timeout(READ_DEADLINE / 2, backend.inbox_has_prompt(id))
         .await
         .and_then(Result::ok)
         .flatten();
-    if inbox
-        .as_ref()
-        .is_some_and(|items| items.iter().any(|item| item.id == id))
-    {
+    if inbox == Some(true) {
         return Some(Evidence::Found);
     }
 

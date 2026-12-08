@@ -37,7 +37,7 @@ pub use delivery::bound_with_adopt;
 pub(super) use delivery::sync_pending_closed_projections;
 pub(super) use probes::{
     RestoredProbeOutcome, RestoredProbeResult, RestoredProbeTarget,
-    note_sessions_present_in_scope_epochs, poll_restored_draft_checks,
+    note_sessions_present_in_scope_epochs, poll_restored_draft_checks, probe_startup_archives,
 };
 pub use probes::{
     check_restored_draft_sessions, note_restored_draft_sessions_present,

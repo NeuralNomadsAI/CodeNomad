@@ -279,6 +279,7 @@ pub struct Ui {
     // erasing independent closed drafts that happen to have identical text.
     closed_unconfirmed_attempts: Vec<std::collections::BTreeMap<String, String>>,
     closed_pending_deleted: Vec<(ProjectScope, String)>,
+    startup_archived_probes: Vec<(ProjectScope, String)>,
     outgoing_prompts: Vec<drafts::OutgoingPrompt>,
     deleted_sessions: (
         codenomad_client::Sender<(ProjectScope, String)>,
@@ -561,6 +562,7 @@ impl Ui {
             closed_derived_from: Vec::new(),
             closed_unconfirmed_attempts: Vec::new(),
             closed_pending_deleted: Vec::new(),
+            startup_archived_probes: Vec::new(),
             outgoing_prompts: Vec::new(),
             deleted_sessions: codenomad_client::bounded(256),
             restored_draft_presence_epoch: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(

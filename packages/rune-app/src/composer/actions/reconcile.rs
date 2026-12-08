@@ -18,6 +18,12 @@ pub(crate) fn confirmed_rows<'a>(
 }
 
 pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
+    if matches!(outcome, PromptOutcome::Unconfirmed)
+        && s.composer.outgoing_attempt() == Some((attempted, "user"))
+    {
+        s.prompt_post_settled
+            .insert(attempted.into(), codenomad_client::runtime::Instant::now());
+    }
     if !matches!(outcome, PromptOutcome::Unconfirmed) {
         recall::settle_recall(s, attempted);
     }
@@ -222,7 +228,12 @@ fn settle_unconfirmed(s: &mut State, attempted: &str, outcome: PromptOutcome) {
 }
 
 fn release_unconfirmed(s: &mut State, attempted: &str, failed: bool) {
-    forget_prompt_check(s, attempted);
+    if failed {
+        forget_prompt_check(s, attempted);
+    } else {
+        s.composer.idle_prompt_proofs.remove(attempted);
+        s.prompt_post_settled.remove(attempted);
+    }
     s.composer
         .rollback_optimistic_running(&mut s.phase, attempted);
     s.composer.reject_unconfirmed(attempted, failed);
@@ -244,10 +255,12 @@ pub(in crate::composer) fn releasable_prompt(s: &State) -> Option<String> {
         .or_else(|| workspace::pending_prompt_ids(s).into_iter().next())
         .filter(|id| {
             !workspace::prompt_post_pending(s, id)
-                && s.composer
-                    .idle_prompt_proofs
-                    .get(id)
-                    .is_some_and(|proof| proof.is_current())
+                && s.composer.idle_prompt_proofs.get(id).is_some_and(|proof| {
+                    proof.is_current()
+                        && s.prompt_post_settled
+                            .get(id)
+                            .is_none_or(|settled| proof.started_at() > *settled)
+                })
         })
 }
 
@@ -257,6 +270,11 @@ pub(in crate::composer) fn keep_unconfirmed_draft(s: &mut State, id: &str, tx: &
         crate::chat::events::poll_chat(s, 64);
         if releasable_prompt(s).as_deref() != Some(id)
             || s.incoming.as_ref().is_some_and(|rx| !rx.is_empty())
+            || !s.commands.as_ref().is_some_and(|commands| {
+                commands
+                    .try_send(crate::transport::Command::ForgetPrompt(id.into()))
+                    .is_ok()
+            })
         {
             return;
         }
@@ -266,6 +284,7 @@ pub(in crate::composer) fn keep_unconfirmed_draft(s: &mut State, id: &str, tx: &
 }
 
 fn forget_prompt_check(s: &mut State, id: &str) {
+    s.prompt_post_settled.remove(id);
     s.composer
         .forget_prompt_probe(s.commands.as_ref(), s.conversation_client_id.is_some(), id);
 }

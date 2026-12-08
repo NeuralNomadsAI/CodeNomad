@@ -830,6 +830,13 @@ fn restored_prompt_is_confirmed_by_large_exact_message_or_inbox_without_resendin
         for (rows, inbox) in [
             (vec![large_message], vec![]),
             (vec![], vec![inbox_json("msg_attempt", "queue", "in queue")]),
+            (
+                vec![],
+                vec![
+                    inbox_json("another_prompt", "queue", &"x".repeat(300 * 1024)),
+                    inbox_json("msg_attempt", "steer", "still in queue"),
+                ],
+            ),
         ] {
             let mut initial = FixtureState::new(rows, inbox);
             initial.blocked_window_count = usize::MAX;

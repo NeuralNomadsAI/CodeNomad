@@ -4,7 +4,38 @@ use super::super::*;
 use crate::workspace::state::{Backend, Tab};
 
 #[test]
-fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
+fn exact_confirmation_clears_the_receipt_in_its_old_project_only_on_the_same_backend() {
+    let mut snapshot = store_snapshot_with_pending_prompt();
+    let Tab::Workspace(archived) = &snapshot.tabs[1] else {
+        panic!("expected archive")
+    };
+    let archived = archived.clone();
+    let mut moved = archived.clone();
+    moved.folder = "/new-project".into();
+    moved.active_session_id = Some("ses_pending".into());
+    moved.drafts.clear();
+    moved.view = Default::default();
+    snapshot.tabs[0] = Tab::Workspace(moved.clone());
+    let mut foreign = archived.clone();
+    foreign.backend_id = Some("external".into());
+    foreign.server_id = Some("other-backend".into());
+    snapshot.tabs.push(Tab::Workspace(foreign));
+    let mut ui = Ui::new();
+    ui.hydrate(snapshot);
+    let mut state = crate::init();
+
+    confirm_unconfirmed_for(&mut state, &mut ui, &moved, "ses_pending", "msg_pending");
+
+    assert!(ui.closed[0].view.pending_prompts.is_empty());
+    assert_eq!(ui.closed[0].drafts["ses_pending"], "submitted");
+    assert_eq!(
+        ui.closed[1].view.pending_prompts["ses_pending"].id,
+        "msg_pending"
+    );
+}
+
+#[test]
+fn receipts_without_open_sessions_do_not_hold_unrelated_send() {
     let mut ui = Ui::new();
     let mut saved = crate::workspace::state::Workspace {
         backend_id: None,
@@ -38,8 +69,8 @@ fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
     state.draft = rune::edit::TextEdit::new("fresh draft");
     let (sender, commands) = codenomad_client::bounded(1);
     state.commands = Some(sender);
-    assert!(prompt_receipts_full(&state));
-    assert!(!crate::composer::can_send(&state));
+    assert!(!prompt_receipts_full(&state));
+    assert!(crate::composer::can_send(&state));
     assert!(commands.is_empty());
     let mut rt = rune::Runtime::new(
         state,
@@ -48,7 +79,7 @@ fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
         rune::Env::new(false, 1.0),
     );
     rt.frame(0.0);
-    assert!(rt.find("composer-unconfirmed-notice").is_some());
+    assert!(rt.find("composer-unconfirmed-notice").is_none());
     let state = rt.state;
     let snapshot = state.workspace.as_ref().unwrap().snapshot();
     let bytes = crate::workspace::encode(&snapshot).unwrap();
@@ -297,7 +328,28 @@ fn settled_receipt_does_not_remove_other_archived_drafts_on_reload() {
 
 #[test]
 fn same_session_rebind_keeps_the_old_receipt_channel() {
-    use crate::transport::{Command, Event, PromptOutcome};
+    use crate::transport::{Event, PromptOutcome};
+    let (mut rt, out, id, _) = rebound_pending_prompt();
+    out.try_send(Event::PromptAcknowledged {
+        attempted: id,
+        outcome: PromptOutcome::Rejected,
+    })
+    .unwrap();
+    rt.update(|s, tx| {
+        crate::workspace::poll(s, 0.0, tx);
+    });
+    assert!(rt.state.composer.unconfirmed_id().is_none());
+    assert_eq!(rt.state.draft.text, "waiting on receipt");
+    assert!(rt.state.composer.send_error);
+}
+
+fn rebound_pending_prompt() -> (
+    rune::Runtime<crate::State>,
+    codenomad_client::Sender<crate::transport::Event>,
+    String,
+    Backend,
+) {
+    use crate::transport::Command;
     let mut s = crate::init();
     crate::gallery::shell::fixture(&mut s);
     let mut ui = Ui::new();
@@ -334,17 +386,49 @@ fn same_session_rebind_keeps_the_old_receipt_channel() {
     assert!(crate::workspace::prompt_post_pending(&rt.state, &id));
     rt.frame(0.0);
     assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
-    out.try_send(Event::PromptAcknowledged {
-        attempted: id,
-        outcome: PromptOutcome::Rejected,
-    })
-    .unwrap();
+    (rt, out, id, backend)
+}
+
+#[test]
+fn idle_proof_from_before_departed_post_settlement_cannot_unlock_the_draft() {
+    use crate::transport::{Event, PromptOutcome};
+    let (mut rt, departed, id, backend) = rebound_pending_prompt();
+    let (old_proof, _old_scope) =
+        codenomad_client::recovery::IdlePromptProof::fixture_idle(&backend);
+    departed
+        .try_send(Event::PromptAcknowledged {
+            attempted: id.clone(),
+            outcome: PromptOutcome::Unconfirmed,
+        })
+        .unwrap();
     rt.update(|s, tx| {
         crate::workspace::poll(s, 0.0, tx);
     });
-    assert!(rt.state.composer.unconfirmed_id().is_none());
-    assert_eq!(rt.state.draft.text, "waiting on receipt");
-    assert!(rt.state.composer.send_error);
+    assert!(!crate::workspace::prompt_post_pending(&rt.state, &id));
+    let (out, incoming) = codenomad_client::bounded(2);
+    rt.state.incoming = Some(incoming);
+    out.try_send(Event::PromptIdle {
+        id: id.clone(),
+        proof: Some(old_proof),
+    })
+    .unwrap();
+    rt.update(|s, _| {
+        crate::chat::events::poll_chat(s, 8);
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
+    let (fresh_proof, _current) =
+        codenomad_client::recovery::IdlePromptProof::fixture_idle(&backend);
+    out.try_send(Event::PromptIdle {
+        id,
+        proof: Some(fresh_proof),
+    })
+    .unwrap();
+    rt.update(|s, _| {
+        crate::chat::events::poll_chat(s, 8);
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-keep-unconfirmed-draft").is_some());
 }
 
 #[test]

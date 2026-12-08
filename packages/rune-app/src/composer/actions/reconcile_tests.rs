@@ -64,12 +64,27 @@ fn keeping_an_unconfirmed_draft_requires_current_idle_proof_and_rolls_back_optim
         crate::chat::events::poll_chat(s, 8);
     });
     rt.frame(0.02);
-    for key in ["composer-keep-unconfirmed-draft", "file-decision-confirm"] {
-        let (x, y) = rt.find(key).expect(key);
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.02);
-    }
+    let keep_draft = |rt: &mut Runtime<crate::State>| {
+        for key in ["composer-keep-unconfirmed-draft", "file-decision-confirm"] {
+            let (x, y) = rt.find(key).expect(key);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+        }
+    };
+    rt.state
+        .commands
+        .as_ref()
+        .unwrap()
+        .try_send(Command::Latest)
+        .unwrap();
+    keep_draft(&mut rt);
+    assert!(
+        rt.state.composer.unconfirmed_id().is_some(),
+        "a full pipe must keep the receipt"
+    );
+    assert!(matches!(receiver.try_recv(), Ok(Command::Latest)));
+    keep_draft(&mut rt);
     assert!(rt.state.phase == Phase::Ready);
     assert!(rt.state.composer.unconfirmed_id().is_none());
     assert_eq!(rt.state.draft.text, "keep this");

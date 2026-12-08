@@ -103,7 +103,7 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Bearbeiten stellt einen wartenden Prompt samt entfernbaren Anhängen im Eingabefeld wieder her; **Bearbeitung abbrechen** verlässt die Bearbeitung. Ein bereits von OpenCode verarbeiteter Prompt ist kein bearbeitbarer wartender Eintrag mehr. Das Entfernen eines Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
 
-Wenn das Senden unbestätigt bleibt, wird **Als Entwurf behalten** verfügbar, sobald CodeNomad feststellt, dass die Sitzung inaktiv und der Prompt nicht auffindbar ist. Der ursprüngliche Prompt kann noch ankommen oder bereits verarbeitet worden sein. Prüfe vor dem erneuten Senden die Unterhaltung und die Prompt-Warteschlange.
+Wenn das Senden unbestätigt bleibt, wird **Als Entwurf behalten** verfügbar, sobald CodeNomad den Sendeversuch beendet hat und eine neue Prüfung ergibt, dass die Sitzung inaktiv ist und weder die Unterhaltung noch die Warteschlange einen Prompt mit dieser ID enthalten. Der ursprüngliche Prompt kann noch ankommen oder bereits verarbeitet worden sein. Prüfe vor dem erneuten Senden beide Stellen.
 
 ## Nebenfrage mit /btw stellen {#side-question}
 
