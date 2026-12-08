@@ -157,6 +157,61 @@ fn failed_native_preview_has_no_inert_navigation_and_can_close() {
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn unavailable_session_preview_offers_external_open_for_direct_urls_and_fits_narrow_pane() {
+    let mut rt = Runtime::new(
+        test_state(),
+        |s, cx| layout::render(cx, |_| with_locale("fr", || view::view(s))),
+        (260.0, 500.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.frame(0.0);
+    assert!(rt.state.preview.unavailable_key().is_some());
+    assert!(
+        rt.find("web-preview-open-external-fallback").is_some(),
+        "direct session preview fallback must offer Open in external browser"
+    );
+    for el in rt.elements() {
+        assert!(
+            el.rect[0] + el.rect[2] <= 261.0,
+            "narrow fallback card must not overflow 260px pane: {:?} ({:?})",
+            el.key,
+            el.rect
+        );
+    }
+
+    // Restricted (proxied) session previews must keep their content URL confined.
+    let mut restricted = test_state();
+    let mut restricted_entry = SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true);
+    restricted_entry.proxy_token = Some("tok".into());
+    restricted_entry.resolved_url = "https://host/previews/tok/".into();
+    restricted
+        .preview
+        .shown
+        .insert(("direct".into(), "direct-session".into()));
+    restricted
+        .preview
+        .sessions
+        .insert("direct-session".into(), restricted_entry);
+    let mut rt_restricted = Runtime::new(
+        restricted,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (260.0, 500.0),
+        Env::new(true, 1.0),
+    );
+    rt_restricted.update(|s, _| sync(s));
+    rt_restricted.frame(0.0);
+    assert!(rt_restricted.state.preview.unavailable_key().is_some());
+    assert!(
+        rt_restricted
+            .find("web-preview-open-external-fallback")
+            .is_none(),
+        "restricted session preview must not expose an external-browser fallback"
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn desktop_preview_toolbar_exposes_viewport_and_a_toggleable_comment_mode() {
     let mut s = test_state();
     s.preview.sessions.insert(

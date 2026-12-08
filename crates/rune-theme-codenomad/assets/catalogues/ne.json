@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "चयन गरिएको तत्वको लागि के परिवर्तन हुनुपर्छ वर्णन गर्नुहोस्।",
   "sessionPreview.comment.title": "पूर्वावलोकन टिप्पणी थप्नुहोस्",
   "sessionPreview.detach": "तैरने विन्डो",
+  "sessionPreview.embeddedUnavailable": "यो डिस्प्ले सत्रमा एम्बेडेड पूर्वावलोकन उपलब्ध छैन।",
   "sessionPreview.forward": "अगाडि",
   "sessionPreview.open.button": "वेब पूर्वावलोकन खोल्नुहोस्",
   "sessionPreview.open.cancel": "रद्द गर्नुहोस्",

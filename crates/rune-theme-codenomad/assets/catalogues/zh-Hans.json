@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "描述所选元素需要更改的内容。",
   "sessionPreview.comment.title": "添加预览评论",
   "sessionPreview.detach": "浮动窗口",
+  "sessionPreview.embeddedUnavailable": "当前显示会话不支持嵌入式预览。",
   "sessionPreview.forward": "前进",
   "sessionPreview.open.button": "打开网页预览",
   "sessionPreview.open.cancel": "取消",

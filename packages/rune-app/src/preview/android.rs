@@ -33,10 +33,10 @@ impl Default for PlatformHost {
 fn error_to_i18n_key(err: WebViewError) -> &'static str {
     match err {
         WebViewError::InvalidUrl => "sessionPreview.open.invalidUrl",
+        WebViewError::UnsupportedPlatform => "sessionPreview.embeddedUnavailable",
         WebViewError::InvalidWindowHandle
         | WebViewError::InvalidBounds
         | WebViewError::StorageInitFailed
-        | WebViewError::UnsupportedPlatform
         | WebViewError::RuntimeInitFailed
         | WebViewError::NavigationFailed => "rune.open_error",
     }

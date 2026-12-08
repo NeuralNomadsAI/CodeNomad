@@ -977,11 +977,18 @@ pub(crate) fn open_external(s: &mut State, tx: &mut Tx) {
         return;
     }
     // A saved server's SideCar content address stays confined to the embedded view.
-    if let Some(sidecar) = &s.preview.active_sidecar
-        && sidecar.remote.is_none()
-        && previews::is_allowed_url(&sidecar.current_url)
+    if let Some(sidecar) = &s.preview.active_sidecar {
+        if sidecar.remote.is_none() && previews::is_allowed_url(&sidecar.current_url) {
+            let _ = tx.open_url(&sidecar.current_url);
+        }
+        return;
+    }
+    if let Some(session_id) = active_session_id(s)
+        && let Some(entry) = s.preview.sessions.get(&session_id)
+        && !entry.restricted
+        && previews::is_allowed_url(&entry.target_url)
     {
-        let _ = tx.open_url(&sidecar.current_url);
+        let _ = tx.open_url(&entry.target_url);
     }
 }
 

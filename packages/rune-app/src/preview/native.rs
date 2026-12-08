@@ -61,10 +61,10 @@ pub(super) struct PlatformHost {
 fn error_to_i18n_key(err: WebViewError) -> &'static str {
     match err {
         WebViewError::InvalidUrl => "sessionPreview.open.invalidUrl",
+        WebViewError::UnsupportedPlatform => "sessionPreview.embeddedUnavailable",
         WebViewError::InvalidWindowHandle
         | WebViewError::InvalidBounds
         | WebViewError::StorageInitFailed
-        | WebViewError::UnsupportedPlatform
         | WebViewError::RuntimeInitFailed
         | WebViewError::NavigationFailed => "rune.open_error",
     }
@@ -630,6 +630,22 @@ fn geometry_cache_skips_unchanged_updates_and_applies_resize_preset_scale_and_vi
     target.profile_ok = true;
     assert!(host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
     assert!(!host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
+}
+
+#[test]
+fn unsupported_platform_uses_dedicated_embedded_preview_message() {
+    assert_eq!(
+        error_to_i18n_key(WebViewError::UnsupportedPlatform),
+        "sessionPreview.embeddedUnavailable"
+    );
+    assert_eq!(
+        error_to_i18n_key(WebViewError::InvalidUrl),
+        "sessionPreview.open.invalidUrl"
+    );
+    assert_eq!(
+        error_to_i18n_key(WebViewError::RuntimeInitFailed),
+        "rune.open_error"
+    );
 }
 
 fn parse_selection(current: &str, result: &str) -> Option<Element> {

@@ -2309,6 +2309,7 @@
   "sessionPreview.comment.prompt": "Décrivez ce qui doit changer pour l'élément sélectionné.",
   "sessionPreview.comment.title": "Ajouter un commentaire d'aperçu",
   "sessionPreview.detach": "Fenêtre flottante",
+  "sessionPreview.embeddedUnavailable": "L’aperçu intégré est indisponible dans cette session graphique.",
   "sessionPreview.forward": "Suivant",
   "sessionPreview.open.button": "Ouvrir l'aperçu web",
   "sessionPreview.open.cancel": "Annuler",
