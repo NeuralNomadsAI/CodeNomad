@@ -28,7 +28,8 @@ pub fn reader_column(content: El) -> El {
 /// shows its tip on click only.
 pub fn reader_info_row<S: 'static>(tip: &str, open: bool, toggle: impl Fn(&mut S) + 'static) -> El {
     let toggle: crate::primitives::TxAction<S> = std::rc::Rc::new(move |s, _| toggle(s));
-    let button = IconButton::action(&crate::timeline::icons::INFO, tip)
+    let button = IconButton::disclosure(&crate::timeline::icons::INFO, tip, open)
+        .neutral_treatment()
         .key("mission-reader-info")
         .size(20.0)
         .icon_size(14.0)
@@ -40,7 +41,7 @@ pub fn reader_info_row<S: 'static>(tip: &str, open: bool, toggle: impl Fn(&mut S
     let button = if open {
         crate::settings::pinned_info(button, tip, toggle)
     } else {
-        button.expanded(false)
+        button
     };
     row().full_width().center_y().child(button)
 }

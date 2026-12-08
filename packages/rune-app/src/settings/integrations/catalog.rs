@@ -53,11 +53,10 @@ pub(crate) fn catalog_body<S: 'static>(
                         .role("status"),
                 )
                 .child(
-                    status_panel::compact_icon_button(
+                    status_panel::compact_icon_action(
                         &git_panel::REFRESH_CW,
                         t("integrations.refresh"),
                         view.reading,
-                        false,
                         move |s: &mut S, _| refresh(s),
                     )
                     .key("integrations-refresh"),
@@ -115,10 +114,9 @@ pub(crate) fn catalog_body<S: 'static>(
         )
         .key(format!("integration-info-{id}"));
         let docs = entry.docs.clone().map(|docs| {
-            status_panel::compact_icon_button(
+            status_panel::compact_icon_action(
                 &BOOK_OPEN,
                 t("integrations.docs"),
-                false,
                 false,
                 move |_: &mut S, tx| {
                     let _ = tx.open_url(&docs);

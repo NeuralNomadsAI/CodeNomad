@@ -62,9 +62,17 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
                 group = group.child(commit_box(s, ui));
             }
             let mut visible = 0;
+            let mut files = col()
+                .full_width()
+                .role("listbox")
+                .label(name)
+                .multiselectable(true);
             for entry in ui.changes.visible(section) {
                 visible += 1;
-                group = group.child(file_row(s, ui, entry, width, overlay));
+                files = files.child(file_row(s, ui, entry, width, overlay));
+            }
+            if visible != 0 {
+                group = group.child(files);
             }
             let hidden = count - visible;
             if hidden > 0 {

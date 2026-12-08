@@ -1,8 +1,8 @@
 use super::{
     icons::{CHECK, CHECK_CIRCLE, CIRCLE_ELLIPSIS, LOADER, MINUS_CIRCLE, PAUSE_CIRCLE, X_CIRCLE},
     typography::{
-        HEADER_BAR_MIN_HEIGHT, chevron, focus_outline, header_title_font, header_type_font,
-        hover_actions, part_header_text, reasoning_model_font,
+        HEADER_BAR_MIN_HEIGHT, focus_outline, header_title_font, header_type_font, hover_actions,
+        part_header_text, reasoning_model_font,
     },
 };
 use crate::{
@@ -84,7 +84,7 @@ pub fn tool_header<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .child(part_header_text(tool_type, detail))
         .child(status);
     row()
@@ -186,7 +186,7 @@ pub fn reasoning_header<S: 'static>(
         .focusable(!disabled)
         .focus_ring(outline, -outline, t.color("focus-ring-color"));
     if !disabled {
-        toggle = toggle.child(chevron(expanded));
+        toggle = toggle.child(crate::disclosure::transcript_chevron(expanded));
     }
     if !type_label.is_empty() {
         toggle = toggle.child(

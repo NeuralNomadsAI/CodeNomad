@@ -23,7 +23,7 @@ pub use badges::{
 };
 pub use chrome::{
     action_bar, action_button, header_band, idle_action_bar, overflow_menu, overflow_menu_item,
-    search_field_height, selection_toolbar, toolbar_icon_button,
+    search_field_height, selection_toolbar, toolbar_icon_button, toolbar_menu_button,
 };
 pub use editor::{
     compare_verdict_card, editor_body, editor_card, editor_field_label, followed_source_list,
@@ -47,7 +47,7 @@ pub use reader::{
     reader_open_conversation_button, reader_section_heading, reader_status_line, reader_task_link,
     reader_technical_meta,
 };
-pub use rows::{ChevronRead, empty_state, mission_row, row_chevron, task_row};
+pub use rows::{empty_state, mission_row, task_row};
 pub use rune::Icon as Glyph;
 
 const TASK_STATUS_ICON_SIZE: f32 = 14.0;

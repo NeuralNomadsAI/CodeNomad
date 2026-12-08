@@ -470,13 +470,19 @@ pub(crate) fn notice_key(s: &State) -> Option<&'static str> {
     }
 }
 
-fn first_disabled(s: &State) -> bool {
+pub(crate) fn first_disabled(s: &State) -> bool {
     s.transcript_display
         .timeline
         .paging
         .as_ref()
         .is_some_and(|(_, edge)| *edge == HistoryEdge::Oldest)
-        || (s.can_older && (s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline))
+        || (s.can_older
+            && (s.phase.reconnecting()
+                || s.phase == Phase::Failed
+                || s.stream_offline
+                || s.reader
+                    .as_ref()
+                    .is_some_and(crate::chat::reader::Reader::reconnect_sync_pending)))
 }
 
 pub(crate) fn transcript_area(

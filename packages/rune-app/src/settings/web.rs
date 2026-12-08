@@ -569,7 +569,7 @@ fn document_visible() -> bool {
 
 pub(super) fn entry(s: &State, touch: bool, skip_tab: bool) -> El {
     rune_theme_codenomad::tabs::BarAction::Settings
-        .toggle(touch, t("settings.title"), s.settings.web.shown(), toggle)
+        .disclosure(touch, t("settings.title"), s.settings.web.shown(), toggle)
         .tab_index(if skip_tab { -1 } else { 0 })
         .key("open-preferences")
 }

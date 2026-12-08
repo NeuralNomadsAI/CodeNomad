@@ -168,7 +168,7 @@ impl TaskRows {
         // scroller; keep virtual_rows for oversized plans (e.g. 2,400 tasks).
         if self.rows.len() <= 60 {
             let mut list = mtheme::column()
-                .role("list")
+                .role("tree")
                 .label(t("missionsPanel.tasks"));
             for (index, task) in self.rows.iter().enumerate() {
                 let row_el = crate::strings::with_locale(language, || {
@@ -208,7 +208,7 @@ impl TaskRows {
                 })
             },
         )
-        .role("list")
+        .role("tree")
         .label(t("missionsPanel.tasks"))
     }
 

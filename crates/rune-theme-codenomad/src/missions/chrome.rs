@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Length, Space, TextRole,
-    icon_button::{IconButton, IconButtonTemplate},
+    icon_button::{ButtonIntent, IconButton},
     kit,
     layout::{self, Layout, dark},
     tokens,
@@ -73,13 +73,36 @@ pub fn toolbar_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let template = match tone {
-        ActionTone::Danger => IconButtonTemplate::Danger,
+    let button = match tone {
+        ActionTone::Danger => IconButton::danger(glyph, label),
         ActionTone::Primary | ActionTone::Neutral | ActionTone::Ghost => {
-            IconButtonTemplate::from_active(active)
+            IconButton::new(glyph, label, ButtonIntent::value_toggle(active))
         }
     };
-    IconButton::with_template(glyph, label, template)
+    build_toolbar_icon(button, disabled, focusable_when_disabled, press)
+}
+
+pub fn toolbar_menu_button<S: 'static>(
+    label: &str,
+    open: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    build_toolbar_icon(
+        IconButton::disclosure(&MORE_HORIZONTAL, label, open),
+        false,
+        false,
+        press,
+    )
+    .has_popup(rune::HasPopup::Menu)
+}
+
+fn build_toolbar_icon<S: 'static>(
+    button: IconButton<S>,
+    disabled: bool,
+    focusable_when_disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    button
         .size(TOOLBAR_BUTTON_SIZE)
         .icon_size(TOOLBAR_ICON_SIZE)
         .disabled(disabled)
@@ -141,7 +164,6 @@ pub fn idle_action_bar<S: 'static>(
                 Some(false),
                 noop,
             )
-            .checked(false)
             .key("mission-toolbar-overview"),
         )
         .child(

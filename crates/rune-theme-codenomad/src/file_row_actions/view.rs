@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     action_menu,
-    icon_button::{IconButton, IconButtonTemplate},
+    icon_button::{ButtonIntent, IconButton},
     icons::MORE_HORIZONTAL as MORE,
 };
 use rune::El;
@@ -19,7 +19,7 @@ fn button<S: 'static>(
     let focus =
         state.focused.as_deref() == Some(key.as_str()) && state.focus_visible && !item.disabled;
     let active = item.checked == Some(true) && !item.disabled;
-    let template = IconButtonTemplate::from_active(item.checked);
+    let intent = ButtonIntent::value_toggle(item.checked);
     let alpha = if active || hover || focus {
         1.0
     } else {
@@ -33,7 +33,7 @@ fn button<S: 'static>(
         )
     });
     let label = item.label.clone();
-    let mut builder = IconButton::with_template(&MORE, &label, template)
+    let mut builder = IconButton::new(&MORE, &label, intent)
         .custom_glyph(glyph)
         .key(&key)
         .help(&label)

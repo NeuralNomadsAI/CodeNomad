@@ -56,8 +56,7 @@ pub fn trigger<S: 'static>(
     touch: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&super::icons::COMMAND, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    crate::icon_button::IconButton::disclosure(&super::icons::COMMAND, label, open)
         .help(help)
         .control_size(if touch {
             rune_kit::ControlSize::Large

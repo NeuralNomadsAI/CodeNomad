@@ -65,7 +65,6 @@ pub(crate) fn remote_control_entry(s: &State, touch: bool, skip_tab: bool) -> Op
                 touch,
                 t("instanceTabs.remote.ariaLabel"),
                 t("instanceTabs.remote.title"),
-                false,
                 |s: &mut State, tx| {
                     Panels::dismiss_outside(s, tx);
                     crate::settings::open_remote(s);

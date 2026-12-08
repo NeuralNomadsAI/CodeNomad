@@ -1,6 +1,6 @@
 use super::{SettingsPicker, SettingsSelect, blend, heading, stacked_controls};
 use crate::{
-    Space, TextRole,
+    Space,
     layout::{self, Layout},
     tokens,
 };
@@ -46,7 +46,7 @@ pub fn preset_buttons<S: 'static>(
         .lh(subtitle_size * t.number("line-height-normal").px());
     col()
         .key("transcript-presets")
-        .role("group")
+        .role("radiogroup")
         .label(label)
         .full_width()
         .equal_columns(columns.max(1))
@@ -61,7 +61,7 @@ pub fn preset_buttons<S: 'static>(
             let border_color = if active { selected_border } else { border_base };
             let mut card = row()
                 .key(format!("transcript-preset-{index}"))
-                .role("button")
+                .role("radio")
                 .label(option)
                 .checked(active)
                 .disabled(disabled)
@@ -382,104 +382,4 @@ pub fn transcript_preset_picker(key: &str, label: &str, options: &[&str]) -> Sel
         .label(label)
         .width(272.0)
         .appearance(SelectAppearance::Field)
-}
-
-pub fn transcript_filter_row<S: 'static>(
-    label: &str,
-    visibility: (&str, bool, impl Fn(&mut S, &mut rune::Tx) + 'static),
-    expansion: (&str, bool, impl Fn(&mut S, &mut rune::Tx) + 'static),
-    disabled: bool,
-    disabled_tag: &str,
-    decorate: impl Fn(El, bool) -> El,
-) -> El {
-    use crate::git_panel::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE};
-    fn filter_button<S: 'static>(
-        glyph: &'static rune::Icon,
-        label: &str,
-        disabled: bool,
-        disabled_tag: &str,
-        active: bool,
-        mirror_in_rtl: bool,
-        press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-    ) -> El {
-        let press = std::rc::Rc::new(press);
-        let by_pointer = press.clone();
-        let button = if mirror_in_rtl {
-            crate::git_panel::icon_button_mirrored(
-                glyph,
-                label,
-                disabled,
-                Some(active),
-                move |s, tx| by_pointer(s, tx),
-            )
-        } else {
-            crate::git_panel::icon_button(glyph, label, disabled, Some(active), move |s, tx| {
-                by_pointer(s, tx)
-            })
-        };
-        #[cfg(target_arch = "wasm32")]
-        let button = if disabled {
-            button.description(disabled_tag)
-        } else {
-            button
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = disabled_tag;
-        if disabled {
-            button
-        } else {
-            button.on_key(move |s, key, tx| {
-                if key.key != rune::Key::Enter {
-                    return false;
-                }
-                press(s, tx);
-                true
-            })
-        }
-    }
-    let (visibility_name, visible, set_visibility) = visibility;
-    let (expansion_name, expanded, set_expansion) = expansion;
-    row()
-        .role("group")
-        .label(label)
-        .full_width()
-        .center_y()
-        .pad(Space::Xs)
-        .child(
-            text(label)
-                .text_role(TextRole::Label)
-                .grow(1.0)
-                .shrink()
-                .truncate(),
-        )
-        .child(decorate(
-            filter_button(
-                &EYE,
-                visibility_name,
-                disabled,
-                disabled_tag,
-                visible,
-                false,
-                set_visibility,
-            )
-            .key("visibility"),
-            false,
-        ))
-        .child(decorate(
-            filter_button(
-                if expanded {
-                    &CHEVRON_DOWN
-                } else {
-                    &CHEVRON_RIGHT
-                },
-                expansion_name,
-                disabled || !visible,
-                disabled_tag,
-                expanded,
-                !expanded,
-                set_expansion,
-            )
-            .key("expansion"),
-            true,
-        ))
 }

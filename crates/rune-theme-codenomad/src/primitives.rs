@@ -1,6 +1,6 @@
 //! Internal shared UI primitives reused across theme modules.
 use crate::{
-    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
+    icon_button::{IconButton, IconButtonSurface},
     layout, tokens,
 };
 use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
@@ -63,49 +63,26 @@ pub(crate) struct BorderedIconButtonSpec {
     pub border_width: f32,
     pub idle_fill_role: &'static str,
     pub ink_role: Option<&'static str>,
-    pub active: Option<bool>,
     pub disabled: bool,
 }
 
 /// Square bordered icon button with shared active-toggle fills, focus ring, and Enter activation.
 pub(crate) fn bordered_icon_button<S: 'static>(
-    glyph: &'static Icon,
-    label: impl Into<String>,
+    button: IconButton<S>,
     spec: BorderedIconButtonSpec,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    bordered_icon_button_with_mirror(glyph, label, spec, false, press)
-}
-
-pub(crate) fn bordered_icon_button_mirrored<S: 'static>(
-    glyph: &'static Icon,
-    label: impl Into<String>,
-    spec: BorderedIconButtonSpec,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    bordered_icon_button_with_mirror(glyph, label, spec, true, press)
-}
-
-fn bordered_icon_button_with_mirror<S: 'static>(
-    glyph: &'static Icon,
-    label: impl Into<String>,
-    spec: BorderedIconButtonSpec,
-    mirror_in_rtl: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let mut btn =
-        IconButton::with_template(glyph, label, IconButtonTemplate::from_active(spec.active))
-            .size(spec.side)
-            .icon_size(spec.glyph_size)
-            .surface(IconButtonSurface::Bordered {
-                fill_role: spec.idle_fill_role,
-                border_width: spec.border_width,
-            })
-            .disabled(spec.disabled)
-            .disabled_opacity(0.55)
-            .mirror_in_rtl(mirror_in_rtl)
-            .activate_on_space(false)
-            .on_press_tx(press);
+    let mut btn = button
+        .size(spec.side)
+        .icon_size(spec.glyph_size)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: spec.idle_fill_role,
+            border_width: spec.border_width,
+        })
+        .disabled(spec.disabled)
+        .disabled_opacity(0.55)
+        .activate_on_space(false)
+        .on_press_tx(press);
     if let Some(ink_role) = spec.ink_role {
         btn = btn.rest_ink(tokens(spec.dark).color(ink_role));
     }

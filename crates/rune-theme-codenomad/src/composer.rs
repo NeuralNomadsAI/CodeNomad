@@ -37,8 +37,7 @@ pub mod icons {
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 4-5 4"/><path d="M13 16h6"/></g>"#,
     };
 
-    pub const CHEVRON_DOWN: Icon =
-        crate::icons::lucide_24("composer-chevron-down", crate::icons::svg::CHEVRON_DOWN);
+    pub use crate::icons::CHEVRON_DOWN;
 
     pub const MIC: Icon = crate::icons::lucide_24("composer-mic", crate::icons::svg::MIC);
 
@@ -711,7 +710,6 @@ pub fn voice_button<S: 'static>(
         }
         builder
             .build()
-            .checked(false)
             .aria_disabled(disabled)
             .motion(rune::Spring::NONE)
     } else {
@@ -722,7 +720,6 @@ pub fn voice_button<S: 'static>(
             .role("button")
             .label(label)
             .help(help)
-            .checked(true)
             .disabled(disabled)
             .aria_disabled(disabled)
             .focusable(!disabled)

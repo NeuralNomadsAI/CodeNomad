@@ -239,6 +239,8 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
         )))
         .child(
             layout::action_row()
+                .role("radiogroup")
+                .label(t("instanceServiceStatus.plugins.sources.scope"))
                 .child(
                     layout::button(
                         t(Scope::Global.i18n_key()),
@@ -247,6 +249,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
                             s.status_services.plugins.set_add_scope(Scope::Global);
                         }),
                     )
+                    .role("radio")
                     .checked(panel.add_scope == Scope::Global)
                     .key("plugins-add-scope-global"),
                 )
@@ -258,6 +261,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
                             s.status_services.plugins.set_add_scope(Scope::Project);
                         }),
                     )
+                    .role("radio")
                     .checked(panel.add_scope == Scope::Project)
                     .key("plugins-add-scope-project"),
                 ),

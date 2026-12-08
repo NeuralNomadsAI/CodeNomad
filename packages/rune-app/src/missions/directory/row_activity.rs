@@ -6,7 +6,7 @@ use crate::missions::{
     task_seen::Acknowledgement,
 };
 use codenomad_client::missions::{
-    ActorState, MissionQuestion, RequestIdentity, RunState, Status, Summary, TaskMark, TaskStatus,
+    ActorState, MissionQuestion, RequestIdentity, RunState, Status, Summary, TaskStatus,
 };
 use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
 use std::{
@@ -74,21 +74,6 @@ pub(super) fn task_marks_wanted(row: &Summary, seen: Option<u64>) -> bool {
             || seen.is_some_and(|seen| row.updated_at > seen as f64))
 }
 
-pub(super) fn row_probe_targets<'a>(
-    rows: &'a [Summary],
-    selected: Option<&'a str>,
-    seen: &'a TaskSeen,
-) -> impl Iterator<Item = (&'a Summary, bool, bool)> {
-    let mut flags = 0;
-    rows.iter().filter_map(move |row| {
-        let selected = selected == Some(row.id.as_str());
-        let flag = !selected && flag_probe_wanted(row) && flags < MAX_ROW_ACTIVITY_PROBES;
-        flags += usize::from(flag);
-        let marks = task_marks_wanted(row, seen.through(&row.id));
-        (flag || marks).then_some((row, flag, marks))
-    })
-}
-
 #[derive(Default)]
 pub(super) struct RowInvalidation {
     sessions: HashSet<String>,
@@ -118,6 +103,26 @@ impl RowInvalidation {
 }
 
 impl Panel {
+    pub(super) fn wants_child_observation(&self, row: &Summary) -> bool {
+        task_marks_wanted(row, self.task_seen.through(&row.id))
+            || self.row_activities.contains_key(&row.id)
+                && matches!(
+                    self.child_activity(row),
+                    Some(SessionBadgeKind::Permission | SessionBadgeKind::Working)
+                )
+    }
+
+    pub(super) fn row_probe_targets(&self) -> impl Iterator<Item = (&Summary, bool, bool)> {
+        let mut flags = 0;
+        self.summaries.iter().filter_map(move |row| {
+            let selected = self.selected.as_deref() == Some(row.id.as_str());
+            let flag = !selected && flag_probe_wanted(row) && flags < MAX_ROW_ACTIVITY_PROBES;
+            flags += usize::from(flag);
+            let marks = self.wants_child_observation(row);
+            (flag || marks).then_some((row, flag, marks))
+        })
+    }
+
     pub(in crate::missions) fn question_task_links(
         &self,
         mission: &str,
@@ -182,16 +187,15 @@ impl Panel {
             if self.selected.is_some() {
                 self.observation.invalidate(now);
             }
-            for (row, flag, marks) in
-                row_probe_targets(&self.summaries, self.selected.as_deref(), &self.task_seen)
-            {
+            let mut dirty = Vec::new();
+            for (row, flag, marks) in self.row_probe_targets() {
                 let can_change = marks
                     && self
                         .row_activities
                         .get(&row.id)
                         .filter(|(rev, _, _)| *rev == row.revision)
                         .and_then(|(_, _, entry)| entry.marks.as_deref())
-                        .is_none_or(|marks| marks.tasks.iter().any(TaskMark::live));
+                        .is_none_or(|marks| marks.needs_actors());
                 if !(flag || can_change) {
                     continue;
                 }
@@ -210,11 +214,11 @@ impl Panel {
                     .zip(family)
                     .is_none_or(|(session, family)| family.contains(session))
                 {
-                    self.row_activity_dirty
-                        .entry(row.id.clone())
-                        .or_default()
-                        .add(session);
+                    dirty.push(row.id.clone());
                 }
+            }
+            for id in dirty {
+                self.row_activity_dirty.entry(id).or_default().add(session);
             }
             if !self.row_activity_dirty.is_empty() {
                 let due = self.row_activity_settled.map_or(now + 1.5, |last| {

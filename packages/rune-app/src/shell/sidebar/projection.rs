@@ -93,14 +93,13 @@ fn project_node(
                 branch_live |= projected.branch_live;
                 descendants.push((projected.id.clone(), projected.archived));
                 descendants.extend(projected.descendants.iter().cloned());
-                children.push(projected);
+                if !projected.archived || projected.branch_live {
+                    children.push(projected);
+                }
             }
         }
     }
     active_path.remove(&id);
-    if archived && !branch_live {
-        return None;
-    }
     Some(ProjectedNode {
         id,
         title,
@@ -412,7 +411,8 @@ pub(super) fn visible_rows_with_options(
                 false,
                 selected_id,
                 &mut active_path,
-            ) {
+            ) && (!projected.archived || projected.branch_live)
+            {
                 flatten_projected_node(s, projected, &mut emitted, &mut rows);
             }
         }

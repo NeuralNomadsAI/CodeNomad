@@ -30,7 +30,7 @@ pub(super) fn coordinator_picker<S: 'static>(
 ) -> El {
     let label = t("missions.scheduling.coordinatorMode");
     let mut group = mtheme::column().child(mtheme::editor_field_label(label));
-    let mut actions = layout::action_row();
+    let mut actions = layout::action_row().role("radiogroup").label(label);
     for (existing, key) in [
         (false, "missions.scheduling.coordinatorNew"),
         (true, "missions.scheduling.coordinatorExisting"),
@@ -55,6 +55,8 @@ pub(super) fn coordinator_picker<S: 'static>(
                     }
                 },
             )
+            .role("radio")
+            .checked(selected)
             .focus_selected(selected)
             .key(key),
         );
