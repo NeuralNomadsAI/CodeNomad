@@ -751,6 +751,19 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
     native_task.abort();
 }
 
+#[test]
+fn remote_memory_server_exception_requires_a_server_device_on_direct_https() {
+    let authenticated_server_request = true;
+    let direct = false;
+    let ingress = true;
+    let browser_device = false;
+    let server_device = true;
+
+    assert!(!server_memory_allowed(authenticated_server_request, browser_device, direct));
+    assert!(server_memory_allowed(authenticated_server_request, server_device, direct));
+    assert!(!server_memory_allowed(authenticated_server_request, server_device, ingress));
+}
+
 #[tokio::test]
 async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_and_direct_server_device() {
     let dir = TempDir(crate::shared::test_dir("remote-m2-memory-gate"));
@@ -766,7 +779,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     let ingress_app =
         build_app(&ingress_dir.0, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()), ingress_devices);
 
-    // Local router (no remote admit middleware): memory works even when multiBackend is disabled.
+    // Local router (no remote admit middleware): memory works without a multiBackend opt-in.
     let local_router = memory::routes()
         .layer(from_fn(|mut req: Request, next: Next| async move {
             req.extensions_mut().insert(Principal(CancellationToken::new()));
@@ -805,7 +818,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     let ingress_server =
         pair_server_device(&client, &ingress_app, &ingress_base, ingress_host, &ingress_origin, true).await;
 
-    // 1. Local access works with multiBackend disabled.
+    // 1. Local access works without a multiBackend opt-in.
     assert_eq!(client.get(format!("{local_base}/api/memory/settings")).send().await.unwrap().status(), Status::OK);
     assert_eq!(
         client
@@ -818,7 +831,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
         Status::OK
     );
 
-    // 2. With multiBackend disabled: paired browsers get 404 on BOTH direct HTTPS and ingress.
+    // 2. Without a multiBackend opt-in, paired browsers get 404 on direct HTTPS and ingress.
     for (label, base, host, origin, cookie) in [
         ("direct-browser-off", &direct_base, direct_host, &direct_origin, &direct_browser),
         ("ingress-browser-off", &ingress_base, ingress_host, &ingress_origin, &ingress_browser),

@@ -46,7 +46,7 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 ## Persistent agent memory {#agent-memory}
 
-Authenticated users over Remote Control, verified HTTPS, LAN or an installed PWA can review, edit and **Tidy up** memory for the selected local or remote project.
+Authenticated users over Remote Control, verified HTTPS, LAN or an installed PWA can review, edit and **Tidy up** memory for the selected local or remote project. Paired browsers on direct HTTPS require `ui.settings.multiBackend: true` in the host's `config.yaml`.
 
 CodeNomad attempts to remove the session's stale memory instructions; if that cleanup also fails, the previous instructions can remain until a successful refresh.
 

@@ -46,7 +46,7 @@ Dans **Paramètres → Général**, **Permissions autonomes des nouvelles conver
 
 ## Mémoire persistante de l’agent {#agent-memory}
 
-Les utilisateurs authentifiés via le Contrôle à distance, HTTPS vérifié, le réseau local ou une PWA installée peuvent consulter et modifier la mémoire du projet local ou distant sélectionné, et utiliser **Ranger**.
+Les utilisateurs authentifiés via le Contrôle à distance, HTTPS vérifié, le réseau local ou une PWA installée peuvent consulter et modifier la mémoire du projet local ou distant sélectionné, et utiliser **Ranger**. Les navigateurs appairés en HTTPS direct nécessitent `ui.settings.multiBackend: true` dans le fichier `config.yaml` de l’hôte.
 
 CodeNomad tente de retirer les instructions mémoire périmées de la session ; si ce nettoyage échoue aussi, les instructions précédentes peuvent rester jusqu’à une actualisation réussie.
 

@@ -46,7 +46,7 @@ Unter **Einstellungen → Allgemein** ist **Autonome Berechtigungen für neue Un
 
 ## Dauerhaftes Agentengedächtnis {#agent-memory}
 
-Authentifizierte Nutzer können über Fernsteuerung, verifiziertes HTTPS, LAN oder eine installierte PWA das Gedächtnis des ausgewählten lokalen oder entfernten Projekts prüfen, bearbeiten und **Aufräumen** verwenden.
+Authentifizierte Nutzer können über Fernsteuerung, verifiziertes HTTPS, LAN oder eine installierte PWA das Gedächtnis des ausgewählten lokalen oder entfernten Projekts prüfen, bearbeiten und **Aufräumen** verwenden. Gekoppelte Browser benötigen bei einer direkten HTTPS-Verbindung `ui.settings.multiBackend: true` in der `config.yaml` des Hosts.
 
 CodeNomad versucht, veraltete Speicheranweisungen der Sitzung zu entfernen; schlägt auch dies fehl, können die bisherigen Anweisungen bis zur nächsten erfolgreichen Aktualisierung erhalten bleiben.
 

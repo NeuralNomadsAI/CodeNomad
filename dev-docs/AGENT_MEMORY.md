@@ -199,8 +199,8 @@ filesystem targets.
 ## Authorized HTTP operations
 
 Remote browsers use the authenticated UI admission matrix in
-[Remote Control](REMOTE_CONTROL.md#saved-profile-relay). With the strict host-owned
-`multiBackend` flag enabled (the default), paired Remote Control devices, verified HTTPS clients
+[Remote Control](REMOTE_CONTROL.md#saved-profile-relay). With explicit
+`ui.settings.multiBackend: true` on the host, paired Remote Control devices, verified HTTPS clients
 and declared LAN HTTP sessions can use the exact memory routes on the host and
 through saved-profile relays. PWA requests follow their current URL's channel.
 Relayed memory retains the current backend proof, destination schemas and
