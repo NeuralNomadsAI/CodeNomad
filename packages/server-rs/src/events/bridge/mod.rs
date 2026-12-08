@@ -3,6 +3,7 @@
 //! `InstanceEventQueue` does, with its budget and the reference's session location cache.
 mod delivery;
 mod lanes;
+mod ownership;
 mod routes;
 #[cfg(test)]
 mod tests;
@@ -220,10 +221,6 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                 let next = tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => break,
-                    _ = lanes.failed.cancelled() => {
-                        keep_connection = true;
-                        break;
-                    }
                     _ = app.native.wait_retired(&endpoint) => break,
                     _ = app.opened.notified(), if connected => {
                         lanes.receipts.schedule();
@@ -237,6 +234,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     Err(_) => break,
                 };
                 let Some(Ok(event)) = next else { break };
+                tokio::task::consume_budget().await;
                 if event["type"].as_str().is_none() {
                     break;
                 }
@@ -264,14 +262,14 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::extensions::lifecycle::connected();
-                    tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
+                    tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.closed.clone()));
                 }
                 crate::missions::activity::cache::observe_event(&endpoint, &kind);
                 if kind == crate::native_browser::CONTROL_EVENT {
                     app.native_browser.control(&endpoint, &event["data"]);
                     continue;
                 }
-                permissions.enqueue(&app, &endpoint, &lanes.failed, &event);
+                permissions.enqueue(&app, &endpoint, &lanes.closed, &event);
                 if kind == "server.connected" {
                     let source_key =
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);
@@ -294,24 +292,23 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
                 }
-                observe_native_placement_change(&app, &event);
                 if kind == "session.deleted"
                     && let Some(id) = event["data"]["sessionID"].as_str()
                 {
                     lanes.receipts.retire(id);
                 }
                 const SDK_FRAME_UNITS: usize = 16 * 1024 * 1024;
+                let key = lane(&event);
                 let wire = event.to_string();
                 let mut bytes = wire.len().max(value_bytes(&event));
-                if bytes > ROUTING_BYTES {
-                    break;
-                }
-                if wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS {
+                if bytes > ROUTING_BYTES
+                    || (wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS)
+                {
                     drop(wire);
-                    // Matches TS `native-event-stream.ts:30-38`: an oversized upstream SSE event
-                    // fails the stream and invalidates the shared connection (`keep_connection = false`).
                     let Some(files) = crate::sessions::user_files::projected_inbox_files(&event) else {
-                        break;
+                        observe_native_placement_change(&app, &event);
+                        lanes.reject_root(&app, &routes, &key, generation, app_generation);
+                        continue;
                     };
                     event["data"]["item"]["payload"]["files"] = files;
                     let projected = event.to_string();
@@ -319,11 +316,11 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     if bytes > ROUTING_BYTES
                         || (projected.len() > SDK_FRAME_UNITS && projected.encode_utf16().count() > SDK_FRAME_UNITS)
                     {
-                        break;
+                        lanes.reject_root(&app, &routes, &key, generation, app_generation);
+                        continue;
                     }
                 }
-                let key = lane(&event);
-                if !lanes.enqueue_root(
+                lanes.enqueue_root(
                     &app,
                     &routes,
                     key,
@@ -333,13 +330,10 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     received,
                     generation,
                     app_generation,
-                ) {
-                    keep_connection = true;
-                    break;
-                }
+                );
             }
             drop(browser_source);
-            lanes.failed.cancel();
+            lanes.closed.cancel();
             crate::missions::activity::cache::observe_status(&endpoint, false);
         }
         if shutdown.is_cancelled() {

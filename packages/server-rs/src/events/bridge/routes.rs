@@ -11,8 +11,6 @@ use uuid::Uuid;
 
 use crate::{App, Shared, shared::panic_guard::Lock};
 
-/// A session's directory from its last located event or native read (TS `sessionLocations`).
-const LOCATION_TTL: Duration = Duration::from_secs(2);
 /// Bound for PTY/shell/form location caches (no TTL, matching TS `ptyLocations`/`shellLocations`/`formLocations`:
 /// entries live until their terminal event, reconnect reset, or LRU eviction at the cap).
 pub(super) const ENTITY_LOCATION_LIMIT: usize = 1024;
@@ -60,6 +58,14 @@ pub(super) enum CachedLocation {
     ForeignWorkspace,
 }
 
+pub(super) fn native_location(location: &Value) -> Option<CachedLocation> {
+    if location.get("workspaceID").is_some() {
+        Some(CachedLocation::ForeignWorkspace)
+    } else {
+        location["directory"].as_str().filter(|s| !s.is_empty()).map(|dir| CachedLocation::Directory(dir.to_owned()))
+    }
+}
+
 struct ResyncState {
     next: Instant,
     interval: Duration,
@@ -67,12 +73,12 @@ struct ResyncState {
 }
 
 #[derive(Default)]
-pub(super) struct EntityLocations {
+pub(super) struct EntityLocations<const LIMIT: usize = ENTITY_LOCATION_LIMIT> {
     order: VecDeque<String>,
     pub(super) entries: HashMap<String, CachedLocation>,
 }
 
-impl EntityLocations {
+impl<const LIMIT: usize> EntityLocations<LIMIT> {
     pub(super) fn get(&self, id: &str) -> Option<CachedLocation> {
         self.entries.get(id).cloned()
     }
@@ -81,7 +87,7 @@ impl EntityLocations {
         if self.entries.contains_key(id) {
             self.order.retain(|k| k != id);
         } else {
-            while self.entries.len() >= ENTITY_LOCATION_LIMIT {
+            while self.entries.len() >= LIMIT {
                 if let Some(oldest) = self.order.pop_front() {
                     self.entries.remove(&oldest);
                 } else {
@@ -107,7 +113,8 @@ impl EntityLocations {
 
 #[derive(Default)]
 pub(super) struct LocationCaches {
-    pub(super) sessions: HashMap<String, (Instant, CachedLocation)>,
+    // The ordered native feed revokes these locations on a move, delete, gap or reconnect.
+    sessions: EntityLocations<SESSION_RECIPIENT_LIMIT>,
     pty: EntityLocations,
     shell: EntityLocations,
     form: EntityLocations,
@@ -161,6 +168,7 @@ fn shell_info_location(kind: &str, data: &Value) -> Option<CachedLocation> {
 pub(super) struct Routes {
     pub(super) held: Lock<Held>,
     pub(super) locations: Lock<(u64, LocationCaches)>,
+    pub(super) placements: super::ownership::Placements,
     resyncs: Lock<(u64, HashMap<Uuid, ResyncState>)>,
 }
 
@@ -170,6 +178,7 @@ impl Routes {
     /// `instance-events.ts:143-147, 282-309`) and bumps the generation so late workers from an
     /// earlier subscription cannot repopulate stale locations.
     pub(super) fn reset_locations(&self) -> u64 {
+        self.placements.clear();
         {
             let mut resyncs = self.resyncs.lock().unwrap();
             resyncs.0 = resyncs.0.wrapping_add(1);
@@ -255,9 +264,13 @@ impl Routes {
     /// workspace when it reached none (TS `instance-events.ts:418-426`).
     pub(super) fn request_session_resync(self: &Arc<Self>, app: &Shared, session_id: &str, app_generation: u64) {
         let known = self.held.lock().unwrap().sessions.get(session_id).cloned();
+        self.request_resync_for(app, app_generation, |id| known.as_ref().is_none_or(|set| set.contains(&id)));
+    }
+
+    fn request_resync_for(self: &Arc<Self>, app: &Shared, app_generation: u64, includes: impl Fn(Uuid) -> bool) {
         let open: Vec<Uuid> = app.inner.lock().unwrap().workspaces.iter().map(|w| w.id).collect();
         for id in open {
-            if known.as_ref().is_none_or(|set| set.contains(&id)) {
+            if includes(id) {
                 self.request_routing_resync(app, id, app_generation);
             }
         }
@@ -273,14 +286,8 @@ impl Routes {
         event: &Value,
     ) -> Option<CachedLocation> {
         let data = &event["data"];
-        let located = if event["location"].get("workspaceID").is_some() {
-            Some(CachedLocation::ForeignWorkspace)
-        } else {
-            event["location"]["directory"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(|dir| CachedLocation::Directory(dir.to_owned()))
-        };
+        let located = native_location(&event["location"])
+            .or_else(|| if kind == "session.created" { native_location(&data["location"]) } else { None });
         let pty = pty_id(kind, data);
         let shell = shell_id(kind, data);
         let form = form_id(kind, data);
@@ -292,11 +299,15 @@ impl Routes {
             return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
         }
         let caches = &mut guard.1;
-        let now = Instant::now();
         if let Some(sid) = session
             && matches!(kind, "session.moved" | "session.deleted")
         {
             caches.sessions.remove(sid);
+            if kind == "session.moved"
+                && let Some(destination) = native_location(&data["location"])
+            {
+                caches.sessions.insert(sid, destination);
+            }
         }
         let resolved = located
             .or_else(|| pty.and_then(|id| caches.pty.get(id)))
@@ -305,15 +316,16 @@ impl Routes {
             .or_else(|| shell_info_location(kind, data))
             .or_else(|| form.and_then(|id| caches.form.get(id)))
             .or_else(|| {
-                session.filter(|_| !matches!(kind, "session.moved" | "session.deleted")).and_then(|sid| {
-                    caches.sessions.get(sid).filter(|(until, _)| *until > now).map(|(_, loc)| loc.clone())
-                })
+                session
+                    .filter(|_| !matches!(kind, "session.moved" | "session.deleted"))
+                    .and_then(|sid| caches.sessions.get(sid))
             });
         if let Some(loc) = &resolved {
             if let Some(sid) = session
                 && !matches!(kind, "session.moved" | "session.deleted")
+                && caches.sessions.entries.get(sid) != Some(loc)
             {
-                Self::cache(&mut caches.sessions, sid, loc.clone(), now);
+                caches.sessions.insert(sid, loc.clone());
             }
             if let Some(id) = pty {
                 if kind == "pty.deleted" {
@@ -342,7 +354,7 @@ impl Routes {
     pub(super) fn learn(&self, generation: u64, session: &str, loc: CachedLocation) {
         let mut guard = self.locations.lock().unwrap();
         if guard.0 == generation {
-            Self::cache(&mut guard.1.sessions, session, loc, Instant::now());
+            guard.1.sessions.insert(session, loc);
         }
     }
     pub(super) fn learn_form(&self, generation: u64, kind: &str, form: &str, loc: CachedLocation) {
@@ -356,14 +368,21 @@ impl Routes {
         }
     }
 
-    fn cache(cache: &mut HashMap<String, (Instant, CachedLocation)>, session: &str, loc: CachedLocation, now: Instant) {
-        if cache.len() >= SESSION_RECIPIENT_LIMIT && !cache.contains_key(session) {
-            cache.retain(|_, (until, _)| *until > now);
-            if cache.len() >= SESSION_RECIPIENT_LIMIT {
-                return;
+    /// After an ingress gap a missing placement event may have changed this lane's directory.
+    pub(super) fn forget_lane(&self, key: &str, generation: u64) {
+        let mut guard = self.locations.lock().unwrap();
+        if guard.0 != generation {
+            return;
+        }
+        if let Some((kind, id)) = key.split_once(':') {
+            match kind {
+                "session" => guard.1.sessions.remove(id),
+                "pty" => guard.1.pty.remove(id),
+                "shell" => guard.1.shell.remove(id),
+                "form" => guard.1.form.remove(id),
+                _ => {}
             }
         }
-        cache.insert(session.to_owned(), (now + LOCATION_TTL, loc));
     }
 }
 

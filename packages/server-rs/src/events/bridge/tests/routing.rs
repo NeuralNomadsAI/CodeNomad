@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::super::{
     delivery::{deliver, route},
-    lanes::{BytesLease, Lanes},
+    lanes::{BytesLease, Job, JobWork, LANE_JOBS, Lanes, ROUTING_TIMEOUT},
     routes::{Routes, lane},
     status,
 };
@@ -715,7 +715,76 @@ async fn session_moved_behind_blocked_routing_job_revokes_active_publication_imm
     );
 
     release_lookup.notify_waiters();
-    lanes.failed.cancel();
+    lanes.closed.cancel();
     http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn overflow_and_expiry_resync_only_the_affected_delivery_recipient() {
+    let dir = crate::shared::test_dir("bridge-delivery-overflow");
+    let (app, slow) = build_bridge_test_app(&dir, &dir, "127.0.0.1:1".parse().unwrap());
+    let fast = crate::Workspace { id: uuid::Uuid::new_v4(), ..slow.clone() };
+    app.inner.lock().unwrap().workspaces.push(fast.clone());
+    let endpoint = app.native.endpoint().unwrap();
+    let routes = Arc::new(Routes::default());
+    let lanes = Arc::new(Lanes::default());
+    let sub = app.events.subscribe();
+    let enqueue = |workspace: &crate::Workspace, seq, age| {
+        let received = (Instant::now() - age, 1);
+        lanes.enqueue_job(
+            &app,
+            &routes,
+            format!("deliver:{}:session:ses_a", workspace.id),
+            Job {
+                received_at: received.0,
+                lease: Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 }),
+                work: JobWork::Deliver {
+                    workspace: workspace.clone(),
+                    event: Arc::new(json!({"type":"config.updated","data":{"seq":seq}})),
+                    endpoint: Arc::clone(&endpoint),
+                    received,
+                    directory: None,
+                    foreign_workspace: false,
+                    session_id: None,
+                    app_generation: 1,
+                },
+            },
+        )
+    };
+    for seq in 0..LANE_JOBS {
+        assert!(enqueue(&slow, seq, Duration::ZERO));
+    }
+    assert!(!enqueue(&slow, LANE_JOBS, Duration::ZERO));
+    assert!(enqueue(&fast, LANE_JOBS, ROUTING_TIMEOUT));
+    assert!(enqueue(&fast, LANE_JOBS + 1, Duration::ZERO));
+
+    let mut frames = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            frames.extend(drain_hub(&app, &sub));
+            if frames.len() >= LANE_JOBS + 5 {
+                break;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("an overflow must recover without stopping the relay");
+    let for_workspace = |id: uuid::Uuid| frames.iter().filter(move |frame| frame["instanceId"] == id.to_string());
+    let received: Vec<_> = for_workspace(slow.id).collect();
+    for (seq, event) in received[..LANE_JOBS].iter().enumerate() {
+        assert_eq!(event["event"]["data"]["seq"], seq);
+    }
+    assert_eq!(received[LANE_JOBS]["status"], "error");
+    assert_eq!(received[LANE_JOBS + 1]["status"], "connected");
+    let received: Vec<_> = for_workspace(fast.id).collect();
+    assert_eq!(received.len(), 3);
+    assert_eq!(received[0]["status"], "error");
+    assert_eq!(received[1]["status"], "connected");
+    assert_eq!(received[2]["event"]["data"]["seq"], LANE_JOBS + 1);
+    assert!(!lanes.closed.is_cancelled());
+    assert!(enqueue(&slow, LANE_JOBS + 1, Duration::ZERO), "the affected lane remains usable");
+    lanes.closed.cancel();
     let _ = std::fs::remove_dir_all(&dir);
 }

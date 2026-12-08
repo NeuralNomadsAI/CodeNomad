@@ -1,9 +1,6 @@
 mod routing;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -52,6 +49,8 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
     assert_eq!(routes.location(gen0, "session.execution.started", Some("ses_a"), &json!({})), None);
     assert_eq!(routes.location(gen0, "session.text.delta", Some("ses_a"), &at("/w")), dir("/w"));
     assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/w"));
+    let created = json!({"data":{"location":{"directory":"/new"}}});
+    assert_eq!(routes.location(gen0, "session.created", Some("ses_new"), &created), dir("/new"));
     let scoped = json!({"location":{"directory":"/remote","workspaceID":"x"}});
     assert_eq!(
         routes.location(gen0, "session.text.delta", Some("ses_b"), &scoped),
@@ -68,9 +67,13 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
         None,
         "a move forgets the location"
     );
+    let moved = json!({"location":{"directory":"/w"},"data":{"location":{"directory":"/v"}}});
+    assert_eq!(routes.location(gen0, "session.moved", Some("ses_a"), &moved), dir("/w"));
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/v"));
+    routes.forget_lane("session:ses_a", gen0);
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), None);
     routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
-    routes.locations.lock().unwrap().1.sessions.get_mut("ses_a").unwrap().0 = Instant::now() - Duration::from_millis(1);
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), None, "expired after 2 s");
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/v"));
     let gen1 = routes.reset_locations();
     routes.learn(gen0, "ses_a", CachedLocation::Directory("/stale".to_owned()));
     assert_eq!(
@@ -184,7 +187,7 @@ fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
     assert_eq!(lane(&json!({"type":"form.replied","data":{"id":"frm-1"}})), "form:frm-1");
 
     // Reconnect resets all entity caches; cap at 1024 without TTL and refresh order on re-insert.
-    let mut bounded = EntityLocations::default();
+    let mut bounded = EntityLocations::<ENTITY_LOCATION_LIMIT>::default();
     for i in 0..ENTITY_LOCATION_LIMIT {
         bounded.insert(&format!("sh-{i}"), CachedLocation::Directory("/repo".into()));
     }

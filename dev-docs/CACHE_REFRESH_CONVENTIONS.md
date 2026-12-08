@@ -163,17 +163,19 @@ per source, stable across verified same-source reconnects, rotated when the
 source is replaced (the superseded credential-bearing key is dropped with it)
 and released when the relay disposes; it is absent from an unattributed
 stream. The UI gates reconnect transcript continuity on a matching token and
-keeps a hard reset otherwise. Ownership
-promises/2 s
-results are shared per recipient and full location. Ingestion-time worktree
+keeps a hard reset otherwise. The Rust relay shares in-flight ownership
+checks and their two-second results per recipient and full directory.
+Locationless session events use the ordered feed's bounded placement cache;
+moves, deletion, ingress gaps and reconnects revoke that placement.
+Inbox events also check their physical directory identity and proof before delivery. Ingestion-time worktree
 invalidation and local inventory changes fence pending ownership checks;
 stopped/reopened workspaces and disconnected stream generations cannot publish
-late work. Budgets: 2,048 retained jobs, 32 MiB conservatively counted serialized
-payload, 60 s per routing job including queue wait; a breach fails that
-subscriber, clears its queue and emits the normal error/reconnect statuses. Never
-silently drop a delta or restart the shared daemon. Rate-limited slow-routing
-logs separate event age, location resolution, queue wait and ownership time
-(type/recipient metadata only).
+late work. The Rust bridge bounds its queues to 2,048 retained jobs, 256 waiting
+jobs per lane, 32 MiB of retained payloads and 60 s per job including queue wait.
+A refusal or timeout records a gap, then sends the usual error/connected pair
+to the delivery recipient. A gap before fanout invalidates the lane's cached
+location and resynchronizes open workspaces because recipients are unresolved.
+The shared upstream stream and unaffected queues keep running.
 
 ### UI event stream liveness
 

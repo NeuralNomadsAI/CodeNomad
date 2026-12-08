@@ -17,11 +17,11 @@ use super::{
 };
 use crate::{Shared, shared::panic_guard::Lock};
 
-/// Routing work one upstream connection may hold, and one event's routing time, before it
-/// reconnects: the UI then reconciles every workspace (TS `InstanceEventQueue` limits).
+/// Bound the work held by one connection and stop a blocked lane monopolizing it.
 const ROUTING_JOBS: usize = 2048;
+pub(super) const LANE_JOBS: usize = 256;
 pub(super) const ROUTING_BYTES: usize = 32 << 20;
-const ROUTING_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const ROUTING_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(super) struct BytesLease {
     pub(super) lanes: std::sync::Weak<Lanes>,
@@ -63,13 +63,39 @@ pub(super) struct Job {
     pub(super) work: JobWork,
 }
 
-/// One upstream connection's lanes; `failed` ends the connection.
+#[derive(Clone, Copy)]
+enum Recovery {
+    Route { generation: u64, app_generation: u64 },
+    Deliver { workspace: uuid::Uuid, app_generation: u64 },
+}
+
+impl JobWork {
+    fn recovery(&self) -> Recovery {
+        match self {
+            Self::Route { generation, app_generation, .. } => {
+                Recovery::Route { generation: *generation, app_generation: *app_generation }
+            }
+            Self::Deliver { workspace, app_generation, .. } => {
+                Recovery::Deliver { workspace: workspace.id, app_generation: *app_generation }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<(Option<Recovery>, Job)>,
+    /// One marker for a run of refused jobs. It stays behind already admitted events.
+    gap: Option<Recovery>,
+}
+
+/// One upstream connection's lanes. `closed` is cancelled only by the upstream owner.
 #[derive(Default)]
 pub(super) struct Lanes {
-    queues: Lock<HashMap<String, VecDeque<Job>>>,
+    queues: Lock<HashMap<String, Queue>>,
     jobs: AtomicUsize,
     bytes: AtomicUsize,
-    pub(super) failed: CancellationToken,
+    pub(super) closed: CancellationToken,
     pub(super) receipts: Arc<crate::sessions::receipts::Recovery>,
 }
 
@@ -89,7 +115,7 @@ pub(super) fn observe_native_placement_change(app: &crate::App, event: &Value) {
 }
 
 impl Lanes {
-    /// Queues a root event job behind its lane, starting the lane when idle; false past the budget.
+    /// Queues a root event behind its lane, resynchronizing on a budget refusal.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn enqueue_root(
         self: &Arc<Self>,
@@ -106,6 +132,7 @@ impl Lanes {
         observe_native_placement_change(app, &event);
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);
+            self.reject_root(app, routes, &key, generation, app_generation);
             return false;
         }
         let lease = Arc::new(BytesLease { lanes: Arc::downgrade(self), bytes });
@@ -125,36 +152,108 @@ impl Lanes {
     }
 
     pub(super) fn enqueue_job(self: &Arc<Self>, app: &Shared, routes: &Arc<Routes>, key: String, job: Job) -> bool {
-        if self.jobs.fetch_add(1, Relaxed) >= ROUTING_JOBS {
-            self.jobs.fetch_sub(1, Relaxed);
+        let mut queues = self.queues.lock().unwrap();
+        if self.jobs.load(Relaxed) >= ROUTING_JOBS
+            || queues.get(&key).is_some_and(|queue| queue.jobs.len() >= LANE_JOBS)
+        {
+            let recovery = job.work.recovery();
+            if let Some(queue) = queues.get_mut(&key) {
+                queue.gap = Some(recovery);
+                return false;
+            }
+            drop(queues);
+            self.recover(app, routes, &key, recovery);
             return false;
         }
-        let mut queues = self.queues.lock().unwrap();
+        self.jobs.fetch_add(1, Relaxed);
         if let Some(queue) = queues.get_mut(&key) {
-            queue.push_back(job);
+            queue.jobs.push_back((queue.gap.take(), job));
             return true;
         }
-        queues.insert(key.clone(), VecDeque::from([job]));
+        queues.insert(key.clone(), Queue { jobs: VecDeque::from([(None, job)]), gap: None });
         tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
         true
     }
+
+    pub(super) fn reject_root(
+        &self,
+        app: &Shared,
+        routes: &Arc<Routes>,
+        key: &str,
+        generation: u64,
+        app_generation: u64,
+    ) {
+        let recovery = Recovery::Route { generation, app_generation };
+        if !self.mark_gap(key, recovery) {
+            self.recover(app, routes, key, recovery);
+        }
+    }
+
+    fn mark_gap(&self, key: &str, recovery: Recovery) -> bool {
+        let mut queues = self.queues.lock().unwrap();
+        let Some(queue) = queues.get_mut(key) else { return false };
+        queue.gap = Some(recovery);
+        true
+    }
+
+    fn recover(&self, app: &Shared, routes: &Arc<Routes>, key: &str, recovery: Recovery) {
+        self.receipts.schedule();
+        match recovery {
+            Recovery::Route { generation, app_generation } => {
+                routes.forget_lane(key, generation);
+                // Before workspace fanout, ownership (including move destinations) is unresolved.
+                // Place each pulse after that recipient's already routed events of this lane.
+                let recipients: Vec<_> = app.inner.lock().unwrap().workspaces.iter().map(|w| w.id).collect();
+                for workspace in recipients {
+                    if !self.mark_gap(
+                        &format!("deliver:{workspace}:{key}"),
+                        Recovery::Deliver { workspace, app_generation },
+                    ) {
+                        routes.request_routing_resync(app, workspace, app_generation);
+                    }
+                }
+            }
+            Recovery::Deliver { workspace, app_generation } => {
+                routes.request_routing_resync(app, workspace, app_generation)
+            }
+        }
+    }
+
     async fn drain(self: Arc<Self>, app: Shared, routes: Arc<Routes>, key: String) {
         loop {
-            let job = {
+            let (gap, job) = {
                 let mut queues = self.queues.lock().unwrap();
-                let Some(job) = queues.get_mut(&key).and_then(VecDeque::pop_front) else {
+                let Some(queue) = queues.get_mut(&key) else { return };
+                if self.closed.is_cancelled() {
+                    self.jobs.fetch_sub(queue.jobs.len(), Relaxed);
                     queues.remove(&key);
                     return;
-                };
-                job
-            };
-            let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());
-            let done = tokio::select! {
-                biased;
-                _ = self.failed.cancelled() => {
-                    self.jobs.fetch_sub(1, Relaxed);
+                }
+                if let Some((gap, job)) = queue.jobs.pop_front() {
+                    (gap, Some(job))
+                } else if let Some(gap) = queue.gap.take() {
+                    (Some(gap), None)
+                } else {
+                    queues.remove(&key);
                     return;
                 }
+            };
+            if let Some(gap) = gap {
+                self.recover(&app, &routes, &key, gap);
+            }
+            let Some(job) = job else { continue };
+            let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());
+            let recovery = job.work.recovery();
+            if timeout.is_zero() {
+                drop(job);
+                self.jobs.fetch_sub(1, Relaxed);
+                self.recover(&app, &routes, &key, recovery);
+                tokio::task::consume_budget().await;
+                continue;
+            }
+            let done = tokio::select! {
+                biased;
+                _ = self.closed.cancelled() => None,
                 done = tokio::time::timeout(timeout, async {
                     match job.work {
                         JobWork::Route { lane_key, event, endpoint, received, generation, app_generation } => {
@@ -198,12 +297,13 @@ impl Lanes {
                             .await;
                         }
                     }
-                }) => done,
+                }) => Some(done),
             };
             self.jobs.fetch_sub(1, Relaxed);
-            if done.is_err() {
-                return self.failed.cancel();
+            if matches!(done, Some(Err(_))) {
+                self.recover(&app, &routes, &key, recovery);
             }
+            tokio::task::consume_budget().await;
         }
     }
 }
