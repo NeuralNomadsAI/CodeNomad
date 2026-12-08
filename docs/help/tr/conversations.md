@@ -103,6 +103,8 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
 
+Gönderme girişimi bittiği hâlde gönderim doğrulanmadıysa **Taslak olarak sakla** seçeneğini seçin. CodeNomad bir kez kontrol eder: Oturum boştaysa ve OpenCode tam olarak bu kimliğe sahip mesajın bulunamadığını bildirirse taslağı yeniden gönderebilirsiniz. Oturum hâlâ çalışıyorsa, mesaj bulunduysa veya kontrol başarısız olursa CodeNomad gönderimin neden engellendiğini gösterir. Hiçbir şey otomatik olarak gönderilmez. İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir; yeniden göndermeden önce konuşmayı ve mesaj kuyruğunu kontrol edin.
+
 ## /btw ile yan soru sorun {#side-question}
 
 1. Mevcut bir görüşmede `/btw your question`'yi veya yan soru penceresini açmak için `/btw`'yi gönderin.
@@ -141,4 +143,6 @@ Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce deva
 
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
 
-Olay akışından kopma, açık konuşmada gönderme olanağını korur. Reddedilen bir gönderim taslağı hatayla birlikte korur; onaylanmamış bir istem alındısı ulaşana veya geçmiş uzlaşana kadar, onaylanmamış bir eğik çizgi komutu ise alındısı ulaşana kadar bekletilir ve yeniden bağlanma bunların hiçbirini tekrar göndermez.
+Olay akışı kesilse de açık konuşmada mesaj gönderebilirsiniz. Gönderim reddedilirse taslak korunur ve hata gösterilir. Gönderim doğrulanmadıysa **Taslak olarak sakla** ile kontrol edin. Doğrulanmamış bir eğik çizgi komutu alındısını bekler. Yeniden bağlanınca hiçbir şey otomatik olarak tekrar gönderilmez.
+
+Otomatik kaydetme, kapalı konuşmalardaki doğrulanmamış mesaj veya komutların en eski gönderim kayıtlarını kaldırabilir. Kaldırılan kayıtlar yeniden başlatmadan sonra gönderimi engellemez.

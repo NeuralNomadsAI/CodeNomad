@@ -223,7 +223,10 @@ impl Store {
         let ns = namespace.clone();
         self.locked(cancel, move |store, cancel| async move {
             let cancel = cancel.as_ref();
-            if !regular_directory(&store.directory)? || store.git.symbolic_head().await? != "refs/heads/main" {
+            if !regular_directory(&store.directory)?
+                || store.git.symbolic_head().await? != "refs/heads/main"
+                || store.git.head().await?.is_none()
+            {
                 return Ok(false);
             }
             let scope = store.scope_dir(&Self::scope_path(&ns)?);
@@ -244,7 +247,7 @@ impl Store {
                 drop(open_new(&probe).map_err(|_| abort())?);
                 fs::remove_file(&probe).map_err(|_| abort())?;
             }
-            let mut files = vec![git.join("index"), git.join("refs").join("heads").join("main")];
+            let mut files = vec![git.join("index")];
             files.extend(store.read_scope(&ns, cancel)?.iter().map(|e| scope.join(format!("{}.md", e.id))));
             for file in files {
                 check(cancel)?;
