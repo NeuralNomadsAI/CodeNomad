@@ -17,20 +17,46 @@ export function historyScopeSQL(scope: HistoryScope) {
 }
 
 // Retain original part positions while materializing only readable fields.
-// A scalar subquery's JSON subtype is not guaranteed to survive (SQLite 3.54 drops
-// it), so json() re-marks the array before json_object embeds it.
-export const textProjection = `CASE WHEN json_valid(m.data) THEN CASE WHEN json_type(m.data) = 'object' THEN
-  CASE WHEN json_type(m.data, '$.content') = 'array' THEN json_object('content', json((
-    SELECT json_group_array(CASE WHEN p.type = 'object' THEN
-      CASE WHEN json_extract(p.value, '$.type') = 'text' AND json_type(p.value, '$.text') = 'text'
-        THEN json_object('type', 'text', 'text', json_extract(p.value, '$.text')) END END)
-    FROM json_each(m.data, '$.content') p
-  ))) WHEN m.type != 'assistant' THEN json_object(
-    'text', CASE WHEN json_type(m.data, '$.text') = 'text' THEN json_extract(m.data, '$.text') END,
-    'summary', CASE WHEN json_type(m.data, '$.summary') = 'text' THEN json_extract(m.data, '$.summary') END,
-    'command', CASE WHEN json_type(m.data, '$.command') = 'text' THEN json_extract(m.data, '$.command') END,
-    'output', json_object('output', CASE WHEN json_type(m.data, '$.output.output') = 'text' THEN json_extract(m.data, '$.output.output') END)
-  ) END END END`
+// Parse `m.data` once into JSONB so large tool payloads are not re-parsed for
+// each guard and extraction. A scalar subquery's JSON subtype is not guaranteed
+// to survive (SQLite 3.54 drops it), so json() re-marks the array before
+// json_object embeds it.
+export const textProjection = `CASE WHEN json_valid(m.data) THEN (
+  SELECT CASE WHEN json_type(b) = 'object' THEN
+    CASE WHEN json_type(b, '$.content') = 'array' THEN json_object('content', json((
+      SELECT json_group_array(CASE WHEN p.type = 'object' THEN
+        CASE WHEN json_extract(p.value, '$.type') = 'text' AND json_type(p.value, '$.text') = 'text'
+          THEN json_object('type', 'text', 'text', json_extract(p.value, '$.text')) END END)
+      FROM json_each(b, '$.content') p
+    ))) WHEN m.type != 'assistant' THEN json_object(
+      'text', CASE WHEN json_type(b, '$.text') = 'text' THEN json_extract(b, '$.text') END,
+      'summary', CASE WHEN json_type(b, '$.summary') = 'text' THEN json_extract(b, '$.summary') END,
+      'command', CASE WHEN json_type(b, '$.command') = 'text' THEN json_extract(b, '$.command') END,
+      'output', json_object('output', CASE WHEN json_type(b, '$.output.output') = 'text' THEN json_extract(b, '$.output.output') END)
+    ) END END
+  FROM (SELECT jsonb(m.data) AS b)
+) END`
+
+/** Slice up to `maxLength` UTF-16 code units without splitting a surrogate pair. */
+export function sliceUtf16Safe(text: string, start: number, maxLength: number): string {
+  let from = Math.max(0, Math.min(start, text.length))
+  if (from > 0 && from < text.length) {
+    const code = text.charCodeAt(from)
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      const prev = text.charCodeAt(from - 1)
+      if (prev >= 0xd800 && prev <= 0xdbff) from++
+    }
+  }
+  let end = Math.min(text.length, from + maxLength)
+  if (end > from && end < text.length) {
+    const last = text.charCodeAt(end - 1)
+    if (last >= 0xd800 && last <= 0xdbff) {
+      const next = text.charCodeAt(end)
+      if (next >= 0xdc00 && next <= 0xdfff) end--
+    }
+  }
+  return text.slice(from, end)
+}
 
 export function historyContent(data: any, role: unknown): any[] {
   if (!data || typeof data !== "object") throw new Error("Unsupported history content")

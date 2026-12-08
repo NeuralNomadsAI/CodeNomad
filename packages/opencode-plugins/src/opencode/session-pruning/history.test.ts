@@ -254,3 +254,21 @@ test("search excludes messages at or after a staged revert boundary in session o
     assert.deepEqual(hits.map(hit => hit.messageID), ["msg_z"])
   } finally { db.close() }
 })
+
+test("literal excerpts map expanding Unicode case folds and avoid splitting surrogate pairs", async () => {
+  const db = fixture(0)
+  try {
+    db.prepare("INSERT INTO session_message VALUES ('m_dotted', 's', 'user', 1, ?)").run(JSON.stringify({ text: `${"İ".repeat(350)}needle_target_here` }))
+    db.prepare("INSERT INTO session_message VALUES ('m_emoji', 's', 'user', 2, ?)").run(JSON.stringify({ text: `x${"😀".repeat(120)}needle_emoji${"😀".repeat(160)}` }))
+    const dottedHits = (await all(db, scope, { purpose: "search", query: "needle_target_here" })).flatMap(p => p.hits)
+    assert.equal(dottedHits.length, 1)
+    assert(dottedHits[0].excerpt.includes("needle_target_here"), `expected match in excerpt, got: ${JSON.stringify(dottedHits[0].excerpt)}`)
+    assert(dottedHits[0].excerpt.length <= 320)
+
+    const emojiHits = (await all(db, scope, { purpose: "search", query: "needle_emoji" })).flatMap(p => p.hits)
+    assert.equal(emojiHits.length, 1)
+    assert(emojiHits[0].excerpt.includes("needle_emoji"))
+    assert.equal(Buffer.from(emojiHits[0].excerpt, "utf8").toString("utf8"), emojiHits[0].excerpt, "excerpt must not contain lone UTF-16 surrogates")
+    assert(emojiHits[0].excerpt.length <= 320)
+  } finally { db.close() }
+})

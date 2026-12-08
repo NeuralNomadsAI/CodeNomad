@@ -74,3 +74,11 @@ test("formatter reports capped verified counts and how to read a whole session",
   assert.match(text, /most recent 2 messages examined/)
   assert.match(text, /opencode api get \/api\/session\//)
 })
+
+test("rankedExcerpt never splits UTF-16 surrogate pairs at either boundary", () => {
+  const text = `${"😀".repeat(80)}xneedle${"😀".repeat(200)}`
+  const excerpt = rankedExcerpt(text, text.indexOf("needle"))
+  assert(excerpt.includes("needle"))
+  assert.equal(Buffer.from(excerpt, "utf8").toString("utf8"), excerpt, "ranked excerpt must not contain lone UTF-16 surrogates")
+  assert(excerpt.length <= 320)
+})
