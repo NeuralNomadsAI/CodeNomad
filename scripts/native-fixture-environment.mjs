@@ -19,10 +19,10 @@ const daemonPaths = [
 ]
 const serverEnvironment = [
   ...privateLocations, ...daemonPaths,
-  "CLI_CONFIG", "CLI_LOG_DESTINATION", "CLI_LOG_LEVEL", "RUST_BACKTRACE",
+  "CLI_CONFIG", "CLI_LOG_DESTINATION", "CLI_LOG_LEVEL", "RUST_BACKTRACE", "WSL_DISTRO_NAME",
   "CNRS_FIXTURE_URL", "CNRS_FIXTURE_PASSWORD", "CNRS_SERVER_PASSWORD", "CNRS_FIXTURE_STDIN_STOP",
   "CNRS_FIXTURE_UI_DIR", "CNRS_FIXTURE_INGRESS", "CNRS_FIXTURE_PROVIDERS", "CNRS_FIXTURE_RELEASES",
-  "CNRS_FIXTURE_PANIC", "CNRS_FIXTURE_MISSIONS_READ", "CNRS_FIXTURE_MISSIONS_RUN",
+  "CNRS_FIXTURE_PANIC", "CNRS_FIXTURE_MISSIONS_READ", "CNRS_FIXTURE_MISSIONS_RUN", "CNRS_FIXTURE_WSL_KERNEL",
   "CNRS_FIXTURE_ROUTE_TRACE",
   "CNRS_PROVISION_PLUGINS", "CNRS_PLUGIN_ASSETS", "CNRS_PLUGIN_PROFILE_ROOT",
   "CNRS_HTTPS_BIND", "CNRS_HTTPS_NAME", "CNRS_TLS_CA", "CNRS_TLS_CERT", "CNRS_TLS_KEY", "CNRS_TLS_SANS",
@@ -33,19 +33,8 @@ function assertPathEntry(directory) {
   assert(!directory.includes(path.delimiter), `Fixture PATH entry contains the PATH delimiter: ${directory}`)
 }
 
-export function setFixtureToolPath(env, noGitRoot) {
+export function setFixtureToolPath(env) {
   const windows = process.platform === "win32"
-  if (noGitRoot) {
-    const root = requireFixtureRoot(noGitRoot)
-    const empty = path.join(root, "no-git-bin")
-    assertPathEntry(empty)
-    mkdirSync(empty, { recursive: true })
-    assert.equal(realpathSync.native(empty), empty, "No-Git PATH must be a physical fixture folder")
-    assert.equal(readdirSync(empty).length, 0, "No-Git PATH must be empty")
-    for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
-    env.PATH = env.CNRS_FIXTURE_TOOL_DIRS = empty
-    return
-  }
   const system = windows
     ? [path.join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
     : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
@@ -125,7 +114,7 @@ function prependFixtureForgeStubs(env, temp) {
   env.CNRS_FIXTURE_TOOL_DIRS = bin + path.delimiter + env.CNRS_FIXTURE_TOOL_DIRS
 }
 
-export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false, noGit = false } = {}) {
+export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false } = {}) {
   assert(args.length === 4 || args.length === 5, "Expected four positional fixture arguments and an optional private root")
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
   const root = requireFixtureRoot(supplied)
@@ -143,7 +132,7 @@ export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false,
   if (registry !== undefined) env.npm_config_registry = registry
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
-  setFixtureToolPath(env, noGit ? root : undefined)
+  setFixtureToolPath(env)
   if (!mockSpawn) prependFixtureForgeStubs(env, fixtureToolTemp(env, root))
   authorizeFixtureEndpoint(env, root)
   return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
@@ -185,7 +174,7 @@ function configuredFixtureRegistry(supplied) {
   return registry
 }
 
-export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory, { noGit = false } = {}) {
+export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory) {
   assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
   assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
   const root = requireFixtureRoot(directory)
@@ -219,7 +208,7 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   env.npm_config_audit = env.npm_config_fund = "false"
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
-  setFixtureToolPath(env, noGit ? root : undefined)
+  setFixtureToolPath(env)
   const toolTemp = fixtureToolTemp(env, root)
 
   env.GIT_ALLOW_PROTOCOL = "file"
