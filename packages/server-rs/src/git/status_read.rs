@@ -86,6 +86,39 @@ fn status_kind(code: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+fn add_changes(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
+    for (c, p, old) in changes(text) {
+        let Some(kind) = status_kind(c) else {
+            continue;
+        };
+        if let Some(row) = entry(map, p, max_entries, truncated) {
+            if staged {
+                row.staged_status = Some(kind);
+            } else {
+                row.unstaged_status = Some(kind);
+            }
+            if let Some(old) = old {
+                row.original_path = files::git_relative(old).ok();
+            }
+        }
+    }
+}
+fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
+    for (p, old, (a, d, _)) in numstats(text) {
+        if let Some(e) = entry(map, p, max_entries, truncated) {
+            if staged {
+                e.staged_additions = a;
+                e.staged_deletions = d;
+            } else {
+                e.unstaged_additions = a;
+                e.unstaged_deletions = d;
+            }
+            if let Some(old) = old {
+                e.original_path = files::git_relative(old).ok();
+            }
+        }
+    }
+}
 fn add_raw_and_stats(
     map: &mut BTreeMap<String, Entry>,
     text: &str,
@@ -158,14 +191,57 @@ fn add_raw_and_stats(
         }
     }
 }
-fn whitespace_candidates(unstaged: &str) -> Vec<String> {
+enum DiffSide {
+    Combined(PrefixText),
+    Separate { changes: PrefixText, stats: PrefixText },
+}
+impl DiffSide {
+    fn truncated(&self) -> bool {
+        match self {
+            Self::Combined(text) => text.truncated,
+            Self::Separate { changes, stats } => changes.truncated || stats.truncated,
+        }
+    }
+    fn apply(&self, map: &mut BTreeMap<String, Entry>, staged: bool, max_entries: usize, truncated: &mut bool) {
+        match self {
+            Self::Combined(text) => add_raw_and_stats(map, &text.text, staged, max_entries, truncated),
+            Self::Separate { changes, stats } => {
+                add_changes(map, &changes.text, staged, max_entries, truncated);
+                add_stats(map, &stats.text, staged, max_entries, truncated);
+            }
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+enum WhitespaceScope {
+    Skip,
+    Scoped(Vec<String>),
+    Unscoped,
+}
+fn whitespace_scope(unstaged: &DiffSide, max_entries: usize) -> WhitespaceScope {
+    if unstaged.truncated() {
+        return WhitespaceScope::Unscoped;
+    }
     let mut map = BTreeMap::new();
-    let mut ignored_truncation = false;
-    add_raw_and_stats(&mut map, unstaged, false, MAX_STATUS_ENTRIES, &mut ignored_truncation);
-    map.into_values()
+    let mut truncated = false;
+    unstaged.apply(&mut map, false, max_entries, &mut truncated);
+    if truncated {
+        return WhitespaceScope::Unscoped;
+    }
+    let candidates: Vec<String> = map
+        .into_values()
         .filter(|e| e.unstaged_status == Some("modified") && e.unstaged_additions + e.unstaged_deletions > 0)
         .map(|e| e.path)
-        .collect()
+        .collect();
+    if candidates.is_empty() {
+        WhitespaceScope::Skip
+    } else if candidates.len() <= MAX_WHITESPACE_PATHSPECS
+        && candidates.iter().map(String::len).sum::<usize>() <= MAX_WHITESPACE_PATHSPEC_BYTES
+    {
+        WhitespaceScope::Scoped(candidates)
+    } else {
+        WhitespaceScope::Unscoped
+    }
 }
 type Counts = (u64, u64, bool);
 fn count(a: &str, d: &str) -> Counts {
@@ -212,16 +288,16 @@ async fn status_metadata(dir: &Path, args: &[&str], max_bytes: usize) -> Result<
     decode_nul_prefix(out.bytes, out.truncated)
 }
 fn assemble_status(
-    staged: &PrefixText,
-    unstaged: &PrefixText,
+    staged: &DiffSide,
+    unstaged: &DiffSide,
     untracked: &PrefixText,
     whitespace: Option<&PrefixText>,
     max_entries: usize,
 ) -> (BTreeMap<String, Entry>, bool) {
-    let mut truncated = staged.truncated || unstaged.truncated || untracked.truncated;
+    let mut truncated = staged.truncated() || unstaged.truncated() || untracked.truncated;
     let mut map = BTreeMap::new();
-    add_raw_and_stats(&mut map, &staged.text, true, max_entries, &mut truncated);
-    add_raw_and_stats(&mut map, &unstaged.text, false, max_entries, &mut truncated);
+    staged.apply(&mut map, true, max_entries, &mut truncated);
+    unstaged.apply(&mut map, false, max_entries, &mut truncated);
     for path in untracked.text.split_terminator('\0').filter(|s| !s.is_empty()) {
         if let Some(e) = entry(&mut map, path, max_entries, &mut truncated) {
             e.unstaged_status = Some("untracked");
@@ -371,22 +447,67 @@ fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Coun
 const MAX_WHITESPACE_PATHSPECS: usize = 64;
 const MAX_WHITESPACE_PATHSPEC_BYTES: usize = 8192;
 
-/// Runs combined unstaged `--raw --numstat` first, then (when enabled and modified tracked text
-/// files exist) starts the fail-open `--ignore-all-space` query strictly after the unstaged pass
-/// resolves (`dev-docs/FILES_PANEL.md`).
+/// Reads one diff side (staged or unstaged) with a single combined `--raw --numstat -z` pass
+/// capped at `2 * max_bytes`. Because `--raw` precedes `--numstat` and is wider per row than
+/// `--name-status`, if the combined pass truncates, fall back to separate `--name-status -z`
+/// and `--numstat -z` passes capped at `max_bytes` each so line counts are never dropped earlier
+/// than separate passes.
+async fn read_diff_side(
+    dir: &Path,
+    filter_flags: &[String],
+    cached: bool,
+    max_bytes: usize,
+) -> Result<DiffSide, Error> {
+    let combined_flags: &[&str] = if cached {
+        &["--raw", "--numstat", "-z", "--cached", "--find-renames", "--find-copies"]
+    } else {
+        &["--raw", "--numstat", "-z", "--find-renames", "--find-copies"]
+    };
+    let combined_args = diff_args(filter_flags, combined_flags, &["--relative"]);
+    let combined = status_metadata(dir, &combined_args, max_bytes.saturating_mul(2)).await?;
+    if !combined.truncated {
+        return Ok(DiffSide::Combined(combined));
+    }
+    let changes_flags: &[&str] = if cached {
+        &["--name-status", "-z", "--cached", "--find-renames", "--find-copies"]
+    } else {
+        &["--name-status", "-z", "--find-renames", "--find-copies"]
+    };
+    let stats_flags: &[&str] = if cached {
+        &["--numstat", "-z", "--cached", "--find-renames", "--find-copies"]
+    } else {
+        &["--numstat", "-z", "--find-renames", "--find-copies"]
+    };
+    let changes_args = diff_args(filter_flags, changes_flags, &["--relative"]);
+    let stats_args = diff_args(filter_flags, stats_flags, &["--relative"]);
+    let (changes, stats) = tokio::try_join!(
+        status_metadata(dir, &changes_args, max_bytes),
+        status_metadata(dir, &stats_args, max_bytes),
+    )?;
+    Ok(DiffSide::Separate { changes, stats })
+}
+
+/// Runs the unstaged diff first, then (when enabled and modified tracked text files may exist)
+/// starts the fail-open `--ignore-all-space` query strictly after the unstaged pass resolves
+/// (`dev-docs/FILES_PANEL.md`). Falls back to an unscoped query whenever the unstaged candidate
+/// list is truncated or exceeds the pathspec bound so omitted files are never misclassified.
 async fn read_unstaged_and_whitespace<UcFut, WsFut>(
     hide_whitespace: bool,
+    max_entries: usize,
     read_uc: impl FnOnce() -> UcFut,
-    read_ws: impl FnOnce(Vec<String>) -> WsFut,
-) -> Result<(PrefixText, Option<PrefixText>), Error>
+    read_ws: impl FnOnce(Option<Vec<String>>) -> WsFut,
+) -> Result<(DiffSide, Option<PrefixText>), Error>
 where
-    UcFut: std::future::Future<Output = Result<PrefixText, Error>>,
+    UcFut: std::future::Future<Output = Result<DiffSide, Error>>,
     WsFut: std::future::Future<Output = Result<PrefixText, Error>>,
 {
     let uc = read_uc().await?;
     let ws = if hide_whitespace {
-        let candidates = whitespace_candidates(&uc.text);
-        if candidates.is_empty() { None } else { read_ws(candidates).await.ok() }
+        match whitespace_scope(&uc, max_entries) {
+            WhitespaceScope::Skip => None,
+            WhitespaceScope::Scoped(candidates) => read_ws(Some(candidates)).await.ok(),
+            WhitespaceScope::Unscoped => read_ws(None).await.ok(),
+        }
     } else {
         None
     };
@@ -431,30 +552,16 @@ pub(super) async fn status_with_limits(
     let p = w.path.as_path();
     let filter_flags = super::config_guard::filter_disables(p).await?;
     let filter_flags = filter_flags.as_slice();
-    let diff_cap = max_bytes.saturating_mul(2);
-    let s_args = diff_args(
-        filter_flags,
-        &["--raw", "--numstat", "-z", "--cached", "--find-renames", "--find-copies"],
-        &["--relative"],
-    );
-    let s = status_metadata(p, &s_args, diff_cap);
+    let s = read_diff_side(p, filter_flags, true, max_bytes);
     let n = status_metadata(p, &["ls-files", "--others", "--exclude-standard", "-z"], max_bytes);
     let u_and_ws = read_unstaged_and_whitespace(
         hide_whitespace,
-        || {
-            let args = diff_args(
-                filter_flags,
-                &["--raw", "--numstat", "-z", "--find-renames", "--find-copies"],
-                &["--relative"],
-            );
-            async move { status_metadata(p, &args, diff_cap).await }
-        },
+        max_entries,
+        || read_diff_side(p, filter_flags, false, max_bytes),
         |candidates| {
-            let scoped = candidates.len() <= MAX_WHITESPACE_PATHSPECS
-                && candidates.iter().map(String::len).sum::<usize>() <= MAX_WHITESPACE_PATHSPEC_BYTES;
-            let mut owned_tail: Vec<String> = Vec::with_capacity(if scoped { candidates.len() + 2 } else { 1 });
+            let mut owned_tail: Vec<String> = Vec::with_capacity(candidates.as_ref().map_or(1, |c| c.len() + 2));
             owned_tail.push("--relative".into());
-            if scoped {
+            if let Some(candidates) = candidates {
                 owned_tail.push("--".into());
                 owned_tail.extend(candidates);
             }
@@ -656,6 +763,10 @@ mod tests {
         PrefixText { text: text.to_owned(), truncated }
     }
 
+    fn combined(text: &str, truncated: bool) -> DiffSide {
+        DiffSide::Combined(pt(text, truncated))
+    }
+
     #[test]
     fn decode_nul_prefix_trims_to_last_complete_record_boundary() {
         let truncated = decode_nul_prefix(b"a.txt\0b.txt\0partial_utf8_\xC3".to_vec(), true).unwrap();
@@ -687,10 +798,104 @@ mod tests {
     }
 
     #[test]
+    fn add_raw_and_stats_parses_all_kinds_renames_copies_and_truncates_safely() {
+        let raw_and_stats = concat!(
+            ":000000 100644 0 1 A\0added.rs\0",
+            ":100644 100644 1 2 M\0mod.rs\0",
+            ":100644 120000 1 2 T\0type.rs\0",
+            ":100644 000000 1 0 D\0del.rs\0",
+            ":100644 100644 1 2 R095\0old.rs\0new.rs\0",
+            ":100644 100644 1 2 C100\0src.rs\0copy.rs\0",
+            ":000000 000000 0 0 U\0conflict.rs\0",
+            ":100644 100644 1 2 R100\0orphan.rs\0", // truncated before destination path
+            "3\t0\tadded.rs\0",
+            "2\t1\tmod.rs\0",
+            "-\t-\tbin.dat\0",
+            "4\t2\t\0old.rs\0new.rs\0",
+            "1\t0\t\0src.rs\0copy.rs\0",
+        );
+        let mut map = BTreeMap::new();
+        let mut truncated = false;
+        add_raw_and_stats(&mut map, raw_and_stats, true, 32, &mut truncated);
+        assert!(!truncated);
+        assert_eq!(map["added.rs"].staged_status, Some("added"));
+        assert_eq!(map["mod.rs"].staged_status, Some("modified"));
+        assert_eq!(map["type.rs"].staged_status, Some("modified"));
+        assert_eq!(map["del.rs"].staged_status, Some("deleted"));
+        assert_eq!(map["new.rs"].staged_status, Some("renamed"));
+        assert_eq!(map["new.rs"].original_path.as_deref(), Some("old.rs"));
+        assert_eq!(map["copy.rs"].staged_status, Some("copied"));
+        assert_eq!(map["copy.rs"].original_path.as_deref(), Some("src.rs"));
+        assert_eq!(map["conflict.rs"].staged_status, Some("unmerged"));
+        assert!(!map.contains_key("orphan.rs"));
+
+        // Separate well-formed raw + numstat section parses additions/deletions and binary zero counts.
+        let full = concat!(
+            ":000000 100644 0 1 A\0added.rs\0",
+            ":100644 100644 1 2 R095\0old.rs\0new.rs\0",
+            ":100644 100644 1 2 M\0bin.dat\0",
+            "3\t0\tadded.rs\0",
+            "4\t2\t\0old.rs\0new.rs\0",
+            "-\t-\tbin.dat\0",
+            "9\t1\t\0orphan_stat.rs\0",
+        );
+        let mut map2 = BTreeMap::new();
+        add_raw_and_stats(&mut map2, full, false, 32, &mut truncated);
+        assert_eq!(map2["added.rs"].unstaged_additions, 3);
+        assert_eq!(map2["new.rs"].unstaged_additions, 4);
+        assert_eq!(map2["new.rs"].unstaged_deletions, 2);
+        assert_eq!(map2["new.rs"].original_path.as_deref(), Some("old.rs"));
+        assert_eq!(map2["bin.dat"].unstaged_additions, 0);
+        assert_eq!(map2["bin.dat"].unstaged_deletions, 0);
+        assert!(!map2.contains_key("orphan_stat.rs"));
+    }
+
+    #[test]
+    fn whitespace_scope_falls_back_to_unscoped_when_truncated_or_over_bound() {
+        // Non-modified and binary files skip the whitespace pass.
+        let only_del_and_bin = combined(
+            ":100644 000000 a 0 D\0gone.rs\0:100644 100644 a b M\0img.png\x000\t5\tgone.rs\0-\t-\timg.png\0",
+            false,
+        );
+        assert_eq!(whitespace_scope(&only_del_and_bin, 16), WhitespaceScope::Skip);
+
+        // Clean modified file scopes to its exact path.
+        let one_mod = combined(":100644 100644 a b M\0a.rs\x001\t1\ta.rs\0", false);
+        assert_eq!(whitespace_scope(&one_mod, 16), WhitespaceScope::Scoped(vec!["a.rs".into()]));
+
+        // Byte-truncated Combined or Separate unstaged diff must fall back to Unscoped.
+        let trunc_combined = combined(":100644 100644 a b M\0a.rs\x001\t1\ta.rs\0", true);
+        assert_eq!(whitespace_scope(&trunc_combined, 16), WhitespaceScope::Unscoped);
+        let trunc_separate = DiffSide::Separate { changes: pt("M\0a.rs\0", false), stats: pt("1\t1\ta.rs\0", true) };
+        assert_eq!(whitespace_scope(&trunc_separate, 16), WhitespaceScope::Unscoped);
+
+        // Hitting max_entries during unstaged parsing must fall back to Unscoped so omitted files
+        // are never misclassified as whitespace-only.
+        let two_files =
+            combined(":100644 100644 a b M\0a.rs\0:100644 100644 c d M\0b.rs\x001\t1\ta.rs\x002\t0\tb.rs\0", false);
+        assert_eq!(whitespace_scope(&two_files, 1), WhitespaceScope::Unscoped);
+
+        // Exceeding MAX_WHITESPACE_PATHSPECS falls back to Unscoped.
+        let mut many = String::new();
+        for i in 0..=MAX_WHITESPACE_PATHSPECS {
+            many.push_str(&format!(":100644 100644 a b M\0f{i}.rs\0"));
+        }
+        for i in 0..=MAX_WHITESPACE_PATHSPECS {
+            many.push_str(&format!("1\t0\tf{i}.rs\0"));
+        }
+        assert_eq!(whitespace_scope(&combined(&many, false), 256), WhitespaceScope::Unscoped);
+    }
+
+    #[test]
     fn a_staged_type_change_is_a_visible_status_entry() {
-        let empty = pt("", false);
-        let (map, _) =
-            assemble_status(&pt(":100644 120000 a b T\0type.txt\x001\t1\ttype.txt\0", false), &empty, &empty, None, 16);
+        let empty = combined("", false);
+        let (map, _) = assemble_status(
+            &combined(":100644 120000 a b T\0type.txt\x001\t1\ttype.txt\0", false),
+            &empty,
+            &pt("", false),
+            None,
+            16,
+        );
         assert_eq!(map["type.txt"].staged_status, Some("modified"));
         assert_eq!(map["type.txt"].staged_additions, 1);
         assert_eq!(map["type.txt"].staged_deletions, 1);
@@ -698,8 +903,8 @@ mod tests {
 
     #[test]
     fn assemble_status_bounds_entries_preserves_staged_updates_and_fails_open_on_truncated_whitespace() {
-        let staged = pt(":100644 100644 a b M\0staged.rs\x002\t1\tstaged.rs\0", false);
-        let unstaged = pt(
+        let staged = combined(":100644 100644 a b M\0staged.rs\x002\t1\tstaged.rs\0", false);
+        let unstaged = combined(
             ":100644 100644 a b M\0staged.rs\0:100644 100644 c d M\0dirty.rs\x003\t0\tstaged.rs\x005\t2\tdirty.rs\0",
             false,
         );
@@ -835,14 +1040,15 @@ mod tests {
         let modified_a = ":100644 100644 a b M\0a.rs\x001\t0\ta.rs\0";
         let (uc, ws) = read_unstaged_and_whitespace(
             true,
+            16,
             || async move {
                 tokio::task::yield_now().await;
                 uc_done_uc.store(true, Ordering::SeqCst);
-                Ok(pt(modified_a, false))
+                Ok(combined(modified_a, false))
             },
             |candidates| async move {
                 assert!(uc_done_ws.load(Ordering::SeqCst), "ws must start strictly after uc resolves");
-                assert_eq!(candidates, vec!["a.rs".to_owned()]);
+                assert_eq!(candidates, Some(vec!["a.rs".to_owned()]));
                 ws_ran_ws.store(true, Ordering::SeqCst);
                 Ok(pt("1\t0\ta.rs\0", false))
             },
@@ -850,19 +1056,20 @@ mod tests {
         .await
         .unwrap();
         assert!(ws_ran.load(Ordering::SeqCst));
-        assert_eq!(uc.text, modified_a);
+        assert!(!uc.truncated());
         assert_eq!(ws.unwrap().text, "1\t0\ta.rs\0");
 
         // 2. When ws errors, read_unstaged_and_whitespace fails open (Ok((uc, None))).
         let modified_b = ":100644 100644 a b M\0b.rs\x002\t1\tb.rs\0";
         let (uc, ws) = read_unstaged_and_whitespace(
             true,
-            || async { Ok(pt(modified_b, false)) },
+            16,
+            || async { Ok(combined(modified_b, false)) },
             |_| async { Err(bad("simulated ws failure")) },
         )
         .await
         .unwrap();
-        assert_eq!(uc.text, modified_b);
+        assert!(!uc.truncated());
         assert!(ws.is_none(), "whitespace query error must fail open");
 
         // 3. When hide_whitespace=true but no modified text files exist, ws is skipped.
@@ -870,7 +1077,8 @@ mod tests {
         let ws_called_ws = Arc::clone(&ws_called);
         let (_, ws) = read_unstaged_and_whitespace(
             true,
-            || async { Ok(pt(":100644 000000 a 0 D\0gone.rs\x000\t5\tgone.rs\0", false)) },
+            16,
+            || async { Ok(combined(":100644 000000 a 0 D\0gone.rs\x000\t5\tgone.rs\0", false)) },
             |_| async move {
                 ws_called_ws.store(true, Ordering::SeqCst);
                 Ok(pt("", false))
@@ -881,12 +1089,32 @@ mod tests {
         assert!(!ws_called.load(Ordering::SeqCst));
         assert!(ws.is_none());
 
-        // 4. When hide_whitespace=false, ws is never invoked.
+        // 4. When unstaged is truncated (by bytes or max_entries), ws runs unscoped (None)
+        // so omitted files are never misclassified as whitespace-only.
+        let saw_unscoped = Arc::new(AtomicBool::new(false));
+        let saw_unscoped_ws = Arc::clone(&saw_unscoped);
+        let (_, ws) = read_unstaged_and_whitespace(
+            true,
+            16,
+            || async { Ok(combined(modified_a, true)) },
+            |candidates| async move {
+                assert_eq!(candidates, None, "truncated unstaged must run unscoped whitespace query");
+                saw_unscoped_ws.store(true, Ordering::SeqCst);
+                Ok(pt("1\t0\ta.rs\0", false))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(saw_unscoped.load(Ordering::SeqCst));
+        assert_eq!(ws.unwrap().text, "1\t0\ta.rs\0");
+
+        // 5. When hide_whitespace=false, ws is never invoked.
         let ws_called = Arc::new(AtomicBool::new(false));
         let ws_called_ws = Arc::clone(&ws_called);
         let (_, ws) = read_unstaged_and_whitespace(
             false,
-            || async { Ok(pt(modified_a, false)) },
+            16,
+            || async { Ok(combined(modified_a, false)) },
             |_| async move {
                 ws_called_ws.store(true, Ordering::SeqCst);
                 Ok(pt("", false))
@@ -897,11 +1125,12 @@ mod tests {
         assert!(!ws_called.load(Ordering::SeqCst));
         assert!(ws.is_none());
 
-        // 5. When uc errors, ws is never invoked and the error propagates.
+        // 6. When uc errors, ws is never invoked and the error propagates.
         let ws_called = Arc::new(AtomicBool::new(false));
         let ws_called_ws = Arc::clone(&ws_called);
         let err = read_unstaged_and_whitespace(
             true,
+            16,
             || async { Err(bad("uc failed")) },
             |_| async move {
                 ws_called_ws.store(true, Ordering::SeqCst);

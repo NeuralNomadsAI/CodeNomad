@@ -745,3 +745,67 @@ async fn status_combines_diff_passes_and_skips_whitespace_pass_when_no_modified_
     assert_eq!(untracked["unstagedAdditions"], 2);
     assert_eq!(dirty_timing.calls(), 5, "dirty status with modified file should run 5 git commands, not 7");
 }
+
+#[tokio::test]
+async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combined_truncates() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-status-fallback").await;
+    for i in 0..10 {
+        std::fs::write(f.root.join(format!("f{i:02}.txt")), "hello world\n").unwrap();
+    }
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "init"]);
+
+    for i in 0..9 {
+        std::fs::write(f.root.join(format!("f{i:02}.txt")), "hello world\nchanged\n").unwrap();
+    }
+    std::fs::write(f.root.join("f09.txt"), "hello   world\n").unwrap();
+
+    // 1. max_bytes=400 caps combined `--raw --numstat` at 800 B (< ~1190 B for 10 files), while
+    // separate `--name-status` (~100 B) and `--numstat` (~120 B) both fit completely.
+    // The fallback must preserve every file's line counts and whitespace classification.
+    let resp =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 400, 64).await.unwrap();
+    assert!(
+        resp.headers().get(status_read::TRUNCATED_HEADER).is_none(),
+        "separate-pass fallback fits within max_bytes and must not report truncation"
+    );
+    let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
+    let rows: Value = serde_json::from_slice(&body).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 10);
+    for i in 0..9 {
+        let path = format!("f{i:02}.txt");
+        let row = rows.iter().find(|r| r["path"] == path).unwrap();
+        assert_eq!(row["unstagedStatus"], "modified");
+        assert_eq!(row["unstagedAdditions"], 1, "fallback must preserve line counts for {path}");
+        assert_eq!(row["unstagedWhitespaceOnly"], false, "real edit {path} must not be marked whitespace-only");
+    }
+    let ws_only = rows.iter().find(|r| r["path"] == "f09.txt").unwrap();
+    assert_eq!(ws_only["unstagedAdditions"], 1);
+    assert_eq!(ws_only["unstagedDeletions"], 1);
+    assert_eq!(ws_only["unstagedWhitespaceOnly"], true);
+
+    // 2. When `max_entries` truncates unstaged discovery, a file that enters `assemble_status`
+    // via staged changes (f06.txt) and also has a real unstaged edit must still be checked by an
+    // unscoped whitespace pass rather than omitted from a capped candidate list.
+    for i in 0..5 {
+        std::fs::remove_file(f.root.join(format!("f{i:02}.txt"))).unwrap();
+    }
+    raw_git(&f.root, &["add", "f06.txt"]);
+    std::fs::write(f.root.join("f06.txt"), "hello world\nchanged\nmore real work\n").unwrap();
+
+    let resp =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 6).await.unwrap();
+    assert_eq!(resp.headers().get(status_read::TRUNCATED_HEADER).and_then(|v| v.to_str().ok()), Some("1"));
+    let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
+    let rows: Value = serde_json::from_slice(&body).unwrap();
+    let f06 = rows.as_array().unwrap().iter().find(|r| r["path"] == "f06.txt").expect("staged+unstaged f06 in map");
+    assert_eq!(f06["stagedStatus"], "modified");
+    assert_eq!(f06["unstagedStatus"], "modified");
+    assert_eq!(f06["unstagedAdditions"], 1);
+    assert_eq!(
+        f06["unstagedWhitespaceOnly"], false,
+        "truncated unstaged candidate list must not misclassify a real edit as whitespace-only"
+    );
+}
