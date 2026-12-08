@@ -33,17 +33,26 @@ Fügen Sie auf dem anderen Computer den Kopplungslink in **Einstellungen → Ser
 
 Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Servers oder Projekts ein.
 
+## Ein Gerät von einem gekoppelten Gerät aus hinzufügen {#add-device-from-paired-one}
+
+1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse oder eine [verifizierte direkte HTTPS-Adresse](#direct-https) im Browser oder geben Sie sie in Rune unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von Rune verwenden Sie **Serveradresse oder -link**.
+2. Zum Genehmigen oder Ablehnen einer Anfrage nutze die Rune-App oder den Rune-Webclient auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist. Öffne **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
+
+Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Sie auf beiden Geräten denselben Tunnel oder dieselbe direkte HTTPS-Adresse. Anfragen laufen nach drei Minuten ab. Wählen Sie auf der Kopplungsseite oder in Rune **Abbrechen**, um eine ausstehende Anfrage zurückzuziehen. Lassen Sie CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
+
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Koppeln Sie den Browser über eine angezeigte HTTPS-IP-Adresse außerhalb von Loopback. Richten Sie zuerst das [Zertifikatsvertrauen](remote-access.md#tls) im Browser ein. Der Tunnel kann ausgeschaltet bleiben.
+Geräte können auch bei gestopptem Tunnel direkt über eine angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden. [Richten Sie für diese Adresse auf dem Host und dem Client vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
-2. Wählen Sie unter **Direkte HTTPS-Kopplung** in der Zeile der gewünschten Adresse **HTTPS-Kopplungslink erstellen**.
-3. Öffnen Sie den Link auf dem Gerät wie einen Tunnel-Link. Sie können ihn auf einer anderen Seite anklicken.
+2. Wählen Sie unter **Direkte HTTPS-Kopplung** die vom Zertifikat abgedeckte Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
+3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
 
-Der Link gilt fünf Minuten, funktioniert einmal und ersetzt einen ungenutzten Link. Wiederholte Fehlversuche werden begrenzt.
+Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.
 
-Das Gerät nutzt unabhängig vom Tunnel die HTTPS-Adresse unter seinem Namen in **Gekoppelte Geräte**. Bei Ablauf, Widerruf oder einem Adresswechsel koppeln Sie es erneut. Siehe [Verfügbare und nicht verfügbare Oberflächen](#remote-surface).
+Ein solches Gerät verbindet sich nur über seine HTTPS-Adresse, nie über den Tunnel, und **Gekoppelte Geräte** zeigt diese Adresse unter seinem Namen. Das Beenden der Fernsteuerung storniert den Link nicht und trennt diese Geräte nicht; **Widerrufen**, 30 Tage ohne Nutzung, das Limit von 32 Geräten oder das Entfernen der Adresse aus der Konfiguration beenden ihren Zugriff. Direktes HTTPS erfordert ein gekoppeltes Gerät. Wenn die Gerätezugangsdaten ablaufen, widerrufen oder mit den Websitedaten gelöscht werden, koppeln Sie erneut mit einem neuen Link.
+
+Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HTTPS-Ausnahme für SideCar-Inhalte. Die Kopplung erteilt keine Loopback-Rechte, auch nicht über einen Proxy auf dem Host.
 
 ## Gekoppelte Geräte verwalten {#paired-devices}
 
@@ -51,11 +60,11 @@ Das Gerät nutzt unabhängig vom Tunnel die HTTPS-Adresse unter seinem Namen in 
 2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Jedes Gerät ist nach der Plattform und dem Browser benannt, die es gekoppelt haben, etwa `iPhone · Safari`.
 3. Wählen Sie **Widerrufen** für ein Gerät, das nicht länger zugreifen soll. Steht dort **Widerruf ausstehend**, wählen Sie vor dem Neustart des Hosts erneut **Widerrufen**.
 
-Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Einladungen werden abgelehnt, bis Sie den Zugriff eines Geräts widerrufen.
+Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Widerrufen Sie den Zugriff eines Geräts, bevor Sie eine Einladung verwenden oder ein neues Gerät genehmigen.
 
 Websitedaten löschen, Browserprofile wechseln oder privates Surfen kann erneute Kopplung erfordern.
 
-Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernsteuerung beenden** trennt den Tunnel, behält aber die Geräteliste; verwenden Sie **Widerrufen**, um die Berechtigung zu entfernen.
+Eine Änderung des lokalen Serverpassworts lässt die Gerätekopplungen bestehen. **Fernsteuerung beenden** trennt den Tunnel, behält aber die Geräteliste. Verwenden Sie **Widerrufen**, um den Zugriff zu entziehen.
 
 ### Ohne Positionsverlust erneut koppeln {#re-pair}
 
@@ -63,7 +72,7 @@ Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernst
 2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** in der Zeile der ursprünglichen Adresse **HTTPS-Kopplungslink erstellen**.
 3. Öffnen Sie den Link im selben Browserprofil, kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**. Fügen Sie im Verbindungsformular des gespeicherten Servers den Link in **Neuer Kopplungslink** ein und wählen Sie **Verbinden**. Zeigt die Android-App **Serveradresse oder -link**, können Sie den neuen QR-Code stattdessen mit der Schaltfläche neben dem Feld scannen.
 
-Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war. Ein Direktzugriffspasswort kann die Fernsteuerungskopplung nicht wiederherstellen.
+Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war.
 
 ## Verfügbarkeit und Lebensdauer {#lifetime}
 
@@ -84,16 +93,15 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Oberfläche | Über Fernsteuerung |
 | --- | --- |
 | Normale authentifizierte Oberfläche, Arbeitsbereiche, Unterhaltungen und SSE | Für gekoppelte Geräte verfügbar. |
-| Gerätezugriff | Koppeln Sie das Gerät, um eine Verbindung herzustellen. Mit **Widerrufen** auf dem Host entziehen Sie den Zugriff. Löschen Sie in diesem Browser die Websitedaten, um die lokale Gerätekennung zu entfernen. Kennwortverwaltung und Starttoken verwenden Loopback-HTTP. |
-| Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
-| Gespeicherte Server und Relay | Gekoppelte Browser können [gespeicherte Server](remote-access.md#saved-servers) nutzen und verwalten, wenn der Host dies erlaubt. |
-| SideCar-Inhalte und WebSockets | Verwenden Sie Loopback-HTTP. SideCars gespeicherter Server können, sofern unterstützt, als [Webvorschau](browser-sidecars.md#register-sidecar) geöffnet werden. |
-| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte verfügbar. |
+| Passwortanmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
+| Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
+| Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
+| Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
+| SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
+| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
 | Automatisierungsbrücke | Verwenden Sie für `/api/opencode-plugin/` den Loopback-Listener des Hosts. |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
-
-Für Kennwörter, SideCar-Inhalte und Fernsteuerungsverwaltung gelten beim HTTPS-Direktzugriff dieselben Host-Grenzen.
 
 ## Relay und Datenschutz {#relay-privacy}
 

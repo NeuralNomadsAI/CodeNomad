@@ -69,9 +69,13 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 2. **Dosyayı stage et** / **Dosyayı unstage et** öğesini kullanın, karşılık gelen seçili dosyalar eylemi için birkaç satır seçin veya satırları bölümler arasında sürükleyin.
 3. **Staged Değişiklikler** öğesinin üst kısmına bir mesaj girin ve ardından **Commit** öğesini seçin.
 
+Açık klasörün dışında stage edilmiş değişiklikler varsa **Commit** reddedilir. Değişiklikleri incelemek ve commit etmek için çalışma ağacının kökünü açın.
+
 Daraltılmış bölüm başlıkları sürükle-bırak hedefi olmaya devam eder. Bölümleri daraltmak veya mod değiştirmek durumlarını ve commit mesajı taslağını korur. Uzun bir bölüm ilk 200 dosyasını gösterir, ardından sonrakileri yerinde açmak için **200 tane daha göster** ile birlikte **480 dosya gösterilmiyor** gibi bir satır gelir; bölüm sayıları tam toplamları göstermeye devam eder ve geçerli, önizlenen ve seçili dosyalar görünür kalır. Shift ile tıklanarak seçilen aralıklar yalnızca gösterilen satırları kapsar; böylece toplu bir eylem göremediğiniz bir dosyayı asla içermez. Stage/unstage göz atılan çalışma ağacının indeksini değiştirir; commit yalnızca stage edilmiş içeriği kaydeder. Unstage, çalışma ağacındaki düzenlemeyi geri almaz.
 
 Özellikle ajanlar veya başka istemci de aynı yere yazıyorsa commit öncesinde stage edilmiş dosyaları inceleyin.
+
+Her çalışma ağacı kendi commit mesajı taslağını saklar. Hazırlanmış değişiklikleri geri alırken onay, boşluk filtresi gizlese bile etkilenen hazırlanmamış değişiklikleri de kapsar.
 
 ## Commit geçmişini okuyun {#commit-history}
 

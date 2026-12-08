@@ -1,26 +1,27 @@
 # Acceso remoto directo
 
-El acceso directo por LAN o VPN usa el listener HTTPS de CodeNomad y un enlace de emparejamiento para esa dirección. El [Control remoto](remote-control.md) usa un túnel sin puerto de entrada.
+Los demás dispositivos se vinculan por HTTPS, directamente o mediante el [Control remoto](remote-control.md). El HTTP sin cifrar y el inicio de sesión con contraseña se limitan al bucle local del equipo anfitrión.
 
 ## Elegir una vía de acceso {#access-paths}
 
 | Vía | Qué debes administrar |
 | --- | --- |
-| Navegador en el host | Usa la URL HTTP de bucle local indicada y la autenticación local. |
-| LAN o VPN | Vincula HTTPS a una interfaz accesible, limita el cortafuegos, establece la confianza del certificado y empareja cada dispositivo. |
-| Reenvío SSH | Reenvía por SSH el puerto HTTP de bucle local indicado y usa la autenticación local. |
-| Control remoto | Empareja el dispositivo desde el anfitrión; consulta [Control remoto](remote-control.md) para sus superficies más limitadas y su duración. |
+| Navegador en el mismo equipo | Mantén la escucha en loopback; usa la URL local indicada. |
+| LAN o VPN | Escucha en una interfaz HTTPS accesible, restringe el acceso en el cortafuegos y vincula el dispositivo. |
+| Control remoto | Vincula el dispositivo mediante el túnel sin abrir un puerto de entrada. |
+| Servidor SSH guardado | Reenvía la conexión al bucle local del servidor de destino e inicia sesión allí. Consulta [Guardar un servidor remoto](#saved-servers). |
 
 Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, DNS ni VPN. No publiques en Internet un listener HTTP sin autenticar. Una raíz de espacio de trabajo no es un entorno aislado de seguridad; lee [Seguridad](security.md) antes de exponer el servidor.
 
 ## Activar el acceso directo {#enable-direct-access}
 
-1. En los ajustes del host, abre **Acceso remoto** y despliega **Acceso directo (red local, avanzado)**.
-2. En **Modo de escucha**, activa **Permitir conexiones desde otras IP**, elige **Confirmar** y cierra todas las ventanas del perfil.
-3. Antes de volver a abrir CodeNomad, establece `CLI_TLS_SANS` con las IP reales que usarán los navegadores, separadas por comas. Por ejemplo, usa `$env:CLI_TLS_SANS = "192.168.1.10"` en PowerShell o `export CLI_TLS_SANS="192.168.1.10"` en una shell POSIX. Ejecuta la aplicación de escritorio en ese terminal, revisa **Direcciones accesibles** y configura la [confianza del certificado](#tls) en el navegador.
-4. En el host, pulsa **Crear enlace de emparejamiento HTTPS** en **Control remoto → Emparejamiento HTTPS directo** y abre el enlace en ese dispositivo. Consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
+1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
+2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
+3. En **Direcciones accesibles**, localiza la dirección HTTPS que usará el otro dispositivo. Antes de crear un enlace, [configura TLS de confianza](#tls) para esa dirección exacta. Para un certificado generado, añade la IP o el nombre de host anunciado a `CLI_TLS_SANS` en el anfitrión y reinícialo; el cliente debe confiar en la CA del certificado.
+4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
+5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
-El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host` al arrancar. Para volver al bucle local, desactiva el ajuste y reinicia, o usa `--host 127.0.0.1`. Gestiona el túnel y los dispositivos emparejados en [Control remoto](remote-control.md).
+La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para limitar el acceso directo al equipo anfitrión, desactiva la opción y reinicia, o inicia el servidor con escucha en bucle local.
 
 ### Matriz de direcciones de escucha {#binding-matrix}
 
@@ -29,19 +30,19 @@ El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host`
 | Inicio/modo | HTTP escucha en | HTTPS escucha en |
 | --- | --- | --- |
 | Independiente, solo HTTPS (predeterminado) | Solo el listener privado de loopback | `--host` |
-| Autónomo, solo HTTP | `127.0.0.1` (valor predeterminado y única dirección admitida) | — |
+| Independiente, solo HTTP | Solo `127.0.0.1` | No activado |
 | Independiente, ambos listeners | `127.0.0.1` independientemente de `--host` | `--host` |
 | Backend nativo de escritorio | Su listener HTTP permanece en `127.0.0.1`, incluido su listener interno del anfitrión | `--host` cuando HTTPS está activado |
 
 El listener HTTPS acepta el bucle local, IPv4 privadas, IPv6 locales únicas y enlaces comodín. Para `--host`, indica una IP o `localhost`. `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en IPv6 y también en IPv4 si el sistema admite doble pila. Usa la dirección accesible indicada.
 
-Para un servidor HTTPS autónomo, configura primero la administración local con el [procedimiento de inicialización](security.md#bootstrap). En el ejemplo, cambia `192.168.1.10` por la IP real del servidor en la red local:
+Para un servidor HTTPS independiente, configura el [inicio de sesión local](security.md#bootstrap) para crear enlaces en el anfitrión. Si usas un certificado generado, sustituye `192.0.2.10` por la dirección anunciada que usará el cliente:
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs "192.168.1.10"
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
 ```
 
-Para HTTP de bucle local, usa una contraseña configurada. En una instalación nueva, añade `--generate-token` y sigue el [procedimiento de inicialización](security.md#bootstrap).
+Para HTTP solo en bucle local:
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -55,9 +56,13 @@ Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
-El emparejamiento directo usa la IP HTTPS y el puerto anunciados tal como aparecen en el enlace. El servidor obtiene los orígenes aceptados de la IP de escucha o de las IP de interfaces con enlace comodín. Los SAN identifican hosts para la validación TLS; las escrituras del navegador deben proceder del origen correspondiente.
+Usa una dirección HTTPS anunciada por el servidor y [empareja por HTTPS directo](remote-control.md#direct-https). Un proxy inverso debe conectarse al puerto HTTPS y reenviar `Host` y `Origin` que correspondan a una de las direcciones anunciadas.
 
-Usa HTTP de bucle local para contraseñas, el token inicial, la gestión remota y el contenido directo de [SideCars](browser-sidecars.md#register-sidecar). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
+Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
+
+Usa una conexión loopback para las operaciones reservadas al anfitrión: contenido de SideCar (`/sidecars/`) y WebSockets, gestión de Control remoto (`/api/remote-control/`), puente de plugins (`/api/opencode-plugin/`), proxies remotos (`/api/remote-proxy/`), cambios de contraseña e inicialización por token. El ajuste **Abrir SideCars por HTTPS** del anfitrión abre su contenido y sus WebSockets a los [navegadores emparejados por HTTPS directo](remote-control.md#direct-https). El contenido de las vistas previas activas (`/previews/`) está disponible mediante acceso directo por LAN con un token de capacidad válido.
+
+Las API de registro `/api/sidecars` siguen disponibles para los clientes directos de LAN autenticados y los dispositivos emparejados. Las vistas previas web de Control remoto siguen disponibles con su token de capacidad mientras estén activadas en el anfitrión. Para gestionar servidores e introducir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
 
 ## Configurar TLS de confianza {#tls}
 
@@ -80,9 +85,9 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 | `tls/server-cert.pem` | Certificado del servidor. |
 | `tls/server-key.pem` | Clave privada del servidor; nunca la distribuyas. |
 
-1. Un listener comodín anuncia las IP de las interfaces. Proporciónalas explícitamente para el certificado generado: antes de arrancar usa `CLI_TLS_SANS` para la aplicación de escritorio o pasa `--tlsSANs "192.168.1.10,192.168.1.11"` a `codenomad-rs serve`, con las IP reales que usarán los navegadores.
+1. Añade cada nombre DNS o IP usado por clientes a la lista separada por comas `CLI_TLS_SANS` en el entorno que inicia CodeNomad, o pasa `--tlsSANs "host.example.test,192.0.2.10"` al servidor independiente. Escuchar en todas las interfaces no añade al certificado las direcciones LAN anunciadas.
 2. Reinicia el backend para generar/volver a comprobar el certificado.
-3. Verifica el host y la CA por un canal de confianza e importa **solo el certificado de la CA** en el almacén que usa cada navegador previsto.
+3. Verifica el anfitrión/la CA por un canal de confianza y luego importa **solo el certificado de la CA** al almacén de confianza de cada cliente/navegador previsto. También puedes usar un certificado de confianza pública.
 
 En una red privada, confía en la CA generada en el navegador y usa la IP indicada para emparejar. Las aplicaciones nativas usan raíces WebPKI integradas e ignoran las CA del dispositivo. Empareja las aplicaciones nativas por el [túnel de control remoto](remote-control.md#start-and-pair).
 
@@ -92,17 +97,19 @@ Si hay una advertencia de certificado, comprueba el nombre del host, los SAN, el
 
 ## Guardar un servidor remoto {#saved-servers}
 
-Usa **Servidores** en los ajustes locales o en un navegador emparejado si el host lo permite.
+Los clientes vinculados pueden usar y gestionar los mismos servidores guardados que los locales. Para una conexión directa por red, usa el enlace de vinculación HTTPS del servidor de destino. Para acceder a su escucha HTTP en bucle local, usa un servidor SSH guardado.
 
 En **Configuración → Servidores**, pega una dirección o enlace de emparejamiento en **Dirección o enlace del servidor**, o escríbelo y pulsa Intro. Esto guarda el servidor sin abrir un proyecto. **Editar servidor** cambia la **URL** o el **Nombre** opcional; renombrar con la misma URL y política TLS funciona sin conexión. Tras confirmar, **Eliminar** cierra las pestañas de ese servidor en esta ventana y quita sus accesos recientes. Para los proyectos temporales, elige **Conservar** o **Descartar**; **Descartar** borra sus archivos y conversaciones. Los demás proyectos y conversaciones siguen en el servidor.
 
-El anfitrión de CodeNomad necesita OpenSSH y CodeNomad ya debe estar en ejecución en el destino. En **Configuración → Servidores**, elige **Añadir servidor SSH**. Introduce la **URL** de CodeNomad vista desde el host SSH, el **Host SSH (opcional)** o alias y pulsa **Guardar**. El perfil se guarda sin conexión. OpenSSH requiere autenticación por clave y una clave de host verificada en `known_hosts`. Inicia sesión en CodeNomad en ese servidor; se comprueban los certificados HTTPS.
+El anfitrión de CodeNomad necesita OpenSSH y CodeNomad debe estar en ejecución en el destino. En **Configuración** → **Servidores**, elige **Añadir servidor SSH**. En **URL**, introduce la **Local Connection URL** indicada en el destino (`http://127.0.0.1:<port>`). Introduce el host SSH o alias en **Host SSH (opcional)** y elige **Guardar**. OpenSSH necesita autenticación por clave y una clave de host verificada en `known_hosts`.
+
+Abre el servidor guardado en **Explorar** e introduce su nombre de usuario y contraseña de CodeNomad si se te solicitan. El reenvío SSH llega a la escucha HTTP en bucle local del destino, donde se admite el inicio de sesión con contraseña.
 
 El editor del servidor tiene la casilla **Omitir la verificación TLS**. El campo **Dirección o enlace del servidor** solo ofrece esta opción tras un fallo de certificado para esa dirección; cambiar la dirección borra la elección. El emparejamiento siempre verifica TLS.
 
 ## Abrir un proyecto remoto en una pestaña {#remote-project-tabs}
 
-En una pestaña vacía, elige **Explorar** y luego un servidor. Pega una dirección o un enlace de emparejamiento en **Dirección o enlace del servidor** para guardar un servidor. Inicia sesión si se solicita. Haz clic en una carpeta para entrar; pulsa Enter en el campo de ruta o elige **Abrir** (la flecha) para abrirla. **Volver a Explorar** vuelve a la lista de servidores.
+En una pestaña vacía, elige **Explorar** y selecciona un servidor. Para vincular uno nuevo, pega su enlace en **Dirección o enlace del servidor**. Selecciona una carpeta para explorarla; pulsa Intro en el campo de ruta o elige **Abrir** para abrirla. **Volver a Explorar** vuelve a la lista de servidores.
 
 Los proyectos locales y remotos comparten ventana. **Pestañas recientes** muestra los accesos directos del servidor seleccionado mientras exploras. Los proyectos abiertos aquí conservan el icono y el nombre del servidor en la lista mixta. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 

@@ -68,7 +68,7 @@ Mit aktivierter Wiederherstellung behalten entfernte Tabs beim Neuladen Reihenfo
 
 Ein unberührter temporärer Tab ohne Unterhaltung, Datei oder ungesendeten Entwurf wird beim Schließen stillschweigend verworfen. Geöffnete temporäre Tabs nehmen an der normalen Startwiederherstellung teil.
 
-Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in einem anderen Tab/Fenster geöffnet ist. Stoppen Sie zuerst die Ausführung und schließen Sie die anderen Ansichten. Nach fehlgeschlagenem Verwerfen bleibt der Ordner temporär: Beheben Sie das gemeldete Problem und versuchen Sie es erneut, statt manuell ein übergeordnetes Verzeichnis zu löschen.
+Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in einem anderen Tab/Fenster geöffnet ist. Stoppen Sie zuerst die Ausführung und schließen Sie die anderen Ansichten. Wenn der Ordner nicht entfernt werden konnte, beheben Sie das gemeldete Problem und versuchen Sie es erneut. Das Schreiben des Registers kann scheitern, nachdem Ordner und Arbeitsbereichseintrag entfernt wurden. Dann gibt es keinen Arbeitsbereich mehr, für den Sie den Vorgang wiederholen können.
 
 ## Worktree auswählen oder erstellen {#select-create-worktree}
 

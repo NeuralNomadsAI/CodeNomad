@@ -68,11 +68,10 @@ runtime password हरेक backend start मा दिनुपर्छ; set
 
 ## Remote Control pairing {#pairing}
 
-1. host मा **सेटिङहरू → रिमोट पहुँच** खोलेर Remote Control चलिरहेको जाँच्नुहोस्।
-2. नयाँ pairing link बनाएर expiry अघि अभिप्रेत device मा खोल्नुहोस्।
-3. client मा **यो उपकरण फेरि जोड्नुहोस्** देखिए host बाट pair गरी client मा **जडान जाँच्नुहोस्** चयन गर्नुहोस्।
+1. होस्टमा पहिलेकै जडानका लागि नयाँ लिङ्क बनाउनुहोस् ([रिमोट कन्ट्रोल](remote-control.md#start-and-pair) वा [प्रत्यक्ष HTTPS](remote-control.md#direct-https))। म्याद सकिनुअघि चाहेको उपकरणमा QR स्क्यान गर्नुहोस् वा लिङ्क खोल्नुहोस्।
+2. client मा **यो उपकरण फेरि जोड्नुहोस्** देखिए host बाट pair गरी client मा **जडान जाँच्नुहोस्** चयन गर्नुहोस्।
 
-pairing link single-use र छोटो आयुका हुन्; direct-access password विकल्प होइन। revoked वा inactivity-expired device credential लाई re-pair चाहिन्छ। अन्तिम desktop window बन्द हुँदा backend र Remote Control रोकिन्छ; enabled service अर्को app launch मा फर्किन्छ। host-only अनुपलब्ध सतह र revocation का लागि [Remote Control](remote-control.md) हेर्नुहोस्।
+revoked वा inactivity-expired device credential लाई re-pair चाहिन्छ। अन्तिम desktop window बन्द हुँदा backend र Remote Control रोकिन्छ; enabled service अर्को app launch मा फर्किन्छ। host-only अनुपलब्ध सतह र revocation का लागि [Remote Control](remote-control.md) हेर्नुहोस्।
 
 ## provider, plugin र extension अवस्था {#providers-and-addons}
 

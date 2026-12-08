@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Einstellungen und Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen | Eingebettet in Browser- und Mobil-Apps; natives Fenster in der Desktop-App |
 | Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
 | Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
-| Authentifizierung | Verwaltete lokale Sitzung oder Kennwort | Kennwort oder Starttoken über Loopback-HTTP; Kopplung über HTTPS | Kopplungslink; Android scannt auch den QR-Code |
+| Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Passwort über Loopback auf dem Host; [direkte HTTPS-Kopplung](remote-control.md#direct-https) von anderen Geräten | [Kopplung per Link oder QR-Code](mobile.md#connect) über Fernsteuerung oder direktes HTTPS |
 | Installation und Updates | Native App mit signierten In-App-Updates | Von `codenomad-rs` bereitgestellte Web-App | Android-APK (`arm64`) mit In-App-Updates, per Sideload installierte iPhone/iPad-App oder mobiler Browser |
 
 Einzelheiten zu den Grenzen finden Sie unter [Webvorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [mobilem Zugriff](mobile.md). Projektpfade werden auf dem verbundenen Host aufgelöst.

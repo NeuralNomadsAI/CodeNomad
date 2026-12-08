@@ -35,10 +35,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         false
     };
     let wake = s.wake.clone();
+    let sidecars_visible = !menu_unavailable;
+    #[cfg(target_arch = "wasm32")]
+    let sidecars_visible = sidecars_visible && !crate::platform::notifications_web::hidden();
     let remote_sidecars_changed = s
         .screen
         .launcher_mut()
-        .is_some_and(|l| super::remote_sidecars::poll(l, &wake));
+        .is_some_and(|l| super::remote_sidecars::poll(l, sidecars_visible, &wake, tx));
     let menu_changed = meta_changed
         | remote_sidecars_changed
         | rune_theme_codenomad::launcher::menu::poll(s, menus::recent_menu_state, tx)
@@ -129,6 +132,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return relayed | browser_changed;
     };
     let mut changed = relayed | browser_changed | checked.changed;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        changed |= super::access_request::poll(l);
+    }
     let boot_changed = connection::poll_boot(l);
     changed |= boot_changed;
     if boot_changed {
@@ -173,6 +180,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return changed;
     };
     l.result = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.access_request = Default::default();
+    }
     l.pending = false;
     l.listing = false;
     l.saved_server_connecting = false;

@@ -94,9 +94,9 @@ If unreachable, check the process and port on the backend. If HTML loads but ass
 
 A SideCar is a trusted extension of CodeNomad, not a sandboxed preview: its page runs with CodeNomad's own origin, so its scripts can use CodeNomad with your signed-in access. Register only services whose code you trust. CodeNomad does not forward its own sign-in cookies to the service, while the service's own cookies are kept.
 
-Direct SideCar content (`/sidecars/`) and its WebSockets require the host's loopback HTTP listener. Paired devices can access the registration API. They can use [web previews](remote-control.md#remote-surface) while the host allows them.
+SideCar content (`/sidecars/`) and SideCar WebSockets require a loopback connection on the host by default. To open them from other devices, turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host and use a [browser paired over Direct HTTPS](remote-control.md#direct-https). Registration through `/api/sidecars` is available to paired devices and authenticated direct LAN clients. Live preview content (`/previews/`) is available over direct LAN access with a valid capability token; [Remote Control](remote-control.md#remote-surface) web previews remain available with their capability token while enabled.
 
-While you browse a saved server in an empty tab, **Browse** also lists that server's running SideCars. One opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Its tab is not restored after a restart.
+While you browse a saved server in an empty tab, **Browse** lists that server's SideCars and refreshes their status automatically. You can open a SideCar once it is running. It opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Its tab is not restored after a restart.
 
 ## OpenVSCode Server recipe {#openvscode}
 

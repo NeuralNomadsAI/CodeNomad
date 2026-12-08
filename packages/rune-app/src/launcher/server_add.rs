@@ -19,6 +19,8 @@ pub(crate) const SKIP_TLS_KEY: &str = "launcher-server-add-skip-tls";
 
 enum FlightOutcome {
     Saved,
+    #[cfg(not(target_arch = "wasm32"))]
+    ApprovalFailed(codenomad_client::device_approval::Error),
     Failed {
         error: ServerError,
         tls_url: Option<String>,
@@ -36,12 +38,24 @@ pub(crate) struct ServerAddState {
     busy: bool,
     browse_height_hold: Option<f32>,
     flight: Option<(u64, Receiver<FlightOutcome>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    access_request: super::access_request::AccessRequest,
 }
 
 impl ServerAddState {
     #[cfg(test)]
     pub(crate) fn is_busy_for_test(&self) -> bool {
         self.busy || self.flight.is_some()
+    }
+
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) fn shows_request_code_for_test(&self) -> bool {
+        self.access_request.has_code_for_test()
+    }
+
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) fn shows_device_limit_for_test(&self) -> bool {
+        self.access_request.is_full_for_test()
     }
 
     pub(crate) fn browse_height_hold(&self) -> Option<f32> {
@@ -67,6 +81,10 @@ impl ServerAddState {
         self.busy = false;
         self.browse_height_hold = None;
         self.flight = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.access_request = Default::default();
+        }
     }
 
     fn on_input_changed(&mut self, secret_entry_allowed: bool) {
@@ -106,11 +124,19 @@ pub(crate) fn poll(s: &mut State) -> bool {
         let Some((generation, rx)) = &l.server_add.flight else {
             return false;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let code_changed = l.server_add.access_request.poll();
+        #[cfg(target_arch = "wasm32")]
+        let code_changed = false;
         match rx.try_recv() {
             Ok(outcome) => {
                 let same_gen = *generation == l.connection_generation;
                 l.server_add.flight = None;
                 l.server_add.busy = false;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    l.server_add.access_request = Default::default();
+                }
                 if !same_gen {
                     return true;
                 }
@@ -119,12 +145,22 @@ pub(crate) fn poll(s: &mut State) -> bool {
             Err(TryRecvError::Closed) => {
                 l.server_add.flight = None;
                 l.server_add.busy = false;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    l.server_add.access_request = Default::default();
+                }
                 return true;
             }
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => return code_changed,
         }
     };
     match outcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        FlightOutcome::ApprovalFailed(error) => {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.server_add.error = Some(error.message_key());
+            }
+        }
         FlightOutcome::Saved => {
             if let Some(l) = s.screen.launcher_mut() {
                 l.server_add.reset();
@@ -136,6 +172,9 @@ pub(crate) fn poll(s: &mut State) -> bool {
             tls_url,
             server_name,
         } => {
+            if error == ServerError::Conflict {
+                crate::settings::invalidate_state_snapshot(s);
+            }
             if let Some(l) = s.screen.launcher_mut() {
                 l.server_add.error = Some(error.error_key());
                 l.server_add.error_server = server_name;
@@ -150,6 +189,15 @@ pub(crate) fn poll(s: &mut State) -> bool {
 }
 
 pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
+    add(s, false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn request_access(s: &mut State, _: &mut Tx) {
+    add(s, true);
+}
+
+fn add(s: &mut State, request_access: bool) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
@@ -158,6 +206,16 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
     }
     let value = l.server_add.input.text.trim().to_owned();
     if value.is_empty() {
+        return;
+    }
+    if request_access {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !secret_entry_allowed(l)
+            || codenomad_client::device_approval::https_origin(&value).is_none()
+        {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
         return;
     }
     l.server_add.error = None;
@@ -187,7 +245,8 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
             entry_url,
         } => (base_url, Some(entry_url)),
     };
-    let skip_tls_verify = pairing_entry.is_none()
+    let skip_tls_verify = !request_access
+        && pairing_entry.is_none()
         && l.server_add.tls_failed_for.as_deref() == Some(base_url.as_str())
         && l.server_add.skip_tls;
     if pairing_entry.is_some() {
@@ -200,6 +259,10 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
     let default_name = link_default_name(&base_url);
     let generation = l.connection_generation;
     let wake = l.wake.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let code = request_access.then(|| l.server_add.access_request.begin());
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    let loopback = l.pairing_loopback_base.clone();
     let (out, rx) = bounded(1);
     l.server_add.flight = Some((generation, rx));
     l.server_add.busy = true;
@@ -210,52 +273,49 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
                 Err(error) => {
                     return FlightOutcome::Failed {
                         error,
-                        tls_url: (error == ServerError::TlsError && pairing_entry.is_none())
-                            .then_some(base_url.clone()),
+                        tls_url: (!request_access
+                            && error == ServerError::TlsError
+                            && pairing_entry.is_none())
+                        .then_some(base_url.clone()),
                         server_name: pairing_entry.as_ref().map(|_| default_name.clone()),
                     };
                 }
             };
-            let mut saved_id = id.clone();
-            if let Err(error) = servers::mutate_profiles(&backend, |profiles| {
-                let current = profiles
-                    .iter()
-                    .find(|profile| profile.base_url == normalized && profile.ssh.is_none())
-                    .cloned();
-                if current
-                    .as_ref()
-                    .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
+            #[cfg(not(target_arch = "wasm32"))]
+            let pairing_entry = if let Some(code) = code {
+                match codenomad_client::runtime::until_closed(
+                    &out,
+                    super::access_request::saved_link(
+                        &normalized,
+                        code,
+                        &wake,
+                        #[cfg(all(test, feature = "test-support"))]
+                        loopback.as_deref(),
+                    ),
+                )
+                .await
                 {
-                    return Err(ServerError::Save);
+                    Some(Ok(link)) => Some(link),
+                    Some(Err(error)) => return FlightOutcome::ApprovalFailed(error),
+                    None => {
+                        return FlightOutcome::ApprovalFailed(
+                            codenomad_client::device_approval::Error::Unavailable,
+                        );
+                    }
                 }
-                let target_id = current
-                    .as_ref()
-                    .map(|profile| profile.id.clone())
-                    .unwrap_or_else(|| id.clone());
-                saved_id = target_id.clone();
-                let final_name = current
-                    .as_ref()
-                    .map(|profile| profile.name.clone())
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| default_name.clone());
-                let extra = current
-                    .as_ref()
-                    .map(|profile| profile.extra.clone())
-                    .unwrap_or_default();
-                let profile = RemoteServerProfile {
-                    id: target_id,
-                    name: final_name,
-                    base_url: normalized.clone(),
-                    skip_tls_verify,
-                    ssh: None,
-                    extra,
-                };
-                if let Some(slot) = profiles.iter_mut().find(|item| item.id == profile.id) {
-                    *slot = profile;
-                } else {
-                    profiles.push(profile);
-                }
-                Ok(())
+            } else {
+                pairing_entry
+            };
+            let profile = RemoteServerProfile {
+                id,
+                name: default_name,
+                base_url: normalized,
+                skip_tls_verify,
+                ssh: None,
+                extra: Default::default(),
+            };
+            if let Err(error) = servers::mutate_profiles(&backend, |profiles| {
+                servers::append_profile(profiles, profile.clone())
             })
             .await
             {
@@ -265,14 +325,21 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
                     server_name: None,
                 };
             }
-            if let Some(entry_url) = pairing_entry.as_deref()
-                && let Err(error) = servers::connect(&backend, &saved_id, Some(entry_url)).await
-            {
-                return FlightOutcome::Failed {
-                    error,
-                    tls_url: None,
-                    server_name: Some(link_default_name(&normalized)),
+            if let Some(entry_url) = pairing_entry.as_deref() {
+                let result = if request_access {
+                    servers::open_profile(&backend, &profile, None, Some(entry_url), None)
+                        .await
+                        .map(drop)
+                } else {
+                    servers::connect(&backend, &profile.id, Some(entry_url)).await
                 };
+                if let Err(error) = result {
+                    return FlightOutcome::Failed {
+                        error,
+                        tls_url: None,
+                        server_name: Some(profile.name),
+                    };
+                }
             }
             FlightOutcome::Saved
         }
@@ -280,6 +347,90 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
         let _ = out.send(outcome).await;
         wake();
     });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::{
+        Screen,
+        files::test_http::{Http, wait},
+        launcher::{Launcher, VersionMeta},
+    };
+    use serde_json::json;
+
+    #[test]
+    fn browse_pairing_appends_a_profile_and_connects_only_its_fresh_id() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let address = "https://docs.example.test";
+            let link = format!("{address}/remote-pair#fixture");
+            let before = json!({
+                "id": "srv-existing", "name": "Existing Docs", "baseUrl": address,
+                "skipTlsVerify": false, "lastConnectedAt": "2026-12-01T10:00:00Z"
+            });
+            let mut state = crate::init();
+            let mut launcher = Launcher::fixture();
+            launcher.connection = Some(http.backend.clone());
+            launcher.version_meta = Some(VersionMeta {
+                secret_entry_allowed: Some(true),
+                ..Default::default()
+            });
+            launcher.server_add.input = TextEdit::new(&link);
+            state.screen = Screen::Launcher(Box::new(launcher));
+            let mut rt = rune::Runtime::new(
+                state,
+                |_, _| rune::el(),
+                (100.0, 100.0),
+                rune::Env::default(),
+            );
+            rt.update(submit);
+
+            let probe = http.accept().await;
+            assert!(probe.header.starts_with("POST /api/remote-servers/probe "));
+            probe
+                .reply(200, json!({"ok": true, "normalizedUrl": address}))
+                .await;
+            let read = http.accept().await;
+            assert!(
+                read.header
+                    .starts_with("GET /api/storage/state/ui?authoritative=1")
+            );
+            read.reply(200, json!({"remoteServers": [before]})).await;
+            let patch = http.accept().await;
+            assert!(patch.header.starts_with("PATCH /api/storage/state/ui "));
+            let profiles = patch.body["remoteServers"].as_array().unwrap();
+            assert_eq!(profiles.len(), 2);
+            assert_eq!(profiles[0], before);
+            assert_eq!(profiles[1]["baseUrl"], address);
+            let id = profiles[1]["id"].as_str().unwrap().to_owned();
+            assert_ne!(id, "srv-existing");
+            let snapshot = patch.body.clone();
+            patch.reply(200, snapshot).await;
+
+            let connect = http.accept().await;
+            assert!(
+                connect
+                    .header
+                    .starts_with(&format!("POST /api/remote-servers/{id}/connect "))
+            );
+            assert_eq!(connect.body["pairingLink"], link);
+            connect.reply(200, json!({"ok": true})).await;
+            let (_, result) = rt
+                .state
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .server_add
+                .flight
+                .take()
+                .unwrap();
+            assert!(matches!(
+                wait(result.recv()).await.unwrap(),
+                FlightOutcome::Saved
+            ));
+        });
+    }
 }
 
 pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>) -> El {
@@ -358,7 +509,7 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
                 }
             }) as Box<dyn Fn(&mut State, bool, &mut Tx) + 'static>
         });
-    theme::server_add_field(
+    let field = theme::server_add_field(
         input,
         state.input.focused,
         SUBMIT_KEY,
@@ -368,5 +519,51 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
         on_submit_hold,
         error_msg.as_deref(),
         skip_tls_el,
-    )
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rune_theme_codenomad::{Space, layout::Layout};
+        let waiting = state
+            .access_request
+            .waiting_view(screen::action(&scope, |s| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.server_add.access_request.toggle_info();
+                }
+            }));
+        let action = (!state.access_request.active()
+            && secret_entry_allowed(l)
+            && codenomad_client::device_approval::https_origin(&state.input.text).is_some())
+        .then(|| {
+            crate::components::button_tx(
+                "browse-request-device-access",
+                t("remoteControl.approval.request"),
+                field_disabled,
+                screen::action_tx(&scope, request_access),
+            )
+        });
+        let cancel = state.access_request.cancellable().then(|| {
+            crate::components::button_tx(
+                "browse-cancel-device-access",
+                t("alertDialog.actions.cancel"),
+                false,
+                screen::action_tx(&scope, |s, _| {
+                    if let Some(l) = s.screen.launcher_mut()
+                        && l.server_add.access_request.cancel_wait()
+                    {
+                        l.server_add.flight = None;
+                        l.server_add.busy = false;
+                    }
+                }),
+            )
+        });
+        rune::col()
+            .full_width()
+            .separate(Space::Xs)
+            .child(field.key("browse-server-address-field"))
+            .children(waiting.map(|view| view.key("browse-device-approval-waiting")))
+            .children(cancel)
+            .children(action)
+    }
+    #[cfg(target_arch = "wasm32")]
+    field
 }

@@ -49,7 +49,7 @@ Başka bir istemci isteği sonuçlandırırsa istek buradan kaybolabilir. Zaman 
 
 1. Yerel araç kartları gizlenmiş olsa bile, ilgili konuşma dökümü içeriğinin yanında **İzin kararları** öğesini arayın.
 2. Kaynak mesajı olmayan kararlar için **Oturum izin kararları** öğesini açın.
-3. Devam etmek için **Daha fazla karar yükle** öğesini veya okuma hatasından sonra **Yeniden dene** öğesini kullanın.
+3. Bir sayfa hiç makbuz eklemese bile düğme göründüğü sürece **Daha fazla karar yükle** öğesini kullanın. Okuma hatasından sonra **Yeniden dene** öğesini kullanın.
 
 Karar kayıtları bilinen istekleri/kaynakları, doğrulanmış kararı ve mevcut gerekçe/kaynak bilgisini kaydeder. **CodeNomad'da verilen karar**, **Otomatik karar** ve **Yerel karar** gözlemlenen kaynakları ayırır; OpenCode'da sonuçlandırılmış olması bu pencerede kullanıcının tıkladığının kanıtı değildir.
 

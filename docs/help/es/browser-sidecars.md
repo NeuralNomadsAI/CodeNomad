@@ -94,9 +94,9 @@ Si no es accesible, comprueba el proceso y el puerto en el backend. Si carga el 
 
 Un SideCar es una extensión de confianza de CodeNomad, no una vista previa aislada: su página se ejecuta con el propio origen de CodeNomad, por lo que sus scripts pueden usar CodeNomad con tu acceso de sesión iniciada. Registra solo servicios cuyo código sea de tu confianza. CodeNomad no reenvía al servicio sus propias cookies de inicio de sesión, mientras que las cookies propias del servicio se conservan.
 
-El contenido directo de SideCars (`/sidecars/`) y sus WebSockets requieren HTTP de bucle local en el host. Los dispositivos emparejados pueden usar la API de registro y las [vistas previas web](remote-control.md#remote-surface) permitidas.
+Por defecto, el contenido de SideCar (`/sidecars/`) y sus WebSockets requieren una conexión de bucle local en el anfitrión. Para abrirlos desde otros dispositivos, activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el anfitrión y usa un [navegador emparejado por HTTPS directo](remote-control.md#direct-https). El registro mediante `/api/sidecars` está disponible para dispositivos emparejados y clientes directos de LAN autenticados. El contenido de las vistas previas activas (`/previews/`) está disponible mediante acceso directo por LAN con un token de capacidad válido; las vistas previas web de [Control remoto](remote-control.md#remote-surface) siguen disponibles con su token de capacidad mientras estén activadas.
 
-Mientras exploras un servidor guardado en una pestaña vacía, **Explorar** también muestra los SideCars en ejecución de ese servidor. Cada uno se abre en una pestaña como vista previa web de ese servidor: aislado en su propio origen, sin el acceso ni las cookies de CodeNomad, y nunca en el navegador del sistema. Su pestaña no se restaura tras reiniciar.
+Mientras exploras un servidor guardado en una pestaña vacía, **Explorar** muestra sus SideCars y actualiza su estado automáticamente. Puedes abrir cada SideCar cuando esté en ejecución. Se abre en una pestaña como vista previa web de ese servidor: aislado en su propio origen, sin el acceso ni las cookies de CodeNomad, y nunca en el navegador del sistema. Su pestaña no se restaura tras reiniciar.
 
 ## Ejemplo de OpenVSCode Server {#openvscode}
 

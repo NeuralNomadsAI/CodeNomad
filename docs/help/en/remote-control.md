@@ -33,17 +33,26 @@ On another desktop running CodeNomad, paste the pairing link into **Settings →
 
 To pair again, paste the new link into the connection form on the server or project row.
 
+## Add a device from a paired one {#add-device-from-paired-one}
+
+1. On the new device, open the Remote Control address or a [verified direct HTTPS address](#direct-https) in a browser, or enter it in Rune under **Browse → Server address or link**, then choose **Request access**. If Rune is at its initial connection screen, use **Server address or link**.
+2. To approve or refuse a request, use the Rune app or Rune web client on a paired device connected to the same address. Open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
+
+Only a device paired on the same connection can approve: use the same tunnel or the same direct HTTPS address on both devices. Requests expire after three minutes. Choose **Cancel** on the pairing page or in Rune to withdraw a waiting request. Keep CodeNomad open on a paired device to see the in-app notice.
+
 ## Pair over direct HTTPS {#direct-https}
 
-Pair a browser directly using one of the server's advertised non-loopback HTTPS IP addresses. Establish [certificate trust](remote-access.md#tls) in that browser first. You can create this link with the tunnel stopped.
+Devices can pair directly on a non-loopback HTTPS address listed by the server, with the tunnel stopped. [Configure trusted TLS](remote-access.md#tls) for that address on the host and client before pairing.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
-2. Under **Direct HTTPS pairing**, choose **Create HTTPS pairing link** on the row for the address you want to use.
-3. Open the link on the device, as for a tunnel link. You can click it from another page.
+2. Under **Direct HTTPS pairing**, select the certified address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
+3. Under **Connect another device**, scan the pairing QR or open the link on the intended device.
 
 The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.
 
-The device connects through the HTTPS address shown under its name in **Paired devices**, independently of the tunnel. If its credential expires, you revoke it or the pairing address changes, pair again. See [available surfaces](#remote-surface).
+Such a device connects only through its HTTPS address, never through the tunnel, and **Paired devices** shows that address under its name. Stopping Remote Control neither cancels the link nor disconnects these devices; **Revoke**, 30 days without use, the 32-device limit or removing the address from the configuration ends their access. Direct HTTPS requires a paired device. If its credential expires, is revoked, or is cleared with the site's data, pair again with a new link.
+
+See [available surfaces](#remote-surface), including the direct HTTPS exception for SideCar content. Pairing grants no loopback privileges, even through a proxy on the host.
 
 ## Manage paired devices {#paired-devices}
 
@@ -51,11 +60,11 @@ The device connects through the HTTPS address shown under its name in **Paired d
 2. Review **Paired devices** and their **Last seen** time. Each device is named after the platform and browser that paired it, such as `iPhone · Safari`.
 3. Choose **Revoke** for a device that should no longer connect. If it shows **Revocation pending**, retry **Revoke** before restarting the host.
 
-Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Invitation redemption is refused until you revoke a device.
+Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Revoke a device before using an invitation or approving a new device.
 
 Clearing site data, switching browser profiles or using private browsing can require pairing again.
 
-Changing the direct-access password does **not** revoke devices. **Stop Remote Control** disconnects the tunnel but retains the paired-device list; use **Revoke** when you want to remove authorization.
+Changing the local server password leaves device pairings in place. **Stop Remote Control** disconnects the tunnel but retains the paired-device list; use **Revoke** when you want to remove authorization.
 
 ### Re-pair without losing your place {#re-pair}
 
@@ -63,7 +72,7 @@ Changing the direct-access password does **not** revoke devices. **Stop Remote C
 2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, go to **Direct HTTPS pairing** and choose **Create HTTPS pairing link** on the original address's row.
 3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server’s connection form, paste the link in **New pairing link** and choose **Connect**. If the Android app shows **Server address or link**, you can instead scan the new QR code with the button beside that field.
 
-Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it. A direct-access password cannot recover Remote Control pairing.
+Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it.
 
 ## Availability and lifetime {#lifetime}
 
@@ -84,16 +93,15 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Surface | Through Remote Control |
 | --- | --- |
 | Normal authenticated UI, workspaces, conversations and SSE | Available to a paired device. |
-| Device access | Pair to connect. Use **Revoke** on the host to remove the device's access. Clear this browser's site data to remove its local pairing credential. Password administration and token bootstrap use the loopback HTTP listener. |
-| Remote Control status | Readable by a paired device; management is unavailable. Start/Stop, pairing creation, device list and revocation stay on the host access path. |
-| Saved servers and backend relay | Paired browsers can use or manage host-saved servers when enabled. See [saved servers](remote-access.md#saved-servers). |
-| SideCar content and WebSockets (`/sidecars/`) | Require the host's loopback HTTP listener. A saved server's SideCar can open as a [web preview](browser-sidecars.md#register-sidecar) when supported. |
-| SideCar registration (`/api/sidecars`) | Available to paired devices. |
+| Password sign-in, password changes, local token bootstrap | Host loopback only. Devices authenticate by pairing. |
+| Remote Control status | Paired devices can read the status and see paired devices and pending access requests for their tunnel or direct HTTPS address. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
+| Saved servers and backend relay | Paired clients can use and manage host-saved servers when the feature and host capabilities allow it. See [saved servers](remote-access.md#saved-servers). |
+| Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
+| SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |
+| SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
 | Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
-
-The direct HTTPS listener enforces the same host-only boundaries for passwords, SideCar content and Remote Control management.
 
 ## Relay and privacy {#relay-privacy}
 

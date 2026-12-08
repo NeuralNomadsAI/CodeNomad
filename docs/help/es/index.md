@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Ajustes y ventanas | Ajustes nativos y varias ventanas de escritorio | Ajustes integrados | Ajustes integrados en móvil y web; ventana nativa en escritorio |
 | Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
 | Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
-| Autenticación | Sesión local gestionada o contraseña | Contraseña o token en HTTP de bucle local; emparejamiento en HTTPS | Enlace de emparejamiento; Android también escanea el código QR |
+| Autenticación | Inicialización local o sesión con contraseña | Contraseña en el bucle local del anfitrión; [vinculación por HTTPS directo](remote-control.md#direct-https) desde otro dispositivo | [Vinculación por enlace o QR](mobile.md#connect) mediante Control remoto o HTTPS directo |
 | Instalación y actualizaciones | App nativa con actualizaciones firmadas | Aplicación web servida por `codenomad-rs` | APK Android `arm64` con actualización integrada, app iPhone/iPad instalada manualmente o navegador móvil |
 
 Consulta las limitaciones en [Vistas previas y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [Acceso móvil](mobile.md). Las rutas de los proyectos se resuelven en el anfitrión conectado.

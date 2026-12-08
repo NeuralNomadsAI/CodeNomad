@@ -68,7 +68,7 @@ Après rechargement avec la restauration activée, les onglets distants conserve
 
 Un onglet temporaire intact, sans conversation, fichier ni brouillon non envoyé, est supprimé discrètement à la fermeture. Les onglets temporaires ouverts participent à la restauration normale au démarrage.
 
-La suppression est refusée si une conversation est active ou si le dossier est ouvert dans un autre onglet/une autre fenêtre. Arrêtez l’exécution et fermez d’abord les autres vues. En cas d’échec, l’espace reste temporaire : résolvez le problème signalé et réessayez plutôt que de supprimer manuellement un répertoire parent.
+La suppression est refusée si une conversation est active ou si le dossier est ouvert dans un autre onglet/une autre fenêtre. Arrêtez l’exécution et fermez d’abord les autres vues. Si le dossier n’a pas pu être supprimé, résolvez le problème signalé puis réessayez. L’écriture du registre peut échouer après la suppression du dossier et de l’entrée de l’espace de travail ; il ne reste alors plus d’espace sur lequel réessayer.
 
 ## Sélectionner ou créer un worktree {#select-create-worktree}
 

@@ -1,53 +1,41 @@
-# Rune Switchover and Rollback Procedure
-
-Branch topology, release gates, and rollback procedure for CodeNomad 2.0.0 (`codenomad-rune` and `codenomad-rs`) on `dev` and `main`, with the Tauri/Electron/Node codebase archived on `legacy`.
+# Rune Release Workflow
 
 ## Branch Topology
 
 | Branch | Role |
 |---|---|
-| `main` | Stable Rune + `codenomad-rs` releases (`vX.Y.Z`) and public help site (`help-pages.yml`) |
-| `dev` | Active Rust/Rune development; nightly and manual `vX.Y.Z-dev-*` prereleases (`dev-release.yml`) |
-| `legacy` | Read-only archive of the 1.3.x Tauri/Electron/Node branch (`pre-rune-cutover-dev` snapshot) |
+| `dev` | Development and PR target. [`dev-release.yml`](../.github/workflows/dev-release.yml) packages previews (`vX.Y.Z-dev-*`) on the nightly schedule and on manual runs. This branch is also eligible for manual Rune stable releases. |
+| `main` | Stable releases (`vX.Y.Z`) and the public help site. **Release Binaries** starts on pushes to this branch. |
+| `legacy` | CodeNomad 1.x maintenance base. |
+
+Before 2.0 promotion, `main` carries 1.3.0. Its release workflow specifies `@neuralnomads/codenomad` and uses `rust` as the Rune build source when unified Rune builds are enabled; `rust` is absent on origin. **Publish help** deploys the catalogue from `main`, which includes 1.x assets.
+
+The 2.0 workflows and download catalogue on `dev` take effect on `main` with promotion. [`reusable-release.yml`](../.github/workflows/reusable-release.yml) creates the draft and calls [`reusable-rune-release.yml`](../.github/workflows/reusable-rune-release.yml) with `publish_release: false` to assemble, sign and upload artifacts. The wrapper's `publish-release` job verifies the uploaded assets, including both updater manifest files for stable releases, then publishes the draft. See [release deliverables](../BUILD.md#release-workflows-and-deliverables).
+
+The separate [**Rune Stable Release** workflow](../.github/workflows/rune-release.yml) uses the manually dispatched commit, including a dispatch on `dev`, and publishes `rune-vX.Y.Z`. Its `include_android` input can omit the APK from that manual release.
 
 ## Pre-Release Gates
 
-Verify every gate before merging `dev` into `main`:
+Have an author listed in the repository variable `ALLOWED_NON_DEV_PR_ACTORS` open every promotion, revert and corrective PR to `main`. [Restrict Non-Dev PRs](../.github/workflows/restrict-non-dev-prs.yml) closes PRs from other authors.
 
-1. **Pre-release green on `dev`**: `dev-release.yml` publishes a complete `vX.Y.Z-dev-*` prerelease containing all 5 Rune Desktop packages, Android arm64 APK, unsigned iPhone `.ipa`, all 5 standalone `CodeNomad-Server-*` archives, `latest-rune.json`, and `latest-rune.json.sig`.
-2. **CI green across hosts**: `rune-native.yml` (Windows, macOS, Linux), `rune-ios.yml`, and `pr-build.yml` (`tests-server-rs`, `tests-release-version`) pass on `dev`.
-3. **Public help verified**: `node scripts/test-help.mjs` passes across all 10 locales, and `.github/workflows/help-pages.yml` publishes from `main`.
-4. **Updater and shutdown continuity verified**: installed Rune desktop builds (`Preview` and `Stable` channels) and `codenomad-rs --upgrade` accept `vX.Y.Z` / `vX.Y.Z-dev-*` tags carrying `latest-rune.json` + `.sig`, and desktop shutdown returns `CODENOMAD_SHUTDOWN_STATUS:complete` with exit code `0` and zero residual processes.
+Before promoting changes to `main`:
 
-## Cutover Sequence (1.3.0 to 2.0.0)
+1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the Android APK, any enabled iOS asset and `latest-rune.json` with its signature.
+2. Verify the Preview APK against the intended release signing certificate using `apksigner verify --print-certs`. The `main` **Release Binaries** workflow requires a release-signed Android APK and access to all four secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+3. Verify workspace manifest and lockfile versions with `node scripts/test-release-workspace-version.mjs` from the release checkout root. Check the applicable desktop, server and iOS checks ([Rune CI](../.github/workflows/rune-native.yml), [PR checks](../.github/workflows/pr-build.yml), [iOS CI](../.github/workflows/rune-ios.yml)) and the [multilingual help validation](USER_HELP.md#build-and-check).
+4. Verify the signed desktop Preview offer and use `codenomad-rs upgrade preview --check` for the standalone server offer. Confirm desktop shutdown reports `CODENOMAD_SHUTDOWN_STATUS:complete`, exits successfully and leaves no CodeNomad-owned child processes. The shared OpenCode daemon stays running.
 
-1. **Snapshot and archive `dev` into `legacy`**:
-   ```sh
-   git fetch origin --prune --tags
-   git tag -a pre-rune-cutover-dev origin/dev -m "Snapshot of dev before Rune 2.0.0 cutover"
-   git push origin pre-rune-cutover-dev
-   git push origin origin/dev:refs/heads/legacy
-   ```
-2. **Promote `rust` into `dev` preserving history (no squash)**:
-   - Verify `git log origin/rust..origin/dev` is empty.
-   - Merge `origin/rust` into `dev` with a merge commit (`git merge --no-ff origin/rust`) and protect `legacy` against pushes and deletion.
-3. **Update `dev` for 2.0.0 Rune-only workflows, version, and public help**:
-   - Bump workspace version to `2.0.0` and point `release.yml`, `reusable-release.yml`, `dev-release.yml`, `reusable-rune-release.yml`, `rune-alpha-release.yml`, `rune-native.yml`, `rune-ios.yml`, and `pr-build.yml` at `dev`/`main` Rune-only builds.
-   - Update `docs/help/` across all 10 locales (`downloads.json`, `download.md`, `remote-access.md`, `voice.md`, `security.md`, `desktop.md`, `browser-sidecars.md`) and help scripts to publish Rune Desktop, Android, and standalone `CodeNomad-Server-*` downloads.
-4. **Post-cutover verification**:
-   - Trigger one manual `dev-release.yml` run on `dev` and verify every uploaded asset, updater manifest signature, and clean in-app update check on Windows, macOS, and Linux.
+## Promote 2.0 to Stable
+
+1. Confirm the selected `dev` commit has passed the gates and its `package.json` sets version `2.0.0`. Record the current `main` commit and stable release as recovery targets.
+2. Use GitHub’s **Create a merge commit** option for the `dev` → `main` release PR so the `dev` commits are in `main`’s ancestry. The push to `main` starts **Release Binaries** for `v2.0.0`.
+3. After the stable release is public, verify the expected assets, signed manifests and public help download links. From older installations with the updater key, verify the desktop Stable offer and run `codenomad-rs upgrade stable --check` for the standalone offer.
 
 ## Rollback Procedure
 
-If a blocking regression appears after cutover:
-
-1. **Freeze releases**: cancel any in-progress `release.yml` or `dev-release.yml` run.
-2. **Restore `dev` to `pre-rune-cutover-dev`**:
-   ```sh
-   git fetch origin --tags
-   git push --force-with-lease origin pre-rune-cutover-dev:refs/heads/dev
-   ```
-   *(If branch protection blocks force-push on `dev`, revert the cutover merge commit via a standard PR so `dev` matches `pre-rune-cutover-dev` identically.)*
-3. **Verify recovery**:
-   - Confirm `git diff pre-rune-cutover-dev origin/dev` is empty.
-   - Because `main` and `help-pages.yml` advance only on explicit release PR merges, stable releases and the public download site remain on the previous `main` commit unless a release PR was merged; in that case, publish a hotfix from `legacy` or revert the release PR on `main`.
+1. Pause further stable promotions. Disable **Release Binaries** in GitHub Actions before merging a revert, and cancel any in-progress release jobs for the affected commit. Check whether its draft was published.
+2. Restore the last known-good `main` tree through a PR that reverts the promotion merge commit with the `main` parent as the mainline (`git revert -m 1 <promotion-merge>`). Keep **Release Binaries** disabled: a revert push can start a release run and reuse a tag derived from the restored `package.json`. If it already started, cancel that run and check its selected release. Keep released tags and artifacts immutable.
+3. If the affected release is public, decide which feeds to withdraw it from. Marking it as a prerelease withdraws it from Stable while leaving it eligible on Preview and Alpha. For all-feed withdrawal, remove it from the public release listing.
+4. For a release-signed Windows installer, check the affected version in [WinGet](https://github.com/microsoft/winget-pkgs) under `WINGET_RUNE_PACKAGE_IDENTIFIER` (default: `NeuralNomadsAI.CodeNomadRune`). GitHub release withdrawal leaves that listing in place. If withdrawing the version from WinGet, close any pending submission or, if merged, submit a PR removing that version’s manifest files and verify the updated WinGet source.
+5. After withdrawal, run [**Publish help**](USER_HELP.md#publish-on-github-pages) manually from `main` so Pages links to the newest remaining complete release. Verify the resulting download links and offers on the affected feeds.
+6. Prepare the corrective PR on a branch from the reverted `main`. The promotion merge keeps the original `dev` commits in `main`’s ancestry, so revert the rollback commit there before merging subsequent fixes from `dev`, or recreate the intended changes and fixes as new commits. Verify the resulting tree at a new version, then re-enable **Release Binaries** before merging the corrective PR. Already-updated installations can take that release or use their installation-specific rollback.

@@ -8,7 +8,7 @@ Arbeiten Sie in der Android- oder iPhone/iPad-App oder im mobilen Browser weiter
 2. Fügen Sie zur Kopplung den Link des Hosts unter **Serveradresse oder -link** ein oder scannen Sie seinen QR-Code mit der Schaltfläche daneben. Die QR-Schaltfläche funktioniert auch beim erneuten Koppeln.
 3. Öffnen Sie zum Aktualisieren **Einstellungen → Info → Updates** (oder nutzen Sie den Update-Hinweis in der App) und wählen Sie bei einer neueren signierten Version **Installieren und neu starten**. Erlauben Sie CodeNomad beim ersten Mal, Apps zu installieren, wenn Android danach fragt; ab Android 12 werden spätere Updates in der Regel ohne Bestätigung installiert. Manche Telefone, etwa Xiaomi mit HyperOS, öffnen stattdessen den Android-Installer, der jedes Update bestätigen lässt. Nach der Installation wird die App geschlossen; öffnen Sie sie erneut.
 
-Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichten nutzen den nativen Android-Systemdateiauswahldialog (Storage Access Framework). Eingebettete Web-Vorschauen und SideCars werden in einer Android WebView geöffnet. Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sowie Systembenachrichtigungen sind in der Android-App nicht verfügbar; In-App-Benachrichtigungen und Verlauf bleiben verfügbar.
+Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichten nutzen den nativen Android-Systemdateiauswahldialog (Storage Access Framework). Eingebettete Web-Vorschauen öffnen sich in einer Android WebView. Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sowie Systembenachrichtigungen sind in der Android-App nicht verfügbar; In-App-Benachrichtigungen und Verlauf bleiben verfügbar.
 
 ## iPhone- und iPad-App {#ios-app}
 
@@ -22,11 +22,12 @@ Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet 
 
 Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen → Server** verfügbar. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
-1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung** und wählen Sie **Fernsteuerung starten**.
-2. Tippen Sie in der Android-App auf die QR-Scanner-Schaltfläche neben **Serveradresse oder -link**, um den Kopplungs-QR-Code zu scannen. Im mobilen Browser scannen Sie den QR-Code mit Ihrem Gerät und öffnen den Link im Browser, den Sie weiterverwenden möchten.
-3. Richten Sie im privaten LAN den [Direktzugriff](remote-access.md) ein und öffnen Sie den [direkten HTTPS-Kopplungslink](remote-control.md#direct-https) mit seiner IP in einem Browser, der der erzeugten lokalen CA vertraut. Verwenden Sie für native Apps den Fernsteuerungstunnel.
+1. Öffnen Sie auf dem Host **Einstellungen** → **Remote-Zugriff** → **Fernsteuerung**. Wählen Sie **Fernsteuerung starten** oder [aktivieren Sie den Direktzugriff](remote-access.md#enable-direct-access), wählen Sie unter **Direkte HTTPS-Kopplung** eine erreichbare **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
+2. Verwenden Sie in der Android-App den Scanner neben **Serveradresse oder -link**. Auf Android und iOS können Sie dort auch den Link einfügen. Für den Browser scannen Sie den QR-Code mit der Kamera oder öffnen den Link im Browser, den Sie weiter nutzen möchten.
 
-Direktes HTTPS braucht eine erreichbare Adresse und ein vertrauenswürdiges Zertifikat. Nach der Kopplung öffnen Sie den gespeicherten Server oder dieselbe HTTPS-Adresse erneut. Dabei wird die gespeicherte Kennung verwendet. Ist sie weg oder abgelaufen, [koppeln Sie erneut](remote-control.md#re-pair).
+Für den Direktzugriff müssen die gewählte Adresse erreichbar und ihr HTTPS-Zertifikat vertrauenswürdig sein. Wenn Sie Websitedaten löschen oder das Browserprofil wechseln, [koppeln Sie erneut](remote-control.md#re-pair).
+
+Für ein weiteres Gerät kannst du [von einem gekoppelten Gerät aus Zugriff anfragen](remote-control.md#add-device-from-paired-one).
 
 ## CodeNomad zum Startbildschirm hinzufügen {#install-pwa}
 
@@ -55,9 +56,9 @@ Das Eingabefeld behält Agent, Modell und Denken in der Fußzeile. Seine Größe
 | Projekte, Unterhaltungen, Dateien und Berechtigungen | Arbeiten auf dem verbundenen Backend-Host. Dateianhänge und das Speichern von Downloads oder Diagnosen nutzen die native Android-Dateiauswahl (Storage Access Framework); Projektreferenzen werden auf dem Host aufgelöst. | Arbeiten auf dem verbundenen Backend-Host unter dessen Zugriffskontrollen. Geräteanhänge werden vom Telefon hochgeladen; Projektreferenzen auf dem Host aufgelöst. |
 | Kopplung und Updates | Integrierter QR-Scanner neben **Serveradresse oder -link**; signierte APK-Updates über **Einstellungen → Info → Updates → Installieren und neu starten**. | Kopplung über Systemkamera/Link; UI-Updates kommen direkt vom verbundenen Host. |
 | Browser-Vorschau | Eingebettete Android-WebView-Vorschau (ohne Desktop-Browserautomatisierung oder Viewport-Vorlagen). | Iframe-Fallback des Browsers (nur Abmessungen; keine nativen Gastbrowserfähigkeiten). |
-| SideCar-Inhalte und WebSockets | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). |
-| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage und Benachrichtigungen hängen von Browser, System, sicherem Kontext und Berechtigungen ab. |
-| Arbeitsbereich | Nutzt den verbundenen Host. | Nutzt den verbundenen Host, auch über eine Startbildschirm-Verknüpfung. |
+| SideCar-Inhalte und WebSockets | Nur über Loopback auf dem Host. | Über Loopback auf dem Host oder über direktes HTTPS mit [Freigabe auf dem Host](browser-sidecars.md#register-sidecar). |
+| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage, Benachrichtigungen und Installationsaufforderung hängen von Browser-/OS-Unterstützung, sicherem Kontext und Benutzerrechten ab. |
+| Native Desktop-Fenster und Offline-Arbeit | Kein lokales Backend, keine Desktop-Fenster und kein Offline-Arbeitsbereich; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. | Werden nicht durch PWA-Installation bereitgestellt. Statische Oberflächendateien können im Cache liegen, Dokumente und API-Antworten sind aber kein Offline-Arbeitsbereich. |
 
 Halten Sie den Server erreichbar und prüfen Sie vor einem erneuten Versuch, ob die Aktion abgeschlossen wurde. Ein eigenständiger Server läuft nach Schließen des Browsers weiter. Beenden der Desktop-App samt Server unterbricht die Fernsteuerung bis zum nächsten Start.
 

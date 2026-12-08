@@ -20,6 +20,7 @@ async fn read(
     State(app): State<Shared>,
     channel: Option<Extension<tls::Channel>>,
     browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
+    device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
@@ -44,14 +45,22 @@ async fn read(
     {
         caps.push(json!("temporary-workspaces"));
     }
-    if channel.is_some() {
-        (meta["localRequest"], meta["sidecarsAllowed"]) = (json!(false), json!(false));
+    if let Some(Extension(channel)) = &channel {
+        meta["localRequest"] = json!(false);
+        meta["sidecarsAllowed"] =
+            json!(browser.is_some() && crate::auth::remote::direct_sidecars_allowed(&app, channel));
         let servers = browser.is_some() && crate::previews::backend::enabled(&app);
         (meta["serversUsable"], meta["serversManageable"], meta["secretEntryAllowed"]) =
             (json!(servers), json!(servers), json!(servers));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
         }
+    }
+    if device.is_some()
+        && channel.as_ref().is_some_and(|channel| crate::auth::devices::approval::enabled(&app, &channel.0))
+        && let Some(capabilities) = meta["capabilities"].as_array_mut()
+    {
+        capabilities.push(json!("device-approval"));
     }
     Json(meta)
 }

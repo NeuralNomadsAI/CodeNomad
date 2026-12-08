@@ -8,8 +8,8 @@ Zugriff auf CodeNomad kann über OpenCode Arbeit auf dem Backend-Host ausführen
 | --- | --- |
 | `--password` oder `CODENOMAD_SERVER_PASSWORD` | Laufzeitüberschreibung für diesen Backend-Prozess. Bei jedem Start erneut nötig; nicht gespeichert. Übersteuert die verwaltete Passwortdatei. |
 | In Einstellungen gesetztes Passwort | Speichert einen gesalzenen scrypt-Hash in `auth.json` neben der aktiven Konfigurations-YAML. Bei späteren Starts ohne Laufzeitüberschreibung verwendet. |
-| `--generate-token` | Gibt einen 60 Sekunden gültigen Token für eine einmalige lokale Erstanmeldung aus. |
-| Gerätekopplung | Eigene Gerätekennung für [Fernsteuerung und direktes HTTPS](remote-control.md#direct-https). |
+| `--generate-token` | Aktiviert lokale einmalige Ersteinrichtung; ausgegebenes Token gilt 60 Sekunden. Kein wiederverwendbares API-Token und kein Fernsteuerungslink. |
+| Gerätekopplung | Für andere Geräte erforderlich, direkt über HTTPS oder per [Fernsteuerung](remote-control.md). |
 
 Der Standardbenutzername lautet `codenomad`. Die Authentifizierungsdatei behält ihren Benutzernamen. Der eigenständige Server erfordert ein Kennwort, einen Starttoken, `--remote-control` oder ausdrücklich deaktivierte lokale Authentifizierung. Mit `serve --remote-control` ohne Kennwort ist der Tunnel nach der Kopplung nutzbar. Ergänzen Sie `--generate-token` zur Verwaltung per Loopback.
 
@@ -19,7 +19,7 @@ Bevorzugen Sie geschützte Umgebungs-/Dienstgeheimnisse gegenüber Passwörtern 
 
 1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. Öffnen Sie auf dem Backend-Rechner `/auth/token` an der ausgegebenen **Local Connection URL** und übermitteln Sie den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Teilen Sie diese Ausgabe nicht.
-3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Server-Passwort**.
+3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort (nur auf diesem Computer)**.
 4. Wählen Sie **Passwort festlegen**, füllen Sie **Neues Passwort** und **Passwort bestätigen** mit mindestens acht Zeichen aus und wählen Sie **Passwort speichern**.
 5. Lassen Sie beim nächsten Start `--generate-token` weg und nutzen Sie das Kennwort über Loopback-HTTP. Für Fernzugriff über HTTPS richten Sie [TLS und Kopplung](remote-access.md) ein.
 
@@ -33,9 +33,9 @@ Wenn die Desktop-App den lokalen Server ohne Kennwort gestartet hat, erneuert si
 
 Die lokale Kennwortanmeldung erstellt eine Sitzung im Arbeitsspeicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen). Ein Serverneustart macht diese Sitzungen ungültig. Melden Sie sich bei Aufforderung an Ort und Stelle neu an. Das Cookie gilt sieben Tage lang und bleibt bei einem Browserneustart erhalten.
 
-Ein erfolgreicher Kennwortwechsel am Host widerruft alle lokalen Kennwortsitzungen dieses Benutzers, auch die aktuelle; melden Sie sich erneut an. Sitzungen verfallen nach 24 Stunden ohne authentifizierte Anfragen oder sieben Tagen ab Erstellung. `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` nehmen vor dem Serverstart positive ganze Sekunden an. Für gekoppelte Geräte wählen Sie [**Widerrufen** auf dem Host](remote-control.md#paired-devices).
+Abmelden widerruft die aktuelle lokale Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
 
-LAN-HTTPS und der Tunnel erfordern ein an die Adresse gekoppeltes Gerät. Nutzen Sie Loopback-HTTP für Kennwörter, Fernsteuerungsverwaltung und direkte SideCar-Inhalte. Siehe [akzeptierte HTTPS-Adressen](remote-access.md#upgrading). Siehe [Verfügbare und nicht verfügbare Oberflächen](remote-control.md#remote-surface).
+Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-https). Änderungen aus dem Browser erfordern den passenden HTTPS-`Origin`. Passwortänderungen, Fernsteuerungsverwaltung, Proxy-Werkzeuge für separate Fenster und SideCars werden auf dem Loopback-Host verwaltet. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCars für über direktes HTTPS gekoppelte Browser frei. Aktivieren Sie sie nur, wenn diese Nutzer Ihre SideCar-Dienste verwenden dürfen. Ein Proxy mit Zugriff auf den HTTP-Listener über Loopback hat Host-Rechte und benötigt eigene Zugriffskontrollen. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
 
 Bei Kompromittierungsverdacht:
 
@@ -48,9 +48,11 @@ Siehe [Fernsteuerung](remote-control.md) für das Ablaufdatum nach 30 Tagen Inak
 
 ## Transport und Listenerfreigabe schützen {#transport}
 
-Verwenden Sie vertrauenswürdiges HTTPS für Fernzugriff. HTTP bindet an `127.0.0.1`; halten Sie es lokal oder nutzen Sie einen authentifizierten verschlüsselten Tunnel.
+Verwenden Sie für direkten Fernzugriff vertrauenswürdiges HTTPS. Unverschlüsseltes HTTP bleibt auf Loopback beschränkt; Geräte im LAN oder VPN koppeln sich über HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` behandelt lokale Anfragen als authentifiziert. Wer den Port erreicht, erhält ohne Zugangsdaten Zugriff. Beide HTTPS-Wege erfordern weiterhin eine Kopplung. Siehe [Listener-Bindungsmatrix](remote-access.md#binding-matrix).
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Wer diesen Listener erreichen kann, auch über einen Reverse-Proxy, kann ihn ohne Passwort nutzen. Lassen Sie die Passwortauthentifizierung aktiviert, solange nicht jeder Zugriffsweg geschützt ist. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät.
+
+Siehe [Vertrauenswürdiges TLS konfigurieren](remote-access.md#tls). Beheben Sie Zertifikatsfehler niemals durch deaktivierte Prüfung.
 
 **`CODENOMAD_SKIP_AUTH=false` lässt die Authentifizierung aktiviert, sofern `--dangerously-skip-auth` nicht angegeben wird.** `1`, `true`, `yes` oder `on` aktivieren die Authentifizierungsumgehung; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie eine nicht gesetzte Variable lassen sie aus. Jeder andere Wert verhindert den Serverstart, auch mit dem CLI-Flag. Das Flag hat Vorrang vor einem gültigen Aus-Wert; siehe [CLI-Referenz](server.md#cli-reference).
 

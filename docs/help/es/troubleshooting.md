@@ -68,11 +68,10 @@ Las contraseñas de ejecución deben proporcionarse en cada inicio del backend; 
 
 ## Emparejamiento de Control remoto {#pairing}
 
-1. En el anfitrión, abre **Configuración → Acceso remoto** y comprueba que Control remoto esté en ejecución.
-2. Crea un enlace de emparejamiento nuevo y ábrelo en el dispositivo previsto antes de que caduque.
-3. Si el cliente muestra **Vincular de nuevo este dispositivo**, empareja desde el anfitrión y selecciona después **Comprobar conexión** en el cliente.
+1. En el anfitrión, crea otro enlace para la conexión original ([Control remoto](remote-control.md#start-and-pair) o [HTTPS directo](remote-control.md#direct-https)). Escanea el QR o abre el enlace en el dispositivo previsto antes de que caduque.
+2. Si el cliente muestra **Vincular de nuevo este dispositivo**, empareja desde el anfitrión y selecciona después **Comprobar conexión** en el cliente.
 
-Los enlaces de emparejamiento son de un solo uso y corta duración; la contraseña de acceso directo no los sustituye. Las credenciales de dispositivo revocadas o caducadas por inactividad requieren emparejar de nuevo. Cerrar la última ventana de escritorio detiene su backend y, por tanto, Control remoto; un servicio activado se reanuda en el siguiente inicio de la aplicación. Consulta [Control remoto](remote-control.md) para las superficies exclusivas del anfitrión no disponibles y la revocación.
+Las credenciales de dispositivo revocadas o caducadas por inactividad requieren emparejar de nuevo. Cerrar la última ventana de escritorio detiene su backend y, por tanto, Control remoto; un servicio activado se reanuda en el siguiente inicio de la aplicación. Consulta [Control remoto](remote-control.md) para las superficies exclusivas del anfitrión no disponibles y la revocación.
 
 ## Estado de proveedores, plugins y extensiones {#providers-and-addons}
 

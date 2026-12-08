@@ -94,9 +94,9 @@ Windows のモバイルプリセットはプレビューに Android/Chromium の
 
 SideCar はサンドボックス化されたプレビューではなく、CodeNomad の信頼された拡張です。そのページは CodeNomad 自身のオリジンで動作するため、スクリプトはサインイン済みのアクセス権で CodeNomad を利用できます。コードを信頼できるサービスだけを登録してください。CodeNomad は自身のサインイン Cookie をサービスへ転送しませんが、サービス自身の Cookie は保持されます。
 
-SideCar の直接コンテンツ (`/sidecars/`) と WebSocket には、ホストのループバック HTTP が必要です。ペアリング済み端末は登録 API と、ホストが許可する [Web プレビュー](remote-control.md#remote-surface)を使えます。
+既定では、SideCar のコンテンツ（`/sidecars/`）と WebSocket にはホスト上のループバック接続が必要です。他の端末から開くには、ホストで **設定 → SideCar** の **HTTPS で SideCar を開く** をオンにし、[直接 HTTPS でペアリングしたブラウザー](remote-control.md#direct-https)を使います。`/api/sidecars` による登録は、ペアリング済み端末と認証済みの LAN 直接接続クライアントで利用できます。有効なケイパビリティトークンがあれば、アクティブなプレビューのコンテンツ（`/previews/`）は LAN からの直接アクセスで利用できます。[リモートコントロール](remote-control.md#remote-surface)の Web プレビューは、有効な間、ケイパビリティトークンで利用できます。
 
-空のタブで保存済みサーバーを参照しているとき、**参照** にはそのサーバーで実行中の SideCar も表示されます。開くと、そのサーバーの Web プレビューとしてタブに表示されます。独自のオリジンで分離され、CodeNomad のアクセス権や Cookie は持たず、システムのブラウザーでは開きません。このタブは再起動後に復元されません。
+空のタブで保存済みサーバーを参照しているとき、**参照** にはそのサーバーの SideCar が表示され、状態は自動で更新されます。実行中になった SideCar は、そのサーバーの Web プレビューとしてタブで開けます。独自のオリジンで分離され、CodeNomad のアクセス権や Cookie は持たず、システムのブラウザーでは開きません。このタブは再起動後に復元されません。
 
 ## OpenVSCode Server の例 {#openvscode}
 

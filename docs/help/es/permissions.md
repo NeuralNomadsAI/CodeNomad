@@ -49,7 +49,7 @@ Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Tras un tiem
 
 1. Busca **Decisiones de permisos** junto al contenido asociado de la transcripción, incluso cuando las tarjetas nativas de herramientas estén ocultas.
 2. Para decisiones sin mensaje de origen, abre **Decisiones de permisos de la sesión**.
-3. Usa **Cargar más decisiones** para continuar o **Reintentar** tras un fallo de lectura.
+3. Usa **Cargar más decisiones** mientras aparezca el botón, aunque una página no añada comprobantes. Usa **Reintentar** tras un fallo de lectura.
 
 Los comprobantes registran las solicitudes/recursos conocidos, la decisión confirmada y el motivo/procedencia disponibles. **Decisión en CodeNomad**, **Decisión automática** y **Decisión nativa** distinguen los orígenes observados; una resolución nativa no demuestra que alguien hiciera clic en esta ventana.
 

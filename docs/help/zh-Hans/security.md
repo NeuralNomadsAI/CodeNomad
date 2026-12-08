@@ -8,8 +8,8 @@
 | --- | --- |
 | `--password` 或 `CODENOMAD_SERVER_PASSWORD` | 该后端进程的运行时覆盖值。每次启动需重新提供；不持久保存。覆盖受管理密码文件。 |
 | 在设置中设定的密码 | 将加盐 scrypt 哈希持久保存在活动 YAML 配置旁的 `auth.json` 中。后续启动无运行时覆盖时使用。 |
-| `--generate-token` | 打印有效期为 60 秒的令牌，供一次本地初始化登录使用。 |
-| 设备配对 | [远程控制与直接 HTTPS](remote-control.md#direct-https) 使用单独的设备凭据。 |
+| `--generate-token` | 启用本地一次性初始化；打印的令牌有效 60 秒。它不是可复用 API 令牌或远程控制链接。 |
+| 设备配对 | 其他设备必须配对，通过直接 HTTPS 或[远程控制](remote-control.md)连接。 |
 
 默认用户名为 `codenomad`。身份验证文件保留其用户名。独立服务器启动需要密码、初始化令牌、`--remote-control` 或显式跳过本地验证。无密码运行 `serve --remote-control` 时，需配对设备才能使用隧道；如需通过环回地址管理主机，再加上 `--generate-token`。
 
@@ -19,7 +19,7 @@
 
 1. 在本地启动，不提供运行时密码覆盖。若想先通过回环地址初始化而不配置证书，使用 `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`。
 2. 在后端机器上，打开打印的 **Local Connection URL** 下的 `/auth/token`，提交 `CODENOMAD_BOOTSTRAP_TOKEN:` 后打印的值。不要共享该输出。
-3. 打开**设置 → 远程访问 → 直接访问（局域网，高级） → 服务器密码**。
+3. 打开**设置 → 远程访问 → 直接访问（局域网，高级） → 服务器密码（仅本机）**。
 4. 选择**设置密码**，填写至少八个字符的**新密码**和**确认密码**，然后选择**保存密码**。
 5. 下次启动时省略 `--generate-token`，在环回 HTTP 上使用保存的密码。远程 HTTPS 需要配置 [TLS 和设备配对](remote-access.md)。
 
@@ -31,16 +31,16 @@
 
 如果桌面应用启动的本地服务器未设置密码，应用会就地续订过期的本地会话。草稿会保持打开。请在重试操作前检查其结果。
 
-本地密码登录创建内存会话以及 `codenomad_session` Cookie（或使用配置的名称）。服务器重启会使这些会话失效。收到提示后请在原页面重新登录。Cookie 有效期为七天，重启浏览器后仍会保留。
+本机登录会创建不透明的后端内存会话和 `codenomad_session` cookie（或配置的 cookie 名）。cookie 为 `HttpOnly`、`SameSite=Lax`，作用域为 `/`，通过 HTTPS 签发时标记为 `Secure`。Cookie 保留七天，重启浏览器后仍在；后端重启使内存会话失效。收到提示时请就地重新认证，而非重发失败的修改操作。
 
-在主机上成功修改密码会撤销该用户的所有本地密码会话，包括当前会话；请重新登录。会话在 24 小时没有经过身份验证的请求，或创建满七天后过期。若需调整，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒。对于已配对设备，请[在主机选择 **撤销**](remote-control.md#paired-devices)。
+退出登录会撤销当前本机会话。在主机成功更改密码会撤销该用户的所有本机会话，包括当前会话；请重新登录。会话在 24 小时没有经过认证的请求后，或创建七天后过期。要调整期限，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒。远程控制设备需单独撤销。
 
-局域网 HTTPS 和远程控制隧道都要求设备与对应地址配对。请使用环回 HTTP 修改密码、管理远程控制和直接访问 SideCar 内容。参阅[接受的 HTTPS 地址](remote-access.md#upgrading)。参阅[可用和不可用界面](remote-control.md#remote-surface)。
+直接 HTTPS 要求使用[已配对的浏览器](remote-control.md#direct-https)，浏览器发出的修改请求还须提供匹配的 HTTPS `Origin` 请求头。密码更改、远程控制管理、独立窗口的代理工具和 SideCars 由主机通过回环连接管理。主机的**通过 HTTPS 打开 SideCars**设置会向通过直接 HTTPS 配对的浏览器开放 SideCars；仅在这些用户获准使用你的 SideCar 服务时开启。能访问回环 HTTP 监听器的代理具有主机权限，须自行实施访问控制。有关管理服务器和安全输入凭据，请参阅[保存远程服务器](remote-access.md#saved-servers)。
 
 怀疑被入侵时：
 
 1. 限制网络暴露并在主机设置新密码，或更改运行时秘密并重启。
-2. 重启后端，使现有直接会话失效。
+2. 重启后端，使现有本机会话失效。
 3. 在**远程控制 → 已配对设备**下单独**撤销**未知设备。需要立即切断整条访问路径时，停止远程控制。
 4. 检查受影响的文件、提供商账户和 OpenCode 活动，并核对访问被切断之前已获准执行的工作所产生的更改。
 
@@ -48,9 +48,11 @@
 
 ## 保护传输和监听器暴露 {#transport}
 
-远程访问请使用受信任的 HTTPS。HTTP 监听 `127.0.0.1`；请将其保留为本地访问，或通过经过身份验证的加密隧道传输。
+直接远程访问请使用受信任的 HTTPS。明文 HTTP 仅限回环连接；局域网或 VPN 上的客户端通过 HTTPS 配对。
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` 将本地请求视为已验证。能访问该端口的人无需凭据即可使用。两种 HTTPS 连接仍需配对。参阅[监听器绑定矩阵](remote-access.md#binding-matrix)。
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` 仅跳过回环 HTTP 的密码验证。任何能访问该监听器的人（包括通过反向代理访问的人）都可以不输入密码直接使用。除非所有访问路径均已受到保护，否则请保持密码验证启用。直接 HTTPS 和 OpenTunnel 仍要求设备已配对。
+
+参阅[配置受信任的 TLS](remote-access.md#tls)。切勿通过禁用验证解决证书错误。
 
 **`CODENOMAD_SKIP_AUTH=false` 会保持认证启用，除非指定了 `--dangerously-skip-auth`。**`1`、`true`、`yes` 或 `on` 会启用认证绕过，忽略大小写及两端空白；`0`、`false`、`no`、`off`、空值、仅含空白的值或未设置的变量均让绕过保持关闭。任何其他值都会阻止服务器启动，即使指定了 CLI 标志。该标志可覆盖有效的关闭值；参阅 [CLI 参考](server.md#cli-reference)。
 

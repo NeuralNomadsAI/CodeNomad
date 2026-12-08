@@ -1,6 +1,6 @@
 # codenomad-rs
 
-Rust server for CodeNomad: it serves the CodeNomad HTTP/SSE API to the native Rune app and drives the OpenCode daemon. It runs as a remote backend, and Rune's desktop host starts it with `codenomad-rs serve [options]`.
+Rust server for CodeNomad: it serves Rune's HTTP/SSE/WebSocket API and connects to the shared OpenCode daemon. The desktop host starts the server automatically; for a standalone server, see [Launch](#launch).
 
 ## Desktop host
 
@@ -8,19 +8,32 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 ## Launch
 
-`serve` keeps CodeNomad's launch options, variables and defaults and its config folder (`~/.config/codenomad`, shared with CodeNomad 1.x), writing each shared file in its format: `config.yaml` and `state.yaml` (`src/settings/`, the only writer, as `yaml-doc-store.ts`: whole document, other keys kept, unreadable documents refused; including `ui`, `sessionFavorites` and `sessionPermissionBlocks`), `config.yaml.server-id`, `instances/`, `auth.json`, `tls/` (the RSA authority is reused, RSA PKCS#1 keys), `remote-control-devices.json`, `memory/`, `permission-receipts/`. Its own files there: `panel-extensions.json`, `plugin-provision.json`, `git-empty-hooks/`. It prints `CODENOMAD_BOOTSTRAP_TOKEN:`, `Local Connection URL :` and `Remote Connection URL :`, stops on `codenomad:shutdown` with `CODENOMAD_SHUTDOWN_STATUS:complete|incomplete`, and answers native requests (`src/host/native_parent.rs`) when `CODENOMAD_NATIVE_PARENT=1`. Refused at start: `--launch`, `--upgrade`, hostnames other than `localhost` for `--host`, and HTTP on a non-loopback address. Accepted without effect: the remote UI update options, `--log-level`, `--log-destination`; `CODENOMAD_ALLOWED_ORIGINS` is not read.
+Run `serve` from the intended workspace root, or set it with `--workspace-root <path>`. By default, the server rejects workspace directories outside that root.
 
-With HTTPS enabled, `--host 0.0.0.0` or `--host ::` listens on all interfaces for the selected address family. `CODENOMAD_LOCKED_HOST` takes precedence over `--host` and `CLI_HOST`. With `--host-from-config` and no address override, a native desktop launch uses `0.0.0.0` for `server.listeningMode: all` in the selected configuration, and `127.0.0.1` otherwise. Only local requests may change the saved listening mode. The HTTPS listener admits paired devices only; `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing. The local URL always points to the HTTP listener on `127.0.0.1`.
+Browser access, including password setup, requires a UI bundle. Place the [Rune WebAssembly bundle](../../BUILD.md#web--webassembly-bundle) or a supplied Solid bundle in `public/` beside the binary, or pass `--ui-dir <path>` to `serve`.
 
-Use `serve --generate-token` to set up a local password on first launch, or `serve --remote-control` for passwordless headless access through paired devices. Run `codenomad-rs pair` in a terminal on the host for a new one-use link for each additional device.
+- **Paired headless access:** `codenomad-rs serve --remote-control` starts or resumes Remote Control under the configuration's owner lease, without requiring a password. Startup prints a one-use pairing link and QR code only in a terminal. Run `codenomad-rs pair` in a terminal as the server user with the same configuration for a fresh link, or [approve another device from a paired one](../../docs/help/en/remote-control.md#add-device-from-paired-one). Without a password, loopback sign-in requires a bootstrap token requested with `--generate-token`.
+- **Local password:** For a fresh profile, run `codenomad-rs serve --generate-token`. On the host, use the printed **Local Connection URL** and token to open `<Local Connection URL>/auth/token#<token>`, then save a persistent password in **Settings → Remote Access**. Start without the token flag thereafter using the same profile. Alternatively, set `CODENOMAD_SERVER_PASSWORD` and run `codenomad-rs serve`.
 
 Use `pair --invite --name <label> [--days N]` to create a one-use tunnel invitation valid for 7 days by default (1–30). `pair --invites` lists invitation dates and use; `pair --revoke-invite <name> [--with-devices]` revokes the invitation and optionally its paired device. Run these commands on the tunnel host as the server user with the same configuration.
 
-`serve` reads `server.opencodeBinary` from the selected profile at startup. A saved custom executable takes precedence over automatic discovery; an empty selection, `opencode` or `opencode2` uses discovery.
+`src/host/cli.rs` parses launch flags and their environment equivalents. `--config` selects a directory or YAML file (default `~/.config/codenomad/config.yaml`). `src/settings/` owns `config.yaml`, `state.yaml` and the stable server identity claim; owner patches preserve unrelated keys and refuse unreadable documents. The backend keeps instance records, auth/TLS data, paired devices, memory and permission receipts under the selected storage directory.
 
-The HTTPS listener serves the selected static UI bundle (Solid or Rune) to paired browsers. Solid’s non-HTML assets, including the PWA manifest, can be fetched without a device cookie. Both bundles use the same static encoding negotiation as the local listener.
+`serve` prints its local and remote addresses and, with `--generate-token`, a bootstrap token. With `CODENOMAD_NATIVE_PARENT=1`, `src/host/native_parent.rs` exchanges native requests with the desktop parent; `codenomad:shutdown` drains the server and returns `CODENOMAD_SHUTDOWN_STATUS:complete|incomplete`. `--log-level` and `--log-destination` control the Rust log file (`src/host/log_file.rs`).
 
-The positional launch `codenomad-rs <root> <identity.json> <port or 0> <native-binary-label-path>` (fixtures and user service, `src/bench.rs`) keeps its data beside the identity file, its settings there or at `CLI_CONFIG`, and reads `CLI_UNRESTRICTED_ROOT`, `CNRS_SERVER_PASSWORD`, `CNRS_HTTPS_*` and `CNRS_TLS_*`.
+Use `codenomad-rs upgrade [stable|preview|alpha]` on a portable server archive. It replaces the executable, `public/` and `plugins/` in the executable's directory. `upgrade --check` can run while the server is up; stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`src/host/upgrade/mod.rs`); set `TAURI_UPDATER_PUBKEY` to the intended feed's base64-encoded minisign public key before compiling a source build. The updater requires `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
+
+For a [signed user-service installation](install/README.md), use the service update procedure, which admits a signed release alongside the existing ones. Never replace files in a service-managed release directory in place: the active release and rollback target must remain unchanged.
+
+Use an IP literal or `localhost` for `--host`. An HTTP-only standalone launch requires the host to resolve to `127.0.0.1`; leave `--host` unset or use `127.0.0.1` or `localhost`. `--launch` is rejected; start the client separately.
+
+With HTTPS enabled, `--host 0.0.0.0` listens on all IPv4 interfaces; `--host ::` listens on all IPv6 interfaces and enables IPv4 on the same socket when the OS permits dual stack (`src/host/mod.rs`). `CODENOMAD_LOCKED_HOST` takes precedence over `--host` and `CLI_HOST`. With `--host-from-config` and no address override, a native desktop launch uses `0.0.0.0` for `server.listeningMode: all` in the selected configuration, and `127.0.0.1` otherwise. Only local requests may change the saved listening mode. HTTPS application routes use paired-device admission; `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing. The local URL always points to the HTTP listener on `127.0.0.1`.
+
+`serve` reads `server.opencodeBinary` from the selected profile at startup. A saved custom executable takes precedence over automatic discovery. An empty selection, `opencode`, `opencode2`, or a path in or resolving into the private CodeNomad OpenCode runtime (`.local/share/codenomad/opencode`) uses automatic discovery.
+
+Use `--ui-dir` to supply a static UI bundle or place it in `public/` alongside the server (macOS bundles use `Contents/Resources/public`). The HTTPS listener recognizes Rune bundles by `index.html`, `boot.js` and the WASM asset, and supplied Solid bundles by `index.html` with both Rune boot assets absent (`src/host/ui.rs`). Eligible non-HTML Solid assets, including a PWA manifest, can load before pairing (`src/auth/remote.rs`); the application entry uses device admission. Static routes negotiate encodings, including unpacking a Brotli-only WASM asset for clients without Brotli.
+
+Set a nonempty `CNRS_SERVER_PASSWORD` before starting the positional form, `codenomad-rs <root> <identity.json> <port or 0> <opencode-binary-or-empty>` (`src/bench.rs`). This form stores data in the sibling `.data` path and defaults settings there unless `CLI_CONFIG` is set. It also reads `CLI_UNRESTRICTED_ROOT`, `CNRS_HTTPS_*` and `CNRS_TLS_*`.
 
 ## Architecture
 
@@ -35,42 +48,44 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/main.rs` | Startup and route assembly per domain; local and HTTPS listeners |
 | `src/host/` | `serve` options, stdout lines and stdin commands, native requests to the desktop host, UI bundle and dev proxy |
 | `src/app.rs`, `config.rs` | Shared state and JSON error shape; production settings from the environment |
-| `src/bench.rs` | Positional launch and only reader of the fixture variables (`CNRS_FIXTURE_*`, traces) |
+| `src/bench.rs`, `src/bench/` | Positional launch and fixture configuration (`CNRS_FIXTURE_*`) |
 | `src/meta.rs`, `service.rs`, `workspaces.rs`, `storage.rs` | Server identity, user service mode, workspace lifecycle, per-instance documents |
-| `src/settings/` | `config.yaml` / `state.yaml` owners shared with CodeNomad 1.x (merge patches, Missions conditions), server identity, OpenCode config file editor |
+| `src/settings/` | YAML owner reads and merge patches, Missions conditions, server identity, OpenCode config file editor |
 | `src/auth/` | Local password session (`auth.json`, bootstrap token, `/login`); paired devices, HTTPS admission, TLS |
+| `src/remote_control/` | Tunnel ownership and launch resume, paired-device management, and the local `pair` command |
 | `src/opencode/` | Shared daemon connection, `/instance` relay, executable validation and update status, OpenCode installation and updates without Node or npm (`install/`) |
-| `src/events/` | Per-session daemon event routing and per-subscriber SSE queues (4 MiB each, 32 MiB shared). Backlogs fold superseding events; overflow triggers workspace resynchronization. |
+| `src/events/` | Per-session daemon event routing and SSE backlog thresholds (4 MiB per subscriber, 32 MiB shared). The per-subscriber threshold excludes the largest queued frame. Backlogs fold superseding events; overflow triggers workspace resynchronization. |
 | `src/files/`, `search/`, `git/` | Project files and links, folder browser (any local folder with `--unrestricted-root`), file search, Git status/diff/history/mutations |
 | `src/worktrees/` | Owned checkouts, linked worktrees, location ownership, deletion fence |
 | `src/sessions/` | Pending requests, permission receipts, permission modes, favorites, history navigation |
 | `src/memory/` | Agent memory: private Git store, Preferences routes, native tool bridge |
 | `src/extensions/` | Panel extensions; bundled plugin provisioning, readiness, lifecycle |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |
-| `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy (loopback listener only) |
+| `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy on loopback and opted-in direct HTTPS |
 | `src/usage.rs` | Settings › Stats: the service's native aggregate and its display cache in `state.yaml` |
 | `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped plugin RPC |
 | `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |
 | `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; the bundled OpenCode plugin owns the journal and calendar execution. |
 | `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics |
-| `src/host/` | Desktop host channel (`CODENOMAD_NATIVE_PARENT=1`): native requests over stdout/stdin |
 | `src/shared/` | Cross-domain helpers |
-| `contracts/`, `tests/fixtures/` | Frozen schemas and parity cases generated from the TypeScript server, whose sources and generators remain in Git history |
+| `contracts/`, `tests/fixtures/` | Checked-in schemas and request/response cases |
 | `install/` | User-service install, signed updates and rollback for Windows and Linux ([README](install/README.md)) |
 
 ## Develop
 
+Set `CNRS_MUTATION_FENCE_TRACE` to trace session input (`src/opencode/proxy/request.rs`) and linked-worktree deletion (`src/worktrees/linked/remove.rs`).
+
+Run from the repository root:
+
 ```sh
-cargo test --locked
-cargo fmt --check
-cargo build --release --locked
+cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 fmt --manifest-path packages/server-rs/Cargo.toml -- --check
+cargo +1.99.1 build --release --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Comments and frozen cases that cite `packages/server` refer to the TypeScript server in this repository's Git history, the reference for those behaviours.
+Workspace agent controls (`src/opencode/controls.rs`) relay native model changes, permission replies, Form replies and cancellation, and interruption. Exact pending-request reads fence settlement; native confirmation supplies durable CodeNomad permission receipts and reasons (`src/sessions/receipts.rs`). Malformed decisions, oversized reasons, invalid interruption options and stale requests are refused. Before forwarding, the bounded root proof checks the opened checkout and common Git identity without enumerating sibling worktrees.
 
-Workspace agent controls relay native model changes, session permission replies, Form replies/cancellation and interruption. Exact pending-request reads fence settlement; native confirmation supplies durable CodeNomad permission receipts and reasons. Both backends reject malformed decisions, oversized reasons, invalid interruption options and stale requests, and revalidate the session before forwarding. The bounded root proof checks the opened checkout and common Git identity without listing sibling worktrees.
-
-Conversation permission modes share the private `sessionPermissionBlocks` state with CodeNomad 1.x. Native creation and fork evidence can record copied rules; only an owned root block is rewritable, with additive deny refresh for verified copies from subagents. Sends, native events and reconnects refresh known targets; exact native deletion clears their records.
+`src/sessions/permission_mode/` owns conversation permission mode records in private `sessionPermissionBlocks` state. Creation and fork evidence can record copied rules. An owned root block is rewritable; verified copied deny rules can refresh additively. Sends, native events and reconnects refresh known targets; exact native deletion clears their records.
 
 Prompt forwarding keeps native fields (`text`, `files`, `agents`, `skills`, `metadata`, `resume`, `id`, `delivery`) and their native validation. Prompt bodies admit 32 MiB JSON; inline `files[].uri` data admits 5 MiB per file, ten files and 20 MiB total decoded bytes. The inline budget precedes Location and file-path ownership. Known body selectors and `x-codenomad-location` retain their ownership checks; conflicting explicit directories and context return 400. Project file URI/path ownership is checked before forwarding; HTTP(S) and data URI keep their native meaning. Other relayed mutations keep their 1 MiB bound. Rejected bodies drain up to 64 KiB beyond their admission bound, for at most two seconds, to preserve the HTTP 413 response under both declared and chunked framing.
 
@@ -82,6 +97,6 @@ The proxy reserves `x-codenomad-before-dispatch: 1` for refusals before dispatch
 
 Instance storage accepts workspace IDs and directory keys. A verified linked checkout of an open project uses its supplied directory spelling as the document key. The shared GET and PUT carry the same document.
 
-The installer refuses a platform package that does not match its registry integrity, and replaces a verified OpenCode 1.x npm installation only after the user confirms its detected path and version.
+The OpenCode installer verifies registry integrity and requires consent before changing a detected incompatible npm installation (`src/opencode/install/`).
 
-The Source prompt client uses `application/json`. For a `text/plain` prompt, the server refuses the non-JSON content with HTTP 400.
+Prompt parsing treats an empty body as `{}`. A nonempty body must be an `application/json` object; a different content type or invalid body receives HTTP 400 (`src/opencode/prompt.rs`).

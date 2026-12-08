@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | 設定とウィンドウ | ネイティブ設定と複数のデスクトップウィンドウ | 埋め込み設定 | モバイルとブラウザーでは埋め込み、デスクトップアプリではネイティブウィンドウ |
 | セッションのブラウザープレビュー | Windows、macOS、Linux でネイティブ WebView（WebView2、WKWebView、WebKitGTK） | 利用可能な環境で iframe | Android アプリでは Android WebView。ホストが Web プレビューを許可している間はブラウザーで iframe |
 | ネイティブのデスクトップ／ブラウザー自動操作 | 所有するローカルウィンドウとプレビュー | ネイティブのデスクトップ自動操作の代替にはならない | ホスト専用の自動操作エンドポイントは利用不可 |
-| 認証 | 管理対象のローカルセッションまたはパスワード | ループバック HTTP はパスワードまたは初期設定トークン、HTTPS はペアリング | ペアリングリンク。Android では QR コードでも可能 |
+| 認証 | ローカル初期設定またはパスワードセッション | ホストのループバックではパスワード、他のデバイスからは[HTTPS 直接ペアリング](remote-control.md#direct-https) | リモートコントロールまたは直接 HTTPS で[リンクや QR からペアリング](mobile.md#connect) |
 | インストールと更新 | アプリ内署名付き更新に対応するネイティブアプリ | `codenomad-rs` が配信する Web アプリ | アプリ内更新対応の Android `arm64` APK、サイドロードした iPhone/iPad アプリ、モバイルブラウザー |
 
 制限事項は [Web プレビューと SideCar](browser-sidecars.md)、[リモートコントロール](remote-control.md)、[モバイルアクセス](mobile.md)を参照してください。プロジェクトのパスは接続先ホストで解決されます。

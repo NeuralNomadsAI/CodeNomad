@@ -94,9 +94,9 @@ Ulaşılamıyorsa arka uçtaki işlemi ve bağlantı noktasını kontrol edin. H
 
 SideCar, korumalı alana alınmış bir önizleme değil, CodeNomad'ın güvenilir bir uzantısıdır: sayfası CodeNomad'ın kendi kaynağıyla (origin) çalışır, bu nedenle betikleri oturum açmış erişiminizle CodeNomad'ı kullanabilir. Yalnızca koduna güvendiğiniz hizmetleri kaydedin. CodeNomad kendi oturum açma çerezlerini hizmete iletmez; hizmetin kendi çerezleri ise korunur.
 
-Doğrudan SideCar içeriği (`/sidecars/`) ve WebSocket’leri için ana makinedeki döngüsel HTTP gerekir. Eşleştirilmiş cihazlar kayıt API’sini ve izin verilen [web önizlemelerini](remote-control.md#remote-surface) kullanabilir.
+Varsayılan olarak SideCar içeriği (`/sidecars/`) ve SideCar WebSocket'leri, ana bilgisayarda geri döngü bağlantısı gerektirir. Başka cihazlardan açmak için ana bilgisayarda **Ayarlar → SideCars** içindeki **SideCars'ı HTTPS üzerinden aç** seçeneğini etkinleştirin ve [doğrudan HTTPS ile eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) kullanın. `/api/sidecars` üzerinden kayıt, eşleştirilmiş cihazlar ve kimliği doğrulanmış doğrudan LAN istemcileri için kullanılabilir. Etkin önizleme içeriği (`/previews/`), geçerli bir yetenek belirteciyle doğrudan LAN erişiminde kullanılabilir; [Uzaktan Kontrol](remote-control.md#remote-surface) web önizlemeleri etkin oldukları sürece yetenek belirteçleriyle kullanılabilir kalır.
 
-Boş bir sekmede kayıtlı bir sunucuya gözatarken **Gözat**, o sunucuda çalışan SideCar'ları da listeler. Her biri, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Sekmesi yeniden başlatmadan sonra geri yüklenmez.
+Boş bir sekmede kayıtlı bir sunucuya gözatarken **Gözat**, o sunucunun SideCar'larını listeler ve durumlarını otomatik olarak günceller. Bir SideCar'ı çalışmaya başladığında açabilirsiniz. SideCar, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Sekmesi yeniden başlatmadan sonra geri yüklenmez.
 
 ## OpenVSCode Sunucu tarifi {#openvscode}
 

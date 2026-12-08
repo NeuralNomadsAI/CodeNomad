@@ -8,8 +8,8 @@ El acceso a CodeNomad permite ejecutar trabajo en el equipo del backend mediante
 | --- | --- |
 | `--password` o `CODENOMAD_SERVER_PASSWORD` | Valor de ejecución para ese proceso del backend. Debe proporcionarse en cada inicio; no se conserva. Prevalece sobre el archivo de contraseña gestionado. |
 | Contraseña establecida en Configuración | Conserva un hash scrypt con sal en `auth.json` junto al YAML de configuración activo. Se usa en inicios posteriores sin un valor de ejecución que lo sustituya. |
-| `--generate-token` | Imprime un token de 60 segundos para un único inicio de sesión inicial local. |
-| Emparejamiento | Credenciales de dispositivo para [Control remoto y HTTPS directo](remote-control.md#direct-https). |
+| `--generate-token` | Activa la inicialización local de un solo uso; el token indicado dura 60 segundos. No es un token API reutilizable ni un enlace de Control remoto. |
+| Vinculación de dispositivos | Obligatoria para otros dispositivos, por HTTPS directo o mediante el [Control remoto](remote-control.md). |
 
 El usuario predeterminado es `codenomad`. El archivo de autenticación conserva el nombre guardado. El servidor autónomo requiere contraseña, token inicial, `--remote-control` o desactivar expresamente la autenticación local. Con `serve --remote-control` sin contraseña se entra por el túnel mediante emparejamiento. Añade `--generate-token` para administrar el host por el bucle local.
 
@@ -19,7 +19,7 @@ Prefiere un secreto protegido del entorno/servicio a insertar una contraseña en
 
 1. Inicia localmente sin un valor de contraseña de ejecución. Para inicializar en loopback sin configurar antes un certificado, usa `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. En el equipo del backend, abre `/auth/token` en la **Local Connection URL** indicada y envía el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. No compartas esa salida.
-3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor**.
+3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor (solo en este equipo)**.
 4. Elige **Configurar contraseña**, rellena **Nueva contraseña** y **Confirmar contraseña** con al menos ocho caracteres y elige **Guardar contraseña**.
 5. La próxima vez, omite `--generate-token` y usa la contraseña por HTTP de bucle local. Para HTTPS remoto, configura [TLS y emparejamiento](remote-access.md).
 
@@ -31,16 +31,16 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 Si la aplicación de escritorio inició el servidor local sin contraseña, renueva la sesión local caducada en el sitio. Los borradores siguen abiertos. Comprueba el resultado de una acción antes de repetirla.
 
-El acceso local con contraseña crea una sesión en memoria y una cookie `codenomad_session` (o el nombre configurado). Reiniciar el servidor invalida esas sesiones. Vuelve a iniciar sesión cuando se solicite. La cookie dura siete días y se conserva al reiniciar el navegador.
+El inicio de sesión local crea una sesión opaca en memoria del backend y una cookie `codenomad_session` (o el nombre de cookie configurado). Las cookies son `HttpOnly`, `SameSite=Lax`, tienen ámbito `/` y se marcan `Secure` al emitirse por HTTPS. La cookie se conserva siete días aunque se reinicie el navegador; reiniciar el backend invalida las sesiones en memoria. Vuelve a autenticarte sin abandonar la vista cuando se solicite, en lugar de reenviar modificaciones fallidas.
 
-Cambiar la contraseña en el host revoca todas las sesiones locales con contraseña del usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Configura `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de arrancar para cambiar esos plazos. Para dispositivos emparejados, usa [**Revocar** en el host](remote-control.md#paired-devices).
+Cerrar sesión revoca la sesión directa actual. Cambiar correctamente la contraseña en el anfitrión revoca todas las sesiones locals de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Ajusta estos límites con `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el backend. Los dispositivos de Control remoto se revocan por separado.
 
-Tanto HTTPS en la LAN como el túnel requieren un dispositivo emparejado con su dirección. Usa el bucle HTTP para los cambios de contraseña, la gestión remota y el contenido directo de SideCar. Consulta las [direcciones HTTPS aceptadas](remote-access.md#upgrading). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
+El acceso HTTPS directo requiere un [navegador emparejado](remote-control.md#direct-https), y el navegador debe enviar el `Origin` HTTPS correspondiente para hacer cambios. Los cambios de contraseña, la gestión de Control remoto, las herramientas de proxy de ventanas remotas y los SideCars se administran en el anfitrión por loopback. El ajuste **Abrir SideCars por HTTPS** del anfitrión abre los SideCars a los navegadores emparejados por HTTPS directo; actívalo solo si esos usuarios pueden usar tus servicios SideCar. Un proxy que alcance el puerto HTTP de loopback tiene privilegios del anfitrión y necesita sus propios controles de acceso. Para gestionar servidores e introducir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
 
 Si sospechas una intrusión:
 
 1. Restringe la exposición de red y establece una contraseña nueva en el anfitrión, o cambia el secreto de ejecución y reinicia.
-2. Reinicia el backend para invalidar sus sesiones directas existentes.
+2. Reinicia el backend para invalidar sus sesiones locals existentes.
 3. En **Control remoto → Dispositivos emparejados**, usa **Revocar** por separado para los dispositivos desconocidos. Detén Control remoto si necesitas cortar inmediatamente toda su vía de acceso.
 4. Revisa los archivos afectados, las cuentas de proveedores y la actividad de OpenCode. Comprueba los cambios del trabajo admitido antes de cortar el acceso.
 
@@ -48,9 +48,11 @@ Consulta [Control remoto](remote-control.md) para el plazo de 30 días de inacti
 
 ## Proteger el transporte y la exposición de listeners {#transport}
 
-Usa HTTPS de confianza para el acceso remoto. HTTP escucha en `127.0.0.1`; mantenlo local o usa un túnel cifrado y autenticado.
+Usa HTTPS de confianza para el acceso remoto directo. El HTTP sin cifrar se limita al bucle local; los clientes en la LAN o VPN se vinculan por HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` da por autenticadas las solicitudes locales. Quien pueda llegar al puerto podrá usarlo sin credenciales. Ambas vías HTTPS siguen requiriendo emparejamiento. Consulta [Matriz de direcciones de escucha](remote-access.md#binding-matrix).
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` omite la autenticación por contraseña solo en HTTP de bucle local. Cualquiera que pueda llegar a ese listener, incluso mediante un proxy inverso, puede usarlo sin contraseña. Mantén la autenticación por contraseña activada salvo que todas las vías de acceso estén protegidas. HTTPS directo y OpenTunnel siguen requiriendo un dispositivo emparejado.
+
+Consulta cómo [configurar TLS de confianza](remote-access.md#tls). Nunca resuelvas errores de certificado desactivando la verificación.
 
 **`CODENOMAD_SKIP_AUTH=false` mantiene la autenticación activada salvo que se pase `--dangerously-skip-auth`.** `1`, `true`, `yes` u `on` activan la omisión de autenticación, sin distinguir mayúsculas y minúsculas e ignorando los espacios alrededor; `0`, `false`, `no`, `off`, un valor vacío o solo con espacios o una variable sin definir la dejan desactivada. Cualquier otro valor impide que el servidor arranque, incluso con la opción CLI. La opción prevalece sobre un valor válido de desactivación; consulta la [referencia CLI](server.md#cli-reference).
 

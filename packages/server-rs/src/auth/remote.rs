@@ -123,6 +123,14 @@ fn is_host_only_path(path: &str, method: &Method) -> bool {
 #[derive(Clone)]
 pub(crate) struct BrowserDevice(pub uuid::Uuid);
 
+pub(crate) fn direct_sidecars_allowed(app: &Shared, channel: &tls::Channel) -> bool {
+    !channel.ingress
+        && devices::direct_origin(&channel.origin)
+        && app.settings.raw_config_owner("server").is_ok_and(|server| {
+            server.get("sidecarsOverDirectHttps").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+}
+
 /// Per-device preview logout epoch captured at remote middleware admission time so a concurrent
 /// `POST /api/auth/logout` between admission and preview creation still fences publication.
 #[derive(Clone, Copy)]
@@ -219,13 +227,15 @@ fn route_path(uri: &axum::http::Uri) -> Option<String> {
         // final key, and rechecks them against an open workspace.
         let storage = index == 3 && path.starts_with("/api/storage/instances/");
         let media_id = media_route && matches!(index, 4 | 5);
+        // The capability tail belongs to the upstream path, not to the app router.
+        let preview_tail = index >= 2 && path.starts_with("/previews/");
         if decoded == "."
             || decoded == ".."
             || decoded.contains('\0')
-            || (!media_id && decoded.contains([';', '#', '?']))
+            || (!media_id && !preview_tail && decoded.contains([';', '#', '?']))
             || (!storage && !media_id && decoded.contains('/'))
             || (!storage && !media_id && decoded.contains('\\'))
-            || (!storage && !media_id && decoded.contains('%'))
+            || (!storage && !media_id && !preview_tail && decoded.contains('%'))
         {
             return None;
         }
@@ -244,8 +254,9 @@ pub async fn admit(
 ) -> Response {
     let no_store_account = is_no_store_account_path(req.uri().path());
     let no_store_integrations = crate::integrations::is_integrations_path(req.uri().path());
+    let no_store_approval = devices::approval::route_path(req.uri().path());
     let mut response = admit_inner(state, req, next).await;
-    if no_store_integrations || (no_store_account && !response.status().is_success()) {
+    if no_store_integrations || no_store_approval || (no_store_account && !response.status().is_success()) {
         response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
@@ -288,12 +299,19 @@ async fn admit_inner(
             || path.strip_prefix("/api/backends/").and_then(|tail| tail.split_once('/')).is_some_and(|(id, rest)| {
                 !id.is_empty() && !id.contains('/') && rest == "api/speech/conversation/live"
             }));
+    let sidecar_path = path.strip_prefix("/sidecars/").is_some_and(|tail| !tail.is_empty() && !tail.starts_with('/'));
+    let sidecar_upgrade = sidecar_path
+        && !channel.ingress
+        && *req.method() == Method::GET
+        && h.get_all(header::UPGRADE).iter().count() == 1
+        && h.get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
+        && crate::sidecars::proxy::upgrade_requested(h);
     if !only(header::ORIGIN)
         || !only(header::REFERER)
         || !only(header::CONTENT_TYPE)
         || !only(axum::http::HeaderName::from_static("x-codenomad-server-pairing"))
         || !only(axum::http::HeaderName::from_static("x-codenomad-server-request"))
-        || (h.contains_key(header::UPGRADE) && !live_voice_upgrade)
+        || (h.contains_key(header::UPGRADE) && !live_voice_upgrade && !sidecar_upgrade)
     {
         return reply(Status::FORBIDDEN, "Cross-origin request rejected");
     }
@@ -338,6 +356,9 @@ async fn admit_inner(
     {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
+    if sidecar_upgrade && !origin_ok && !h.contains_key(header::REFERER) {
+        return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
+    }
     if !channel.ingress && server && (!direct || server_metadata(h, live_voice_upgrade)) {
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), None);
     }
@@ -377,6 +398,12 @@ async fn admit_inner(
         }
         return cors(next.run(req).await, supplied);
     }
+    if devices::approval::public(&path, &method) {
+        if !direct || !origin_ok || has_server_header || h.contains_key("x-codenomad-server-pairing") {
+            return cors(reply(Status::FORBIDDEN, "Device access request rejected"), None);
+        }
+        return cors(next.run(req).await, supplied);
+    }
     let Ok((_, token)) = crate::auth::cookies(h, app.auth.cookie_name()) else {
         return cors(reply(Status::BAD_REQUEST, "Invalid cookie"), supplied);
     };
@@ -410,17 +437,32 @@ async fn admit_inner(
     let preview_ui =
         multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
+    let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
     let catalog_ok = in_catalog(&method, &path);
-    if (is_host_only_path(&path, &method) && !preview_ui) || (memory_path && !memory_ui && !server_memory) {
+    let device_approval = direct
+        && (!has_server_header || server_authenticated)
+        && !h.contains_key("x-codenomad-server-pairing")
+        && devices::approval::paired(&path, &method);
+    if (is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui && !device_approval)
+        || (memory_path && !memory_ui && !server_memory)
+    {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
     // paired browsers are filtered by `is_host_only_path` above and reach mounted non-host routes directly.
-    if server && !server_memory && !catalog_ok {
+    if server && !server_memory && !catalog_ok && !device_approval {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
-        let mut response = status(false);
+        let mut response = if devices::approval::can_request(&app, &channel) {
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(json!({"authenticated":false,"pairingRequired":true,"deviceApprovalAvailable":true})),
+            )
+                .into_response()
+        } else {
+            status(false)
+        };
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
@@ -470,7 +512,12 @@ async fn admit_inner(
     };
     let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
     // A paired server reaches live voice only as itself, relaying its own window's session.
-    if paired_server && ((!server_memory && !catalog_ok) || remote_logout || (live_voice_upgrade && !server)) {
+    if (device_approval && server != paired_server)
+        || (paired_server
+            && ((!server_memory && !catalog_ok && !device_approval)
+                || remote_logout
+                || (live_voice_upgrade && !server)))
+    {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if live_voice_upgrade && (!origin_ok || (server && !paired_server)) {
@@ -506,7 +553,7 @@ async fn admit_inner(
     if paired_server && path.starts_with(crate::native_browser::PREFIX) {
         req.extensions_mut().insert(super::BrowserHoldCaller { local: false });
     }
-    if !server && !paired_server {
+    if !has_server_header && !paired_server {
         req.extensions_mut().insert(BrowserDevice(id));
     }
     let dispatch = async {
@@ -573,8 +620,9 @@ mod remote_tests;
 mod tests {
     use super::*;
     use crate::{App, auth, files, opencode, settings};
-    use axum::{Extension, middleware::from_fn_with_state};
+    use axum::{Extension, middleware::from_fn_with_state, routing::any};
     use std::{path::PathBuf, sync::Arc, time::Duration};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, handshake::derive_accept_key};
     use tokio_util::sync::CancellationToken;
 
     fn admitted(method: &str, path: &str) -> bool {
@@ -632,8 +680,41 @@ mod tests {
         })
         .unwrap();
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        let page = axum::Router::new().route(
+            "/",
+            any(|mut request: Request| async move {
+                let Some(key) = request.headers().get(header::SEC_WEBSOCKET_KEY) else {
+                    return "docs sidecar".into_response();
+                };
+                let accept = derive_accept_key(key.as_bytes());
+                let upgrade = hyper::upgrade::on(&mut request);
+                tokio::spawn(async move {
+                    if let Ok(stream) = upgrade.await {
+                        let mut stream = hyper_util::rt::TokioIo::new(stream);
+                        let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+                    }
+                });
+                (
+                    Status::SWITCHING_PROTOCOLS,
+                    [
+                        (header::CONNECTION, "upgrade"),
+                        (header::UPGRADE, "websocket"),
+                        (header::SEC_WEBSOCKET_ACCEPT, accept.as_str()),
+                    ],
+                )
+                    .into_response()
+            }),
+        );
+        let target_server = tokio::spawn(async move { axum::serve(target, page).await.unwrap() });
         let settings =
             settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+        std::fs::write(
+            &settings.location.config,
+            format!("server:\n  sidecars:\n    - {{ id: docs, name: Docs, kind: port, port: {target_port}, insecure: true }}\n"),
+        )
+        .unwrap();
         let native = opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
         let app = Arc::new(App::new(
             auth,
@@ -671,9 +752,11 @@ mod tests {
             principal: Arc::new(std::sync::Mutex::new(None)),
         };
         let router = auth::remote_routes()
+            .merge(crate::meta::routes())
+            .merge(crate::sidecars::proxy::routes(Arc::new(crate::host::ui::Source::Absent)))
             .layer(from_fn_with_state((app.clone(), None), admit))
             .layer(Extension(channel))
-            .with_state(app);
+            .with_state(app.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -722,6 +805,8 @@ mod tests {
             .unwrap();
         assert_eq!(paired.status(), Status::OK);
         let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let pair_body: serde_json::Value = paired.json().await.unwrap();
+        let device = pair_body["device"]["id"].as_str().unwrap().to_owned();
 
         // Cookie authenticates on `second`...
         let ok_status: serde_json::Value = client
@@ -749,7 +834,61 @@ mod tests {
             .unwrap();
         assert_eq!(rejected_status["authenticated"], false);
 
+        let get = |path| client.get(format!("{base}{path}")).header(header::HOST, "10.0.0.5:9898");
+        let sidecar = || get("/sidecars/docs/").header(header::COOKIE, &cookie);
+        let allows_sidecars = || async {
+            get("/api/meta")
+                .header(header::COOKIE, &cookie)
+                .send()
+                .await
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap()["sidecarsAllowed"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(!allows_sidecars().await);
+        assert_eq!(sidecar().send().await.unwrap().status(), Status::NOT_FOUND);
+        let path = &app.settings.location.config;
+        let off = std::fs::read_to_string(path).unwrap();
+        std::fs::write(path, format!("{off}  sidecarsOverDirectHttps: true\n")).unwrap();
+        assert!(allows_sidecars().await);
+        assert_eq!(sidecar().send().await.unwrap().text().await.unwrap(), "docs sidecar");
+        assert_eq!(get("/sidecars/docs/").send().await.unwrap().status(), Status::NOT_FOUND);
+        assert_eq!(sidecar().header(header::ORIGIN, first).send().await.unwrap().status(), Status::FORBIDDEN);
+        assert_eq!(
+            sidecar().header("x-codenomad-server-request", "1").send().await.unwrap().status(),
+            Status::NOT_FOUND
+        );
+        let websocket = |origin: Option<&'static str>| {
+            let mut request = format!("ws://{addr}/sidecars/docs/").into_client_request().unwrap();
+            request.headers_mut().insert(header::HOST, HeaderValue::from_static("10.0.0.5:9898"));
+            request.headers_mut().insert(header::COOKIE, cookie.parse().unwrap());
+            if let Some(origin) = origin {
+                request.headers_mut().insert(header::ORIGIN, HeaderValue::from_static(origin));
+            }
+            tokio_tungstenite::connect_async(request)
+        };
+        assert!(websocket(None).await.is_err());
+        assert!(matches!(
+            websocket(Some(first)).await,
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == Status::FORBIDDEN
+        ));
+        let (mut socket, reply) = websocket(Some(second)).await.unwrap();
+        assert_eq!(reply.status(), Status::SWITCHING_PROTOCOLS);
+        std::fs::write(path, off).unwrap();
+        assert!(!allows_sidecars().await);
+        assert_eq!(sidecar().send().await.unwrap().status(), Status::NOT_FOUND);
+        assert!(matches!(
+            websocket(Some(second)).await,
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == Status::NOT_FOUND
+        ));
+
+        assert_eq!(devices::revoke(State(app.clone()), axum::extract::Path(device)).await.status(), Status::NO_CONTENT);
+        assert!(tokio::time::timeout(Duration::from_secs(2), socket.next()).await.is_ok());
         server.abort();
+        target_server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

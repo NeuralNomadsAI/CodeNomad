@@ -150,6 +150,11 @@ impl Previews {
     pub(crate) fn logout_epoch(&self, id: Uuid) -> u64 {
         self.device_logout.lock().unwrap().get(&id).copied().unwrap_or(0)
     }
+
+    pub(crate) fn with_logout_epoch<T>(&self, id: Uuid, epoch: u64, action: impl FnOnce() -> T) -> Option<T> {
+        let epochs = self.device_logout.lock().unwrap();
+        (epochs.get(&id).copied().unwrap_or(0) == epoch).then(action)
+    }
 }
 
 #[cfg(test)]
@@ -351,13 +356,11 @@ async fn content_with_preview(app: &Shared, request: Request, override_preview: 
     let Some(token) = path_token(request.uri().path()) else { return not_found() };
     let Some(preview) = override_preview.or_else(|| lookup(app, token)) else { return not_found() };
     let original = request.uri().path();
-    let tail = original.strip_prefix("/previews/").and_then(|p| p.split_once('/')).map_or("", |(_, t)| t);
-    let path = if proxy::upgrade(&request) {
-        Some(tail.to_owned())
-    } else {
-        decode_component(tail).map(|s| s.replace('%', "%25"))
-    };
-    let Some(path) = path else { return invalid_target("Invalid request").into_response() };
+    let path = original
+        .strip_prefix("/previews/")
+        .and_then(|tail| tail.find('/').map(|slash| &tail[slash..]))
+        .unwrap_or("/")
+        .to_owned();
     proxy::relay(app, request, preview, &path, &base(token)).await
 }
 
@@ -390,12 +393,7 @@ pub async fn admit_local(State(app): State<Shared>, req: Request, next: Next) ->
             }
             return resp;
         };
-        let path = if proxy::upgrade(&req) {
-            Some(request_path.to_owned())
-        } else {
-            decode_component(request_path).map(|p| p.replace('%', "%25"))
-        };
-        let Some(path) = path else { return invalid_target("Invalid request").into_response() };
+        let path = request_path.to_owned();
         return proxy::relay(&app, req, preview, &path, "").await;
     }
     if path_token(request_path).is_some_and(|token| lookup(&app, token).is_some()) {

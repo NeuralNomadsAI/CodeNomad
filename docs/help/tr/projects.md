@@ -69,7 +69,7 @@ Geri yükleme açıksa uzak sekmeler sıralarını, seçimlerini ve taslakların
 
 Hiçbir konuşma, dosya veya gönderilmemiş taslak içermeyen, dokunulmamış bir geçici sekme, kapatıldığında sessizce atılır. Açık geçici sekmeler normal başlangıç geri yüklemesine katılır.
 
-Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At işlemi reddedilir. Önce çalıştırmayı durdurup diğer görünümleri kapatın. Atma başarısız olursa çalışma alanı geçici kalır: üst dizini elle silmek yerine bildirilen sorunu çözüp yeniden deneyin.
+Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At işlemi reddedilir. Önce çalıştırmayı durdurup diğer görünümleri kapatın. Klasör kaldırılamadıysa bildirilen sorunu çözüp yeniden deneyin. Klasör ve çalışma alanı kaydı kaldırıldıktan sonra sicile yazma işlemi başarısız olabilir. Bu durumda yeniden denenecek bir çalışma alanı kalmaz.
 
 ## Bir çalışma ağacı seçin veya oluşturun {#select-create-worktree}
 

@@ -1,4 +1,4 @@
-use super::{ErrorText, Preferences, Remote, pairing_view};
+use super::{ErrorText, Preferences, Remote, pairing_view, qr};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
@@ -13,7 +13,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct DirectAccess {
@@ -44,6 +44,7 @@ pub(super) struct DirectAccess {
     confirm: TextEdit,
     password_error: Option<ErrorText>,
     show_other_addresses: bool,
+    address_qrs: HashMap<String, qr::QrMatrix>,
     address_copy: pairing_view::Copy,
     open_failed: bool,
     open_seq: u64,
@@ -247,6 +248,11 @@ impl DirectAccess {
                         && backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match reply.meta {
                         Ok(meta) if verified => {
+                            self.address_qrs.retain(|url, _| {
+                                meta.addresses.iter().any(|address| {
+                                    address.scope != "loopback" && address.remote_url == *url
+                                })
+                            });
                             self.meta = Some(meta);
                             self.meta_verified = true;
                             #[cfg(mobile)]
@@ -265,7 +271,6 @@ impl DirectAccess {
                                 .authority_handle()
                                 .load(std::sync::atomic::Ordering::SeqCst);
                             self.meta_error = None;
-                            self.show_other_addresses = false;
                         }
                         Ok(_) => {
                             self.on_unverified();
@@ -476,6 +481,20 @@ impl DirectAccess {
 
     fn allow_external(&self) -> bool {
         self.current_mode() == ListeningMode::All
+    }
+
+    fn remote_addresses(&self) -> (Option<&NetworkAddress>, Vec<&NetworkAddress>) {
+        self.meta
+            .as_ref()
+            .filter(|_| self.meta_verified && self.allow_external())
+            .map(|meta| split_remote_addresses(&meta.addresses))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn recommended_origin(&self) -> Option<&str> {
+        self.remote_addresses()
+            .0
+            .map(|address| address.remote_url.as_str())
     }
 
     fn start_listening_mode(
@@ -1009,14 +1028,7 @@ impl DirectAccess {
         }
 
         let local_url = self.meta.as_ref().and_then(|m| m.local_url.as_deref());
-        let (recommended, hidden) = if self.allow_external() {
-            self.meta
-                .as_ref()
-                .map(|m| split_remote_addresses(&m.addresses))
-                .unwrap_or((None, Vec::new()))
-        } else {
-            (None, Vec::new())
-        };
+        let (recommended, hidden) = self.remote_addresses();
 
         if local_url.is_none() && recommended.is_none() {
             return chrome::card(
@@ -1032,6 +1044,7 @@ impl DirectAccess {
             card = card.child(self.address_row(
                 url,
                 t("remoteAccess.address.scope.loopback"),
+                false,
                 shared,
                 available,
                 access,
@@ -1087,13 +1100,21 @@ impl DirectAccess {
             address.family.to_uppercase(),
             address.ip
         );
-        self.address_row(&address.remote_url, &meta, shared, available, access)
+        self.address_row(
+            &address.remote_url,
+            &meta,
+            address.scope != "loopback",
+            shared,
+            available,
+            access,
+        )
     }
 
     fn address_row<S: 'static>(
         &self,
         url: &str,
         subtitle: &str,
+        can_show_qr: bool,
         shared: &Rc<RefCell<Preferences>>,
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
@@ -1102,6 +1123,30 @@ impl DirectAccess {
         let copy_url = url.to_owned();
         let copy_shared = shared.clone();
         let open_label = t("remoteAccess.address.open");
+        let matrix = if can_show_qr {
+            self.address_qrs.get(url)
+        } else {
+            None
+        };
+        let toggle_qr = can_show_qr.then(|| {
+            let qr_url = url.to_owned();
+            let label = t(if matrix.is_some() {
+                "remoteAccess.address.hideQr"
+            } else {
+                "remoteAccess.address.showQr"
+            });
+            chrome::secondary_action(label, false, move |s: &mut S| {
+                if let Some(state) = access(s)
+                    && state.direct.address_qrs.remove(&qr_url).is_none()
+                    && let Some(matrix) = qr::encode(&qr_url)
+                {
+                    state.direct.address_qrs.insert(qr_url.clone(), matrix);
+                }
+            })
+            .label(&format!("{label} · {url}"))
+            .expanded(matrix.is_some())
+            .key(format!("remote-address-qr-{url}"))
+        });
         let copy_label = t(if self.address_copy.copied(url) {
             "remoteControl.pairing.copied"
         } else {
@@ -1109,6 +1154,7 @@ impl DirectAccess {
         });
         col()
             .full_width()
+            .key(format!("remote-address-{url}"))
             .inset_surface()
             .pad(Space::Sm)
             .separate(Space::Xs)
@@ -1165,8 +1211,17 @@ impl DirectAccess {
                             },
                         )
                         .label(&format!("{copy_label} · {url}")),
-                    ),
+                    )
+                    .children(toggle_qr),
             )
+            .children(matrix.map(|matrix| {
+                chrome::qr::code(
+                    matrix.side,
+                    &matrix.modules,
+                    &t("remoteAccess.address.qrAlt").replace("{url}", url),
+                )
+                .key(format!("remote-address-qr-image-{url}"))
+            }))
             .children(
                 self.address_copy
                     .failed(url)

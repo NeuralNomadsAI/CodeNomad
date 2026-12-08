@@ -33,17 +33,26 @@ Sur un autre CodeNomad de bureau, collez le lien d’appairage dans **Paramètre
 
 Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexion du serveur ou du projet.
 
+## Ajouter un appareil depuis un appareil appairé {#add-device-from-paired-one}
+
+1. Sur le nouvel appareil, ouvrez l’adresse de Contrôle à distance ou une [adresse HTTPS directe vérifiée](#direct-https) dans un navigateur, ou saisissez-la dans Rune sous **Parcourir → Adresse ou lien du serveur**. Choisissez **Demander l’accès**. Sur l’écran de première connexion de Rune, utilisez **Adresse ou lien du serveur**.
+2. Pour approuver ou refuser une demande, utilisez l’application Rune ou son client web sur un appareil appairé et connecté à la même adresse. Ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande. Pour un serveur enregistré, sélectionnez-le dans **Parcourir** avant d’ouvrir les paramètres.
+
+Seul un appareil appairé sur la même connexion peut approuver la demande : utilisez le même tunnel ou la même adresse HTTPS directe sur les deux appareils. La demande expire au bout de trois minutes. Choisissez **Annuler** sur la page d’appairage ou dans Rune pour retirer une demande en attente. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
+
 ## Appairer en HTTPS direct {#direct-https}
 
-Appairez le navigateur avec une adresse IP HTTPS hors bouclage annoncée par le serveur. Établissez d’abord la [confiance du certificat](remote-access.md#tls) dans le navigateur. Le tunnel peut rester arrêté.
+Les appareils peuvent s’appairer directement sur une adresse HTTPS hors boucle locale annoncée par le serveur, même si le tunnel est arrêté. Avant l’appairage, [configurez un TLS de confiance](remote-access.md#tls) pour cette adresse sur l’hôte et le client.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
-2. Sous **Appairage HTTPS direct**, choisissez **Créer un lien d’appairage HTTPS** sur la ligne de l’adresse à utiliser.
-3. Ouvrez le lien sur l’appareil, comme un lien de tunnel. Vous pouvez cliquer dessus depuis une autre page.
+2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse couverte par le certificat dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
+3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.
 
-Le lien est valable cinq minutes, utilisable une fois et remplace le lien inutilisé. Les essais erronés répétés sont limités.
+Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités.
 
-L’appareil utilise l’adresse HTTPS affichée sous son nom dans **Appareils appairés**, indépendamment du tunnel. Si le droit expire ou est révoqué, ou si cette adresse change, appairez de nouveau. Voir [Surfaces disponibles et indisponibles](#remote-surface).
+Un tel appareil se connecte uniquement par son adresse HTTPS, jamais par le tunnel, et **Appareils appairés** affiche cette adresse sous son nom. Arrêter le Contrôle à distance n’annule pas le lien et ne déconnecte pas ces appareils ; **Révoquer**, 30 jours sans utilisation, la limite de 32 appareils ou le retrait de l’adresse de la configuration mettent fin à leur accès. Le HTTPS direct exige un appareil appairé. Si son identifiant expire, est révoqué ou est effacé avec les données du site, appairez-le à nouveau avec un nouveau lien.
+
+Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS directe pour le contenu SideCar. L’appairage ne donne aucun privilège de boucle locale, même via un proxy sur l’hôte.
 
 ## Gérer les appareils appairés {#paired-devices}
 
@@ -51,11 +60,11 @@ L’appareil utilise l’adresse HTTPS affichée sous son nom dans **Appareils a
 2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
-La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Le serveur refuse les invitations tant que vous n’avez pas révoqué l’accès d’un appareil.
+La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Révoquez l’accès d’un appareil avant d’utiliser une invitation ou d’approuver un nouvel appareil.
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 
-Changer le mot de passe d’accès direct ne révoque **pas** les appareils. **Arrêter le contrôle à distance** déconnecte le tunnel mais conserve la liste des appareils ; utilisez **Révoquer** pour retirer une autorisation.
+La modification du mot de passe local ne révoque pas les appareils appairés. **Arrêter le contrôle à distance** déconnecte le tunnel mais conserve la liste ; utilisez **Révoquer** pour retirer l’accès.
 
 ### Réappairer sans perdre sa place {#re-pair}
 
@@ -63,7 +72,7 @@ Changer le mot de passe d’accès direct ne révoque **pas** les appareils. **A
 2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. En HTTPS direct, ouvrez **Appairage HTTPS direct** et choisissez **Créer un lien d’appairage HTTPS** sur la ligne de l’adresse d’origine.
 3. Ouvrez le lien dans le même profil de navigateur, puis revenez à la page en attente et choisissez **Vérifier la connexion**. Dans le formulaire de connexion du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**. Si l’application Android affiche **Adresse ou lien du serveur**, vous pouvez aussi scanner le nouveau code QR avec le bouton à côté de ce champ.
 
-La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer. Un mot de passe d’accès direct ne peut pas récupérer un appairage de Contrôle à distance.
+La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer.
 
 ## Disponibilité et durée de vie {#lifetime}
 
@@ -84,16 +93,15 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Surface | Via le Contrôle à distance |
 | --- | --- |
 | Interface authentifiée normale, espaces de travail, conversations et SSE | Disponible à un appareil appairé. |
-| Accès de l’appareil | Appairez l’appareil pour vous connecter. Sur l’hôte, utilisez **Révoquer** pour retirer son accès. Effacez les données du site dans ce navigateur pour retirer l’identifiant local. L’administration des mots de passe et l’initialisation par jeton utilisent le bouclage HTTP. |
-| État du Contrôle à distance | Lisible par un appareil appairé ; la gestion est indisponible. Démarrage/arrêt, création d’appairage, liste et révocation des appareils restent sur le chemin d’accès de l’hôte. |
-| Serveurs enregistrés et relais | Les navigateurs appairés peuvent utiliser et gérer les [serveurs enregistrés](remote-access.md#saved-servers) lorsque l’hôte l’autorise. |
-| Contenu et WebSockets SideCar | Utilisez le bouclage HTTP. Les SideCars de serveurs enregistrés peuvent s’ouvrir en [aperçu web](browser-sidecars.md#register-sidecar) si la connexion le permet. |
-| Enregistrement des SideCars (`/api/sidecars`) | Disponible aux appareils appairés. |
+| Connexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Uniquement via la boucle locale de l’hôte. Les appareils s’authentifient par appairage. |
+| État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
+| Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
+| Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
+| Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
+| Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
 | Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
-
-L’accès HTTPS direct garde les mêmes restrictions pour les mots de passe, les SideCars et la gestion du contrôle à distance.
 
 ## Relais et confidentialité {#relay-privacy}
 

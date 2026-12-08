@@ -68,11 +68,10 @@ Runtime passwords must be supplied on every backend start; a password saved thro
 
 ## Remote Control pairing {#pairing}
 
-1. On the host, open **Settings → Remote Access** and check Remote Control is running.
-2. Create a fresh pairing link and open it on the intended device before it expires.
-3. If the client shows **Pair this device again**, pair from the host, then select **Check connection** on the client.
+1. On the host, create a fresh link for the original connection: [Remote Control](remote-control.md#start-and-pair) or [direct HTTPS](remote-control.md#direct-https). Scan its QR code or open the link on the intended device before it expires.
+2. If the client shows **Pair this device again**, select **Check connection** after pairing.
 
-Pairing links are single-use and short-lived; the direct-access password is not a substitute. Revoked or inactivity-expired device credentials require re-pairing. Closing the last desktop window stops its backend and therefore Remote Control; an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
+Pairing links are single-use and short-lived. Revoked or inactivity-expired device credentials require re-pairing. Closing the last desktop window stops its backend and therefore Remote Control; an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
 
 ## Provider, plugin and extension state {#providers-and-addons}
 

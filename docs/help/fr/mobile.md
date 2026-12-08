@@ -8,7 +8,7 @@ Continuez depuis l’application Android ou iPhone/iPad ou un navigateur mobile.
 2. Pour appairer l’appareil, collez le lien de l’hôte dans **Adresse ou lien du serveur** ou scannez son code QR avec le bouton à côté du champ. Ce bouton sert aussi pour le réappairage.
 3. Pour mettre à jour, ouvrez **Paramètres → Info → Mises à jour** (ou suivez la notification de mise à jour dans l’application) et choisissez **Installer et redémarrer** lorsqu’une version signée plus récente est disponible. La première fois, autorisez CodeNomad à installer des applications quand Android le demande ; sur Android 12 et versions ultérieures, les mises à jour suivantes s'installent généralement sans confirmation. Certains téléphones, comme les Xiaomi sous HyperOS, ouvrent plutôt l'installateur d'Android, qui demande de confirmer chaque mise à jour. L'application se ferme une fois la mise à jour installée ; rouvrez-la.
 
-Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargements et des rapports de diagnostic utilisent le sélecteur de fichiers système d’Android (Storage Access Framework). Les aperçus web et les SideCars s’ouvrent dans une Android WebView intégrée. Les fonctions vocales (dictée, lecture et conversation vocale en direct) et les notifications système sont indisponibles dans l’application Android ; les notifications intégrées et l’historique restent disponibles.
+Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargements et des rapports de diagnostic utilisent le sélecteur de fichiers système d’Android (Storage Access Framework). Les aperçus web s’ouvrent dans une Android WebView intégrée. Les fonctions vocales (dictée, lecture et conversation vocale en direct) et les notifications système sont indisponibles dans l’application Android ; les notifications intégrées et l’historique restent disponibles.
 
 ## Application iPhone et iPad {#ios-app}
 
@@ -22,11 +22,12 @@ Le sélecteur système s’ouvre pour joindre un fichier ou enregistrer un tél�
 
 Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet vide et dans **Paramètres → Serveurs**. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
-1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**, puis choisissez **Démarrer le contrôle à distance**.
-2. Dans l’application Android, touchez le bouton du scanner QR à côté d’**Adresse ou lien du serveur** pour scanner le QR code d’appairage. Dans un navigateur mobile, scannez le QR code avec votre appareil et ouvrez le lien dans le navigateur que vous comptez garder.
-3. Sur un réseau privé, configurez l’[accès direct](remote-access.md) et ouvrez le [lien d’appairage HTTPS direct](remote-control.md#direct-https) avec son IP dans un navigateur qui fait confiance à l’autorité générée. Pour l’application native, utilisez le tunnel de contrôle à distance.
+1. Sur l’hôte, ouvrez **Paramètres** → **Accès distant** → **Contrôle à distance**. Choisissez **Démarrer le contrôle à distance** ou [activez l’accès direct](remote-access.md#enable-direct-access), sélectionnez une **Adresse HTTPS** accessible sous **Appairage HTTPS direct** et choisissez **Créer un lien d’appairage HTTPS**.
+2. Dans l’appli Android, utilisez le lecteur à côté de **Adresse ou lien du serveur**. Sur Android ou iOS, vous pouvez aussi y coller le lien. Pour utiliser le navigateur, scannez le QR avec l’appareil photo ou ouvrez le lien dans le navigateur que vous souhaitez conserver.
 
-L’accès HTTPS direct exige une adresse joignable et un certificat de confiance. Après l’appairage, rouvrez le serveur enregistré ou la même adresse HTTPS pour réutiliser l’identifiant enregistré. S’il manque ou a expiré, [appairez de nouveau](remote-control.md#re-pair).
+L’accès direct nécessite une route réseau et un HTTPS de confiance à l’adresse choisie. Si vous effacez les données du site ou changez de profil de navigateur, [refaites l’appairage](remote-control.md#re-pair).
+
+Pour ajouter un autre appareil, vous pouvez [demander l’accès depuis un appareil appairé](remote-control.md#add-device-from-paired-one).
 
 ## Ajouter CodeNomad à l’écran d’accueil {#install-pwa}
 
@@ -55,9 +56,9 @@ La zone de saisie garde Agent, Modèle et Réflexion dans son pied. La taille du
 | Projets, conversations, fichiers et autorisations | Opèrent sur l’hôte backend connecté. Les pièces jointes et l’enregistrement des téléchargements ou diagnostics utilisent le sélecteur de fichiers système d’Android (Storage Access Framework) ; les références de projet sont résolues sur l’hôte. | Opèrent sur l’hôte backend connecté, sous ses contrôles d’accès. Les pièces jointes d’appareil sont transférées depuis le téléphone ; les références de projet sont résolues sur l’hôte. |
 | Appairage et mises à jour | Scanner QR intégré à côté d’**Adresse ou lien du serveur** ; mises à jour APK signées via **Paramètres → Info → Mises à jour → Installer et redémarrer**. | Appairage via appareil photo/lien ; les mises à jour de l’interface sont servies par l’hôte connecté. |
 | Aperçu navigateur | Aperçu intégré Android WebView (sans outils d’automatisation navigateur de bureau ni préréglages de viewport). | Iframe de repli du navigateur (dimensions seules ; sans capacités natives de navigateur invité). |
-| Contenu SideCar et WebSockets | Dépendent du chemin de connexion ; le Contrôle à distance bloque le proxy de contenu SideCar et sert les aperçus web, avec leurs WebSockets, tant que l’hôte les autorise. Voir ses [restrictions exactes](remote-control.md). | Dépendent du chemin de connexion ; le Contrôle à distance bloque le proxy de contenu SideCar et sert les aperçus web, avec leurs WebSockets, tant que l’hôte les autorise. Voir ses [restrictions exactes](remote-control.md). |
-| Voix et notifications système | Les fonctions vocales et les notifications système sont indisponibles ; les notifications intégrées et l’historique restent disponibles. | Le microphone, le presse-papiers et les notifications dépendent du navigateur, du système, du contexte sécurisé et des autorisations. |
-| Accès à l’espace de travail | Utilise l’hôte connecté. | Utilise l’hôte connecté, y compris depuis un raccourci d’écran d’accueil. |
+| Contenu SideCar et WebSockets | Boucle locale de l’hôte uniquement. | En boucle locale sur l’hôte, ou en HTTPS direct si [l’hôte l’autorise](browser-sidecars.md#register-sidecar). |
+| Voix et notifications système | Les fonctions vocales et les notifications système sont indisponibles ; les notifications intégrées et l’historique restent disponibles. | Microphone, presse-papiers, notifications et proposition d’installation dépendent du navigateur/système, du contexte sécurisé et des permissions utilisateur. |
+| Fenêtres de bureau et travail hors ligne | Aucun backend local, fenêtre de bureau ni espace de travail hors ligne ; les projets, identifiants et l’exécution des agents restent sur l’hôte. | Non fournis par l’installation de la PWA. Les ressources statiques peuvent être en cache, mais les documents et réponses API ne constituent pas un espace de travail hors ligne. |
 
 Gardez le serveur accessible et vérifiez le résultat d’une action avant de la relancer. Fermer le navigateur laisse un serveur autonome actif. Quitter l’application de bureau et son serveur coupe le contrôle à distance jusqu’au redémarrage.
 
