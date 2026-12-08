@@ -90,6 +90,10 @@ impl Owner {
     }
 
     pub async fn read(self, backend: &Backend) -> Result<Value> {
+        self.validate(read_json(self.read_response(backend).await?).await?)
+    }
+
+    async fn read_response(self, backend: &Backend) -> Result<reqwest::Response> {
         let request = backend
             .client
             .get(self.url(backend))
@@ -97,8 +101,7 @@ impl Owner {
             .header(reqwest::header::CACHE_CONTROL, "no-store");
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_cache_no_store();
-        let response = request.send().await?.error_for_status()?;
-        self.validate(read_json(response).await?)
+        Ok(request.send().await?.error_for_status()?)
     }
 
     pub async fn patch(self, backend: &Backend, patch: &Value, atomic: bool) -> PatchOutcome {

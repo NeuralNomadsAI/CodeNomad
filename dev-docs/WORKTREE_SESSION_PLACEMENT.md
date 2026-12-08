@@ -149,6 +149,10 @@ Implementation:
   Search traverses every local worktree's native cursor chain. A move settled
   as missing excludes its row from both cache and result publication by the
   overlapping search in that instance. The exclusion lasts only for that search.
+- The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
+  worktree creation, inventory and relay isolation (`test:native:worktree-management`)
+  and child-initiated placement with rollback after an evacuation
+  (`test:native:worktree-families`).
 - `npm run test:native:opencode-location -- <absolute-private-cli>` covers native
   project identity, worktree families, evacuation rollback, selected HEAD,
   checkout identities, nested workspaces, create/remove and held discovery.
@@ -289,7 +293,7 @@ authorized workspace spelling before changing UI state.
   physical errors and invalid checkout registrations refuse media ownership.
 
 - Event ownership uses registered-only native worktree snapshots, isolated from display/request discovery scans (`ownsDirectory` / `ownsLocation` with the `event` purpose). Never run native strategy refresh from routing or join its pending inventory. Keep physical Git identity, nested-folder/WSL projection, native registration, invalidation and disposal checks shared with ordinary ownership; ordinary requests and explicit worktree discovery retain refresh semantics. Regression: `instance-event-ownership.test.ts` and the isolated native worktree fixture.
-- Worktree discovery/create/remove use `workspaces/native-worktrees.ts` and the native OpenCode worktree API. CodeNomad supplies the `.codenomad/worktrees` default, named-branch policy and verified family transactions. Git common-directory identity scopes the native inventory to the opened local repository; opaque worktree identifiers are separate from mutable branch labels. Validate through `scripts/test-opencode-location-native.mjs` with an isolated CLI and `tests/browser/worktrees.test.ts` for selector gestures.
+- Worktree discovery/create/remove use `packages/server-rs/src/worktrees/` and the native OpenCode worktree API. CodeNomad supplies the `.codenomad/worktrees` default, named-branch policy and verified family transactions. Git common-directory identity scopes the native inventory to the opened local repository; opaque worktree identifiers are separate from mutable branch labels.
 - Worktree inventory snapshots live in `workspaces/worktree-inventory.ts`: display reads serve cached data and lazily revalidate, directory authorization uses validated reads, and family transactions force fresh reads. Invalidation retains display data and fences pending scans; `workspace.worktreesChanged` refreshes UI consumers after a changed snapshot is published. Keep selector opening independent of refresh completion and suppress duplicate selection events during inventory reconciliation.
   Strict directory-cache and native-inventory reads permit two automatic restarts, then one fresh read; another invalidation rejects that demand and permits a later retry. Ordinary readers keep trailing reloads until a current scan settles. Pending strict demands have their own retry budget while sharing native single-scan work and validated snapshots with ordinary readers.
 - Worktree branch/HEAD annotations use one NUL-delimited Git worktree snapshot, intersected with native inventory and verified Git identities; effective checkout roots must respect Git configuration as well as administrative backlinks. Pending move targets belong to the store's instance/family request identity and survive selector navigation/remounts until native reconciliation settles.

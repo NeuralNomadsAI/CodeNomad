@@ -282,7 +282,7 @@ mocked cache tests.
 node --import tsx --test packages/server/src/opencode/session-pruning/*.test.ts packages/server/src/server/routes/session-pruning.test.ts packages/server/src/server/__tests__/instance-proxy.test.ts
 node --import tsx --test packages/server/src/server/routes/images-conversation.test.ts packages/server/src/workspaces/design-git-exclude.test.ts  # CODENOMAD_TEST_WSL_DISTRO=<distro> adds the real WSL case
 node scripts/test-session-pruning-native.mjs C:/isolated-install/opencode2.exe
-node --import tsx scripts/test-pruning-location-ready-native.mjs C:/isolated-install/opencode2.exe
+npm run test:native:pruning-location-ready -- <isolated-cli>
 node scripts/test-design-companion-native.mjs C:/isolated-install/opencode2.exe  # gallery end to end, scripted chat and image models
 npm run typecheck --workspace @neuralnomads/codenomad
 ```

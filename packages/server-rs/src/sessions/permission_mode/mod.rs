@@ -50,7 +50,21 @@ pub(crate) async fn lock_patch(id: &str, input: &Value) -> Result<tokio::sync::O
     if !input["permissions"].is_array() || rules::parse(&input["permissions"]).is_err() {
         return Err(error(Status::BAD_REQUEST, "Invalid conversation permissions"));
     }
-    Ok(session_lock(id).await)
+    if !crate::bench::fixture_route_tracing() {
+        return Ok(session_lock(id).await);
+    }
+    let lock = session_lock(id);
+    tokio::pin!(lock);
+    let mut waiting = false;
+    Ok(std::future::poll_fn(|cx| {
+        let result = lock.as_mut().poll(cx);
+        if result.is_pending() && !waiting {
+            waiting = true;
+            crate::bench::route_trace(format_args!("permission PATCH lock pending"));
+        }
+        result
+    })
+    .await)
 }
 
 fn directory(session: &Value) -> Option<&str> {

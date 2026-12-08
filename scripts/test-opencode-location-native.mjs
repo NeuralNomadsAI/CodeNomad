@@ -21,7 +21,7 @@ let holdRefresh, beforeNativeCreate, beforeRemove
 let refreshes = 0
 await withCodenomadRs({
   cli: process.argv[2],
-  async onNativeRequest(method, url) {
+  async onNativeRequest({ method }, _res, url) {
     if (method === "POST" && url.pathname === "/api/worktree/refresh") {
       refreshes++
       await holdRefresh?.()

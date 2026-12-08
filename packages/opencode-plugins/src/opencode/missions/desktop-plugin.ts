@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs"
+import { isAbsolute, join } from "node:path"
 import type { Plugin } from "@opencode/plugin"
 import type { MissionInputTransport, NativeMissionSession } from "../../missions/control-types"
 import { followPresence } from "../desktop-plugin-presence"
@@ -17,6 +19,16 @@ import { missionActorResumeInput } from "../../missions/native-actor-lifecycle"
 import { missionIsRunning } from "../../missions/lifecycle-model"
 import { stableToken } from "../../missions/receipt-identity"
 
+const fixtureClock = Symbol.for("codenomad.missions.fixture-journal-clock")
+const fixtureHost = globalThis as typeof globalThis & { [fixtureClock]?: number }
+
+function fixtureIndexClock(directory: string): (() => number) | undefined {
+  // Only the harness's marked private root can supply a clock for index ageing.
+  if (process.env.OPENCODE_TEST_HOME !== directory || !isAbsolute(directory)
+    || !existsSync(join(directory, ".codenomad-fixture-root"))) return undefined
+  return () => fixtureHost[fixtureClock] ?? Date.now()
+}
+
 /** One-time Missions only: the `codenomad-missions/v2` journal. Setup never
  * reads, creates or repairs the retired `authority-v2` namespace. */
 export function desktopPlugin(presenceDirectory: string | readonly string[], humanGate?: NativeHumanAnswerGate, documents?: MissionDocumentAccess,
@@ -26,7 +38,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
     id: "codenomad.missions",
     setup: async ctx => {
       // One per activation, never module-global: a reloaded revision may reuse this module.
-      const index = new MissionJournalIndex()
+      const index = new MissionJournalIndex({ now: fixtureIndexClock(ctx.location.directory) })
       const storage = range ? { ...ctx.storage, get range() { return typeof range === "function" ? range() : range } } : ctx.storage
       const journal = new MissionJournal(storage, ctx.location.project.id, ctx.location.project.canonical, undefined, index)
       let ordinary: MissionBusinessRoute | undefined
