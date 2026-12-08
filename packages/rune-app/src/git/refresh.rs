@@ -54,6 +54,7 @@ impl Ui {
     }
 
     pub(super) fn filesystem_hint(&mut self) {
+        self.pending_discard = None;
         let start = *self.passive_started.get_or_insert(self.clock);
         let soon = self.clock + 0.1;
         self.passive_due = Some(
@@ -70,6 +71,7 @@ impl Ui {
     }
 
     pub(super) fn invalidate_index(&mut self) {
+        self.pending_discard = None;
         self.index_revision = self.index_revision.wrapping_add(1);
         self.dirty(&[Lane::Changes]);
     }

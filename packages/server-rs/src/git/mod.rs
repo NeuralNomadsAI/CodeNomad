@@ -22,8 +22,11 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/worktrees/{slug}/git-history", get(history::history))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-history/{commit}", get(history::commit_details))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-stage", post(stage))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-stage/literal", post(stage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage", post(unstage))
-        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::discard))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage/literal", post(unstage))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::legacy_discard))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard/confirmed", post(discard::confirmed_discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit", post(commit))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend", post(commit_amend))
         .route("/api/workspaces/{id}/git-init", post(init))
@@ -496,7 +499,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
         let mut validated = Vec::with_capacity(items.len());
         let mut dir_candidates = Vec::new();
         for p in items {
-            let p = files::relative(p.trim(), false)?;
+            let p = files::git_relative(&p)?;
             crate::files::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
                 // A link is staged as a link (Git's own rule); folders are refused unless tracked as a gitlink (160000).
@@ -600,6 +603,35 @@ async fn commit_inner(
             || app.workspace(&id).is_err()
         {
             return Err(conflict("Worktree changed"));
+        }
+        if w.path != tree.registered() {
+            let prefix = w.path.strip_prefix(tree.registered()).map_err(|_| conflict("Worktree changed"))?;
+            let staged = run(
+                &w.path,
+                &[
+                    "diff",
+                    "--cached",
+                    "--no-relative",
+                    "--no-renames",
+                    "--name-only",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                ],
+                TWO_MIB,
+            )
+            .await?
+            .ok()?;
+            if staged
+                .bytes
+                .split(|byte| *byte == 0)
+                .filter(|path| !path.is_empty())
+                .any(|path| std::str::from_utf8(path).ok().is_none_or(|path| !Path::new(path).starts_with(prefix)))
+            {
+                return Err(conflict(
+                    "Staged changes are outside the opened folder. Open the checkout root to review and commit them.",
+                ));
+            }
         }
         if amend {
             if !head_exists(&w.path).await? {
@@ -1034,6 +1066,12 @@ mod tests {
         std::fs::write(&duplicate, "edited duplicate\n").unwrap();
         std::fs::write(repo.join("outside.txt"), "edited outside\n").unwrap();
         let route = || Route((id.clone(), "root".into()));
+        raw_git(&repo, &["add", "outside.txt"]);
+        let refusal =
+            commit(State(app.clone()), route(), Json(Commit { message: "invisible stage".into() })).await.unwrap_err();
+        assert_eq!(refusal.0, Status::CONFLICT);
+        assert_eq!(raw_git(&repo, &["rev-parse", "HEAD"]), head.as_bytes());
+        raw_git(&repo, &["restore", "--staged", "--", "outside.txt"]);
         let (_, status) = response_json(
             status_read::status_with_limits(app.clone(), id.clone(), "root".into(), false, TWO_MIB, 10).await.unwrap(),
         )

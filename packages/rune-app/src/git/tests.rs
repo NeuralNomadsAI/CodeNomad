@@ -77,13 +77,13 @@ fn statuses(ui: &mut Ui, rows: Vec<Status>) {
 fn checkout_switch_preserves_independent_drafts_and_settles_the_submitted_one() {
     let mut ui = ui();
     let root = ui.tree().unwrap().clone();
-    let epoch = ui.tree_epoch;
     ui.changes.draft = TextEdit::new("root draft");
     ui.select_tree("other".into());
     assert!(ui.changes.draft.text.is_empty());
     ui.changes.draft = TextEdit::new("other draft");
     ui.select_tree("root".into());
     assert_eq!(ui.changes.draft.text, "root draft");
+    let epoch = ui.tree_epoch;
     ui.select_tree("other".into());
     assert_eq!(ui.changes.draft.text, "other draft");
     ui.settle_mutation(

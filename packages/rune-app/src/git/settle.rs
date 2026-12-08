@@ -194,14 +194,12 @@ impl Ui {
             if outcome.is_ok()
                 && let Mutation::Commit { draft, .. } | Mutation::CommitAmend { draft, .. } =
                     &action
+                && self
+                    .checkout_drafts
+                    .get(&origin.directory)
+                    .is_some_and(|(saved_epoch, saved)| *saved_epoch == epoch && saved == draft)
             {
-                if self.tree().is_some_and(|tree| same_tree(origin, tree)) {
-                    if self.changes.draft.text == *draft {
-                        self.changes.draft = TextEdit::new("");
-                    }
-                } else if self.checkout_drafts.get(&origin.directory) == Some(draft) {
-                    self.checkout_drafts.remove(&origin.directory);
-                }
+                self.checkout_drafts.remove(&origin.directory);
             }
             return;
         }

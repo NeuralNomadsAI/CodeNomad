@@ -229,7 +229,7 @@ pub(crate) struct Ui {
     filter: TextEdit,
     history: History,
     changes: Changes,
-    checkout_drafts: HashMap<String, String>,
+    checkout_drafts: HashMap<String, (u64, String)>,
     menu: rune_theme_codenomad::action_menu::State<crate::State>,
     open_menu: Option<Id>,
     changes_scroll: ScrollBookmark,
@@ -432,7 +432,7 @@ impl Ui {
             + self
                 .checkout_drafts
                 .values()
-                .map(String::len)
+                .map(|(_, draft)| draft.len())
                 .sum::<usize>()
     }
 
@@ -526,6 +526,7 @@ impl Ui {
     }
 
     fn reset_tree(&mut self, previous: Option<&Worktree>) {
+        let previous_epoch = self.tree_epoch;
         self.tree_epoch = self.tree_epoch.wrapping_add(1);
         self.index_checked = None;
         self.scope = std::rc::Rc::new(());
@@ -537,12 +538,12 @@ impl Ui {
         {
             self.checkout_drafts.insert(
                 previous.directory.clone(),
-                std::mem::take(&mut self.changes.draft.text),
+                (previous_epoch, std::mem::take(&mut self.changes.draft.text)),
             );
         }
         self.changes = Changes::default();
         if let Some(directory) = self.tree().map(|tree| tree.directory.clone())
-            && let Some(draft) = self.checkout_drafts.remove(&directory)
+            && let Some((_, draft)) = self.checkout_drafts.remove(&directory)
         {
             self.changes.draft = TextEdit::new(draft);
         }

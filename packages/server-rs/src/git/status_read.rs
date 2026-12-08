@@ -36,14 +36,16 @@ struct PrefixText {
     text: String,
     truncated: bool,
 }
-fn decode_nul_prefix(mut bytes: Vec<u8>, truncated: bool) -> PrefixText {
+fn decode_nul_prefix(mut bytes: Vec<u8>, truncated: bool) -> Result<PrefixText, Error> {
     if truncated {
         match bytes.iter().rposition(|&b| b == 0) {
             Some(pos) => bytes.truncate(pos + 1),
             None => bytes.clear(),
         }
     }
-    PrefixText { text: String::from_utf8_lossy(&bytes).into_owned(), truncated }
+    let text =
+        String::from_utf8(bytes).map_err(|_| bad("Git returned a filename that cannot be represented as UTF-8"))?;
+    Ok(PrefixText { text, truncated })
 }
 fn entry<'a>(
     map: &'a mut BTreeMap<String, Entry>,
@@ -51,7 +53,7 @@ fn entry<'a>(
     max_entries: usize,
     truncated: &mut bool,
 ) -> Option<&'a mut Entry> {
-    let p = files::relative(p, false).ok()?;
+    let p = files::git_relative(p).ok()?;
     if map.contains_key(&p) {
         return map.get_mut(&p);
     }
@@ -92,7 +94,7 @@ fn add_changes(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_
                 row.unstaged_status = Some(kind);
             }
             if let Some(old) = old {
-                row.original_path = files::relative(old, false).ok();
+                row.original_path = files::git_relative(old).ok();
             }
         }
     }
@@ -130,7 +132,7 @@ fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_en
                 e.unstaged_deletions = d;
             }
             if let Some(old) = old {
-                e.original_path = files::relative(old, false).ok();
+                e.original_path = files::git_relative(old).ok();
             }
         }
     }
@@ -155,7 +157,7 @@ async fn status_metadata(dir: &Path, args: &[&str], max_bytes: usize) -> Result<
     if !out.truncated && out.code != 0 {
         return Err(bad("Git read failed"));
     }
-    Ok(decode_nul_prefix(out.bytes, out.truncated))
+    decode_nul_prefix(out.bytes, out.truncated)
 }
 fn assemble_status(
     staged: &PrefixText,
@@ -212,7 +214,7 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Counts> {
     use std::io::Read;
 
-    let rel = crate::files::relative(rel, false).ok()?;
+    let rel = files::git_relative(rel).ok()?;
     let mut cur = base.to_path_buf();
     let mut components = Path::new(&rel).components().peekable();
     let mut has_leaf = false;
@@ -457,9 +459,8 @@ pub async fn diff(
     Query(q): Query<DiffQuery>,
 ) -> Result<Json<Value>, Error> {
     let w = repo(&app, &id, &slug).await?;
-    let p = files::relative(q.path.trim(), false)?;
-    let old =
-        q.original_path.as_deref().filter(|p| !p.is_empty()).map(|p| files::relative(p.trim(), false)).transpose()?;
+    let p = files::git_relative(&q.path)?;
+    let old = q.original_path.as_deref().filter(|p| !p.is_empty()).map(files::git_relative).transpose()?;
     let stage = match q.scope.as_str() {
         "staged" => true,
         "unstaged" => false,
@@ -540,17 +541,18 @@ mod tests {
 
     #[test]
     fn decode_nul_prefix_trims_to_last_complete_record_boundary() {
-        let truncated = decode_nul_prefix(b"a.txt\0b.txt\0partial_utf8_\xC3".to_vec(), true);
+        let truncated = decode_nul_prefix(b"a.txt\0b.txt\0partial_utf8_\xC3".to_vec(), true).unwrap();
         assert!(truncated.truncated);
         assert_eq!(truncated.text, "a.txt\0b.txt\0");
 
-        let no_nul = decode_nul_prefix(b"only_partial_without_nul".to_vec(), true);
+        let no_nul = decode_nul_prefix(b"only_partial_without_nul".to_vec(), true).unwrap();
         assert!(no_nul.truncated);
         assert!(no_nul.text.is_empty());
 
-        let exact = decode_nul_prefix(b"a.txt\0".to_vec(), false);
+        let exact = decode_nul_prefix(b"a.txt\0".to_vec(), false).unwrap();
         assert!(!exact.truncated);
         assert_eq!(exact.text, "a.txt\0");
+        assert!(decode_nul_prefix(b"bad-\xFF\0".to_vec(), false).is_err());
     }
 
     #[test]

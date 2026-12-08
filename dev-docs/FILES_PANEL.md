@@ -22,6 +22,7 @@ Changes (Git actions and the compact commit field before its rows) and Changes. 
 selection, reads no status and leaves the header a staging drop target; mode
 switches and refreshes keep both disclosure states.
 Each browsed checkout keeps its own commit-message draft in the project tab.
+Commit from the checkout root when staged changes lie outside the opened subfolder.
 
 A commit waits for the user's Git hooks and signing. If they fail, the staged
 changes remain available for another attempt.
@@ -155,6 +156,8 @@ Preference and filtering rules: Agent conventions. Additional read semantics:
   re-indented afterwards shows only its staged row.
 - Staged discard confirmation and validation use the unfiltered inventory so
   the warning includes any affected unstaged edit hidden by the preference.
+  The request supplies the confirmed unstaged paths. The server verifies both
+  index and worktree scope before restoring, and refuses an obstructing parent.
 - `useGitChanges` exposes only the visible inventory, so hidden files stay
   unstaged. Toggling while Changes is hidden
   drops its cached rows for the next activation; turning the option off shows
@@ -235,6 +238,8 @@ opaque device/inode identity distinct from mtime.
   a continuation flag. Later pages retain their original HEAD hash.
 - Changes paths are relative to the browsed folder, including when it is a
   project subfolder. Commits lists and reads paths relative to the checkout root.
+  Git paths retain literal backslashes on Unix. Stage and unstage use `/literal`
+  routes for paths with edge whitespace or backslashes.
 - `PUT /api/workspaces/:id/files/content` accepts the exact browsed `directory`
   alongside the relative path, checks current ownership and the deletion fence,
   and uses the shared filesystem writer (`versioned-file.ts`). It never redirects

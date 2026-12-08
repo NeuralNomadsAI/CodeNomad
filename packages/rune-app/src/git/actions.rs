@@ -302,6 +302,7 @@ impl Ui {
         self.mutation(Mutation::Discard {
             section: pending.section,
             paths: pending.paths,
+            also_unstaged: pending.also_unstaged.into_iter().collect(),
             selection_revision: pending.selection_revision,
         });
     }

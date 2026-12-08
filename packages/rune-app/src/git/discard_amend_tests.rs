@@ -259,6 +259,8 @@ fn staged_discard_warns_about_hidden_unstaged_edits_and_rechecks_the_scope() {
             .also_unstaged
             .contains(path)
     );
+    ui.filesystem_hint();
+    assert!(ui.pending_discard.is_none());
 }
 
 #[test]
@@ -673,13 +675,13 @@ fn discard_confirm_sends_wire_payload_for_unstaged_and_staged_and_refreshes() {
 
         let req = http.accept().await;
         assert!(
-            req.header.starts_with("POST ") && req.header.contains("/git-discard HTTP/"),
+            req.header.starts_with("POST ") && req.header.contains("/git-discard/confirmed HTTP/"),
             "expected POST git-discard, got {}",
             req.header
         );
         assert_eq!(
             req.body,
-            serde_json::json!({"paths": ["src/lib.rs"], "staged": false})
+            serde_json::json!({"paths": ["src/lib.rs"], "staged": false, "alsoUnstaged":[]})
         );
         req.reply(200, serde_json::json!({"ok": true})).await;
         wait(wake_rx.recv()).await.unwrap();
@@ -711,10 +713,10 @@ fn discard_confirm_sends_wire_payload_for_unstaged_and_staged_and_refreshes() {
         click(&mut rt, theme::DISCARD_CONFIRM);
 
         let req = http.accept().await;
-        assert!(req.header.contains("/git-discard HTTP/"));
+        assert!(req.header.contains("/git-discard/confirmed HTTP/"));
         assert_eq!(
             req.body,
-            serde_json::json!({"paths": ["src/staged.rs"], "staged": true})
+            serde_json::json!({"paths": ["src/staged.rs"], "staged": true, "alsoUnstaged":[]})
         );
         req.reply(200, serde_json::json!({"ok": true})).await;
         wait(wake_rx.recv()).await.unwrap();
@@ -796,7 +798,7 @@ fn bulk_discard_confirms_all_selected_paths_in_one_request() {
         let req = http.accept().await;
         assert_eq!(
             req.body,
-            serde_json::json!({"paths": ["a.rs", "b.rs", "c.rs"], "staged": false})
+            serde_json::json!({"paths": ["a.rs", "b.rs", "c.rs"], "staged": false, "alsoUnstaged":[]})
         );
         req.reply(200, serde_json::json!({"ok": true})).await;
         wait(wake_rx.recv()).await.unwrap();

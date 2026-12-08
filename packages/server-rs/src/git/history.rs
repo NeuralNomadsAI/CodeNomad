@@ -190,11 +190,11 @@ pub async fn commit_details(
     let changed = git(&w.path, &args).await?;
     let list: Vec<_> = changes(&changed).collect();
     let response = if let Some(input) = q.path {
-        let p = files::relative(&input, false)?;
+        let p = files::git_relative(&input)?;
         let (kind, _, old) =
             *list.iter().find(|(_, p, _)| *p == input).ok_or_else(|| bad("File does not belong to this commit"))?;
         if let Some(old) = old {
-            files::relative(old, false)?;
+            files::git_relative(old)?;
         }
         let image = mime(&p);
         let before = if let Some(parent) = parent.filter(|_| kind != "A") {
@@ -209,7 +209,7 @@ pub async fn commit_details(
     } else {
         let files = list
             .into_iter()
-            .filter(|(_, p, _)| files::relative(p, false).is_ok())
+            .filter(|(_, p, _)| files::git_relative(p).is_ok())
             .map(|(s, p, old)| {
                 let status = s.chars().next().map(|c| &s[..c.len_utf8()]).unwrap_or("");
                 json!({"path":p,"originalPath":old,"status":status})
