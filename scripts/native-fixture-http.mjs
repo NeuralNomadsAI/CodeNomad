@@ -7,7 +7,7 @@ import net,{isIP} from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
 import {fixtureEndpoint} from './native-fixture-proof.mjs'
-import {startWindowsSocketAttestation} from './native-fixture-windows-attestation.mjs'
+import {startFixtureSocketAttestation} from './native-fixture-windows-attestation.mjs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {
   attestPeerWithRetry,
@@ -779,15 +779,11 @@ export async function createAttestedTcpRelay(port,pid,optionsOrVerifyOwner,verif
 
 export async function createAttestedRelay(targetOrigin,pid,options){
   const opts=typeof options==='function'?{onRequest:options}:(options??{})
-  const {onRequest,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false}=opts
+  const {onRequest,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false,socketAttestation}=opts
   const base=new URL(targetOrigin)
   assert(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.port,'Expected a loopback HTTP target for attested relay')
-  let attestation
-  if(process.platform==='win32'){
-    const helper=resolveFixtureJobBinary()
-    assert(helper,'Build codenomad-fixture-job to run the Windows attested relay')
-    attestation=startWindowsSocketAttestation(helper)
-  }
+  const ownedAttestation=socketAttestation?undefined:startFixtureSocketAttestation()
+  const attestation=socketAttestation??ownedAttestation
   const agent=createAttestedHttpAgent(Number(base.port),pid,attestation)
   let relayPort=0,closePromise=null
   const relayCookieMap=new Map()
@@ -887,7 +883,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
   }catch(error){
     clientGate.close()
     agent.destroy()
-    await attestation?.close()
+    await ownedAttestation?.close()
     throw error
   }
   relayPort=server.address().port
@@ -903,7 +899,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
         if(err&&err.code!=='ERR_SERVER_NOT_RUNNING')reject(err)
         else resolve()
       }))
-      closePromise=serverClosed.finally(()=>attestation?.close())
+      closePromise=serverClosed.finally(()=>ownedAttestation?.close())
       return closePromise
     },
   }

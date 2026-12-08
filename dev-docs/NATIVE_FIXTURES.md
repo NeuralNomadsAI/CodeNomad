@@ -43,9 +43,9 @@ Resuming a saved Rune live profile adds the fixture marker under its lease after
 the profile tree and its Rune ownership marker.
 Positional launchers use the shared preparation to issue a private, one-use daemon challenge.
 The server proves ownership through the fixture mock or PID-attested relay before sending credentials.
-On Windows, the HTTP relay keeps one `codenomad-fixture-job` socket attestation process
-for its lifetime. Each new socket's owner and process incarnation are checked before
-forwarding; keep-alive requests reuse the verified socket.
+On Windows, the direct OpenCode client and its HTTP relay share one `codenomad-fixture-job`
+socket attestation process for the fixture's lifetime. Each new socket's owner and process
+incarnation are checked before requests use it; keep-alive requests reuse the verified socket.
 The fixture stops its processes and removes the private profile when the callback settles or
 it receives SIGINT or SIGTERM. Shutdown gives preparation twelve seconds to settle before
 discarding the profile and exiting.

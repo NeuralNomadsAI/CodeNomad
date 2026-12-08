@@ -98,6 +98,7 @@ export async function withCodenomadRs({
       const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
         requireClientAttestation: true,
         injectAuthorization: authorization,
+        socketAttestation: connection.socketAttestation,
         onRequest: (onNativeRequest || observeNativeRequest || rejectNativeRequest) && ((req, res, url) => {
           observeNativeRequest?.(req.method, url.pathname, url.search)
           if (!rejectNativeRequest?.(req.method, url.pathname)) return onNativeRequest?.(req.method, url, req)

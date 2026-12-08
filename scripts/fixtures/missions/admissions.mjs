@@ -89,6 +89,7 @@ export async function admissions() {
       assert.equal(inspected.selection.preferences, undefined, "The owning fixture backend supplied readable preferences")
       assert.equal(inspected.selection.origins.coordinator, "opencode-default")
       assert(inspected.catalog.agents.some(agent => agent.id === "reviewer"))
+      assert.deepEqual([...new Set(inspected.catalog.models.map(model => model.providerID))], ["fixture"])
       assert(inspected.catalog.models.some(model => model.id === "selected" && model.variants.includes("careful")))
       gate("native catalog and configured variant discovery")
       assert.equal(inspected.mission.coordinatorSessionId, coordinator.id)

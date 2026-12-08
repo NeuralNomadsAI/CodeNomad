@@ -7,6 +7,7 @@ const turns = []
 const held = new Map()
 let parkedCancellationPath
 let cancelledParkedInput = false
+const stopInterrupts = []
 const launch = marker => call("subagent", { agent: "family_child", description: `Family ${marker}`,
   prompt: `${marker}: hold until mission control.` }, `launch_${marker}`)
 const respond = async (request, response) => {
@@ -38,6 +39,10 @@ await withMissions({
   respond,
   observeNativeRequest(method, pathname) {
     if (method === "DELETE" && pathname === parkedCancellationPath) cancelledParkedInput = true
+    if (parkedCancellationPath && method === "POST") {
+      const sessionID = /^\/api\/session\/([^/]+)\/interrupt$/.exec(pathname)?.[1]
+      if (sessionID) stopInterrupts.push(sessionID)
+    }
   },
   prepare: async ({ root }) => {
     await writeProviderHook(root, { id: "missions.family.fixture" })
@@ -90,22 +95,25 @@ await withMissions({
     assert.equal(acks.length, 1, `${action}: one coordinator receipt`)
     const [ack] = acks
     assert.equal(ack.disposition, "interrupt-observed")
-    const { observed, interrupted, unconfirmed, complete, sessions } = ack.descendants
-    assert.deepEqual({ observed, interrupted, unconfirmed, complete },
-      { observed: 4, interrupted: 4, unconfirmed: 0, complete: true })
-    const { a, b, leaf, deep } = family
-    assert.deepEqual([...sessions].sort(), [a, b, leaf, deep].sort())
+    const { observed, unconfirmed, complete } = ack.descendants
+    assert.deepEqual({ observed, unconfirmed, complete }, { observed: 4, unconfirmed: 0, complete: true })
+    return ack
+  }
+  const assertDeepestFirst = (sessions, { a, leaf, deep }, action) => {
     assert(sessions.indexOf(deep) < sessions.indexOf(leaf) && sessions.indexOf(leaf) < sessions.indexOf(a),
       `${action}: deepest first`)
-    return ack
   }
 
   const paused = await runningFamily("pause")
   let mission = await control(paused.mission, "pause", "family-pause")
   assert.equal(mission.runState, "paused")
-  assert.deepEqual(assertReceipt(mission, paused.family, "pause").cancellations, [])
-  await assertQuiet("pause", paused.family)
+  const pauseReceipt = assertReceipt(mission, paused.family, "pause")
+  assert.deepEqual(pauseReceipt.cancellations, [])
   const { coordinator: sessionID, ...descendants } = paused.family
+  assert.equal(pauseReceipt.descendants.interrupted, 4)
+  assert.deepEqual([...pauseReceipt.descendants.sessions].sort(), Object.values(descendants).sort())
+  assertDeepestFirst(pauseReceipt.descendants.sessions, paused.family, "pause")
+  await assertQuiet("pause", paused.family)
   const parked = (await inbox(sessionID)).filter(item => item.type === "synthetic" && item.payload.metadata?.source === "subagent")
   assert(parked.length >= 1, "Interrupted child results stay parked at the coordinator")
   const coordinatorMessages = (from = 0) => turns.slice(from).filter(turn => turn.sessionID === sessionID)
@@ -153,8 +161,10 @@ await withMissions({
   parkedCancellationPath = `/api/session/${deep}/inbox/${parkedDeep.id}`
   mission = await stop(stopping.mission, "family-stop")
   assert.equal(mission.status, "stopped")
-  const stopReceipt = assertReceipt(mission, stopping.family, "stop")
-  assert(stopReceipt.descendants.cancelled > 0, "Recursive Stop records descendant cancellations")
+  assertReceipt(mission, stopping.family, "stop")
+  // The final receipt's counts cover its own attempt; the trace spans all attempts.
+  assert.deepEqual([...new Set(stopInterrupts)].sort(), Object.values(stopping.family).sort())
+  assertDeepestFirst(stopInterrupts, stopping.family, "stop")
   assert(cancelledParkedInput, "Recursive Stop issues cancellation for the exact parked descendant input")
   await assertQuiet("stop", stopping.family)
   for (const id of Object.values(stopping.family)) {

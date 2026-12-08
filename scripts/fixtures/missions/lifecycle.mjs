@@ -71,13 +71,16 @@ export async function lifecycle() {
       assert((await client.session.inbox.list({ sessionID: runWorker })).some(item => item.id === parked.id),
         "The synthetic input is queued on the worker before Stop")
       // Refuse the worker's interrupt before its queued input can be cancelled.
-      blockedInterrupt = `/api/session/${runWorker}/interrupt`
+      const workerInterrupt = `/api/session/${runWorker}/interrupt`
+      blockedInterrupt = workerInterrupt
+      let sawInjectedPartial = false
+      let sawWorkerRetry = false
       const assertRetryTargets = () => {
         assert.deepEqual(retryInterrupts.filter(path => !pendingInterrupts.includes(path)), [],
           "Stop retries interrupt only actors still pending in the saved receipt")
+        sawWorkerRetry ||= sawInjectedPartial && retryInterrupts.includes(workerInterrupt)
         retryInterrupts.length = 0
       }
-      let sawInjectedPartial = false
       controlled = await stop(controlled, requestFor("stop").requestId, async saved => {
         assertRetryTargets()
         if (!blockedInterrupt && !sawInjectedPartial) {
@@ -90,6 +93,7 @@ export async function lifecycle() {
       })
       assertRetryTargets()
       assert.ok(sawInjectedPartial, "The injected refusal produced a saved partial Stop")
+      assert.ok(sawWorkerRetry, "Stop retries the refused worker's native interrupt")
       const acknowledgement = controlled.control.receipts.find(receipt => receipt.sessionID === runWorker)?.nativeAcknowledgement
       assert.equal(acknowledgement?.action, "stop")
       assert.equal(acknowledgement.descendants?.complete, true, "The retried Stop verifies the worker's native family is quiet")

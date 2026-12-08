@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
+import { resolveFixtureJobBinary } from "./native-fixture-process.mjs"
 
-export function startWindowsSocketAttestation(executable) {
+export function startFixtureSocketAttestation() {
+  if (process.platform !== "win32") return
+  const executable = resolveFixtureJobBinary()
+  assert(executable, "Build codenomad-fixture-job to run Windows fixture socket attestation")
   const child = spawn(executable, ["--socket-attestation"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] })
   const lines = createInterface({ input: child.stdout })
   const pending = []

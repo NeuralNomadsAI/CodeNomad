@@ -14,6 +14,7 @@ import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocation
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { startFixtureSocketAttestation } from "./native-fixture-windows-attestation.mjs"
 
 const execFileAsync = promisify(execFile)
 const MAX_PROVIDER_BODY_BYTES = 2 * 1024 * 1024
@@ -263,10 +264,14 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
   const appendErr = chunk => { if (chunk) output = (output + chunk).slice(-65536) }
   const currentStdout = () => stdout + outRedactor.peek()
   const currentOutput = () => output + outRedactor.peek() + errRedactor.peek()
-  let child, stopped, attestedFetch, disposal, daemonOutput
+  let child, stopped, attestedFetch, socketAttestation, disposal, daemonOutput
   const dispose = () => disposal ??= (async () => {
     try {
-      try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
+      try {
+        if (child) await stopFixtureChild(child, stopped)
+      } finally {
+        try { await attestedFetch?.close() } finally { await socketAttestation?.close() }
+      }
     } finally {
       provider.closeAllConnections()
       await new Promise(resolve => provider.close(resolve))
@@ -324,8 +329,10 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     } else endpoint = { url: announcedUrl, auth: { type: "basic", username: "opencode", password } }
     assert(endpoint && endpoint.url === announcedUrl)
     const port = Number(new URL(endpoint.url).port)
-    await verifyLoopbackListenerOwner(port, pid)
-    attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
+    socketAttestation = startFixtureSocketAttestation()
+    const verifyOwner = socketAttestation?.verifyOwner ?? verifyLoopbackListenerOwner
+    await verifyOwner(port, pid)
+    attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid, socketAttestation)
     const boundedFetch = fixtureOpenCodeFetch(root, request => {
       const { pathname } = new URL(request.url)
       // Event subscribers are cancelled by their consumer or fixture teardown.
@@ -342,7 +349,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     assert.equal((await client.server.info()).pid, pid)
     const result = await run({ client, root, requests, requestKind: request => kinds.get(request), env, daemonLog: currentOutput,
       daemonOutputFiles: daemonOutput?.files ?? [],
-      connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
+      connection: { endpoint, pid, headers, client, fetch: boundedFetch, socketAttestation, assertCurrent() {} } })
     if (providerError) throw providerError
     return result
   } catch (error) {
