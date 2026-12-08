@@ -198,9 +198,15 @@ impl DeviceSpeech {
         {
             if let Some(cancel) = self.prepare_cancel.take() {
                 cancel.close();
+                self.resume_prepare = true;
             }
             self.prepare_events = None;
             self.prepare_phase = None;
+            if self.reading {
+                self.flight = None;
+                self.reading = false;
+            }
+            self.loaded = false;
         }
     }
 
@@ -413,6 +419,9 @@ impl DeviceSpeech {
                 } else {
                     Ok(expected_rev)
                 };
+                if result.is_ok() && engine == DeviceEngine::Api {
+                    platform::speech::hex::stop_service();
+                }
                 let hex = hex_cache_root()
                     .map(|root| inspect_capabilities(&root))
                     .unwrap_or(HexCapabilitiesState::Unavailable);
@@ -924,5 +933,44 @@ mod tests {
         .unwrap();
         assert!(has_ready_receipt(&dir));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_cancels_prepare_marks_resume_and_invalidates_loaded_snapshot() {
+        let (cancel_tx, cancel_rx) = bounded(1);
+        let (_ev_tx, ev_rx) = bounded(4);
+        let (_flight_tx, flight_rx) = bounded(1);
+        let mut device = DeviceSpeech {
+            loaded: true,
+            reading: true,
+            prepare_phase: Some(HexPreparePhase::Downloading {
+                downloaded_bytes: 1024,
+                total_bytes: 4096,
+            }),
+            prepare_cancel: Some(cancel_tx),
+            prepare_events: Some(ev_rx),
+            flight: Some(flight_rx),
+            ..DeviceSpeech::default()
+        };
+
+        device.close();
+
+        assert!(cancel_rx.is_closed());
+        assert!(device.prepare_phase.is_none());
+        assert!(device.prepare_events.is_none());
+        assert!(device.resume_prepare);
+        assert!(!device.loaded);
+        assert!(!device.reading);
+        assert!(device.flight.is_none());
+
+        // An in-flight engine selection write must not be dropped by close().
+        let (_sel_tx, sel_rx) = bounded(1);
+        device.loaded = true;
+        device.selecting = true;
+        device.flight = Some(sel_rx);
+        device.close();
+        assert!(!device.loaded);
+        assert!(device.selecting);
+        assert!(device.flight.is_some());
     }
 }
