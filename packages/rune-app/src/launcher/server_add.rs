@@ -136,6 +136,9 @@ pub(crate) fn poll(s: &mut State) -> bool {
             tls_url,
             server_name,
         } => {
+            if error == ServerError::Conflict {
+                crate::settings::invalidate_state_snapshot(s);
+            }
             if let Some(l) = s.screen.launcher_mut() {
                 l.server_add.error = Some(error.error_key());
                 l.server_add.error_server = server_name;

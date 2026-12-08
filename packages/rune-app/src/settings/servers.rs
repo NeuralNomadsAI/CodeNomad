@@ -231,7 +231,7 @@ impl Servers {
                         } => {
                             if let Some(snapshot) = snapshot {
                                 prefs.apply_remote_servers_snapshot(snapshot);
-                            } else if uncertain {
+                            } else if uncertain || error == ServerError::Conflict {
                                 prefs.invalidate_remote_servers();
                             }
                             if uncertain {
@@ -253,7 +253,7 @@ impl Servers {
                         } => {
                             if let Some(snapshot) = snapshot {
                                 prefs.apply_remote_servers_snapshot(snapshot);
-                            } else if uncertain {
+                            } else if uncertain || error == ServerError::Conflict {
                                 prefs.invalidate_remote_servers();
                             }
                             if uncertain {
@@ -279,6 +279,8 @@ impl Servers {
                                 self.confirm_remove = None;
                                 if uncertain {
                                     self.unconfirmed = true;
+                                }
+                                if uncertain || err == ServerError::Conflict {
                                     prefs.invalidate_remote_servers();
                                 }
                                 if active {
