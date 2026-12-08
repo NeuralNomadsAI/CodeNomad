@@ -27,6 +27,8 @@ Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet v
 
 L’accès direct nécessite une route réseau et un HTTPS de confiance à l’adresse choisie. Si vous effacez les données du site ou changez de profil de navigateur, [refaites l’appairage](remote-control.md#re-pair).
 
+Pour ajouter un autre appareil, vous pouvez [demander l’accès depuis un appareil appairé](remote-control.md#add-device-from-paired-one).
+
 ## Installer la PWA {#install-pwa}
 
 1. Ouvrez l’URL CodeNomad fonctionnelle en HTTPS de confiance dans un navigateur acceptant l’installation.

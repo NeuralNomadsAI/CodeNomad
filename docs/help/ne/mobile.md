@@ -27,6 +27,8 @@
 
 प्रत्यक्ष पहुँचका लागि छानेको ठेगानासम्म नेटवर्क मार्ग र विश्वसनीय HTTPS चाहिन्छ। साइटको डेटा मेटाएमा वा ब्राउजरको प्रोफाइल बदलेमा [फेरि जोडा बनाउनुहोस्](remote-control.md#re-pair)।
 
+अर्को उपकरण थप्न [जोडिएको उपकरणबाट पहुँच अनुरोध गर्नुहोस्](remote-control.md#add-device-from-paired-one)।
+
 ## PWA स्थापना {#install-pwa}
 
 1. installation समर्थन गर्ने browser मा trusted HTTPS बाट काम गर्ने CodeNomad URL खोल्नुहोस्।
