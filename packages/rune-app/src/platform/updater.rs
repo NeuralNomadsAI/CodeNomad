@@ -766,6 +766,15 @@ pub fn install_and_restart_async(
 }
 
 #[cfg(test)]
+pub(crate) fn lock_for_test() -> std::sync::MutexGuard<'static, ()> {
+    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+}
+
+#[cfg(test)]
 pub(crate) fn fixture_offer(version: &str, feed: UpdateFeed) -> VerifiedOffer {
     let release_url =
         format!("https://github.com/{DEFAULT_GITHUB_REPOSITORY}/releases/tag/v{version}");
@@ -900,40 +909,116 @@ mod tests {
     }
 
     #[test]
-    fn failed_install_releases_lease_and_reservation_before_waking_ui() {
-        let feed = resolve_feed(None);
-        let offer = fixture_offer("2.0.0", feed);
-        {
-            let mut guard = checks().lock().unwrap();
-            guard.offers.retain(|old| old.feed != feed);
-            guard.offers.push(offer.clone());
-        }
-        let saw_not_installing = std::sync::Arc::new(AtomicBool::new(false));
-        let saw_lease_free = std::sync::Arc::new(AtomicBool::new(false));
-        let wake_not_installing = saw_not_installing.clone();
-        let wake_lease_free = saw_lease_free.clone();
-        let wake: rune::Waker = std::sync::Arc::new(move || {
-            let installing = checks().lock().unwrap().installing;
-            wake_not_installing.store(!installing, Ordering::SeqCst);
-            if let Ok(lease) = acquire_update_lease() {
-                wake_lease_free.store(true, Ordering::SeqCst);
-                drop(lease);
+    fn terminal_install_outcomes_release_lease_and_reservation_before_waking_ui() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        struct OfferGuard(UpdateFeed);
+        impl Drop for OfferGuard {
+            fn drop(&mut self) {
+                checks()
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .offers
+                    .retain(|old| old.feed != self.0);
             }
-        });
-        let rx = install_and_restart_async(offer, None, wake).expect("install reserved");
-        let progress = super::super::block_on(async move { rx.recv().await.unwrap() });
-        {
-            checks().lock().unwrap().offers.retain(|old| old.feed != feed);
         }
+
+        let _serial = lock_for_test();
+        let run_case = |offer: VerifiedOffer, backend: Option<Backend>| {
+            let _guard = OfferGuard(offer.feed);
+            {
+                let mut guard = checks().lock().unwrap();
+                guard.offers.retain(|old| old.feed != offer.feed);
+                guard.offers.push(offer.clone());
+            }
+            let (wake_tx, wake_rx) = bounded(1);
+            let wake: rune::Waker = std::sync::Arc::new(move || {
+                let not_installing = !checks().lock().unwrap().installing;
+                let lease_free = acquire_update_lease().is_ok();
+                let _ = wake_tx.try_send((not_installing, lease_free));
+            });
+            let rx = install_and_restart_async(offer, backend, wake).expect("install reserved");
+            super::super::block_on(async move {
+                let progress = rx.recv().await.unwrap();
+                let observed = wake_rx.recv().await.unwrap();
+                assert!(rx.recv().await.is_err());
+                (progress, observed)
+            })
+        };
+
+        // 1. Failed path (unsigned test binary outside an install directory).
+        let default_feed = resolve_feed(None);
+        let (progress, (not_installing, lease_free)) =
+            run_case(fixture_offer("2.0.0", default_feed), None);
         assert!(matches!(progress, InstallProgress::Failed { .. }));
         assert!(
-            saw_not_installing.load(Ordering::SeqCst),
-            "InstallReservation must be dropped before notifying UI of terminal failure"
+            not_installing,
+            "InstallReservation must be dropped before waking UI on Failed"
         );
         assert!(
-            saw_lease_free.load(Ordering::SeqCst),
-            "UpdateLease must be dropped before notifying UI of terminal failure"
+            lease_free,
+            "UpdateLease must be dropped before waking UI on Failed"
         );
+
+        // 2. OfferChanged path (backend reports a different feed than the retained offer).
+        let (progress, (not_installing, lease_free)) = super::super::block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend =
+                Backend::unauthenticated(&format!("http://{}/", listener.local_addr().unwrap()))
+                    .unwrap();
+            let server = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let _ = client.read(&mut request).await.unwrap();
+                let body = r#"{"updateFeed":"stable"}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                client.write_all(response.as_bytes()).await.unwrap();
+            });
+            let offer = fixture_offer("2.0.0-alpha.1", UpdateFeed::Alpha);
+            let _guard = OfferGuard(offer.feed);
+            {
+                let mut guard = checks().lock().unwrap();
+                guard.offers.retain(|old| old.feed != offer.feed);
+                guard.offers.push(offer.clone());
+            }
+            let (wake_tx, wake_rx) = bounded(1);
+            let wake: rune::Waker = std::sync::Arc::new(move || {
+                let not_installing = !checks().lock().unwrap().installing;
+                let lease_free = acquire_update_lease().is_ok();
+                let _ = wake_tx.try_send((not_installing, lease_free));
+            });
+            let rx =
+                install_and_restart_async(offer, Some(backend), wake).expect("install reserved");
+            let progress = rx.recv().await.unwrap();
+            let observed = wake_rx.recv().await.unwrap();
+            assert!(rx.recv().await.is_err());
+            server.await.unwrap();
+            (progress, observed)
+        });
+        assert_eq!(progress, InstallProgress::OfferChanged);
+        assert!(
+            not_installing,
+            "InstallReservation must be dropped before waking UI on OfferChanged"
+        );
+        assert!(
+            lease_free,
+            "UpdateLease must be dropped before waking UI on OfferChanged"
+        );
+
+        // 3. Busy path (external UpdateLease already held).
+        let held_lease = acquire_update_lease().expect("acquire external update lease");
+        let (progress, (not_installing, lease_free)) =
+            run_case(fixture_offer("2.0.1", default_feed), None);
+        drop(held_lease);
+        assert_eq!(progress, InstallProgress::Busy);
+        assert!(
+            not_installing,
+            "InstallReservation must be dropped before waking UI on Busy"
+        );
+        assert!(!lease_free);
     }
 
     #[test]
