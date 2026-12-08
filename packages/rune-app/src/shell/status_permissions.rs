@@ -60,12 +60,26 @@ impl Default for Permissions {
 }
 
 impl Permissions {
+    pub(crate) fn detach(&mut self) {
+        *self = Self {
+            expanded: self.expanded,
+            ..Self::default()
+        };
+    }
+
+    pub(crate) fn detach_workspace(&mut self, workspace_id: &str) {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|backend| backend.workspace == workspace_id)
+        {
+            self.detach();
+        }
+    }
+
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         if !self.settling() || backend.is_some_and(|backend| !self.same_session(backend)) {
-            *self = Self {
-                expanded: self.expanded,
-                ..Self::default()
-            };
+            self.detach();
         } else {
             self.online(false);
         }
@@ -186,11 +200,8 @@ impl Permissions {
     }
 
     fn change(s: &mut State, mode: Mode) {
-        if !demand(
-            s.screen.is_launcher(),
-            s.shell.visible(1),
-            crate::workspace::right_panel_tab(s) == crate::workspace::RightPanelTab::Status,
-        ) || s.composer.pending()
+        if !demand(s)
+            || s.composer.pending()
             || s.screen.launcher().is_some_and(|launcher| launcher.pending)
             || crate::git::placement_unconfirmed(s)
             || !s.status_permissions.available()
@@ -317,18 +328,29 @@ fn arrived<T>(reply: &Receiver<T>, fallback: T) -> Option<T> {
     }
 }
 
-fn demand(launcher: bool, panel: bool, status: bool) -> bool {
-    !launcher && panel && status
+fn demand(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if s.panel_scripts.covers_status() {
+        return false;
+    }
+    !s.screen.is_launcher()
+        && !super::launcher_replaces_project(s)
+        && s.shell.visible(1)
+        && !crate::preview::is_active_sidecar(s)
+        && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status
+        && !super::right_panel_customize::current()
+            .is_section_hidden(super::right_panel_customize::SECTION_PERMISSIONS)
 }
 
 pub(crate) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     let locale = crate::settings::locale(s);
-    s.status_permissions.show(demand(
-        s.screen.is_launcher(),
-        s.shell.visible(1),
-        crate::workspace::right_panel_tab(s) == crate::workspace::RightPanelTab::Status,
-    ));
+    let demanded = demand(s);
+    s.status_permissions.show(demanded);
     let owner = &mut s.status_permissions;
     let changed = owner.poll(&s.reads, &s.wake);
     #[cfg(target_arch = "wasm32")]
@@ -367,7 +389,9 @@ pub(crate) fn confirmation(s: &State) -> Option<El> {
 fn retry(s: &State) -> El {
     layout::button(
         t("permissions.retry"),
-        !s.status_permissions.online || s.status_permissions.read.is_some(),
+        !s.status_permissions.online
+            || s.status_permissions.read.is_some()
+            || s.status_permissions.writing(),
         screen::action(&s.input_scope, |s| s.status_permissions.dirty = true),
     )
 }

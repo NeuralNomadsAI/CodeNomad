@@ -175,7 +175,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
                 }
             } else if matches!(event, WorkspaceEvent::Stopped { .. }) {
                 s.stream_offline = true;
-                s.status_permissions.online(false);
+                s.status_permissions.detach();
                 s.status_usage.disconnect();
                 suspend_preserving_page_retry(s);
                 if let Some(reader) = &mut s.reader {

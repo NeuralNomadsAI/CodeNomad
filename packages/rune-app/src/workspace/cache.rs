@@ -578,7 +578,7 @@ impl Cache {
         self.conversation_stream_connected = false;
         self.stream_offline = true;
         self.paging = false;
-        self.status_permissions.online(false);
+        self.status_permissions.detach();
         self.status_services.online(false);
         self.status_usage.disconnect();
         if let Some(agent) = &mut self.agent {

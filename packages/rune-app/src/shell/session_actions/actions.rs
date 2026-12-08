@@ -429,7 +429,7 @@ fn detach_deleted_active_session(s: &mut State, session_id: &str) {
     s.transcript_display.messages = Default::default();
     s.transcript_display.pictures.clear();
     s.transcript_display.usage_family = Default::default();
-    s.status_permissions.attach(None);
+    s.status_permissions.detach();
     s.status_services.attach(None);
     s.panel_scripts.bind(None);
     s.status_usage.invalidate();

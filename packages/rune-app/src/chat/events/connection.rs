@@ -305,7 +305,7 @@ pub(super) fn handle_workspace_missing(s: &mut State) {
     s.loading_from_connected_workspace = false;
     s.conversation_stream_connected = false;
     s.transcript_display.receipts.clear();
-    s.status_permissions.online(false);
+    s.status_permissions.detach();
     s.status_services.online(false);
     s.status_usage.disconnect();
     if let Some(a) = s.agent.as_mut() {

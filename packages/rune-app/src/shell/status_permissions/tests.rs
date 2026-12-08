@@ -566,3 +566,197 @@ fn clicking_permission_segment_switches_between_autonomous_and_supervised() {
         put.reply(200, json!({"mode":"autonomous"})).await;
     });
 }
+
+#[test]
+fn demand_honors_effective_status_fallback_and_hides_customized_section() {
+    use crate::shell::right_panel_customize::{
+        self, CORE_STATUS_SECTION_IDS, RightPanelCustomization, SECTION_PERMISSIONS,
+    };
+    use rune::{Env, Runtime};
+
+    struct ResetCustomize;
+    impl Drop for ResetCustomize {
+        fn drop(&mut self) {
+            right_panel_customize::reset();
+        }
+    }
+
+    platform::block_on(async {
+        let _reset = ResetCustomize;
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_child".into();
+        let attest_backend = backend.clone();
+        let attestation = tokio::spawn(async move { attest_backend.attest_server().await });
+        let meta = http.accept().await;
+        assert!(meta.header.starts_with("GET /api/meta HTTP/"));
+        meta.reply(
+            200,
+            json!({"serverId":"private", "apiContract":1, "capabilities":["conversation-permissions"]}),
+        )
+        .await;
+        attestation.await.unwrap().unwrap();
+
+        let (wake, events) = bounded::<()>(4);
+        let mut s = crate::init();
+        s.wake = Arc::new(move || {
+            let _ = wake.try_send(());
+        });
+        s.show_chat();
+        s.workspace = Some(crate::workspace::Ui::new());
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            crate::shell::toggle_panel(s, 1, tx);
+            crate::workspace::set_right_panel_tab(s, crate::workspace::RightPanelTab::Files);
+            s.status_permissions.bind(&backend);
+            s.status_permissions.online(true);
+        });
+
+        // With Files visible and selected, Status -> Permissions is not demanded.
+        assert!(!demand(&rt.state));
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        assert!(!rt.state.status_permissions.visible);
+        http.quiet().await;
+
+        // Hiding the Files tab makes effective_active_tab fall back to Status: demand must become
+        // true so initial GET, Reload, and mode switches work.
+        let mut cfg = RightPanelCustomization::default();
+        assert!(cfg.set_tab_hidden("files", true));
+        right_panel_customize::set_for_test(cfg.clone());
+        assert!(demand(&rt.state));
+        rt.update(|s, tx| {
+            assert!(poll(s, tx));
+        });
+        assert!(rt.state.status_permissions.visible);
+        let get = request(&http, "GET").await;
+        get.reply(200, json!({"mode":"autonomous"})).await;
+        wait(events.recv()).await.unwrap();
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        assert!(rt.state.status_permissions.available());
+
+        Permissions::change(&mut rt.state, Mode::Supervised);
+        let put = request(&http, "PUT").await;
+        assert_eq!(put.body, json!({"mode":"supervised"}));
+        put.reply(200, json!({"mode":"supervised"})).await;
+        wait(events.recv()).await.unwrap();
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        assert!(rt.state.status_permissions.write.is_none());
+        let follow_up = request(&http, "GET").await;
+        follow_up.reply(200, json!({"mode":"supervised"})).await;
+        wait(events.recv()).await.unwrap();
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        assert!(rt.state.status_permissions.available());
+
+        // Hiding the Permissions section itself suppresses polling even while Status is active.
+        assert!(cfg.set_section_hidden(&CORE_STATUS_SECTION_IDS, SECTION_PERMISSIONS, true));
+        right_panel_customize::set_for_test(cfg);
+        assert!(!demand(&rt.state));
+        rt.update(|s, tx| {
+            s.status_permissions.invalidate(None);
+            let _ = poll(s, tx);
+        });
+        assert!(!rt.state.status_permissions.visible);
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn detach_clears_settling_while_attach_none_preserves_reconnect_reconciliation() {
+    let mut backend = platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap();
+    backend.workspace = "ws-dead".into();
+    backend.session = "ses_dead".into();
+
+    let mut owner = Permissions {
+        backend: Some(backend.clone()),
+        online: true,
+        visible: true,
+        expanded: false,
+        failed: true,
+        checking: Some((Mode::Supervised, WriteIssue::Unconfirmed)),
+        ..Permissions::default()
+    };
+    assert!(owner.settling());
+
+    // Normal Startup::Configured reconnect keeps settling state so recovery can reconcile.
+    owner.attach(None);
+    assert!(owner.settling());
+    assert!(!owner.online);
+
+    // Detaching an unrelated workspace leaves state untouched.
+    owner.detach_workspace("ws-other");
+    assert!(owner.settling());
+
+    // Detaching the stopped workspace clears settling while preserving expanded preference.
+    owner.detach_workspace("ws-dead");
+    assert!(!owner.settling());
+    assert!(!owner.has_backend());
+    assert!(!owner.expanded);
+
+    // Unconditional detach also clears an in-flight write (e.g. closing/retiring a session).
+    let (_tx, rx) = bounded(1);
+    owner.backend = Some(backend);
+    owner.write = Some((Mode::Autonomous, rx));
+    assert!(owner.settling());
+    owner.detach();
+    assert!(!owner.settling());
+    assert!(!owner.writing());
+    assert!(!owner.has_backend());
+    assert!(!owner.expanded);
+}
+
+#[test]
+fn reload_button_stays_disabled_while_write_is_in_flight() {
+    use rune::{Env, Runtime};
+
+    fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
+        layout::render(cx, |_| {
+            crate::strings::with_locale("en", || {
+                col().full_width().children(confirmation(s))
+            })
+        })
+    }
+
+    let mut s = crate::init();
+    let (_tx, reply) = bounded(1);
+    s.status_permissions = Box::new(Permissions {
+        backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
+        online: true,
+        revalidating: true,
+        dirty: false,
+        write: Some((Mode::Supervised, reply)),
+        ..Permissions::default()
+    });
+    let mut rt = Runtime::new(s, render, (320.0, 120.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let reload = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.text.as_deref() == Some("Reload permissions"))
+        .expect("Reload permissions button");
+    assert!(
+        !reload.focusable,
+        "Reload permissions must be disabled while a PUT write is still in flight"
+    );
+    let tree = rt.accessibility_json();
+    assert!(
+        tree.to_string().contains("\"disabled\""),
+        "Reload permissions accessibility node must report disabled: {tree}"
+    );
+    let [x, y, w, h] = reload.target;
+    rt.pointer_down(x + w * 0.5, y + h * 0.5);
+    rt.pointer_up(x + w * 0.5, y + h * 0.5);
+    rt.frame(0.02);
+    assert!(
+        !rt.state.status_permissions.dirty,
+        "clicking disabled Reload permissions must not mark dirty while write is in flight"
+    );
+}
