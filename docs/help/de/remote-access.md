@@ -1,6 +1,6 @@
 # Direkter Fernzugriff
 
-Direktzugriff verbindet sich über das Serverpasswort mit CodeNomads HTTP-/HTTPS-Listenern. Er ist von der [Fernsteuerung](remote-control.md) getrennt: Kopplung benötigt weder LAN-Bindung noch eingehenden Port, und keiner der Wege weicht stillschweigend auf den anderen aus.
+Der direkte HTTPS-Zugriff verbindet ein gekoppeltes Gerät mit CodeNomads HTTPS-Listener. Die [Fernsteuerung](remote-control.md) koppelt Geräte über einen Tunnel, ohne LAN-Bindung oder eingehenden Port.
 
 ## Zugriffsweg wählen {#access-paths}
 
@@ -19,7 +19,7 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Wählen Sie unter **Server-Passwort** entweder **Passwort festlegen** oder **Passwort ändern**, geben Sie **Neues Passwort** und **Passwort bestätigen** ein und wählen Sie **Passwort speichern**. Zur Laufzeit übergebene Passwörter können hier nicht geändert werden; siehe [Sicherheit](security.md).
 3. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
-4. Verwenden Sie nach dem erneuten Öffnen **Aktualisieren** und prüfen Sie **Erreichbare Adressen**. Öffnen Sie die erreichbare HTTPS-Adresse auf dem anderen Gerät (oder wählen Sie **QR anzeigen** auf dem Host und scannen Sie den Code) und melden Sie sich an, oder wählen Sie unter **Fernsteuerung** die Option **HTTPS-Kopplungslink erstellen**, um auch bei gestopptem Tunnel über direktes HTTPS zu koppeln (`CODENOMAD_REMOTE_CONTROL=disabled` deaktiviert die Kopplung).
+4. Verwenden Sie nach dem erneuten Öffnen **Aktualisieren** und prüfen Sie **Erreichbare Adressen**. Wählen Sie unter **Fernsteuerung** die Option **HTTPS-Kopplungslink erstellen** und öffnen Sie den Link auf dem anderen Gerät. Direktes HTTPS erfordert eine Kopplung und funktioniert auch bei gestopptem Tunnel (`CODENOMAD_REMOTE_CONTROL=disabled` deaktiviert die Kopplung).
 
 Dies ändert den direkten Abhörmodus des Hosts, nicht ein Projekt und nicht die Fernsteuerung. Der Abschnitt öffnet sich automatisch, solange der Server über localhost hinaus lauscht. Ist automatischer Neustart nicht verfügbar, starten Sie CodeNomad manuell neu; eigenständige Bereitstellungen müssen ihr Start-`--host` konsistent setzen. Zum Entfernen der Freigabe deaktivieren Sie den Schalter und starten neu oder starten die CLI erneut mit Loopback-Bindung. Dies widerruft keine gekoppelten Fernsteuerungsgeräte.
 
@@ -30,7 +30,7 @@ Dies ändert den direkten Abhörmodus des Hosts, nicht ein Projekt und nicht die
 | Start/Modus | HTTP bindet an | HTTPS bindet an |
 | --- | --- | --- |
 | Eigenständig, nur HTTPS (Standard) | Nur privater Loopback-Listener | `--host` |
-| Eigenständig, nur HTTP | **`--host`**, einschließlich LAN-/Wildcard-Adresse | Nicht aktiviert |
+| Eigenständig, nur HTTP | Nur `127.0.0.1` | Nicht aktiviert |
 | Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
 | Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
 
@@ -56,11 +56,11 @@ Ein Administrator kann die Abhöradresse festlegen: Setzen Sie `CODENOMAD_LOCKED
 
 ## Erlaubte Ursprünge {#upgrading}
 
-Setzen Sie für einen Hostnamen-Alias, Reverse-Proxy oder eine separat gehostete Oberfläche `CODENOMAD_ALLOWED_ORIGINS` im Backend auf die vertrauenswürdigen Origins der Oberfläche (Schema, Hostname und Port). Native LAN-Clients müssen bei schreibenden Anfragen einen erlaubten `Origin`-Header mitsenden. Seine HTTPS-Origins erlauben dem Host außerdem, Geräte ohne Tunnel zu koppeln; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
+Verwenden Sie eine vom Server angezeigte HTTPS-Adresse und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https). Ein Reverse-Proxy muss den HTTPS-Listener erreichen und `Host` und `Origin` passend zu einer angezeigten Adresse weiterleiten.
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 
-Verwenden Sie eine Loopback-Verbindung für dem Host vorbehaltene Vorgänge: SideCar-Inhalte (`/sidecars/`) und WebSockets, Fernsteuerungsverwaltung (`/api/remote-control/`), Plugin-Brücke (`/api/opencode-plugin/`), Remote-Proxys (`/api/remote-proxy/`), Passwortänderungen und Token-Ersteinrichtung. Diese Vorgänge erfordern auch bei angemeldetem direktem LAN-Zugriff Loopback. Nur SideCars haben eine Ausnahme: Die Host-Einstellung **SideCars über HTTPS öffnen** gibt ihre Inhalte und WebSockets für Browser frei, die über einen vertrauenswürdigen HTTPS-Origin angemeldet sind ([SideCars](browser-sidecars.md#register-sidecar)). Inhalte aktiver Vorschauen (`/previews/`) sind mit einem gültigen Berechtigungstoken über direkten LAN-Zugriff verfügbar.
+Verwenden Sie eine Loopback-Verbindung für dem Host vorbehaltene Vorgänge: SideCar-Inhalte (`/sidecars/`) und WebSockets, Fernsteuerungsverwaltung (`/api/remote-control/`), Plugin-Brücke (`/api/opencode-plugin/`), Remote-Proxys (`/api/remote-proxy/`), Passwortänderungen und Token-Ersteinrichtung. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCar-Inhalte und WebSockets für [über direktes HTTPS gekoppelte Browser](remote-control.md#direct-https) frei. Inhalte aktiver Vorschauen (`/previews/`) sind mit einem gültigen Berechtigungstoken über direkten LAN-Zugriff verfügbar.
 
 Die Registrierungs-APIs `/api/sidecars` bleiben für authentifizierte direkte LAN-Clients und gekoppelte Geräte verfügbar. Web-Vorschauen der Fernsteuerung bleiben mit ihrem Berechtigungstoken verfügbar, solange sie auf dem Host aktiviert sind. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
 

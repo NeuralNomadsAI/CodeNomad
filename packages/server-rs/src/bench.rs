@@ -291,6 +291,10 @@ pub fn stop_on_stdin(stop: CancellationToken) {
 
 static ROUTE_TRACE: LazyLock<bool> = LazyLock::new(|| on("CNRS_FIXTURE_ROUTE_TRACE"));
 
+pub(crate) fn fixture_route_tracing() -> bool {
+    *ROUTE_TRACE && isolated_opencode()
+}
+
 /// Timing lines (`CNRS_FIXTURE_ROUTE_TRACE=1`); no paths or payloads.
 pub fn route_trace(line: std::fmt::Arguments) {
     if *ROUTE_TRACE {

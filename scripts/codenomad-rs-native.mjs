@@ -36,7 +36,7 @@ export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
   deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, afterShutdown,
-  missions = false, routeTrace = false, onNativeRequest, rejectNativeRequest, observeNativeRequest, ...runtimeOptions
+  missions = false, routeTrace, onNativeRequest, beforeNativeEventChunk, rejectNativeRequest, observeNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -82,7 +82,9 @@ export async function withCodenomadRs({
   let callback, handlerFailure, backendCleanup
   const handlers = new Set()
   const backendOutputs = []
-  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog, daemonOutputFiles }) => {
+  const result = await withProductRuntime(cli, prepare, async ({
+    client, connection, env, root, requests, providerRequests, quotaOrigin, requestKind, daemonLog, daemonOutputFiles,
+  }) => {
     const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
     if (provision && fixturePluginAssets) await access(pluginAssets)
     const authorization = new Headers(connection.headers).get("authorization")
@@ -91,25 +93,42 @@ export async function withCodenomadRs({
     const backends = new Set()
     let backendCount = 0
     const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
+    void eventsFailed.catch(() => {})
     const stopBackends = () => backendCleanup ??= settleCleanup([...backends].map(backend => backend.stop()))
     const untrackSignal = onFixtureSignal(stopBackends, () => lifetime.abort())
-    const startBackend = async ({ selectedWsl = false, wslEnvironment = false, wslKernel = false, stoppedDeveloper = false } = {}) => {
+    const startBackend = options => launchBackend(options)
+    const launchBackend = async (options = {}, existingIdentity) => {
+      const { selectedWsl = false, wslEnvironment = false, wslKernel = false, stoppedDeveloper = false } = options
       lifetime.signal.throwIfAborted()
       const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
         requireClientAttestation: true,
         injectAuthorization: authorization,
         socketAttestation: connection.socketAttestation,
-        onRequest: (onNativeRequest || observeNativeRequest || rejectNativeRequest) && ((req, res, url) => {
+        beforeEventChunk: beforeNativeEventChunk,
+        onRequest: (onNativeRequest || observeNativeRequest || rejectNativeRequest) && (async (req, res, url) => {
+          lifetime.signal.throwIfAborted()
           observeNativeRequest?.(req.method, url.pathname, url.search)
-          if (!rejectNativeRequest?.(req.method, url.pathname)) return onNativeRequest?.(req.method, url, req)
-          req.resume()
-          res.writeHead(503, { "content-type": "application/json", connection: "close" })
-          res.end('{"error":"Fixture refused this native request"}')
-          return false
+          if (rejectNativeRequest?.(req.method, url.pathname)) {
+            req.resume()
+            res.writeHead(503, { "content-type": "application/json", connection: "close" })
+            res.end('{"error":"Fixture refused this native request"}')
+            return false
+          }
+          if (!onNativeRequest) return
+          const work = Promise.resolve().then(() => onNativeRequest(req, res, url))
+          handlers.add(work)
+          try {
+            return await work
+          } catch (error) {
+            handlerFailure ??= { error }
+            rejectEvents(error)
+            throw error
+          } finally { handlers.delete(work) }
         }),
       })
       const password = randomUUID()
-      const identity = path.join(root, backendCount++ === 0 ? "identity.json" : `${randomUUID()}.json`)
+      const occurrence = backendCount++
+      const identity = existingIdentity ?? path.join(root, occurrence === 0 ? "identity.json" : `${randomUUID()}.json`)
       const data = identity.slice(0, -5) + ".data"
       const subscriptions = new Set()
       let host, http, raw, stopped
@@ -141,6 +160,7 @@ export async function withCodenomadRs({
         const binary = selectedWsl ? "\\\\wsl.localhost\\codenomad-fixture\\opencode" : "fixture-opencode"
         host = launchRustFixture(server, [root, identity, "0", binary], {
           cwd: root,
+          noGit: runtimeOptions.noGit,
           env: {
             ...backendEnv,
             CODENOMAD_REMOTE_CONTROL: "disabled",
@@ -148,6 +168,7 @@ export async function withCodenomadRs({
             CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
             CNRS_FIXTURE_STDIN_STOP: "1",
             CNRS_SERVER_PASSWORD: password,
+            CNRS_FIXTURE_PROVIDERS: quotaOrigin,
             ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
             ...(missions ? { CNRS_FIXTURE_MISSIONS_READ: "1", CNRS_FIXTURE_MISSIONS_RUN: "1" } : {}),
             ...(stoppedDeveloper ? { CODENOMAD_NATIVE_PARENT: "1" } : {}),
@@ -168,7 +189,7 @@ export async function withCodenomadRs({
             v: 1, id, ok: true, result: { status: { state: "stopped" } },
           })}\n`)
         })
-        if (afterShutdown) backendOutputs.push(captureFixtureOutput(host.child, root, `fixture-rust-${path.basename(identity, ".json")}`))
+        if (afterShutdown) backendOutputs.push(captureFixtureOutput(host.child, root, `fixture-rust-${occurrence}`))
         relay.allowClientPid(host.pid(), host.closed)
         const origin = await host.ready(rustOrigin)
         const pid = await host.pid()
@@ -246,7 +267,12 @@ export async function withCodenomadRs({
         return Object.assign(backend, { fetch, openWorkspace, subscribeEvents, unauthenticated, pid, data,
           backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR,
           countRouteTrace: label => host.stdout().split(/\r?\n/).filter(line => line === `route-trace ${label}`).length,
-          stopServer: stop, serverOutput: host.output })
+          stopServer: stop, serverOutput: host.output, ...(routeTrace ? { serverStdout: host.stdout } : {}),
+          async restart() {
+            await stop()
+            return launchBackend(options, identity)
+          },
+        })
       } catch (error) {
         await stop()
         throw error
@@ -258,7 +284,17 @@ export async function withCodenomadRs({
         callback = Promise.resolve().then(() => beforeServer({ client, root, signal }))
         await callback
       }
-      const backend = deferBackend ? {} : await startBackend()
+      let backend = deferBackend ? undefined : await startBackend()
+      const primary = backend && {
+        ...backend,
+        fetch: (...args) => backend.fetch(...args),
+        openWorkspace: (...args) => backend.openWorkspace(...args),
+        subscribeEvents: (...args) => backend.subscribeEvents(...args),
+        countRouteTrace: label => backend.countRouteTrace(label),
+        stopServer: () => backend.stopServer(),
+        ...(routeTrace ? { serverStdout: () => backend.serverStdout() } : {}),
+        async restartServer() { backend = await backend.restart() },
+      }
       const git = async (directory, ...args) => {
         const { stdout } = await execFileAsync("git", ["-c", "core.hooksPath=", ...args], {
           cwd: fixturePath(root, directory), env, windowsHide: true, timeout: 15_000, signal: lifetime.signal,
@@ -266,7 +302,7 @@ export async function withCodenomadRs({
         return stdout.trim()
       }
       callback = Promise.resolve().then(() => run({
-        ...backend, root, fetchNative(route, init = {}) {
+        ...primary, root, fetchNative(route, init = {}) {
           const target = fixtureTarget(route, connection.endpoint.url)
           assert(target, "Expected a path on the owned OpenCode origin")
           const headers = new Headers(connection.headers)
@@ -279,7 +315,8 @@ export async function withCodenomadRs({
           const { url, auth: { password } } = connection.endpoint
           await writeFixtureServiceRegistration(env, { url, pid, version, password })
           return { url, password }
-        }, env, daemonLog, client, requests, requestKind, startBackend, git, signal: lifetime.signal,
+        }, env: stripFixtureServerSecrets(env), daemonLog, client, requests, providerRequests, requestKind,
+        startBackend, git, signal: lifetime.signal,
         outputFiles: () => [...daemonOutputFiles, ...backendOutputs.flatMap(output => output.files)],
       }))
       return await Promise.race([eventsFailed, callback])
@@ -299,6 +336,6 @@ export async function withCodenomadRs({
       : undefined,
   })
   if (handlerFailure) throw handlerFailure.error
-  assert.equal(handlers.size, 0, "Fixture SSE handler did not settle during teardown")
+  assert.equal(handlers.size, 0, "Fixture event or relay handler did not settle during teardown")
   return result
 }
