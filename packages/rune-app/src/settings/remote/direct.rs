@@ -1,4 +1,4 @@
-use super::{ErrorText, Preferences, Remote, pairing_view};
+use super::{ErrorText, Preferences, Remote, pairing_view, qr};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
@@ -13,7 +13,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct DirectAccess {
@@ -44,6 +44,7 @@ pub(super) struct DirectAccess {
     confirm: TextEdit,
     password_error: Option<ErrorText>,
     show_other_addresses: bool,
+    address_qrs: HashMap<String, qr::QrMatrix>,
     address_copy: pairing_view::Copy,
     open_failed: bool,
     open_seq: u64,
@@ -247,6 +248,13 @@ impl DirectAccess {
                         && backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match reply.meta {
                         Ok(meta) if verified => {
+                            self.address_qrs.retain(|url, _| {
+                                meta.local_url.as_ref() == Some(url)
+                                    || meta
+                                        .addresses
+                                        .iter()
+                                        .any(|address| address.remote_url == *url)
+                            });
                             self.meta = Some(meta);
                             self.meta_verified = true;
                             #[cfg(mobile)]
@@ -265,7 +273,6 @@ impl DirectAccess {
                                 .authority_handle()
                                 .load(std::sync::atomic::Ordering::SeqCst);
                             self.meta_error = None;
-                            self.show_other_addresses = false;
                         }
                         Ok(_) => {
                             self.on_unverified();
@@ -478,6 +485,20 @@ impl DirectAccess {
         self.current_mode() == ListeningMode::All
     }
 
+    fn remote_addresses(&self) -> (Option<&NetworkAddress>, Vec<&NetworkAddress>) {
+        self.meta
+            .as_ref()
+            .filter(|_| self.meta_verified && self.allow_external())
+            .map(|meta| split_remote_addresses(&meta.addresses))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn recommended_origin(&self) -> Option<&str> {
+        self.remote_addresses()
+            .0
+            .map(|address| address.remote_url.as_str())
+    }
+
     fn start_listening_mode(
         &mut self,
         prefs: &Preferences,
@@ -660,6 +681,11 @@ impl DirectAccess {
         let body = col()
             .full_width()
             .separate(Space::Md)
+            .child(
+                text(t("remoteAccess.direct.help"))
+                    .text_role(TextRole::Small)
+                    .wrap(),
+            )
             .child(self.listening_card(shared, available, access))
             .child(self.password_card(shared, available, access, edit))
             .child(self.addresses_card(shared, available, access));
@@ -854,11 +880,19 @@ impl DirectAccess {
         access: fn(&mut S) -> Option<&mut Remote>,
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
-        let mut card = col().full_width().separate(Space::Sm).child(
-            text(t("remoteAccess.sections.serverPassword.label"))
-                .text_role(TextRole::Title)
-                .role("heading"),
-        );
+        let mut card = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(
+                text(t("remoteAccess.sections.serverPassword.label"))
+                    .text_role(TextRole::Title)
+                    .role("heading"),
+            )
+            .child(
+                text(t("remoteAccess.sections.serverPassword.help"))
+                    .text_role(TextRole::Small)
+                    .wrap(),
+            );
 
         let Some(auth) = self.auth.as_ref().filter(|a| a.authenticated) else {
             let message = self
@@ -1009,14 +1043,7 @@ impl DirectAccess {
         }
 
         let local_url = self.meta.as_ref().and_then(|m| m.local_url.as_deref());
-        let (recommended, hidden) = if self.allow_external() {
-            self.meta
-                .as_ref()
-                .map(|m| split_remote_addresses(&m.addresses))
-                .unwrap_or((None, Vec::new()))
-        } else {
-            (None, Vec::new())
-        };
+        let (recommended, hidden) = self.remote_addresses();
 
         if local_url.is_none() && recommended.is_none() {
             return chrome::card(
@@ -1100,8 +1127,15 @@ impl DirectAccess {
     ) -> El {
         let open_url = url.to_owned();
         let copy_url = url.to_owned();
+        let qr_url = url.to_owned();
         let copy_shared = shared.clone();
         let open_label = t("remoteAccess.address.open");
+        let matrix = self.address_qrs.get(url);
+        let qr_label = t(if matrix.is_some() {
+            "remoteAccess.address.hideQr"
+        } else {
+            "remoteAccess.address.showQr"
+        });
         let copy_label = t(if self.address_copy.copied(url) {
             "remoteControl.pairing.copied"
         } else {
@@ -1109,6 +1143,7 @@ impl DirectAccess {
         });
         col()
             .full_width()
+            .key(format!("remote-address-{url}"))
             .inset_surface()
             .pad(Space::Sm)
             .separate(Space::Xs)
@@ -1165,8 +1200,29 @@ impl DirectAccess {
                             },
                         )
                         .label(&format!("{copy_label} · {url}")),
+                    )
+                    .child(
+                        chrome::secondary_action(qr_label, false, move |s: &mut S| {
+                            if let Some(state) = access(s)
+                                && state.direct.address_qrs.remove(&qr_url).is_none()
+                                && let Some(matrix) = qr::encode(&qr_url)
+                            {
+                                state.direct.address_qrs.insert(qr_url.clone(), matrix);
+                            }
+                        })
+                        .label(&format!("{qr_label} · {url}"))
+                        .expanded(matrix.is_some())
+                        .key(format!("remote-address-qr-{url}")),
                     ),
             )
+            .children(matrix.map(|matrix| {
+                chrome::qr::code(
+                    matrix.side,
+                    &matrix.modules,
+                    &t("remoteAccess.address.qrAlt").replace("{url}", url),
+                )
+                .key(format!("remote-address-qr-image-{url}"))
+            }))
             .children(
                 self.address_copy
                     .failed(url)

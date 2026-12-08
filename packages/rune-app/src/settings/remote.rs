@@ -75,6 +75,8 @@ pub(super) struct Remote {
     suspended_unconfirmed: bool,
     disabled_info_open: bool,
     previews_info_open: bool,
+    direct_origin: Option<String>,
+    direct_origin_open: bool,
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
 }
@@ -351,6 +353,10 @@ impl Remote {
             }
             self.needs_read = true;
             self.clear_pairing();
+            self.direct_origin_open = false;
+            if self.owner_server.as_deref() != server {
+                self.direct_origin = None;
+            }
             self.owner_server = server.map(str::to_owned);
             self.owner_drop_gen = drop_gen;
             self.owner_stream_drop_epoch = stream_drop_epoch;
@@ -1086,16 +1092,18 @@ impl Remote {
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
-        self.view_gated(shared, true, access, edit)
+        self.view_gated(shared, true, layers, access, edit)
     }
 
     pub fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
         host_ready: bool,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
@@ -1262,20 +1270,67 @@ impl Remote {
                 }
                 rc = rc.child(actions);
 
-                if !status.direct_origins.is_empty() {
+                let mut origins: Vec<_> =
+                    status.direct_origins.iter().map(String::as_str).collect();
+                if let Some(recommended) = self.direct.recommended_origin() {
+                    origins.sort_by_key(|origin| *origin != recommended);
+                }
+                if let Some(&first) = origins.first() {
+                    let origin = self
+                        .direct_origin
+                        .as_deref()
+                        .filter(|origin| origins.contains(origin))
+                        .unwrap_or(first);
+                    let disabled = busy || starting || self.needs_read || !self.snapshot_verified;
+                    let picker = chrome::wide_stepping_picker(
+                        "remote-direct-origin",
+                        t("remoteControl.direct.origin"),
+                        &origins,
+                    )
+                    .current(Some(origin))
+                    .disabled(disabled)
+                    .open(self.direct_origin_open && !disabled)
+                    .on_toggle(move |s: &mut S| {
+                        if let Some(state) = access(s) {
+                            state.direct_origin_open = !state.direct_origin_open;
+                        }
+                    })
+                    .on_close(move |s: &mut S| {
+                        if let Some(state) = access(s) {
+                            state.direct_origin_open = false;
+                        }
+                    })
+                    .on_choose(move |s: &mut S, chosen, _| {
+                        if let Some(state) = access(s) {
+                            state.direct_origin = Some(chosen.to_owned());
+                            state.direct_origin_open = false;
+                        }
+                    });
                     let link_label = t("remoteControl.direct.newLink");
                     rc = rc.child(
-                        text(t("remoteControl.direct.title"))
-                            .text_role(TextRole::Title)
-                            .role("heading"),
+                        col()
+                            .key("remote-direct-pairing")
+                            .full_width()
+                            .separate(Space::Sm)
+                            .child(
+                                text(t("remoteControl.direct.title"))
+                                    .text_role(TextRole::Title)
+                                    .role("heading"),
+                            )
+                            .child(chrome::build_stacked_picker(picker, layers))
+                            .child(
+                                layout::action_row().child(
+                                    control(
+                                        link_label,
+                                        false,
+                                        false,
+                                        Action::PairDirect(origin.to_owned()),
+                                    )
+                                    .label(&format!("{link_label} · {origin}"))
+                                    .key("remote-direct-new-link"),
+                                ),
+                            ),
                     );
-                    for origin in &status.direct_origins {
-                        rc = rc.child(chrome::setting_row(
-                            origin,
-                            control(link_label, false, false, Action::PairDirect(origin.clone()))
-                                .label(&format!("{link_label} · {origin}")),
-                        ));
-                    }
                 }
 
                 let previews_next = !status.previews;
