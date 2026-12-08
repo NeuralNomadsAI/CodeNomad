@@ -147,6 +147,28 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
                 );
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            content =
+                content.children(l.access_request.waiting_view(screen::action(&scope, |s| {
+                    if let Some(l) = s.screen.launcher_mut() {
+                        l.access_request.toggle_info();
+                    }
+                })));
+            if !l.access_request.active() && launcher::saved_server::can_request_access(l) {
+                content = content.child(button_tx(
+                    "saved-server-request-device-access",
+                    t("remoteControl.approval.request"),
+                    busy,
+                    screen::action_tx(&scope, launcher::saved_server::request_access),
+                ));
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let (approval_active, approval_cancellable) =
+            (l.access_request.active(), l.access_request.cancellable());
+        #[cfg(target_arch = "wasm32")]
+        let (approval_active, approval_cancellable) = (false, false);
         return theme::section_padding(
             content.child(
                 layout::action_row()
@@ -160,8 +182,13 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
                     }))
                     .child(button_tx(
                         "saved-server-back",
-                        t("remoteBrowse.back"),
-                        busy && !l.saved_server_connecting,
+                        t(if approval_cancellable {
+                            "alertDialog.actions.cancel"
+                        } else {
+                            "remoteBrowse.back"
+                        }),
+                        busy && (!l.saved_server_connecting
+                            || (approval_active && !approval_cancellable)),
                         screen::action_tx(&scope, launcher::saved_server::back),
                     ))
                     .child(button_tx(
@@ -185,6 +212,8 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         cfg!(mobile),
     );
     let address_disabled = l.authentication_required && !l.is_paired_session();
+    #[cfg(not(target_arch = "wasm32"))]
+    let address_disabled = address_disabled || l.access_request.active();
     let address_label = t("folderSelection.browseMenu.addField");
     let action_busy = busy || l.is_qr_scan_pending();
 
@@ -236,6 +265,10 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         screen::action_tx(&scope, launcher::connect),
     ));
     form = form.child(actions);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        form = form.children(launcher::access_request::view(s, l, action_busy));
+    }
     theme::section_padding(form)
 }
 

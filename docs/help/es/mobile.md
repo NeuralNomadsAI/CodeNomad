@@ -5,16 +5,16 @@ Continúa trabajando en tu equipo backend de CodeNomad desde un teléfono o tabl
 ## Aplicación de Android {#android-app}
 
 1. Descarga e instala el APK de Android `arm64` firmado desde las versiones publicadas de CodeNomad.
-2. Conéctate con el escáner QR integrado junto a **Dirección o enlace del servidor** (sirve tanto para el emparejamiento inicial como para volver a emparejar), o pega un enlace de emparejamiento o una URL HTTPS de confianza.
+2. Escanea el QR de vinculación con el escáner junto a **Dirección o enlace del servidor** o pega un enlace de vinculación.
 3. Para actualizar, abre **Configuración → Info → Actualizaciones** (o sigue la notificación de actualización en la aplicación) y elige **Instalar y reiniciar** cuando haya una versión firmada más reciente. La primera vez, permite que CodeNomad instale aplicaciones cuando Android lo pida; en Android 12 y posteriores, las siguientes actualizaciones se instalan normalmente sin confirmación. Algunos teléfonos, como los Xiaomi con HyperOS, abren en su lugar el instalador de Android, que pide confirmar cada actualización. La aplicación se cierra al instalarse la actualización; vuelve a abrirla.
 
-Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico utiliza el selector de archivos nativo de Android (Storage Access Framework). Las vistas previas web y los SideCars se abren en un Android WebView integrado. Las funciones de voz (dictado, reproducción y conversación de voz en directo) y las notificaciones del sistema no están disponibles en la aplicación de Android; las notificaciones en la aplicación y el historial siguen disponibles.
+Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico utiliza el selector de archivos nativo de Android (Storage Access Framework). Las vistas previas web se abren en un Android WebView integrado. Las funciones de voz (dictado, reproducción y conversación de voz en directo) y las notificaciones del sistema no están disponibles en la aplicación de Android; las notificaciones en la aplicación y el historial siguen disponibles.
 
 ## Aplicación para iPhone y iPad {#ios-app}
 
 1. Desde una versión de CodeNomad Rune, descarga el archivo sin firmar `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. Instálalo con una herramienta de instalación externa como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, vuelve a firmarlo e instalarlo cada 7 días; instala las versiones nuevas de la misma forma. En iOS 16 y posteriores, activa el [modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) antes de abrirla por primera vez.
-3. Conéctate escribiendo un enlace de emparejamiento o una URL HTTPS de confianza en **Dirección o enlace del servidor**.
+3. Pega un enlace de vinculación en **Dirección o enlace del servidor**.
 
 Para adjuntar un archivo del dispositivo o guardar una descarga o un informe se abre el selector de archivos del sistema. La aplicación para iPhone no muestra vistas previas integradas, no escanea códigos QR ni se actualiza sola; las funciones de voz y las notificaciones del sistema no están disponibles.
 
@@ -22,17 +22,18 @@ Para adjuntar un archivo del dispositivo o guardar una descarga o un informe se 
 
 Los servidores guardados están disponibles en **Explorar** en una pestaña vacía y en **Configuración → Servidores**. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
-1. En el anfitrión, abre **Configuración → Acceso remoto → Control remoto** y elige **Iniciar control remoto**.
-2. En la aplicación de Android, toca el botón del escáner QR junto a **Dirección o enlace del servidor** para escanear el código QR de emparejamiento. En un navegador móvil, escanea el QR con tu dispositivo y abre el enlace en el navegador que quieras seguir usando.
-3. Como alternativa, configura el [acceso directo](remote-access.md), introduce o abre la URL HTTPS accesible y de confianza del anfitrión e inicia sesión con su contraseña de servidor.
+1. En el anfitrión, abre **Configuración** → **Acceso remoto** → **Control remoto**. Elige **Iniciar control remoto** o [habilita el acceso directo](remote-access.md#enable-direct-access), selecciona una **Dirección HTTPS** accesible en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
+2. En la aplicación Android, usa el escáner situado junto a **Dirección o enlace del servidor**. En Android o iOS también puedes pegar el enlace en ese campo. Para usar el navegador, escanea el QR con la cámara o abre el enlace en el navegador que vayas a seguir usando.
 
-Control remoto requiere emparejar el dispositivo; las conexiones directas requieren enrutamiento, un listener accesible y autenticación. No uses `localhost` en el teléfono para llegar a tu equipo de trabajo. Perder los datos del sitio o cambiar de perfil de navegador puede exigir iniciar sesión o emparejarse de nuevo; consulta [Control remoto](remote-control.md). Si el túnel está bloqueado, empareja en una dirección HTTPS de confianza; consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
+El acceso directo requiere acceso de red y HTTPS de confianza en la dirección elegida. Si borras los datos del sitio o cambias de perfil del navegador, [vuelve a vincular el dispositivo](remote-control.md#re-pair).
+
+Para añadir otro dispositivo, puedes [solicitar acceso desde uno emparejado](remote-control.md#add-device-from-paired-one).
 
 ## Instalar la PWA {#install-pwa}
 
 1. Abre la URL operativa de CodeNomad por HTTPS de confianza en un navegador que admita instalación.
 2. En Chrome/Edge y navegadores similares, usa la acción de instalación de la barra de direcciones o **Install CodeNomad** del navegador cuando se ofrezca. En Safari de iPhone/iPad, usa **Share → Add to Home Screen**; la redacción exacta depende del sistema operativo/navegador.
-3. Abre el nuevo acceso directo y completa allí el inicio de sesión o el emparejamiento si usa un almacenamiento de navegador separado.
+3. Abre la nueva aplicación y vincúlala si usa un almacenamiento del navegador independiente.
 
 La instalación es por dispositivo/navegador y origen. No instala Node, Git ni OpenCode en el teléfono, no inicia un backend ni concede integraciones nativas de escritorio. Quitar el acceso directo no elimina las conversaciones del anfitrión; revoca por separado un dispositivo emparejado cuando retires el acceso.
 
@@ -55,7 +56,7 @@ El editor de mensajes mantiene Agente, Modelo y Razonamiento en su pie. El tama�
 | Proyectos, conversaciones, archivos y permisos | Operan en el equipo del backend conectado. Adjuntar archivos y guardar descargas o diagnósticos usa el selector de archivos nativo de Android (Storage Access Framework); las referencias del proyecto se resuelven en el anfitrión. | Operan en el equipo del backend conectado, sujetos a sus controles de acceso. Los adjuntos del dispositivo se suben desde el teléfono; las referencias del proyecto se resuelven en el anfitrión. |
 | Emparejamiento y actualizaciones | Escáner QR integrado junto a **Dirección o enlace del servidor**; actualizaciones APK firmadas en **Configuración → Info → Actualizaciones → Instalar y reiniciar**. | Emparejamiento por cámara del sistema o enlace; las actualizaciones de interfaz se sirven desde el anfitrión conectado. |
 | Vista previa de navegador | Vista previa integrada en Android WebView (sin herramientas de automatización de escritorio ni preajustes de viewport). | Iframe alternativo del navegador (solo dimensiones; sin capacidades nativas de navegador invitado). |
-| Contenido de SideCar y WebSockets | Dependen de la vía de conexión; Control remoto bloquea el proxy de contenido de SideCar y sirve las vistas previas web, con sus WebSockets, mientras el anfitrión las permita. Consulta sus [restricciones exactas](remote-control.md). | Dependen de la vía de conexión; Control remoto bloquea el proxy de contenido de SideCar y sirve las vistas previas web, con sus WebSockets, mientras el anfitrión las permita. Consulta sus [restricciones exactas](remote-control.md). |
+| Contenido de SideCar y WebSockets | Solo en el bucle local del anfitrión. | En el bucle local del anfitrión o por HTTPS directo si se [activa en el anfitrión](browser-sidecars.md#register-sidecar). |
 | Voz y notificaciones del sistema | Las funciones de voz y las notificaciones del sistema no están disponibles; las notificaciones en la aplicación y el historial siguen funcionando. | Micrófono, portapapeles, notificaciones y solicitud de instalación dependen del navegador/sistema operativo, del contexto seguro y de los permisos del usuario. |
 | Ventanas nativas de escritorio y trabajo sin conexión | Sin backend local, ventanas de escritorio ni espacio de trabajo sin conexión; los proyectos, credenciales y ejecución de agentes permanecen en el anfitrión. | No se obtienen al instalar la PWA. Los recursos estáticos pueden almacenarse en caché, pero los documentos y respuestas API no son un espacio de trabajo sin conexión. |
 

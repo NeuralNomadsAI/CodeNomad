@@ -310,6 +310,234 @@ fn connect_form_uses_server_address_or_link_label_in_en_and_fr() {
 }
 
 #[test]
+fn device_approval_action_requires_a_plain_https_server_address() {
+    let mut s = crate::init();
+    let mut launcher = Launcher::fixture();
+    launcher.address = TextEdit::new("http://server.example");
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
+    rt.poll = Some(|s, _, _| super::access_request::poll(s.screen.launcher_mut().unwrap()));
+    rt.frame(0.0);
+    assert!(rt.find("request-device-access").is_none());
+    rt.update(|s, _| {
+        s.screen.launcher_mut().unwrap().address = TextEdit::new("https://server.example");
+    });
+    rt.frame(0.02);
+    assert!(rt.find("request-device-access").is_some());
+    let mut updates = None;
+    rt.update(|s, _| {
+        updates = Some(s.screen.launcher_mut().unwrap().access_request.begin());
+    });
+    rt.frame(0.02);
+    assert!(rt.find("cancel-device-access").is_some());
+    drop(updates.take());
+    rt.frame(0.02);
+    assert!(rt.find("cancel-device-access").is_none());
+    rt.update(|s, _| {
+        let l = s.screen.launcher_mut().unwrap();
+        l.access_request = Default::default();
+        l.address = TextEdit::new("https://server.example/remote-pair#once");
+    });
+    rt.frame(0.02);
+    assert!(rt.find("request-device-access").is_none());
+}
+
+#[test]
+fn saved_server_device_approval_cancel_keeps_the_open_project() {
+    let address = "https://family.example";
+    let backend = Backend::unauthenticated(address).unwrap();
+    let mut launcher = Launcher::fixture();
+    launcher.saved_server = Some(saved_server::Selection::fixture_connected(
+        codenomad_client::settings::servers::RemoteServerProfile {
+            id: "srv-family".into(),
+            name: "Family".into(),
+            base_url: address.into(),
+            skip_tls_verify: false,
+            ssh: None,
+            extra: Default::default(),
+        },
+        backend.clone(),
+        "server-family".into(),
+    ));
+    launcher.connection = Some(backend);
+    launcher.project = Some(Project {
+        id: "p-family".into(),
+        path: "/projects/family".into(),
+        temporary: false,
+    });
+    launcher.authentication_required = true;
+    launcher.saved_server_connecting = true;
+    launcher.pending = true;
+    let _updates = launcher.access_request.begin();
+    let (out, result) = codenomad_client::bounded(1);
+    launcher.result = Some(result);
+
+    let mut s = crate::init();
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(rt.a11y_json().contains(t("alertDialog.actions.cancel")));
+    click_key(&mut rt, "saved-server-back");
+
+    let l = rt.state.screen.launcher().unwrap();
+    assert!(out.is_closed(), "Cancel must stop the pending connection");
+    assert!(!l.pending && !l.saved_server_connecting);
+    assert!(!l.access_request.active());
+    assert_eq!(l.project.as_ref().unwrap().id, "p-family");
+    assert_eq!(l.saved_server.as_ref().unwrap().profile.id, "srv-family");
+    assert!(l.authentication_required);
+}
+
+#[test]
+fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_grant() {
+    let origin = "https://family.opentunnel.xyz";
+    let proof = "x".repeat(32);
+    let grant = format!("{origin}/remote-pair#{proof}");
+    let approved = Arc::new(AtomicBool::new(false));
+    let decision = approved.clone();
+    let ticket = proof.clone();
+    let requester = MockServer::start(move |request| match request.path.as_str() {
+        "/api/remote-control/device-requests" => {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.origin.as_deref(), Some(origin));
+            (
+                "200 OK",
+                vec![],
+                serde_json::json!({"code":"H6P3WD","proof":ticket,"expiresIn":180}).to_string(),
+            )
+        }
+        "/api/remote-control/device-requests/claim" => {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request.body).unwrap()["proof"],
+                ticket
+            );
+            if decision.load(Ordering::Acquire) {
+                ("200 OK", vec![], r#"{"state":"approvedForServer"}"#.into())
+            } else {
+                ("409 Conflict", vec![], r#"{"code":"approval_full"}"#.into())
+            }
+        }
+        "/api/remote-control/device-requests/cancel" => {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.origin.as_deref(), Some(origin));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request.body).unwrap(),
+                serde_json::json!({"proof":ticket})
+            );
+            ("204 No Content", vec![], String::new())
+        }
+        _ => ("404 Not Found", vec![], "{}".into()),
+    });
+    let existing = serde_json::json!({"id":"srv-existing","name":"Existing","baseUrl":origin});
+    let persisted = existing.clone();
+    let home =
+        MockServer::start(
+            move |request| match (request.method.as_str(), request.path.as_str()) {
+                ("POST", "/api/remote-servers/probe") => (
+                    "200 OK",
+                    vec![],
+                    serde_json::json!({"ok":true,"normalizedUrl":origin}).to_string(),
+                ),
+                ("GET", "/api/storage/state/ui?authoritative=1") => (
+                    "200 OK",
+                    vec![],
+                    serde_json::json!({"remoteServers":[persisted]}).to_string(),
+                ),
+                ("PATCH", "/api/storage/state/ui") => ("200 OK", vec![], request.body.clone()),
+                ("POST", path)
+                    if path.starts_with("/api/remote-servers/") && path.ends_with("/connect") =>
+                {
+                    (
+                        "200 OK",
+                        vec![("X-CodeNomad-Backend-Authority".into(), "r".repeat(43))],
+                        "{}".into(),
+                    )
+                }
+                _ => ("404 Not Found", vec![], "{}".into()),
+            },
+        );
+    let mut s = crate::init();
+    let mut launcher = Launcher::fixture();
+    launcher.connection = Some(Backend::unauthenticated(&home.base).unwrap());
+    launcher.version_meta = Some(VersionMeta {
+        servers_manageable: Some(true),
+        secret_entry_allowed: Some(true),
+        ..Default::default()
+    });
+    launcher.pairing_loopback_base = Some(requester.base.clone());
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
+    rt.poll = Some(|s, _, _| server_add::poll(s));
+    rt.frame(0.0);
+    click_key(&mut rt, server_add::INPUT_KEY);
+    rt.paste(origin);
+    rt.frame(0.02);
+    click_key(&mut rt, "browse-request-device-access");
+    pump_until(&mut rt, |s| {
+        s.screen
+            .launcher()
+            .unwrap()
+            .server_add
+            .shows_device_limit_for_test()
+    });
+    assert!(
+        rt.a11y_json()
+            .contains(crate::strings::t("remoteControl.approval.full"))
+    );
+    assert!(rt.a11y_json().contains("H6P3WD"));
+    assert!(!rt.a11y_json().contains(&proof));
+    click_key(&mut rt, "browse-cancel-device-access");
+    pump_until(&mut rt, |s| {
+        !s.screen.launcher().unwrap().server_add.is_busy_for_test()
+            && requester
+                .requests()
+                .iter()
+                .any(|r| r.path == "/api/remote-control/device-requests/cancel")
+    });
+    assert!(!home.requests().iter().any(|r| r.method == "PATCH"));
+    click_key(&mut rt, "browse-request-device-access");
+    pump_until(&mut rt, |s| {
+        s.screen
+            .launcher()
+            .unwrap()
+            .server_add
+            .shows_request_code_for_test()
+    });
+    approved.store(true, Ordering::Release);
+    pump_until(&mut rt, |s| {
+        !s.screen.launcher().unwrap().server_add.is_busy_for_test()
+    });
+
+    let requests = home.requests();
+    let patch = requests.iter().find(|r| r.method == "PATCH").unwrap();
+    assert!(!patch.body.contains(&proof));
+    let patched: serde_json::Value = serde_json::from_str(&patch.body).unwrap();
+    assert_eq!(patched["remoteServers"][0]["id"], existing["id"]);
+    assert_eq!(patched["remoteServers"][0]["name"], existing["name"]);
+    let profile = &patched["remoteServers"][1];
+    assert_eq!(profile["baseUrl"], origin);
+    assert!(!profile["skipTlsVerify"].as_bool().unwrap_or(false));
+    let path = format!(
+        "/api/remote-servers/{}/connect",
+        profile["id"].as_str().unwrap()
+    );
+    let connect = requests.iter().find(|r| r.path == path).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&connect.body).unwrap();
+    assert_eq!(body["pairingLink"], grant);
+    assert_eq!(body["expected"]["baseUrl"], origin);
+    assert!(
+        rt.state
+            .screen
+            .launcher()
+            .unwrap()
+            .server_add
+            .input
+            .text
+            .is_empty()
+    );
+}
+
+#[test]
 fn pairing_link_connects_without_password_persists_and_reauthenticates() {
     let store = TempStoreDir::new();
     let origin = "https://codenomad-demo.opentunnel.xyz";

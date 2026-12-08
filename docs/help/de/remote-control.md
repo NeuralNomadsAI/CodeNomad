@@ -8,7 +8,7 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 ./codenomad-rs serve --remote-control
 ```
 
-Öffnen Sie den ausgegebenen Link auf einem Gerät. Führen Sie für jedes weitere Gerät `./codenomad-rs pair` aus und öffnen Sie den neuen Link auf diesem Gerät.
+Öffnen Sie den ausgegebenen Link auf einem Gerät. Für einen weiteren Einmallink führen Sie `./codenomad-rs pair` aus.
 
 Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
 
@@ -31,15 +31,22 @@ Fügen Sie auf dem anderen Computer den Kopplungslink in **Einstellungen → Ser
 
 Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Servers oder Projekts ein.
 
+## Ein Gerät von einem gekoppelten Gerät aus hinzufügen {#add-device-from-paired-one}
+
+1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse oder eine [verifizierte direkte HTTPS-Adresse](#direct-https) im Browser oder geben Sie sie in Rune unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von Rune verwenden Sie **Serveradresse oder -link**.
+2. Zum Genehmigen oder Ablehnen einer Anfrage nutze die Rune-App oder den Rune-Webclient auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist. Öffne **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
+
+Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Sie auf beiden Geräten denselben Tunnel oder dieselbe direkte HTTPS-Adresse. Anfragen laufen nach drei Minuten ab. Wählen Sie auf der Kopplungsseite oder in Rune **Abbrechen**, um eine ausstehende Anfrage zurückzuziehen. Lassen Sie CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
+
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Wenn der Tunnel blockiert ist, koppeln Sie über eine Adresse unter **Direkte HTTPS-Kopplung**. Ein Reverse-Proxy muss den HTTPS-Listener des Backends erreichen und öffentliche `Host`- und `Origin`-Header weiterleiten, die zu einer dieser Adressen passen. Loopback-Adressen und unverschlüsseltes HTTP sind ausgeschlossen. Die Fernsteuerung muss nicht gestartet sein.
+Geräte können auch bei gestopptem Tunnel direkt über eine angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden. [Richten Sie für diese Adresse auf dem Host und dem Client vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
-2. Wählen Sie unter **Direkte HTTPS-Kopplung** bei mehreren Einträgen die **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
-3. Öffnen Sie den Link auf dem Gerät wie einen Tunnel-Link. Sie können ihn auf einer anderen Seite anklicken.
+2. Wählen Sie unter **Direkte HTTPS-Kopplung** die vom Zertifikat abgedeckte Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
+3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
 
-Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt. Ein Reverse-Proxy muss vertrauenswürdiges TLS terminieren, die ursprünglichen Header `Host` und `Origin` weitergeben und das Backend über Loopback oder ein geschütztes Netz erreichen.
+Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.
 
 Ein solches Gerät verbindet sich nur über seine HTTPS-Adresse, nie über den Tunnel, und **Gekoppelte Geräte** zeigt diese Adresse unter seinem Namen. Das Beenden der Fernsteuerung storniert den Link nicht und trennt diese Geräte nicht; **Widerrufen**, 30 Tage ohne Nutzung, das Limit von 32 Geräten oder das Entfernen der Adresse aus der Konfiguration beenden ihren Zugriff. Direktes HTTPS erfordert ein gekoppeltes Gerät. Wenn die Gerätezugangsdaten ablaufen, widerrufen oder mit den Websitedaten gelöscht werden, koppeln Sie erneut mit einem neuen Link.
 
@@ -51,11 +58,11 @@ Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HT
 2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Jedes Gerät ist nach der Plattform und dem Browser benannt, die es gekoppelt haben, etwa `iPhone · Safari`.
 3. Wählen Sie **Widerrufen** für ein Gerät, das nicht länger zugreifen soll. Steht dort **Widerruf ausstehend**, wählen Sie vor dem Neustart des Hosts erneut **Widerrufen**.
 
-Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Einladungen werden abgelehnt, bis Sie den Zugriff eines Geräts widerrufen.
+Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Widerrufen Sie den Zugriff eines Geräts, bevor Sie eine Einladung verwenden oder ein neues Gerät genehmigen.
 
 Websitedaten löschen, Browserprofile wechseln oder privates Surfen kann erneute Kopplung erfordern.
 
-Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernsteuerung beenden** trennt den Tunnel, behält aber die Geräteliste; verwenden Sie **Widerrufen**, um die Berechtigung zu entfernen.
+Eine Änderung des lokalen Serverpassworts lässt die Gerätekopplungen bestehen. **Fernsteuerung beenden** trennt den Tunnel, behält aber die Geräteliste. Verwenden Sie **Widerrufen**, um den Zugriff zu entziehen.
 
 ### Ohne Positionsverlust erneut koppeln {#re-pair}
 
@@ -63,7 +70,7 @@ Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernst
 2. Erstellen Sie auf dem Host einen Link für die ursprüngliche Verbindung: **Neuen Kopplungslink erstellen** für den Tunnel oder unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse** wählen und dann **HTTPS-Kopplungslink erstellen**. Öffnen Sie den Link im **selben Client-Browser/-Profil**. Ein separates Remote-Fenster verwendet seinen vorhandenen Speicher.
 3. Kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**; sie prüft auch erneut, wenn die Seite wieder den Fokus erhält.
 
-Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war. Ein Direktzugriffspasswort kann die Fernsteuerungskopplung nicht wiederherstellen.
+Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war.
 
 ## Verfügbarkeit und Lebensdauer {#lifetime}
 
@@ -84,17 +91,15 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Oberfläche | Über Fernsteuerung |
 | --- | --- |
 | Normale authentifizierte Oberfläche, Arbeitsbereiche, Unterhaltungen und SSE | Für gekoppelte Geräte verfügbar. |
-| Passwortanmeldung/-abmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nicht verfügbar; Gerätezugangsdaten sind auch bei deaktivierter direkter Authentifizierung nötig. |
-| Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
-| Gespeicherte Server und Backend-Relay | Authentifizierte Remote-Clients können alle Host-Server nutzen/verwalten, wenn Funktion und Host-Fähigkeiten dies erlauben. Neue Serverpasswörter/Kopplungslinks erfordern Fernsteuerung oder HTTPS statt unverschlüsseltem LAN-HTTP. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
+| Passwortanmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
+| Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
+| Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
 | SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
-| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und authentifizierte direkt verbundene Clients verfügbar. |
+| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
 | Automatisierungsbrücke | Nicht verfügbar (`/api/opencode-plugin/`). Native Desktop-Fähigkeiten werden nicht zu Browserfähigkeiten. |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
-
-Verwenden Sie eine Loopback-Verbindung auf dem Host für hostgebundene Proxy-/WebSocket-Funktionen und die Fernsteuerungsverwaltung (`/api/remote-control/`). Auch direkter LAN-Zugriff erfordert dafür Loopback; siehe [Erlaubte Ursprünge](remote-access.md#upgrading).
 
 ## Relay und Datenschutz {#relay-privacy}
 

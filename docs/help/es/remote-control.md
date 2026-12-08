@@ -8,7 +8,7 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 ./codenomad-rs serve --remote-control
 ```
 
-Abre el enlace que se muestra en un dispositivo. Para cada dispositivo adicional, ejecuta `./codenomad-rs pair` y abre el enlace nuevo en ese dispositivo.
+Abre el enlace que se muestra en un dispositivo. Ejecuta `./codenomad-rs pair` para generar otro enlace de un solo uso.
 
 Ejecuta `./codenomad-rs pair --invite --name Ada` en una terminal para crear una invitación con nombre.
 
@@ -31,15 +31,22 @@ En otro CodeNomad de escritorio, pega el enlace de emparejamiento en **Configura
 
 Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión del servidor o del proyecto.
 
+## Añadir un dispositivo desde otro emparejado {#add-device-from-paired-one}
+
+1. En el dispositivo nuevo, abre la dirección de Control remoto o una [dirección HTTPS directa verificada](#direct-https) en un navegador o introdúcela en Rune en **Explorar → Dirección o enlace del servidor**. Después, selecciona **Solicitar acceso**. Si Rune muestra la pantalla de conexión inicial, usa **Dirección o enlace del servidor**.
+2. Para aprobar o rechazar una solicitud, usa la aplicación Rune o el cliente web de Rune en un dispositivo emparejado y conectado a la misma dirección. Abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** del dispositivo nuevo y elige **Aprobar**. Para denegar el acceso, elige **Rechazar**. Si el servidor está guardado, selecciónalo en **Explorar** antes de abrir la configuración.
+
+Solo puede aprobar un dispositivo emparejado en la misma conexión: usa el mismo túnel o la misma dirección HTTPS directa en ambos dispositivos. Las solicitudes caducan a los tres minutos. Elige **Cancelar** en la página de emparejamiento o en Rune para retirar una solicitud pendiente. Mantén CodeNomad abierto en un dispositivo emparejado para ver el aviso en la aplicación.
+
 ## Emparejar por HTTPS directo {#direct-https}
 
-Si el túnel está bloqueado, empareja mediante una dirección de **Emparejamiento HTTPS directo**. Un proxy inverso debe conectarse al puerto HTTPS del servidor y reenviar los encabezados públicos `Host` y `Origin` que correspondan a una de esas direcciones. Las direcciones de bucle local y HTTP sin cifrar quedan excluidos. No hace falta iniciar Control remoto.
+Los dispositivos pueden vincularse directamente en una dirección HTTPS anunciada fuera del bucle local, con el túnel detenido. Antes de vincularlos, [configura TLS de confianza](remote-access.md#tls) para esa dirección en el anfitrión y el cliente.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
-2. En **Emparejamiento HTTPS directo**, elige la **Dirección HTTPS** si hay varias y luego **Crear enlace de emparejamiento HTTPS**.
-3. Abre el enlace en el dispositivo, como un enlace del túnel. Puedes pulsarlo desde otra página.
+2. En **Emparejamiento HTTPS directo**, selecciona la dirección cubierta por el certificado en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
+3. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace en el dispositivo previsto.
 
-El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan. Un proxy inverso debe terminar TLS de confianza, pasar las cabeceras `Host` y `Origin` originales y llegar al backend por bucle local o una red protegida.
+El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.
 
 Ese dispositivo se conecta solo por su dirección HTTPS, nunca por el túnel, y **Dispositivos emparejados** muestra esa dirección bajo su nombre. Detener el control remoto no cancela el enlace ni desconecta estos dispositivos; **Revocar**, 30 días sin uso, el límite de 32 dispositivos o quitar la dirección de la configuración terminan su acceso. HTTPS directo requiere un dispositivo emparejado. Si su credencial caduca, se revoca o se borra al eliminar los datos del sitio, vuelve a emparejarlo con un enlace nuevo.
 
@@ -51,11 +58,11 @@ Consulta las [funciones disponibles](#remote-surface), incluida la excepción de
 2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Cada dispositivo recibe el nombre de la plataforma y el navegador que lo emparejaron, como `iPhone · Safari`.
 3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
 
-La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. El servidor rechaza las invitaciones hasta que revoques el acceso de un dispositivo.
+La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. Revoca el acceso de un dispositivo antes de usar una invitación o aprobar un dispositivo nuevo.
 
 Borrar los datos del sitio, cambiar de perfil de navegador o usar navegación privada puede exigir emparejarse de nuevo.
 
-Cambiar la contraseña de acceso directo **no** revoca dispositivos. **Detener control remoto** desconecta el túnel, pero conserva la lista de dispositivos emparejados; usa **Revocar** cuando quieras retirar la autorización.
+Cambiar la contraseña local del servidor conserva los dispositivos vinculados. **Detener control remoto** desconecta el túnel y conserva la lista. Usa **Revocar** para quitar el acceso.
 
 ### Volver a emparejar sin perder tu lugar {#re-pair}
 
@@ -63,7 +70,7 @@ Cambiar la contraseña de acceso directo **no** revoca dispositivos. **Detener c
 2. En el anfitrión, crea un enlace para la conexión original: **Crear nuevo enlace de emparejamiento** para el túnel, o selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**. Ábrelo en el **mismo navegador/perfil del cliente**. Una ventana remota independiente reutiliza su almacenamiento.
 3. Vuelve a la página en espera y elige **Comprobar conexión**; también vuelve a comprobarla cuando la página recupera el foco.
 
-La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo. Una contraseña de acceso directo no puede recuperar el emparejamiento de Control remoto.
+La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo.
 
 ## Disponibilidad y duración {#lifetime}
 
@@ -84,17 +91,15 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Superficie | Mediante Control remoto |
 | --- | --- |
 | Interfaz autenticada normal, espacios de trabajo, conversaciones y SSE | Disponible para un dispositivo emparejado. |
-| Inicio/cierre de sesión con contraseña, cambios de contraseña, inicialización local por token | No disponible; se requieren credenciales de dispositivo incluso si la autenticación directa está desactivada. |
-| Estado de Control remoto | Legible para un dispositivo emparejado; la gestión no está disponible. Iniciar/Detener, crear emparejamientos, la lista de dispositivos y la revocación permanecen en la vía de acceso del anfitrión. |
-| Servidores guardados y relé del backend | Los clientes remotos autenticados pueden usar/administrar todos los servidores guardados en el anfitrión si la función y sus capacidades lo permiten. Las nuevas contraseñas o enlaces de emparejamiento requieren Control remoto o HTTPS. Consulta [servidores guardados](remote-access.md#saved-servers). |
+| Inicio de sesión con contraseña, cambios de contraseña, inicialización local por token | Solo en el bucle local del anfitrión. Los dispositivos se autentican mediante emparejamiento. |
+| Estado de Control remoto | Los dispositivos emparejados pueden consultar el estado, la lista de dispositivos y las solicitudes de acceso pendientes de su túnel o dirección HTTPS directa. Iniciar o detener el Control remoto, crear enlaces de emparejamiento y revocar dispositivos requiere acceso al anfitrión. |
+| Servidores guardados y relé del backend | Los clientes emparejados pueden usar y gestionar los servidores guardados en el anfitrión si la función y las capacidades del anfitrión lo permiten. Consulta [servidores guardados](remote-access.md#saved-servers). |
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
 | Contenido y WebSockets de SideCar (`/sidecars/`) | No disponibles a través del túnel. Usa el bucle local o activa el [acceso HTTPS directo a SideCars](browser-sidecars.md#register-sidecar) en el anfitrión. |
-| Registro de SideCar (`/api/sidecars`) | Disponible para dispositivos emparejados y clientes directos autenticados. |
+| Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
 | Puente de automatización | No disponible (`/api/opencode-plugin/`). Las capacidades nativas de escritorio no se convierten en capacidades del navegador. |
 | Actualizaciones de conexión a WebSocket | Disponibles para vistas previas web y, en dispositivos emparejados, para [conversaciones de voz en directo](voice.md#conversation). |
-
-Usa una conexión loopback en el anfitrión para los proxies/WebSockets reservados al anfitrión y la gestión de Control remoto (`/api/remote-control/`). El acceso directo por LAN también requiere loopback para estas operaciones; consulta [Orígenes permitidos](remote-access.md#upgrading).
 
 ## Relé y privacidad {#relay-privacy}
 

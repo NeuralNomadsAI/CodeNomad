@@ -12,6 +12,7 @@ use rune_theme_codenomad::{
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+pub(super) mod approval;
 mod direct;
 mod pairing_view;
 mod qr;
@@ -75,6 +76,9 @@ pub(super) struct Remote {
     suspended_unconfirmed: bool,
     disabled_info_open: bool,
     previews_info_open: bool,
+    approval_draft: approval::Draft,
+    direct_origin: Option<String>,
+    direct_origin_open: bool,
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
 }
@@ -109,7 +113,7 @@ enum Action {
     CancelStart(String),
     SetPreviews(bool),
     PairTunnel,
-    PairDirect(String),
+    PairDirect,
     Revoke(String),
 }
 
@@ -351,6 +355,10 @@ impl Remote {
             }
             self.needs_read = true;
             self.clear_pairing();
+            self.direct_origin_open = false;
+            if self.owner_server.as_deref() != server {
+                self.direct_origin = None;
+            }
             self.owner_server = server.map(str::to_owned);
             self.owner_drop_gen = drop_gen;
             self.owner_stream_drop_epoch = stream_drop_epoch;
@@ -544,7 +552,7 @@ impl Remote {
                         })
                         .or_else(|| self.mutation_error.as_ref().map(|(_, err)| err.clone()));
                 }
-                self.snapshot = Some((status, devices));
+                self.publish_snapshot(status, devices);
                 if let Some(started) = self.start_pairing.take()
                     && self.snapshot.as_ref().is_some_and(|(status, _)| {
                         status.manageable
@@ -654,7 +662,7 @@ impl Remote {
                         self.devices_verified = true;
                         None
                     };
-                    self.snapshot = Some((status, devices));
+                    self.publish_snapshot(status, devices);
                 }
             }
             Reply::Status(Err(err)) => {
@@ -746,6 +754,31 @@ impl Remote {
         self.copy = Default::default();
     }
 
+    fn publish_snapshot(&mut self, status: Status, devices: Option<Vec<Device>>) {
+        if self
+            .direct_origin
+            .as_ref()
+            .is_some_and(|origin| !status.direct_origins.contains(origin))
+        {
+            self.direct_origin = None;
+        }
+        self.snapshot = Some((status, devices));
+    }
+
+    fn selected_direct_origin<'a>(&'a self, status: &'a Status) -> Option<&'a str> {
+        self.direct_origin
+            .as_deref()
+            .or_else(|| {
+                self.direct.recommended_origin().filter(|origin| {
+                    status
+                        .direct_origins
+                        .iter()
+                        .any(|entry| entry.as_str() == *origin)
+                })
+            })
+            .or_else(|| status.direct_origins.first().map(String::as_str))
+    }
+
     fn sync_connecting_poll(&mut self, wake: &Waker) {
         let connecting = self.starting.is_some()
             || self
@@ -817,10 +850,10 @@ impl Remote {
                     && status.state == TunnelState::Connected
                     && status.remote_url.is_some()
             }),
-            Action::PairDirect(origin) => self.snapshot.as_ref().is_some_and(|(status, _)| {
+            Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
                 status.manageable
                     && !status.disabled_by_administrator
-                    && status.direct_origins.contains(origin)
+                    && self.selected_direct_origin(status).is_some()
             }),
             Action::Revoke(id) => {
                 self.devices_verified
@@ -835,6 +868,7 @@ impl Remote {
         if !eligible {
             return;
         }
+        self.direct_origin_open = false;
         self.recheck = None;
         if matches!(action, Action::Refresh { explicit: true } | Action::Start) {
             self.consecutive_poll_errors = 0;
@@ -851,10 +885,11 @@ impl Remote {
         let prepared_stream_epoch = flight_stamp.3;
         let prefs_auth = prefs.authority_handle();
         let prefs_gen = flight_stamp.4;
-        let tunnel_origin = self
-            .snapshot
-            .as_ref()
-            .and_then(|(status, _)| status.remote_url.clone());
+        let pairing_origin = self.snapshot.as_ref().and_then(|(status, _)| match action {
+            Action::PairDirect => self.selected_direct_origin(status).map(str::to_owned),
+            Action::PairTunnel => status.remote_url.clone(),
+            _ => None,
+        });
         let (cancel, cancelled) = bounded(1);
         let (out, input) = bounded(1);
         let start_id = if matches!(action, Action::Start) {
@@ -879,7 +914,7 @@ impl Remote {
             Action::SetPreviews(enabled) => {
                 self.unconfirmed = Some(Mutation::SetPreviews(*enabled))
             }
-            Action::PairTunnel | Action::PairDirect(_) => {
+            Action::PairTunnel | Action::PairDirect => {
                 self.clear_pairing();
                 self.unconfirmed = Some(Mutation::Pair);
             }
@@ -928,7 +963,7 @@ impl Remote {
                     Action::Stop | Action::CancelStart(..) | Action::SetPreviews(_) => {
                         Reply::Status(Err(remote::Error::Transport))
                     }
-                    Action::PairTunnel | Action::PairDirect(_) => {
+                    Action::PairTunnel | Action::PairDirect => {
                         Reply::Pairing(Err(remote::Error::Transport))
                     }
                     Action::Revoke(_) | Action::Refresh { .. } => {
@@ -1011,30 +1046,22 @@ impl Remote {
                             }
                         }
                     }
-                    Action::PairTunnel => {
+                    Action::PairTunnel | Action::PairDirect => {
+                        let direct = matches!(action, Action::PairDirect);
                         if !attest().await {
                             Reply::Pairing(Err(remote::Error::Transport))
                         } else {
-                            match tunnel_origin {
+                            match pairing_origin {
                                 Some(origin) => {
-                                    match remote::pairing(&backend, None, &origin).await {
-                                        Ok(p) if attest().await => Reply::Pairing(Ok((p, false))),
+                                    let requested_origin = direct.then_some(origin.as_str());
+                                    match remote::pairing(&backend, requested_origin, &origin).await
+                                    {
+                                        Ok(p) if attest().await => Reply::Pairing(Ok((p, direct))),
                                         Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
                                         Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
                                     }
                                 }
                                 None => Reply::Pairing(Err(remote::Error::InvalidResponse)),
-                            }
-                        }
-                    }
-                    Action::PairDirect(origin) => {
-                        if !attest().await {
-                            Reply::Pairing(Err(remote::Error::Transport))
-                        } else {
-                            match remote::pairing(&backend, Some(&origin), &origin).await {
-                                Ok(p) if attest().await => Reply::Pairing(Ok((p, true))),
-                                Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
-                                Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
                             }
                         }
                     }
@@ -1086,17 +1113,20 @@ impl Remote {
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
-        self.view_gated(shared, true, access, edit)
+        self.view_gated(shared, true, layers, access, access, edit)
     }
 
     pub fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
         host_ready: bool,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
+        approval_access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
@@ -1108,6 +1138,8 @@ impl Remote {
                 .backend
                 .as_ref()
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
+        let approval_available =
+            prefs.can_retry() && !prefs.transport_lost() && prefs.device_approval.available();
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
@@ -1121,7 +1153,7 @@ impl Remote {
                         || !self.snapshot_verified
                         || (needs_devices && !self.devices_verified)));
             let icon = match &action {
-                Action::Start | Action::PairTunnel | Action::PairDirect(_) => {
+                Action::Start | Action::PairTunnel | Action::PairDirect => {
                     Some(chrome::ActionIcon::Link)
                 }
                 Action::Stop => Some(chrome::ActionIcon::Unplug),
@@ -1150,9 +1182,18 @@ impl Remote {
         let refresh_shared = shared.clone();
         let refresh = chrome::refresh_icon_button(
             t("remoteControl.refresh"),
-            !available || busy,
+            !(available || approval_available) || busy,
             move |s: &mut S| {
-                let Some(state) = access(s) else {
+                let can_refresh_approval = approval_access(s).is_some();
+                let mut prefs = refresh_shared.borrow_mut();
+                if can_refresh_approval {
+                    prefs.device_approval.invalidate();
+                    if let Some(wake) = &prefs.main_wake {
+                        wake();
+                    }
+                }
+                drop(prefs);
+                let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
                 let prefs = refresh_shared.borrow();
@@ -1262,20 +1303,66 @@ impl Remote {
                 }
                 rc = rc.child(actions);
 
-                if !status.direct_origins.is_empty() {
+                let mut origins: Vec<_> =
+                    status.direct_origins.iter().map(String::as_str).collect();
+                if let Some(recommended) = self.direct.recommended_origin() {
+                    origins.sort_by_key(|origin| *origin != recommended);
+                }
+                if let Some(origin) = self.selected_direct_origin(status) {
+                    let disabled = busy || starting || self.needs_read || !self.snapshot_verified;
+                    let origin_label = t("remoteControl.direct.origin");
+                    let picker = chrome::wide_stepping_picker(
+                        "remote-direct-origin",
+                        origin_label,
+                        &origins,
+                    )
+                    .current(Some(origin))
+                    .disabled(disabled)
+                    .open(self.direct_origin_open && !disabled)
+                    .on_toggle(move |s: &mut S| {
+                        if let Some(state) = access(s) {
+                            state.direct_origin_open = !state.direct_origin_open;
+                        }
+                    })
+                    .on_close(move |s: &mut S| {
+                        if let Some(state) = access(s) {
+                            state.direct_origin_open = false;
+                        }
+                    })
+                    .on_choose(move |s: &mut S, chosen, _| {
+                        if let Some(state) = access(s)
+                            && state.flight.is_none()
+                            && state.starting.is_none()
+                            && state.snapshot_verified
+                            && state.snapshot.as_ref().is_some_and(|(status, _)| {
+                                status.direct_origins.iter().any(|origin| origin == chosen)
+                            })
+                        {
+                            state.direct_origin = Some(chosen.to_owned());
+                            state.direct_origin_open = false;
+                        }
+                    });
                     let link_label = t("remoteControl.direct.newLink");
                     rc = rc.child(
-                        text(t("remoteControl.direct.title"))
-                            .text_role(TextRole::Title)
-                            .role("heading"),
+                        col()
+                            .key("remote-direct-pairing")
+                            .full_width()
+                            .separate(Space::Sm)
+                            .child(
+                                text(t("remoteControl.direct.title"))
+                                    .text_role(TextRole::Title)
+                                    .role("heading"),
+                            )
+                            .child(text(origin_label).text_role(TextRole::Label).wrap())
+                            .child(chrome::build_stacked_picker(picker, layers))
+                            .child(
+                                layout::action_row().child(
+                                    control(link_label, false, false, Action::PairDirect)
+                                        .label(&format!("{link_label} · {origin}"))
+                                        .key("remote-direct-new-link"),
+                                ),
+                            ),
                     );
-                    for origin in &status.direct_origins {
-                        rc = rc.child(chrome::setting_row(
-                            origin,
-                            control(link_label, false, false, Action::PairDirect(origin.clone()))
-                                .label(&format!("{link_label} · {origin}")),
-                        ));
-                    }
                 }
 
                 let previews_next = !status.previews;
@@ -1350,6 +1437,10 @@ impl Remote {
                             .replace("{time}", &pairing_view::last_seen(&device.last_seen_at))
                     };
                     let revoke = t("remoteControl.devices.revoke");
+                    let approved = device
+                        .approved_by
+                        .as_ref()
+                        .map(|name| approval::approved_by(name));
                     list = list.child(
                         col()
                             .full_width()
@@ -1366,6 +1457,9 @@ impl Remote {
                                     .key(&format!("remote-device-revoke-{}", device.id)),
                             ))
                             .child(text(&origin).text_role(TextRole::Small).wrap())
+                            .children(
+                                approved.map(|line| text(&line).text_role(TextRole::Small).wrap()),
+                            )
                             .child(
                                 text(&detail)
                                     .text_role(TextRole::Small)
@@ -1408,6 +1502,7 @@ impl Remote {
                 ))
             }))
             .children(devices_card)
+            .children(approval::view(self, shared, approval_access, edit))
             .children(available.then(|| self.direct.view(shared, available, access, edit)))
     }
 }

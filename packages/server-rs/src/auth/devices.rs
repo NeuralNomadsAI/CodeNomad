@@ -2,7 +2,7 @@
 //! folder and the HTTPS pairing exchange that binds a device cookie.
 use crate::{
     Shared,
-    auth::tls::{self, Channel, write_private},
+    auth::tls::{self, Channel},
     shared::panic_guard::Lock,
 };
 use axum::{
@@ -30,6 +30,7 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub(crate) mod approval;
 pub(crate) mod invitations;
 use invitations::{Attribution, Invitation};
 
@@ -60,6 +61,8 @@ struct Device {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     server: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    approved_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     invitation: Option<Attribution>,
 }
 impl Device {
@@ -67,6 +70,9 @@ impl Device {
         let mut r = json!({"id":self.id,"name":self.name,"createdAt":self.created_at,"lastSeenAt":self.last_seen_at});
         if let Some(origin) = &self.origin {
             r["origin"] = json!(origin);
+        }
+        if let Some(name) = &self.approved_by {
+            r["approvedBy"] = json!(name);
         }
         if let Some(invitation) = &self.invitation {
             r["invitationName"] = json!(invitation.name);
@@ -141,6 +147,7 @@ pub struct Devices {
     doc: Document,
     persisted: bool,
     pairing: Option<Pairing>,
+    approvals: approval::Requests,
     pub origin: String,
     pub origins: Vec<String>,
     pub ingress: bool,
@@ -226,7 +233,14 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
             _ = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
         if let Some(devices) = &app.devices {
-            devices.lock().unwrap().prune();
+            let expired = {
+                let mut d = devices.lock().unwrap();
+                d.prune();
+                d.approvals.prune(Instant::now())
+            };
+            if expired {
+                approval::changed(&app);
+            }
         }
     }
 }
@@ -268,6 +282,7 @@ impl Devices {
     }
     /// Cancels an unused tunnel code; a direct HTTPS code is independent of the tunnel.
     pub fn cancel_tunnel_pairing(&mut self) {
+        self.approvals.clear_tunnel();
         if self.pairing.as_ref().is_some_and(|p| p.origin.is_none()) {
             self.pairing = None;
         }
@@ -320,6 +335,7 @@ impl Devices {
             doc,
             persisted,
             pairing: None,
+            approvals: approval::Requests::default(),
             origin,
             origins,
             ingress,
@@ -527,23 +543,10 @@ impl Devices {
             return Ok(None);
         };
         self.prune();
-        let token = URL_SAFE_NO_PAD.encode(entropy::<32>()?);
-        let now = crate::now();
-        let visible: String = name.chars().filter(|c| !c.is_ascii_control()).collect();
-        let name = String::from_utf16_lossy(&visible.trim().encode_utf16().take(80).collect::<Vec<_>>());
-        let device = Device {
-            id: Uuid::new_v4(),
-            name: if name.is_empty() { "Device".into() } else { name },
-            token_hash: hex(&hash(&token)),
-            created_at: now.clone(),
-            last_seen_at: now,
-            origin: origin.map(str::to_owned),
-            push_epoch: None,
-            server,
-            invitation: None,
-        };
+        let (device, token) = make_device(name, origin, server, None)?;
         Ok(Some(PreparedDevice { device, token, invitation_hash }))
     }
+
     #[cfg(test)]
     fn exchange(
         &mut self,
@@ -572,6 +575,31 @@ impl Devices {
         self.failures = self.failures.saturating_add(1);
         (self.failures > 10).then(|| self.reset.saturating_duration_since(now).as_millis().div_ceil(1000).max(1) as u64)
     }
+}
+
+fn make_device(
+    name: String,
+    origin: Option<&str>,
+    server: bool,
+    approved_by: Option<String>,
+) -> Result<(Device, String), Fail> {
+    let token = URL_SAFE_NO_PAD.encode(entropy::<32>()?);
+    let now = crate::now();
+    let visible: String = name.chars().filter(|c| !c.is_ascii_control()).collect();
+    let name = String::from_utf16_lossy(&visible.trim().encode_utf16().take(80).collect::<Vec<_>>());
+    let d = Device {
+        id: Uuid::new_v4(),
+        name: if name.is_empty() { "Device".into() } else { name },
+        token_hash: hex(&hash(&token)),
+        created_at: now.clone(),
+        last_seen_at: now,
+        origin: origin.map(str::to_owned),
+        push_epoch: None,
+        server,
+        approved_by,
+        invitation: None,
+    };
+    Ok((d, token))
 }
 
 fn register_device(doc: &mut Document, prepared: PreparedDevice) -> Result<(Value, Option<Uuid>), &'static str> {
@@ -609,17 +637,22 @@ fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
 }
 
 fn persist_doc(file: &Path, doc: &Document) -> Result<(), Fail> {
+    persist_doc_with(file, doc, |temporary, target| fs::rename(temporary, target))
+}
+
+fn persist_doc_with(
+    file: &Path,
+    doc: &Document,
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), Fail> {
     let mut bytes = serde_json::to_vec_pretty(doc)?;
     bytes.push(b'\n');
     if bytes.len() > MAX_REGISTRY_BYTES {
         return Err("Device registry exceeds limit".into());
     }
-    Ok(write_private(file, &bytes)?)
+    Ok(super::tls::write_private_with(file, &bytes, publish)?)
 }
 
-/// Serializes writes across backends and offloads the blocking file lock and disk I/O off Tokio
-/// workers inside a detached task holding an owned `persist_gate` guard so caller cancellation
-/// never releases the gate early or leaves memory out of sync with disk.
 async fn mutate_persisted_async<R, F>(
     devices: &Arc<Lock<Devices>>,
     update: F,
@@ -628,17 +661,27 @@ where
     R: Send + 'static,
     F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
 {
-    access_persisted_async(devices, true, update).await
+    access_persisted_async(devices, true, |file, doc| match update(doc) {
+        Ok(result) => {
+            persist_doc(file, doc).map_err(|e| e.to_string())?;
+            Ok(Ok((result, true)))
+        }
+        Err(reason) => Ok(Err(reason)),
+    })
+    .await
 }
 
-async fn access_persisted_async<R, F>(
+/// Serializes registry access across backends and offloads the blocking file lock and disk I/O
+/// inside a detached task. Caller cancellation cannot release the gate before publication.
+async fn access_persisted_async<R, E, F>(
     devices: &Arc<Lock<Devices>>,
-    write: bool,
+    allow_missing: bool,
     update: F,
-) -> Result<Result<R, &'static str>, String>
+) -> Result<Result<R, E>, String>
 where
     R: Send + 'static,
-    F: FnOnce(&mut Document) -> Result<R, &'static str> + Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&Path, &mut Document) -> Result<Result<(R, bool), E>, String> + Send + 'static,
 {
     let devices = devices.clone();
     tokio::spawn(async move {
@@ -651,24 +694,22 @@ where
         let pending_for_task = pending_ids.clone();
         let live = devices.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<Result<(Option<Document>, R), &'static str>, String> {
+            let res = (|| -> Result<Result<(Option<Document>, R), E>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
-                    None => fallback,
+                    None if allow_missing => fallback,
+                    None => return Err("Missing device registry".into()),
                 };
                 doc.merge_activity(&live.lock().unwrap().doc);
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                let result = match update(&mut doc) {
+                let (result, written) = match update(&file, &mut doc)? {
                     Ok(result) => result,
                     Err(reason) => return Ok(Err(reason)),
                 };
-                if write {
-                    persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                }
-                Ok(Ok((write.then_some(doc), result)))
+                Ok(Ok((written.then_some(doc), result)))
             })();
             (io, res)
         })
@@ -1025,6 +1066,9 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
     let mut lookup_busy = false;
     if let Some(code) = code {
+        if server && let Some(response) = approval::exchange_saved_grant(&app, &channel, code).await {
+            return response;
+        }
         let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
         match exchange_async(
             &app,
@@ -1042,12 +1086,25 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
                 if server {
                     return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
                 }
-                let cookie = format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000");
+                let cookie = device_cookie(&token);
                 return ([no_store, (header::SET_COOKIE, cookie)], Json(json!({"device": device}))).into_response();
             }
             Ok(Err(PAIRING_RATE_LIMITED)) => lookup_busy = true,
-            Ok(Err(reason)) => return reply(Status::CONFLICT, reason),
-            Err(_) => return reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
+            Ok(Err(INVITATION_FULL)) => {
+                return (
+                    Status::CONFLICT,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    Json(json!({"error":INVITATION_FULL, "code":"invitation_full"})),
+                )
+                    .into_response();
+            }
+            Ok(Err(_)) | Err(_) => {
+                return (
+                    [(header::CACHE_CONTROL, "no-store")],
+                    reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
+                )
+                    .into_response();
+            }
             _ => {}
         }
     }
@@ -1071,6 +1128,9 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     }
     failure
 }
+fn device_cookie(token: &str) -> String {
+    format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000")
+}
 fn device_name(agent: &str) -> String {
     let os = [
         ("iPhone", "iPhone"),
@@ -1091,7 +1151,7 @@ fn device_name(agent: &str) -> String {
     format!("{os} · {browser}")
 }
 pub async fn page() -> Response {
-    pairing_page(Html(include_str!("pages/remote-pair.html")).into_response())
+    pairing_page(Html(include_str!(concat!(env!("OUT_DIR"), "/remote-pair.html"))).into_response())
 }
 pub(super) fn pairing_page(mut response: Response) -> Response {
     for (name, value) in [
@@ -1121,6 +1181,7 @@ mod tests {
                 origin: None,
                 push_epoch: None,
                 server: false,
+                approved_by: None,
                 invitation: None,
             }
         };
@@ -1362,6 +1423,7 @@ mod tests {
                         origin: Some(origin.clone()),
                         push_epoch: None,
                         server: false,
+                        approved_by: None,
                         invitation: None,
                     });
                 }

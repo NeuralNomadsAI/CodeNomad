@@ -1,27 +1,27 @@
 # Accès distant direct
 
-L’accès HTTPS direct connecte un appareil appairé au port HTTPS de CodeNomad. Le [Contrôle à distance](remote-control.md) appaire les appareils via un tunnel, sans écoute LAN ni port entrant.
+Les autres appareils s’appairent via HTTPS, directement ou via le [Contrôle à distance](remote-control.md). Le HTTP simple et la connexion par mot de passe sont réservés à la boucle locale de l’hôte.
 
 ## Choisir un chemin d’accès {#access-paths}
 
 | Chemin | Ce que vous administrez |
 | --- | --- |
 | Navigateur sur la même machine | Gardez l’écoute en boucle locale ; utilisez l’URL locale affichée. |
-| LAN ou VPN | Écoutez sur une interface accessible, limitez le pare-feu aux clients voulus et utilisez un HTTPS de confiance. Un VPN ne configure pas l’écoute CodeNomad à votre place. |
-| Transfert SSH | Gardez le backend en boucle locale ; transférez son port réellement affiché. Le tunnel protège le transport mais ne remplace pas l’authentification CodeNomad. |
-| Proxy inverse | Gardez le backend sur une interface privée/de boucle locale ; terminez le TLS de confiance au proxy, protégez le saut amont et prenez en charge les SSE de longue durée ainsi que les WebSockets nécessaires aux outils d’accès direct. |
-| Contrôle à distance | Appairez l’appareil depuis l’hôte ; voir [Contrôle à distance](remote-control.md) pour sa surface plus restreinte et sa durée de vie. |
+| LAN ou VPN | Écoutez sur une interface HTTPS accessible, limitez l’accès au pare-feu et appairez l’appareil. |
+| Contrôle à distance | Appairez l’appareil via le tunnel sans ouvrir de port entrant. |
+| Serveur SSH enregistré | Transférez la connexion vers la boucle locale du serveur de destination, puis connectez-vous. Voir [Enregistrer un serveur distant](#saved-servers). |
 
 L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports, DNS ou VPN. Ne publiez pas une écoute HTTP non authentifiée sur Internet. Une racine d’espace de travail n’est pas un bac à sable de sécurité ; lisez [Sécurité](security.md) avant d’exposer le serveur.
 
 ## Activer l’accès direct {#enable-direct-access}
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
-2. Sous **Mot de passe du serveur**, choisissez **Définir le mot de passe** ou **Changer le mot de passe**, saisissez **Nouveau mot de passe** et **Confirmer le mot de passe**, puis **Enregistrer le mot de passe**. Les mots de passe fournis à l’exécution ne se changent pas ici ; voir [Sécurité](security.md).
-3. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
-4. Après réouverture, utilisez **Rafraîchir** et vérifiez **Adresses accessibles**. Dans **Contrôle à distance**, choisissez **Créer un lien d’appairage HTTPS** et ouvrez le lien sur l’autre appareil. Le HTTPS direct exige un appairage et fonctionne même lorsque le tunnel est arrêté (`CODENOMAD_REMOTE_CONTROL=disabled` désactive l’appairage).
+2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
+3. Dans **Adresses accessibles**, repérez l’adresse HTTPS qu’utilisera l’autre appareil. Avant de créer le lien d’appairage, [configurez un TLS de confiance](#tls) pour cette adresse exacte. Pour un certificat généré, ajoutez l’IP ou le nom d’hôte annoncé à `CLI_TLS_SANS` sur l’hôte et redémarrez ; le client doit faire confiance à l’autorité du certificat.
+4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
+5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 
-Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contrôle à distance. La section s’ouvre automatiquement tant que le serveur écoute au-delà de localhost. Si le redémarrage automatique est indisponible, redémarrez CodeNomad manuellement ; les déploiements autonomes doivent régler leur `--host` de lancement de manière cohérente. Pour retirer l’exposition, désactivez le commutateur et redémarrez, ou relancez la CLI en boucle locale. Cela ne révoque pas les appareils appairés au Contrôle à distance.
+Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `localhost`. Pour limiter de nouveau l’accès direct à l’hôte, désactivez l’option et redémarrez, ou relancez le serveur en boucle locale.
 
 ### Matrice des adresses d’écoute {#binding-matrix}
 
@@ -36,13 +36,13 @@ Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contr�
 
 Une adresse LAN précise n’accepte pas nécessairement les connexions de boucle locale. `0.0.0.0` désigne toutes les interfaces IPv4 ; `::` est l’écoute générique double pile. Utilisez une adresse réellement accessible dans un navigateur, pas une adresse générique. Les identifiants de zone IPv6 ne sont pas pris en charge dans `--host`.
 
-Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procédure d’initialisation](security.md), puis exécutez :
+Pour un serveur HTTPS autonome, configurez la [connexion locale](security.md#bootstrap) pour créer des liens d’appairage sur l’hôte. Pour un certificat généré, remplacez `192.0.2.10` par l’adresse annoncée qu’utilisera le client :
 
 ```sh
-codenomad-rs serve --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false --tlsSANs 192.0.2.10
 ```
 
-Pour du HTTP en boucle locale uniquement, par exemple derrière un proxy local de confiance :
+Pour du HTTP en boucle locale uniquement :
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -52,7 +52,7 @@ Ne supposez pas le port 9898 ou 9899 : les ports omis peuvent changer s’ils so
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Un administrateur peut fixer l’adresse d’écoute : définissez `CODENOMAD_LOCKED_HOST` pour tout le système avec l’adresse que le serveur doit utiliser, puis redémarrez CodeNomad. Elle l’emporte sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**, qui affiche le résultat sans pouvoir le changer. Utilisez une adresse intranet pour que vos collègues joignent le serveur par le réseau de l’entreprise, ou `127.0.0.1` pour le garder sur cet ordinateur. Pour que tout accès reste dans le réseau de l’entreprise, définissez aussi `CODENOMAD_REMOTE_CONTROL=disabled` ([contrôle à distance](remote-control.md#administrator-policy)).
+L’administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST` au niveau du système, puis redémarrer CodeNomad. Elle l’emporte sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**. Utilisez une adresse intranet pour l’appairage direct ou `127.0.0.1` pour limiter l’écoute directe à cet ordinateur. `CODENOMAD_REMOTE_CONTROL=disabled` bloque le tunnel et l’appairage.
 
 ## Origines autorisées {#upgrading}
 
@@ -85,9 +85,9 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 | `tls/server-cert.pem` | Certificat serveur. |
 | `tls/server-key.pem` | Clé privée serveur ; ne jamais distribuer. |
 
-1. Ajoutez chaque nom DNS/IP visible des clients avec `--tlsSANs "host.example.test,192.0.2.10"`. Une écoute générique ne découvre pas toutes vos adresses LAN pour les SAN.
+1. Ajoutez chaque nom DNS ou IP utilisé par les clients à la variable `CLI_TLS_SANS` (liste séparée par des virgules) dans l’environnement qui lance CodeNomad, ou passez `--tlsSANs "host.example.test,192.0.2.10"` au serveur autonome. L’écoute sur toutes les interfaces n’ajoute pas les adresses LAN annoncées au certificat.
 2. Redémarrez le backend pour générer/revérifier le certificat.
-3. Vérifiez l’hôte/l’AC par un canal de confiance, puis importez **uniquement le certificat d’AC** dans chaque magasin de confiance client/navigateur voulu. Sinon, utilisez un certificat reconnu publiquement ou un proxy inverse TLS.
+3. Vérifiez l’hôte/l’AC par un canal de confiance, puis importez **uniquement le certificat d’AC** dans chaque magasin de confiance client/navigateur voulu. Sinon, utilisez un certificat reconnu publiquement.
 
 Le certificat serveur généré dure 30 jours. Le démarrage le renouvelle à moins de trois jours de l’expiration, si des SAN requis manquent, s’il échoue aux contrôles ou si son fichier de clé privée manque. L’AC générée dure 365 jours et est remplacée lorsqu’elle expire, échoue aux contrôles ou que son fichier de clé privée manque ; cela réémet aussi le certificat serveur. Les clients doivent faire confiance à l’AC de remplacement. Aucun renouvellement continu n’a lieu dans le processus : prévoyez un redémarrage délibéré avant expiration pour les déploiements de longue durée.
 
@@ -95,27 +95,19 @@ Si un client signale un avertissement de certificat, arrêtez-vous et vérifiez 
 
 ## Enregistrer un serveur distant {#saved-servers}
 
-Les clients distants authentifiés peuvent utiliser et gérer les mêmes serveurs enregistrés que les clients locaux. Saisir un nouveau mot de passe de serveur ou un lien d’appairage exige HTTPS ou le Contrôle à distance.
+Les clients appairés peuvent utiliser et gérer les mêmes serveurs enregistrés que les clients locaux. Pour une connexion réseau directe, utilisez le lien d’appairage HTTPS du serveur de destination. Pour accéder à son écoute HTTP de boucle locale, utilisez un serveur SSH enregistré.
 
 Dans **Paramètres → Serveurs**, collez une adresse ou un lien d’appairage dans **Adresse ou lien du serveur**, ou saisissez-le et validez par Entrée. Cela enregistre le serveur sans ouvrir de projet. **Modifier le serveur** change son **URL** ou son **Nom** facultatif ; renommer à URL et politique TLS identiques fonctionne hors ligne. Après confirmation, **Supprimer** ferme les onglets de ce serveur dans cette fenêtre et retire ses raccourcis récents. Pour les projets temporaires, choisissez **Garder** ou **Jeter** ; **Jeter** supprime leurs fichiers et conversations. Les autres projets et conversations restent sur le serveur.
 
-OpenSSH doit être installé sur l’hôte CodeNomad, et CodeNomad doit déjà être en cours d’exécution à destination. Dans **Paramètres → Serveurs**, choisissez **Ajouter un serveur SSH**. Saisissez l’**URL** de CodeNomad telle que l’hôte SSH y accède, puis l’**Hôte SSH (facultatif)** ou son alias et choisissez **Enregistrer**. Le profil peut être enregistré hors ligne. OpenSSH exige une authentification par clé et une clé d’hôte vérifiée dans `known_hosts`. Connectez-vous à CodeNomad sur ce serveur ; les certificats HTTPS sont toujours vérifiés.
+OpenSSH doit être installé sur l’hôte CodeNomad, et CodeNomad doit déjà fonctionner à destination. Dans **Paramètres** → **Serveurs**, choisissez **Ajouter un serveur SSH**. Dans **URL**, indiquez la **Local Connection URL** affichée à destination (`http://127.0.0.1:<port>`). Saisissez l’hôte SSH ou son alias dans **Hôte SSH (facultatif)**, puis choisissez **Enregistrer**. OpenSSH exige une authentification par clé et une clé d’hôte vérifiée dans `known_hosts`.
+
+Ouvrez le serveur enregistré dans **Parcourir** et, à l’invite, saisissez son nom d’utilisateur et son mot de passe CodeNomad. Le transfert SSH atteint l’écoute HTTP de boucle locale du serveur de destination, qui accepte la connexion par mot de passe.
 
 L’éditeur de serveur comporte la case **Ignorer la vérification TLS**. Le champ **Adresse ou lien du serveur** ne propose cette option qu’après un échec de certificat pour cette adresse ; changer d’adresse efface ce choix. L’appairage vérifie toujours TLS.
 
-Uniquement si `multiBackend` est réglé sur `false`, utilisez les fenêtres de bureau séparées ci-dessous :
-
-1. **Paramètres → Accès distant → Serveurs** → **Se connecter au serveur CodeNomad**.
-2. Dans **Se connecter à un serveur**, saisissez **Nom du serveur** et **URL du serveur** avec une origine HTTPS de confiance. Laissez **Ignorer la vérification TLS pour les certificats auto-signés.** décoché ; établissez plutôt la confiance.
-3. Choisissez **Enregistrer** pour ajouter un favori, ou **Se connecter** pour l’enregistrer et l’ouvrir. Connectez-vous sur ce serveur.
-
-Fermer la dernière fenêtre locale alors que des fenêtres distantes restent ouvertes conserve ses onglets : **Fenêtre → Nouvelle fenêtre** dans une fenêtre distante, ou un nouveau lancement de CodeNomad, la rouvre.
-
-Pour le Contrôle à distance, collez plutôt un lien d’appairage récent dans **URL du serveur**. Le favori ne conserve que l’origine du tunnel, jamais le code d’appairage à usage unique ; voir [Contrôle à distance](remote-control.md) pour le réappairage après perte du cookie de l’appareil.
-
 ## Ouvrir un projet distant dans un onglet {#remote-project-tabs}
 
-Dans un onglet vide, choisissez **Parcourir**, puis un serveur. Collez une adresse ou un lien d’appairage dans **Adresse ou lien du serveur** pour l’enregistrer. Connectez-vous si nécessaire. Cliquez sur un dossier pour y entrer ; utilisez Entrée dans le champ de chemin ou **Ouvrir** (la flèche) pour l’ouvrir. **Retour à Parcourir** revient à la liste des serveurs.
+Dans un onglet vide, choisissez **Parcourir**, puis un serveur. Pour appairer un nouveau serveur distant, collez son lien dans **Adresse ou lien du serveur**. Cliquez sur un dossier pour y entrer ; utilisez Entrée dans le champ de chemin ou **Ouvrir** (la flèche) pour l’ouvrir. **Retour à Parcourir** revient à la liste des serveurs.
 
 Les projets locaux et distants partagent la même fenêtre. **Onglets récents** affiche les raccourcis du serveur parcouru ; les récents mixtes indiquent l’icône et le nom du serveur pour les projets ouverts ici. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 

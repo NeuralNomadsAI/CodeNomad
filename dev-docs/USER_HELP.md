@@ -9,7 +9,7 @@ to the official V2 docs for native configuration details.
 
 - `docs/help/site.json`: the ten app locales and the ordered section/page list.
   Section ids are `start`, `workflows`, `opencode-setup`, `remote-access`,
-  `customize`, `extensions`, `desktop`, `help`. The approved 28 pages each appear once; `index` comes first,
+  `customize`, `extensions`, `desktop`, `help`. Each page appears once; `index` comes first,
   then `download`, which the header **Download** link (`download.label`) opens on every page. The `help`
   section ends with `support` (bug reports and source builds) and `sponsor` (**Support CodeNomad**:
   why and how to fund development).
@@ -26,7 +26,7 @@ Every H2/H3 (and deeper heading, if used) needs an explicit ASCII kebab-case id:
 ## Answer requests {#answer-requests}
 ### Permissions {#permissions}
 
-[Another page](permissions.md#answer-requests)
+[Another page](permissions.md#answer-questions-forms)
 [This page](#permissions)
 ![Workspace](../../screenshots/newSession.png)
 ```
@@ -111,7 +111,7 @@ ids, each URL equal to
 `https://github.com/NeuralNomadsAI/CodeNomad/releases/download/<tag>/<asset>`
 with URI-encoded components, and safe positive integer sizes. Version, date and
 size are escaped before they fill chrome templates. Tests use the offline fixture
-`scripts/fixtures/help-release.json` (`rune-v1.2.1`) and fail if `fetch` is called.
+`scripts/fixtures/help-release.json` and fail if `fetch` is called.
 
 ## Funding channels
 
@@ -154,6 +154,8 @@ npm ci --ignore-scripts
 npm run test:help -- --locale en
 npm run test:help
 npm run build:help
+# Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
+npx playwright install chromium
 node scripts/test-help-browser.mjs
 ```
 
@@ -197,7 +199,7 @@ page plus `help-download.js` on `download.html` alone, and reject any other, inl
 remote script, `on*` attributes and inline styles. The build records both scripts in
 `.help-output.json` like every owned output file.
 
-The article CSP adds `media-src 'self'` for the home tour alone. Tests allow exactly its
+The article CSP permits same-origin media. Tests allow exactly the home tour's
 `<video>` and `<source>` on `index.html`, reject media elsewhere and any iframe, audio,
 embed, object or track, resolve `poster` like every local `href`/`src`, and check the
 clip and poster files against their budget by parsing the MP4 boxes and JPEG header.
@@ -207,8 +209,10 @@ Never embed YouTube or other remote media; link to it.
 The named pure `detectDownloadPlatform(navigator)` checks phones and tablets first
 (client-hint `mobile`, Android, iPhone/iPad/iPod, and iPadOS's Mac platform with more
 than one touch point), then `navigator.userAgentData.platform`, then the user agent and
-`navigator.platform`; Windows on ARM gets the x64 build, while ChromeOS, ARM Linux and
-unknown systems get nothing. The script reveals the matching block and its container only
+`navigator.platform`. Windows on ARM gets the x64 build. On Linux, an ARM marker in
+`navigator.platform` or the user agent suppresses the x64 button; a browser reporting
+only Linux still gets it. Recognized ChromeOS and unknown systems get no button.
+The script reveals the matching block and its container only
 when that link has an href and a label, so without JavaScript, on failure or for an
 unknown system the button stays hidden and the always-rendered table is the download
 path. Print hides the button; under 720px it spans the article. The detector and reveal
@@ -241,18 +245,17 @@ Pages is enabled with **GitHub Actions** as the source at
 
 `.github/workflows/help-pages.yml` runs on `main` pushes, manual runs, pull requests
 and completed **Release Binaries** (`release.yml`, pushes to `main`) and
-**Rune Stable Release** (`rune-release.yml`, runs on `rust`/`dev`/`main`) runs,
-so a new stable release in either stream republishes the download links. It deploys only from `main`
+**Rune Stable Release** (`rune-release.yml`) runs. It deploys only from `main`
 (pushes to `main`, manual runs from `main` and accepted release events, which always check out
 `main`). Help sources, screenshots, images, help scripts, the
-`scripts/fixtures/help-*.json` fixtures, shared URL module, manifests/lockfile and
-`.node-version` trigger the push and pull-request runs. No extra hosting secret is needed.
+`scripts/fixtures/help-*.json` fixtures, manifests and lockfile, `.node-version`,
+and the Pages workflow itself are in the push and pull-request path filters.
 
-- A release event is accepted only when that run succeeded in this repository and
-  either ran **Release Binaries** on a `push` to `main` or ran **Rune Stable Release**
-  on `rust`, `dev` or `main` (`workflow_dispatch` or `push`); the job gate is checked before checkout. Accepted
-  events check out the trusted `main` sources; never use the release run's commit
-  (`head_sha`) or artifacts.
+- **Rune Stable Release** starts by manual dispatch. The separate Pages gate admits
+  successful runs in this repository: **Release Binaries** on a push to `main`,
+  or **Rune Stable Release** on `rust`, `dev` or `main` with event type
+  `workflow_dispatch` or `push`. Accepted events check out the trusted `main`
+  sources; never use the release run's commit (`head_sha`) or artifacts.
 - The build job has `contents: read` and a checkout without persisted credentials;
   only the resolver step receives `GH_TOKEN: ${{ github.token }}`. Deployment alone
   has `pages: write` and `id-token: write`.
@@ -263,36 +266,29 @@ so a new stable release in either stream republishes the download links. It depl
 - Pull requests run `npm run test:help` and build without release data, skipping
   resolution and deployment.
 
-Every other run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`
-after the tests, then `build-help.mjs --release` on that file. The resolver runs only
-when `GITHUB_ACTIONS` is `true` and `GH_TOKEN` is set, so a local build cannot reach
-the API; locally, omit `--release` or pass the fixture. It lists every release page
+Every other admitted run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`
+after the tests, then `node scripts/build-help.mjs --release` on that file.
+Release resolution requires `GITHUB_ACTIONS=true` and `GH_TOKEN`. For local builds,
+omit `--release` or pass the fixture. The resolver lists every release page
 (`per_page=100`, at most 10 pages, 20-second timeout per request, no redirects) and
 follows a `Link` `rel="next"` only to `https://api.github.com` release listings of
-this repository. `selectRelease(releases, downloads)` is pure. Non-draft,
-non-prerelease `vMAJOR.MINOR.PATCH` tags supply Tauri/Electron assets and
-`rune-vMAJOR.MINOR.PATCH` tags supply Rune assets. It rejects malformed
-entries or assets, a candidate's invalid `published_at`, duplicate candidate tags
-and duplicate asset names, orders each stream by `published_at` and picks the
-newest where each stream asset in `downloads.json` is exactly one
-`uploaded` asset with a positive size at the expected download URL. Newer stable
-releases still missing assets (a release exists before its uploads finish) produce a
-`::notice::` naming the missing files, and the previous complete release is used.
-The Rune stream is optional until a complete `rune-v*` release exists: omitting
-`rune` keeps Tauri/Electron publishing working without failing the build.
-API, authentication, pagination or validation failures and the absence of any
-complete `vMAJOR.MINOR.PATCH` release exit nonzero with an `::error::`: the build fails and the previously
-published site stays live. The written file is revalidated with `validateRelease`
-before the resolver exits successfully. It reads release metadata only; never add
-binary downloads to it.
+this repository. `selectRelease` checks all release records and rejects duplicate
+stable candidate tags. It examines `vMAJOR.MINOR.PATCH` and
+`rune-vMAJOR.MINOR.PATCH` candidates newest publication first and stops at the
+first complete release. For each examined candidate, it rejects duplicate
+matches for expected `downloads.json` names and requires one uploaded,
+positive-size asset at the expected URL per entry. Incomplete newer candidates
+produce a notice with their missing files. Invalid metadata, request failures or
+absence of a complete release fail publishing and leave the deployed site live.
+The resolver revalidates the output and reads only release metadata; keep
+binaries out of this job.
 
 Tests run the resolver offline against trimmed recordings of the release listing,
 `scripts/fixtures/help-release-api-page1.json` and `help-release-api-page2.json`,
-with an injected fake `fetch`; the recorded `v1.0.0` and `rune-v1.2.1` must resolve
-exactly to `scripts/fixtures/help-release.json`. A workflow test parses
+with an injected fake `fetch` and compare the selected release to
+`scripts/fixtures/help-release.json`. A workflow test parses
 `help-pages.yml` and checks the trigger, gate, permissions, token scope, concurrency
 and pull-request path.
 
-To republish by hand (for example after a release run whose help build failed), run
-the workflow manually from `dev` or push a help change to `dev`.
+To republish by hand, run **Publish help** from `main`.
 The full multilingual check intentionally blocks publishing incomplete translations.

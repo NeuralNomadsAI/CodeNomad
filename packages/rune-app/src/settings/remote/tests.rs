@@ -18,13 +18,20 @@ struct Harness {
 }
 
 fn harness_view(s: &Harness, cx: &mut rune::Cx<Harness>) -> El {
-    crate::strings::with_locale("en", || {
+    localized_view(s, cx, "en")
+}
+
+fn localized_view(s: &Harness, cx: &mut rune::Cx<Harness>, locale: &'static str) -> El {
+    crate::strings::with_locale(locale, || {
         layout::render(cx, |_| {
-            s.remote.view(
+            let mut layers = Vec::new();
+            let body = s.remote.view(
                 &s.shared,
+                &mut layers,
                 |s: &mut Harness| Some(&mut s.remote),
                 |s| &mut s.remote,
-            )
+            );
+            col().full_width().child(body).children(layers)
         })
     })
 }
@@ -71,6 +78,16 @@ impl MockServer {
     }
 
     async fn start_async<F>(
+        handler: impl Fn(String, String, String) -> F + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: std::future::Future<Output = (u16, &'static str, String)> + Send + 'static,
+    {
+        Self::start_with_headers("", handler).await
+    }
+
+    async fn start_with_headers<F>(
+        extra_headers: &'static str,
         handler: impl Fn(String, String, String) -> F + Send + Sync + 'static,
     ) -> Self
     where
@@ -143,7 +160,7 @@ impl MockServer {
                         _ => "Error",
                     };
                     let response = format!(
-                        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
                         reply_body.len()
                     );
                     let _ = stream.write_all(response.as_bytes()).await;
@@ -202,13 +219,106 @@ async fn pump(rt: &mut Runtime<Harness>, label: &str, until: impl Fn(&Harness) -
     );
 }
 
-fn click(rt: &mut Runtime<Harness>, key: &str) {
+fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("missing element {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
+}
+
+#[test]
+fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
+    platform::block_on(async {
+        let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server_step = step.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let body = match (method, path) {
+                ("GET", "/api/meta") => json!({
+                    "serverId":"tunnel-host","apiContract":1,"localRequest":false,
+                    "capabilities":["remote-control","device-approval"]
+                }),
+                ("GET", "/api/remote-control/device-requests") => {
+                    let step = server_step.load(std::sync::atomic::Ordering::Acquire);
+                    let pending = (step < 2).then(|| json!({
+                        "id":format!("request-{step}"),"device":"Android · Chrome","createdAt":"2026-12-07T03:04:05Z"
+                    }));
+                    json!({"pending":pending,"devices":[]})
+                }
+                ("POST", "/api/remote-control/device-requests/decision") => {
+                    server_step.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    return (204, "application/json", String::new());
+                }
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        }).await;
+        let backend = Backend::unauthenticated(&server.base).unwrap();
+        backend.attest_server().await.unwrap();
+        let mut rt = crate::settings::web_tests::inline_runtime((1150.0, 900.0));
+        rt.update(|s, _| {
+            s.settings.web.browser_host_gate = true;
+            let mut prefs = s.settings.shared.borrow_mut();
+            prefs.bind(Some(backend.clone()));
+            prefs.main_wake = Some(s.wake.clone());
+            drop(prefs);
+            crate::settings::web::open_remote(s);
+        });
+        async fn wait_for(rt: &mut Runtime<crate::State>, backend: &Backend, key: &str) {
+            for _ in 0..100 {
+                rt.update(|s, _| {
+                    let mut prefs = s.settings.shared.borrow_mut();
+                    prefs.poll();
+                    prefs
+                        .device_approval
+                        .poll(Some(backend), None, true, &s.wake);
+                    s.settings.web.poll(&mut prefs, &s.wake, true);
+                });
+                rt.frame(0.02);
+                if rt.find(key).is_some() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("expected {key}");
+        }
+        wait_for(&mut rt, &backend, "device-approval-code-request-0").await;
+        assert!(rt.find("remote-control-start").is_none());
+        assert!(rt.find("remote-control-new-link").is_none());
+        click(&mut rt, "device-approval-code-request-0");
+        rt.paste("H6P3WD");
+        rt.frame(0.02);
+        click(&mut rt, "device-approve");
+        wait_for(&mut rt, &backend, "device-approval-code-request-1").await;
+        click(&mut rt, "device-refuse");
+        for _ in 0..100 {
+            if step.load(std::sync::atomic::Ordering::Acquire) == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let requests = server.log.lock().unwrap();
+        assert!(
+            !requests
+                .iter()
+                .any(|(_, path, _)| path == "/api/remote-control/status")
+        );
+        let decisions: Vec<Value> = requests
+            .iter()
+            .filter(|(method, path, _)| {
+                method == "POST" && path == "/api/remote-control/device-requests/decision"
+            })
+            .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(
+            decisions,
+            [
+                json!({"action":"approve","id":"request-0","code":"H6P3WD"}),
+                json!({"action":"refuse","id":"request-1"}),
+            ]
+        );
+    });
 }
 
 fn find_text(node: &Value, needle: &str) -> bool {
@@ -539,6 +649,9 @@ fn remote_control_tunnel_start_previews_stop_and_devices_flow() {
 #[test]
 fn direct_access_listening_mode_password_and_addresses_flow() {
     platform::block_on(async {
+        const LAN: &str = "https://192.168.1.42:9899";
+        const INTERNAL: &str = "https://172.20.0.1:9899";
+        let expiry = future_expiry();
         let authenticated = Arc::new(Mutex::new(true));
         let auth_srv = authenticated.clone();
         let server = MockServer::start(move |method, path, body| match (method, path) {
@@ -551,12 +664,22 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
                     "startsOnLaunch": true,
                     "state": "error",
                     "error": "Relay unreachable",
+                    "directOrigins": [INTERNAL, LAN],
                 })
                 .to_string(),
             ),
             ("GET", "/api/remote-control/devices") => {
                 (200, "application/json", json!({"devices": []}).to_string())
             }
+            ("POST", "/api/remote-control/pairings") => (
+                200,
+                "application/json",
+                json!({
+                    "url": format!("{INTERNAL}/remote-pair#abcdefghijklmnopqrstuv"),
+                    "expiresAt": expiry,
+                })
+                .to_string(),
+            ),
             ("GET", "/api/meta") => (
                 200,
                 "application/json",
@@ -567,8 +690,8 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
                     "host": "0.0.0.0",
                     "localUrl": "http://127.0.0.1:9898",
                     "addresses": [
-                        {"ip": "192.168.1.42", "family": "ipv4", "scope": "external", "remoteUrl": "https://192.168.1.42:9899"},
-                        {"ip": "10.0.0.9", "family": "ipv4", "scope": "internal", "remoteUrl": "https://10.0.0.9:9899"}
+                        {"ip": "192.168.1.42", "family": "ipv4", "scope": "external", "remoteUrl": LAN},
+                        {"ip": "172.20.0.1", "family": "ipv4", "scope": "internal", "remoteUrl": INTERNAL}
                     ]
                 })
                 .to_string(),
@@ -619,12 +742,46 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         // Direct access disclosure auto-opens when listeningMode == "all".
         assert!(rt.find("remote-listening-mode-switch").is_some());
         assert!(find_text(&tree, "http://127.0.0.1:9898"));
-        assert!(find_text(&tree, "https://192.168.1.42:9899"));
-        assert!(!find_text(&tree, "https://10.0.0.9:9899"));
+        assert!(rt.find("remote-address-qr-http://127.0.0.1:9898").is_none());
+        assert!(find_text(&tree, LAN));
+        assert!(!find_text(&tree, INTERNAL));
+        assert!(find_text(
+            &tree,
+            &format!("Create HTTPS pairing link · {LAN}")
+        ));
+
+        click(&mut rt, "remote-direct-origin-trigger");
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.find(&format!("\"name\":\"{LAN}\"")).unwrap()
+                < tree.find(&format!("\"name\":\"{INTERNAL}\"")).unwrap()
+        );
+        click(&mut rt, "option1");
+        click(&mut rt, "remote-direct-new-link");
+        pump(&mut rt, "direct-pairing", |h| h.remote.pairing.is_some()).await;
+        assert!(rt.find("remote-control-qr").is_some());
+        assert!(server.log.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "POST"
+                && p == "/api/remote-control/pairings"
+                && serde_json::from_str::<Value>(body).unwrap()["origin"] == INTERNAL
+        }));
 
         // Expanding other addresses reveals the secondary interface.
         click(&mut rt, "remote-addresses-toggle-other");
-        assert!(find_text(&rt.accessibility_json(), "https://10.0.0.9:9899"));
+        let lan_qr = format!("remote-address-qr-image-{LAN}");
+        let internal_qr = format!("remote-address-qr-image-{INTERNAL}");
+        let lan_toggle = format!("remote-address-qr-{LAN}");
+        click(&mut rt, &lan_toggle);
+        assert!(rt.find(&lan_qr).is_some());
+        assert!(rt.find(&internal_qr).is_none());
+        assert!(find_text(
+            &rt.accessibility_json(),
+            &format!("Hide QR · {LAN}")
+        ));
+        click(&mut rt, &format!("remote-address-qr-{INTERNAL}"));
+        click(&mut rt, &lan_toggle);
+        assert!(rt.find(&lan_qr).is_none());
+        assert!(rt.find(&internal_qr).is_some());
 
         // Listening mode switch requires confirmation before PATCHing server config.
         click(&mut rt, "remote-listening-mode-switch");
@@ -709,6 +866,89 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         assert!(requests.iter().any(|(m, p, b)| m == "PATCH"
             && p == "/api/storage/config/server"
             && b.contains("\"local\"")));
+    });
+}
+
+#[test]
+fn direct_pairing_discards_a_removed_origin_and_closes_the_menu_on_refresh() {
+    platform::block_on(async {
+        const LAN: &str = "https://192.168.1.42:9899";
+        const SECONDARY: &str = "https://172.20.0.1:9899";
+        let expiry = future_expiry();
+        let origins = Arc::new(Mutex::new(vec![LAN, SECONDARY]));
+        let origin_list = origins.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let value = match (method, path) {
+                ("GET", "/api/remote-control/status") => json!({
+                    "manageable": true,
+                    "directOrigins": *origin_list.lock().unwrap(),
+                }),
+                ("GET", "/api/remote-control/devices") => json!({"devices": []}),
+                ("GET", "/api/meta") => json!({"localRequest": true}),
+                ("GET", "/api/auth/status") => json!({"authenticated": true}),
+                ("POST", "/api/remote-control/pairings") => json!({
+                    "url": format!("{LAN}/remote-pair#abcdefghijklmnopqrstuv"),
+                    "expiresAt": expiry,
+                }),
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "ready", |h| h.remote.snapshot_verified).await;
+        click(&mut rt, "remote-direct-origin-trigger");
+        click(&mut rt, "option1");
+        assert!(find_text(
+            &rt.accessibility_json(),
+            &format!("Create HTTPS pairing link · {SECONDARY}")
+        ));
+
+        // A passive refresh can begin while the menu is open.
+        click(&mut rt, "remote-direct-origin-trigger");
+        assert!(rt.find("option1").is_some());
+        *origins.lock().unwrap() = vec![LAN];
+        let refresh = |rt: &mut Runtime<Harness>| {
+            rt.update(|h, _| {
+                let prefs = h.shared.borrow();
+                let backend = prefs.backend.as_ref().unwrap();
+                h.remote.start(
+                    &prefs,
+                    backend,
+                    &h.wake,
+                    Action::Refresh { explicit: false },
+                );
+            });
+        };
+        refresh(&mut rt);
+        pump(&mut rt, "secondary origin removed", |h| {
+            h.remote.flight.is_none()
+        })
+        .await;
+        assert!(rt.find("remote-direct-origin-content").is_none());
+        assert!(find_text(
+            &rt.accessibility_json(),
+            &format!("Create HTTPS pairing link · {LAN}")
+        ));
+
+        *origins.lock().unwrap() = vec![LAN, SECONDARY];
+        refresh(&mut rt);
+        pump(&mut rt, "secondary origin returned", |h| {
+            h.remote.flight.is_none()
+        })
+        .await;
+        assert!(rt.find("remote-direct-origin-content").is_none());
+        click(&mut rt, "remote-direct-new-link");
+        pump(&mut rt, "paired on the default origin", |h| {
+            h.remote.pairing.is_some()
+        })
+        .await;
+        assert!(server.log.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "POST"
+                && p == "/api/remote-control/pairings"
+                && serde_json::from_str::<Value>(body).unwrap()["origin"] == LAN
+        }));
     });
 }
 
@@ -868,10 +1108,7 @@ fn partial_stop_and_devices_failure_keep_status_recheck_and_stop_available() {
             &tree,
             "Create HTTPS pairing link · https://192.168.1.42:9899"
         ));
-        assert!(find_text(
-            &tree,
-            "Create HTTPS pairing link · https://10.0.0.9:9899"
-        ));
+        assert_eq!(count_text(&tree, "Create HTTPS pairing link"), 1);
 
         // Partial Stop returns 503 and keeps the failed launch-setting write retryable.
         click(&mut rt, "remote-control-stop");
@@ -893,15 +1130,7 @@ fn partial_stop_and_devices_failure_keep_status_recheck_and_stop_available() {
 #[test]
 fn direct_access_client_errors_localize_while_server_errors_surface_verbatim() {
     fn fr_view(s: &Harness, cx: &mut rune::Cx<Harness>) -> El {
-        crate::strings::with_locale("fr", || {
-            layout::render(cx, |_| {
-                s.remote.view(
-                    &s.shared,
-                    |s: &mut Harness| Some(&mut s.remote),
-                    |s| &mut s.remote,
-                )
-            })
-        })
+        localized_view(s, cx, "fr")
     }
 
     platform::block_on(async {
@@ -1332,5 +1561,95 @@ fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
         assert_eq!(remote.consecutive_poll_errors, 0);
         assert!(remote.recheck.is_some());
         remote.close();
+    });
+}
+
+#[test]
+fn saved_device_approval_requires_a_code_and_dispatches_to_the_saved_profile() {
+    platform::block_on(async {
+        let target_path = "/api/backends/family/api/remote-control/device-requests";
+        let decision_path = format!("{target_path}/decision");
+        let pending = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let pending_at_server = pending.clone();
+        let server = MockServer::start_with_headers(
+            "X-CodeNomad-Backend-Authority: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\r\n",
+            move |method, path, _| {
+                let result = if path == "/api/backends/family/api/meta" {
+                    (200, "application/json", json!({
+                        "serverId":"family-host","apiContract":1,"capabilities":["device-approval"]
+                    }).to_string())
+                } else if path == target_path {
+                    let pending = pending_at_server.load(std::sync::atomic::Ordering::Acquire).then(|| json!({
+                        "id":"req-1","device":"Android · CodeNomad","createdAt":"2026-12-07T03:04:05Z"
+                    }));
+                    (200, "application/json", json!({"pending":pending,"devices":[]}).to_string())
+                } else if method == "POST" && path == decision_path {
+                    pending_at_server.store(false, std::sync::atomic::Ordering::Release);
+                    (204, "application/json", String::new())
+                } else {
+                    (404, "application/json", "{}".into())
+                };
+                std::future::ready(result)
+            },
+        ).await;
+        let mut rt = new_runtime(&server.base);
+        let home = rt.state.shared.borrow().backend.clone().unwrap();
+        let profile = codenomad_client::settings::servers::RemoteServerProfile {
+            id: "family".into(),
+            name: "Family".into(),
+            base_url: "https://family.opentunnel.xyz".into(),
+            skip_tls_verify: false,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let backend = codenomad_client::settings::servers::admit_profile(&home, &profile)
+            .await
+            .unwrap();
+        rt.state.shared.borrow_mut().main_wake = Some(rt.state.wake.clone());
+        let tick = |rt: &mut Runtime<Harness>| {
+            rt.update(|s, _| {
+                s.shared.borrow_mut().device_approval.poll(
+                    Some(&backend),
+                    Some("Family"),
+                    true,
+                    &s.wake,
+                );
+            });
+            rt.frame(0.02);
+        };
+        for _ in 0..100 {
+            tick(&mut rt);
+            if rt.find("device-approval-code-req-1").is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(rt.a11y_json().contains("Family"));
+        click(&mut rt, "device-approve");
+        assert!(pending.load(std::sync::atomic::Ordering::Acquire));
+        click(&mut rt, "device-approval-code-req-1");
+        rt.paste("H6P3WD");
+        rt.frame(0.02);
+        click(&mut rt, "device-approve");
+        for _ in 0..100 {
+            tick(&mut rt);
+            if rt.find("device-approval-code-req-1").is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let requests = server.log.lock().unwrap();
+        let decisions: Vec<_> = requests
+            .iter()
+            .filter(|(method, path, _)| {
+                method == "POST" && path.ends_with("/device-requests/decision")
+            })
+            .collect();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].1, format!("{target_path}/decision"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&decisions[0].2).unwrap(),
+            json!({"action":"approve","id":"req-1","code":"H6P3WD"})
+        );
     });
 }
