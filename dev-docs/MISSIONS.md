@@ -127,6 +127,8 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   saved configurations, requested profiles, delegation and launch criteria.
   The one-time **Followed conversations** picker and the HTTP Create route
   accept up to 32 conversation IDs, while `mission.prepare` accepts up to 64.
+  Rune can reject Create before sending if the objective and reserved
+  followed-source references exceed the input budget.
   First Play captures their bounded stable prefixes. A moved or unreadable
   source blocks admission.
 - One-time Missions default to explicit Play. For Rune one-time creation and
@@ -429,7 +431,7 @@ matches the inherited value when the native and fresh Global evidence agree.
 
 [`inspect-view.ts`](../packages/opencode-plugins/src/missions/inspect-view.ts)
 and [`tool-result.ts`](../packages/opencode-plugins/src/missions/tool-result.ts)
-bound indented tool output to 100,000 UTF-16 code units. Follow
+bound the indented output they format to 100,000 UTF-16 code units. Follow
 `taskPage.nextTaskOffset` or `listPage.nextListOffset`; values omitted as
 `{ omittedCharacters, read }` are read via the exact `mission.inspect(read)`
 and its `next` values. Content cursors pin the base64url-encoded SHA-256 digest
@@ -476,10 +478,12 @@ assignment prompt. `inspect({ project })`
 exposes bounded panel reads, local branches, native conversations, coordinator
 roots, forge detection and playbook instructions through the owning backend
 ([`agent_read.rs`](../packages/server-rs/src/missions/agent_read.rs)).
-Follow explicit source cursors. The agent branch source and workspace
-`git-branches` endpoint list the owned checkout's `refs/heads/`, including
-branches without worktrees. Both refuse inventories above 200 refs rather
-than paginate. Use ordinary project file tools for relative file criteria.
+Project results use their backend bounds and are serialized directly, outside
+the 100,000-unit inspection limit. Follow explicit source cursors. The agent
+branch source and workspace `git-branches` endpoint list the owned checkout's `refs/heads/`, including
+branches without worktrees. Both limit Git output to 256 KiB and accept up to
+200 refs of at most 1,024 UTF-16 code units each, without pagination. Use
+ordinary project file tools for relative file criteria.
 
 ## Human questions and decisions
 
@@ -645,9 +649,10 @@ replacement can retire several tasks and names one as its lineage head.
 Each revision can add up to 24 and retire up to 24 tasks. Dependency updates
 may address every eligible dependent once, with at most 24 prerequisites per
 list.
-The map projects its last 50 plan changes, distinguishing objective and notes
-edits by the user from coordinator revisions, and sets `historyTruncated` when
-older changes are trimmed. The Mission `/content` endpoint can retrieve older
+The map projects its last 50 plan changes and sets `historyTruncated` when
+older changes are trimmed. `source` labels event kind: updates and preparation
+events are `"user"` (including agent `mission.configure` edits), and plan
+revisions are `"coordinator"`. The Mission `/content` endpoint can retrieve older
 changes by revision from journal events. `mission.inspect` resolves change
 slices only within the retained map history.
 One-time Missions accept only `completed` as a final report outcome.
@@ -876,8 +881,11 @@ creating a substitute task or claiming that the Missions panel was updated.
 coordinator's narrative to an assessed revision and exact live task sources.
 The playbook asks the coordinator to publish after initial planning, each
 settlement, when beginning to wait on a human and before the final report.
-Use `auto:<revision>` or `auto` for a milestone and the exact request ID for a
-human request. If the latest automatic briefing is still the last journal event,
+Use `auto:<revision>` with the same `basedOnRevision` for a milestone, or use
+bare `auto`, the only request ID that can omit `basedOnRevision`. A mismatched
+suffix is recorded as an explicit response if the briefing is otherwise
+accepted. Use the exact request ID for a human request.
+If the latest automatic briefing is still the last journal event,
 `auto` without `basedOnRevision` resolves to its existing ID: exact content
 returns the current map, and changed content is refused. For an explicit
 request ID, the plugin checks the saved request before lifecycle and revision
@@ -889,7 +897,8 @@ and final outcomes have their own evidence. Each of achieved, ongoing, obstacles
 and next has at most three entries. The snapshot retains the 16 latest explicit
 responses. The [overview reader](../packages/rune-app/src/missions/reader/overview_view.rs)
 gives the final summary precedence, otherwise marks a briefing stale after
-later map changes.
+later map changes. With neither a final summary nor a briefing, it shows
+recorded results and obstacles when present.
 Each briefing item cites up to eight distinct task keys; new publication requires
 live sources, an exact revision, coordinator ownership and a running Mission
 with no pending control.

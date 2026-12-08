@@ -28,9 +28,11 @@ before release. A raw Promise inside `use(run)` can outlive cancellation;
 the cancelled runner refuses subsequent graph access. Keep reads interruptible
 and cleanup finite.
 
-One-time creation qualifies the native document store through
-`documentCapabilities`. Optional native selectors enter persisted inputs only
-when supplied; an omitted `expectedCoordinatorLocation` uses the normalized
+Rust's HTTP Create checks `documentCapabilities` before dispatch, as do
+Rust-handled agent preparation and calendar Save when preparing a Mission.
+`mission.inspect({ start })` enters plugin creation directly, and the calendar
+runner calls the native `create` RPC directly. Optional native selectors enter
+persisted inputs only when supplied; an omitted `expectedCoordinatorLocation` uses the normalized
 project Location. First Play persists its exact validated admission in the
 same document CAS as admission time and launch count. That proof can reconstruct
 a missing journal acknowledgement even after native messages have been pruned.
