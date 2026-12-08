@@ -63,7 +63,12 @@ enum Result {
     Read(Snapshot, bool, u64),
     Session(Snapshot, Option<String>, bool, u64),
     Permissions(Option<Vec<Permission>>, u64),
-    ExternalSessionPermissions(String, Option<Vec<Permission>>, u64),
+    ExternalSessionPermissions(
+        String,
+        Option<Vec<Permission>>,
+        Option<Vec<Permission>>,
+        u64,
+    ),
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
@@ -80,7 +85,7 @@ enum Result {
     Act(bool, Snapshot, Option<String>, u64),
     ActPermission(
         bool,
-        Option<(String, String)>,
+        Option<(String, String, Option<Vec<Permission>>)>,
         Option<Vec<Permission>>,
         u64,
     ),

@@ -1151,8 +1151,8 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
     res_tx
         .try_send(Result::ActPermission(
             false,
-            Some(("perm-ext".into(), "ses_b".into())),
-            Some(vec![deferred_perm]),
+            Some(("perm-ext".into(), "ses_b".into(), Some(vec![deferred_perm]))),
+            Some(vec![]),
             ui.permissions_lane.generation,
         ))
         .unwrap();

@@ -90,23 +90,29 @@ impl Ui {
                         self.apply_permissions(permissions);
                     }
                 }
-                Result::ExternalSessionPermissions(target_session, permissions, generation) => {
+                Result::ExternalSessionPermissions(
+                    target_session,
+                    own_permissions,
+                    target_permissions,
+                    generation,
+                ) => {
                     self.permissions_lane.reading = false;
                     if !self.scope_missing && generation == self.permissions_lane.generation {
-                        self.permissions_lane.settle_read(permissions.is_some());
-                        self.sync_error();
-                        if let Some(target_perms) = permissions {
-                            self.permissions_lane.reconciling = false;
+                        let own_ok = own_permissions.is_some();
+                        let target_ok = target_permissions.is_some();
+                        self.permissions_lane.settle_read(own_ok);
+                        self.apply_permissions(own_permissions);
+                        if let Some(target_perms) = target_permissions {
                             self.reconcile_permission_session = None;
+                            self.permissions_lane.reconciling = false;
                             self.apply_external_session_permissions(
                                 &target_session,
                                 target_perms,
                                 None,
                             );
-                            if !self.permissions_lane.known {
-                                self.permissions_lane.trailing = true;
-                            }
                         }
+                        self.permissions_lane.error |= !target_ok;
+                        self.sync_error();
                     }
                 }
                 Result::PermissionDetail(id, generation, detail) => {
@@ -288,7 +294,7 @@ impl Ui {
                         self.sync_catalog_scope(session_known, catalog_dir, false);
                     }
                 }
-                Result::ActPermission(ok, external, permissions, generation) => {
+                Result::ActPermission(ok, external, own_permissions, generation) => {
                     self.permissions_lane.busy = false;
                     let acted_id = self.pending_permission_mutation_id.take();
                     if self.scope_missing {
@@ -299,30 +305,30 @@ impl Ui {
                         if !ok {
                             let target_id = external
                                 .as_ref()
-                                .map(|(id, _)| id.as_str())
+                                .map(|(id, _, _)| id.as_str())
                                 .or(acted_id.as_deref());
                             self.invalidate_permission_detail(target_id);
                         }
-                        self.permissions_lane.error = !ok || (fresh && permissions.is_none());
-                        if fresh && permissions.is_some() {
-                            self.permissions_lane.settle_read(true);
-                        }
-                        self.sync_error();
-                        if let Some((ext_id, target_session)) = external {
+                        if let Some((ext_id, target_session, target_permissions)) = external {
                             let settled_external = ok.then_some(ext_id.as_str());
+                            let own_ok = own_permissions.is_some();
+                            let target_ok = target_permissions.is_some();
+                            self.permissions_lane.error = !ok || (fresh && !target_ok);
                             if fresh {
-                                self.permissions_lane.reconciling = permissions.is_none();
-                                if let Some(target_perms) = permissions {
+                                self.permissions_lane.settle_read(own_ok);
+                                self.permissions_lane.reconciling = !target_ok;
+                                self.apply_permissions_with_settled(
+                                    own_permissions,
+                                    settled_external,
+                                );
+                                if let Some(target_perms) = target_permissions {
                                     self.reconcile_permission_session = None;
                                     self.apply_external_session_permissions(
                                         &target_session,
                                         target_perms,
-                                        settled_external,
+                                        None,
                                     );
                                 } else {
-                                    if let Some(id) = settled_external {
-                                        self.forget_pending_request(false, id);
-                                    }
                                     self.reconcile_permission_session = Some(target_session);
                                 }
                             } else {
@@ -333,16 +339,25 @@ impl Ui {
                                 self.permissions_lane.trailing = true;
                                 self.reconcile_permission_session = Some(target_session);
                             }
+                            self.sync_error();
                             self.refresh_forms();
-                        } else if fresh {
-                            self.permissions_lane.reconciling = permissions.is_none();
-                            if permissions.is_some() {
-                                self.reconcile_permission_session = None;
-                            }
-                            self.apply_permissions_with_settled(permissions, None);
                         } else {
-                            self.permissions_lane.reconciling = true;
-                            self.permissions_lane.trailing = true;
+                            self.permissions_lane.error =
+                                !ok || (fresh && own_permissions.is_none());
+                            if fresh && own_permissions.is_some() {
+                                self.permissions_lane.settle_read(true);
+                            }
+                            self.sync_error();
+                            if fresh {
+                                self.permissions_lane.reconciling = own_permissions.is_none();
+                                if own_permissions.is_some() {
+                                    self.reconcile_permission_session = None;
+                                }
+                                self.apply_permissions_with_settled(own_permissions, None);
+                            } else {
+                                self.permissions_lane.reconciling = true;
+                                self.permissions_lane.trailing = true;
+                            }
                         }
                     }
                 }

@@ -339,13 +339,22 @@ impl Backend {
         if !valid_id(session) {
             return None;
         }
-        self.control_get_permissions_for_within(
-            session,
-            &format!("session/{session}/permission"),
-            CONTROL_READ_BUDGET,
-        )
-        .await
-        .ok()
+        let response = self
+            .client
+            .get(self.control_url(&format!("session/{session}/permission")))
+            .header("x-codenomad-permission-diff", "summary-v1")
+            .timeout(CONTROL_READ_BUDGET)
+            .send()
+            .await
+            .ok()?;
+        if response.status().as_u16() == 404 {
+            // Confirmed absent session: retire any stale permissions for this owner.
+            return Some(Vec::new());
+        }
+        let response = response.error_for_status().ok()?;
+        crate::agent_permissions::read_permissions(response, session)
+            .await
+            .ok()
     }
 
     pub async fn permission_detail(&self, id: &str) -> Result<Permission> {

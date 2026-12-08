@@ -43,7 +43,10 @@ impl Ui {
         };
         if let Some(id) = reset_id
             && let Some(row) = self.permissions.iter_mut().find(|p| p.id == id)
-            && matches!(row.diff, Some(PermissionDiff::Source { .. }))
+            && matches!(
+                row.diff,
+                Some(PermissionDiff::Source { .. } | PermissionDiff::Unavailable)
+            )
         {
             row.diff = Some(PermissionDiff::Deferred);
             self.permission_reviews.remove(&id);
@@ -152,7 +155,10 @@ impl Ui {
         let mut combined: Vec<Permission> = self
             .permissions
             .iter()
-            .filter(|p| self.is_own_permission(p) || p.session_id != target_session)
+            .filter(|p| {
+                !self.settled_requests.contains(false, &p.id)
+                    && (self.is_own_permission(p) || p.session_id != target_session)
+            })
             .cloned()
             .collect();
         let mut seen: std::collections::HashSet<String> =
@@ -200,6 +206,7 @@ impl Ui {
         }
         self.permission_detail_failed = None;
         self.permissions = combined;
+        self.external_requests_rev = self.external_requests_rev.wrapping_add(1).max(1);
         self.sync_permission_aux_state();
         self.reconcile_selected();
     }
