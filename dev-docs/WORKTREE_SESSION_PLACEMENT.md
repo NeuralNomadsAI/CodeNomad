@@ -209,9 +209,14 @@ family held in that window; never replay the move to infer its outcome
 
 Rune requires the native `codenomad.session-placement` instruction update
 to succeed before dispatching a prompt, slash command or shell command. A
-failed update rejects the submission. The instruction includes the verified
-default worktree parent when available. The separate `codenomad.voice-mode`
-update is best-effort (`crates/codenomad-client/src/session_instructions.rs`,
+failed update rejects the submission. The instruction uses the default
+worktree parent from the displayed inventory, without rechecking it at send
+time (`packages/rune-app/src/git/mod.rs`). The server derives the path from
+the main checkout. At worktree creation it creates the parent if needed
+and checks its resolved path (`packages/server-rs/src/worktrees/inventory.rs`,
+`packages/server-rs/src/worktrees/linked/create.rs`). The separate
+`codenomad.voice-mode` update is best-effort
+(`crates/codenomad-client/src/session_instructions.rs`,
 `crates/codenomad-client/src/recovery/receipts.rs`).
 
 Create a checkout and move the conversation as separate actions. A request to

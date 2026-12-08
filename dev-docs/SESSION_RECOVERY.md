@@ -117,9 +117,15 @@ restart, reconciling pending copies across matching open and stashed tabs
 returns undelivered bundles, and a delivered bundle follows the receiving
 occurrence.
 
-Clearing or sending a draft derived from a restored copy retires matching
-copies, preserving independently edited sibling drafts. The snapshot keeps a
-clear marker or omits the matching copies directly when the marker would
+An unconfirmed send preserves its draft and blocks another send in that
+conversation, including after reopening. Never replay an unconfirmed attempt.
+A matching confirmation clears only the draft that still matches the
+attempt (`packages/rune-app/src/composer/actions/send.rs`,
+`packages/rune-app/src/workspace/state/drafts/receipts.rs`).
+
+Clearing a draft derived from a restored copy retires matching copies and
+preserves independent sibling edits. The snapshot keeps a clear marker or
+omits the matching copies directly when the marker would
 exceed snapshot limits or a sibling has independent edits
 (`packages/rune-app/src/workspace/state/drafts/capture.rs`,
 `packages/rune-app/src/workspace/state/snapshot.rs`).
