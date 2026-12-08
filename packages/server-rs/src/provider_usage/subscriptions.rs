@@ -41,7 +41,7 @@ pub async fn copilot(p: &Provider, auth: &Value, http: &Http) -> Quota {
         if !s.is_object() {
             continue;
         }
-        let at = num(&s["quota_reset_at"]).map(|n| if n < 1e12 { n * 1000.0 } else { n }).or(reset);
+        let at = timestamp(&s["quota_reset_at"]).or(reset);
         if s["unlimited"] == true {
             let mut w = window(None, None, at, None);
             w["consumption"] = if let Some(n) = num(&s["credits_used"]).filter(|n| *n >= 0.0 && s["has_quota"] != false)
@@ -264,4 +264,55 @@ fn parse_claude_usage(p: &Value) -> Quota {
         return Err(INVALID);
     }
     Ok(u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, routing::get};
+
+    #[tokio::test]
+    async fn copilot_snapshot_reset_at_parses_rfc3339_and_overrides_account_reset() {
+        let app = Router::new().route(
+            "/api.github.com/copilot_internal/user",
+            get(|| async {
+                Json(json!({
+                    "quota_reset_date_utc": "2026-06-01T00:00:00Z",
+                    "quota_snapshots": {
+                        "premium_interactions": {
+                            "entitlement": 300,
+                            "quota_remaining": 150,
+                            "percent_remaining": 50.0,
+                            "quota_reset_at": "2026-05-15T12:30:00Z"
+                        },
+                        "chat": {
+                            "entitlement": 100,
+                            "quota_remaining": 80,
+                            "percent_remaining": 80.0,
+                            "quota_reset_at": 1_800_000_000
+                        }
+                    }
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let fixture = reqwest::Url::parse(&format!("http://{addr}/")).unwrap();
+        let http = Http::with_fixture(fixture).unwrap();
+        let provider = super::super::resolve("github-copilot").unwrap();
+        let auth = json!({
+            "github-copilot": { "type": "oauth", "access": "synthetic-copilot-token" }
+        });
+        let usage = copilot(provider, &auth, &http).await.unwrap();
+        server.abort();
+
+        let expected_rfc3339 =
+            chrono::DateTime::parse_from_rfc3339("2026-05-15T12:30:00Z").unwrap().timestamp_millis() as f64;
+        assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(expected_rfc3339));
+        assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(1_800_000_000_000.0));
+    }
 }
