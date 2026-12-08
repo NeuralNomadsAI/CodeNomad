@@ -307,3 +307,81 @@ test("outline previews do not split UTF-16 surrogate pairs at the 4096-unit boun
     assert.doesNotMatch(JSON.stringify(previews), /\\u[dD][89abAB][0-9a-fA-F]{2}/)
   }
 })
+
+test("filtered pagination advances past >16384 consecutive hidden rows without repeating cursors", async t => {
+  const f = fixture(t)
+  f.db.exec("DELETE FROM session_message")
+  const hiddenData = JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "tool", id: "c", name: "read", state: { status: "completed", input: {}, content: [], metadata: {} }, time: { created: 1, completed: 2 } }],
+  })
+  const visibleData = (text: string) => JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "text", text, time: { created: 1, completed: 2 } }],
+  })
+  const insert = f.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  f.db.exec("BEGIN")
+  insert.run("old-visible", 1, visibleData("Old visible"))
+  for (let seq = 2; seq <= 16501; seq++) {
+    insert.run(`h-${seq}`, seq, hiddenData)
+  }
+  insert.run("new-visible", 16502, visibleData("New visible"))
+  f.db.exec("COMMIT")
+
+  const filter = { hideAllTools: true }
+  // Paging before new-visible across 16,500 hidden rows must advance the older cursor past new-visible
+  // while keeping overlap with new-visible, and a second page must reach old-visible.
+  const page1 = await readNavigationWindow(f.db, f.scope, { kind: "before", messageID: "new-visible" }, signal(), false, filter)
+  assert.equal(page1.status, "window")
+  if (page1.status === "window") {
+    assert.ok(page1.messages.some(m => m.id === "new-visible"))
+    assert.ok(page1.older && "messageID" in page1.older && page1.older.messageID !== "new-visible", "older cursor must advance past the requested anchor")
+    const page2 = await readNavigationWindow(f.db, f.scope, page1.older, signal(), false, filter)
+    assert.equal(page2.status, "window")
+    if (page2.status === "window") {
+      assert.ok(page2.messages.some(m => m.id === page1.messages[0].id), "second page must overlap previous first row")
+      assert.ok(page2.messages.some(m => m.id === "old-visible"), "second page must reach old-visible")
+      assert.equal(page2.older, null)
+    }
+  }
+
+  // Symmetrically, paging after old-visible across 16,500 hidden rows must advance and reach new-visible.
+  const fwd1 = await readNavigationWindow(f.db, f.scope, { kind: "after", messageID: "old-visible" }, signal(), false, filter)
+  assert.equal(fwd1.status, "window")
+  if (fwd1.status === "window") {
+    assert.ok(fwd1.messages.some(m => m.id === "old-visible"))
+    assert.ok(fwd1.newer && "messageID" in fwd1.newer && fwd1.newer.messageID !== "old-visible", "newer cursor must advance past the requested anchor")
+    const fwd2 = await readNavigationWindow(f.db, f.scope, fwd1.newer, signal(), false, filter)
+    assert.equal(fwd2.status, "window")
+    if (fwd2.status === "window") {
+      assert.ok(fwd2.messages.some(m => m.id === fwd1.messages.at(-1)!.id), "second forward page must overlap previous last row")
+      assert.ok(fwd2.messages.some(m => m.id === "new-visible"), "second forward page must reach new-visible")
+      assert.equal(fwd2.newer, null)
+    }
+  }
+})
+
+test("filtered window trims assistant rows to the 24 MiB window budget instead of blocking", async t => {
+  const f = fixture(t)
+  f.db.exec("DELETE FROM session_message")
+  const chunk = "x".repeat(1024 * 1024)
+  const insert = f.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  f.db.exec("BEGIN")
+  for (let seq = 1; seq <= 30; seq++) {
+    insert.run(`big-${seq}`, seq, JSON.stringify({
+      time: { created: seq, completed: seq + 1 },
+      content: [{ type: "text", text: chunk, time: { created: seq, completed: seq + 1 } }],
+    }))
+  }
+  f.db.exec("COMMIT")
+
+  const filter = { hideAllTools: true }
+  const latest = await readNavigationWindow(f.db, f.scope, { kind: "latest" }, signal(), true, filter)
+  assert.equal(latest.status, "window")
+  if (latest.status === "window") {
+    assert.ok(latest.messages.length > 0 && latest.messages.length < 30)
+    assert.equal(latest.messages.at(-1)!.id, "big-30")
+    assert.ok(latest.older, "trimmed latest filtered window must expose an older cursor")
+    assert.equal(latest.newer, null)
+  }
+})

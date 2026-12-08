@@ -313,9 +313,10 @@ export async function readNavigationWindow(
         ascending: boolean,
         limit: number,
         mustIncludeSeq?: number,
-      ): Promise<{ rows: Array<Record<string, unknown>>; hasMore: boolean }> => {
+      ): Promise<{ rows: Array<Record<string, unknown>>; hasMore: boolean; lastRow?: Record<string, unknown> }> => {
         const kept: Array<Record<string, unknown>> = []
         let cursor = startSeq
+        let lastRow: Record<string, unknown> | undefined
         let firstBatch = true
         let scanned = 0
         while (scanned < FILTER_MAX_SCAN) {
@@ -331,25 +332,26 @@ export async function readNavigationWindow(
           const batch = db.prepare(
             `SELECT id,type,seq,${scanBytes} AS bytes,${keepSql} AS keep FROM ${scanTable} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
           ).all(...params, ...args, FILTER_SCAN_BATCH)
-          if (batch.length === 0) return { rows: kept, hasMore: false }
+          if (batch.length === 0) return { rows: kept, hasMore: false, lastRow }
           for (const row of batch) {
             scanned++
             const rowSeq = Number(row.seq)
             cursor = rowSeq
+            lastRow = row
             if (Number(row.keep) === 1 || (mustIncludeSeq !== undefined && rowSeq === mustIncludeSeq)) {
               if (kept.length >= limit) {
-                return { rows: kept, hasMore: true }
+                return { rows: kept, hasMore: true, lastRow }
               }
               kept.push(row)
             }
           }
-          if (batch.length < FILTER_SCAN_BATCH) return { rows: kept, hasMore: false }
+          if (batch.length < FILTER_SCAN_BATCH) return { rows: kept, hasMore: false, lastRow }
           await yieldTurn(undefined, { signal })
         }
         const extra = cursor !== undefined && db.prepare(
           `SELECT 1 FROM session_message WHERE ${where} AND seq ${ascending ? ">" : "<"} ? LIMIT 1`,
         ).get(...params, cursor)
-        return { rows: kept, hasMore: Boolean(extra) }
+        return { rows: kept, hasMore: Boolean(extra), lastRow }
       }
       if (target.kind === "latest") {
         const res = await scanFiltered(undefined, false, false, PAGE_SIZE)
@@ -378,13 +380,15 @@ export async function readNavigationWindow(
       } else if (target.kind === "before") {
         const prev = await scanFiltered(sequence!, false, false, 184)
         const next = await scanFiltered(sequence!, true, true, 16, sequence!)
-        rows = [...prev.rows.reverse(), ...next.rows]
+        const prevRows = prev.rows.length > 0 ? prev.rows : prev.hasMore && prev.lastRow ? [prev.lastRow] : []
+        rows = [...prevRows.reverse(), ...next.rows]
         filteredHasOlder = prev.hasMore
         filteredHasNewer = next.hasMore
       } else {
         const prev = await scanFiltered(sequence!, true, false, 16, sequence!)
         const next = await scanFiltered(sequence!, false, true, 184)
-        rows = [...prev.rows.reverse(), ...next.rows]
+        const nextRows = next.rows.length > 0 ? next.rows : next.hasMore && next.lastRow ? [next.lastRow] : []
+        rows = [...prev.rows.reverse(), ...nextRows]
         filteredHasOlder = prev.hasMore
         filteredHasNewer = next.hasMore
       }
@@ -441,12 +445,11 @@ export async function readNavigationWindow(
       || (!activeFilter && ordinary.reduce((n, row) => n + Number(row.bytes), 0) > WINDOW_BYTES)) {
       return { status: "blocked", reason: "unsupported_storage" }
     }
-    const messages = []
+    const messages: Array<Record<string, unknown>> = []
     const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
-    let windowBytes = 0
-    for (let idx = 0; idx < rows.length; idx++) {
-      const row = rows[idx]!
-      signal.throwIfAborted()
+    const projectRow = (row: Record<string, unknown>):
+      | { status: "ok"; message: Record<string, unknown>; bytes: number }
+      | { status: "blocked"; reason: "conflict" | "unsupported_storage" } => {
       let data: Record<string, unknown>
       let minimumBytes = 0
       if (referenceFiles && row.type === "user") {
@@ -457,19 +460,9 @@ export async function readNavigationWindow(
         const stored = read.get(scope.sessionID!, String(row.id))
         if (typeof stored?.data !== "string") return { status: "blocked", reason: "conflict" }
         const parsed = JSON.parse(stored.data) as Record<string, unknown>
-        let prepared = activeFilter && row.type === "assistant"
+        const prepared = activeFilter && row.type === "assistant"
           ? stripHiddenAssistantParts(parsed, activeFilter)
           : parsed
-        if (activeFilter && row.type === "assistant") {
-          const rowSeq = Number(row.seq)
-          const prevSeq = idx > 0 ? Number(rows[idx - 1]!.seq) : undefined
-          if (prevSeq === undefined || rowSeq > prevSeq + 1) {
-            const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevSeq, rowSeq)
-            if (priorTurnUsage) {
-              prepared = { ...prepared, priorTurnUsage }
-            }
-          }
-        }
         const measuredBytes = prepared === parsed ? Number(row.bytes) : Buffer.byteLength(JSON.stringify(prepared))
         const projection = projectStoredMedia(db, prepared, measuredBytes, MESSAGE_BYTES)
         if (projection.status !== "ok") return { status: "blocked", reason: "unsupported_storage" }
@@ -478,9 +471,127 @@ export async function readNavigationWindow(
       }
       const message = { ...data, id: String(row.id), type: row.type }
       const bytes = referenceFiles || activeFilter ? Math.max(minimumBytes, Buffer.byteLength(JSON.stringify(message))) : minimumBytes
-      if (bytes > MESSAGE_BYTES || (windowBytes += bytes) > WINDOW_BYTES) return { status: "blocked", reason: "unsupported_storage" }
-      messages.push(message)
-      if (messages.length % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
+      if (bytes > MESSAGE_BYTES) return { status: "blocked", reason: "unsupported_storage" }
+      return { status: "ok", message, bytes }
+    }
+    let windowBytes = 0
+    if (!activeFilter) {
+      for (let idx = 0; idx < rows.length; idx++) {
+        const row = rows[idx]!
+        signal.throwIfAborted()
+        const projected = projectRow(row)
+        if (projected.status !== "ok") return projected
+        if ((windowBytes += projected.bytes) > WINDOW_BYTES) return { status: "blocked", reason: "unsupported_storage" }
+        messages.push(projected.message)
+        if (messages.length % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
+      }
+    } else if (rows.length > 0) {
+      // Under active filtering, assistant rows are skipped by the raw USER_WINDOW_INPUT pass;
+      // trim the projected window outward from the target/endpoint to fit WINDOW_BYTES instead
+      // of failing with unsupported_storage when 200 filtered rows exceed 24 MiB.
+      const windowBudget = WINDOW_BYTES - 128 * 1024
+      const projectedByIdx = new Map<number, Record<string, unknown>>()
+      let projectedCount = 0
+      const tryInclude = async (idx: number): Promise<"included" | "full" | { status: "blocked"; reason: "conflict" | "unsupported_storage" }> => {
+        signal.throwIfAborted()
+        const projected = projectRow(rows[idx]!)
+        if (projected.status !== "ok") return projected
+        if (windowBytes + projected.bytes > windowBudget) return "full"
+        windowBytes += projected.bytes
+        projectedByIdx.set(idx, projected.message)
+        projectedCount++
+        if (projectedCount % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
+        return "included"
+      }
+      let lo = 0
+      let hi = -1
+      if (target.kind === "latest") {
+        lo = rows.length
+        hi = rows.length - 1
+        for (let idx = rows.length - 1; idx >= 0; idx--) {
+          const outcome = await tryInclude(idx)
+          if (typeof outcome === "object") return outcome
+          if (outcome === "full") break
+          lo = idx
+        }
+        if (lo > hi) return { status: "blocked", reason: "unsupported_storage" }
+      } else if (target.kind === "oldest") {
+        lo = 0
+        hi = -1
+        for (let idx = 0; idx < rows.length; idx++) {
+          const outcome = await tryInclude(idx)
+          if (typeof outcome === "object") return outcome
+          if (outcome === "full") break
+          hi = idx
+        }
+        if (hi < lo) return { status: "blocked", reason: "unsupported_storage" }
+      } else {
+        const cut = sequence === undefined ? -1 : rows.findIndex(row => Number(row.seq) === sequence)
+        if (cut < 0) return { status: "blocked", reason: "conflict" }
+        const anchorOutcome = await tryInclude(cut)
+        if (typeof anchorOutcome === "object") return anchorOutcome
+        if (anchorOutcome === "full") return { status: "blocked", reason: "unsupported_storage" }
+        lo = cut
+        hi = cut
+        const expandOlder = async () => {
+          for (let idx = cut - 1; idx >= 0; idx--) {
+            const outcome = await tryInclude(idx)
+            if (typeof outcome === "object") return outcome
+            if (outcome === "full") break
+            lo = idx
+          }
+          return null
+        }
+        const expandNewer = async () => {
+          for (let idx = cut + 1; idx < rows.length; idx++) {
+            const outcome = await tryInclude(idx)
+            if (typeof outcome === "object") return outcome
+            if (outcome === "full") break
+            hi = idx
+          }
+          return null
+        }
+        if (target.kind === "before") {
+          const err1 = await expandOlder()
+          if (err1) return err1
+          if (cut > 0 && lo === cut) return { status: "blocked", reason: "unsupported_storage" }
+          const err2 = await expandNewer()
+          if (err2) return err2
+        } else if (target.kind === "after") {
+          const err1 = await expandNewer()
+          if (err1) return err1
+          if (cut + 1 < rows.length && hi === cut) return { status: "blocked", reason: "unsupported_storage" }
+          const err2 = await expandOlder()
+          if (err2) return err2
+        } else {
+          const err1 = await expandNewer()
+          if (err1) return err1
+          const err2 = await expandOlder()
+          if (err2) return err2
+        }
+      }
+      if (lo > 0) filteredHasOlder = true
+      if (hi < rows.length - 1) filteredHasNewer = true
+      rows = rows.slice(lo, hi + 1)
+      for (let idx = 0; idx < rows.length; idx++) {
+        const row = rows[idx]!
+        let message = projectedByIdx.get(lo + idx)!
+        if (row.type === "assistant") {
+          const rowSeq = Number(row.seq)
+          const prevSeq = idx > 0 ? Number(rows[idx - 1]!.seq) : undefined
+          if (prevSeq === undefined || rowSeq > prevSeq + 1) {
+            const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevSeq, rowSeq)
+            if (priorTurnUsage) {
+              const extraBytes = Buffer.byteLength(JSON.stringify(priorTurnUsage)) + 24
+              if (windowBytes + extraBytes <= WINDOW_BYTES) {
+                windowBytes += extraBytes
+                message = { ...message, priorTurnUsage }
+              }
+            }
+          }
+        }
+        messages.push(message)
+      }
     }
     const first = rows[0], last = rows.at(-1)
     const older = first && (activeFilter
