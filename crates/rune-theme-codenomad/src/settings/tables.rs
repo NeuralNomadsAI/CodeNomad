@@ -22,13 +22,13 @@ pub fn shortcut_row<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let clear_btn =
-        crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, clear_label)
-            .control_size(rune_kit::ControlSize::Small)
-            .disabled(clear_disabled)
-            .activate_on_space(false)
-            .on_press_tx(move |s, _| on_clear(s))
-            .build();
+    use crate::window_control::{CloseKind, close_button_with_disabled};
+    let clear_btn = close_button_with_disabled(
+        CloseKind::Clear,
+        clear_label,
+        clear_disabled,
+        move |s, _| on_clear(s),
+    );
     let binding_text = if binding.is_empty() {
         text(empty_label)
             .text_role(TextRole::Small)

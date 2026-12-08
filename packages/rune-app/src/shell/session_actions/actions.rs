@@ -1,10 +1,7 @@
 use super::{
     DeleteDialog, RENAME_FOCUS, RenameDialog, active_scope, blocked_by_higher_modal, is_open,
 };
-use crate::{
-    State, components::window_close_button::WindowCloseState, launcher, platform,
-    shell::blank_cleanup, workspace,
-};
+use crate::{State, launcher, platform, shell::blank_cleanup, workspace};
 use codenomad_client::{bounded, session_actions::is_unauthorized};
 use rune::{Tx, edit::TextEdit};
 use rune_theme_codenomad::shell::dialogs as theme;
@@ -123,7 +120,6 @@ pub(crate) fn open_rename(
         submitting: false,
         flight: None,
         return_focus,
-        close_control: WindowCloseState::default(),
     }));
     tx.focus_when_shown(RENAME_FOCUS, true);
     tx.instant();

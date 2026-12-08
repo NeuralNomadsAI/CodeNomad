@@ -2,9 +2,7 @@
 mod tests;
 
 use crate::{
-    State,
-    components::window_close_button::{WindowCloseState, close_button},
-    screen,
+    State, screen,
     shell::shortcuts,
     strings::{locale, t, with_locale},
     workspace,
@@ -28,7 +26,6 @@ pub(crate) struct Rename {
     input: TextEdit,
     return_focus: Option<String>,
     viewport: (f32, f32),
-    close_control: WindowCloseState,
 }
 
 impl Rename {
@@ -39,7 +36,6 @@ impl Rename {
         self.target_folder = None;
         self.input = TextEdit::new("");
         self.return_focus = None;
-        self.close_control = WindowCloseState::default();
     }
 }
 
@@ -281,14 +277,13 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         })
         .build(&field_kit(layout::dark()))
         .key(INPUT_KEY);
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close_control = close_button(
-        &rename.close_control,
-        CLOSE_KEY,
-        layout::dark(),
-        None,
-        |s: &mut State| &mut s.tab_rename.close_control,
+        CloseKind::Window,
+        t("toastHistory.close"),
         screen::action_tx(&scope, cancel),
-    );
+    )
+    .key(CLOSE_KEY);
     let key_scope = scope.clone();
     Some(theme::dialog(
         t("projectRenameDialog.title"),

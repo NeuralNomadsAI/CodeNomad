@@ -220,8 +220,38 @@ pub fn hinted_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
 pub fn textarea(edit: &TextEdit) -> rune_kit::TextArea {
     rune_kit::TextArea::new(edit).width(None).auto_grow(1, 1)
 }
-pub fn dialog(key: &str, title: &str, close_label: &str) -> rune_kit::Dialog {
-    rune_kit::Dialog::new(key, title).close_label(close_label)
+pub fn dialog<S: 'static>(
+    key: &str,
+    title: &str,
+    close_label: &str,
+    on_close: impl Fn(&mut S) + Clone + 'static,
+) -> rune_kit::Dialog {
+    use crate::window_control::{CloseKind, close_button};
+    let press = on_close.clone();
+    rune_kit::Dialog::new(key, title)
+        .header(false)
+        .close_button(false)
+        .on_close(on_close)
+        .child(
+            rune::row()
+                .key("header")
+                .full_width()
+                .center_y()
+                .pad(Space::Md)
+                .separate(Space::Sm)
+                .child(
+                    rune::text(title)
+                        .text_role(TextRole::Title)
+                        .role("heading")
+                        .grow(1.0),
+                )
+                .child(
+                    close_button(CloseKind::Window, close_label, move |s, _| press(s)).key("close"),
+                ),
+        )
+}
+pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
+    rune_kit::Dialog::new(key, title).close_button(false)
 }
 pub use rune_kit::{ComboboxOption, ComboboxState};
 

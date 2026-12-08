@@ -102,19 +102,17 @@ pub fn tab<S: 'static>(
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
 ) -> El {
-    let close_help = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
-    tab_with_help(
-        locale, tab, selected, first, close_help, false, None, None, on_select, on_close,
+    tab_with_interaction(
+        locale, tab, selected, first, false, None, None, on_select, on_close,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn tab_with_help<S: 'static>(
+pub(super) fn tab_with_interaction<S: 'static>(
     locale: &str,
     tab: &ProjectTab<'_>,
     selected: bool,
     first: bool,
-    close_help: &str,
     skip_tab: bool,
     drag: Option<TabDragWiring<S>>,
     on_context: Option<TabContext<S>>,
@@ -313,32 +311,23 @@ pub(super) fn tab_with_help<S: 'static>(
         };
         slot = slot.child(indicator);
     }
-    let glyph = t.metric("tabCloseGlyph", "width").px();
-    let padding = t.metric("tabClose", "paddingLeft").px();
+    use crate::window_control::{CloseKind, close_button, project_tab_close_side};
     if !tab.closable {
         // Keep the close slot's width so the tab and its neighbours never jump.
-        let side = glyph + padding * 2.0;
+        let side = project_tab_close_side(t);
         slot = slot.child(rune::el().size(side, side).a11y_hidden());
     } else {
         let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);
         let mut close_button =
-            crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, label)
-                .key(close_key.clone())
-                .help(close_help)
-                .size(glyph + padding * 2.0)
-                .icon_size(glyph)
-                .radius(metric("borderRadius"))
-                .no_focus_ring()
-                .activate_on_space(false)
-                .on_press_tx(move |s, tx| close(s, &id, tx))
-                .build()
+            close_button(CloseKind::ProjectTab, label, move |s, tx| close(s, &id, tx))
+                .key(close_key)
                 .tab_index(if skip_tab { -1 } else { 0 });
         if let Some(wiring) = drag.as_ref() {
             close_button = close_button.drawn_rect_into(&wiring.close_rect);
         }
-        slot = slot.child(focus_layers(close_button, &close_key, "tabCloseFocus"));
+        slot = slot.child(close_button);
     }
     if let Some(on_context) = on_context {
         let id = tab.id.to_owned();

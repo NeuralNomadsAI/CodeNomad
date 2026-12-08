@@ -356,17 +356,21 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         .child(footer);
 
     let close_scope = scope.clone();
-    layout::dialog(DIALOG_KEY, title, t("directoryBrowser.close"))
-        .open(true)
-        .fit()
-        .width(560.0)
-        .click_outside(true)
-        .child(body)
-        .on_close(move |s: &mut State| {
+    layout::dialog(
+        DIALOG_KEY,
+        title,
+        t("directoryBrowser.close"),
+        move |s: &mut State| {
             if s.current_scope(&close_scope) {
                 s.shell.directory_browser.dismiss_from_dialog();
                 (s.wake)();
             }
-        })
-        .build(&kit(layout::dark()), layer);
+        },
+    )
+    .open(true)
+    .fit()
+    .width(560.0)
+    .click_outside(true)
+    .child(body)
+    .build(&kit(layout::dark()), layer);
 }

@@ -31,13 +31,6 @@ pub fn header_icon_button<S: 'static>(
     )
 }
 
-pub fn diff_close_button<S: 'static>(
-    name: impl Into<String>,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    header_icon_button(&crate::window_control::CLOSE, name, false, None, press)
-}
-
 pub fn diff_title(path: impl Into<String>) -> El {
     let t = tokens(dark());
     let font = rune::TextStyle::new(

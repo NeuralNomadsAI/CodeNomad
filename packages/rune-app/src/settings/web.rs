@@ -1417,20 +1417,15 @@ pub(super) fn view(
     let palette_dirty = panel.general.dirty() && !panel.general.busy(prefs);
     if panel.is_closing() {
         #[cfg(not(target_arch = "wasm32"))]
-        layout::dialog(
-            "settings-closing-drain",
-            t("settings.title"),
-            t("settings.close"),
-        )
-        .open(true)
-        .fit()
-        .child(
-            text(t("rune.loading"))
-                .role("status")
-                .key("settings-closing-drain-status"),
-        )
-        .on_close(|_: &mut State| {})
-        .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
+        layout::waiting_dialog("settings-closing-drain", t("settings.title"))
+            .open(true)
+            .fit()
+            .child(
+                text(t("rune.loading"))
+                    .role("status")
+                    .key("settings-closing-drain-status"),
+            )
+            .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
     } else if panel.confirm_config_close {
         layers.push(super::config_files::confirm_discard(
             |s: &mut State, accept, _| {
@@ -1469,7 +1464,8 @@ pub(super) fn view(
         layout::dialog(
             "settings-save-warning",
             t("settings.title"),
-            t("alertDialog.actions.ok"),
+            t("settings.close"),
+            acknowledge_save_warning,
         )
         .open(true)
         .fit()
@@ -1493,7 +1489,6 @@ pub(super) fn view(
                     ),
                 ),
         )
-        .on_close(acknowledge_save_warning)
         .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
     } else if let Some(next_section) = panel
         .pending_section

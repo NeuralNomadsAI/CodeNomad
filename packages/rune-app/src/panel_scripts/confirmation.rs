@@ -162,10 +162,16 @@ pub(super) fn dialog<S: 'static>(
                 )
                 .child(layout::button_tx(action, false, approve).key("panel-worktree-confirm")),
         );
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
     shell::modal_dialog(
         "panel-worktree-dialog",
         action,
-        layout::button_tx(t("settings.providers.actions.close"), false, cancel.clone()),
+        close_button(
+            CloseKind::Window,
+            t("settings.providers.actions.close"),
+            cancel.clone(),
+        )
+        .key("panel-worktree-close"),
         body,
         None,
         cancel,

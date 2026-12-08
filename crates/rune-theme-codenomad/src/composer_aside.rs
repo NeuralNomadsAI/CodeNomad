@@ -2,7 +2,7 @@
 //! matching `PromptAsideWindow.tsx`, `DismissibleWindow`, and `styles/components/session-aside.css`.
 use crate::{
     Space,
-    composer::{self, icons},
+    composer::icons,
     field_kit,
     floating_window::{self, FloatingWindow, WindowDrag},
     form_controls, kit,
@@ -135,7 +135,9 @@ pub fn overlay<S: 'static>(
     let t = tokens(dark);
     let k = kit(dark);
     let field = &*field_kit(dark);
-    let close_btn = composer::close_icon_button("composer-btw-close", props.close_label, on_close);
+    use crate::window_control::{CloseKind, close_button};
+    let close_btn =
+        close_button(CloseKind::Window, props.close_label, on_close).key("composer-btw-close");
 
     let drag_title = floating_window::drag_surface(
         row()

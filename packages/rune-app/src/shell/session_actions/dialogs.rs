@@ -4,9 +4,7 @@ use super::{
     blocked_by_higher_modal,
 };
 use crate::{
-    State,
-    components::window_close_button::scoped_close_button,
-    screen,
+    State, screen,
     strings::{locale, t, with_locale},
 };
 use rune::{El, Key, KeyEvent, Mods, Tx};
@@ -93,26 +91,15 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             })
             .build(&field_kit(layout::dark()))
             .key(RENAME_INPUT_KEY);
-        let close_scope = scope.clone();
-        let close_control = scoped_close_button(
-            &dialog.close_control,
-            RENAME_CLOSE_KEY,
-            layout::dark(),
-            None,
-            move |s: &mut State| {
-                s.current_scope(&close_scope)
-                    .then(|| {
-                        s.session_actions
-                            .rename
-                            .as_mut()
-                            .map(|d| &mut d.close_control)
-                    })
-                    .flatten()
-            },
+        use rune_theme_codenomad::window_control::{CloseKind, close_button};
+        let close_control = close_button(
+            CloseKind::Window,
+            t("toastHistory.close"),
             screen::action_tx(&scope, |s, tx| {
                 with_locale(render_locale, || cancel_rename(s, tx));
             }),
-        );
+        )
+        .key(RENAME_CLOSE_KEY);
         let confirm_disabled = dialog.submitting || dialog.input.text.trim().is_empty();
         let confirm_label = if dialog.submitting {
             t("sessionRenameDialog.actions.renaming")

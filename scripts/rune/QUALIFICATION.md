@@ -27,7 +27,7 @@ Le mode `--files-state` ouvre un projet privé et sa session synthétique exista
 
 La feature `test-support` active les scènes, la galerie et les sondes de qualification. Avant ces builds, `check-production.mjs` vérifie les artefacts par défaut : refus des arguments de qualification, absence de marqueurs de sondes dans les binaires natif et WASM, et fonctionnement de l'inspection Rune sur le lanceur du produit.
 
-Le binaire séparé `web-focus-fixture` exige `test-support` et importe le vrai Close applicatif ainsi que le menu partagé `action_menu`. `tests/web_focus_probe.rs` compare le Runtime public natif au mode commun. Le vrai scope applicatif et le rendu racine produit sont qualifiés par `launcher::view::tests`.
+Le binaire séparé `web-focus-fixture` exige `test-support` et utilise le bouton `window_control::close_button` ainsi que le menu partagé `action_menu`. `tests/web_focus_probe.rs` compare le Runtime public natif au mode commun. Le rendu racine produit est qualifié par `launcher::view::tests`.
 
 ```powershell
 cargo +1.99.1 test --locked -p rune-theme-codenomad --test web_focus_probe -- --nocapture

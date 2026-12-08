@@ -1,8 +1,6 @@
 use super::super::plugins::{CATALOG_CLOSE, CONFIRM_CANCEL};
 use crate::{
-    State,
-    components::window_close_button::close_button,
-    screen,
+    State, screen,
     settings::integrations::{CatalogView, catalog_body},
     strings::t,
 };
@@ -17,14 +15,13 @@ pub(in crate::shell) fn layers(s: &State, layer: &mut Vec<El>) {
     let panel = &s.status_services.plugins;
     let actions = &panel.integration_actions;
     if actions.catalog_open {
+        use rune_theme_codenomad::window_control::{CloseKind, close_button};
         let close = close_button(
-            &actions.close_button,
-            CATALOG_CLOSE,
-            layout::dark(),
-            None,
-            |s: &mut State| &mut s.status_services.plugins.integration_actions.close_button,
+            CloseKind::Window,
+            t("toastHistory.close"),
             screen::action_tx(&s.input_scope, dismiss),
         )
+        .key(CATALOG_CLOSE)
         .autofocus();
         let mut picker_layer = Vec::new();
         let info_scope = s.input_scope.clone();

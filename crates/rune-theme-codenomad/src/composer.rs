@@ -343,41 +343,7 @@ fn window_icon_dimensions(t: &crate::Tokens) -> (f32, f32) {
     }
 }
 
-/// Compact close/dismiss icon button matching `windowIcon` on desktop and `--touch-target-size` on touch.
-pub fn close_icon_button<S: 'static>(
-    key: impl Into<String>,
-    label: &str,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = window_icon_dimensions(t);
-    IconButton::action(&crate::window_control::CLOSE, label)
-        .key(key)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .on_press_tx(press)
-        .build()
-}
-
-/// Destructive remove icon button for composer attachments, sized like `close_icon_button`.
-pub fn remove_icon_button<S: 'static>(
-    key: impl Into<String>,
-    label: &str,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = window_icon_dimensions(t);
-    IconButton::danger(&crate::window_control::CLOSE, label)
-        .key(key)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .on_press_tx(press)
-        .build()
-}
-
-/// Pasted-text chip action restoring the text into the editor, sized like `close_icon_button`.
+/// Pasted-text chip action restoring the text into the editor.
 pub fn expand_icon_button<S: 'static>(
     key: impl Into<String>,
     label: &str,
@@ -423,7 +389,12 @@ pub fn dismissible_notice_slot<S: 'static>(
     notice_action_slot(
         key,
         content,
-        close_icon_button(dismiss_key, dismiss_label, on_dismiss),
+        crate::window_control::close_button(
+            crate::window_control::CloseKind::Dismiss,
+            dismiss_label,
+            on_dismiss,
+        )
+        .key(dismiss_key),
     )
 }
 

@@ -1,7 +1,8 @@
 //! Single procedural icon-button builder for CodeNomad Rune.
 //!
-//! Commands use neutral rollover ink, destructive commands use danger ink, and stateful
-//! controls use accent ink when inactive and the shared accent fill when active.
+//! Commands use neutral rollover ink, close and destructive commands rest neutral and use light ink
+//! on red hover and press fills, and stateful controls use accent ink when inactive and the shared
+//! accent fill when active.
 //!
 //! Geometry, surface fill, border, RTL mirroring, disabled state, keyboard activation, and
 //! reveal-on-row-hover isolation are orthogonal options rather than separate templates.
@@ -63,6 +64,7 @@ impl ButtonIntent {
 pub(crate) enum IconButtonTemplate {
     Action,
     Accent(bool),
+    /// Close or destructive action: muted at rest, light ink on red on hover and press.
     Danger,
 }
 
@@ -423,19 +425,18 @@ impl<S: 'static> IconButton<S> {
                     k.c.icon_muted,
                     k.c.icon_accent,
                 ),
-                IconButtonTemplate::Danger => (
-                    rest_fill,
-                    k.c.hover,
-                    k.c.pressed,
-                    k.c.icon_muted,
-                    k.c.danger.fg,
-                ),
+                IconButtonTemplate::Danger => {
+                    let [hover, press, ink] = crate::tokens::danger_icon_colors();
+                    (rest_fill, hover, press, k.c.icon_muted, ink)
+                }
             }
         };
 
         let rest_ink = self
             .fixed_ink
-            .or(self.rest_ink.filter(|_| !active_toggle && !self.disabled))
+            .or(self.rest_ink.filter(|_| {
+                !active_toggle && !self.disabled && self.template != IconButtonTemplate::Danger
+            }))
             .unwrap_or(rest_ink);
         let lit_ink = self.fixed_ink.unwrap_or(lit_ink);
         let (rest_fill, rest_ink) = if self.force_hovered && !self.disabled {
@@ -756,12 +757,12 @@ mod tests {
         rt.pointer_up(tx, ty);
         rt.frame(0.3);
 
-        // Danger hover + press -> danger.fg icon with neutral hover/press fill (never danger.bg)
         let (dx, dy) = center(&rt, "btn-danger");
+        let [_, _, danger_ink] = crate::tokens::danger_icon_colors();
         rt.pointer_move(dx, dy);
         rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-danger"), k.c.danger.fg, "danger hover");
-        // The neutral hover/press overlay draws over an unchanged transparent fill.
+        assert_color_eq(icon_color(&rt, "btn-danger"), danger_ink, "danger hover");
+        // The hover/press overlay draws over an unchanged transparent fill.
         let danger = |rt: &Runtime<()>| {
             rt.elements()
                 .into_iter()
@@ -773,7 +774,7 @@ mod tests {
         assert_color_eq(hovered.fill, Color::TRANSPARENT, "danger hover fill");
         rt.pointer_down(dx, dy);
         rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-danger"), k.c.danger.fg, "danger press");
+        assert_color_eq(icon_color(&rt, "btn-danger"), danger_ink, "danger press");
         let pressed = danger(&rt);
         assert!(pressed.press > 0.0, "danger press overlay applies");
         assert_color_eq(pressed.fill, Color::TRANSPARENT, "danger press fill");

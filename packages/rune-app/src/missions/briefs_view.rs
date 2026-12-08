@@ -12,7 +12,7 @@ use rune_theme_codenomad::{
         ButtonLook::{Flat, Submit},
     },
     layout,
-    missions::{self as mtheme, ActionTone, CalloutTone},
+    missions::{self as mtheme, CalloutTone},
 };
 
 pub(super) fn choose_button<S: 'static>(target: Editor, disabled: bool, owner: Scoped<S>) -> El {
@@ -58,13 +58,11 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
         Mode::Save(_) => "missions.create.brief.saveAs",
     };
     let close_owner = owner.clone();
-    let close = mtheme::toolbar_icon_button(
-        &mtheme::X_MARK,
+    use rune_theme_codenomad::window_control::{CloseKind, close_button_with_disabled};
+    let close = close_button_with_disabled(
+        CloseKind::Window,
         t("missions.control.cancel"),
-        ActionTone::Neutral,
         ui.briefs.saving(),
-        false,
-        None,
         move |state: &mut S, tx| {
             if let Some(panel) = close_owner.get(state).0 {
                 let trigger = if matches!(panel.briefs.mode, Some(Mode::Choose(_))) {

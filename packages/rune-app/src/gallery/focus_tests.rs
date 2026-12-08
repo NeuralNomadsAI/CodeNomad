@@ -2,19 +2,17 @@ use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
-fn native_view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
+fn native_view(_: &Gallery, cx: &mut Cx<Gallery>) -> El {
     let dark = cx.system_dark();
     rune_theme_codenomad::layout::with_appearance(dark, || {
         rune_theme_codenomad::window_control::gallery_surface(
             dark,
             close_button(
-                &s.close,
-                "window-close",
-                dark,
-                None,
-                |s: &mut Gallery| &mut s.close,
-                |s, _| s.presses += 1,
-            ),
+                CloseKind::Window,
+                crate::strings::t("toastHistory.close"),
+                |s: &mut Gallery, _| s.presses += 1,
+            )
+            .key("window-close"),
         )
     })
     .locale_direction(crate::strings::locale())
@@ -38,7 +36,7 @@ fn runtime(web: bool) -> Runtime<Gallery> {
     rt
 }
 #[test]
-fn current_close_glue_observes_web_focus_without_removal() {
+fn shared_close_handles_activation_with_native_and_web_focus() {
     for web in [false, true] {
         for (name, key) in [("Enter", Key::Enter), ("Space", Key::Text(" ".into()))] {
             for (modifier, mods) in [
@@ -85,13 +83,11 @@ fn current_close_glue_observes_web_focus_without_removal() {
                     mods,
                 });
                 rt.frame(0.0);
-                if name == "Enter" {
-                    assert_eq!(
-                        down,
-                        usize::from(modifier == "plain" || modifier == "Shift")
-                    );
-                    assert_eq!(rt.state.presses, down, "release adds no second activation");
-                }
+                assert_eq!(
+                    down,
+                    usize::from(modifier == "plain" || (name == "Enter" && modifier == "Shift"))
+                );
+                assert_eq!(rt.state.presses, down, "release adds no second activation");
                 println!(
                     "CLOSE_FOCUS {}",
                     json!({"explicitWeb":web,"key":name,"modifier":modifier,"down":down,"up":rt.state.presses})
