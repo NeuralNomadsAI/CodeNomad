@@ -452,6 +452,9 @@ impl DataProfiles {
                 actions = actions.child(
                     chrome::secondary_action_tx(&restart_label, self.busy, move |s: &mut S, tx| {
                         if data_profiles::relaunch(&expected) {
+                            crate::platform::close_reason::arm(
+                                crate::platform::close_reason::CloseCause::DataProfileRelaunch,
+                            );
                             tx.quit();
                         } else {
                             access(s).feedback = Some((

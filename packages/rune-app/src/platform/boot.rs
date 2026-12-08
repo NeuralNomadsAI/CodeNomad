@@ -12,6 +12,7 @@ use std::{
 };
 
 enum HostCommand {
+    CloseReason(String),
     Stop { force: bool },
     Renew(codenomad_client::Sender<crate::host::ManagedRenewal>),
 }
@@ -52,6 +53,13 @@ impl Workers {
 fn workers() -> &'static Mutex<Workers> {
     static WORKERS: OnceLock<Mutex<Workers>> = OnceLock::new();
     WORKERS.get_or_init(|| Mutex::new(Workers::default()))
+}
+pub(super) fn record_close_reason(detail: &str) {
+    if let Ok(workers) = workers().lock() {
+        for (_, _, commands, _) in &workers.owners {
+            let _ = commands.send(HostCommand::CloseReason(detail.to_owned()));
+        }
+    }
 }
 pub fn finish() {
     let pending = std::mem::take(&mut *workers().lock().unwrap());
@@ -146,6 +154,7 @@ impl LocalHost {
         std::thread::spawn(move || {
             while let Ok(command) = rx.recv() {
                 match command {
+                    HostCommand::CloseReason(_) => {}
                     HostCommand::Stop { .. } => break,
                     HostCommand::Renew(reply) => {
                         let _ = reply.send_blocking(handler());
@@ -424,6 +433,14 @@ fn attach_with_hold(
     )))
 }
 
+fn drain_close_reason(rx: &mpsc::Receiver<HostCommand>, child: &crate::host::ChildHost) {
+    while let Ok(command) = rx.try_recv() {
+        if let HostCommand::CloseReason(detail) = command {
+            child.log_close_reason(&detail);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_owner_loop<C>(
     ctx: &mut C,
@@ -434,11 +451,13 @@ fn run_owner_loop<C>(
     #[cfg(not(mobile))] mut has_attached: impl FnMut() -> bool,
     #[cfg(not(mobile))] mut try_retire: impl FnMut() -> bool,
     mut child_exited: impl FnMut(&mut C) -> bool,
+    mut on_close_reason: impl FnMut(&mut C, String),
     mut on_renew: impl FnMut(&mut C, codenomad_client::Sender<crate::host::ManagedRenewal>),
 ) {
     let mut forced = force_stop.load(Ordering::SeqCst);
     while !forced {
         match rx.recv() {
+            Ok(HostCommand::CloseReason(detail)) => on_close_reason(ctx, detail),
             Ok(HostCommand::Stop { force }) => {
                 forced = force || force_stop.load(Ordering::SeqCst);
                 break;
@@ -454,6 +473,7 @@ fn run_owner_loop<C>(
         loop {
             while !force_stop.load(Ordering::SeqCst) && !child_exited(ctx) && has_attached() {
                 match rx.recv_timeout(poll_interval) {
+                    Ok(HostCommand::CloseReason(detail)) => on_close_reason(ctx, detail),
                     Ok(HostCommand::Stop { force: true }) => return,
                     Ok(HostCommand::Stop { force: false })
                     | Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -626,6 +646,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             let mut child = controller.launch_cancellable(config, &stopping, || {})?;
             if stopping.load(Ordering::SeqCst) {
                 child_cancel.store(true, Ordering::SeqCst);
+                drain_close_reason(&rx, &child);
                 drop(rx);
                 #[cfg(not(mobile))]
                 if is_desktop {
@@ -642,6 +663,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 Ok(backend) => backend,
                 Err(err) => {
                     child_cancel.store(true, Ordering::SeqCst);
+                    drain_close_reason(&rx, &child);
                     drop(rx);
                     #[cfg(not(mobile))]
                     if is_desktop {
@@ -702,6 +724,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                         }
                     },
                     |child| child.has_exited(),
+                    |child, detail| child.log_close_reason(&detail),
                     |child, reply| {
                         let renewed = if child_cancel.load(Ordering::SeqCst) {
                             crate::host::ManagedRenewal::Denied
@@ -735,6 +758,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 );
             }
             child_cancel.store(true, Ordering::SeqCst);
+            drain_close_reason(&rx, &child);
             drop(rx);
             #[cfg(not(mobile))]
             if is_desktop {
@@ -1043,6 +1067,7 @@ mod tests {
                 },
                 || !crate::host::has_attached_windows(&worker_lock),
                 |_| false,
+                |_, _| {},
                 |_, reply| {
                     let _ = reply.send_blocking(crate::host::ManagedRenewal::Transient);
                 },
@@ -1094,6 +1119,7 @@ mod tests {
                 || crate::host::has_attached_windows(&force_lock),
                 || !crate::host::has_attached_windows(&force_lock),
                 |_| false,
+                |_, _| {},
                 |_, _| {},
             );
             let _ = force_exited.send(());

@@ -67,6 +67,7 @@ enum Control {
         command: String,
         deadline: Instant,
     },
+    Wake,
 }
 pub struct ChildHost {
     process: OwnedProcess,
@@ -76,6 +77,7 @@ pub struct ChildHost {
     output: Arc<Mutex<Output>>,
     writer: mpsc::SyncSender<Control>,
     pending_renewal: Arc<Mutex<Option<PendingRenewal>>>,
+    pending_close_reason: Arc<Mutex<Option<String>>>,
     stdout_closed: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
@@ -165,12 +167,14 @@ impl ChildHost {
             .ok_or_else(|| io::Error::other("Backend stderr unavailable"))?;
         let output = Arc::new(Mutex::new(Output::default()));
         let pending_renewal = Arc::new(Mutex::new(None::<PendingRenewal>));
+        let pending_close_reason = Arc::new(Mutex::new(None::<String>));
         let stdout_closed = Arc::new(AtomicBool::new(false));
         let (writer, receiver) = mpsc::sync_channel::<Control>(32);
         let shutdown = Arc::new(AtomicBool::new(false));
         let writer_shutdown = shutdown.clone();
         let writer_authority = authority.clone();
         let writer_pending = pending_renewal.clone();
+        let writer_close_reason = pending_close_reason.clone();
         let writer_thread = thread::spawn(move || {
             write_control_loop(
                 stdin,
@@ -179,6 +183,7 @@ impl ChildHost {
                 writer_authority,
                 generation,
                 writer_pending,
+                writer_close_reason,
             );
         });
         let native_identity = format!(
@@ -299,6 +304,7 @@ impl ChildHost {
             output,
             writer,
             pending_renewal,
+            pending_close_reason,
             stdout_closed,
             shutdown,
             threads: vec![writer_thread, stdout_thread, stderr_thread],
@@ -424,6 +430,12 @@ impl ChildHost {
             RenewalWait::Transient => Ok(ManagedRenewal::Transient),
         }
     }
+    pub(crate) fn log_close_reason(&self, detail: &str) {
+        if let Ok(mut slot) = self.pending_close_reason.lock() {
+            *slot = Some(protocol::close_reason_command(detail));
+        }
+        let _ = self.writer.try_send(Control::Wake);
+    }
     pub fn stop(&mut self) -> io::Result<StopReport> {
         let grace = if cfg!(windows) {
             Duration::from_secs(2)
@@ -524,8 +536,20 @@ fn write_control_loop<W: Write>(
     authority: Arc<AtomicU64>,
     generation: u64,
     pending_renewal: Arc<Mutex<Option<PendingRenewal>>>,
+    pending_close_reason: Arc<Mutex<Option<String>>>,
 ) {
     loop {
+        if let Some(command) = pending_close_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            && stdin
+                .write_all(command.as_bytes())
+                .and_then(|_| stdin.flush())
+                .is_err()
+        {
+            break;
+        }
         if shutdown.load(Ordering::SeqCst) {
             let _ = stdin
                 .write_all(protocol::SHUTDOWN)
@@ -538,6 +562,7 @@ fn write_control_loop<W: Write>(
             Err(_) => break,
         };
         match control {
+            Control::Wake => {}
             Control::Native {
                 response,
                 expires,

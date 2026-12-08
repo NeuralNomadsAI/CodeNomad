@@ -265,6 +265,9 @@ pub(super) fn handle_restart_scope(
     let dispatcher = bridge.dispatcher();
     let quit: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         if let Some(ref dispatcher) = dispatcher {
+            crate::platform::close_reason::arm(
+                crate::platform::close_reason::CloseCause::AutomationRestart,
+            );
             dispatcher.quit();
         }
     });

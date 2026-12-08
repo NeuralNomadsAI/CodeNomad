@@ -248,6 +248,7 @@ pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::
             if crate::platform::window_restore::guard_profile_quit() {
                 tx.quit();
             } else {
+                crate::platform::close_reason::clear();
                 crate::platform::preferences_save_warning(
                     super::app_locale(_s),
                     view::quit_blocked,
@@ -273,6 +274,7 @@ fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
             if rune_theme_codenomad::automation::refuse_native_activation(
                 "Close requires a decision in the separate Preferences window",
             ) {
+                crate::platform::close_reason::clear();
                 return true;
             }
             request.close_main_after.set(Some(exit));

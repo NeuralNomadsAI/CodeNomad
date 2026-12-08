@@ -18,6 +18,8 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub const SHUTDOWN_COMMAND: &str = "codenomad:shutdown";
+const CLOSE_REASON_PREFIX: &str = "codenomad:close-reason ";
+const MAX_CLOSE_REASON_BYTES: usize = 256;
 
 /// Returns `<App>.app/Contents/Resources` when `exe_dir` is `<App>.app/Contents/MacOS`.
 pub(crate) fn macos_bundle_resources_dir(exe_dir: &Path) -> Option<PathBuf> {
@@ -168,16 +170,28 @@ pub fn announce(local: &str, remote: Option<&str>) {
     }
 }
 
+fn parse_close_reason(text: &str) -> Option<&str> {
+    let detail = text.trim().strip_prefix(CLOSE_REASON_PREFIX)?.trim();
+    if detail.is_empty() || detail.len() > MAX_CLOSE_REASON_BYTES || detail.chars().any(char::is_control) {
+        return None;
+    }
+    Some(detail)
+}
+
 /// `installShutdownStdinHandler`: whole lines only; `codenomad:shutdown` stops once, other lines
-/// may be native responses or managed-session renewals. Under a native desktop parent
-/// (`CODENOMAD_NATIVE_PARENT=1`), EOF on stdin also cancels `stop` so an orphaned server exits
-/// cleanly if the parent dies abruptly (e.g. SIGKILL on Unix); standalone/detached launches ignore
-/// EOF as before.
+/// may be native responses, close-reason diagnostics, or managed-session renewals. Under a native
+/// desktop parent (`CODENOMAD_NATIVE_PARENT=1`), EOF on stdin also cancels `stop` so an orphaned
+/// server exits cleanly if the parent dies abruptly (e.g. SIGKILL on Unix); standalone/detached
+/// launches ignore EOF as before.
 pub fn read_stdin(stop: CancellationToken, app: crate::Shared) {
     let shutdown_on_eof = native_parent::available();
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         read_stdin_loop(&mut input, &stop, shutdown_on_eof, |text| {
+            if shutdown_on_eof && let Some(detail) = parse_close_reason(text) {
+                log_file::info("rune", &format!("Main window closed: {detail}"));
+                return;
+            }
             if !native_parent::handle_line(text) && !stop.is_cancelled() && native_parent::available() {
                 crate::auth::managed::handle_control_if(text, &app.auth, || !stop.is_cancelled(), line);
             }
@@ -308,6 +322,18 @@ mod tests {
         read_stdin_loop(&mut input, &stop, false, |line| seen.push(line.to_string()));
         assert!(stop.is_cancelled());
         assert_eq!(seen, vec!["hello", "world"]);
+    }
+
+    #[test]
+    fn parse_close_reason_accepts_bounded_single_line_and_rejects_malformed() {
+        assert_eq!(
+            parse_close_reason("codenomad:close-reason cause=close_requested focused=false"),
+            Some("cause=close_requested focused=false")
+        );
+        assert_eq!(parse_close_reason("codenomad:close-reason   "), None);
+        assert_eq!(parse_close_reason("codenomad:close-reason bad\x07bell"), None);
+        assert_eq!(parse_close_reason(&format!("codenomad:close-reason {}", "a".repeat(257))), None);
+        assert_eq!(parse_close_reason("codenomad:shutdown"), None);
     }
 
     #[test]

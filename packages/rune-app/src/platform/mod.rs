@@ -1,6 +1,8 @@
 //! Platform boundary for task execution, connection defaults and local file picking.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod automation;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod close_reason;
 pub(crate) mod collation;
 mod connection;
 // Desktop profile-management UI is gated off Android; active()/linked()/presence remain used there.

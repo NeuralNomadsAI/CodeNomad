@@ -426,11 +426,38 @@ fn renewal_pipe_ignores_unrelated_uuid_wakes_on_eof_and_skips_expired_writes() {
         authority.clone(),
         1,
         pending.clone(),
+        Arc::new(Mutex::new(None)),
     );
     assert!(
         captured.lock().unwrap().is_empty(),
         "expired or cleared renewal command must not be written to stdin"
     );
+
+    // 1b. Pending close reason is flushed ahead of codenomad:shutdown; absent reason sends only shutdown.
+    for (detail, expected) in [
+        (
+            Some("cause=close_requested focused=false"),
+            "codenomad:close-reason cause=close_requested focused=false\ncodenomad:shutdown\n",
+        ),
+        (None, "codenomad:shutdown\n"),
+    ] {
+        let (_tx, rx) = mpsc::sync_channel::<Control>(2);
+        let written = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let reason = Arc::new(Mutex::new(detail.map(protocol::close_reason_command)));
+        write_control_loop(
+            SharedBuf(written.clone()),
+            rx,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicU64::new(1)),
+            1,
+            Arc::new(Mutex::new(None)),
+            reason,
+        );
+        assert_eq!(
+            String::from_utf8(written.lock().unwrap().clone()).unwrap(),
+            expected
+        );
+    }
 
     // 2. Unrelated valid UUID is ignored; matching UUID resolves the pending wait.
     let (writer_tx, writer_rx) = mpsc::sync_channel::<Control>(4);

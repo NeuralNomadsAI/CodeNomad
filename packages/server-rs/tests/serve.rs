@@ -1094,4 +1094,23 @@ async fn serve_writes_timestamped_server_log_and_honors_log_destination() {
     server.stop_without_cleanup(b"").await;
     assert!(!config.join("logs").join("server.log").exists(), "stdout mode must not create default logs/server.log");
     let _ = fs::remove_dir_all(&root);
+
+    // 4. Native parent close reason sent ahead of `codenomad:shutdown` lands in `logs/server.log` before shutdown.
+    let root = scratch("server-log-close-reason");
+    let mut server = Server::start_with(root.clone(), executable, &base_args, |cmd| {
+        cmd.env("CODENOMAD_NATIVE_PARENT", "1");
+    });
+    let config = server.config.clone();
+    let _ = server.ready().await;
+    server.stop_without_cleanup(b"codenomad:close-reason cause=close_requested focused=false\n").await;
+    let default_log = config.join("logs").join("server.log");
+    let contents = fs::read_to_string(&default_log).unwrap();
+    let close_re = regex::Regex::new(
+        r"(?m)^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[INFO\] \[rune\] Main window closed: cause=close_requested focused=false$",
+    )
+    .unwrap();
+    let close_pos = close_re.find(&contents).expect("missing Rune close reason line in server.log").start();
+    let stop_pos = stop_re.find(&contents).expect("missing shutdown line in server.log").start();
+    assert!(close_pos < stop_pos, "close reason must appear before Shutdown complete:\n{contents}");
+    let _ = fs::remove_dir_all(&root);
 }
