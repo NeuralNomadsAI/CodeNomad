@@ -10,9 +10,10 @@ const sampleCount = 8
 const movingRoots = 8
 const minUsefulRows = 20
 
-async function* respond() {
+async function* respond({ messages }) {
   yield { role: "assistant", content: "Running." }
-  await delay(15000)
+  const prompt = JSON.stringify(messages.findLast(message => message.role === "user")?.content ?? "")
+  await delay(prompt.includes("Load root") ? 180_000 : 15_000, undefined, { ref: false })
   yield { content: " Done." }
 }
 
@@ -31,9 +32,10 @@ await withCodenomadRs({
 
   const workspace = await openWorkspace(repo)
   const activeUrl = `${workspace.proxyPath}/api/session/active?paginated=1`
-  const inventory = await fetch(`/api/workspaces/${workspace.id}/worktrees`)
-  assert.equal(inventory.status, 200)
-  assert.equal((await inventory.json()).worktrees.length, 3, "Both linked worktrees must be registered")
+  const inventory = await fetch(`/api/workspaces/${workspace.id}/worktrees`, { signal: AbortSignal.timeout(42_000) })
+  const inventoryBody = await inventory.text()
+  assert.equal(inventory.status, 200, inventoryBody)
+  assert.equal(JSON.parse(inventoryBody).worktrees.length, 3, "Both linked worktrees must be registered")
   let connected = false
   const moved = new Set()
   const childParents = new Set()
@@ -57,8 +59,18 @@ await withCodenomadRs({
   let running = true
   let workerError
   let prompts = 0
-  const prompt = async sessionID => {
-    await client.session.prompt({ sessionID, text: "Active sessions load" }, { signal })
+  let workloadTransportFailures = 0
+  const workload = async request => {
+    try {
+      return await request()
+    } catch (error) {
+      if (error.reason !== "Transport") throw error
+      // Skip an unconfirmed mutation; the next turn is independent.
+      workloadTransportFailures++
+    }
+  }
+  const prompt = async (sessionID, text = "Load child") => {
+    await client.session.prompt({ sessionID, text }, { signal })
     prompts++
   }
   const move = async (id, index, turn) => {
@@ -66,13 +78,13 @@ await withCodenomadRs({
       sessionID: id, directory: linked[(index + turn + 1) % linked.length], delivery: "steer",
     }, { signal })
   }
-  await Promise.all([...sessions, foreignSession].map(({ id }) => prompt(id)))
+  await Promise.all([...sessions, foreignSession].map(({ id }) => prompt(id, "Load root: first turn")))
   const workers = [
     (async () => {
       for (let turn = 0; running; turn++) {
         for (const [index, { id }] of sessions.slice(0, movingRoots).entries()) {
           if (!running) break
-          await move(id, index, turn)
+          await workload(() => move(id, index, turn))
           await delay(220, undefined, { signal })
         }
       }
@@ -81,13 +93,15 @@ await withCodenomadRs({
       for (let turn = 0; running; turn++) {
         for (const [index, { id }] of sessions.entries()) {
           if (!running) break
-          const child = await client.session.create({
+          const child = await workload(() => client.session.create({
             parentID: id, location: { directory: initialDirectory(index) }, title: "Load child",
-          }, { signal })
-          assert.equal(child.parentID, id)
-          childParents.add(id)
-          await prompt(child.id)
-          if (turn > 0) await prompt(id)
+          }, { signal }))
+          if (child) {
+            assert.equal(child.parentID, id)
+            childParents.add(id)
+            await workload(() => prompt(child.id))
+          }
+          if (turn > 0) await workload(() => prompt(id, `Load root: turn ${turn}`))
           await delay(115, undefined, { signal })
         }
       }
@@ -139,7 +153,8 @@ await withCodenomadRs({
   const statuses = Object.groupBy(samples, sample => sample.status)
   const success = statuses[200] ?? []
   const stats = {
-    roots, peakNative, prompts, moves, rootsMoved: sessions.filter(({ id }) => moved.has(id)).length,
+    roots, peakNative, prompts, moves, workloadTransportFailures,
+    rootsMoved: sessions.filter(({ id }) => moved.has(id)).length,
     rootsWithChildren: sessions.filter(({ id }) => childParents.has(id)).length,
     polls: samples.length, statuses: Object.fromEntries(Object.entries(statuses).map(([code, rows]) => [code, rows.length])),
     incomplete: success.filter(sample => sample.incomplete).length,
