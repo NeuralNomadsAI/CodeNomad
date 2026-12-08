@@ -69,6 +69,8 @@ Les lectures d’aperçu sont bornées ; un contenu volumineux/non pris en charg
 2. Utilisez **Indexer le fichier** / **Retirer de l'index**, sélectionnez plusieurs lignes pour l’action correspondante sur les fichiers sélectionnés, ou faites glisser les lignes entre les sections.
 3. Saisissez un message en haut de **Changements indexés**, puis choisissez **Valider**.
 
+Choisissez **Remplacer** pour modifier le commit affiché à côté. Si HEAD change, CodeNomad actualise le worktree et conserve le brouillon du message. Vérifiez le nouveau HEAD avant de choisir de nouveau **Remplacer**.
+
 Les en-têtes de sections repliées restent des cibles de dépôt. Replier les sections ou changer de mode conserve leur état et le brouillon de message de commit. Une longue section affiche ses 200 premiers fichiers, puis une ligne comme **480 fichiers non affichés** avec **Afficher 200 de plus** pour révéler les suivants sur place ; les comptes des sections restent des totaux complets, et les fichiers courant, prévisualisé et sélectionnés restent affichés. Les plages Maj+clic ne couvrent que les lignes affichées, si bien qu’une action groupée n’inclut jamais un fichier que vous ne voyez pas. L’indexation/le retrait modifie l’index du worktree parcouru ; le commit enregistre seulement le contenu indexé. Retirer de l’index n’abandonne pas la modification du worktree.
 
 Vérifiez les fichiers indexés avant de valider, surtout si des agents ou un autre client y écrivent aussi.

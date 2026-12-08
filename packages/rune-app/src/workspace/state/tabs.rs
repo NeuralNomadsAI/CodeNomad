@@ -2,7 +2,6 @@ use super::{
     Cache, State, Tab, TextEdit, Tx, Ui, Workspace, busy, capture, capture_files_mode, entry,
     same_project,
 };
-use crate::platform;
 
 pub(super) fn stash(s: &mut State) {
     // History browsing is temporary; inactive tabs retain only their fresh draft.

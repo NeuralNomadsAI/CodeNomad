@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(crate) const MAX_STATUS_ENTRIES: usize = 8192;
@@ -444,6 +444,21 @@ async fn blob(dir: &Path, revision: &str, sub: &str, max: usize) -> Result<Optio
     let result = run(dir, &args, max).await?;
     if result.code == 0 { Ok(Some(result.bytes)) } else { Ok(None) }
 }
+async fn working_tree_side(dir: PathBuf, path: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
+    tokio::task::spawn_blocking(move || {
+        let candidate = crate::files::links::target(&dir, &path);
+        if let Ok(target) = std::fs::read_link(candidate) {
+            let bytes = target.as_os_str().as_encoded_bytes();
+            if bytes.len() > max {
+                return Err(bad("Selected file is too large to attach"));
+            }
+            return Ok(Some(bytes.to_vec()));
+        }
+        crate::files::links::read_lenient(&dir, &path, max)
+    })
+    .await
+    .map_err(|_| bad("Selected path is unavailable"))?
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffQuery {
@@ -517,7 +532,7 @@ pub async fn diff(
     let after = if stage {
         blob(&w.path, &current, "cat-file", bound).await?
     } else {
-        crate::files::links::read_lenient_async(w.path.clone(), p.clone(), bound).await?
+        working_tree_side(w.path.clone(), p.clone(), bound).await?
     };
     let output = tokio::task::spawn_blocking(move || {
         super::sides(&mut output, image, before, after);

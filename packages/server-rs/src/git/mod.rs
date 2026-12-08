@@ -1,5 +1,6 @@
 //! Git of an owned checkout. Probes use bounded slots; explicit mutations use
 //! the user's Git configuration.
+mod amend;
 mod branches;
 mod config_guard;
 pub use config_guard::filter_disables;
@@ -607,14 +608,7 @@ async fn commit_inner(
             return Err(conflict("Worktree changed"));
         }
         if let Some(head) = amend_head {
-            let current = user_command::run(&w.path, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
-            if current.code == 1 && current.err.is_empty() {
-                return Err(bad("Cannot amend without an existing commit"));
-            }
-            if current.ok()?.text().trim() != head {
-                return Err(coded(Status::CONFLICT, "HEAD changed", "git_head_changed"));
-            }
-            user_command::run(&w.path, &["commit", "--amend", "-m", &message]).await?.mutation()?;
+            amend::amend(&w.path, &app.data, &head, &message).await?;
         } else {
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
         }
@@ -1269,13 +1263,17 @@ mod tests {
         let (app, id, _guard) = build_git_fixture("stage-invalidation", &repo).await;
         let nested = dunce::canonicalize(nested).unwrap();
         let second_id = Uuid::new_v4();
+        let duplicate_id = Uuid::new_v4();
         {
             let mut store = app.inner.lock().unwrap();
             let mut second = store.workspaces[0].clone();
+            let mut duplicate = second.clone();
+            duplicate.id = duplicate_id;
             second.id = second_id;
             second.path = nested.clone();
             second.location = json!({"directory": nested});
             store.workspaces.push(second);
+            store.workspaces.push(duplicate);
         }
         status_read::status_with_limits(app.clone(), second_id.to_string(), "root".into(), false, TWO_MIB, 10)
             .await
@@ -1286,14 +1284,20 @@ mod tests {
                 .await
                 .unwrap();
         let mut received = false;
+        let mut received_without_inventory = false;
         while let crate::events::Next::Frame(frame) = app.events.pop(&stream) {
             let event: Value = serde_json::from_str(&frame).unwrap();
             if event["type"] == "workspace.filesChanged" && event["workspaceId"] == second_id.to_string() {
                 assert_eq!(event["changes"][0]["directory"], json!(nested));
                 received = true;
             }
+            if event["type"] == "workspace.filesChanged" && event["workspaceId"] == duplicate_id.to_string() {
+                assert_eq!(event["changes"][0]["directory"], json!(dunce::canonicalize(&repo).unwrap()));
+                received_without_inventory = true;
+            }
         }
         assert!(received, "the second occurrence must receive a checkout invalidation");
+        assert!(received_without_inventory, "identical folders need no cached projection");
     }
 
     #[tokio::test]

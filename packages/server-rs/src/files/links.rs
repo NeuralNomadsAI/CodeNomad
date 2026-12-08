@@ -157,6 +157,7 @@ pub fn read_lenient(base: &Path, relative: &str, max: usize) -> Result<Option<Ve
 }
 
 /// Non-blocking wrapper around `read_lenient` for the single-threaded Tokio runtime.
+#[cfg(test)]
 pub async fn read_lenient_async(base: PathBuf, relative: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
     tokio::task::spawn_blocking(move || read_lenient(&base, &relative, max)).await.map_err(|_| unavailable())?
 }

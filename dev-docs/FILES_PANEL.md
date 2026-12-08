@@ -24,8 +24,10 @@ switches and refreshes keep both disclosure states.
 
 A commit waits for the user's Git hooks and signing. If they fail, the staged
 changes remain available for another attempt.
-Amend sends the displayed HEAD to `git-commit-amend/:head`; a mismatch detected
-before Git starts refreshes the checkout and keeps the commit-message draft.
+Amend sends the displayed HEAD to `git-commit-amend/:head`. A prepared Git ref
+transaction may update the captured HEAD ref only from that commit. The user’s
+Git hooks and signing still run. A mismatch refreshes the checkout and keeps
+the commit-message draft.
 
 The Rust server stages a save beside the resolved target and replaces the name
 only after writing and flushing it. Symbolic links keep pointing to the target.
@@ -227,8 +229,9 @@ directories per backend. A replaced directory rebinds its inode identity; setup
 errors stay best effort and a later listing retries. Directory entries carry an
 opaque device/inode identity distinct from mtime.
 
-Git mutations invalidate every live occurrence with a cached projection of the
-same registered checkout, using that occurrence's browsed directory.
+Git mutations invalidate live occurrences of the same opened folder and other
+occurrences with a cached projection of the same checkout, using each
+occurrence's browsed directory.
 
 - `/api/workspaces/:id/files/preview` accepts a relative `path` and the browsed
   `directory`, validates it through the manager's worktree ownership,

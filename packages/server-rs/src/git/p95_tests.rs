@@ -152,6 +152,32 @@ async fn git_actions_preserve_a_filename_with_leading_space() {
     assert_eq!(std::fs::read_to_string(other).unwrap(), "plain\n");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn type_change_preview_reads_the_link_that_git_stages() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-preview-link").await;
+    let item = f.root.join("item.txt");
+    std::fs::write(&item, "tracked file\n").unwrap();
+    std::fs::write(f.root.join("target.txt"), "target contents\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "regular file"]);
+    std::fs::remove_file(&item).unwrap();
+    std::os::unix::fs::symlink("target.txt", &item).unwrap();
+    let diff = status_read::diff(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        axum::extract::Query(serde_json::from_value(json!({"path":"item.txt","scope":"unstaged"})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(diff["before"], "tracked file\n");
+    assert_eq!(diff["after"], "target.txt");
+    raw_git(&f.root, &["add", "item.txt"]);
+    assert_eq!(raw_git(&f.root, &["show", ":item.txt"]), "target.txt");
+}
+
 #[tokio::test]
 async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     let _serial = test_git_serial().await;
@@ -196,6 +222,14 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     assert_ne!(first_sha, second_sha);
     assert_eq!(raw_git(&f.root, &["rev-list", "--count", "HEAD"]), "1");
     assert_eq!(raw_git(&f.root, &["log", "-1", "--pretty=%s"]), "updated message");
+    let hooks = f.dir.join("empty-hooks");
+    let user_hook = hooks.join("pre-commit");
+    std::fs::write(&user_hook, "#!/bin/sh\nprintf ran > user-amend-hook-ran\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&user_hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let err = commit_amend(
         State(f.app.clone()),
         Route((f.id.clone(), "root".into(), first_sha)),
@@ -204,6 +238,7 @@ async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     .await
     .unwrap_err();
     assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(std::fs::read_to_string(f.root.join("user-amend-hook-ran")).unwrap(), "ran");
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), second_sha);
 }
 

@@ -58,7 +58,7 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
         (
             "GET /api/workspaces/w/worktrees/link%20%25%20%23/git-diff?path=+a+%2B+b.rs&scope=unstaged".into(),
             200,
-            json!({"path":" a + b.rs","before":"","after":"fn main() {}\n","isBinary":false}),
+            json!({"path":" a + b.rs","scope":"unstaged","before":"","after":"fn main() {}\n","isBinary":false}),
         ),
         (
             "GET /workspaces/w/instance/api/location?location%5Bdirectory%5D=D%3A%2Frepo".into(),
