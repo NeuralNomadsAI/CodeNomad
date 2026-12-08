@@ -75,6 +75,18 @@ pub(super) struct Credential {
 }
 
 impl Credential {
+    pub(super) fn anonymous(dest: &Destination) -> Self {
+        Self {
+            origin: dest.scope(),
+            skip_tls_verify: dest.skip,
+            tls_pin: dest.tls_pin.clone(),
+            server_id: None,
+            ssh_key: None,
+            legacy_identity: false,
+            secret: Secret::None,
+        }
+    }
+
     pub(super) fn unbound_ssh(&self, dest: &Destination) -> bool {
         dest.ssh.is_some() && self.server_id.is_none() && !matches!(self.secret, Secret::None)
     }
@@ -134,27 +146,14 @@ pub(super) fn destination(ui: &serde_json::Map<String, Value>, id: &str) -> Opti
 
 pub(super) fn profile(app: &crate::App, id: &str) -> Option<(Destination, Credential)> {
     let dest = saved_origin(app, id)?;
-    let scope = dest.scope();
     let saved = read_credential_file(app).ok();
     let credential = saved
         .as_ref()
         .and_then(|value| value["servers"].get(id))
         .and_then(|value| serde_json::from_value::<Credential>(value.clone()).ok())
         .filter(|value| value.matches(&dest));
-    let skip_tls_verify = dest.skip;
-    let tls_pin = dest.tls_pin.clone();
-    Some((
-        dest,
-        credential.unwrap_or(Credential {
-            origin: scope,
-            skip_tls_verify,
-            tls_pin,
-            server_id: None,
-            ssh_key: None,
-            legacy_identity: false,
-            secret: Secret::None,
-        }),
-    ))
+    let credential = credential.unwrap_or_else(|| Credential::anonymous(&dest));
+    Some((dest, credential))
 }
 
 pub(super) fn credentials_path(app: &crate::App) -> std::path::PathBuf {

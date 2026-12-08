@@ -265,15 +265,7 @@ pub async fn open_profile(
     if !id_ok(&profile.id) {
         return Err(ServerError::Invalid);
     }
-    let mut expected = json!({
-        "baseUrl": profile.base_url,
-        "skipTlsVerify": profile.skip_tls_verify,
-        "ssh": profile.ssh,
-    });
-    if let Some(pin) = &profile.tls_pin {
-        expected["tlsPin"] = json!(pin);
-    }
-    let mut body = json!({ "expected": expected });
+    let mut body = json!({ "expected": expected_destination(profile) });
     if let Some((username, password)) = login {
         body["username"] = json!(username);
         body["password"] = json!(password);
@@ -325,6 +317,54 @@ pub async fn open_profile(
         client_id: crate::http::client_id().map_err(|_| ServerError::Unreachable)?,
         fresh_mode: false,
     })
+}
+
+fn expected_destination(profile: &RemoteServerProfile) -> Value {
+    let mut expected = json!({
+        "baseUrl": profile.base_url,
+        "skipTlsVerify": profile.skip_tls_verify,
+        "ssh": profile.ssh,
+    });
+    if let Some(pin) = &profile.tls_pin {
+        expected["tlsPin"] = json!(pin);
+    }
+    expected
+}
+
+/// Save or retarget through a pairing exchange. The link supplies the candidate TLS policy.
+pub async fn save_paired_profile(
+    host: &Backend,
+    original: Option<&RemoteServerProfile>,
+    draft: &RemoteServerProfile,
+    link: &str,
+) -> std::result::Result<(), ServerError> {
+    if !id_ok(&draft.id) || original.is_some_and(|profile| profile.id != draft.id) {
+        return Err(ServerError::Invalid);
+    }
+    let name = original
+        .is_none_or(|profile| profile.name != draft.name)
+        .then_some(draft.name.as_str());
+    let body = json!({
+        "expected": original.map(expected_destination),
+        "pairingLink": link,
+        "stagedProfile": {"name": name, "baseUrl": draft.base_url, "ssh": draft.ssh},
+    });
+    let response = with_local_origin(
+        host.client.post(format!(
+            "{}api/remote-servers/{}/connect",
+            host.base, draft.id
+        )),
+        host,
+    )
+    .timeout(std::time::Duration::from_secs(46))
+    .json(&body)
+    .send()
+    .await
+    .map_err(|_| ServerError::Unreachable)?;
+    if !response.status().is_success() {
+        return Err(profile_failure(response).await);
+    }
+    Ok(())
 }
 
 async fn profile_failure(response: reqwest::Response) -> ServerError {
@@ -708,38 +748,6 @@ where
     owner
         .validate(read_json(response).await.map_err(|_| ServerError::Save)?)
         .map_err(|_| ServerError::Save)
-}
-
-pub async fn connect(
-    backend: &Backend,
-    id: &str,
-    pairing_link: Option<&str>,
-) -> std::result::Result<(), ServerError> {
-    if !id_ok(id) {
-        return Err(ServerError::Invalid);
-    }
-    let url = format!("{}api/remote-servers/{id}/connect", backend.base);
-    let payload = match pairing_link {
-        Some(link) => json!({ "pairingLink": link }),
-        None => json!({}),
-    };
-    let response = with_local_origin(backend.client.post(url), backend)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|_| ServerError::Unreachable)?;
-    if response.status().is_success() {
-        return Ok(());
-    }
-    let status = response.status();
-    let body = read_json(response).await.ok();
-    let code = body
-        .as_ref()
-        .and_then(|v| v["error"].as_str().or_else(|| v["errorCode"].as_str()));
-    if status == reqwest::StatusCode::UNAUTHORIZED && code.is_none() {
-        return Err(ServerError::Auth);
-    }
-    Err(ServerError::from_code(code))
 }
 
 pub async fn forget(backend: &Backend, id: &str) -> std::result::Result<(), ServerError> {

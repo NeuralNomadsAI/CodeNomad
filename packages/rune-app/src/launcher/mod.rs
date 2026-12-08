@@ -166,6 +166,8 @@ pub struct Launcher {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) saved_pairing_origin: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
+    pin_mismatch_origin: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) qr_scan_pending: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) qr_scan_generation: u64,
@@ -409,6 +411,7 @@ impl Launcher {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn paired_authentication_error(&mut self, pin_mismatch: bool) -> &'static str {
         if pin_mismatch {
+            self.pin_mismatch_origin = self.saved_pairing_origin.clone();
             return "remoteBrowse.tlsPinMismatch";
         }
         let store_dir = self.pairing_store_dir();
@@ -478,6 +481,8 @@ impl Launcher {
             access_request: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             saved_pairing_origin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pin_mismatch_origin: None,
             #[cfg(not(target_arch = "wasm32"))]
             qr_scan_pending: false,
             #[cfg(not(target_arch = "wasm32"))]

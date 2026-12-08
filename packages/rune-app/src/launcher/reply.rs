@@ -95,6 +95,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             l.error = Some(error);
             l.password_required = password_required;
             #[cfg(not(target_arch = "wasm32"))]
+            if l.saved_server.is_none() && error == "remoteBrowse.tlsPinMismatch" {
+                l.pin_mismatch_origin =
+                    crate::platform::paired_device::normalize_https_origin(&l.address.text);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             if clear_saved_pairing {
                 l.saved_pairing_origin = None;
             }

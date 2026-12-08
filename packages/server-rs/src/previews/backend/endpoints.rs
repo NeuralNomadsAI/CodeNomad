@@ -397,6 +397,15 @@ struct Connect {
     pairing_link: Option<String>,
     expected: Option<Expected>,
     expected_server_id: Option<String>,
+    staged_profile: Option<StagedProfile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct StagedProfile {
+    base_url: String,
+    ssh: Option<Ssh>,
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -430,9 +439,15 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     if !id_ok(&id) || !enabled(&app) {
         return refused();
     }
-    let Some(dest) = saved_origin(&app, &id) else { return refused() };
+    let original = saved_origin(&app, &id);
     let lane = app.previews.owners.lane(&id);
-    let Some(admitted) = lane.admit(&dest) else { return refused() };
+    let prior_admission = match &original {
+        Some(dest) => match lane.admit(dest) {
+            Some(admitted) => Some(admitted),
+            None => return refused(),
+        },
+        None => None,
+    };
     let principal = request.extensions().get::<Principal>().unwrap().0.clone();
     let action = async {
         let body = axum::body::to_bytes(request.into_body(), 24 * 1024).await.ok()?;
@@ -444,14 +459,37 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         {
             return None;
         }
-        let (observed, saved) = profile(&app, &id)?;
-        if observed != dest || admitted.is_cancelled() || !enabled(&app) || app.previews.owners.closed.is_cancelled() {
+        let observed = profile(&app, &id);
+        if observed.as_ref().map(|(dest, _)| dest) != original.as_ref()
+            || prior_admission.as_ref().is_some_and(|admitted| admitted.is_cancelled())
+            || !enabled(&app)
+            || app.previews.owners.closed.is_cancelled()
+        {
             return None;
         }
-        if body.expected.as_ref().is_some_and(|expected| !expected.matches(&dest)) {
+        let staged = body.staged_profile;
+        if body.expected.as_ref().is_some_and(|expected| original.as_ref().is_none_or(|dest| !expected.matches(dest)))
+            || staged.is_some() && original.is_some() != body.expected.is_some()
+        {
             return Some(endpoint_error(Status::NOT_FOUND, "unknown_server"));
         }
-        let mut candidate = dest.clone();
+        let mut dest = if let Some(staged) = &staged {
+            if body.pairing_link.is_none()
+                || original.is_none() && staged.name.is_none()
+                || staged.name.as_ref().is_some_and(|name| name.trim().is_empty() || name.len() > 1024)
+            {
+                return Some(endpoint_error(Status::BAD_REQUEST, "invalid"));
+            }
+            if original.is_none() && listed_profile(&app, &id)? {
+                return Some(endpoint_error(Status::CONFLICT, "save"));
+            }
+            let Some(origin) = normalize(&staged.base_url) else {
+                return Some(endpoint_error(Status::BAD_REQUEST, "invalid"));
+            };
+            Destination { origin, tls_pin: None, skip: false, ssh: staged.ssh.as_ref().map(|ssh| ssh.host.clone()) }
+        } else {
+            original.clone()?
+        };
         let (login_input, pairing) = match (body.username, body.password, body.pairing_link) {
             (None, None, Some(link)) if dest.origin.scheme() == "https" && !dest.skip => {
                 let marker = format!("{}/remote-pair#", dest.origin.origin().ascii_serialization());
@@ -462,7 +500,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 else {
                     return Some(endpoint_error(Status::CONFLICT, "pairing_expired"));
                 };
-                candidate.tls_pin = pin;
+                dest.tls_pin = pin;
                 (None, Some(code.to_owned()))
             }
             (Some(username), Some(password), None)
@@ -473,41 +511,55 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             (None, None, None) => (None, None),
             _ => return Some(endpoint_error(Status::BAD_REQUEST, "invalid")),
         };
-        let original = &dest;
-        let dest = candidate;
-        let policy_changed = dest.tls_pin != original.tls_pin;
+        let admitted = match &prior_admission {
+            Some(admitted) => admitted.clone(),
+            None => lane.admit(&dest)?,
+        };
+        let saved = observed.map_or_else(|| Credential::anonymous(&dest), |(_, saved)| saved);
+        let destination_changed = original.as_ref() != Some(&dest);
+        let same_origin = original.as_ref().is_some_and(|original| original.origin == dest.origin);
+        let same_ssh = original.as_ref().is_some_and(|original| original.ssh == dest.ssh);
         let pairing_requested = pairing.is_some();
         let origin = &dest.origin;
         let known = app.previews.owners.generations.lock().unwrap().get(&id).cloned();
-        let target_identity = saved
-            .server_id
-            .clone()
-            .or_else(|| {
-                known
-                    .as_ref()
-                    .filter(|known| pairing_requested && known.destination() == *original)
-                    .map(|known| known.server.clone())
+        let target_identity = same_origin
+            .then(|| {
+                saved.server_id.clone().or_else(|| {
+                    known
+                        .as_ref()
+                        .filter(|known| pairing_requested && Some(&known.destination()) == original.as_ref())
+                        .map(|known| known.server.clone())
+                })
             })
+            .flatten()
             .or_else(|| body.expected_server_id.clone());
-        if body
-            .expected_server_id
-            .as_ref()
-            .is_some_and(|requested| Some(requested) != target_identity.as_ref() || saved.unbound_ssh(original))
-        {
+        if body.expected_server_id.as_ref().is_some_and(|requested| {
+            Some(requested) != target_identity.as_ref() || same_origin && saved.unbound_ssh(&dest)
+        }) {
             return Some(ssh_failure(ssh::Error::Identity));
         }
         let restore_password = login_input.is_none() && !pairing_requested;
-        if restore_password && saved.unbound_ssh(original) {
+        if restore_password && saved.unbound_ssh(&dest) {
             return Some(ssh_failure(ssh::Error::Credentials));
         }
-        let forward = match app.previews.owners.forward(&id, original) {
-            Ok(forward) => forward,
-            Err(error) => return Some(ssh_failure(error)),
+        let forward = if same_origin && same_ssh {
+            match app.previews.owners.forward(&id, original.as_ref()?) {
+                Ok(forward) => forward,
+                Err(error) => return Some(ssh_failure(error)),
+            }
+        } else if let Some(host) = &dest.ssh {
+            if crate::bench::isolated_opencode() {
+                return Some(ssh_failure(ssh::Error::Unavailable));
+            }
+            // A different route gets a private forward; a failed candidate leaves the old one owned.
+            Some(Arc::new(ssh::Tunnel::start(host.clone(), dest.origin.clone())))
+        } else {
+            None
         };
         let mut trial = app.previews.owners.trial(&id, &forward);
         let current = || {
             !admitted.is_cancelled()
-                && saved_origin(&app, &id).as_ref() == Some(original)
+                && saved_origin(&app, &id) == original
                 && enabled(&app)
                 && !app.previews.owners.closed.is_cancelled()
                 && forward.as_ref().is_none_or(|forward| !forward.failed())
@@ -522,7 +574,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 &dest,
                 forward.as_deref(),
                 target_identity.as_deref(),
-                saved.ssh_key.as_deref(),
+                saved.ssh_key.as_deref().filter(|_| same_ssh),
             )
             .await
             {
@@ -639,9 +691,11 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         }
         if let Some(meta) = &meta {
             let old = app.previews.owners.generations.lock().unwrap().get(&id).cloned();
-            if let Some(old) =
-                old.filter(|old| old.destination() == *original && server_id(meta).ok() != Some(&old.server))
-            {
+            if let Some(old) = old.filter(|old| {
+                same_origin
+                    && Some(&old.destination()) == original.as_ref()
+                    && server_id(meta).ok() != Some(&old.server)
+            }) {
                 if !pairing_requested {
                     let _ = app.previews.owners.retire(&id);
                     let _ = erase_credential(&app, &id, Some(&old.identity));
@@ -668,7 +722,9 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             let previous = stored["servers"][&id].take();
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
             crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
-            if policy_changed && !commit_pin(&app, &id, original, &dest, current) {
+            if (destination_changed || staged.is_some())
+                && !commit_pairing_profile(&app, &id, original.as_ref(), &dest, staged.as_ref(), current)
+            {
                 if previous.is_null() {
                     stored["servers"].as_object_mut()?.remove(&id);
                 } else {
@@ -678,7 +734,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 return Some(endpoint_error(Status::CONFLICT, "save"));
             }
         }
-        if policy_changed {
+        if destination_changed {
             app.previews.owners.reconcile(&app);
         }
         if let Some(meta) = meta {
@@ -690,7 +746,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     &credential,
                     &meta,
                     credential.cookie(),
-                    if policy_changed { None } else { forward.clone() },
+                    if destination_changed { None } else { forward.clone() },
                 ) {
                     Ok(owner) if body.expected.is_some() => {
                         ([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(json!({"ok":true})))
@@ -709,7 +765,10 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     tokio::select! {
         biased;
         _ = cancel.cancelled() => deny(),
-        _ = admitted.cancelled() => refused(),
+        _ = async {
+            if let Some(admitted) = &prior_admission { admitted.cancelled().await; }
+            else { std::future::pending::<()>().await; }
+        } => refused(),
         r = tokio::time::timeout(Duration::from_secs(45), action) => r.ok().flatten().unwrap_or_else(refused),
     }
 }
@@ -741,23 +800,56 @@ async fn redeem_pairing(
     Ok(Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) })
 }
 
-fn commit_pin(
+fn listed_profile(app: &crate::App, id: &str) -> Option<bool> {
+    let ui = app.settings.private_state_owner("ui").ok()?;
+    Some(match ui.get("remoteServers") {
+        Some(profiles) => profiles.as_array()?.iter().any(|row| row["id"] == id),
+        None => false,
+    })
+}
+
+fn commit_pairing_profile(
     app: &Shared,
     id: &str,
-    original: &Destination,
+    original: Option<&Destination>,
     candidate: &Destination,
+    staged: Option<&StagedProfile>,
     current: impl Fn() -> bool,
 ) -> bool {
     use crate::settings::{Failure, Kind, publish_with_order};
     let Ok(ui) = app.settings.private_state_owner("ui") else { return false };
-    if destination(&ui, id).as_ref() != Some(original) {
+    if destination(&ui, id).as_ref() != original {
         return false;
     }
     let before = &ui["remoteServers"];
-    let mut after = before.clone();
-    let Some(row) = after.as_array_mut().and_then(|rows| rows.iter_mut().find(|row| row["id"] == id)) else {
-        return false;
+    let mut after = if before.is_null() { json!([]) } else { before.clone() };
+    let Some(rows) = after.as_array_mut() else { return false };
+    let row = if let Some(index) = rows.iter().position(|row| row["id"] == id) {
+        if original.is_none() {
+            return false;
+        }
+        &mut rows[index]
+    } else {
+        if original.is_some() {
+            return false;
+        }
+        rows.push(json!({"id":id,"createdAt":crate::now()}));
+        rows.last_mut().unwrap()
     };
+    if let Some(staged) = staged {
+        if let Some(name) = &staged.name {
+            row["name"] = json!(name);
+        }
+        row["baseUrl"] = json!(candidate.origin.origin().ascii_serialization());
+        row["skipTlsVerify"] = json!(false);
+        if let Some(ssh) = &candidate.ssh {
+            row["ssh"] = json!({"host":ssh});
+        } else if let Some(row) = row.as_object_mut() {
+            row.remove("ssh");
+        }
+        row["updatedAt"] = json!(crate::now());
+        row["lastConnectedAt"] = json!(crate::now());
+    }
     if let Some(pin) = &candidate.tls_pin {
         row["tlsPin"] = json!(pin);
     } else if let Some(row) = row.as_object_mut() {

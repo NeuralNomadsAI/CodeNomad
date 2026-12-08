@@ -292,15 +292,7 @@ pub(super) async fn attest_before_credentials(
     }
     let _ = crate::opencode::read_json(status, 4096).await;
     settle_reused_connection().await;
-    let anonymous = Credential {
-        origin: dest.scope(),
-        skip_tls_verify: dest.skip,
-        tls_pin: dest.tls_pin.clone(),
-        server_id: None,
-        ssh_key: None,
-        legacy_identity: false,
-        secret: Secret::None,
-    };
+    let anonymous = Credential::anonymous(dest);
     let meta = remote_metadata(client, dest, &anonymous, &None).await?;
     if server_id(&meta)? != expected {
         return Err(ssh::Error::Identity);

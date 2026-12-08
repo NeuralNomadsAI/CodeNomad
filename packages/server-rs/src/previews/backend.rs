@@ -14,7 +14,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Url};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
@@ -168,6 +168,27 @@ pub(crate) fn explicitly_enabled(app: &crate::App) -> bool {
 }
 pub fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// Profile declarations may retain a pin at its origin, or remove the declaration.
+/// Only a verified pairing may install a pin or change one at the same origin.
+pub(crate) fn profile_pins_preserved(before: Option<&Value>, after: Option<&Value>) -> bool {
+    fn rows(value: Option<&Value>) -> impl Iterator<Item = &Value> {
+        value.and_then(Value::as_array).into_iter().flatten()
+    }
+    let old: std::collections::HashMap<_, _> =
+        rows(before).filter_map(|row| row["id"].as_str().map(|id| (id, row))).collect();
+    rows(after).all(|row| {
+        let prior = row["id"].as_str().and_then(|id| old.get(id));
+        if let Some(prior) = prior.filter(|prior| {
+            prior["baseUrl"].as_str().and_then(credentials::normalize)
+                == row["baseUrl"].as_str().and_then(credentials::normalize)
+        }) {
+            row["tlsPin"] == prior["tlsPin"]
+        } else {
+            row["tlsPin"].is_null()
+        }
+    })
 }
 pub(crate) fn remote_route(path: &str, method: &Method) -> bool {
     if let Some((id, tail)) = path.strip_prefix("/api/backends/").and_then(|path| path.split_once('/')) {

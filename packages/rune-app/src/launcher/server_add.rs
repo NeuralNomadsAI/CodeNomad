@@ -262,6 +262,8 @@ fn add(s: &mut State, request_access: bool) {
     let wake = l.wake.clone();
     #[cfg(not(target_arch = "wasm32"))]
     let code = request_access.then(|| l.server_add.access_request.begin());
+    #[cfg(not(target_arch = "wasm32"))]
+    let pairing_store = l.pairing_store_dir();
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     let loopback = l.pairing_loopback_base.clone();
     let (out, rx) = bounded(1);
@@ -269,24 +271,34 @@ fn add(s: &mut State, request_access: bool) {
     l.server_add.busy = true;
     platform::spawn(async move {
         let outcome = async {
-            let normalized = match servers::probe_with_pin(
-                &backend,
-                &base_url,
-                skip_tls_verify,
-                tls_pin.as_ref(),
-            )
-            .await
-            {
-                Ok(url) => url,
-                Err(error) => {
-                    return FlightOutcome::Failed {
-                        error,
-                        tls_url: (!request_access
-                            && error == ServerError::TlsError
-                            && pairing_entry.is_none())
-                        .then_some(base_url.clone()),
-                        server_name: pairing_entry.as_ref().map(|_| default_name.clone()),
-                    };
+            #[cfg(not(target_arch = "wasm32"))]
+            let tls_pin = if request_access {
+                super::access_request::pin_for_origin(&base_url, pairing_store.as_deref(), None)
+            } else {
+                tls_pin
+            };
+            let normalized = if pairing_entry.is_some() {
+                base_url.clone()
+            } else {
+                match servers::probe_with_pin(
+                    &backend,
+                    &base_url,
+                    skip_tls_verify,
+                    tls_pin.as_ref(),
+                )
+                .await
+                {
+                    Ok(url) => url,
+                    Err(error) => {
+                        return FlightOutcome::Failed {
+                            error,
+                            tls_url: (!request_access
+                                && error == ServerError::TlsError
+                                && pairing_entry.is_none())
+                            .then_some(base_url.clone()),
+                            server_name: pairing_entry.as_ref().map(|_| default_name.clone()),
+                        };
+                    }
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]
@@ -295,7 +307,7 @@ fn add(s: &mut State, request_access: bool) {
                     &out,
                     super::access_request::saved_link(
                         &normalized,
-                        None,
+                        tls_pin.clone(),
                         code,
                         &wake,
                         #[cfg(all(test, feature = "test-support"))]
@@ -324,32 +336,21 @@ fn add(s: &mut State, request_access: bool) {
                 ssh: None,
                 extra: Default::default(),
             };
-            if let Err(error) = servers::mutate_profiles(&backend, |profiles| {
-                servers::append_profile(profiles, profile.clone())
-            })
-            .await
-            {
+            let result = if let Some(entry_url) = pairing_entry.as_deref() {
+                servers::save_paired_profile(&backend, None, &profile, entry_url).await
+            } else {
+                servers::mutate_profiles(&backend, |profiles| {
+                    servers::append_profile(profiles, profile.clone())
+                })
+                .await
+                .map(drop)
+            };
+            if let Err(error) = result {
                 return FlightOutcome::Failed {
                     error,
                     tls_url: None,
-                    server_name: None,
+                    server_name: pairing_entry.is_some().then_some(profile.name),
                 };
-            }
-            if let Some(entry_url) = pairing_entry.as_deref() {
-                let result = if request_access {
-                    servers::open_profile(&backend, &profile, None, Some(entry_url), None)
-                        .await
-                        .map(drop)
-                } else {
-                    servers::connect(&backend, &profile.id, Some(entry_url)).await
-                };
-                if let Err(error) = result {
-                    return FlightOutcome::Failed {
-                        error,
-                        tls_url: None,
-                        server_name: Some(profile.name),
-                    };
-                }
             }
             FlightOutcome::Saved
         }
@@ -370,15 +371,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn browse_pairing_appends_a_profile_and_connects_only_its_fresh_id() {
+    fn browse_pairing_stages_a_fresh_id_without_a_profile_patch() {
         platform::block_on(async {
             let http = Http::new().await;
             let address = "https://docs.example.test";
             let link = format!("{address}/remote-pair#fixture");
-            let before = json!({
-                "id": "srv-existing", "name": "Existing Docs", "baseUrl": address,
-                "skipTlsVerify": false, "lastConnectedAt": "2026-12-01T10:00:00Z"
-            });
             let mut state = crate::init();
             let mut launcher = Launcher::fixture();
             launcher.connection = Some(http.backend.clone());
@@ -396,35 +393,12 @@ mod tests {
             );
             rt.update(submit);
 
-            let probe = http.accept().await;
-            assert!(probe.header.starts_with("POST /api/remote-servers/probe "));
-            probe
-                .reply(200, json!({"ok": true, "normalizedUrl": address}))
-                .await;
-            let read = http.accept().await;
-            assert!(
-                read.header
-                    .starts_with("GET /api/storage/state/ui?authoritative=1")
-            );
-            read.reply(200, json!({"remoteServers": [before]})).await;
-            let patch = http.accept().await;
-            assert!(patch.header.starts_with("PATCH /api/storage/state/ui "));
-            let profiles = patch.body["remoteServers"].as_array().unwrap();
-            assert_eq!(profiles.len(), 2);
-            assert_eq!(profiles[0], before);
-            assert_eq!(profiles[1]["baseUrl"], address);
-            let id = profiles[1]["id"].as_str().unwrap().to_owned();
-            assert_ne!(id, "srv-existing");
-            let snapshot = patch.body.clone();
-            patch.reply(200, snapshot).await;
-
             let connect = http.accept().await;
-            assert!(
-                connect
-                    .header
-                    .starts_with(&format!("POST /api/remote-servers/{id}/connect "))
-            );
+            assert!(connect.header.starts_with("POST /api/remote-servers/srv-"));
+            assert!(connect.header.lines().next().unwrap().contains("/connect "));
             assert_eq!(connect.body["pairingLink"], link);
+            assert_eq!(connect.body["stagedProfile"]["baseUrl"], address);
+            assert!(connect.body["expected"].is_null());
             connect.reply(200, json!({"ok": true})).await;
             let (_, result) = rt
                 .state
@@ -439,6 +413,7 @@ mod tests {
                 wait(result.recv()).await.unwrap(),
                 FlightOutcome::Saved
             ));
+            http.quiet().await;
         });
     }
 }

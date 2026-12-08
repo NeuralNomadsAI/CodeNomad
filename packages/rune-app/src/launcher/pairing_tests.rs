@@ -66,6 +66,44 @@ fn pin_mismatch_keeps_the_native_saved_pairing() {
     assert!(crate::platform::paired_device::load_in(&store.0).is_none());
 }
 
+#[test]
+fn cold_request_access_uses_the_saved_origin_pin_and_stops_after_mismatch() {
+    let store = TempStoreDir::new();
+    let mut launcher = Launcher::fixture();
+    launcher.pairing_store_dir = Some(store.0.clone());
+    let origin = "https://lan.example";
+    let saved = crate::platform::paired_device::SavedPairing::new(
+        origin.into(),
+        "saved-fixture-token".into(),
+        Some("ab".repeat(32).try_into().unwrap()),
+    )
+    .unwrap();
+    crate::platform::paired_device::save_in(&store.0, &saved).unwrap();
+    launcher.saved_pairing_origin = Some(origin.into());
+    launcher.address = TextEdit::new(origin);
+    assert!(launcher.connection.is_none());
+    assert!(access_request::available(&launcher));
+    assert_eq!(
+        access_request::pin_for_origin(origin, Some(&store.0), None),
+        saved.tls_pin
+    );
+    assert_eq!(
+        access_request::pin_for_origin("https://other.example", Some(&store.0), None),
+        None
+    );
+
+    assert_eq!(
+        launcher.paired_authentication_error(true),
+        "remoteBrowse.tlsPinMismatch"
+    );
+    launcher.error = None;
+    assert!(!access_request::available(&launcher));
+    launcher.address = TextEdit::new("https://other.example");
+    assert!(access_request::available(&launcher));
+    launcher.address = TextEdit::new(origin);
+    assert!(!access_request::available(&launcher));
+}
+
 #[derive(Clone, Debug)]
 struct RecordedRequest {
     method: String,
@@ -463,8 +501,6 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
         }
         _ => ("404 Not Found", vec![], "{}".into()),
     });
-    let existing = serde_json::json!({"id":"srv-existing","name":"Existing","baseUrl":origin});
-    let persisted = existing.clone();
     let home =
         MockServer::start(
             move |request| match (request.method.as_str(), request.path.as_str()) {
@@ -473,12 +509,6 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
                     vec![],
                     serde_json::json!({"ok":true,"normalizedUrl":origin}).to_string(),
                 ),
-                ("GET", "/api/storage/state/ui?authoritative=1") => (
-                    "200 OK",
-                    vec![],
-                    serde_json::json!({"remoteServers":[persisted]}).to_string(),
-                ),
-                ("PATCH", "/api/storage/state/ui") => ("200 OK", vec![], request.body.clone()),
                 ("POST", path)
                     if path.starts_with("/api/remote-servers/") && path.ends_with("/connect") =>
                 {
@@ -544,22 +574,15 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
     });
 
     let requests = home.requests();
-    let patch = requests.iter().find(|r| r.method == "PATCH").unwrap();
-    assert!(!patch.body.contains(&proof));
-    let patched: serde_json::Value = serde_json::from_str(&patch.body).unwrap();
-    assert_eq!(patched["remoteServers"][0]["id"], existing["id"]);
-    assert_eq!(patched["remoteServers"][0]["name"], existing["name"]);
-    let profile = &patched["remoteServers"][1];
-    assert_eq!(profile["baseUrl"], origin);
-    assert!(!profile["skipTlsVerify"].as_bool().unwrap_or(false));
-    let path = format!(
-        "/api/remote-servers/{}/connect",
-        profile["id"].as_str().unwrap()
-    );
-    let connect = requests.iter().find(|r| r.path == path).unwrap();
+    assert!(!requests.iter().any(|r| r.method == "PATCH"));
+    let connect = requests
+        .iter()
+        .find(|r| r.path.ends_with("/connect"))
+        .unwrap();
     let body: serde_json::Value = serde_json::from_str(&connect.body).unwrap();
     assert_eq!(body["pairingLink"], grant);
-    assert_eq!(body["expected"]["baseUrl"], origin);
+    assert!(body["expected"].is_null());
+    assert_eq!(body["stagedProfile"]["baseUrl"], origin);
     assert!(
         rt.state
             .screen

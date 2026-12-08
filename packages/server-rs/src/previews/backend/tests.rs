@@ -67,6 +67,11 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
                 move |headers: HeaderMap, Json(body): Json<Value>| async move {
                     assert_eq!(headers["x-codenomad-server-pairing"], "1");
                     let status = if body["code"] == code { Status::OK } else { Status::UNAUTHORIZED };
+                    let credential = if headers[header::HOST].as_bytes().starts_with(b"localhost:") {
+                        "e".repeat(43)
+                    } else {
+                        credential
+                    };
                     (status, Json(json!({"credential":credential})))
                 }
             }),
@@ -167,6 +172,7 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], pin);
     let connected = connect.json(&new_link(&code)).send().await.unwrap();
     assert_eq!(connected.status(), Status::OK);
+    let direct_proof = connected.headers()[PROOF].clone();
     assert_eq!(saved_origin(&app, "pinned").unwrap().tls_pin.unwrap().as_str(), new_pin);
     assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], new_pin);
     assert_eq!(request.send().await.unwrap().status(), Status::NOT_FOUND);
@@ -256,6 +262,48 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
             .any(|(_, cookie)| cookie.as_deref() == saved["servers"]["forwarded"]["secret"]["cookie"].as_str())
     );
     drop(calls);
+
+    // Both the redeemed credential and its installation must qualify before changing
+    // an existing origin or publishing a newly staged row.
+    let replacement_origin = format!("https://localhost:{}", peer_address.port());
+    let old_destination = saved_origin(&app, "pinned").unwrap();
+    let old_credential = saved["servers"]["pinned"].clone();
+    let (candidate, candidate_pin) = leaf("localhost");
+    rotate.send(candidate).unwrap();
+    let stage = |id: &str, code: &str| {
+        let expected = (id == "pinned").then(|| current_profile.clone());
+        json!({
+            "expected": expected,
+            "stagedProfile": {"name": "Moved", "baseUrl": replacement_origin},
+            "pairingLink": format!("{replacement_origin}/remote-pair#{code}&tlsPin={candidate_pin}"),
+        })
+    };
+    let staged =
+        |id: &str| client.post(format!("{base}/api/remote-servers/{id}/connect")).header(header::ORIGIN, &base);
+    for id in ["pinned", "fresh"] {
+        let bad = staged(id).json(&stage(id, &bad_code)).send().await.unwrap();
+        assert_eq!(bad.json::<Value>().await.unwrap()["error"], "pairing_expired");
+    }
+    assert!(saved_origin(&app, "fresh").is_none());
+    *installation_id.lock().unwrap() = "";
+    let bad = staged("pinned").json(&stage("pinned", &code)).send().await.unwrap();
+    assert_eq!(bad.json::<Value>().await.unwrap()["error"], "unknown_server");
+    *installation_id.lock().unwrap() = "moved-installation";
+    assert!(saved_origin(&app, "pinned").unwrap() == old_destination);
+    assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"], old_credential);
+    assert!(app.previews.owners.exact(&app, "pinned", direct_proof.to_str().unwrap()).is_some());
+
+    assert_eq!(staged("pinned").json(&stage("pinned", &code)).send().await.unwrap().status(), Status::OK);
+    let moved = saved_origin(&app, "pinned").unwrap();
+    assert_eq!(moved.origin.origin().ascii_serialization(), replacement_origin);
+    assert_eq!(moved.tls_pin.unwrap().as_str(), candidate_pin);
+    let saved = super::credentials::read_credential_file(&app).unwrap();
+    assert_eq!(saved["servers"]["pinned"]["origin"], replacement_origin);
+    assert_eq!(saved["servers"]["pinned"]["serverId"], "moved-installation");
+    assert_eq!(saved["servers"]["pinned"]["secret"]["cookie"], format!("__Host-codenomad_device={}", "e".repeat(43)));
+    assert!(app.previews.owners.exact(&app, "pinned", direct_proof.to_str().unwrap()).is_none());
+    assert_eq!(staged("fresh").json(&stage("fresh", &code)).send().await.unwrap().status(), Status::OK);
+    assert_eq!(saved_origin(&app, "fresh").unwrap().origin.origin().ascii_serialization(), replacement_origin);
     assert!(app.previews.close().await);
     host.abort();
     tls.abort();

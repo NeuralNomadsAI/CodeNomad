@@ -410,26 +410,30 @@ impl Servers {
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let result = async {
-                let normalized = match servers::probe_with_pin(
-                    &backend,
-                    &base_url,
-                    skip_tls_verify,
-                    tls_pin.as_ref(),
-                )
-                .await
-                {
-                    Ok(url) => url,
-                    Err(err) => {
-                        return FlightResult::InlineFailed {
-                            error: err,
-                            tls_url: (err == ServerError::TlsError && pairing_entry.is_none())
-                                .then_some(base_url.clone()),
-                            server_name: pairing_entry
-                                .as_ref()
-                                .map(|_| link_default_name(&base_url)),
-                            snapshot: None,
-                            uncertain: false,
-                        };
+                let normalized = if pairing_entry.is_some() {
+                    base_url.clone()
+                } else {
+                    match servers::probe_with_pin(
+                        &backend,
+                        &base_url,
+                        skip_tls_verify,
+                        tls_pin.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(url) => url,
+                        Err(err) => {
+                            return FlightResult::InlineFailed {
+                                error: err,
+                                tls_url: (err == ServerError::TlsError && pairing_entry.is_none())
+                                    .then_some(base_url.clone()),
+                                server_name: pairing_entry
+                                    .as_ref()
+                                    .map(|_| link_default_name(&base_url)),
+                                snapshot: None,
+                                uncertain: false,
+                            };
+                        }
                     }
                 };
                 #[cfg(mobile)]
@@ -445,20 +449,23 @@ impl Servers {
                         uncertain: false,
                     };
                 }
-                let snapshot = match servers::mutate_profiles(&backend, |profiles| {
-                    add_server_profile(
-                        profiles,
-                        RemoteServerProfile {
-                            id: id.clone(),
-                            name,
-                            base_url: normalized.clone(),
-                            skip_tls_verify,
-                            tls_pin,
-                            ssh: None,
-                            extra: Default::default(),
-                        },
-                    )
-                })
+                let draft = RemoteServerProfile {
+                    id,
+                    name,
+                    base_url: normalized.clone(),
+                    skip_tls_verify,
+                    tls_pin,
+                    ssh: None,
+                    extra: Default::default(),
+                };
+                let paired = pairing_entry.is_some();
+                let snapshot = match save_server_profile(
+                    &backend,
+                    None,
+                    draft,
+                    pairing_entry.as_deref(),
+                    false,
+                )
                 .await
                 {
                     Ok(snapshot) => snapshot,
@@ -467,28 +474,11 @@ impl Servers {
                             uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
                             error: err,
                             tls_url: None,
-                            server_name: None,
+                            server_name: paired.then(|| link_default_name(&normalized)),
                             snapshot: None,
                         };
                     }
                 };
-                let mut snapshot = snapshot;
-                if let Some(entry_url) = pairing_entry.as_deref() {
-                    if let Err(err) =
-                        connect_saved_pairing(&backend, &snapshot, &id, entry_url).await
-                    {
-                        return FlightResult::InlineFailed {
-                            uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
-                            error: err,
-                            tls_url: None,
-                            server_name: Some(link_default_name(&normalized)),
-                            snapshot: Some(snapshot),
-                        };
-                    }
-                    if let Ok(updated_snap) = mark_last_connected(&backend, &id).await {
-                        snapshot = updated_snap;
-                    }
-                }
                 FlightResult::Saved {
                     snapshot,
                     close_editor: false,
@@ -548,13 +538,13 @@ impl Servers {
             editor.error = Some(ServerError::Save.error_key());
             return;
         }
-        let (base_url, pairing_entry, link_pin) = match link {
-            CodeNomadLink::Address { base_url } => (base_url, None, None),
+        let (base_url, pairing_entry) = match link {
+            CodeNomadLink::Address { base_url } => (base_url, None),
             CodeNomadLink::Pairing {
                 base_url,
                 entry_url,
-                tls_pin,
-            } => (base_url, Some(entry_url), tls_pin),
+                ..
+            } => (base_url, Some(entry_url)),
         };
         // The relay publishes a replacement pin only after pairing on an existing origin.
         // Changing the route to that origin does not change its certificate identity.
@@ -562,7 +552,7 @@ impl Servers {
             matches!(classify_link(&original.base_url), Some(CodeNomadLink::Address { base_url: old }) if old == base_url)
         }) {
             Some(original) => original.tls_pin.clone(),
-            None => link_pin.clone(),
+            None => None,
         };
         let skip_tls_verify = if pairing_entry.is_some() || tls_pin.is_some() {
             false
@@ -599,8 +589,9 @@ impl Servers {
             editor.error = None;
             return;
         }
-        let needs_probe = ssh.is_none()
-            && (editor.original.is_none() || pairing_entry.is_some() || target_changed);
+        let needs_probe = pairing_entry.is_none()
+            && ssh.is_none()
+            && (editor.original.is_none() || target_changed);
         if pairing_entry.is_some() {
             editor.base_url = TextEdit::default();
         }
@@ -619,11 +610,7 @@ impl Servers {
                         &backend,
                         &base_url,
                         skip_tls_verify,
-                        if pairing_entry.is_some() {
-                            link_pin.as_ref()
-                        } else {
-                            tls_pin.as_ref()
-                        },
+                        tls_pin.as_ref(),
                     )
                     .await
                     {
@@ -650,32 +637,22 @@ impl Servers {
                         uncertain: false,
                     };
                 }
-                let snapshot = match servers::mutate_profiles(&backend, |profiles| {
-                    let draft = RemoteServerProfile {
-                        id: id.clone(),
-                        name,
-                        base_url: normalized,
-                        skip_tls_verify,
-                        tls_pin,
-                        ssh,
-                        extra: Default::default(),
-                    };
-                    if let Some(original) = &original {
-                        let current = profiles
-                            .iter_mut()
-                            .find(|profile| profile.id == original.id)
-                            .ok_or(ServerError::Conflict)?;
-                        apply_server_edit(
-                            current,
-                            original,
-                            draft,
-                            target_changed || pairing_entry.is_some(),
-                        )?;
-                        stamp_profile_timestamps(&mut current.extra, &current_iso_timestamp());
-                        return Ok(());
-                    }
-                    add_server_profile(profiles, draft)
-                })
+                let draft = RemoteServerProfile {
+                    id,
+                    name,
+                    base_url: normalized,
+                    skip_tls_verify,
+                    tls_pin,
+                    ssh,
+                    extra: Default::default(),
+                };
+                let snapshot = match save_server_profile(
+                    &backend,
+                    original.as_ref(),
+                    draft,
+                    pairing_entry.as_deref(),
+                    target_changed,
+                )
                 .await
                 {
                     Ok(snapshot) => snapshot,
@@ -687,21 +664,6 @@ impl Servers {
                         };
                     }
                 };
-                let mut snapshot = snapshot;
-                if let Some(entry_url) = pairing_entry.as_deref() {
-                    if let Err(err) =
-                        connect_saved_pairing(&backend, &snapshot, &id, entry_url).await
-                    {
-                        return FlightResult::EditorFailed {
-                            uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
-                            error: err,
-                            snapshot: Some(snapshot),
-                        };
-                    }
-                    if let Ok(updated_snap) = mark_last_connected(&backend, &id).await {
-                        snapshot = updated_snap;
-                    }
-                }
                 FlightResult::Saved {
                     snapshot,
                     close_editor: true,
@@ -1280,25 +1242,34 @@ async fn remove_saved_profile(
     Ok((snapshot, cleanup_error))
 }
 
-async fn connect_saved_pairing(
+async fn save_server_profile(
     backend: &crate::backend::Backend,
-    snapshot: &serde_json::Value,
-    id: &str,
-    link: &str,
-) -> Result<(), ServerError> {
-    let profile = servers::parse_profiles(snapshot)
-        .into_iter()
-        .find(|profile| profile.id == id)
-        .ok_or(ServerError::Save)?;
-    if backend.client.supports("saved-profile-open") {
-        return servers::open_profile(backend, &profile, None, Some(link), None)
+    original: Option<&RemoteServerProfile>,
+    draft: RemoteServerProfile,
+    link: Option<&str>,
+    change_target: bool,
+) -> Result<serde_json::Value, ServerError> {
+    if let Some(link) = link {
+        servers::save_paired_profile(backend, original, &draft, link).await?;
+        return Owner::State
+            .read(backend)
             .await
-            .map(|_| ());
+            .map_err(|_| ServerError::Save);
     }
-    if profile.ssh.is_some() {
-        return Err(ServerError::Unreachable);
-    }
-    servers::connect(backend, id, Some(link)).await
+    servers::mutate_profiles(backend, |profiles| {
+        if let Some(original) = original {
+            let current = profiles
+                .iter_mut()
+                .find(|profile| profile.id == original.id)
+                .ok_or(ServerError::Conflict)?;
+            apply_server_edit(current, original, draft, change_target)?;
+            stamp_profile_timestamps(&mut current.extra, &current_iso_timestamp());
+            Ok(())
+        } else {
+            add_server_profile(profiles, draft)
+        }
+    })
+    .await
 }
 
 fn current_epoch_ms() -> u64 {
@@ -1345,23 +1316,6 @@ fn stamp_profile_timestamps(extra: &mut serde_json::Map<String, serde_json::Valu
         extra.insert("createdAt".to_owned(), serde_json::json!(now_iso));
     }
     extra.insert("updatedAt".to_owned(), serde_json::json!(now_iso));
-}
-
-async fn mark_last_connected(
-    backend: &crate::backend::Backend,
-    id: &str,
-) -> Result<serde_json::Value, ServerError> {
-    let now_iso = current_iso_timestamp();
-    servers::mutate_profiles(backend, |profiles| {
-        if let Some(slot) = profiles.iter_mut().find(|s| s.id == id) {
-            slot.extra
-                .insert("lastConnectedAt".to_owned(), serde_json::json!(now_iso));
-            slot.extra
-                .insert("updatedAt".to_owned(), serde_json::json!(now_iso));
-        }
-        Ok(())
-    })
-    .await
 }
 
 #[cfg(test)]
@@ -1427,6 +1381,52 @@ mod tests {
                 .any(|line| line.eq_ignore_ascii_case(&expected))
         );
         patch
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editing_with_another_origins_pairing_link_stages_the_change() {
+        platform::block_on(async {
+            let (http, mut prefs, mut profile) = saved_server_fixture().await;
+            profile.base_url = "https://old.example".into();
+            profile.tls_pin = Some("ab".repeat(32).try_into().unwrap());
+            profile.ssh = None;
+            prefs.apply_remote_servers_snapshot(json!({"remoteServers": [profile]}));
+            let mut servers = Servers::default();
+            servers.open_editor(Some(&profile), &Preferences::default());
+            let link = format!(
+                "https://new.example/remote-pair#{}&tlsPin={}",
+                "x".repeat(32),
+                "cd".repeat(32)
+            );
+            servers.editor.base_url = TextEdit::new(&link);
+            servers.submit_editor(&prefs, true, None);
+            assert!(servers.editor.confirm_change);
+            servers.submit_editor(&prefs, true, None);
+            let request = http.accept().await;
+            assert!(
+                request
+                    .header
+                    .starts_with("POST /api/remote-servers/srv-docs/connect ")
+            );
+            assert_eq!(request.body["expected"]["baseUrl"], profile.base_url);
+            assert_eq!(request.body["expected"]["tlsPin"], "ab".repeat(32));
+            assert_eq!(
+                request.body["stagedProfile"]["baseUrl"],
+                "https://new.example"
+            );
+            assert_eq!(request.body["pairingLink"], link);
+            request.reply(409, json!({"error":"pairing_expired"})).await;
+            assert!(matches!(
+                wait(servers.flight.take().unwrap().recv()).await.unwrap(),
+                FlightResult::EditorFailed {
+                    error: ServerError::PairingExpired,
+                    snapshot: None,
+                    ..
+                }
+            ));
+            http.quiet().await;
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]

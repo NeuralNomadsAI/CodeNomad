@@ -206,6 +206,13 @@ pub(super) fn available(l: &Launcher) -> bool {
     let Some(origin) = device_approval::https_origin(&l.address.text) else {
         return false;
     };
+    if l.pin_mismatch_origin.as_deref() == Some(&origin)
+        || l.connection
+            .as_ref()
+            .is_some_and(|b| b.client.tls_pin_mismatch())
+    {
+        return false;
+    }
     l.connection.as_ref().is_none_or(|backend| {
         l.authentication_required
             && l.is_paired_session()
@@ -228,18 +235,22 @@ fn request(s: &mut State, _: &mut Tx) {
     l.password = TextEdit::default();
     l.password_required = false;
     let expected_server = l.connection.as_ref().and(l.server_id.clone());
-    let tls_pin = l
+    let live_pin = l
         .connection
         .as_ref()
         .and_then(|b| b.client.tls_pin().cloned());
     let store_dir = l.pairing_store_dir();
+    let pairing_dir = store_dir.clone();
     let out = l.access_request.begin();
     let wake = l.wake.clone();
     l.launch_job("remoteBrowse.pairingUnavailable", true, async move {
         let result = wait_for_access(
             out,
             wake,
-            async move { device_approval::Request::create(&origin, tls_pin).await },
+            async move {
+                let tls_pin = pin_for_origin(&origin, pairing_dir.as_deref(), live_pin);
+                device_approval::Request::create(&origin, tls_pin).await
+            },
             device_approval::Request::wait,
         )
         .await;
@@ -254,6 +265,17 @@ fn request(s: &mut State, _: &mut Tx) {
             }),
         }
     });
+}
+
+pub(super) fn pin_for_origin(
+    origin: &str,
+    store_dir: Option<&std::path::Path>,
+    live_pin: Option<codenomad_client::pairing::TlsPin>,
+) -> Option<codenomad_client::pairing::TlsPin> {
+    match crate::platform::paired_device::load_for_origin(store_dir, origin) {
+        Some(saved) => saved.tls_pin,
+        None => live_pin,
+    }
 }
 
 fn cancel(s: &mut State, _: &mut Tx) {
