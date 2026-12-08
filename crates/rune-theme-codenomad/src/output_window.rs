@@ -58,6 +58,7 @@ pub fn view<S: 'static>(
     position: &Position,
     actions: El,
     body: El,
+    follow_tail: bool,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
     let dark = layout::dark();
@@ -174,11 +175,14 @@ pub fn view<S: 'static>(
         })
         .child(header)
         .child(
+            // Keyed so the reading position survives each rebuild; streaming output keeps
+            // following its end while the reader stays at the bottom.
             col()
+                .key(format!("{key}-body"))
                 .full_width()
                 .remaining()
                 .scroll(ScrollSpec {
-                    stick_bottom: false,
+                    stick_bottom: follow_tail,
                 })
                 .pad(Space::Md)
                 .separate(Space::Sm)
@@ -225,6 +229,7 @@ fn diagnostic_window_moves_and_leaves_the_background_interactive() {
                     &s.position,
                     el(),
                     text("Output"),
+                    false,
                     |s: &mut State| s.open = false,
                 )
             });
@@ -283,6 +288,7 @@ fn diagnostic_window_drags_physically_right_in_rtl_without_teleportation() {
                 &s.position,
                 el(),
                 text("Output"),
+                false,
                 |_: &mut State| {},
             ));
             rune_kit::root(col(), window).dir(rune::Direction::Rtl)

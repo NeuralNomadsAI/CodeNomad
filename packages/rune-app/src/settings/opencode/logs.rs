@@ -211,6 +211,7 @@ impl State {
                 &self.position,
                 actions,
                 body,
+                false,
                 move |s: &mut S| access(s).logs.close(),
             ));
         }

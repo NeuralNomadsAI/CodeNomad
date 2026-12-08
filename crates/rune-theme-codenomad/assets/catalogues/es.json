@@ -2486,7 +2486,7 @@
   "settings.behavior.followUpBehavior.title": "Poner en cola los prompts enviados",
   "settings.behavior.holdLongAssistantReplies.subtitle": "Deja de seguir automáticamente cuando una respuesta en curso supera la ventana.",
   "settings.behavior.holdLongAssistantReplies.title": "Retener respuestas largas del asistente",
-  "settings.behavior.keepComputerAwake.info": "Impide la suspensión del sistema mientras haya una ventana local de CodeNomad abierta (aunque esté minimizada); la pantalla puede seguir apagándose. Si se desactiva, CodeNomad mantiene el ordenador activo solo mientras una sesión está trabajando.",
+  "settings.behavior.keepComputerAwake.info": "Impide la suspensión del sistema mientras haya una ventana local de CodeNomad abierta (aunque esté minimizada); la pantalla puede seguir apagándose. Si se desactiva, CodeNomad mantiene el ordenador activo solo mientras una sesión está trabajando o un shell en segundo plano está en ejecución.",
   "settings.behavior.keepComputerAwake.title": "Mantener el ordenador activo mientras CodeNomad esté en ejecución",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "Mantiene visibles los marcadores idle de subagentes hasta verlos, en lugar de ocultarlos después de 5 segundos.",
   "settings.behavior.keepUnseenSubagentIdle.title": "Mantener marcadores idle de subagentes",

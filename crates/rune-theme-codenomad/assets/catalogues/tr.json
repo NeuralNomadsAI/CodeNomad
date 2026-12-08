@@ -2486,7 +2486,7 @@
   "settings.behavior.followUpBehavior.title": "Gönderilen istemleri kuyruğa al",
   "settings.behavior.holdLongAssistantReplies.subtitle": "Streaming bir yanıt görünüm alanını aşınca otomatik takibi durdurur.",
   "settings.behavior.holdLongAssistantReplies.title": "Uzun asistan yanıtlarında takibi durdur",
-  "settings.behavior.keepComputerAwake.info": "Yerel bir CodeNomad penceresi açıkken (simge durumuna küçültülmüş olsa bile) sistemin uykuya geçmesini önler; ekran yine de kapanabilir. Bu seçenek kapalıyken CodeNomad, bilgisayarı yalnızca bir oturum çalışırken uyanık tutar.",
+  "settings.behavior.keepComputerAwake.info": "Yerel bir CodeNomad penceresi açıkken (simge durumuna küçültülmüş olsa bile) sistemin uykuya geçmesini önler; ekran yine de kapanabilir. Bu seçenek kapalıyken CodeNomad, bilgisayarı yalnızca bir oturum çalışırken veya bir arka plan kabuğu çalışırken uyanık tutar.",
   "settings.behavior.keepComputerAwake.title": "CodeNomad çalışırken bilgisayarı uyanık tut",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "Subagent boşta işaretleri, 5 saniye sonra gizlenmek yerine görüntülenene kadar görünür kalır.",
   "settings.behavior.keepUnseenSubagentIdle.title": "Subagent boşta işaretlerini koru",
