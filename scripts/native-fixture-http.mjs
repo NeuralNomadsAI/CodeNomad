@@ -7,6 +7,7 @@ import net,{isIP} from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
 import {fixtureEndpoint} from './native-fixture-proof.mjs'
+import {startWindowsSocketAttestation} from './native-fixture-windows-attestation.mjs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {
   attestPeerWithRetry,
@@ -781,10 +782,16 @@ export async function createAttestedRelay(targetOrigin,pid,options){
   const {onRequest,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false}=opts
   const base=new URL(targetOrigin)
   assert(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.port,'Expected a loopback HTTP target for attested relay')
-  const agent=createAttestedHttpAgent(Number(base.port),pid)
+  let attestation
+  if(process.platform==='win32'){
+    const helper=resolveFixtureJobBinary()
+    assert(helper,'Build codenomad-fixture-job to run the Windows attested relay')
+    attestation=startWindowsSocketAttestation(helper)
+  }
+  const agent=createAttestedHttpAgent(Number(base.port),pid,attestation)
   let relayPort=0,closePromise=null
   const relayCookieMap=new Map()
-  const clientGate=createClientPidGate(()=>relayPort)
+  const clientGate=createClientPidGate(()=>relayPort,attestation?.verifyPeer,{probeIdentity:attestation?.probeIdentity})
   const server=(requireClientAttestation ? fixtureEndpoint : createServer)(async(req,res)=>{
     const url=relayTarget(req,res,base.origin)
     if(!url)return
@@ -875,7 +882,14 @@ export async function createAttestedRelay(targetOrigin,pid,options){
     if(req.readableEnded)upstream.end()
     else req.pipe(upstream)
   })
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  try{
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  }catch(error){
+    clientGate.close()
+    agent.destroy()
+    await attestation?.close()
+    throw error
+  }
   relayPort=server.address().port
   return {
     origin:`http://127.0.0.1:${relayPort}`,
@@ -885,10 +899,11 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       clientGate.close()
       agent.destroy()
       server.closeAllConnections()
-      closePromise=new Promise((resolve,reject)=>server.close(err=>{
+      const serverClosed=new Promise((resolve,reject)=>server.close(err=>{
         if(err&&err.code!=='ERR_SERVER_NOT_RUNNING')reject(err)
         else resolve()
       }))
+      closePromise=serverClosed.finally(()=>attestation?.close())
       return closePromise
     },
   }
