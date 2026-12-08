@@ -4,9 +4,9 @@ mod diff_view;
 mod history;
 mod worktrees;
 pub(crate) use diff_view::reader;
-#[cfg(test)]
-pub(super) use worktrees::relative_worktree_path;
 pub(crate) use worktrees::session_worktree;
+#[cfg(test)]
+pub(super) use worktrees::{browse, relative_worktree_path};
 
 use super::{Lane, Mode, MutationKind, Preview, Ui};
 use crate::{

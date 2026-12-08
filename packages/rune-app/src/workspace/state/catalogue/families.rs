@@ -1,5 +1,5 @@
 use crate::catalog::{Member, Session};
-use codenomad_client::{git::Worktree, http::ChildSession, same_server_path};
+use codenomad_client::{git::Worktree, http::ChildSession, server_path_comparison_key};
 use std::collections::{HashMap, HashSet};
 
 /// Exact host/service locations establish ownership; native project IDs only discover candidates.
@@ -17,19 +17,11 @@ pub(super) fn project(
         .filter(|m| !m.session.id.starts_with("ses_cn_schedule_"))
         .map(|m| (m.session.id.as_str(), m))
         .collect();
+    let owned_index = OwnedPaths::new(opened, trees);
     let mut roots = HashSet::new();
     let mut resolved = HashMap::new();
     for (&id, member) in &by_id {
-        if selected == Some(id)
-            || same_server_path(&member.directory, opened)
-            || trees.iter().any(|tree| {
-                same_server_path(&member.directory, &tree.directory)
-                    || tree
-                        .service_directory
-                        .as_ref()
-                        .is_some_and(|path| same_server_path(&member.directory, path))
-            })
-        {
+        if selected == Some(id) || owned_index.matches_exact(&member.directory) {
             if let Some(root) = root(id, &by_id, &mut resolved) {
                 roots.insert(root);
             }
@@ -46,7 +38,7 @@ pub(super) fn project(
         if !roots.contains(root_id) {
             continue;
         }
-        if selected == Some(id) || is_served_directory(&member.directory, opened, trees) {
+        if selected == Some(id) || owned_index.is_served(&member.directory) {
             // Keep served/selected child and every intermediate ancestor up to its root.
             let mut cur = id;
             let mut seen = HashSet::new();
@@ -189,51 +181,84 @@ pub(super) fn rows(
     project(members, opened, trees, selected).0
 }
 
-fn normalize_dir_for_prefix(path: &str) -> String {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let normalized = trimmed.replace('\\', "/");
-    let stripped = normalized.trim_end_matches('/');
-    let base = if stripped.is_empty() { "/" } else { stripped };
-    if base.as_bytes().get(1) == Some(&b':') || base.starts_with("//") {
-        base.to_ascii_lowercase()
+struct OwnedPaths {
+    exact: HashSet<(bool, String)>,
+    tree_prefixes: Vec<(bool, String)>,
+}
+
+fn exact_key(path: &str) -> Option<(bool, String)> {
+    server_path_comparison_key(path).map(|key| (path.starts_with('/'), key.into_owned()))
+}
+
+fn prefix_key(path: &str) -> Option<(bool, String)> {
+    let (is_posix, key) = exact_key(path)?;
+    if is_posix && key.is_empty() {
+        Some((true, "/".to_owned()))
     } else {
-        base.to_owned()
+        Some((is_posix, key))
     }
 }
 
-fn is_within_server_path(root: &str, target: &str) -> bool {
-    if same_server_path(root, target) {
-        return true;
+impl OwnedPaths {
+    fn new(opened: &str, trees: &[Worktree]) -> Self {
+        let mut exact = HashSet::with_capacity(trees.len() * 2 + 1);
+        let mut tree_prefixes = Vec::with_capacity(trees.len() * 2);
+        let mut seen_prefixes = HashSet::with_capacity(trees.len() * 2);
+        if let Some(key) = exact_key(opened) {
+            exact.insert(key);
+        }
+        for tree in trees {
+            if let Some(key) = exact_key(&tree.directory) {
+                exact.insert(key);
+            }
+            if let Some(prefix) = prefix_key(&tree.directory)
+                && seen_prefixes.insert(prefix.clone())
+            {
+                tree_prefixes.push(prefix);
+            }
+            if let Some(service) = tree.service_directory.as_deref() {
+                if let Some(key) = exact_key(service) {
+                    exact.insert(key);
+                }
+                if let Some(prefix) = prefix_key(service)
+                    && seen_prefixes.insert(prefix.clone())
+                {
+                    tree_prefixes.push(prefix);
+                }
+            }
+        }
+        Self {
+            exact,
+            tree_prefixes,
+        }
     }
-    let root = normalize_dir_for_prefix(root);
-    let target = normalize_dir_for_prefix(target);
-    if root.is_empty() || target.is_empty() {
-        return false;
-    }
-    if root == "/" {
-        return target.starts_with('/');
-    }
-    target
-        .strip_prefix(&root)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
 
-/// Mirror Solid `isWorkspaceServedDirectory`: a session directory is served if it matches the
-/// opened folder exactly or lies inside any registered worktree (`directory` or `service_directory`).
-fn is_served_directory(directory: &str, opened: &str, trees: &[Worktree]) -> bool {
-    if same_server_path(opened, directory) {
-        return true;
+    fn matches_exact(&self, directory: &str) -> bool {
+        exact_key(directory).is_some_and(|key| self.exact.contains(&key))
     }
-    trees.iter().any(|tree| {
-        is_within_server_path(&tree.directory, directory)
-            || tree
-                .service_directory
-                .as_deref()
-                .is_some_and(|path| is_within_server_path(path, directory))
-    })
+
+    /// Mirror Solid `isWorkspaceServedDirectory`: a session directory is served if it matches the
+    /// opened folder exactly or lies inside any registered worktree (`directory` or `service_directory`).
+    fn is_served(&self, directory: &str) -> bool {
+        if self.matches_exact(directory) {
+            return true;
+        }
+        let Some((target_posix, target)) = prefix_key(directory) else {
+            return false;
+        };
+        self.tree_prefixes.iter().any(|(root_posix, root)| {
+            if *root_posix != target_posix {
+                return false;
+            }
+            if root == "/" {
+                target.starts_with('/')
+            } else {
+                target
+                    .strip_prefix(root.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            }
+        })
+    }
 }
 
 fn root<'a>(
@@ -500,5 +525,62 @@ mod tests {
             selected_child_ids.contains(&"child-moved-away"),
             "selected child must remain accessible even outside served directories"
         );
+    }
+
+    #[test]
+    fn owned_paths_edge_cases_unc_posix_case_backslash_and_prefix_boundary() {
+        let unc_wt = Worktree {
+            head: None,
+            slug: "unc".into(),
+            label: None,
+            directory: r"\\Server\Share\Repo".into(),
+            service_directory: None,
+            branch: None,
+            missing: false,
+        };
+        let posix_wt = Worktree {
+            head: None,
+            slug: "posix".into(),
+            label: None,
+            directory: "/Work/Repo".into(),
+            service_directory: Some(r"/work/a\b".into()),
+            branch: None,
+            missing: false,
+        };
+        let prefix_wt = Worktree {
+            head: None,
+            slug: "wt".into(),
+            label: None,
+            directory: "/a/wt".into(),
+            service_directory: None,
+            branch: None,
+            missing: false,
+        };
+        let owned = OwnedPaths::new(r"\\Server\Share\Opened", &[unc_wt, posix_wt, prefix_wt]);
+
+        // Windows UNC matches case-insensitively with slash normalization, never POSIX `//`.
+        assert!(owned.matches_exact(r"\\server\SHARE\opened\"));
+        assert!(owned.matches_exact(r"\\server/share/repo"));
+        assert!(owned.is_served(r"\\server\share\repo\sub"));
+        assert!(!owned.matches_exact("//server/share/opened"));
+        assert!(!owned.matches_exact("//server/share/repo"));
+        assert!(!owned.is_served("//server/share/repo/sub"));
+
+        // POSIX preserves case and literal backslashes.
+        assert!(owned.matches_exact("/Work/Repo"));
+        assert!(owned.is_served("/Work/Repo/sub"));
+        assert!(!owned.matches_exact("/work/repo"));
+        assert!(!owned.is_served("/work/repo/sub"));
+        assert!(owned.matches_exact(r"/work/a\b"));
+        assert!(owned.is_served(r"/work/a\b/sub"));
+        assert!(!owned.matches_exact("/work/a/b"));
+        assert!(!owned.is_served("/work/a/b/sub"));
+
+        // Prefix containment enforces a segment boundary (`/a/wt` must not match `/a/wt2`).
+        assert!(owned.matches_exact("/a/wt"));
+        assert!(owned.is_served("/a/wt/nested"));
+        assert!(!owned.matches_exact("/a/wt2"));
+        assert!(!owned.is_served("/a/wt2"));
+        assert!(!owned.is_served("/a/wt2/nested"));
     }
 }

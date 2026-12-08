@@ -515,3 +515,316 @@ fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_cop
         "remote project must not show local file manager action"
     );
 }
+
+#[test]
+fn git_init_sessions_preserves_protected_session_and_clears_on_deactivate() {
+    let mut s = crate::init();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+    backend.workspace = "ws_1".into();
+    backend.session = "ses_active".into();
+    let project = crate::catalog::Project {
+        id: "ws_1".into(),
+        path: "D:/repo".into(),
+        temporary: false,
+    };
+    let mut ws = crate::workspace::Ui::new();
+    ws.mark_ready();
+    s.workspace = Some(ws);
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.pending = false;
+    launcher.authentication_required = false;
+    launcher.project = Some(project.clone());
+    launcher.connection = Some(backend.clone());
+    launcher.sessions = vec![crate::catalog::Session {
+        id: "ses_active".into(),
+        title: "Active".into(),
+    }];
+    s.screen = crate::Screen::Chat {
+        launcher: Some(Box::new(launcher)),
+    };
+    s.phase = crate::Phase::Ready;
+    crate::workspace::opened(&mut s, &project);
+    let _ = crate::workspace::bound(&mut s, &backend);
+    super::connected(&mut s, &backend);
+
+    // Deactivating before poll must discard stale init_sessions.
+    {
+        let owner = s.git.owner.as_mut().unwrap();
+        owner.accept(
+            super::Lane::InitSessions,
+            super::Value::InitSessions(codenomad_client::catalog::Sessions {
+                rows: vec![],
+                next: None,
+            }),
+        );
+        owner.activate(false);
+        assert!(owner.init_sessions.is_none());
+        owner.activate(true);
+        owner.accept(
+            super::Lane::InitSessions,
+            super::Value::InitSessions(codenomad_client::catalog::Sessions {
+                rows: vec![crate::catalog::Session {
+                    id: "ses_new".into(),
+                    title: "New".into(),
+                }],
+                next: None,
+            }),
+        );
+    }
+
+    let mut tx = rune::Tx::default();
+    super::poll(&mut s, 0.0, &mut tx);
+    let ids: Vec<&str> = s
+        .screen
+        .launcher()
+        .unwrap()
+        .sessions
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert!(
+        ids.contains(&"ses_active") && ids.contains(&"ses_new"),
+        "git_init_sessions must preserve the active/protected session alongside returned rows: {ids:?}"
+    );
+}
+
+fn press_key(rt: &mut Runtime<State>, key: rune::Key) {
+    let ev = rune::KeyEvent {
+        key,
+        mods: rune::Mods::default(),
+    };
+    rt.key(ev.clone());
+    rt.key_up(ev);
+    settle(rt);
+}
+
+fn render_files_browse(s: &State, cx: &mut Cx<State>) -> El {
+    use rune_theme_codenomad::layout::Layout;
+    crate::settings::render(s, cx, |_| {
+        let mut overlays = Vec::new();
+        let trigger = s
+            .git
+            .owner
+            .as_ref()
+            .map(|ui| super::view::browse(ui, 320.0, &mut overlays))
+            .unwrap_or_else(rune::el);
+        let mut root = rune::col().full_width().full_height().child(trigger);
+        for layer in overlays {
+            root = root.child(layer);
+        }
+        root
+    })
+}
+
+fn render_session_picker(s: &State, cx: &mut Cx<State>) -> El {
+    use rune_theme_codenomad::layout::Layout;
+    crate::settings::render(s, cx, |_| {
+        let mut overlays = Vec::new();
+        let trigger = super::session_worktree(s, &mut overlays);
+        let mut root = rune::col().full_width().full_height().child(trigger);
+        for layer in overlays {
+            root = root.child(layer);
+        }
+        root
+    })
+}
+
+#[test]
+fn closed_worktree_picker_steps_with_arrows_and_matches_duplicate_open_labels() {
+    let trees = vec![
+        Worktree {
+            slug: "root".into(),
+            label: None,
+            directory: "D:/repo".into(),
+            service_directory: None,
+            branch: Some("main".into()),
+            head: Some("1111111".into()),
+            missing: false,
+        },
+        Worktree {
+            slug: "wt-a".into(),
+            label: None,
+            directory: "D:/worktrees/a/dup".into(),
+            service_directory: None,
+            branch: None,
+            head: Some("2222222".into()),
+            missing: false,
+        },
+        Worktree {
+            slug: "wt-b".into(),
+            label: None,
+            directory: "D:/worktrees/b/dup".into(),
+            service_directory: None,
+            branch: None,
+            head: Some("3333333".into()),
+            missing: false,
+        },
+    ];
+    let mut s = crate::init();
+    let owner = sample_owner(trees, vec![]);
+    s.git.owner = Some(owner);
+    let mut rt = Runtime::new(s, render_files_browse, (640.0, 480.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    // Closed trigger starts on `root` and steps through all choices via ArrowDown / ArrowUp.
+    assert_eq!(rt.state.git.owner.as_ref().unwrap().slug, "root");
+    assert!(!rt.state.git.owner.as_ref().unwrap().picker);
+    rt.update(|_, tx| tx.focus("git-worktree-trigger", true));
+    settle(&mut rt);
+    press_key(&mut rt, rune::Key::Down);
+    assert_eq!(
+        rt.state.git.owner.as_ref().unwrap().slug,
+        "wt-a",
+        "ArrowDown on focused closed trigger must step to next worktree"
+    );
+    press_key(&mut rt, rune::Key::Down);
+    assert_eq!(
+        rt.state.git.owner.as_ref().unwrap().slug,
+        "wt-b",
+        "ArrowDown again must step to the duplicate-basename worktree"
+    );
+    // Closed trigger must display the exact disambiguated label (`dup · Detached · wt-b`).
+    let expected_dup = format!("dup · {} · wt-b", crate::strings::t("gitPanel.detached"));
+    let closed_a11y = rt.accessibility_json();
+    let closed_trigger = find_node(&closed_a11y, "git-worktree-trigger").expect("closed trigger");
+    let closed_text = closed_trigger.to_string();
+    assert!(
+        closed_text.contains(&expected_dup),
+        "closed trigger must carry duplicate disambiguation `{expected_dup}`, got {closed_text}"
+    );
+    // Opening the picker must render the exact same disambiguated label in the open list.
+    click(&mut rt, "git-worktree-trigger");
+    let open_a11y = rt.accessibility_json();
+    let open_json = open_a11y.to_string();
+    assert!(
+        open_json.contains(&expected_dup),
+        "open dropdown must contain `{expected_dup}` matching closed trigger"
+    );
+    // Close again and verify ArrowUp steps back to `wt-a`.
+    click(&mut rt, "git-worktree-trigger");
+    rt.update(|_, tx| tx.focus("git-worktree-trigger", true));
+    settle(&mut rt);
+    press_key(&mut rt, rune::Key::Up);
+    assert_eq!(
+        rt.state.git.owner.as_ref().unwrap().slug,
+        "wt-a",
+        "ArrowUp on focused closed trigger must step back to previous worktree"
+    );
+}
+
+#[test]
+fn missing_non_root_slug_is_not_labelled_with_root_folder() {
+    let trees = vec![Worktree {
+        slug: "root".into(),
+        label: None,
+        directory: "D:/UniqueRootName".into(),
+        service_directory: None,
+        branch: Some("main".into()),
+        head: Some("1111111".into()),
+        missing: false,
+    }];
+    let mut s = crate::init();
+    let mut owner = sample_owner(trees, vec![]);
+    owner.root = Some("D:/UniqueRootName".into());
+    owner.slug = "wt-deleted".into();
+    owner.session_slug = "wt-deleted".into();
+    s.git.owner = Some(owner);
+    let mut rt = Runtime::new(s, render_files_browse, (640.0, 480.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let trigger = find_node(&rt.accessibility_json(), "git-worktree-trigger")
+        .expect("git-worktree-trigger")
+        .to_string();
+    assert!(
+        !trigger.contains("UniqueRootName"),
+        "missing non-root slug must not be labelled with the root folder name: {trigger}"
+    );
+}
+
+#[test]
+fn session_worktree_picker_refreshes_choices_when_inventory_arrives_while_open() {
+    let initial = vec![Worktree {
+        slug: "root".into(),
+        label: None,
+        directory: "D:/repo".into(),
+        service_directory: None,
+        branch: Some("main".into()),
+        head: Some("1111111".into()),
+        missing: false,
+    }];
+    let mut s = crate::init();
+    let mut owner = sample_owner(initial, vec![]);
+    let backend = owner.backend.clone();
+    owner.placement_picker = Some(vec![("repo · main".into(), "root".into())]);
+    s.git.owner = Some(owner);
+    let project = crate::catalog::Project {
+        id: "ws_1".into(),
+        path: "D:/repo".into(),
+        temporary: false,
+    };
+    let mut ws = crate::workspace::Ui::new();
+    ws.mark_ready();
+    s.workspace = Some(ws);
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.pending = false;
+    launcher.authentication_required = false;
+    launcher.project = Some(project.clone());
+    launcher.connection = Some(backend.clone());
+    s.screen = crate::Screen::Chat {
+        launcher: Some(Box::new(launcher)),
+    };
+    s.phase = crate::Phase::Ready;
+    crate::workspace::opened(&mut s, &project);
+    let _ = crate::workspace::bound(&mut s, &backend);
+
+    let mut rt = Runtime::new(
+        s,
+        render_session_picker,
+        (640.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    settle(&mut rt);
+    assert!(
+        !rt.accessibility_json().to_string().contains("fresh-wt"),
+        "fresh-wt should not exist before refreshed inventory arrives"
+    );
+
+    // Accept updated inventory while the session picker remains open.
+    rt.update(|s, _| {
+        let ui = s.git.owner.as_mut().unwrap();
+        ui.accept(
+            Lane::Worktrees,
+            Value::Worktrees(Worktrees {
+                repository: Repository::Git,
+                trees: vec![
+                    Worktree {
+                        slug: "root".into(),
+                        label: None,
+                        directory: "D:/repo".into(),
+                        service_directory: None,
+                        branch: Some("main".into()),
+                        head: Some("1111111".into()),
+                        missing: false,
+                    },
+                    Worktree {
+                        slug: "wt-fresh".into(),
+                        label: None,
+                        directory: "D:/repo-fresh".into(),
+                        service_directory: None,
+                        branch: Some("fresh-wt".into()),
+                        head: Some("4444444".into()),
+                        missing: false,
+                    },
+                ],
+                default_directory: None,
+                non_removable: Default::default(),
+            }),
+        );
+    });
+    settle(&mut rt);
+    let open_json = rt.accessibility_json().to_string();
+    assert!(
+        open_json.contains("repo-fresh · fresh-wt"),
+        "open session_worktree_picker must display newly arrived worktree immediately: {open_json}"
+    );
+}
