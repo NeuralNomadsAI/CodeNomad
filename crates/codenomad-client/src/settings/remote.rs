@@ -83,6 +83,7 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub origin: Option<String>,
+    pub invitation_name: Option<String>,
     pub last_seen_at: String,
     #[serde(default)]
     pub revocation_pending: bool,

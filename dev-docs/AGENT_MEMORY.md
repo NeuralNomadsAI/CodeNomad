@@ -296,8 +296,9 @@ connection and authority checks run again before the input dispatch.
 directory, checks the fresh preference and independently reads both safe scope
 projections. It rechecks session ownership and enablement after the reads.
 Unreadable scopes stay absent; missing folders supply empty title lists.
-Disabled memory reads its preference first, bypasses capability discovery and
-storage, and attempts removal of only `codenomad.memory`. Preparation failures
+Disabled preparation checks the preference before capability discovery and
+storage and attempts removal of only `codenomad.memory`. The native bridge
+verifies ownership before preparation. Preparation failures
 and uncertain instruction puts also attempt removal of that key. Discovery,
 storage and instruction transport failures leave ordinary admission available;
 cancellation, retired connections and Missions authority fences remain blocking.
@@ -323,9 +324,14 @@ counts exclusions and the instructions direct the agent to `list` for all titles
 The native plugin awaits `memory-context` through the authenticated bridge before
 every prompt admission, including children outside the proxy. The bridge applies
 the same capability, ownership, preference and scope projection as direct sends.
+A sole registered backend verifies ownership in the context call. Discovery
+among multiple backends uses ownership probes. The server checks exact opened
+roots before worktree inventory resolution.
 The hook shares the two-second memory budget across discovery, publication and
-cleanup. Tool cancellation propagates through ownership discovery and is checked
-again immediately before dispatch; admitted writes retain transaction recovery.
+cleanup. Content-free warnings distinguish retrieval timeout from instruction
+publication timeout or failure. Tool cancellation propagates through ownership
+discovery and is checked again immediately before dispatch; admitted writes
+retain transaction recovery.
 Each activation owns and disposes its prompt hook with its tool registration.
 An explicit ownership refusal from every live backend clears the named entry and
 leaves unrelated native Locations usable. Missing/ambiguous backends and transport
@@ -490,8 +496,7 @@ npm run typecheck --workspace @neuralnomads/codenomad
 node --import tsx scripts/test-memory-instructions-native.mjs <absolute-opencode-executable>
 node --import tsx --test packages/server/src/opencode/memory/*.test.ts
 node --import tsx --test packages/server/src/workspaces/session-memory-context.test.ts packages/server/src/server/__tests__/session-environment.test.ts packages/server/src/server/routes/mission-input.test.ts packages/server/src/server/routes/mission-lifecycle.test.ts packages/server/src/server/routes/mission-authority-checkpoint.test.ts
-npm run build:memory --workspace @neuralnomads/codenomad
-node --import tsx scripts/test-memory-tool-native.mjs <absolute-opencode-executable>
+npm run test:native:memory-tool -- <absolute-opencode-executable>
 node --import tsx --test packages/ui/tests/browser/agent-memory.test.ts
 npm run test:help
 npm run build:help
@@ -505,12 +510,14 @@ loopback synthetic provider. It checks session-local parent entries, first-call
 child instructions through the awaited hook, resumed-child updates, removal of
 only the memory key and independent mandatory admission refusal with an empty inbox. Its plugin bundle uses
 `packages/server/scripts/native-plugin-build.mjs`.
-The shipped-tool qualification also exercises the real bridge/store projection
+The [shipped-tool qualification](NATIVE_FIXTURES.md#plugins-integrations-and-settings) exercises the Rust bridge and store projection
 before a native child's first model call, title-only safe instructions, removal
 after disable while preserving another key, an unrelated native Location, and
 successful prompt admission with stale-key cleanup during a memory bridge outage.
 It also holds an accepted context request until the native hook's own budget
 admits the prompt, preserving other instruction owners.
+The fixture bundles the shipped hook in a private child environment, then times
+its original bridge call across ten first-child admissions against the two-second budget.
 
 ## Agent conventions
 
