@@ -16,12 +16,16 @@ pub(super) fn dir(row: &Value) -> Result<&str, Error> {
     row["location"]["directory"].as_str().filter(|_| row["location"].get("workspaceID").is_none()).ok_or_else(foreign)
 }
 
-pub(super) async fn owner(app: &App, sid: &str) -> Result<(Scope, Value), Error> {
+pub(super) async fn owner(app: &App, sid: &str, lifecycle: bool) -> Result<(Scope, Value), Error> {
     if !id(sid, 240) || sid.starts_with("ses_cn_schedule_") {
         return Err(foreign());
     }
     let endpoint = app.native.endpoint().ok_or_else(held)?;
-    let who = crate::opencode::session_record_at(app, &endpoint, sid).await?;
+    let who = if lifecycle {
+        crate::opencode::session_record_with_timeout_at(app, &endpoint, sid, std::time::Duration::from_secs(10)).await?
+    } else {
+        crate::opencode::session_record_at(app, &endpoint, sid).await?
+    };
     let directory = dir(&who)?;
     let mut candidates = app.inner.lock().unwrap().workspaces.clone();
     // Distinct occurrences in this backend share one native connection and profile.
@@ -65,10 +69,15 @@ pub(super) async fn session(app: &App, scope: &Scope, sid: &str) -> Result<Value
 pub(super) const PROJECT_SNAPSHOT_MAX: usize = 64 * 1024 * 1024;
 
 pub(super) async fn snapshot(app: &App, scope: &Scope) -> Result<Value, Error> {
-    let (status, mut body) = scope.call(app, "snapshot", &json!({}), 10, PROJECT_SNAPSHOT_MAX).await.inspect_err(|_| {
-        // Every Mission bridge send waits on this read: name its failure.
-        crate::automation::diagnostics::error(503, "Mission project snapshot unreadable", std::panic::Location::caller());
-    })?;
+    let (status, mut body) =
+        scope.call(app, "snapshot", &json!({}), 10, PROJECT_SNAPSHOT_MAX).await.inspect_err(|_| {
+            // Every Mission bridge send waits on this read: name its failure.
+            crate::automation::diagnostics::error(
+                503,
+                "Mission project snapshot unreadable",
+                std::panic::Location::caller(),
+            );
+        })?;
     let s = &body["output"];
     if !status.is_success()
         || s["projectID"] != scope.project
