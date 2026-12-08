@@ -250,6 +250,7 @@ pub(super) async fn assert_warm_git_fallback(
     opened: &Path,
     inside: &Path,
     linked: &Path,
+    git_available: bool,
     expected_event_ownership: EventOwnership,
 ) {
     let h = Harness::attach(TempDir(scope.to_path_buf()), opened.to_path_buf(), Some(linked.to_path_buf())).await;
@@ -257,24 +258,29 @@ pub(super) async fn assert_warm_git_fallback(
     assert_eq!(response.status(), Status::OK);
     let body: Value =
         serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
-    assert_eq!(
-        body,
-        json!({"isGitRepo": false, "worktrees": [
-            {"slug": "root", "kind": "root", "directory": opened, "serviceDirectory": opened}
-        ]}),
-        "display uses the root fallback"
-    );
+    let mut root = json!({"slug": "root", "kind": "root", "directory": opened, "serviceDirectory": opened});
+    let expected = if git_available {
+        json!({"isGitRepo": false, "worktrees": [root]})
+    } else {
+        root["directoryOnly"] = json!(true);
+        json!({"gitAvailable": false, "worktrees": [root]})
+    };
+    assert_eq!(body, expected, "display uses the root fallback");
     assert!(is_inventory_warm(&h.app, &h.ws));
 
     let (opened, inside, linked) = (opened.to_str().unwrap(), inside.to_str().unwrap(), linked.to_str().unwrap());
     let resolve = |directory, strict| ownership::resolve_checked(&h.app, &h.ws, directory, strict);
     assert!(resolve(opened, true).await.unwrap().is_some(), "the exact opened root remains owned");
-    assert!(resolve(inside, false).await.unwrap().is_some(), "the display fallback keeps descendant browsing usable");
+    if git_available {
+        assert!(
+            resolve(inside, false).await.unwrap().is_some(),
+            "the display fallback keeps descendant browsing usable"
+        );
+        assert!(resolve(linked, false).await.unwrap().is_none());
+    } else {
+        assert!(resolve(linked, false).await.is_err(), "directory-only fallback refuses linked checkout requests");
+    }
     assert!(resolve(inside, true).await.is_err(), "strict ownership must distrust the warm fallback");
-    assert!(
-        resolve(linked, false).await.unwrap().is_none(),
-        "display fallback must not confer cross-checkout ownership"
-    );
     assert!(resolve(linked, true).await.is_err());
     let endpoint = h.app.native.endpoint().unwrap();
     assert_eq!(

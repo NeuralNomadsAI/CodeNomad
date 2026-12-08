@@ -31,7 +31,7 @@ await withCodenomadRs({
     res.setHeader("content-type", "application/json")
     res.end(quotaPayload)
   },
-}, async ({ client, openWorkspace, fetch, env, requests, signal }) => {
+}, async ({ client, openWorkspace, fetch, env, providerRequests, signal }) => {
   const { id, location } = await openWorkspace()
   const native = { signal }
   await client.integration.list({ location }, native)
@@ -81,7 +81,8 @@ await withCodenomadRs({
   await client.credential.activate({ credentialID: oauth.id }, native)
   assert.equal((await read()).windows["5h"].usedPercent, 25)
   assert.equal(quotaCalls, 3)
-  assert.equal(requests.length, 0, "No model calls or OAuth refreshes")
+  assert.deepEqual(providerRequests, Array(3).fill({ method: "GET", path: "/chatgpt.com/backend-api/wham/usage" }),
+    "Only quota requests reach the provider, with no model calls or OAuth refreshes")
 })
 
 console.log("PASS native OpenAI quota, redirect refusal, cache reuse, selection revocation and stale-file isolation")

@@ -55,7 +55,8 @@ discarding the profile and exiting.
   returns an async unsubscribe function. Event callbacks run in order, independently of
   heartbeat replies. `fixture.client` is the direct OpenCode
   Promise client; its transport admits directory selectors only inside the fixture root.
-  `fixture.requests` records synthetic provider requests.
+   `fixture.requests` records synthetic model request bodies. `fixture.providerRequests`
+   records the method and path of every request to the loopback provider.
   `fixture.signal` cancels waits and native requests when teardown starts. The callback and any
   in-flight event handlers get a bounded wait before the profile is discarded. Handler errors
   can fail the fixture during that wait even if the main callback succeeded. An empty guard

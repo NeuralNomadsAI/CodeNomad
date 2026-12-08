@@ -207,8 +207,10 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
 
 async function runProductRuntime(root, cli, run, { service = false, respond, quota, cleanup, noGit, loopbackProviders = [] }, { password, env, configuration }) {
   const requests = []
+  const providerRequests = []
   let providerError
   const provider = createServer(async (req, res) => {
+    providerRequests.push({ method: req.method, path: req.url.split("?", 1)[0] })
     try {
       if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
         if (quota && req.method === "GET") await quota(req, res)
@@ -316,7 +318,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
-    const result = await run({ client, root, requests, env,
+    const result = await run({ client, root, requests, providerRequests, env,
       quotaOrigin: `http://127.0.0.1:${provider.address().port}/`,
       connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError

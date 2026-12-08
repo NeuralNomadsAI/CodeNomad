@@ -197,6 +197,7 @@ async fn git_fallback_dubious_ownership_keeps_filesystem_linked_identity() {
         &repo,
         &repo.join("nested"),
         &linked,
+        true,
         crate::worktrees::EventOwnership::Unavailable,
     )
     .await;
@@ -227,6 +228,7 @@ async fn git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof() {
         &nested,
         &inside,
         &linked,
+        true,
         crate::worktrees::EventOwnership::NotOwned,
     )
     .await;
@@ -249,4 +251,13 @@ async fn git_fallback_missing_executable_keeps_filesystem_linked_identity() {
     assert_eq!(strict_common_directory(&linked).await, Ok(Some(common)));
     assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
     assert_eq!(shares_common_directory_strict(&repo, &root.join("empty-bin")).await, Ok(false));
+    crate::worktrees::root_probe_tests::assert_warm_git_fallback(
+        &root,
+        &repo,
+        &repo.join("nested"),
+        &linked,
+        false,
+        crate::worktrees::EventOwnership::NotOwned,
+    )
+    .await;
 }

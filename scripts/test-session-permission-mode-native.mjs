@@ -388,7 +388,16 @@ await withCodenomadRs({
   const beforeProjection = [...inserted, ...expected, appended]
   const afterProjection = [...inserted, ...expected, ...inserted, appended]
   start = events.length
-  await client.session.update({ sessionID: created.id, permissions: beforeProjection }, native)
+  holdEvents = Promise.withResolvers()
+  try {
+    await client.session.update({ sessionID: created.id, permissions: beforeProjection }, native)
+    const unprojected = await permission(created, inserted[0].action, inserted[0].resource)
+    assert.equal(unprojected.effect, "ask")
+    await reply(created, unprojected.id, "reject")
+  } finally {
+    holdEvents.resolve()
+    holdEvents = undefined
+  }
   const originalEvent = await observed("session.permissions", created.id, start,
     data => isDeepStrictEqual(data.permissions, beforeProjection))
   await observed("session.permissions", created.id, events.indexOf(originalEvent) + 1,

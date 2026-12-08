@@ -70,7 +70,7 @@ export async function withCodenomadRs({
   }
   let callback, handlerFailure
   const handlers = new Set()
-  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, quotaOrigin }) => {
+  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, providerRequests, quotaOrigin }) => {
     if (beforeServer) {
       callback = Promise.resolve().then(() => beforeServer({ client, root, signal: AbortSignal.timeout(30_000) }))
       await callback
@@ -199,7 +199,7 @@ export async function withCodenomadRs({
         return stdout.trim()
       }
       callback = Promise.resolve().then(() => run({
-        root, fetch, openWorkspace, subscribeEvents, client, requests, git,
+        root, fetch, openWorkspace, subscribeEvents, client, requests, providerRequests, git,
         env: stripFixtureServerSecrets(env), signal: lifetime.signal,
         stopServer: () => host.stop(), serverOutput: () => host.output(),
         ...(routeTrace ? { serverStdout: () => host.stdout() } : {}),
