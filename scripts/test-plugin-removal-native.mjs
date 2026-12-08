@@ -66,6 +66,8 @@ try {
       return text && JSON.parse(text)
     }
 
+    const readsBefore = await catalogReads(fixture)
+    audit.calls.length = 0
     await remove(body, 401, fixture.unauthenticated)
     await remove({ ...body, location: { directory: foreign } }, 403)
     await remove({ ...body, expectedRevision: undefined }, 400)
@@ -77,9 +79,7 @@ try {
 
     const confirmed = await until(async () => (await read("plugin-controls")).targets
       .find(target => target.scope === "global")?.expectedRevision, "restore a confirmed source document", 30_000, fixture.signal)
-    const readsBefore = await catalogReads(fixture)
     await attachLiveHost()
-    audit.calls.length = 0
     await remove({ ...body, expectedRevision: confirmed }, 200)
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { plugins: ["-kept.plugin"], keep: true })
     assert.equal(await catalogReads(fixture), readsBefore, "source removal makes no catalog read, including cached reads")

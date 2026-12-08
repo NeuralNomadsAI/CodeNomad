@@ -5,6 +5,7 @@ import { constants, accessSync, realpathSync } from "node:fs"
 import { access, mkdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createAttestedRelay, fixtureTarget, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
@@ -91,7 +92,7 @@ export async function withCodenomadRs({
     const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
     const stopBackends = () => backendCleanup ??= settleCleanup([...backends].map(backend => backend.stop()))
     const untrackSignal = onFixtureSignal(stopBackends, () => lifetime.abort())
-    const startBackend = async ({ selectedWsl = false, wslEnvironment = false, wslKernel = false } = {}) => {
+    const startBackend = async ({ selectedWsl = false, wslEnvironment = false, wslKernel = false, stoppedDeveloper = false } = {}) => {
       lifetime.signal.throwIfAborted()
       const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
         requireClientAttestation: true,
@@ -138,14 +139,23 @@ export async function withCodenomadRs({
             CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
             CNRS_FIXTURE_STDIN_STOP: "1",
             CNRS_SERVER_PASSWORD: password,
+            ...(stoppedDeveloper ? { CODENOMAD_NATIVE_PARENT: "1" } : {}),
             ...(onNativeRequest ? { CLI_LOG_LEVEL: "trace" } : {}),
             ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
             ...(wslKernel || genericKernel ? { CNRS_FIXTURE_WSL_KERNEL: wslKernel ? "1" : "generic" } : {}),
             ...(catalog ? { CNRS_FIXTURE_RELEASES: catalog } : {}),
             ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: pluginAssets, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
           },
-          shutdown: "shutdown\n",
+          shutdown: stoppedDeveloper ? "codenomad:shutdown\n" : "shutdown\n",
           redact: [password],
+        })
+        if (stoppedDeveloper) createInterface({ input: host.child.stdout, crlfDelay: Infinity }).on("line", line => {
+          const prefix = "CODENOMAD_NATIVE_REQUEST:"
+          if (!line.startsWith(prefix)) return
+          const { id, method } = JSON.parse(line.slice(prefix.length))
+          if (method === "developer.status") host.child.stdin.write(`CODENOMAD_NATIVE_RESPONSE:${JSON.stringify({
+            v: 1, id, ok: true, result: { status: { state: "stopped" } },
+          })}\n`)
         })
         if (afterShutdown) backendOutputs.push(captureFixtureOutput(host.child, root, `fixture-rust-${path.basename(identity, ".json")}`))
         relay.allowClientPid(host.pid(), host.closed)

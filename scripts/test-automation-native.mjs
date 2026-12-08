@@ -40,12 +40,12 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
     `native model tools: ${expected.join(", ") || "none"}`, 45_000, signal)
   assert.deepEqual(await sample(), [])
 
-  const start = async () => {
-    const backend = await fixture.startBackend()
+  const start = async options => {
+    const backend = await fixture.startBackend(options)
     await backend.openWorkspace(project)
     return backend
   }
-  const first = await start()
+  const first = await start({ stoppedDeveloper: true })
   await activePlugins(fixture, location, ["codenomad.automation", "codenomad-session-pruning", "fixture.automation-setup"])
   await visible(tools)
   assert.equal(await readFile(path.join(config, "opencode.json"), "utf8"), "{}\n")
@@ -71,7 +71,9 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
   const bridge = await publishedBridge(fixture, first)
   try {
     const response = await bridge.send({ mode: "developer-execute", sessionID: session.id, command: { action: "inspect" } })
-    assert.equal((await jsonResponse(response, 404)).code, "no-window")
+    assert.deepEqual(await jsonResponse(response, 404), {
+      code: "no-window", error: "No ready local CodeNomad window for this backend",
+    })
   } finally { await bridge.close() }
 
   const second = await start()
