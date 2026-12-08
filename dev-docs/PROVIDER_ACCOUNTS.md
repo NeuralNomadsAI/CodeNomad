@@ -2,7 +2,7 @@
 
 ## Visible accounts
 
-Preferences → Providers uses a native picker for the active account and the ordinary Connect flow for **Add account** (`packages/rune-app/src/settings/providers/accounts.rs`, `packages/rune-app/src/settings/providers/manager/`). Connectable providers show the action even with zero connections. The picker requires a saved credential and is disabled while busy. Selection activates the native credential service-wide. Environment connections are read-only; rename drafts follow credential identity, including through refresh and failed writes.
+Settings → Providers uses a native picker for the active account and the ordinary Connect flow for **Add account** (`packages/rune-app/src/settings/providers/accounts.rs`, `packages/rune-app/src/settings/providers/manager/`). Connectable providers show the action even with zero connections. The picker requires a saved credential and is disabled while busy. Selection activates the native credential service-wide. Environment connections are read-only; rename drafts follow credential identity, including through refresh and failed writes.
 
 ## Login-derived names
 
@@ -46,6 +46,8 @@ The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs
 ## Google usage
 
 `packages/server-rs/src/provider_usage/google.rs` uses the active native `google` credential with its `gemini-cli` or `antigravity` OAuth method. Gemini CLI prefers the saved project then the managed project, and can read existing Code Assist context when neither is recorded; Antigravity prefers the managed project and requires a recorded project. The reader prefers an unexpired native access token, then an unexpired cached refresh result for the same credential. If neither is usable, it sends the refresh token only to `https://oauth2.googleapis.com/token` through the strict redirect-free transport (`packages/server-rs/src/provider_usage/shared.rs`). The bounded in-memory refresh cache stores only the returned access token and expiry under the credential digest. Projected quota labels exclude token material. Gemini CLI displays per-model limits, and Antigravity separates five-hour and weekly windows by recognised family. Both stay display-only.
+
+Google quota reads for the same credential identity serialize and reuse a still-valid cached result. An uncached Google quota fetch times out three seconds before the 15-second route deadline (`packages/server-rs/src/provider_usage/mod.rs`).
 
 ## OpenCode Console usage display
 

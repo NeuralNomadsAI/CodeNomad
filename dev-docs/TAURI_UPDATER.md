@@ -66,7 +66,7 @@ release keystore. Discovery checks for the expected APK asset name and
 `latest-rune.json.sig` (`crates/codenomad-desktop-updater/src/github.rs`). Rune
 verifies the manifest signature and requires its APK URL to match the selected
 release asset (`packages/rune-app/src/platform/updater.rs`). **Install and restart**
-is available for an installable offer in the update notification and in Preferences → Info
+is available for an installable offer in the update notification and in Settings → Info
 (`packages/rune-app/src/shell/notifications/in_app.rs`, `packages/rune-app/src/settings/info.rs`).
 The app verifies the download into private cache.
 `packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/ApkInstaller.kt`
@@ -94,11 +94,11 @@ the attempt (`ApkInstaller.kt`). A successful install ends the current app
 process; the user reopens CodeNomad (`packages/rune-app/src/platform/updater.rs`).
 A failed or cancelled attempt cleans the staged APK; the next process start
 clears staging left by an interrupted attempt. After an install failure, the
-updater returns the release URL. Preferences → Info uses it for **Download**
+updater returns the release URL. Settings → Info uses it for **Download**
 when the URL is available and the page has no other download action
 (`packages/rune-app/src/platform/updater.rs`, `packages/rune-app/src/settings/info.rs`).
 
 ## Agent conventions
 
-- `server.updateFeed` (`stable`, `preview`, `alpha`) drives Preferences → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
+- `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
 - Validation sources: `crates/codenomad-desktop-updater/src/tests.rs`, `crates/codenomad-desktop-updater/src/alpha_tests.rs`, `packages/rune-app/src/settings/info/update_tests.rs` and `scripts/rune/updater-artifacts.test.mjs`.

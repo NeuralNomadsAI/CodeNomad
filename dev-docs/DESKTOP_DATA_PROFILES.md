@@ -5,8 +5,8 @@ Three independent notions:
 | Notion | What it is | Who chooses it | What it affects |
 |---|---|---|---|
 | Installed version | The running build | The installer | Build code and resources. |
-| Update feed | `stable`, `preview`, or `alpha` | Preferences → Info → Updates (`server.updateFeed`) | Update offers. |
-| Data profile | The desktop scope | Preferences → General → Restore previous state (**Data profile**), or `CODENOMAD_PROFILE` | Windows, tabs, drafts, WebView storage, single-instance coordination and the embedded backend process. |
+| Update feed | `stable`, `preview`, or `alpha` | Settings → Info → Updates (`server.updateFeed`) | Update offers. |
+| Data profile | The desktop scope | Settings → General → Restore previous state (**Data profile**), or `CODENOMAD_PROFILE` | Windows, tabs, drafts, WebView storage, single-instance coordination and the embedded backend process. |
 
 OpenCode sessions and messages live in the shared OpenCode daemon and are the same in every profile. Server configuration (`CLI_CONFIG`, default `~/.config/codenomad/config.yaml`) is also independent of the profile; a non-default config file gets its own scope.
 
@@ -59,7 +59,7 @@ Writes to `choices.json` take `profile-selection/choices.lock` (exclusive create
 
 ## Profile manager
 
-Preferences → General's startup card (**Restore previous state**, `packages/rune-app/src/settings/data_profiles.rs` over `packages/rune-app/src/platform/data_profiles.rs`) shows a folded line naming the open profile on local desktop. Unfolded, it lists the open profile first, then other discovered profiles sorted by last use, with size, creation date and last use:
+The **Restore previous state** card in Settings → General (`packages/rune-app/src/settings/data_profiles.rs` over `packages/rune-app/src/platform/data_profiles.rs`) shows a folded line naming the open profile on local desktop. Unfolded, it lists the open profile first, then other discovered profiles sorted by last use, with size, creation date and last use:
 
 - Discovery inspects up to `MAX_SCOPE_ENTRIES = 512` entries per scope container before filtering by directory type and scope name. Size walks are read-only and skip symlinks and junctions. Each walk has its own `MAX_SIZE_ENTRIES = 20_000` entry and `MAX_SIZE_DEPTH = 32` depth limits. A capped walk marks `size_complete = false`; the discovery cap can omit profiles but leaves that flag unchanged.
 - A radio chooses the profile the next launch opens (`choose_next_launch`) among selectable profiles of the current configuration. **New profile** validates the `CODENOMAD_PROFILE` grammar and saves it to `choices.json` (creating its plain `scopes/<scope>` folder inside the lock so the remembered check retains it).
