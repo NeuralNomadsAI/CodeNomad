@@ -7,6 +7,7 @@ use crate::{
 };
 use rune::{Env, Runtime, edit::TextEdit};
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn keep_as_draft_checks_once_per_click_and_releases_only_exact_idle_absence() {
     use crate::files::test_http::{Http, wait};

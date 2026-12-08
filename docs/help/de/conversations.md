@@ -144,3 +144,5 @@ Abzweigen kopiert den Unterhaltungskontext bis zum ausgewählten Punkt; es erzeu
 Ein Status **Wiederholung** mit Countdown bedeutet, dass OpenCode einen Anbieterfehler selbstständig erneut versucht; warten Sie darauf oder stoppen Sie die Sitzung, statt erneut zu senden. Ein fehlgeschlagener Lauf kann bereits Werkzeuge ausgeführt haben: Prüfen Sie vor dem Wiederholen [Dateien](files.md), offene [Anfragen](permissions.md) und native Aktivität. **Sitzung stoppen** unterbricht die Ausführung, macht aber keine Datei- oder externen Dienständerungen rückgängig.
 
 Auch bei einer Unterbrechung des Ereignisstreams kannst du in der offenen Unterhaltung weiter senden. Wird ein Versand abgelehnt, bleibt der Entwurf erhalten und eine Fehlermeldung erscheint. Bleibt ein Prompt unbestätigt, prüfe ihn mit **Als Entwurf behalten**. Ein unbestätigter Slash-Befehl wartet auf seine Bestätigung. Beim Wiederverbinden wird nichts automatisch erneut gesendet.
+
+Beim automatischen Speichern können die ältesten ausstehenden Bestätigungen für Prompts oder Befehle in geschlossenen Unterhaltungen entfallen. Sie blockieren das Senden nach einem Neustart dann nicht mehr.

@@ -144,3 +144,5 @@ Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce deva
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
 
 Olay akışı kesilse de açık konuşmada mesaj gönderebilirsiniz. Gönderim reddedilirse taslak korunur ve hata gösterilir. Gönderim doğrulanmadıysa **Taslak olarak sakla** ile kontrol edin. Doğrulanmamış bir eğik çizgi komutu alındısını bekler. Yeniden bağlanınca hiçbir şey otomatik olarak tekrar gönderilmez.
+
+Otomatik kaydetme, kapalı konuşmalardaki doğrulanmamış mesaj veya komutların en eski gönderim kayıtlarını kaldırabilir. Kaldırılan kayıtlar yeniden başlatmadan sonra gönderimi engellemez.

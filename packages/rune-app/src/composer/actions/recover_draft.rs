@@ -12,6 +12,7 @@ pub(super) struct Check {
 struct Pending {
     id: String,
     scope: Rc<()>,
+    revision: u64,
     reply: Receiver<DraftCheck>,
 }
 
@@ -53,6 +54,7 @@ pub(in crate::composer) fn start(s: &mut State, id: &str, tx: &mut Tx) {
     s.composer.draft_check.pending = Some(Pending {
         id: id.into(),
         scope: s.input_scope.clone(),
+        revision: s.revision,
         reply,
     });
     let id = id.to_owned();
@@ -79,6 +81,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Err(codenomad_client::TryRecvError::Closed) => DraftCheck::Failed,
     };
     let id = pending.id.clone();
+    let activity_current = s.revision == pending.revision;
     s.composer.draft_check.pending = None;
     if outcome == DraftCheck::MissingWhileIdle && !workspace::prompt_post_pending(s, &id) {
         workspace::release_prompt(s, &id);
@@ -90,7 +93,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.transcript_display.note_session_candidates_changed();
             s.revision += 1;
         }
-        if s.phase.running() {
+        if activity_current && s.phase.running() {
             s.phase = super::send::optimistic_phase(&s.phase, false);
         }
         workspace::capture(s);
@@ -119,4 +122,36 @@ fn show_result(s: &mut State, id: String, result: DraftCheck, tx: &mut Tx) {
     if let Some(key) = status(s, &id) {
         rune_theme_codenomad::layout::announce_alert(tx, crate::strings::t(key));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_new_running_observation_wins_over_the_pending_idle_check() {
+    use crate::{Phase, transport::Event};
+    let mut s = crate::init();
+    let id = "msg_unconfirmed";
+    s.phase = Phase::Streaming;
+    s.composer
+        .restore_unconfirmed(super::UnconfirmedPrompt::locked(id.into()));
+    let (done, reply) = codenomad_client::bounded(1);
+    s.composer.draft_check.pending = Some(Pending {
+        id: id.into(),
+        scope: s.input_scope.clone(),
+        revision: s.revision,
+        reply,
+    });
+    let (events, incoming) = codenomad_client::bounded(1);
+    s.incoming = Some(incoming);
+    done.try_send(DraftCheck::MissingWhileIdle).unwrap();
+    events
+        .try_send(Event::ObservedRunning {
+            running: true,
+            version: 1,
+        })
+        .unwrap();
+    crate::chat::events::poll_chat(&mut s, 8);
+
+    assert!(poll(&mut s, &mut Tx::default()));
+    assert_eq!(s.composer.unconfirmed_id(), None);
+    assert!(matches!(s.phase, Phase::Streaming));
 }

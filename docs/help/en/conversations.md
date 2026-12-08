@@ -144,3 +144,5 @@ Forking copies conversation context through the selected point; it does not crea
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
 
 Disconnecting from the event stream keeps sending available for the open conversation. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, use **Keep as draft** to check it. An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
+
+Autosave may drop the oldest unconfirmed prompt or command receipts for closed conversations. A dropped receipt no longer blocks sending after a restart.

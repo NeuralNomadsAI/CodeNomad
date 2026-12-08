@@ -1,7 +1,7 @@
 use super::{
-    Error, MAX_BYTES, MAX_DRAFT, MAX_DRAFTS, MAX_STRINGS, NO_SESSION_DRAFT_ID, Snapshot, Tab,
-    Workspace, draft_id, encode, is_recovered_draft_id, snapshot_budget::choose, snapshot_bytes,
-    snapshot_string_units, validate,
+    Error, MAX_BYTES, MAX_DRAFT, MAX_DRAFTS, MAX_SAVED_ARCHIVES, MAX_STRINGS, NO_SESSION_DRAFT_ID,
+    Snapshot, Tab, Workspace, draft_id, encode, is_recovered_draft_id, snapshot_budget::choose,
+    snapshot_bytes, snapshot_string_units, validate,
 };
 use crate::composer::draft_storage::SavedParts;
 use std::cmp::Reverse;
@@ -11,10 +11,9 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
         return Ok((bytes, false));
     }
     let mut valid = snapshot.clone();
-    if trim_receipts(&mut valid)
-        && let Ok(bytes) = encode(&valid)
-    {
-        return Ok((bytes, false));
+    let dropped_drafts = trim_archives(&mut valid);
+    if let Ok(bytes) = encode(&valid) {
+        return Ok((bytes, dropped_drafts));
     }
     discard_unfittable_pastes(&mut valid);
     for tab in &mut valid.tabs {
@@ -101,7 +100,43 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
     fit_parts(&mut valid).map(|bytes| (bytes, true))
 }
 
-fn trim_receipts(snapshot: &mut Snapshot) -> bool {
+/// Fit archived receipts and tabs before applying the ordinary draft budgets.
+/// Returns whether any archived draft had to be omitted.
+pub(super) fn trim_archives(snapshot: &mut Snapshot) -> bool {
+    trim_receipts(snapshot);
+    snapshot.tabs.retain(|tab| {
+        !matches!(tab, Tab::Workspace(w)
+            if w.view.archived_for_prompt_receipts && !w.persist_closed_drafts())
+    });
+    let mut excess = snapshot
+        .tabs
+        .iter()
+        .filter(|tab| matches!(tab, Tab::Workspace(w) if w.view.archived_for_prompt_receipts))
+        .count()
+        .saturating_sub(MAX_SAVED_ARCHIVES);
+    let mut dropped_drafts = false;
+    for keep_drafts in [true, false] {
+        if excess == 0 {
+            break;
+        }
+        // Archived tabs are appended in closure order. Open tab indices stay unchanged.
+        snapshot.tabs.retain(|tab| {
+            if excess > 0
+                && let Tab::Workspace(w) = tab
+                && w.view.archived_for_prompt_receipts
+                && (!keep_drafts || !w.has_saved_draft())
+            {
+                excess -= 1;
+                dropped_drafts |= w.has_saved_draft();
+                return false;
+            }
+            true
+        });
+    }
+    dropped_drafts
+}
+
+fn trim_receipts(snapshot: &mut Snapshot) {
     let open = |owner: &Workspace, session: &str, current_only: bool| {
         snapshot.tabs.iter().enumerate().any(|(index, tab)| {
             (!current_only || snapshot.active == Some(index))
@@ -136,7 +171,7 @@ fn trim_receipts(snapshot: &mut Snapshot) -> bool {
     }
     let excess = receipts.len().saturating_sub(MAX_DRAFTS);
     if excess == 0 {
-        return false;
+        return;
     }
     // Both kinds use ascending OpenCode message IDs. Trim the oldest archives first.
     receipts.sort_unstable();
@@ -154,7 +189,6 @@ fn trim_receipts(snapshot: &mut Snapshot) -> bool {
             }
         }
     }
-    true
 }
 
 fn discard_unfittable_pastes(snapshot: &mut Snapshot) {
