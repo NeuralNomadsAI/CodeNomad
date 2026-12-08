@@ -1274,6 +1274,7 @@ pub(super) fn view(
                 .child(panel.remote.view_gated(
                     &s.settings.shared,
                     remote_ready,
+                    &mut layers,
                     |s: &mut State| {
                         let paired = !pairing_required(s);
                         let panel = &mut s.settings.web;

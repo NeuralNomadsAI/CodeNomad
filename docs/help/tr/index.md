@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Tercihler ve masaüstü pencereleri | Yerel Tercihler ve birden çok masaüstü penceresi | Tarayıcıda yerleşik ayarlar | Yerel olmayan yerleşik ayarlar; yalnızca ana bilgisayara özgü masaüstü denetimleri kullanılamaz |
 | Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
 | Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
-| Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Sunucu parola oturumu | Yerleşik QR tarayıcı veya eşleştirme bağlantısı (Uzaktan Kontrol) ya da güvenilir HTTPS parola girişi |
+| Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Ana bilgisayarın geri döngüsünde parola; başka cihazdan [doğrudan HTTPS eşleştirmesi](remote-control.md#direct-https) | Uzaktan Kontrol veya doğrudan HTTPS ile [bağlantı ya da QR koduyla eşleştirme](mobile.md#connect) |
 | Kurulum ve güncellemeler | İmzalı uygulama içi güncellemelere sahip yerel uygulama | `codenomad-rs` tarafından sunulur; güvenilir HTTPS üzerinden isteğe bağlı tarayıcı PWA'sı | Uygulama içi **Yükle ve yeniden başlat** güncellemelerine sahip imzalı Android `arm64` APK'sı ya da mobil tarayıcı/PWA |
 
 Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [mobil/PWA](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.

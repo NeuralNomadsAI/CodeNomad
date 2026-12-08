@@ -40,13 +40,13 @@ Seul un appareil appairé sur la même connexion peut approuver la demande : uti
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Si le tunnel est bloqué, utilisez une adresse indiquée sous **Appairage HTTPS direct**. Un proxy inverse doit accéder au port HTTPS du serveur et transmettre les en-têtes publics `Host` et `Origin` correspondant à l’une de ces adresses. La boucle locale et le HTTP sans chiffrement sont exclus. Le Contrôle à distance n’a pas besoin d’être démarré.
+Les appareils peuvent s’appairer directement sur une adresse HTTPS hors boucle locale annoncée par le serveur, même si le tunnel est arrêté. Avant l’appairage, [configurez un TLS de confiance](remote-access.md#tls) pour cette adresse sur l’hôte et le client.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
-2. Sous **Appairage HTTPS direct**, choisissez l’**Adresse HTTPS** si plusieurs sont proposées, puis **Créer un lien d’appairage HTTPS**.
-3. Ouvrez le lien sur l’appareil, comme un lien de tunnel. Vous pouvez cliquer dessus depuis une autre page.
+2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse couverte par le certificat dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
+3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.
 
-Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités. Un proxy inverse doit terminer un TLS de confiance, transmettre les en-têtes `Host` et `Origin` d’origine et joindre le backend par la boucle locale ou un réseau protégé.
+Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités.
 
 Un tel appareil se connecte uniquement par son adresse HTTPS, jamais par le tunnel, et **Appareils appairés** affiche cette adresse sous son nom. Arrêter le Contrôle à distance n’annule pas le lien et ne déconnecte pas ces appareils ; **Révoquer**, 30 jours sans utilisation, la limite de 32 appareils ou le retrait de l’adresse de la configuration mettent fin à leur accès. Le HTTPS direct exige un appareil appairé. Si son identifiant expire, est révoqué ou est effacé avec les données du site, appairez-le à nouveau avec un nouveau lien.
 
@@ -62,7 +62,7 @@ La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi q
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 
-Changer le mot de passe d’accès direct ne révoque **pas** les appareils. **Arrêter le contrôle à distance** déconnecte le tunnel mais conserve la liste des appareils ; utilisez **Révoquer** pour retirer une autorisation.
+La modification du mot de passe local ne révoque pas les appareils appairés. **Arrêter le contrôle à distance** déconnecte le tunnel mais conserve la liste ; utilisez **Révoquer** pour retirer l’accès.
 
 ### Réappairer sans perdre sa place {#re-pair}
 
@@ -70,7 +70,7 @@ Changer le mot de passe d’accès direct ne révoque **pas** les appareils. **A
 2. Sur l’hôte, créez un lien pour la connexion d’origine : **Créer un nouveau lien d’appairage** pour le tunnel, ou sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis **Créer un lien d’appairage HTTPS**. Ouvrez-le dans le **même navigateur/profil client**. Une fenêtre distante séparée réutilise son stockage.
 3. Revenez à la page en attente et choisissez **Vérifier la connexion** ; la vérification se refait aussi quand la page reprend le focus.
 
-La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer. Un mot de passe d’accès direct ne peut pas récupérer un appairage de Contrôle à distance.
+La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer.
 
 ## Disponibilité et durée de vie {#lifetime}
 
@@ -91,17 +91,15 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Surface | Via le Contrôle à distance |
 | --- | --- |
 | Interface authentifiée normale, espaces de travail, conversations et SSE | Disponible à un appareil appairé. |
-| Connexion/déconnexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Indisponibles ; les identifiants d’appareil sont requis même si l’authentification directe est désactivée. |
+| Connexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Uniquement via la boucle locale de l’hôte. Les appareils s’authentifient par appairage. |
 | État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
-| Serveurs enregistrés et relais | Les clients distants authentifiés peuvent utiliser/gérer tous les serveurs enregistrés sur l’hôte si la fonction et ses capacités l’autorisent. Les nouveaux mots de passe/liens d’appairage nécessitent le Contrôle à distance ou HTTPS, pas le HTTP simple sur le réseau local. Voir [Serveurs enregistrés](remote-access.md#saved-servers). |
+| Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
 | Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
-| Enregistrement SideCar (`/api/sidecars`) | Disponible pour les appareils appairés et les clients directs authentifiés. |
+| Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
 | Pont d’automatisation | Indisponible (`/api/opencode-plugin/`). Les capacités natives de bureau ne deviennent pas des capacités navigateur. |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
-
-Utilisez une connexion en boucle locale sur l’hôte pour les proxys/WebSockets réservés à l’hôte et la gestion du Contrôle à distance (`/api/remote-control/`). L’accès LAN direct exige lui aussi la boucle locale pour ces opérations ; voir [Origines autorisées](remote-access.md#upgrading).
 
 ## Relais et confidentialité {#relay-privacy}
 

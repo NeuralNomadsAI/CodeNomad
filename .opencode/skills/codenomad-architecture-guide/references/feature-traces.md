@@ -1,44 +1,30 @@
 # Feature Traces
 
+Server paths below are relative to `packages/server-rs/src/`; client paths are relative to `crates/codenomad-client/src/`.
+
 ## Workspace And Location
 
-1. UI posts a folder to `/api/workspaces`.
-2. `WorkspaceManager` resolves the binary launch spec and calls the single `OpenCodeSharedService`.
-3. The adapter runs the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle and validates the authenticated loopback endpoint. WSL requires Windows localhost forwarding and stays inside the Linux namespace.
-4. `client.location.get` validates the directory and returns its native project metadata and directory-only public location.
-5. CodeNomad publishes workspace events on `/api/events` and exposes `/workspaces/:id/instance` as the authorized native API proxy.
-6. Closing a project tab deletes that occurrence's logical workspace without evicting its native Location; sessions continue. Other windows displaying the same record close its tab via `workspace.stopped` and notify, unlike the initiating window. Separate occurrences are unaffected. Whole-window close, quit and reload preserve restoration behavior; backend shutdown only clears connection state. The daemon keeps running through close and shutdown.
+1. Rune opens a folder through `/api/workspaces`; `workspaces.rs` verifies the physical directory and native placement before publishing the occurrence.
+2. `opencode/{mod,daemon}.rs` acquires the shared authenticated daemon through the host CLI. `events/bridge/` publishes workspace-native status into `/api/events`.
+3. Tab close detaches the view immediately and requests best-effort background deletion of the owned record; native sessions keep running. `packages/rune-app/src/workspace/persistence.rs` restores tabs from saved state. On browser departure, `packages/rune-app/src/platform/storage/web.rs` can save the snapshot and send keepalive deletions for old records.
 
 ## Prompt, Shell, Instructions, And PTYs
 
-1. The client takes the project's root proxy client (`crates/codenomad-client`).
-2. Conversation mode updates `client.session.instructions.entry` for the voice instruction.
-3. A normal prompt calls `client.session.prompt`; `!` shell mode calls native `client.session.shell`. Native Shell remains separate from PTY management.
-4. The Status panel lists native background Shells for the active location, displays their native metadata, and refreshes on Shell events and reconnect.
-5. Removal uses native Shell APIs; the proxy verifies native `cwd` ownership before every ID-scoped operation and preserves output cursors.
-6. Interactive PTYs use the separate `pty.*` APIs.
-7. The proxy checks directory/session ownership, applies the profile's session environment before prompt/command/shell sends (`workspaces/session-environment.ts`) and forwards to the shared service's `/api/*` route.
-8. One upstream event subscription feeds `InstanceEventBridge`, then CodeNomad `/api/events`, then UI stores.
+1. The scoped client (`backend.rs`, `agent_api/`) prefixes native calls with `/workspaces/:id/instance`.
+2. `opencode/proxy/` validates the request and its conversation Location. Prompt, command and Shell sends synchronize the profile's environment before dispatch.
+3. Classic voice uses the native session instructions entry API. Gemini Live and OpenAI Realtime use CodeNomad’s `/api/speech/conversation/live` WebSocket. Session Shell uses `/api/session/{id}/shell`; interactive PTY has separate routes.
+4. Status background Shells uses `opencode/proxy/shells.rs` to join running jobs to Location-scoped shell records. Output and removal recheck ownership and preserve native output cursors.
 
 ## Conversation Permissions
 
-1. OpenCode emits a location-scoped permission event.
-2. `InstanceEventBridge` publishes it as `instance.event`.
-3. The UI queues permission questions and sends the explicit decision through the native client.
-4. `session.permissions` triggers a mode read; the backend checks the current rules against its private ownership record.
+1. The event bridge sends native permission events to owned occurrences.
+2. Rune recovers pending requests and submits decisions through `agent_api/`. The server validates exact pending identities in `opencode/controls.rs` and records permission receipts in `sessions/receipts.rs`.
+3. `session.permissions` invalidates the displayed mode; `sessions/permission_mode/` checks the current rules against CodeNomad's owned block.
 
 ## Git Changes
 
-1. UI reads Git status/diff from `/api/workspaces/:id/worktrees/:slug/git-status|git-diff`.
-2. Stage, unstage and commit post to corresponding `git-stage`, `git-unstage` and `git-commit` routes.
-3. The server resolves the owned worktree directory, validates relative paths/messages, and runs Git in `packages/server/src/workspaces/git-mutations.ts`.
-
-Never replace mutation routes with OpenCode file/status calls; CodeNomad owns this write boundary.
+`git/mod.rs` registers `git-status`, `git-diff`, `git-stage`, `git-unstage`, `git-discard`, and commit routes under `/api/workspaces/:id/worktrees/:slug/`. The server resolves the owned checkout and validates paths and mutations.
 
 ## Events
 
-- OpenCode events: shared `client.event.subscribe()` -> `InstanceEventBridge` -> `EventBus`.
-- CodeNomad events: workspace, filesystem and storage producers -> `EventBus`.
-- Browser transport: `GET /api/events` with heartbeat/pong via `/api/client-connections/pong`.
-- The native stream is volatile. On reconnect, refetch authoritative session/pending-request/file/config state.
-- Invalidations use `filesystem.changed` and `config.updated`; session lifecycle/output uses `session.created`, `session.renamed`, `session.moved`, `session.execution.*` (OpenCode never publishes the declared `session.status`/`session.idle`), `session.compaction.*`, `session.text.*`, `session.reasoning.*`, and `session.tool.*`.
+`events/{upstream.rs,bridge/,hub.rs}` receives and routes native events; `/api/events` combines them with CodeNomad’s `workspace.filesChanged`, `storage.configChanged` and `storage.stateChanged` invalidations. `stream.rs` and `stream_browser.rs` receive them. Recover authoritative state after disconnect; use native `session.execution.*` for execution state and `filesystem.changed` and `config.updated` for invalidation.
