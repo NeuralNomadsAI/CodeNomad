@@ -121,6 +121,7 @@ impl Cache {
 
     pub(super) fn clear_unconfirmed_matching(&mut self, attempt_id: &str) -> bool {
         self.composer.mark_prompt_received(attempt_id);
+        self.forget_prompt_probe(attempt_id);
         self.composer
             .confirm_unconfirmed_matching(&mut self.draft, attempt_id)
     }
@@ -137,6 +138,7 @@ impl Cache {
     }
 
     pub(super) fn reject_unconfirmed(&mut self, attempt_id: &str, failed: bool) {
+        self.forget_prompt_probe(attempt_id);
         self.composer
             .rollback_optimistic_running(&mut self.phase, attempt_id);
         self.composer.reject_unconfirmed(attempt_id, failed);
@@ -147,6 +149,18 @@ impl Cache {
             &mut self.revision,
             attempt_id,
         );
+    }
+
+    fn forget_prompt_probe(&mut self, attempt_id: &str) {
+        if self.composer.unconfirmed_id() == Some(attempt_id)
+            || self.composer.idle_prompt_proofs.contains_key(attempt_id)
+        {
+            self.composer.forget_prompt_probe(
+                self.commands.as_ref(),
+                self.conversation_client_id.is_some(),
+                attempt_id,
+            );
+        }
     }
 
     pub(super) fn add_unique_inline_usage(

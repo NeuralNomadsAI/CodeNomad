@@ -266,11 +266,8 @@ pub(in crate::composer) fn keep_unconfirmed_draft(s: &mut State, id: &str, tx: &
 }
 
 fn forget_prompt_check(s: &mut State, id: &str) {
-    if s.composer.idle_prompt_proofs.remove(id).is_some()
-        && let Some(commands) = &s.commands
-    {
-        let _ = commands.try_send(crate::transport::Command::ForgetPrompt(id.into()));
-    }
+    s.composer
+        .forget_prompt_probe(s.commands.as_ref(), s.conversation_client_id.is_some(), id);
 }
 
 pub fn settle_pending(s: &mut State, outcome: PromptOutcome) {
@@ -295,7 +292,12 @@ pub(crate) fn confirm_unconfirmed_id(s: &mut State, attempt_id: &str) -> bool {
         s.composer
             .confirm_unconfirmed_matching(&mut s.draft, attempt_id);
     }
-    let had_workspace = s.workspace.is_some() && (had_local || workspace::has_unconfirmed(s));
+    let had_workspace = s.workspace.is_some()
+        && (had_local
+            || workspace::has_unconfirmed(s)
+                && workspace::pending_prompt_ids(s)
+                    .iter()
+                    .any(|id| id == attempt_id));
     if had_workspace {
         workspace::confirm_unconfirmed(s, attempt_id);
         workspace::capture(s);

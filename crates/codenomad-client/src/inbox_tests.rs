@@ -132,6 +132,7 @@ struct FixtureState {
     mutations: Vec<(String, String, Value)>,
     sse_queue: VecDeque<String>,
     drop_sse: bool,
+    sse_unavailable: bool,
     sse_connections: usize,
     older_cursor: Option<Value>,
     newer_cursor: Option<Value>,
@@ -159,6 +160,7 @@ impl FixtureState {
             mutations: Vec::new(),
             sse_queue: VecDeque::new(),
             drop_sse: false,
+            sse_unavailable: false,
             sse_connections: 0,
             older_cursor: None,
             newer_cursor: None,
@@ -269,6 +271,10 @@ fn serve_socket(
         return;
     }
     if path.starts_with("/api/events") {
+        if state.lock().unwrap().sse_unavailable {
+            let _ = socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
         let header =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
         if socket.write_all(header.as_bytes()).is_err() {
@@ -650,7 +656,8 @@ fn reconnect_rechecks_unresolved_restored_prompt_after_probe_errors() {
             .unwrap();
         tokio::time::timeout(Duration::from_secs(12), async {
             let mut failures = 0;
-            while failures < 4 {
+            // After the third failure the next scheduled check is eight seconds away.
+            while failures < 3 {
                 if matches!(
                     events.recv().await.unwrap(),
                     Event::PromptIdle { proof: None, .. }
@@ -678,6 +685,136 @@ fn reconnect_rechecks_unresolved_restored_prompt_after_probe_errors() {
         .await
         .unwrap();
         assert!(server.state.lock().unwrap().sse_connections >= 2);
+        commands.send(Command::Close).await.unwrap();
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn http_poll_proves_idle_for_unconfirmed_send_during_sse_outage() {
+    run(async {
+        let mut initial = FixtureState::new(vec![], vec![]);
+        initial.running = false;
+        let server = LoopbackServer::start(initial);
+        let backend = server.backend();
+        backend.attest_server().await.unwrap();
+        let (output, events) = bounded(64);
+        let (commands, input) = bounded(8);
+        let task = tokio::spawn(recovery::run(backend, output, input, Arc::new(|| {})));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(events.recv().await.unwrap(), Event::Sync(_)) {}
+        })
+        .await
+        .unwrap();
+        {
+            let mut state = server.state.lock().unwrap();
+            state.inbox_status = 502;
+            state.sse_unavailable = true;
+            state.drop_sse = true;
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(events.recv().await.unwrap(), Event::ConnectionLost) {}
+        })
+        .await
+        .unwrap();
+        commands
+            .send(Command::Prompt(crate::prompt::Prompt {
+                id: Some("msg_attempt".into()),
+                text: "send once".into(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let mut unresolved = false;
+        let mut failed_read = false;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !(unresolved && failed_read) {
+                match events.recv().await.unwrap() {
+                    Event::PromptAcknowledged { attempted, outcome }
+                        if attempted == "msg_attempt" =>
+                    {
+                        assert!(matches!(
+                            outcome,
+                            crate::transport::PromptOutcome::Unconfirmed
+                        ));
+                        unresolved = true;
+                    }
+                    Event::PromptIdle { id, proof: None } if id == "msg_attempt" => {
+                        failed_read = true
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        server.state.lock().unwrap().inbox_status = 200;
+        current_idle_proof(&events).await;
+        {
+            let state = server.state.lock().unwrap();
+            assert_eq!(state.sse_connections, 1, "the event stream never reopened");
+            assert_eq!(state.mutations.len(), 1);
+        }
+        commands.send(Command::Close).await.unwrap();
+        task.await.unwrap().unwrap();
+    });
+}
+
+async fn current_idle_proof(events: &crate::Receiver<Event>) -> crate::recovery::IdlePromptProof {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::PromptIdle {
+                id,
+                proof: Some(proof),
+            } = events.recv().await.unwrap()
+                && id == "msg_attempt"
+                && proof.is_current()
+            {
+                break proof;
+            }
+        }
+    })
+    .await
+    .expect("fresh idle evidence")
+}
+
+#[test]
+fn http_poll_refreshes_idle_proof_after_revert_changes_while_connected() {
+    run(async {
+        let mut initial = FixtureState::new(vec![], vec![]);
+        initial.running = false;
+        let server = LoopbackServer::start(initial);
+        let (output, events) = bounded(64);
+        let (commands, input) = bounded(8);
+        let task = tokio::spawn(recovery::run(
+            server.backend(),
+            output,
+            input,
+            Arc::new(|| {}),
+        ));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(events.recv().await.unwrap(), Event::Sync(_)) {}
+        })
+        .await
+        .unwrap();
+        commands
+            .send(Command::ObservePrompts(vec!["msg_attempt".into()]))
+            .await
+            .unwrap();
+        let mut proof = current_idle_proof(&events).await;
+        for kind in ["session.revert.staged", "session.revert.cleared"] {
+            server.state.lock().unwrap().emit_native(json!({
+                "type": kind, "data": {"sessionID": "ses", "messageID": "older"}
+            }));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !matches!(events.recv().await.unwrap(), Event::RevertChanged) {}
+            })
+            .await
+            .unwrap();
+            assert!(!proof.is_current());
+            proof = current_idle_proof(&events).await;
+        }
+        assert_eq!(server.state.lock().unwrap().sse_connections, 1);
         commands.send(Command::Close).await.unwrap();
         task.await.unwrap().unwrap();
     });

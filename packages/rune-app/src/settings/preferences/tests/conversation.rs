@@ -801,24 +801,6 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
         );
         assert!(runtime.find("direct-recovery-dialog").is_none());
         assert_eq!(runtime.state.draft.text, "refused prompt");
-        let resumed_meta = request(&listener).await;
-        assert_eq!(resumed_meta.first, "GET /api/meta HTTP/1.1");
-        resumed_meta
-            .reply(200, json!({"apiContract":1,"serverId":"fixture-profile"}))
-            .await;
-        let mut resumed = request(&listener).await;
-        assert!(resumed.first.starts_with("GET /api/events?"));
-        assert!(
-            resumed
-                .headers
-                .to_ascii_lowercase()
-                .contains("\r\ncookie: fixture=renewed\r\n")
-        );
-        resumed
-            .socket
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
-            .await
-            .unwrap();
         let next_reader_request = || async {
             loop {
                 let req = request(&listener).await;
@@ -833,6 +815,24 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
                 }
             }
         };
+        let resumed_meta = next_reader_request().await;
+        assert_eq!(resumed_meta.first, "GET /api/meta HTTP/1.1");
+        resumed_meta
+            .reply(200, json!({"apiContract":1,"serverId":"fixture-profile"}))
+            .await;
+        let mut resumed = next_reader_request().await;
+        assert!(resumed.first.starts_with("GET /api/events?"));
+        assert!(
+            resumed
+                .headers
+                .to_ascii_lowercase()
+                .contains("\r\ncookie: fixture=renewed\r\n")
+        );
+        resumed
+            .socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            .await
+            .unwrap();
         let history = next_reader_request().await;
         assert_eq!(
             history.body,

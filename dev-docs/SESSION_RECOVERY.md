@@ -88,11 +88,13 @@ An unconfirmed Rune prompt keeps its draft and exact attempt ID in the window sn
 checks the owned native inbox and exact message independently of the transcript reader.
 A matching user input or a definitive dispatch acknowledgement settles the receipt.
 Missing input stays uncertain: a write may be delayed or its rows may have been reverted.
-Rune retries unresolved receipts on reconnect. An authoritative empty match in the inbox,
+Rune checks unresolved receipts over HTTP with backoff, including during an event-stream
+outage, and checks immediately on reconnect. An authoritative empty match in the inbox,
 an exact message-not-found response and a fresh idle session read enable **Keep as draft**
 after the source Rune transport can no longer issue the send. It preserves draft text and
 attachments and performs no native write. Only a new Send submits the draft. An exact native
-session-not-found response also retires archived receipts in the owning project.
+session-not-found response also retires archived receipts, including when the owning
+project tab closes before the response arrives.
 
 ## Limits
 

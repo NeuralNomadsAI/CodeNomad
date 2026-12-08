@@ -1,6 +1,63 @@
 use super::*;
 
 #[test]
+fn exact_deletion_retires_archived_receipt_after_last_project_tab_closes() {
+    let mut state = draft_state();
+    let launcher = state.screen.launcher().unwrap();
+    let connection_generation = launcher.connection_generation;
+    let backend_base = launcher.connection.as_ref().unwrap().base.clone();
+    let mut archived = closed("ses_voice_deleted", "");
+    archived.active_session_id = None;
+    archived.drafts.clear();
+    archived.view.archived_for_prompt_receipts = true;
+    let id = "ses_voice_deleted";
+    for session in std::iter::once(id.to_owned()).chain(
+        (1..crate::workspace::state::MAX_UNCONFIRMED_LOCKS).map(|i| format!("ses_voice_{i}")),
+    ) {
+        archived.view.pending_prompts.insert(
+            session.clone(),
+            crate::workspace::SavedPrompt {
+                id: format!("msg_{session}"),
+                draft_fingerprint: None,
+            },
+        );
+    }
+    let scope = crate::workspace::state::ProjectScope::from_workspace(&archived);
+    let mut ui = Ui::new();
+    ui.hydrate(crate::workspace::Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![Tab::Blank, Tab::Workspace(archived)],
+        active: Some(0),
+    });
+    ui.restored_draft_in_flight
+        .push((scope.clone(), id.into(), connection_generation));
+    ui.restored_draft_checks
+        .0
+        .try_send(crate::workspace::state::drafts::RestoredProbeResult {
+            scope,
+            id: id.into(),
+            connection_generation,
+            backend_base,
+            started_epoch: 0,
+            absence: Some(Some(codenomad_client::catalog::SessionAbsence::NotFound)),
+        })
+        .unwrap();
+    state.workspace = Some(ui);
+
+    assert!(crate::workspace::prompt_receipts_full(&state));
+    assert!(crate::workspace::state::drafts::poll_restored_draft_checks(
+        &mut state
+    ));
+    assert!(!crate::workspace::prompt_receipts_full(&state));
+    let archived = &state.workspace.as_ref().unwrap().closed[0];
+    assert!(!archived.view.pending_prompts.contains_key(id));
+    assert!(archived.view.pending_prompts.contains_key("ses_voice_1"));
+}
+
+#[test]
 fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
     let mut tx = rune::Tx::default();
 

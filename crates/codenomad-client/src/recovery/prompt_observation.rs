@@ -41,8 +41,6 @@ impl IdlePromptProof {
     #[cfg(feature = "test-support")]
     pub fn fixture_idle(backend: &Backend) -> (Self, Sender<()>) {
         let wire = Arc::new(stream::State::default());
-        wire.alive.store(true, SeqCst);
-        wire.upstream.store(true, SeqCst);
         let (sender, stopped) = crate::bounded(1);
         (Self::capture(backend, &wire, &stopped), sender)
     }
@@ -61,9 +59,10 @@ impl IdlePromptProof {
     pub fn is_current(&self) -> bool {
         !self.stopped.is_closed()
             && self.fence.is_current()
-            && self.wire.history_current(self.history)
+            && !self.wire.placement_closed()
+            && self.wire.history_revision.load(SeqCst) == self.history
             && self.wire.execution_revision.load(SeqCst) == self.execution
-            && self.wire.inbox.is_admissible(self.inbox)
+            && self.wire.inbox.capture() == self.inbox
     }
 }
 
@@ -149,10 +148,6 @@ impl Checks {
         self.pending.lock().unwrap().remove(id);
     }
 
-    pub fn pause(&mut self) {
-        self.cancel = None;
-    }
-
     pub fn restart(
         &mut self,
         backend: &Backend,
@@ -160,9 +155,11 @@ impl Checks {
         out: &Sender<Event>,
         wake: &Wake,
     ) {
-        self.pause();
-        let attempts = self.pending.lock().unwrap().clone();
-        if attempts.is_empty() || !valid_id(&backend.workspace) || !valid_id(&backend.session) {
+        self.cancel = None;
+        if self.pending.lock().unwrap().is_empty()
+            || !valid_id(&backend.workspace)
+            || !valid_id(&backend.session)
+        {
             return;
         }
         let (cancel, stopped) = crate::bounded(1);
@@ -175,7 +172,7 @@ impl Checks {
             self.pending.clone(),
         );
         runtime::spawn(async move {
-            let check = run(backend, wire, &out, wake, pending, &stopped, attempts);
+            let check = run(backend, wire, &out, wake, pending, &stopped);
             runtime::until_closed(
                 &out,
                 futures_lite::future::or(check, async {
@@ -194,11 +191,25 @@ async fn run(
     wake: Wake,
     pending: Arc<Mutex<BTreeSet<String>>>,
     stopped: &Receiver<()>,
-    mut attempts: BTreeSet<String>,
 ) {
-    let mut delay = Duration::from_secs(1);
-    for _ in 0..4 {
-        let mut retry = BTreeSet::new();
+    let mut delay = Duration::from_secs(2);
+    loop {
+        let attempts = pending.lock().unwrap().clone();
+        if attempts.is_empty() || backend.client.server_identity_mismatch() {
+            return;
+        }
+        // HTTP remains available during an SSE outage. Verify the pinned server over HTTP
+        // before granting authority to a read taken after a transport drop.
+        if backend.client.has_unattested_stream_drop()
+            && !matches!(
+                runtime::timeout(READ_DEADLINE, backend.attest_server()).await,
+                Some(Ok(_))
+            )
+        {
+            runtime::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(30));
+            continue;
+        }
         for id in attempts {
             if !pending.lock().unwrap().contains(&id) || backend.client.server_identity_mismatch() {
                 continue;
@@ -226,23 +237,13 @@ async fn run(
                 )
                 .await;
             } else {
-                publish(
-                    out,
-                    &wake,
-                    Event::PromptIdle {
-                        id: id.clone(),
-                        proof: None,
-                    },
-                )
-                .await;
-                retry.insert(id);
+                publish(out, &wake, Event::PromptIdle { id, proof: None }).await;
             }
         }
-        if retry.is_empty() {
+        if pending.lock().unwrap().is_empty() {
             break;
         }
-        attempts = retry;
         runtime::sleep(delay).await;
-        delay *= 2;
+        delay = (delay * 2).min(Duration::from_secs(30));
     }
 }

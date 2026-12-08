@@ -417,6 +417,19 @@ impl Owner {
         }
     }
 
+    pub(crate) fn forget_prompt_probe(
+        &mut self,
+        commands: Option<&codenomad_client::Sender<Command>>,
+        attached: bool,
+        id: &str,
+    ) {
+        if (self.idle_prompt_proofs.remove(id).is_some() || attached)
+            && let Some(commands) = commands
+        {
+            let _ = commands.try_send(Command::ForgetPrompt(id.into()));
+        }
+    }
+
     pub(crate) fn remove_unconfirmed_row(
         &mut self,
         messages: &mut Vec<crate::history::Row>,

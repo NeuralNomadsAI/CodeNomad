@@ -598,17 +598,33 @@ pub(in crate::workspace::state) fn poll_restored_draft_checks(s: &mut State) -> 
             let revision = s.workspace.as_ref().map(|ui| ui.revision);
             changed |= recover_missing_session_draft_in(s, Some(idx), &id);
             changed |= revision != s.workspace.as_ref().map(|ui| ui.revision);
-        } else if let Some(ui) = &mut s.workspace
-            && !ui
+        } else if let Some(ui) = &mut s.workspace {
+            // Exact deletion settles the receipt even when draft recovery has no destination yet.
+            ui.forget_closed_unconfirmed_for_scope(&scope, &id);
+            let mut updated = false;
+            for (index, archived) in ui.closed.iter_mut().enumerate() {
+                if scope.matches(archived) {
+                    updated |= archived.view.pending_prompts.remove(&id).is_some();
+                    if let Some(attempts) = ui.closed_unconfirmed_attempts.get_mut(index) {
+                        attempts.remove(&id);
+                    }
+                }
+            }
+            if !ui
                 .closed_pending_deleted
                 .iter()
                 .any(|(existing_scope, existing_id)| {
                     existing_scope.same_scope(&scope) && existing_id == &id
                 })
-        {
-            ui.closed_pending_deleted.push((scope, id));
-            ui.changed();
-            ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
+            {
+                ui.closed_pending_deleted.push((scope, id));
+                updated = true;
+            }
+            if updated {
+                ui.changed();
+                ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
+                changed = true;
+            }
         }
     }
     pump_restored_draft_probes(s);

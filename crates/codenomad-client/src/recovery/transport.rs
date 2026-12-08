@@ -599,7 +599,6 @@ pub(crate) async fn run_with_reading_fenced(
                 prompt_checks.restart(&backend, &wire, &out, &wake);
             }
             Some(Input::Closed(e)) if e == epoch => {
-                prompt_checks.pause();
                 reader.initial_window = None;
                 ReadingLane::invalidate_connection(reading);
                 stream_gap = opened && attempts == 0;
@@ -638,7 +637,6 @@ pub(crate) async fn run_with_reading_fenced(
                 return Ok(());
             }
             Some(Input::Unavailable(e, mark)) if e == epoch => {
-                prompt_checks.pause();
                 reader.initial_window = None;
                 upstream_gap = true;
                 // Upstream SSE unavailability over an open backend SSE stream is always a stream gap,
@@ -721,9 +719,8 @@ pub(crate) async fn run_with_reading_fenced(
                 reader.schedule_inbox_sync(Duration::ZERO);
                 if connection_closed {
                     retry = Some(Instant::now());
-                } else if opened && !upstream_gap {
-                    prompt_checks.restart(&backend, &wire, &out, &wake);
                 }
+                prompt_checks.restart(&backend, &wire, &out, &wake);
                 publish(&out, &wake, Event::Reconnecting).await;
             }
             Some(Input::Command(
@@ -999,9 +996,7 @@ pub(crate) async fn run_with_reading_fenced(
             }
             Some(Input::Command(Command::ObservePrompts(ids))) => {
                 prompt_checks.add(ids);
-                if opened && !upstream_gap {
-                    prompt_checks.restart(&backend, &wire, &out, &wake);
-                }
+                prompt_checks.restart(&backend, &wire, &out, &wake);
             }
             Some(Input::Command(Command::ForgetPrompt(id))) => prompt_checks.forget(&id),
             Some(Input::Command(Command::Prompt(prompt))) => {
@@ -1090,9 +1085,7 @@ pub(crate) async fn run_with_reading_fenced(
                 .await;
                 if unconfirmed {
                     prompt_checks.add([id.clone()]);
-                    if opened && !upstream_gap {
-                        prompt_checks.restart(&backend, &wire, &out, &wake);
-                    }
+                    prompt_checks.restart(&backend, &wire, &out, &wake);
                 }
             }
             Some(Input::Native(e, v, mark, native)) if e == epoch => {
@@ -1104,21 +1097,6 @@ pub(crate) async fn run_with_reading_fenced(
                 }
                 let _applied = AdvanceApplied(&wire.inbox, mark);
                 let kind = native["type"].as_str().unwrap_or_default();
-                if (kind.starts_with("session.inbox.")
-                    || matches!(
-                        kind,
-                        "session.execution.succeeded"
-                            | "session.execution.failed"
-                            | "session.execution.interrupted"
-                            | "session.idle"
-                            | "session.revert.committed"
-                    ))
-                    && native["data"]["sessionID"] == backend.session
-                    && opened
-                    && !upstream_gap
-                {
-                    prompt_checks.restart(&backend, &wire, &out, &wake);
-                }
                 if matches!(kind, "session.shell.started" | "session.shell.ended")
                     && native["data"]["sessionID"] == backend.session
                     && (!reader.active_reader
