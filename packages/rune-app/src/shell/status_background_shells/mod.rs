@@ -21,6 +21,10 @@ use rune_theme_codenomad::{
 };
 
 const BG_SHELLS_INFO_KEY: &str = "background-processes";
+/// Re-list cadence while a shell runs, so its exit shows and releases the wake lock.
+const RUNNING_REFRESH_SECS: f64 = 10.0;
+/// Consecutive failed inventory reads after which the panel stops vouching for running shells.
+const MAX_WATCH_FAILURES: u8 = 3;
 
 type ReadFlight = (Sender<()>, Receiver<BackgroundShellsListOutcome>);
 
@@ -35,6 +39,10 @@ pub(crate) struct BackgroundShellsPanel {
     pub(crate) failed: bool,
     pub(crate) unsupported: bool,
     was_running: bool,
+    /// A conversation just went idle: list shells once even with the panel hidden.
+    watch_idle: bool,
+    next_refresh_at: Option<f64>,
+    failures: u8,
     read: Option<ReadFlight>,
     removing: Vec<(String, Receiver<Result<(), ()>>)>,
     workspace_items: Vec<ShellInfo>,
@@ -57,6 +65,9 @@ impl Default for BackgroundShellsPanel {
             failed: false,
             unsupported: false,
             was_running: false,
+            watch_idle: false,
+            next_refresh_at: None,
+            failures: 0,
             read: None,
             removing: Vec::new(),
             workspace_items: Vec::new(),
@@ -94,6 +105,8 @@ impl BackgroundShellsPanel {
             self.confirm_remove_id = None;
             self.output_dialog = None;
             self.dirty = true;
+            // Another conversation of the folder may have started a shell meanwhile.
+            self.start_watch();
         } else {
             self.bind(backend);
         }
@@ -122,6 +135,7 @@ impl BackgroundShellsPanel {
         let visible = self.visible;
         let expanded = self.expanded;
         if !self.same_scope(backend) {
+            // A newly bound project checks once for shells already running.
             *self = Self {
                 backend: Some(backend.clone()),
                 directory: backend.session_directory.clone(),
@@ -129,12 +143,14 @@ impl BackgroundShellsPanel {
                 visible,
                 expanded,
                 dirty: true,
+                watch_idle: true,
                 ..Self::default()
             };
         } else if self.backend.is_none() {
             self.backend = Some(backend.clone());
             self.directory = backend.session_directory.clone();
             self.dirty = true;
+            self.start_watch();
         }
     }
 
@@ -148,6 +164,12 @@ impl BackgroundShellsPanel {
         if self.online != online {
             self.online = online;
             self.dirty = true;
+            // Reconnecting checks once for shells that kept running, panel shown or not.
+            if online {
+                self.start_watch();
+            } else {
+                self.watch_idle = false;
+            }
             if !online {
                 self.read = None;
                 self.loading = false;
@@ -178,13 +200,47 @@ impl BackgroundShellsPanel {
         self.invalidate();
     }
 
+    /// Whether a background shell of this workspace still runs: work that keeps the computer awake.
+    pub(crate) fn has_running(&self) -> bool {
+        // Offline rows, or rows no read could confirm lately, are only a display cache.
+        self.online
+            && self.failures < MAX_WATCH_FAILURES
+            && self
+                .workspace_items
+                .iter()
+                .any(|shell| shell.status == "running")
+    }
+
+    /// Whether an inventory read can run at all: a supported server and a selected conversation.
+    fn can_watch(&self) -> bool {
+        self.supported()
+            && self
+                .backend
+                .as_ref()
+                .is_some_and(|backend| !backend.session.trim().is_empty())
+    }
+
+    /// Starts a hidden check with a fresh failure budget.
+    fn start_watch(&mut self) {
+        self.watch_idle = true;
+        self.failures = 0;
+    }
+
+    /// Wake-lock work: a running shell, or the pending check after a conversation went idle,
+    /// so the lock passes from the conversation to its shell without a gap.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn keeps_awake(&self) -> bool {
+        self.has_running() || (self.online && self.watch_idle && self.can_watch())
+    }
+
     pub(crate) fn show(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
             if visible {
                 self.dirty = true;
             } else {
-                self.read = None;
+                // A running shell is still watched while hidden; retry the dropped read.
+                self.dirty |= self.read.take().is_some();
                 self.loading = false;
                 self.confirm_remove_id = None;
             }
@@ -194,11 +250,9 @@ impl BackgroundShellsPanel {
     pub(crate) fn toggle_section(&mut self) {
         self.expanded = !self.expanded;
         self.confirm_remove_id = None;
+        // Collapsing keeps an inventory read in flight: the list is still watched.
         if self.expanded {
             self.dirty = true;
-        } else {
-            self.read = None;
-            self.loading = false;
         }
     }
 
@@ -312,6 +366,11 @@ impl BackgroundShellsPanel {
 
         if self.was_running && !running && self.backend.is_some() {
             self.dirty = true;
+            self.start_watch();
+        }
+        // No read can run (no conversation, unsupported server): nothing to wait for.
+        if self.watch_idle && !self.can_watch() {
+            self.watch_idle = false;
         }
         self.was_running = running;
 
@@ -324,6 +383,12 @@ impl BackgroundShellsPanel {
                 BackgroundShellsListOutcome::Ok { directory, shells } => {
                     self.directory = Some(directory);
                     self.workspace_items = shells;
+                    self.failures = 0;
+                    // An idle check queued after this read started still needs its own read.
+                    if !self.dirty {
+                        self.watch_idle = false;
+                    }
+                    self.next_refresh_at = self.has_running().then_some(now + RUNNING_REFRESH_SECS);
                     self.items =
                         Self::filter_for_session(self.backend.as_ref(), &self.workspace_items);
                     self.failed = false;
@@ -333,25 +398,37 @@ impl BackgroundShellsPanel {
                     {
                         self.confirm_remove_id = None;
                     }
-                    if let Some(dialog) = &mut self.output_dialog
-                        && let Some(fresh) = self
-                            .items
+                    if let Some(dialog) = &mut self.output_dialog {
+                        match self
+                            .workspace_items
                             .iter()
                             .find(|item| item.id == dialog.shell.id)
-                            .cloned()
-                    {
-                        dialog.update_shell(fresh);
+                        {
+                            Some(fresh) => dialog.update_shell(fresh.clone()),
+                            // The inventory lists running shells only: a missing one ended.
+                            None => dialog.shell_ended(),
+                        }
                     }
                 }
                 BackgroundShellsListOutcome::Unsupported => {
                     self.unsupported = true;
                     self.failed = false;
+                    self.watch_idle = false;
+                    self.next_refresh_at = None;
                     self.workspace_items.clear();
                     self.items.clear();
                     self.confirm_remove_id = None;
                 }
                 BackgroundShellsListOutcome::Failed => {
                     self.failed = true;
+                    // Keep checking a shell known to run, or the pending idle check, a few
+                    // times; past that neither holds the wake lock.
+                    self.failures = self.failures.saturating_add(1);
+                    if self.failures >= MAX_WATCH_FAILURES {
+                        self.watch_idle = false;
+                    } else if self.has_running() || self.watch_idle {
+                        self.next_refresh_at = Some(now + RUNNING_REFRESH_SECS);
+                    }
                 }
             }
             changed = true;
@@ -401,7 +478,23 @@ impl BackgroundShellsPanel {
             }
         }
 
-        if self.visible
+        if !self.dirty
+            && self.read.is_none()
+            && let Some(due) = self.next_refresh_at
+        {
+            if !self.has_running() && !self.watch_idle {
+                self.next_refresh_at = None;
+            } else if now >= due {
+                self.next_refresh_at = None;
+                self.dirty = true;
+            } else {
+                tx.wake_after(std::time::Duration::from_secs_f64(
+                    (due - now).clamp(0.05, RUNNING_REFRESH_SECS),
+                ));
+            }
+        }
+
+        if (self.visible || self.watch_idle || self.has_running())
             && self.online
             && self.dirty
             && self.supported()

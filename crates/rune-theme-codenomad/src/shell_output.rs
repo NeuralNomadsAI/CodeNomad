@@ -289,16 +289,9 @@ pub fn shell_output_dialog<S: 'static>(
                 .key("shell-output-truncated"),
         );
     }
-    if let Some(err) = error_notice {
-        body = body.child(
-            text(err)
-                .text_role(TextRole::Small)
-                .color(t.color("status-error-fg"))
-                .role("alert")
-                .wrap()
-                .key("shell-output-error"),
-        );
-    } else if loading_notice.is_none() {
+    // A read error keeps the output read so far, and with it the reading position; the alert
+    // follows the output so a window following its end shows it.
+    if loading_notice.is_none() && (error_notice.is_none() || !output_text.is_empty()) {
         let code_body = ansi::code(output_text, true);
         body = body.child(
             col()
@@ -312,6 +305,16 @@ pub fn shell_output_dialog<S: 'static>(
                 .child(code_body),
         );
     }
+    if let Some(err) = error_notice {
+        body = body.child(
+            text(err)
+                .text_role(TextRole::Small)
+                .color(t.color("status-error-fg"))
+                .role("alert")
+                .wrap()
+                .key("shell-output-error"),
+        );
+    }
 
     layer.push(output_window::view(
         "shell-output-dialog",
@@ -322,6 +325,7 @@ pub fn shell_output_dialog<S: 'static>(
         position,
         toolbar_actions,
         body,
+        true,
         on_close,
     ));
 }
