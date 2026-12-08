@@ -756,3 +756,140 @@ fn filters_shells_to_active_session_and_hides_empty_section() {
         assert!(crate::strings::with_locale("en", || view(&s)).is_none());
     });
 }
+
+#[test]
+fn location_moved_clears_stale_shells_and_watches_new_location_for_wake_lock_while_hidden() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_move".into();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = crate::init();
+        s.show_chat();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        // Status panel stays hidden throughout.
+        s.status_services.show(false);
+
+        let mut tx = Tx::default();
+        async fn drain_poll(s: &mut State, now: f64, fallback: Option<&str>, tx: &mut Tx) {
+            for _ in 0..50 {
+                if s.status_services
+                    .background_shells
+                    .poll(now, false, fallback, &s.reads, &s.wake, tx)
+                    && !s.status_services.background_shells.loading
+                {
+                    break;
+                }
+                platform::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+
+        // Initial hidden bind check finds no running shells in /repo.
+        s.status_services.background_shells.poll(
+            0.0,
+            false,
+            Some("/repo"),
+            &s.reads,
+            &s.wake,
+            &mut tx,
+        );
+        let first = http.accept().await;
+        first
+            .reply(
+                200,
+                json!({ "location": { "directory": "/repo" }, "data": [] }),
+            )
+            .await;
+        drain_poll(&mut s, 0.1, Some("/repo"), &mut tx).await;
+        assert!(!s.status_services.background_shells.keeps_awake());
+
+        // Move the conversation to a new Location that already has a running background shell.
+        s.status_services.background_shells.location_moved();
+        assert!(s.status_services.background_shells.items.is_empty());
+        assert!(s.status_services.background_shells.keeps_awake());
+
+        // Hidden poll must resolve the session's new Location, list shells there,
+        // and keep the wake lock while one runs.
+        s.status_services.background_shells.poll(
+            1.0,
+            false,
+            Some("/repo"),
+            &s.reads,
+            &s.wake,
+            &mut tx,
+        );
+        let session_req = http.accept().await;
+        assert!(session_req.header.contains("/api/session/ses_move"));
+        session_req
+            .reply(
+                200,
+                json!({ "data": { "id": "ses_move", "location": { "directory": "/wt-new" } } }),
+            )
+            .await;
+        let moved = http.accept().await;
+        assert!(
+            moved.header.contains("directory=%2Fwt-new"),
+            "expected moved location directory in request: {}",
+            moved.header
+        );
+        moved
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/wt-new" },
+                    "data": [{
+                        "id": "sh_wt",
+                        "command": "npm run dev",
+                        "cwd": "/wt-new",
+                        "shell": "/bin/bash",
+                        "file": "/tmp/sh_wt.log",
+                        "status": "running",
+                        "pid": 99,
+                        "time": { "started": 1700000000000u64 },
+                        "metadata": { "sessionID": "ses_move" }
+                    }]
+                }),
+            )
+            .await;
+        drain_poll(&mut s, 1.1, Some("/repo"), &mut tx).await;
+        assert!(s.status_services.background_shells.has_running());
+        assert!(s.status_services.background_shells.keeps_awake());
+        assert_eq!(s.status_services.background_shells.items.len(), 1);
+
+        // Moving away clears stale shells immediately so old-Location rows are not retained.
+        s.status_services.background_shells.location_moved();
+        assert!(!s.status_services.background_shells.has_running());
+        assert!(s.status_services.background_shells.items.is_empty());
+        assert!(s.status_services.background_shells.keeps_awake());
+
+        // Once the new Location reports empty, wake lock releases.
+        s.status_services.background_shells.poll(
+            2.0,
+            false,
+            Some("/repo"),
+            &s.reads,
+            &s.wake,
+            &mut tx,
+        );
+        let session_req2 = http.accept().await;
+        assert!(session_req2.header.contains("/api/session/ses_move"));
+        session_req2
+            .reply(
+                200,
+                json!({ "data": { "id": "ses_move", "location": { "directory": "/wt-empty" } } }),
+            )
+            .await;
+        let empty = http.accept().await;
+        assert!(empty.header.contains("directory=%2Fwt-empty"));
+        empty
+            .reply(
+                200,
+                json!({ "location": { "directory": "/wt-empty" }, "data": [] }),
+            )
+            .await;
+        drain_poll(&mut s, 2.1, Some("/repo"), &mut tx).await;
+        assert!(!s.status_services.background_shells.keeps_awake());
+    });
+}
