@@ -589,11 +589,12 @@ async fn read(
         if !current() {
             return Err(Err(Refusal::Unavailable));
         }
-        select_expected(&failed)
+        Ok((select_expected(&failed)?, failed))
     };
 
     let activated = !warm_cache().is_warm(&endpoint, &bootstrap);
-    let mut expected = if activated { activate_bootstrap().await? } else { select_expected(&[])? };
+    let (mut expected, mut activation_failed) =
+        if activated { activate_bootstrap().await? } else { (select_expected(&[])?, Vec::new()) };
 
     let fetch_snapshot = |dirs: &[String]| {
         let payload = json!({"directories": dirs});
@@ -635,7 +636,9 @@ async fn read(
             let retried = if !activated {
                 // A previously warm bootstrap may have been evicted while idle; activate once and retry.
                 warm_cache().clear_warm(&endpoint, &bootstrap);
-                expected = activate_bootstrap().await?;
+                let (next_expected, next_failed) = activate_bootstrap().await?;
+                expected = next_expected;
+                activation_failed = next_failed;
                 let retried = fetch_snapshot(&expected).await?;
                 match is_absent_rpc(retried).await? {
                     Ok(ok) => Some(ok),
@@ -649,7 +652,6 @@ async fn read(
                 Some(ok) => ok,
                 None => {
                     assert_origin().await?;
-                    revalidate().await;
                     if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false) {
                         return Err(Err(Refusal::Unavailable));
                     }
@@ -728,6 +730,11 @@ async fn read(
     let mut failed = revalidate().await;
     if !current() {
         return Err(Err(Refusal::Unavailable));
+    }
+    for (directory, reason) in activation_failed {
+        if !failed.iter().any(|(f, _)| *f == directory) {
+            failed.push((directory, reason));
+        }
     }
     if placement_failed.is_empty() && failed.is_empty() {
         warm_cache().mark_supported(&endpoint, true, Some(&bootstrap));
@@ -1194,5 +1201,236 @@ mod tests {
             0,
             "activate_bootstrap must never redirect /api/plugin polls to a replacement endpoint"
         );
+    }
+
+    #[tokio::test]
+    async fn transient_activation_revalidation_failure_reports_directory_error_and_skips_warm_cache() {
+        use axum::{
+            Router,
+            extract::State as AxState,
+            routing::{get, post},
+        };
+
+        let base = dunce::canonicalize(crate::shared::test_dir("pending-activation-reval")).unwrap();
+        let repo = base.join("repo");
+        let wt = base.join("wt");
+        std::fs::create_dir_all(&repo).unwrap();
+        assert_eq!(crate::git::run(&repo, &["init", "--quiet"], 4096).await.unwrap().code, 0);
+        assert_eq!(crate::git::run(&repo, &["config", "user.email", "test@example.com"], 4096).await.unwrap().code, 0);
+        assert_eq!(crate::git::run(&repo, &["config", "user.name", "Test"], 4096).await.unwrap().code, 0);
+        assert_eq!(crate::git::run(&repo, &["commit", "--allow-empty", "-m", "init"], 4096).await.unwrap().code, 0);
+        assert_eq!(
+            crate::git::run(&repo, &["worktree", "add", "--quiet", wt.to_str().unwrap(), "-b", "wt-branch"], 4096)
+                .await
+                .unwrap()
+                .code,
+            0
+        );
+        let repo = dunce::canonicalize(&repo).unwrap();
+        let wt = dunce::canonicalize(&wt).unwrap();
+        let repo_str = repo.to_string_lossy().into_owned();
+        let wt_str = wt.to_string_lossy().into_owned();
+        let wt_git = wt.join(".git");
+        let wt_git_hidden = wt.join(".git.hidden");
+
+        struct FakeState {
+            hide_on_plugin: bool,
+            fail_snapshot_once: bool,
+            snapshot_dirs: Vec<Vec<String>>,
+        }
+        let st = Arc::new(Mutex::new(FakeState {
+            hide_on_plugin: true,
+            fail_snapshot_once: false,
+            snapshot_dirs: Vec::new(),
+        }));
+
+        let router = Router::new()
+            .route(
+                "/api/location",
+                get({
+                    let repo_str = repo_str.clone();
+                    move |axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| {
+                        let repo_str = repo_str.clone();
+                        let requested = q.get("location[directory]").cloned().unwrap_or_else(|| repo_str.clone());
+                        async move {
+                            Json(json!({
+                                "directory": requested,
+                                "project": { "id": "project_test", "directory": repo_str, "canonical": repo_str }
+                            }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/worktree",
+                get({
+                    let (repo_str, wt_str) = (repo_str.clone(), wt_str.clone());
+                    move || {
+                        let (repo_str, wt_str) = (repo_str.clone(), wt_str.clone());
+                        async move { Json(json!([{ "directory": repo_str }, { "directory": wt_str }])) }
+                    }
+                }),
+            )
+            .route("/api/worktree/refresh", post(|| async { Status::NO_CONTENT }))
+            .route(
+                "/api/plugin",
+                get({
+                    let (repo_str, wt_git, wt_git_hidden) = (repo_str.clone(), wt_git.clone(), wt_git_hidden.clone());
+                    move |AxState(st): AxState<Arc<Mutex<FakeState>>>| {
+                        let (repo_str, wt_git, wt_git_hidden) =
+                            (repo_str.clone(), wt_git.clone(), wt_git_hidden.clone());
+                        async move {
+                            if st.lock().unwrap().hide_on_plugin && wt_git.exists() {
+                                std::fs::rename(&wt_git, &wt_git_hidden).unwrap();
+                            }
+                            Json(json!({
+                                "location": { "directory": repo_str },
+                                "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "active" } }]
+                            }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/rpc/codenomad.pending-requests/snapshot",
+                post({
+                    let (repo_str, wt_git, wt_git_hidden) = (repo_str.clone(), wt_git.clone(), wt_git_hidden.clone());
+                    move |AxState(st): AxState<Arc<Mutex<FakeState>>>, Json(body): Json<Value>| {
+                        let (repo_str, wt_git, wt_git_hidden) =
+                            (repo_str.clone(), wt_git.clone(), wt_git_hidden.clone());
+                        async move {
+                            let dirs: Vec<String> = body["input"]["directories"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|v| v.as_str().unwrap().to_owned())
+                                .collect();
+                            let mut g = st.lock().unwrap();
+                            g.snapshot_dirs.push(dirs.clone());
+                            if g.fail_snapshot_once {
+                                g.fail_snapshot_once = false;
+                                return (
+                                    Status::BAD_REQUEST,
+                                    Json(json!({
+                                        "_tag": "RpcError",
+                                        "type": "rpc.unavailable",
+                                        "message": "Cold location"
+                                    })),
+                                );
+                            }
+                            if wt_git_hidden.exists() {
+                                std::fs::rename(&wt_git_hidden, &wt_git).unwrap();
+                            }
+                            let data: Vec<Value> = dirs
+                                .iter()
+                                .map(|d| {
+                                    json!({
+                                        "directory": d,
+                                        "status": "complete",
+                                        "locations": [{
+                                            "location": { "directory": d },
+                                            "permissions": [],
+                                            "forms": []
+                                        }]
+                                    })
+                                })
+                                .collect();
+                            (Status::OK, Json(json!({ "output": { "originDirectory": repo_str, "data": data } })))
+                        }
+                    }
+                }),
+            )
+            .with_state(st.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            base.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            base.clone(),
+            base.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(addr),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+        let wid = uuid::Uuid::new_v4();
+        let ws = Workspace {
+            id: wid,
+            request_id: None,
+            path: repo.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": repo_str }),
+            temporary: None,
+        };
+        app.inner.lock().unwrap().workspaces.push(ws.clone());
+        let ep = app.native.endpoint().unwrap();
+        let submitted = vec![repo_str.clone(), wt_str.clone()];
+        let deadline = || tokio::time::Instant::now() + SNAPSHOT_TIMEOUT;
+
+        // 1. Cold activation: wt fails activate_bootstrap revalidate, then recovers before final revalidate.
+        let cold = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(cold["supported"], true);
+        let cold_dirs = cold["directories"].as_array().unwrap();
+        assert_eq!(cold_dirs.len(), 2, "submitted worktree must not be dropped: {cold}");
+        assert!(cold_dirs.iter().any(|d| d["directory"] == repo_str && d["status"] == "ok"));
+        assert!(
+            cold_dirs.iter().any(|d| d["directory"] == wt_str && d["status"] == "error" && d["reason"] == "changed"),
+            "transient activation failure must be reported as error: {cold}"
+        );
+        assert!(!warm_cache().is_warm(&ep, &repo_str), "incomplete activation must not warm bootstrap cache");
+
+        // 2. Warm bootstrap succeeds cleanly when nothing fails, warming the cache.
+        st.lock().unwrap().hide_on_plugin = false;
+        let warm = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(warm["supported"], true);
+        assert!(warm_cache().is_warm(&ep, &repo_str));
+
+        // 3. Evicted warm bootstrap retries activation; transient failure on retry is also carried forward.
+        {
+            let mut g = st.lock().unwrap();
+            g.hide_on_plugin = true;
+            g.fail_snapshot_once = true;
+        }
+        let retried = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(retried["supported"], true);
+        let retried_dirs = retried["directories"].as_array().unwrap();
+        assert_eq!(retried_dirs.len(), 2, "submitted worktree must not be dropped on retry: {retried}");
+        assert!(
+            retried_dirs.iter().any(|d| d["directory"] == wt_str && d["status"] == "error" && d["reason"] == "changed"),
+            "transient retry activation failure must be reported as error: {retried}"
+        );
+        assert!(!warm_cache().is_warm(&ep, &repo_str), "incomplete retry activation must not warm bootstrap cache");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
