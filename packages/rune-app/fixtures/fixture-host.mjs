@@ -138,11 +138,11 @@ export function launchRustFixture(binary,args,options){
   return launchFixture(binary,launch.args,{...options,env:launch.env})
 }
 
-export async function signInFixture(origin,password,targetPid){
+export async function signInFixture(origin,password,targetPid,{connections}={}){
   assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
   assert(Number.isSafeInteger(targetPid)&&targetPid>0,'Attested target PID is required for signInFixture')
   const port=Number(new URL(origin).port)
-  const attested=createAttestedFetch(origin,port,targetPid)
+  const attested=createAttestedFetch(origin,port,targetPid,{connections})
   try{
     const unauth=await attested(`${origin}/api/workspaces`,{signal:AbortSignal.timeout(15000)})
     assert.equal(unauth.status,401,'Workspace inventory requires authentication')
