@@ -24,9 +24,9 @@
 
 ## UI and extensions
 
-- [Rune application](RUNE.md): code style, UI rules, crate ownership, module contracts and platform qualification for `codenomad-rune`.
+- [Rune application](RUNE.md): code style, UI rules, crate ownership and module contracts for `codenomad-rune`.
 - [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
-- [Rune switchover and rollback](RUNE_SWITCHOVER.md): branch topology (`main`, `dev`, `legacy`), pre-cutover gates, coexistence and final cutover steps, and rollback procedure.
+- [Rune release workflow](RUNE_SWITCHOVER.md): development, preview and stable release branches and verification.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
@@ -36,7 +36,7 @@
 - [Keyboard shortcuts](HOTKEYS.md): the shortcut catalog, recording and dispatch.
 - [Provider accounts](PROVIDER_ACCOUNTS.md): native account selection, usage credentials and bounded quota/rotation policy.
 - [Plugin controls](PLUGIN_CONTROLS.md): adding and removing plugin sources, explicit Global/Project activation, versions and native package check/update.
-- [OpenCode integrations](OPENCODE_INTEGRATIONS.md): the integration marker, catalog and RPC contract, its parity with the vendored specification, and the fake registry and integration fixtures.
+- [OpenCode integrations](OPENCODE_INTEGRATIONS.md): package recognition, catalog and RPC validation, installation, native host attachment, and [Rust HTTP tests with a mock daemon](../packages/server-rs/src/integrations/tests/mod.rs).
 - [Panel extensions](PANEL_EXTENSIONS.md): distribution, trust, consent and sandbox/API boundaries.
 - [Palette sources](PALETTE_SOURCES.md): color provenance and validation.
 

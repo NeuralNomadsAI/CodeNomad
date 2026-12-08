@@ -1,8 +1,7 @@
 //! Bounded HTTP mutations for Git discard and commit amend on CodeNomad's owned worktrees.
 use crate::{
     backend::{Backend, OversizedResponse, read_json_limited},
-    files::relative,
-    git::{GitError, Refusal},
+    git::{GitError, Refusal, exact_path},
     history::{Result, valid_id},
 };
 use reqwest::{RequestBuilder, Url};
@@ -21,13 +20,6 @@ fn valid_sha(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn exact_path(path: &str, directory: &str) -> Result<()> {
-    if path != path.trim() {
-        return Err(GitError::InvalidRequest.into());
-    }
-    relative(path, false, directory).map_err(|_| GitError::InvalidRequest.into())
 }
 
 async fn read_mutation(request: RequestBuilder) -> Result<Value> {
@@ -89,6 +81,7 @@ impl Backend {
         directory: &str,
         paths: &[String],
         include_staged: bool,
+        also_unstaged: &[String],
     ) -> Result<()> {
         if paths.is_empty() || paths.len() > MAX_PATHS {
             return Err(GitError::InvalidRequest.into());
@@ -96,12 +89,14 @@ impl Backend {
         for path in paths {
             exact_path(path, directory)?;
         }
-        let route = self.git_ops_tree_route(slug, "git-discard")?;
-        let value = read_mutation(
-            self.client
-                .post(route)
-                .json(&json!({"paths": paths, "staged": include_staged})),
-        )
+        let mut route = self.git_ops_tree_route(slug, "git-discard")?;
+        route
+            .path_segments_mut()
+            .map_err(|_| GitError::InvalidRequest)?
+            .push("confirmed");
+        let value = read_mutation(self.client.post(route).json(
+            &json!({"paths": paths, "staged": include_staged, "alsoUnstaged": also_unstaged}),
+        ))
         .await?;
         if value["ok"] != true {
             return Err(GitError::UnconfirmedMutation.into());
@@ -216,7 +211,7 @@ mod tests {
             client_id: "c1".into(),
             fresh_mode: false,
         };
-        block_on(backend.git_discard("root", "/repo", &["src/a.rs".into()], true)).unwrap();
+        block_on(backend.git_discard("root", "/repo", &["src/a.rs".into()], true, &[])).unwrap();
         let amended_sha = block_on(backend.git_commit_amend("root", "amend msg")).unwrap();
         handle.join().unwrap();
 
@@ -224,11 +219,11 @@ mod tests {
         let reqs = seen.lock().unwrap();
         assert_eq!(
             reqs[0].0,
-            "POST /api/workspaces/ws_1/worktrees/root/git-discard HTTP/1.1"
+            "POST /api/workspaces/ws_1/worktrees/root/git-discard/confirmed HTTP/1.1"
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[0].1).unwrap(),
-            json!({"paths": ["src/a.rs"], "staged": true})
+            json!({"paths": ["src/a.rs"], "staged": true, "alsoUnstaged":[]})
         );
         assert_eq!(
             reqs[1].0,
@@ -239,6 +234,6 @@ mod tests {
             json!({"message": "amend msg"})
         );
         let too_many: Vec<String> = (0..=MAX_PATHS).map(|i| format!("f{i}.txt")).collect();
-        assert!(block_on(backend.git_discard("root", "/repo", &too_many, false)).is_err());
+        assert!(block_on(backend.git_discard("root", "/repo", &too_many, false, &[])).is_err());
     }
 }

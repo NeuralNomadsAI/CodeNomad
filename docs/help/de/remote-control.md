@@ -8,7 +8,7 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 ./codenomad-rs serve --remote-control
 ```
 
-Öffnen Sie den ausgegebenen Link auf einem Gerät. Führen Sie für jedes weitere Gerät `./codenomad-rs pair` aus und öffnen Sie den neuen Link auf diesem Gerät.
+Öffnen Sie den ausgegebenen Link auf einem Gerät. Für einen weiteren Einmallink führen Sie `./codenomad-rs pair` aus.
 
 Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
 
@@ -31,6 +31,13 @@ Fügen Sie auf dem anderen Computer den Kopplungslink in **Einstellungen → Ser
 
 Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Servers oder Projekts ein.
 
+## Ein Gerät von einem gekoppelten Gerät aus hinzufügen {#add-device-from-paired-one}
+
+1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse oder eine [verifizierte direkte HTTPS-Adresse](#direct-https) im Browser oder geben Sie sie in Rune unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von Rune verwenden Sie **Serveradresse oder -link**.
+2. Zum Genehmigen oder Ablehnen einer Anfrage nutze die Rune-App oder den Rune-Webclient auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist. Öffne **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
+
+Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Sie auf beiden Geräten denselben Tunnel oder dieselbe direkte HTTPS-Adresse. Anfragen laufen nach drei Minuten ab. Wählen Sie auf der Kopplungsseite oder in Rune **Abbrechen**, um eine ausstehende Anfrage zurückzuziehen. Lassen Sie CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
+
 ## Über direktes HTTPS koppeln {#direct-https}
 
 Geräte können auch bei gestopptem Tunnel direkt über eine angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden. [Richten Sie für diese Adresse auf dem Host und dem Client vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
@@ -51,7 +58,7 @@ Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HT
 2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Jedes Gerät ist nach der Plattform und dem Browser benannt, die es gekoppelt haben, etwa `iPhone · Safari`.
 3. Wählen Sie **Widerrufen** für ein Gerät, das nicht länger zugreifen soll. Steht dort **Widerruf ausstehend**, wählen Sie vor dem Neustart des Hosts erneut **Widerrufen**.
 
-Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Einladungen werden abgelehnt, bis Sie den Zugriff eines Geräts widerrufen.
+Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Widerrufen Sie den Zugriff eines Geräts, bevor Sie eine Einladung verwenden oder ein neues Gerät genehmigen.
 
 Websitedaten löschen, Browserprofile wechseln oder privates Surfen kann erneute Kopplung erfordern.
 
@@ -84,9 +91,9 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Oberfläche | Über Fernsteuerung |
 | --- | --- |
 | Normale authentifizierte Oberfläche, Arbeitsbereiche, Unterhaltungen und SSE | Für gekoppelte Geräte verfügbar. |
-| Passwortanmeldung/-abmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
-| Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
-| Gespeicherte Server und Backend-Relay | Gekoppelte Clients können gespeicherte Server nutzen und verwalten. Verwenden Sie für die Netzwerkverbindung zu einem anderen CodeNomad-Server dessen HTTPS-Kopplungslink. |
+| Passwortanmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
+| Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
+| Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
 | SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
 | SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |

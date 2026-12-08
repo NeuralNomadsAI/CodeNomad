@@ -1,6 +1,6 @@
 //! Commit history and one commit's changed files with their contents.
 use super::{
-    TWO_MIB, bad, repo, run, run_with_stdin, sha,
+    TWO_MIB, bad, path_text, repo, run, run_with_stdin, sha,
     status_read::{changes, mime},
 };
 use crate::{Error, Shared, files};
@@ -14,6 +14,10 @@ use std::path::Path;
 
 async fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
     Ok(run(dir, args, TWO_MIB).await?.ok()?.text())
+}
+
+async fn git_paths(dir: &Path, args: &[&str]) -> Result<String, Error> {
+    path_text(run(dir, args, TWO_MIB).await?.ok()?.bytes)
 }
 async fn has_alternates(dir: &Path) -> Result<bool, Error> {
     let common = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
@@ -131,7 +135,7 @@ pub async fn history(
     Ok(Json(json!({"head":head,"branch":branch,"commits":commits,"hasMore":more})))
 }
 async fn file(dir: &Path, revision: &str, p: &str, binary: bool) -> Result<Vec<u8>, Error> {
-    let out = git(dir, &["ls-tree", "-z", revision, "--", p]).await?;
+    let out = git_paths(dir, &["ls-tree", "--full-tree", "-z", revision, "--", p]).await?;
     let (meta, path) = out.trim_end_matches('\0').split_once('\t').ok_or_else(|| bad("Commit file is unavailable"))?;
     let mut fields = meta.split(' ');
     let mode = fields.next().unwrap_or_default();
@@ -181,19 +185,20 @@ pub async fn commit_details(
         "-z",
         "--no-ext-diff",
         "--no-textconv",
+        "--no-relative",
     ];
     if let Some(parent) = parent {
         args.push(parent);
     }
     args.extend([commit.as_str(), "--"]);
-    let changed = git(&w.path, &args).await?;
+    let changed = git_paths(&w.path, &args).await?;
     let list: Vec<_> = changes(&changed).collect();
     let response = if let Some(input) = q.path {
-        let p = files::relative(&input, false)?;
+        let p = files::git_relative(&input)?;
         let (kind, _, old) =
             *list.iter().find(|(_, p, _)| *p == input).ok_or_else(|| bad("File does not belong to this commit"))?;
         if let Some(old) = old {
-            files::relative(old, false)?;
+            files::git_relative(old)?;
         }
         let image = mime(&p);
         let before = if let Some(parent) = parent.filter(|_| kind != "A") {
@@ -208,7 +213,7 @@ pub async fn commit_details(
     } else {
         let files = list
             .into_iter()
-            .filter(|(_, p, _)| files::relative(p, false).is_ok())
+            .filter(|(_, p, _)| files::git_relative(p).is_ok())
             .map(|(s, p, old)| {
                 let status = s.chars().next().map(|c| &s[..c.len_utf8()]).unwrap_or("");
                 json!({"path":p,"originalPath":old,"status":status})

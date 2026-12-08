@@ -107,6 +107,10 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
         None => l.home_server.clone(),
     };
     l.saved_server = selected;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.access_request = Default::default();
+    }
     l.connection = connection.as_ref().map(|c| c.backend.clone());
     l.server_id = connection.as_ref().map(|c| c.server.clone());
     l.projects = connection.map_or_else(Vec::new, |c| c.projects);
@@ -166,7 +170,9 @@ pub(crate) fn select(
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    cancel_browse_connection(l, &intent);
+    if l.project.is_none() {
+        cancel_connection(l, &intent);
+    }
     if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
         return false;
     }
@@ -194,30 +200,41 @@ pub(crate) fn select(
 
 pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     let intent = current_intent(s);
-    if let Some(l) = s.screen.launcher_mut()
-        && l.saved_server.is_some()
-        && l.project.is_none()
-    {
-        cancel_browse_connection(l, &intent);
-        if l.pending || saving_recents(l) {
+    let Some(l) = s.screen.launcher_mut().filter(|l| l.saved_server.is_some()) else {
+        return;
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let cancelled_approval = if l.access_request.active() {
+        if !l.access_request.cancel_wait() {
             return;
         }
-        let restore = l
-            .saved_server
-            .as_ref()
-            .is_some_and(|selection| selection.expected_server.is_some());
-        let switched = activate(l, None);
-        l.folder = TextEdit::default();
-        l.error = None;
-        if switched {
-            s.session_snapshots.clear();
-        }
-        if restore {
-            crate::workspace::cancel_saved_server_restore(s);
-        }
-        super::meta::sync(s);
-        tx.focus("browse", true);
+        true
+    } else {
+        false
+    };
+    #[cfg(target_arch = "wasm32")]
+    let cancelled_approval = false;
+    if cancelled_approval || l.project.is_none() {
+        cancel_connection(l, &intent);
     }
+    if l.project.is_some() || l.pending || saving_recents(l) {
+        return;
+    }
+    let restore = l
+        .saved_server
+        .as_ref()
+        .is_some_and(|selection| selection.expected_server.is_some());
+    let switched = activate(l, None);
+    l.folder = TextEdit::default();
+    l.error = None;
+    if switched {
+        s.session_snapshots.clear();
+    }
+    if restore {
+        crate::workspace::cancel_saved_server_restore(s);
+    }
+    super::meta::sync(s);
+    tx.focus("browse", true);
 }
 
 fn current_intent(s: &State) -> String {
@@ -227,11 +244,15 @@ fn current_intent(s: &State) -> String {
         .unwrap_or_else(|| "launcher".into())
 }
 
-fn cancel_browse_connection(l: &mut Launcher, intent: &str) {
-    if l.project.is_none() && std::mem::take(&mut l.saved_server_connecting) {
+fn cancel_connection(l: &mut Launcher, intent: &str) {
+    if std::mem::take(&mut l.saved_server_connecting) {
         l.openings.revoke_intent(intent);
         l.result = None;
         l.pending = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            l.access_request = Default::default();
+        }
     }
 }
 
@@ -256,6 +277,27 @@ pub(super) fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
 }
 
 pub(super) fn connect(l: &mut Launcher) {
+    connect_with(l, false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn can_request_access(l: &Launcher) -> bool {
+    l.saved_server.as_ref().is_some_and(|s| {
+        s.allow_secrets
+            && s.profile.ssh.is_none()
+            && !s.profile.skip_tls_verify
+            && codenomad_client::device_approval::https_origin(&s.profile.base_url).is_some()
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn request_access(s: &mut State, _: &mut Tx) {
+    if let Some(l) = s.screen.launcher_mut().filter(|l| can_request_access(l)) {
+        connect_with(l, true);
+    }
+}
+
+fn connect_with(l: &mut Launcher, request_access: bool) {
     if l.pending {
         return;
     }
@@ -267,7 +309,11 @@ pub(super) fn connect(l: &mut Launcher) {
     let username = selection.username.text.trim().to_owned();
     let password = std::mem::take(&mut l.password.text);
     l.password = TextEdit::default();
-    let pairing = selection.pairing.text.trim().to_owned();
+    let pairing = if request_access {
+        String::new()
+    } else {
+        selection.pairing.text.trim().to_owned()
+    };
     selection.pairing = TextEdit::default();
     if !selection.allow_secrets && (!password.is_empty() || !pairing.is_empty()) {
         l.error = Some(ServerError::SecretEntryForbidden.error_key());
@@ -277,8 +323,37 @@ pub(super) fn connect(l: &mut Launcher) {
         .server_id
         .clone()
         .or_else(|| selection.expected_server.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let access = request_access.then(|| l.access_request.begin());
+    #[cfg(not(target_arch = "wasm32"))]
+    let wake = l.wake.clone();
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    let loopback = l.pairing_loopback_base.clone();
     l.saved_server_connecting = true;
     l.launch_job("remoteBrowse.unreachable", true, async move {
+        #[cfg(not(target_arch = "wasm32"))]
+        let pairing = if let Some(access) = access {
+            match super::access_request::saved_link(
+                &profile.base_url,
+                access,
+                &wake,
+                #[cfg(all(test, feature = "test-support"))]
+                loopback.as_deref(),
+            )
+            .await
+            {
+                Ok(link) => link,
+                Err(error) => {
+                    return Ok(Reply::ConnectFailed {
+                        error: error.message_key(),
+                        password_required: false,
+                        clear_saved_pairing: false,
+                    });
+                }
+            }
+        } else {
+            pairing
+        };
         let username = if username.is_empty() {
             "codenomad"
         } else {

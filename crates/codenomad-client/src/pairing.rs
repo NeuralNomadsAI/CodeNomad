@@ -75,6 +75,7 @@ impl fmt::Debug for PairedConnection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairingError {
     InvalidOrExpired,
+    Full,
     RateLimited,
     Unavailable,
     InvalidResponse,
@@ -86,6 +87,7 @@ impl fmt::Display for PairingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidOrExpired => f.write_str("pairing link invalid or expired"),
+            Self::Full => f.write_str("paired device limit reached"),
             Self::RateLimited => f.write_str("pairing rate limited"),
             Self::Unavailable => f.write_str("pairing unavailable"),
             Self::InvalidResponse => f.write_str("invalid pairing response"),

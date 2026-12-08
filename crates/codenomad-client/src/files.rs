@@ -350,6 +350,19 @@ fn reader_links_preserve_the_base_page_context() {
 
 // The listing contract emits relative slash paths. The server owns OS-specific admission.
 pub(crate) fn relative(path: &str, listing: bool, directory: &str) -> Result<()> {
+    relative_path(path, listing, directory, false)
+}
+
+pub(crate) fn git_relative(path: &str, directory: &str) -> Result<()> {
+    relative_path(path, false, directory, directory.starts_with('/'))
+}
+
+fn relative_path(
+    path: &str,
+    listing: bool,
+    directory: &str,
+    literal_backslash: bool,
+) -> Result<()> {
     if listing && path == "." {
         return Ok(());
     }
@@ -357,7 +370,8 @@ pub(crate) fn relative(path: &str, listing: bool, directory: &str) -> Result<()>
         || path.len() > 4096
         || path.starts_with('/')
         || !directory.starts_with('/') && crate::absolute_server_path(path)
-        || path.contains(['\\', '\0'])
+        || path.contains('\0')
+        || !literal_backslash && path.contains('\\')
         || path.split('/').any(|part| matches!(part, "" | "." | ".."))
     {
         return Err(FileError::InvalidRequest.into());

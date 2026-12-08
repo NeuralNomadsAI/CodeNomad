@@ -217,6 +217,53 @@ pub(super) fn dummy_backend() -> Backend {
 }
 
 #[test]
+fn staged_discard_warns_about_hidden_unstaged_edits_and_rechecks_the_scope() {
+    let path = "sample.txt";
+    let mut state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("a".repeat(40)),
+        vec![modified(path, true, false)],
+        vec![],
+    );
+    let ui = state.git.owner.as_mut().unwrap();
+    let id = Id {
+        section: Section::Staged,
+        path: path.into(),
+    };
+    ui.request_discard(&id, None);
+    assert!(
+        ui.pending_discard
+            .as_ref()
+            .unwrap()
+            .also_unstaged
+            .is_empty()
+    );
+
+    let mut reindented = modified(path, true, true);
+    reindented.whitespace_only = true;
+    ui.accept(
+        Lane::Changes,
+        Value::Changes(vec![reindented], None, ui.index_revision),
+    );
+    assert!(
+        ui.pending_discard.is_none(),
+        "the old warning no longer covers the edit"
+    );
+    assert_eq!(ui.changes.section(Section::Unstaged).count(), 0);
+    ui.request_discard(&id, None);
+    assert!(
+        ui.pending_discard
+            .as_ref()
+            .unwrap()
+            .also_unstaged
+            .contains(path)
+    );
+    ui.filesystem_hint();
+    assert!(ui.pending_discard.is_none());
+}
+
+#[test]
 fn discard_requires_explicit_confirmation_cancel_and_enter_stay_safe() {
     let state = make_state(
         dummy_backend(),
@@ -628,13 +675,13 @@ fn discard_confirm_sends_wire_payload_for_unstaged_and_staged_and_refreshes() {
 
         let req = http.accept().await;
         assert!(
-            req.header.starts_with("POST ") && req.header.contains("/git-discard HTTP/"),
+            req.header.starts_with("POST ") && req.header.contains("/git-discard/confirmed HTTP/"),
             "expected POST git-discard, got {}",
             req.header
         );
         assert_eq!(
             req.body,
-            serde_json::json!({"paths": ["src/lib.rs"], "staged": false})
+            serde_json::json!({"paths": ["src/lib.rs"], "staged": false, "alsoUnstaged":[]})
         );
         req.reply(200, serde_json::json!({"ok": true})).await;
         wait(wake_rx.recv()).await.unwrap();
@@ -666,10 +713,10 @@ fn discard_confirm_sends_wire_payload_for_unstaged_and_staged_and_refreshes() {
         click(&mut rt, theme::DISCARD_CONFIRM);
 
         let req = http.accept().await;
-        assert!(req.header.contains("/git-discard HTTP/"));
+        assert!(req.header.contains("/git-discard/confirmed HTTP/"));
         assert_eq!(
             req.body,
-            serde_json::json!({"paths": ["src/staged.rs"], "staged": true})
+            serde_json::json!({"paths": ["src/staged.rs"], "staged": true, "alsoUnstaged":[]})
         );
         req.reply(200, serde_json::json!({"ok": true})).await;
         wait(wake_rx.recv()).await.unwrap();
@@ -751,7 +798,7 @@ fn bulk_discard_confirms_all_selected_paths_in_one_request() {
         let req = http.accept().await;
         assert_eq!(
             req.body,
-            serde_json::json!({"paths": ["a.rs", "b.rs", "c.rs"], "staged": false})
+            serde_json::json!({"paths": ["a.rs", "b.rs", "c.rs"], "staged": false, "alsoUnstaged":[]})
         );
         req.reply(200, serde_json::json!({"ok": true})).await;
         wait(wake_rx.recv()).await.unwrap();
