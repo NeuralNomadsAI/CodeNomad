@@ -49,11 +49,27 @@ async fn cli_remote_control_parses_strict_switch_and_pair_config() {
     .await;
     refused(command(&root).args(["pair", "--config"]), "option '--config <value>' argument missing").await;
     refused(command(&root).args(["pair", "--remote-control"]), "unknown option '--remote-control'").await;
-    refused(
-        command(&root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").args(["pair"]),
-        "pair command is unavailable in a bench launch",
-    )
-    .await;
+    for args in [
+        &["pair"][..],
+        &["pair", "--invite", "--name", "Ada"],
+        &["pair", "--invites"],
+        &["pair", "--revoke-invite", "Ada", "--with-devices"],
+    ] {
+        refused(
+            command(&root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").args(args),
+            "pair command is unavailable in a bench launch",
+        )
+        .await;
+    }
+    for (args, reason) in [
+        (&["pair", "--invite"][..], "--invite requires --name"),
+        (&["pair", "--invite", "--name", "Ada", "--days", "0"], "--days must be"),
+        (&["pair", "--invite", "--name", "Ada", "--days", "31"], "--days must be"),
+        (&["pair", "--invites", "--with-devices"], "Use --revoke-invite"),
+        (&["pair", "--invites", "--revoke-invite", "Ada"], "Use --revoke-invite"),
+    ] {
+        refused(command(&root).args(args), reason).await;
+    }
     refused(
         command(&root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").env("CLI_REMOTE_CONTROL", "on").arg("serve"),
         "No server password configured",

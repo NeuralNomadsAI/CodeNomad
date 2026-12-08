@@ -67,7 +67,10 @@ override them. An unknown value refuses startup.
 
 - `codenomad-rs serve --remote-control` (`CLI_REMOTE_CONTROL`) opts into launch-resume under the existing owner lease. Startup continues serving locally if the lease is held or the tunnel fails to connect. Administrator-disabled policy refuses this switch. Without a password, the loopback UI accepts only a bootstrap token if one was requested.
 - `codenomad-rs pair [--config <path>]` (`CLI_CONFIG`) issues a fresh five-minute link for one device. Launch and `pair` print links and QR codes only to a terminal.
-- The local HTTP listener alone mounts `POST /api/remote-control/local-pair`. It requires a loopback socket and authenticates a nonce with a constant-time HMAC check; the CLI authenticates the reply with the same secret. The active tunnel's launch-lease owner publishes its listener port and secret in private `remote-control-cli.json` (0600 on Unix; inherited private ACL on Windows). It removes the record when the tunnel stops, before releasing the lease. TLS listeners, tunnel ingress, device requests and browser requests cannot issue links through it.
+- `pair --invite --name <label> [--days N]` issues a named, one-use tunnel invitation (default 7 days; 1–30). The registry holds up to 32 invitations under unique names. `pair --invites` shows creation, expiry and use. `pair --revoke-invite <name>` removes the invitation; `--with-devices` also revokes its paired device and closes its connections. Bench launches refuse all `pair` operations.
+- The local HTTP listener alone mounts `POST /api/remote-control/local-pair`. It requires a loopback socket and authenticates the nonce and request body with a constant-time HMAC check; the CLI authenticates the reply with the same secret. The active tunnel's launch-lease owner publishes its listener port and secret in private `remote-control-cli.json` (0600 on Unix; inherited private ACL on Windows). It removes the record when the tunnel stops, before releasing the lease. TLS listeners, tunnel ingress, device requests and browser requests cannot issue links through it.
+- Invitations persist in `remote-control-devices.json` across restarts. Listing, redemption and revocation read the registry under its lock. CLI invitation writes hold the lease lock and recheck ownership before returning success. The 192-bit code travels in the URL fragment and is submitted in the existing pairing POST body. The registry stores a SHA-256 hash and checks it in constant time. A successful write consumes the invitation and registers the device together; a full 32-device registry refuses redemption and leaves the invitation usable. The device API and Rune's paired-device list show its invitation name.
+- Rust shares the failed-attempt rate limit across tunnel browser, direct HTTPS browser and server pairing. Correct codes remain usable while invalid attempts are rate-limited. Refusal tracing records only static route patterns, method, status and timing.
 
 ## Admission
 
@@ -108,7 +111,11 @@ override them. An unknown value refuses startup.
   signature changes; missing, unreadable or invalid reads as off), never the display cache,
   so a host edit applies to the next request. The config routes refuse a change to this key
   from non-local requests with 403 (`settings/host-only-settings.ts`), including deleting
-  the server owner, judged against the authoritative document each write starts from.
+   the server owner, judged against the authoritative document each write starts from.
+   The Rust HTTPS listener applies `auth::remote::direct_sidecars_allowed` to both
+   content admission and `/api/meta` for paired browsers, reading the strict server
+   flag from the current configuration. Direct upgrades require an exact Origin
+   or Referer and retain the admitted device's revocation signal.
 - `gate.ts` runs before CORS, authentication and routing. It requires the exact
   tunnel `Host` and the public `Origin` on browser mutations, and strips forwarding
   headers. It accepts origin-form targets only (no absolute-form, leading `//`
@@ -148,10 +155,12 @@ override them. An unknown value refuses startup.
   there. Stop and tunnel failure cancel only a tunnel code. The link carries
   it in the fragment, never in the query or a log. It stores SHA-256 hashes of
   device credentials and expires devices after 30 days without use.
-  `__Host-codenomad_device` is `Secure; HttpOnly; SameSite=Lax`. Revocation,
-  and replacement of the least recently seen device at the 32-device limit,
-  also destroy that device's open connections. The registry file is written
-  only once Remote Control is used.
+  `__Host-codenomad_device` is `Secure; HttpOnly; SameSite=Lax`. Revocation
+  and eviction at the 32-device limit also destroy that device's open
+  connections. The registry file is written
+  only once Remote Control is used. Rust pairing merges live activity with
+  the on-disk registry before choosing the least recently seen existing device.
+  The on-disk registry owns membership.
 - Remote devices authenticate even with `--dangerously-skip-auth`, and the
   local session cookie is never accepted on the ingress.
 - With `multiBackend` enabled, paste a pairing link into the server address field
@@ -182,7 +191,7 @@ An originless native caller keeps local UI authority on a loopback target Host. 
 
 Registered wildcard families retain their static template, including `/api/backends/:id/*`. Only global `*` / `/*` fallbacks use `<catchall>`; unmatched routes use `<unmatched>`.
 
-Settings → Servers uses the host client for `POST /api/remote-servers/:id/connect` and `forget`, with caller cancellation and stable typed errors. Pairing keeps verified TLS, clears its field before waiting and saves only the origin. Its private device identity persists beside the host configuration across launches. Same-origin/TLS renames keep that identity. Address changes and removal check known tabs and use a known tab or recent project in the confirmation. Removal captures the profile policy, awaits Forget and then awaits profile persistence; a refused persistence leaves an actionable save error and the registered row. Mounting, adding and editing profiles are independent of backend attachment and project creation. View cancellation fences continuations while already dispatched durable mutations retain their result.
+Settings → Servers uses the host client for `POST /api/remote-servers/:id/connect` and `forget`, with caller cancellation and stable typed errors. Pairing keeps verified TLS, clears its field before waiting and saves only the origin. Its private device identity persists beside the host configuration across launches. Renaming keeps the current destination and identity. Address changes and removal check known tabs and use a known tab or recent project in the confirmation. The editor applies changed fields to the authoritative profile and verifies its original destination before a retarget or pairing. Removal commits the profile change before Forget; a refused write preserves the registered row and its connection. Mounting, adding and editing profiles are independent of backend attachment and project creation. View cancellation fences continuations while already dispatched durable mutations retain their result.
 
 An optional saved `ssh.host` routes the profile through a backend-owned OpenSSH local forward to its remote-visible `baseUrl`. The destination is part of credential scope and profile generation. Relay proofs bind that declared origin, SSH host and TLS policy. Each new forward with an admitted identity gates all waiting operations on one shared, bounded metadata check through that exact forward, using the saved TLS policy and declared server hostname. A matching `serverId` preserves the proof; a changed, missing or unreadable identity revokes it, removes credentials and closes the forward before business dispatch. Host retargeting also revokes the generation. SSH uses strict known-host verification and batch key authentication; the remote CodeNomad instance is already running. `GET /api/remote-servers/ssh-hosts` shares the authenticated UI relay guard and suggests concrete aliases from the backend account's `~/.ssh/config` and Includes. Stable failures are `ssh_unavailable`, `ssh_host_key` and `ssh_auth`. Tests in `codenomad-servers/ssh.test.ts` and `ssh-manager.test.ts` cover parsing, process readiness, authentication failure, credential scope, relay proof lifetime, concurrent renewal gates and shared tunnel ownership.
 
@@ -216,7 +225,7 @@ Proof-bearing and bootstrap transfers select status observation per call. On a b
 
 Direct opted-in status reads join the same client/principal flight across caller signals. Its eight-second monotonic deadline is checked at dispatch, cookie effects and verdict publication, covering headers, body validation and cancellation, with at most two status GETs and one password login, including any preliminary or already-running login. Status JSON requires UTF-8, a matching schema and at most 4096 decoded bytes checked during streaming. Cancelling one follower releases only its wait; the last follower cancels its privately owned exchange, while a legacy-owned login retains its own cancellation. Completion releases the active observation by identity; later calls observe afresh, while already-admitted business calls retain their original deadline and quotas. Shared login IO and cookie effects belong to its live borrowing flights and any legacy owner, within the login's original ten-second limit. Legacy promotion carries the right to publish confirmed login rejection once; departed or expired borrowers lose their rights. Legacy calls keep their existing recovery contract on the same cached client.
 
-`POST /api/remote-control/server-pair` is a dedicated cookie-free protocol on the ingress or a verified direct HTTPS target with `X-CodeNomad-Server-Pairing: 1`, a strict JSON body and no Origin, Referer, authorization or browser metadata. It atomically consumes the five-minute pairing code for the targeted channel and returns one revocable device credential to the local backend. Invalid attempts have a backend-wide failure bucket; a valid high-entropy code remains usable. Servers without this route yield a stable `pairing_unavailable` result. Password connections use the direct listener's existing login policy and private session cookies.
+`POST /api/remote-control/server-pair` is a dedicated cookie-free protocol on the ingress or a verified direct HTTPS target with `X-CodeNomad-Server-Pairing: 1`, a strict JSON body and no Origin, Referer, authorization or browser metadata. It atomically consumes the one-use pairing code for the targeted channel and returns one revocable device credential to the local backend. Invalid attempts have a backend-wide failure bucket; a valid high-entropy code remains usable. Servers without this route yield a stable `pairing_unavailable` result. Password connections use the direct listener's existing login policy and private session cookies.
 
 An authenticated device request carrying `X-CodeNomad-Server-Request: 1` can mutate through the ingress or direct listener while carrying no browser context: Origin, Referer, Fetch Metadata, client hints and preflight headers, including empty ones, exclude this admission. Browser requests continue to require the public Origin. Device scope applies on both listeners, with host-only paths and nested backend relays denied. Invalid explicit device credentials never fall back to password sessions or skipped authentication. Revocation, eviction and shutdown close admitted device sockets on both listeners. Stop and tunnel failure close only ingress sockets. Profile removal or retargeting similarly aborts local uploads/SSE and deletes its private identity; pending connection results check their captured owner before saving.
 

@@ -48,10 +48,6 @@ export function projectMissionController(input: {
 }) {
   const { control, storage } = input
   const prefix = `codenomad-mission-project-controls/v1/${hash(input.projectID)}/`
-  const readReceipt = async (key: string) => {
-    const raw = await storage.get(key)
-    return raw === undefined ? undefined : receiptSchema.parse(raw)
-  }
   const save = async (key: string, receipt: Receipt) => {
     input.current()
     await storage.set(key, JSON.parse(JSON.stringify(receipt)))
@@ -66,15 +62,32 @@ export function projectMissionController(input: {
       input.current()
       const base = `${prefix}${hash(request.missionID)}/`, key = `${base}${hash(request.requestID ?? "")}`
       const pendingKey = `${base}pending`
-      let previous = request.requestID ? await readReceipt(key) : undefined
       const snapshot = () => control.snapshot()
       const observe = async () => {
         const state = await snapshot(), mission = state.missions.find(m => m.id === request.missionID)
         if (state.projectID !== input.projectID) throw new Error("Foreign Mission snapshot")
         return { mission, state, cleanups: (state.cleanups ?? []).filter(c => c.missionID === request.missionID) }
       }
-      if (request.action === "read") {
-        const { mission, state, cleanups } = await observe()
+      const readReceipt = async (storageKey: string, observed?: Awaited<ReturnType<typeof observe>>) => {
+        const raw = await storage.get(storageKey)
+        if (raw === undefined) return undefined
+        const receipt = receiptSchema.parse(raw)
+        const saved = receipt.command
+        if (receipt.state !== "pending" || receipt.result?.admitted === true || saved.tool !== "control"
+          || saved.input.missionID !== request.missionID || !["recover-coordinator", "recover-report"].includes(saved.input.action)) return receipt
+        const { mission, state } = observed ?? await observe()
+        // A failed coordinator recovery records a reopen before it can send.
+        // The exact failed revision proves this old attempt never reached that step.
+        if (state.discardedEvents !== 0 || state.controlUnavailable || mission?.controlUnavailable
+          || mission?.status !== "failed" || mission.revision !== saved.input.expectedRevision) return receipt
+        const refused: Receipt = { ...receipt, state: "refused", retryable: false, code: receipt.code ?? "recovery-unknown" }
+        await save(storageKey, refused)
+        return refused
+      }
+      const observed = request.action === "read" ? await observe() : undefined
+      let previous = request.requestID ? await readReceipt(key, observed) : undefined
+      if (observed) {
+        const { mission, state, cleanups } = observed
         if (!previous && request.requestID) {
           const c = mission?.control
           if (command.tool === "control" && !state.controlUnavailable && c?.requestID === request.requestID) {
@@ -132,7 +145,7 @@ export function projectMissionController(input: {
         throw new MissionControlError("Read the original pending Mission control", "control-pending")
       const pending = await storage.get(pendingKey)
       if (pending !== undefined && pending !== key) {
-        const held = typeof pending === "string" ? await readReceipt(pending) : undefined
+        const held = typeof pending === "string" ? await readReceipt(pending, before) : undefined
         if (!held || held.state === "pending") {
           const { mission, state } = await observe()
           const original = held && lifecycleReceipt(mission, held.command)
@@ -148,7 +161,7 @@ export function projectMissionController(input: {
       const recoveryKey = command.tool === "control" && ["recover-coordinator", "recover-report"].includes(command.input.action)
         ? `${base}recovery-${hash(JSON.stringify([request.expectedRevision, request.action, command.input.taskKey]))}` : undefined
       if (!previous && recoveryKey) {
-        const recovery = await readReceipt(recoveryKey)
+        const recovery = await readReceipt(recoveryKey, before)
         if (recovery && recovery.state !== "refused") {
           const alias = { ...recovery, command: original }
           await save(key, alias)

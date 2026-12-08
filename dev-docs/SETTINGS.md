@@ -1,5 +1,10 @@
 # Settings and Preferences
 
+`npm run test:native:opencode-settings -- <absolute-cli>` exercises Web search
+and Images through the Rust routes and the native configuration watcher. Run
+`npm run test:native:subagent-nesting -- <absolute-cli>` for depth and inheritance.
+See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
+
 ## Agent conventions
 
 - Rune Settings and Preferences live in `packages/rune-app/src/settings/` (`mod.rs`, `window.rs`, `view.rs`, `preferences.rs`, `responsive.rs`, `web.rs`, `general.rs`, `appearance.rs`, `contrast.rs`, `palettes.rs`, `behavior.rs`, `conversation.rs`, `delivery.rs`, `startup_state.rs`, `data_profiles.rs`, `shortcuts.rs`, `notification_routing.rs`, `notification_settings.rs`, `transcript_filters.rs`, `transcript_preset.rs`, `speech/`, `remote.rs`, `servers.rs`, `opencode.rs`, `providers.rs`, `missions/`, `memory.rs`, `integrations.rs`, `stats.rs`, `sidecars.rs`, `config_files.rs`, `advanced.rs`, `info.rs`). On desktop, Settings opens in a secondary native window (`settings/window.rs`, `platform/preferences_placement.rs`); on Web, Settings mounts inline (`settings/web.rs`).
@@ -14,7 +19,8 @@
 - **Non-modal output windows (`crates/rune-theme-codenomad/src/output_window.rs`)**: draggable, viewport-clamped floating output surfaces shared by Settings → OpenCode logs (`packages/rune-app/src/settings/opencode/logs.rs`, `MAX_DISPLAY_BYTES = 128 KiB`, explicit open/refresh read, aborted on close/authority change) and Status → Background Shells (`packages/rune-app/src/shell/status_background_shells/output_dialog.rs`).
 - **Appearance and Contrast (`packages/rune-app/src/settings/appearance.rs`, `contrast.rs`, `web_contrast.rs`, `palettes.rs`)**: host-owned `ui.settings.highContrast` is `auto` (default, following `prefers-contrast: more`), `on`, or `off`. Contrast writes serialize independently of palette edits and reconcile failed writes through an authoritative read. Every input sRGB channel uses `c' = clamp(pivot + (c - pivot) * 1.3, 0, 1)`, with mirrored pivots `0.5 - 0.3` for dark palettes and `0.5 + 0.3` for light palettes. See [PALETTE_SOURCES.md](PALETTE_SOURCES.md#contrast-curve).
 - **Servers and multi-backend (`packages/rune-app/src/settings/servers.rs`, `remote.rs`, `host_support.rs`)**:
-  - Server profile state PATCHes use the [saved-profile relay admission contract](REMOTE_CONTROL.md#saved-profile-relay). [Projects](PROJECTS.md#remote-opening-ownership) owns Servers Open, handoff and cancellation.
+   - Server profile state PATCHes use the [saved-profile relay admission contract](REMOTE_CONTROL.md#saved-profile-relay). [Projects](PROJECTS.md#remote-opening-ownership) owns Servers Open, handoff and cancellation.
+   - Authoritative UI-state reads from the Rust host yield `X-CodeNomad-Server-Profiles-Revision`. Rune echoes it on saved-profile PATCHes; the host checks it against `ui.remoteServers` within the write lock and returns 409 on a stale list.
   - Settings shows a section only when its backend declares the route family behind it (`settings/host_support.rs`, [families](architecture.md#server-metadata-contract)); a selected section that disappears falls back to General.
   - **Add SSH server** saves the profile offline without a direct HTTP probe; inline address fields offer TLS consent after a certificate trust failure for that address (not for hostname mismatch).
   - Preference owner caches and writes follow [CACHE_REFRESH_CONVENTIONS.md](CACHE_REFRESH_CONVENTIONS.md#common-rules).
@@ -31,6 +37,8 @@
 - **Missions (`packages/rune-app/src/settings/missions/`)**: resolves the active qualified project's selected catalog Location before its opened root folder (`catalog.rs`, `defaults.rs`, `depth.rs`, `library.rs`, `pickers.rs`).
 - **Configuration files (`packages/rune-app/src/settings/config_files.rs`, `config_files/syntax.rs`)**: selects only IDs present in the server catalogue and preserves dirty-discard confirmation.
 - **Stats (`packages/rune-app/src/settings/stats.rs`, `stats/{dates,view}.rs`)**: queries the mounted project backend with its raw workspace ID, cancels owned reads on attachment change or hidden Web document, and revalidates on return.
+  `npm run test:native:service-usage -- <isolated-cli>` checks service-wide totals with
+  independent projects, a linked checkout and an independent clone. See the [Rust fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures).
 - **Info, Updates, Support and Bug Report (`packages/rune-app/src/settings/info.rs`, `info/diagnostics.rs`, `crates/codenomad-client/src/settings/info.rs`)**:
   - Update feeds support `stable`, `preview`, and `alpha` (`platform/updater.rs`).
   - **Support CodeNomad** opens `helpUrl(locale, "sponsor")` externally; funding channels live only on the help site (`docs/help/funding.json`), never in app code.

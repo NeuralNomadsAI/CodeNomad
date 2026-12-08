@@ -10,6 +10,14 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 
 Ouvrez le lien affiché sur un appareil. Pour chaque autre appareil, exécutez `./codenomad-rs pair` et ouvrez le nouveau lien sur cet appareil.
 
+Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
+
+### Inviter quelqu’un {#invite-someone}
+
+Une invitation appaire un appareil via le tunnel et reste valable sept jours par défaut (`--days N` : de 1 à 30). Partagez le lien en privé, comme un mot de passe. La personne invitée peut scanner le QR code ou coller le lien dans CodeNomad. Si 32 appareils sont déjà appairés, révoquez l’accès de l’un d’eux avant d’utiliser l’invitation.
+
+Utilisez `pair --invites` pour voir quelles invitations ont été utilisées et quand. Utilisez `pair --revoke-invite Ada` pour révoquer une invitation ; ajoutez `--with-devices` pour révoquer aussi l’accès de l’appareil qu’elle a appairé.
+
 ## Démarrer et appairer {#start-and-pair}
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant**.
@@ -25,7 +33,7 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Lorsque le tunnel est bloqué mais que le backend est joignable en HTTPS de confiance, par exemple derrière un proxy inverse doté d’un vrai certificat, les appareils peuvent s’appairer sur cette adresse. Les adresses admises sont les adresses HTTPS propres à ce backend et les origines HTTPS de `CODENOMAD_ALLOWED_ORIGINS` (voir [Origines autorisées](remote-access.md#upgrading)) ; les noms de boucle locale et le HTTP simple ne s’appairent jamais. Le Contrôle à distance n’a pas besoin d’être démarré.
+Si le tunnel est bloqué, utilisez une adresse indiquée sous **Appairage HTTPS direct**. Un proxy inverse doit accéder au port HTTPS du serveur et transmettre les en-têtes publics `Host` et `Origin` correspondant à l’une de ces adresses. La boucle locale et le HTTP sans chiffrement sont exclus. Le Contrôle à distance n’a pas besoin d’être démarré.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, choisissez l’**Adresse HTTPS** si plusieurs sont proposées, puis **Créer un lien d’appairage HTTPS**.
@@ -33,7 +41,7 @@ Lorsque le tunnel est bloqué mais que le backend est joignable en HTTPS de conf
 
 Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités. Un proxy inverse doit terminer un TLS de confiance, transmettre les en-têtes `Host` et `Origin` d’origine et joindre le backend par la boucle locale ou un réseau protégé.
 
-Un tel appareil se connecte uniquement par son adresse HTTPS, jamais par le tunnel, et **Appareils appairés** affiche cette adresse sous son nom. Arrêter le Contrôle à distance n’annule pas le lien et ne déconnecte pas ces appareils ; **Révoquer**, 30 jours sans utilisation, la limite de 32 appareils ou le retrait de l’adresse de la configuration mettent fin à leur accès. Un navigateur présentant un identifiant d’appareil révoqué ou expiré sur cette adresse ne peut pas revenir au mot de passe du serveur : appairez-le à nouveau, ou effacez les données du site pour vous connecter avec le mot de passe.
+Un tel appareil se connecte uniquement par son adresse HTTPS, jamais par le tunnel, et **Appareils appairés** affiche cette adresse sous son nom. Arrêter le Contrôle à distance n’annule pas le lien et ne déconnecte pas ces appareils ; **Révoquer**, 30 jours sans utilisation, la limite de 32 appareils ou le retrait de l’adresse de la configuration mettent fin à leur accès. Le HTTPS direct exige un appareil appairé. Si son identifiant expire, est révoqué ou est effacé avec les données du site, appairez-le à nouveau avec un nouveau lien.
 
 Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS directe pour le contenu SideCar. L’appairage ne donne aucun privilège de boucle locale, même via un proxy sur l’hôte.
 
@@ -43,7 +51,7 @@ Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS dire
 2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
-La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un nouvel appairage remplace l’appareil vu le moins récemment et ferme ses connexions.
+La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Le serveur refuse les invitations tant que vous n’avez pas révoqué l’accès d’un appareil.
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 

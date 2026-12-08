@@ -1,7 +1,6 @@
 //! `/sidecars/:id/*` (`proxySideCarRequest`, `proxySideCarWebSocketUpgrade`, `proxy-websocket.ts`,
-//! `proxy-cookies.ts`): HTTP and WebSocket relays to 127.0.0.1 behind the local session and source
-//! checks, application cookies filtered both ways, never to this server's own listeners. Served on
-//! the loopback listener only, as the reference keeps SideCars host-only.
+//! `proxy-cookies.ts`): HTTP and WebSocket relays to 127.0.0.1 behind local or opted-in direct HTTPS
+//! admission. Application cookies are filtered both ways and this server's ports are excluded.
 use std::{
     sync::{Arc, LazyLock},
     time::Duration,
@@ -264,7 +263,7 @@ fn origin_form(target: &Url) -> String {
     }
 }
 
-fn upgrade_requested(headers: &HeaderMap) -> bool {
+pub(crate) fn upgrade_requested(headers: &HeaderMap) -> bool {
     headers.contains_key(header::UPGRADE)
         && headers
             .get_all(header::CONNECTION)
@@ -453,6 +452,8 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
         return reject(Status::NOT_FOUND);
     }
     let shutdown = app.events.shutdown.clone();
+    let principal = request.extensions().get::<auth::Principal>().map(|principal| principal.0.clone());
+    let principal = principal.unwrap_or_default();
     if shutdown.is_cancelled() {
         return reject(Status::SERVICE_UNAVAILABLE);
     }
@@ -468,6 +469,7 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
     let handshake = tokio::select! {
         biased;
         _ = shutdown.cancelled() => return reject(Status::SERVICE_UNAVAILABLE),
+        _ = principal.cancelled() => return reject(Status::UNAUTHORIZED),
         res = tokio::time::timeout(Duration::from_secs(15), send(&target, upstream_request)) => res,
     };
     let Ok(Ok(mut response)) = handshake else { return reject(Status::BAD_GATEWAY) };
@@ -485,6 +487,7 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
         let upgraded = tokio::select! {
             biased;
             _ = shutdown.cancelled() => return,
+            _ = principal.cancelled() => return,
             pair = async { (client.await, server.await) } => pair,
         };
         if let (Ok(client), Ok(server)) = upgraded {
@@ -493,6 +496,7 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => {}
+                _ = principal.cancelled() => {}
                 _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {}
             }
         }

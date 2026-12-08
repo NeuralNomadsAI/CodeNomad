@@ -124,7 +124,8 @@ can use `mission.prepare`, including descendants and task actors.
   (`inspect({ missionID })`, `inspect({ list: true })`). The stable
   `coordinatorSessionId` field names the actual author session, including a descendant;
   `missionId` records the source from native membership or bounded native ancestry when
-  available. Ordinary roots, coordinators, current or historical task actors and
+  available. Forked conversations use their own membership and native ancestry;
+  preparation ignores copied Mission markers. Ordinary roots, coordinators, current or historical task actors and
   descendants share the author admission. Native control and the backend independently
   validate project and placement; ambiguous ownership is refused. A launch that repeats
   or names an event is refused with `use-mission-program`: `mission.program` saves it.
@@ -147,7 +148,10 @@ candidate answers this exact task, and the gate still verifies it. Never infer
 candidates from free text, titles or timing.
 `mission.briefing` treats requestID `"auto"` as `auto:<revision>` and may omit
 `basedOnRevision`: the server then uses the current revision, or refuses a
-different summary when the latest automatic briefing is still the last event. One replacement task may merge several retired tasks; it names one
+different summary when the latest automatic briefing is still the last event.
+Explicit new `request-update` IDs reserve `auto` and the `auto:` prefix for milestones.
+Saved request receipts remain readable under their original IDs.
+One replacement task may merge several retired tasks; it names one
 of them in `replacesTaskKey`.
 
 ## Mission profile selection and creation recovery
@@ -761,13 +765,11 @@ progress projection unit tests cover these surfaces. Native `test-missions-nativ
 provides a separate isolated execution/storage proof; its deterministic provider
 covers the native transport and result lifecycle.
 
-`node scripts/test-missions-native-trajectory.mjs <absolute-isolated-cli>` drives
-prepared → Play → two independent declarations → native sibling/grandchild work
+`npm run test:missions-native-trajectory -- <absolute-isolated-cli>` drives
+prepared → Play → two ready declarations → native sibling/grandchild work
 → native returns → coordinator readouts → terminal completion. It requires real
-simultaneous native activity and separately verifies that only coordinator readouts
-settle Mission tasks. Its private receipt retains checkpoint snapshots and
-provider-turn evidence. An optional third argument supplies only a read-only
-bare-dependency resolution root for checkouts with missing test packages.
+simultaneous native activity from the activity panel page and separately verifies
+that only coordinator readouts settle Mission tasks.
 
 The baseline native fixture also qualifies explicit independent-root assignments.
 Managed-root reuse keeps original creation ownership separate from immutable cleanup
@@ -825,6 +827,10 @@ Once a report is saved, the report call succeeds even when its notification fail
 `POST /api/workspaces/:id/missions/:missionID/recover` brokers only the typed `recover` RPC (`missions/recovery-input.ts`, `missions/native-recovery-observation.ts`), with `{ expectedRevision, target: "coordinator" | "report", taskKey? }`. This explicit intervention derives one deterministic native synthetic message identity from the existing mission revision and target; it never replays an assignment. Report recovery requires an existing unresolved admitted task; coordinator recovery references the saved map and reports. Paused, prepared, terminal and pending-control missions reject recovery, except that coordinator recovery resumes a failed mission: under the mutation lock it first appends `mission.reopened` at the exact revision the user saw, `already-member` when one of its sessions has since joined another active mission, as at creation (the reducer resumes only a failure, drops its summary and lets a later Stop end the mission), then nudges the coordinator at the new revision. A later finish uses a revision-bound event identity.
 
 The authenticated owning backend reconciles saved actor locations and checks native activity, bounded descendant inboxes and inventory, uncorrelated running Shells and applicable (including global) Forms and permissions before preparation and again after applying the fresh full profile environment. Recovery never changes the plan. Incomplete/failed reads fail closed; unknown Shell ownership and running descendants block the nudge. The bridge exposes only fixed, redacted recovery error codes. The response `admitted: true` acknowledges admission only. These bounded checks are separate reads, so native state can change between them, and recovery cancels nothing.
+
+A pending project-control recovery receipt at the exact, still-failed Mission
+revision settles as refused when read. A coordinator nudge requires a reopen
+at a newer revision; the read sends nothing and releases later controls.
 
 ### Snapshots, journal locking and map routes
 
@@ -1300,6 +1306,14 @@ terminal Stop are adjacent. `POST /api/workspaces/:id/missions/:missionID/contro
 brokers the typed `lifecycle` RPC (`action: start | pause | stop`, `requestId`,
 `expectedRevision`).
 
+Rune's **Start automatically** submits Play through the same window lifecycle
+controller after a fresh creation acknowledgement. The accepted creation task
+submits it even if the submitting panel closes or the user switches tabs. The editor closes on creation;
+the selected Mission shows any refusal or uncertainty and keeps the original
+unconfirmed Play identity for status readback. Creation receipt recovery only
+selects the Mission; Play stays explicit. A confirmed deletion releases the
+window's lifecycle intent even when the submitting panel has closed.
+
 The product entry acquires the unified document's conditional storage from the
 current native RPC invocation. New document creation checks `documentCapabilities`.
 Journal-only missions retain their immediate Play/Pause/Stop, edits, declarations,
@@ -1343,9 +1357,27 @@ Display activity and recovery keep the 32-descendant bounded read. When it fails
 
 Mission snapshots expose the latest 50 plan changes (`history`, with `historyTruncated` when older entries are omitted), including human objective/notes edits and coordinator revisions. Each entry has a revision and timestamp; `source` distinguishes `user` from `coordinator`. Human edits carry no actor session or reason; coordinator entries retain their actor and required reason. Entries without `source` are coordinator-originated. Snapshots also expose task lineage (`replacesTaskKey`/`replacedByTaskKey`), late reports, and `outstandingExecution`. A withdrawn task with admitted native work must receive a terminal report before the mission can be finished.
 
-Build the shipped plugin with `npm run build:missions --workspace @neuralnomads/codenomad`, then run `node scripts/test-missions-native.mjs <absolute-isolated-opencode-cli>`: through the real bundled plugin, typed RPC, WorkspaceManager and bridge with a local deterministic provider, it exercises native tool registration/restart plus revision, late-report delivery, lifecycle create/update/delete replay, tombstone projection, settled deletion purge through native `storage.remove` (record-backed replay and recreation refusal), transcript preservation, catalog selection, variant persistence, a busy actor's durable queue, mismatched selection refusal, per-send actor/coordinator environment, presence removal/re-registration and retry idempotence, a mission of 12 actors and 107 tasks (managed roots, revisions, a paged `mission.inspect` within its bound, Pause/Play/Stop receipts for every actor through the typed RPC outputs, the panel read and a cleanup deletion of every managed root), and a final finished-history stage: 100 finished missions whose ranges are then seeded in the isolated KV table past 2,000 project entries, a reload whose new index builds over them, creation, declaration, readout and a deletion whose retention purge clears the oldest settled deletion beside them, the panel's list and single-mission routes over them (finished missions as rows only, an included one as its snapshot map, activity over the listed maps only), then an entry written directly into the isolated runtime's KV table that full reads (snapshot, the declaration's damage gate) see at once while inspect, the context hook and the panel list, reading through the index, do not. Report checks observe the actual provider request containing the report after resuming both an idle and a busy coordinator. It provisions its own home/config/database/provider and must never be pointed at the shared daemon.
+`npm run test:missions-native -- <absolute-isolated-cli>` qualifies the bundled
+plugin through `codenomad-rs`, typed RPC and a private deterministic provider.
+The cases cover owner profiles and replay without preference reads, busy and reused
+roots, fresh actor environments, exact CRUD/cleanup receipts, and lifecycle and
+presence changes. Panel cases cover 12 actors and 107 tasks, including bounded task
+and activity pages. The history case reads 100 finished Missions alongside
+a range of over 10,000 events, checks native purge after deletion, and verifies
+how indexed reads and authoritative writes handle damaged native storage. It
+forces and observes index rebuilds with a fixed freshness clock in the private
+fixture, while native message and event timestamps use wall time.
+See [Native fixtures](NATIVE_FIXTURES.md#missions) for setup and case selection.
 
-The notification recovery regression removes the private bridge before a report, proves the report was durably saved despite admission failure, restores the bridge with and without a plugin restart, and requires a provider turn containing that report without another report call or human prompt. It also checks that an explicit replay after acknowledgement retains a single correlated native message and causes no further wake-up.
+The notification recovery regression refuses the coordinator's native synthetic
+admission in the private relay. It verifies a saved pending report and an idle
+coordinator, then restores admission with and without reloading the plugin.
+The outbox must wake the coordinator exactly once without another report call
+or human prompt. Exact replay preserves one correlated native message. A
+separate check qualifies the native fallback with the bridge absent and exact
+replay after the bridge returns, with and without a fresh plugin activation.
+The fixture observes reconciliation with an absent lease before reload and uses
+a second pending report to witness an outbox pass before rechecking fallback.
 
 ## Native execution and new-mission policy
 
@@ -1381,8 +1413,8 @@ settings refuse simultaneous JSON/JSONC files in one layer.
 The depth snapshot exposes that selected block's document path as `origin`,
 including when its missing depth selects the native default. The editor displays
 the effective block separately from its project write target.
-`node --import tsx scripts/test-subagent-depth-settings-native.mjs <absolute-isolated-opencode-cli>`
-(also in the latest-runtime CI job) qualifies this against a private runtime: depth
+Run `npm run test:native:subagent-nesting -- <absolute-isolated-opencode-cli>`
+manually to qualify this against a private runtime: depth
 capability, JSONC save/reset preserving comments and siblings, Global image storage
 cleanup, stale-expectation conflicts and foreign-location rejection.
 
@@ -1422,9 +1454,9 @@ own rules. Both are evaluated for display only: the last matching rule with Open
 case-insensitive on Windows hosts per `getServicePathStyle`. Never write the rule
 in the Global document or through top-level `permissions`, which would also
 override Explore's built-in rules.
-`node --import tsx scripts/test-subagent-nesting-native.mjs <absolute-isolated-opencode-cli>`
-(latest-runtime CI job; it reads project configuration, so locally set
-`CODENOMAD_NATIVE_FIXTURE_PARENT` outside your home) runs real General subagents
+`npm run test:native:subagent-nesting -- <absolute-isolated-opencode-cli>`
+([private fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings))
+drives the Rust depth route and runs real General subagents
 under a deterministic provider: one level with only a Global depth of 3, still one
 level at a project depth of 1 whose rule General then has, a General grandchild at a
 project depth of 2, no subagent at 0, and the file and denial restored by Inherit;
@@ -1510,7 +1542,7 @@ A programmed Mission (the "calendar" of this code) is, to its user, one Mission 
 - The tool accepts only a message named `msg_<automationID>_<run>` in a carrier conversation; the Automation ID is the calendar's identity and the run number makes a repeated run idempotent (`requestID` `calendar_<automationID>_<run>`).
 - `codenomad-missions/calendar-v1/<project>/<calendar>` (the Automation's own ID when it names no calendar) holds, for all the calendar's Automations: its current launch, the coordinator conversation, the dates and outcomes of its last twenty launches and its event checkpoints. While the current launch is `active` (including paused or waiting for its final report), a later run launches nothing and answers `waiting`; a launch whose start did not finish is started by the run that finds it.
 - Until its first launch a programmed Mission is an ordinary prepared Mission, created with the programming and named by `prepared` in the `args`: it has its line in the list and can be played by hand. The first launch starts it instead of creating one; if a person started, ended or removed it, it is treated as the previous launch.
-- A new launch replaces the previous one once it exists: the new Mission is created prepared in the same coordinator conversation and recorded, the previous one's date and outcome join the history and its Mission is deleted without deleting any conversation (a removal that fails is tried again by the next launch and never holds this one), then the new Mission is started. A launch nothing can create fails its run and leaves the programmed Mission as it was. That conversation is the one the `args` name, else the one the previous launches used, else a new one: the first that can coordinate.
+- A new launch replaces the previous one once it exists: the new Mission is created prepared and recorded, and the previous launch's date and outcome join the history. Retirement reads check the newest predecessor first, with up to 5 seconds per read and a shared 10-second budget per launch attempt. A positively active Mission holds the replacement prepared until another occurrence checks it; unreadable or failed cleanup stays queued. A later observed terminal outcome updates that launch's history, keyed internally by Mission ID. Retirement preserves every conversation. A launch nothing can create fails its run and leaves the programmed Mission as it was. Its coordinator conversation is the one the `args` name, else the one the previous launches used, else a new one: the first that can coordinate.
 - `when` lists up to eight events (`missionCalendarEventsSchema`: local branch commits, changed files, remote branch commits, repository activity and the GitHub events), read by the source readers of `missions/` with this machine's own Git and forge access. Any one changed since its checkpoint is news; an event's first read only records where it stands. A run without news answers `idle` and asks nothing of Missions. An active Mission leaves the events unread, so their news launches again once it ends.
 - A Code Mode program's graph has no Mission storage, so each step goes through this service's own HTTP RPC (`create`, `lifecycle`, `mission`, `delete`), found by the default registration file of this very process, as CodeNomad's Create and Play do.
 - Each step that needs Missions keeps them registered while it runs; the Mission it starts then retains the registration. Failures surface as fixed `mission-calendar-*` codes in the Automation's last output. Events that cannot be read are no failure, since OpenCode pauses an Automation after three failed runs: the run answers `unread`, changes nothing, and the next run reads them.
@@ -1616,7 +1648,16 @@ The scenario label's info action opens the localized `playbooks` help page at th
 
 Each complete one-time human-gate call (acquisition plus its nested SQL/Form/storage reads) shares one 10-second deadline (`NATIVE_HUMAN_ANSWER_TIMEOUT_MS`), combined with invocation cancellation. The check aborts and joins only its own runtimes and clears its timer on settlement; later checks get a fresh budget, excluding intervening session/authority work. The invocation joins all pending checks/reads before graph release. A raw Promise that ignores abort may remain pending, but cannot resume its cancelled Effect into the graph, and later reads through that expired check are refused. A stuck native finalizer or uninterruptible read is joined before its graph is released: never abandon such work with a Promise race, and keep reads interruptible and cleanup finite.
 
-`node scripts/test-missions-native-family-control.mjs <absolute-isolated-opencode-cli>` (latest-runtime CI) qualifies recursive Pause/Play and Stop with real background subagents in a private runtime: a five-session, three-level family interrupted deepest-first with complete receipts, Pause parking results without model turns, Play resuming only the coordinator with interrupted-child context, Stop emptying family inboxes.
+`npm run test:missions-native-family-control -- <absolute-isolated-cli>` qualifies
+recursive Pause/Play and Stop with real background subagents: a five-session,
+three-level family interrupted deepest-first with complete receipts, Pause
+parking results without model turns, Play consuming the parked results with
+interrupted-child context, and Stop emptying family inboxes.
+
+`npm run test:missions-native-contract -- <absolute-isolated-cli>` checks the shipped
+plugin's tool loop and effect-free empty schedule read.
+`npm run test:mission-document-native -- <absolute-isolated-cli>` checks prepared
+document storage, creation-receipt recovery and authenticated exactly-once Play.
 
 `npm run qualify:browser:native-mission-replay --workspace @codenomad/ui`
 (`tests/browser/native-mission-integration.qualification.ts`) replays a captured

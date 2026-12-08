@@ -55,6 +55,8 @@ fn valid_doc_id(s: &str) -> bool {
 
 fn valid_request_update_id(s: &str) -> bool {
     (1..=128).contains(&s.len())
+        && s != "auto"
+        && !s.starts_with("auto:")
         && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
 }
@@ -669,6 +671,20 @@ mod tests {
             "input": { "missionID": "msn_1", "action": "read", "deleteManagedSessions": true }
         }))
         .is_err());
+    }
+
+    #[test]
+    fn explicit_briefing_requests_cannot_use_automatic_ids() {
+        let accepts = |request_id| {
+            parse_project_tool_command(&json!({
+                "tool": "control",
+                "input": { "missionID": "msn_1", "action": "request-update", "requestID": request_id, "expectedRevision": 3 }
+            }))
+            .is_ok()
+        };
+        assert!(accepts("req_1"));
+        assert!(!accepts("auto"));
+        assert!(!accepts("auto:3"));
     }
 
     #[test]
