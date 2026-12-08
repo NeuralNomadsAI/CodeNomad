@@ -1,11 +1,16 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { test } from "node:test"
+import { pathToFileURL } from "node:url"
 import { fixtureFetch } from "../../native-fixture-http.mjs"
 import { startFakeNpmRegistry } from "../fake-npm-registry.mjs"
-import { assertIntegrationRpcOutput } from "./contract.mjs"
+import { assertIntegrationMarker, assertIntegrationRpcOutput } from "./contract.mjs"
 import { assertNoSentinels, createFakeIntegrationRpc, createOfferRegistry, FAKE_INTEGRATION_SENTINELS,
-  fakeIntegrationMarker, findSentinels, MAX_BINDINGS, MAX_OFFERS, OFFER_LEASE_MS, sharedOfferRegistry, startFakeHost } from "./index.mjs"
+  fakeIntegrationMarker, findSentinels, MAX_BINDINGS, MAX_OFFERS, OFFER_LEASE_MS, sharedOfferRegistry, startFakeHost,
+  writeFakeIntegrationPackage } from "./index.mjs"
 
 async function fakeHost(t, options) {
   const host = await startFakeHost(options)
@@ -218,6 +223,34 @@ test("the secret scanner finds each sentinel and the port outside offer IDs", ()
   assert.deepEqual(findSentinels(value, { port }).sort(), ["bindingKey", "offerKey", "port", "scriptHandle", "token"])
   assert.deepEqual(findSentinels({ label: "build 54321" }, { port }), ["port"])
   assert.deepEqual(findSentinels({ offerID: "offer_54321abc" }, { port }), [])
+})
+
+test("the generated package registers the full native RPC definition", async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "fake-integration-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const written = await writeFakeIntegrationPackage(directory)
+  const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"))
+  assert.equal(manifest.name, "@neuralnomads/opencode-fixture")
+  assertIntegrationMarker(manifest.opencodeIntegration, manifest.name)
+  assert.deepEqual(manifest.opencodeIntegration, written.marker)
+
+  const { default: plugin } = await import(pathToFileURL(path.join(directory, manifest.exports["."])).href)
+  let registered
+  const dispose = await plugin.setup({ rpc: {
+    async register(definition, handlers) {
+      registered = { definition, handlers }
+      return { events: { emit: async () => {} } }
+    },
+  } })
+  t.after(dispose)
+  assert.equal(registered.definition.id, manifest.opencodeIntegration.rpc)
+  assert.deepEqual(Object.keys(registered.definition.methods).sort(),
+    ["advertise", "attachHost", "bindingRead", "detachHost", "hosts", "installHost", "status", "withdraw"])
+  for (const [method, definition] of Object.entries(registered.definition.methods)) {
+    assert(definition.input && definition.output, `${method} has input and output schemas`)
+    assert.equal(typeof registered.handlers[method], "function")
+  }
+  assert.doesNotMatch(JSON.stringify(registered.definition), /"pattern":/)
 })
 
 test("the fake installer reports an installed part without a live hello as unknown", async t => {

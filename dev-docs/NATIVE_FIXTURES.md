@@ -3,8 +3,8 @@
 Most native product fixtures (`scripts/test-*-native.mjs`) run an isolated OpenCode daemon through
 `withProductRuntime` in `scripts/native-product-fixture.mjs`; others, such as `test-session-pruning-native.mjs`,
 start their own service with `fixtureEnvironment`. `withProductRuntime` provides a private home, profile, temp, XDG and npm tree,
-an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and a loopback
-synthetic provider.
+an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and enables only
+its loopback synthetic model provider.
 
 Plugin-dependent native checks establish the named plugin's readiness in each newly
 admitted Location (its active state, or its own status RPC) before their first RPC.

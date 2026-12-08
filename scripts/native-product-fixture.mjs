@@ -266,7 +266,8 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     })
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-      update: "disable", ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
+      update: "disable", ...configuration, model: "fixture/fixture", enabled_providers: ["fixture"],
+      providers: { ...configuration?.providers, fixture: {
         package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
       } },
     })

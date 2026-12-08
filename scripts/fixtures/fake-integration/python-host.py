@@ -12,10 +12,13 @@ import hashlib
 import importlib.util
 import json
 import os
+from pathlib import PureWindowsPath
+import stat
 import sys
 import urllib.request
 
-source = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vendor", "opencode_service.py")
+import_root = os.path.normcase(os.path.dirname(os.path.realpath(__file__)))
+source = os.path.join(import_root, "vendor", "opencode_service.py")
 spec = importlib.util.spec_from_file_location("opencode_service", source)
 import_files = {os.path.normcase(file) for file in (spec.origin, spec.cached)}
 
@@ -32,15 +35,54 @@ FORBIDDEN_PREFIXES = ("subprocess.", "os.system", "os.exec", "os.posix_spawn", "
                       "_winapi.CreateProcess", "ctypes.", "socket.bind", "socket.sendto", "socket.sendmsg", "shutil.", "winreg.")
 
 
-def audit_path(event, kind, arg):
+def lexical_path(arg):
     # The open audit event omits dir_fd, so only absolute paths can be checked.
-    if not isinstance(arg, (str, bytes)) or not os.path.isabs(arg):
-        raise RuntimeError(f"Fixture refused {kind} without an absolute path: {event}")
-    path = os.path.realpath(os.fsdecode(arg))
-    resolved = os.path.normcase(path)
-    if resolved == root or resolved.startswith(root + os.sep):
-        accesses.append({"kind": kind, "event": event, "path": path})
-    elif kind != "open" or resolved not in import_files:
+    if not isinstance(arg, (str, bytes)):
+        return None
+    path = os.fsdecode(arg)
+    if os.name == "nt":
+        path = path.replace("/", "\\")
+        drive, tail = os.path.splitdrive(path)
+        local_drive = len(drive) == 2 and drive[0].lower() in "abcdefghijklmnopqrstuvwxyz" and drive[1] == ":"
+        if not local_drive or not tail.startswith("\\"):
+            return None
+        is_reserved = getattr(os.path, "isreserved", lambda part: PureWindowsPath(part).is_reserved())
+        if any(part.endswith((" ", ".")) or ":" in part or is_reserved(part) for part in tail.split("\\") if part):
+            return None
+    if not os.path.isabs(path) or ".." in path.split(os.sep):
+        return None
+    return os.path.normcase(os.path.normpath(path))
+
+
+def inside(path, base):
+    return path == base or path.startswith(base + os.sep)
+
+
+def audit_path(event, kind, arg):
+    path = lexical_path(arg)
+    if path is None:
+        raise RuntimeError(f"Fixture refused {kind} without a local absolute path: {event}")
+    private = inside(path, root)
+    if not private and (kind != "open" or path not in import_files):
+        raise RuntimeError(f"Fixture refused {kind} outside its private root: {event}")
+    base = root if private else import_root
+    # Walk from the admitted base without following links; resolving a junction can contact a share.
+    entry = base
+    for component in path[len(base):].split(os.sep):
+        if not component:
+            continue
+        entry = os.path.join(entry, component)
+        try:
+            info = os.lstat(entry)
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise RuntimeError(f"Fixture refused {kind} through a link: {event}")
+    target = os.path.realpath(path)
+    resolved = os.path.normcase(target)
+    if private and inside(resolved, root):
+        accesses.append({"kind": kind, "event": event, "path": target})
+    elif private or resolved not in import_files:
         raise RuntimeError(f"Fixture refused {kind} outside its private root: {event}")
 
 
