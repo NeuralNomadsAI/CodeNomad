@@ -2481,7 +2481,7 @@
   "settings.behavior.followUpBehavior.title": "将已发送的提示加入队列",
   "settings.behavior.holdLongAssistantReplies.subtitle": "当流式回复超出视口时停止自动跟随。",
   "settings.behavior.holdLongAssistantReplies.title": "暂停跟随较长的助手回复",
-  "settings.behavior.keepComputerAwake.info": "本地 CodeNomad 窗口打开时（包括最小化状态）阻止系统进入睡眠；屏幕仍可能自动关闭。禁用此选项时，CodeNomad 仅在会话工作期间保持电脑唤醒。",
+  "settings.behavior.keepComputerAwake.info": "本地 CodeNomad 窗口打开时（包括最小化状态）阻止系统进入睡眠；屏幕仍可能自动关闭。禁用此选项时，CodeNomad 仅在会话工作或后台 Shell 运行期间保持电脑唤醒。",
   "settings.behavior.keepComputerAwake.title": "CodeNomad 运行时保持电脑唤醒",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "让子智能体 idle 标记保持可见直到查看，而不是 5 秒后隐藏。",
   "settings.behavior.keepUnseenSubagentIdle.title": "保留子智能体 idle 标记",

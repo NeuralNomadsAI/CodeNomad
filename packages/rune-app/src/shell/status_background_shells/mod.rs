@@ -340,7 +340,10 @@ impl BackgroundShellsPanel {
                 BackgroundShellsListOutcome::Ok { directory, shells } => {
                     self.directory = Some(directory);
                     self.workspace_items = shells;
-                    self.watch_idle = false;
+                    // An idle check queued after this read started still needs its own read.
+                    if !self.dirty {
+                        self.watch_idle = false;
+                    }
                     self.next_refresh_at = self.has_running().then_some(now + RUNNING_REFRESH_SECS);
                     self.items =
                         Self::filter_for_session(self.backend.as_ref(), &self.workspace_items);
@@ -351,14 +354,16 @@ impl BackgroundShellsPanel {
                     {
                         self.confirm_remove_id = None;
                     }
-                    if let Some(dialog) = &mut self.output_dialog
-                        && let Some(fresh) = self
-                            .items
+                    if let Some(dialog) = &mut self.output_dialog {
+                        match self
+                            .workspace_items
                             .iter()
                             .find(|item| item.id == dialog.shell.id)
-                            .cloned()
-                    {
-                        dialog.update_shell(fresh);
+                        {
+                            Some(fresh) => dialog.update_shell(fresh.clone()),
+                            // The inventory lists running shells only: a missing one ended.
+                            None => dialog.shell_ended(),
+                        }
                     }
                 }
                 BackgroundShellsListOutcome::Unsupported => {
@@ -370,6 +375,10 @@ impl BackgroundShellsPanel {
                 }
                 BackgroundShellsListOutcome::Failed => {
                     self.failed = true;
+                    // Keep checking a shell known to run, so its exit still releases the lock.
+                    if self.has_running() || self.watch_idle {
+                        self.next_refresh_at = Some(now + RUNNING_REFRESH_SECS);
+                    }
                 }
             }
             changed = true;
@@ -423,7 +432,7 @@ impl BackgroundShellsPanel {
             && self.read.is_none()
             && let Some(due) = self.next_refresh_at
         {
-            if !self.has_running() {
+            if !self.has_running() && !self.watch_idle {
                 self.next_refresh_at = None;
             } else if now >= due {
                 self.next_refresh_at = None;

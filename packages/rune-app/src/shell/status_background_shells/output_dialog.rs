@@ -72,6 +72,15 @@ impl OutputDialogState {
         }
     }
 
+    /// The shell left the running inventory: read its remaining output once, then stop polling.
+    pub(crate) fn shell_ended(&mut self) {
+        if self.is_running() {
+            let mut ended = self.shell.clone();
+            ended.status = "exited".to_owned();
+            self.update_shell(ended);
+        }
+    }
+
     pub(crate) fn request_refresh(&mut self) {
         self.error = false;
         self.consecutive_errors = 0;

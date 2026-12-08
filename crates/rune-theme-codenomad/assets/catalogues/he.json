@@ -2481,7 +2481,7 @@
   "settings.behavior.followUpBehavior.title": "הכנסת הנחיות שנשלחו לתור",
   "settings.behavior.holdLongAssistantReplies.subtitle": "הפסק מעקב אוטומטי כאשר תשובה זורמת חורגת מחלון התצוגה.",
   "settings.behavior.holdLongAssistantReplies.title": "השהיית מעקב אחר תשובות ארוכות",
-  "settings.behavior.keepComputerAwake.info": "מונע מהמחשב לעבור למצב שינה כל עוד חלון מקומי של CodeNomad פתוח (גם כשהוא ממוזער); המסך עדיין יכול להיכבות. כשהאפשרות כבויה, CodeNomad משאיר את המחשב ער רק בזמן שסשן עובד.",
+  "settings.behavior.keepComputerAwake.info": "מונע מהמחשב לעבור למצב שינה כל עוד חלון מקומי של CodeNomad פתוח (גם כשהוא ממוזער); המסך עדיין יכול להיכבות. כשהאפשרות כבויה, CodeNomad משאיר את המחשב ער רק בזמן שסשן עובד או שמעטפת רקע פועלת.",
   "settings.behavior.keepComputerAwake.title": "השארת המחשב ער כל עוד CodeNomad פועל",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "השאר סמני idle של תתי-סוכנים גלויים עד צפייה במקום להסתיר אותם אחרי 5 שניות.",
   "settings.behavior.keepUnseenSubagentIdle.title": "השאר סמני idle של תתי-סוכנים",

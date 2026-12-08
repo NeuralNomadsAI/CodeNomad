@@ -300,6 +300,7 @@ fn diagnostic_window_drags_physically_right_in_rtl_without_teleportation() {
                 &s.position,
                 el(),
                 text("Output"),
+                false,
                 |_: &mut State| {},
             ));
             rune_kit::root(col(), window).dir(rune::Direction::Rtl)
