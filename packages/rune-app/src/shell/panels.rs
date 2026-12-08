@@ -433,8 +433,9 @@ impl Panels {
         }
         s.composer.model_picker_active = None;
         if let Some(agent) = s.agent.as_mut()
-            && std::mem::take(&mut agent.picker)
+            && agent.picker
         {
+            agent.close_picker();
             changed = true;
         }
         if changed {

@@ -392,7 +392,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         && s.agent.as_ref().is_some_and(|a| a.picker)
     {
         if let Some(agent) = s.agent.as_mut() {
-            agent.picker = false;
+            agent.close_picker();
         }
         s.composer.model_picker_active = None;
         tx.focus("composer-model-selector", true);

@@ -727,17 +727,115 @@ fn model_picker_clears_search_on_close_and_reopen() {
         "favorites-only toggle must be re-enabled after reopening picker"
     );
 
-    // Also verify toggling closed via trigger clears an active search.
+    // Verify Escape dismissal clears search text.
     rt.update(|s, _| {
         if let Some(a) = s.agent.as_mut() {
             a.search.replace_text("sonnet");
         }
     });
     rt.frame(0.02);
-    click(&mut rt, "composer-model-selector");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
-        "toggling model picker closed must clear search text"
+        "Escape dismissal must clear search text"
     );
+
+    // Verify Tab dismissal clears search text.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("opus");
+        }
+    });
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Tab,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "Tab dismissal must clear search text"
+    );
+
+    // Verify choose_model directly clears search text.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.busy = false;
+            a.fixture_ready();
+            a.search.replace_text("gpt");
+            a.choose_model(json!({"providerID": "openai", "id": "gpt-5"}));
+        }
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "choose_model must clear search text"
+    );
+
+    // Verify toggle_picker directly (not scrim click) clears search text when toggling closed.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("sonnet");
+            a.toggle_picker();
+        }
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "toggle_picker closing must clear search text"
+    );
+
+    // Verify opening another selector / external close paths clear search and IME composition,
+    // and never leave IME composition blocking shortcuts once closed.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.busy = false;
+            a.fixture_ready();
+            a.search.replace_text("sonnet");
+            a.search
+                .ime(&rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+        }
+    });
+    rt.frame(0.02);
+    assert!(rt.state.agent.as_ref().unwrap().search.is_composing());
+    rt.update(|s, tx| {
+        super::selectors::open_agent_selector(s, tx);
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.agent.as_ref().unwrap().picker);
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "opening agent selector must close model picker via close_picker and clear search"
+    );
+    assert!(
+        !rt.state.agent.as_ref().unwrap().search.is_composing(),
+        "closing model picker via external selector must clear active IME composition"
+    );
+
+    // Verify renew_scope (screen.rs) also clears search and composition.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("gpt");
+            a.search
+                .ime(&rune::edit::Ime::Preedit("ka".into(), None, Vec::new()));
+        }
+        s.renew_scope();
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.agent.as_ref().unwrap().picker);
+    assert!(rt.state.agent.as_ref().unwrap().search.text.is_empty());
+    assert!(!rt.state.agent.as_ref().unwrap().search.is_composing());
 }

@@ -229,7 +229,7 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     s.composer.agent_picker = None;
                     s.composer.thinking_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
-                        agent.picker = false;
+                        agent.close_picker();
                     }
                 }
                 return true;
@@ -513,7 +513,7 @@ pub fn view(
                         let variants = thinking_variants(agent);
                         let initial = active_variant_index(s, agent, &variants);
                         if let Some(agent) = s.agent.as_mut() {
-                            agent.picker = false;
+                            agent.close_picker();
                         }
                         s.composer.agent_picker = None;
                         s.composer.thinking_picker = Some(initial);
