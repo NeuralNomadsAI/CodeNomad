@@ -6,8 +6,8 @@
 //! or panicking.
 use crate::{
     Bounds, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent,
-    download_url_allowed, extract_origin, is_allowed_navigation_url, is_private_preview_url,
-    sidecar_url_allowed, site_url_allowed,
+    download_url_allowed, extract_origin, is_allowed_navigation_url, sidecar_url_allowed,
+    site_url_allowed,
 };
 use gdkx11::{X11Display, X11Window};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -664,7 +664,7 @@ impl Drop for PlatformWebView {
 fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview: &WebView) {
     // 1. Policy decisions (top-level navigation, popups, downloads).
     let policy_weak: Weak<RefCell<Inner>> = Rc::downgrade(inner);
-    webview.connect_decide_policy(move |_view, decision, decision_type| {
+    webview.connect_decide_policy(move |view, decision, decision_type| {
         let Some(inner_rc) = policy_weak.upgrade() else {
             decision.ignore();
             return true;
@@ -720,15 +720,15 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     .and_then(|r| r.uri())
                     .map(|u| u.to_string())
                     .unwrap_or_default();
-                if let Ok(mut guard) = inner_rc.try_borrow_mut()
-                    && !guard.disposed
-                    && guard.kind != ViewKind::OfflineHtml
-                    && is_allowed_navigation_url(&uri)
-                    && !is_private_preview_url(&uri)
-                {
-                    guard.push_event(WebViewEvent::NewWindowRequested(uri));
-                }
+                // A new tab or window replaces the page in this view, like a same-tab link.
+                let replace = inner_rc
+                    .try_borrow()
+                    .is_ok_and(|g| !g.disposed && g.kind != ViewKind::OfflineHtml)
+                    && is_allowed_navigation_url(&uri);
                 decision.ignore();
+                if replace {
+                    view.load_uri(&uri);
+                }
                 true
             }
             PolicyDecisionType::Response => {

@@ -12,7 +12,7 @@ mod page;
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
     WebViewEvent, download_url_allowed, extract_origin, is_allowed_navigation_url,
-    is_private_preview_url, sidecar_url_allowed, site_url_allowed,
+    sidecar_url_allowed, site_url_allowed,
 };
 use std::{cell::RefCell, collections::VecDeque, ffi::c_void, fs, rc::Rc};
 use webview2_com::{
@@ -972,8 +972,9 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
     let _ = unsafe { webview.add_HistoryChanged(&history_handler, &mut token) };
 
     let popup_inner = Rc::clone(inner);
-    let popup_handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
-        if let Some(args) = args {
+    // A new tab or window replaces the page in this view, like a same-tab link: Back returns.
+    let popup_handler = NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
+        if let (Some(sender), Some(args)) = (sender, args) {
             let _ = unsafe { args.SetHandled(true) };
             let (disposed, offline) = popup_inner
                 .try_borrow()
@@ -991,12 +992,9 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
             let mut raw = PWSTR::null();
             if unsafe { args.Uri(&mut raw) }.is_ok() {
                 let uri = take_pwstr(raw);
-                if is_allowed_navigation_url(&uri)
-                    && !is_private_preview_url(&uri)
-                    && let Ok(mut guard) = popup_inner.try_borrow_mut()
-                    && !guard.disposed
-                {
-                    guard.push_event(WebViewEvent::NewWindowRequested(uri));
+                if is_allowed_navigation_url(&uri) {
+                    let target = CoTaskMemPWSTR::from(uri.as_str());
+                    let _ = unsafe { sender.Navigate(*target.as_ref().as_pcwstr()) };
                 }
             }
         }

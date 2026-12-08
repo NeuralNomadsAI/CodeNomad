@@ -6,7 +6,7 @@
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent,
     download_destination, download_url_allowed, extract_origin, is_allowed_navigation_url,
-    is_private_preview_url, sidecar_url_allowed, site_url_allowed,
+    sidecar_url_allowed, site_url_allowed,
 };
 use block2::{Block, RcBlock};
 use objc2::{
@@ -85,7 +85,7 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_navigation_action(
             &self,
-            _web_view: &WKWebView,
+            web_view: &WKWebView,
             action: &WKNavigationAction,
             decision_handler: &Block<dyn Fn(WKNavigationActionPolicy)>,
         ) {
@@ -99,17 +99,17 @@ define_class!(
                 .unwrap_or_default();
             let target_frame = unsafe { action.targetFrame() };
 
-            // `targetFrame == nil` indicates `target="_blank"` / `window.open`.
+            // `targetFrame == nil` indicates `target="_blank"` / `window.open`: the page is
+            // replaced in this view, like a same-tab link, so Back returns.
             if target_frame.is_none() {
-                if let Ok(mut guard) = inner_rc.try_borrow_mut()
-                    && !guard.disposed
-                    && guard.kind != ViewKind::OfflineHtml
-                    && is_allowed_navigation_url(&uri)
-                    && !is_private_preview_url(&uri)
-                {
-                    guard.push_event(WebViewEvent::NewWindowRequested(uri));
-                }
+                let replace = inner_rc
+                    .try_borrow()
+                    .is_ok_and(|g| !g.disposed && g.kind != ViewKind::OfflineHtml)
+                    && is_allowed_navigation_url(&uri);
                 decision_handler.call((WKNavigationActionPolicy::Cancel,));
+                if replace {
+                    let _ = load_url_on_webview(web_view, &uri);
+                }
                 return;
             }
 
@@ -361,22 +361,23 @@ define_class!(
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_web_view_for_action(
             &self,
-            _web_view: &WKWebView,
+            web_view: &WKWebView,
             _configuration: &WKWebViewConfiguration,
             action: &WKNavigationAction,
             _features: &WKWindowFeatures,
         ) -> Option<Retained<WKWebView>> {
+            // `window.open`: replace the page in this view instead of opening a window.
             if let Some(inner_rc) = self.ivars().inner.upgrade() {
                 let uri = unsafe { action.request().URL() }
                     .and_then(|u| u.absoluteString())
                     .map(|s| s.to_string())
                     .unwrap_or_default();
-                if let Ok(mut guard) = inner_rc.try_borrow_mut()
-                    && !guard.disposed
-                    && is_allowed_navigation_url(&uri)
-                    && !is_private_preview_url(&uri)
-                {
-                    guard.push_event(WebViewEvent::NewWindowRequested(uri));
+                let replace = inner_rc
+                    .try_borrow()
+                    .is_ok_and(|g| !g.disposed && g.kind != ViewKind::OfflineHtml)
+                    && is_allowed_navigation_url(&uri);
+                if replace {
+                    let _ = load_url_on_webview(web_view, &uri);
                 }
             }
             None
