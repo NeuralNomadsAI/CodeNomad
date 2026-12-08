@@ -34,7 +34,10 @@ those steps; an event check with no news can skip registration.
 
 [`coordinator-goal.ts`](../packages/opencode-plugins/src/missions/coordinator-goal.ts)
 arms a deterministic goal for Start, pauses/resumes the Mission-owned goal
-with lifecycle control, and clears it on terminal cleanup if unfinished.
+with lifecycle control, and can clear an unfinished owned goal on Stop or
+finalization. Deleting an active Mission tombstones its map. The native delete
+RPC attempts to remove the watchdog record, and the watchdog drops records
+for missing maps. Neither path sends `/goal clear`, so the goal can keep running.
 Reconciliation stores its deduplication state at
 `codenomad-missions/coordinator-goal-v1/<projectToken>/<missionID>`, outside
 the Mission journal. Those writes leave the Mission revision and journal
@@ -42,8 +45,11 @@ capacity unchanged.
 A completed native goal stays while the runtime record is discarded. Restart
 recovery allows one resume per identified dead boot and up to three per retained goal
 record. Once terminal cleanup removes the record, a recovered Mission that arms
-again starts a fresh counter. The runtime respects foreign goals, manual clears
-and pauses unrelated to Mission controls or service restart.
+again starts a fresh counter. The runtime respects foreign goals and manual
+clears. For a running Mission with an owned paused goal, `pausedByMissionAt`
+takes precedence over the live pause reason. The marker is saved before the
+native pause command and can survive a failed command. Without it, automatic
+resume requires a restart pause.
 On a Mission change, the plugin passes the control's `coordinatorGoalMission`
 journal projection to the runtime. Reuse that projection for reconciliation;
 the control returns a map only for a Mission with the goal option enabled.

@@ -817,7 +817,9 @@ coverage fails, including for an oversized family, positive evidence of an
 active root or descendant returns `recovery-busy`; otherwise recovery returns
 `recovery-unknown`. Both outcomes refuse the nudge.
 
-Deletion tombstones the map. A resolved `deleteManagedSessions: true` allows
+Pending lifecycle control blocks a new deletion with HTTP 503
+`control-pending` before any tombstone is written. Accepted deletion tombstones
+the map. A resolved `deleteManagedSessions: true` allows
 cleanup of eligible specialist conversations, including when the option
 comes from the profile preference. A false option retains conversations.
 [`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) obtains the exact
@@ -992,7 +994,9 @@ event / stream-state invalidation; exact root absence can be cached separately.
 [`mission-panel-header.ts`](../packages/opencode-plugins/src/missions/mission-panel-header.ts)
 keeps root identity, body descriptors, collection descriptors, coordinator
 and task version metadata. A compact task page covers 50 rows in dependency
-order; the map can add up to 20 pins for attention, reports and briefing sources.
+order. The map fills up to 20 task pins outside that page with attention tasks
+first, then tasks from the eight newest reports, then briefing sources. It
+includes up to eight separate reports whose task is absent from the map.
 `GET /api/workspaces/{id}/missions/{mission}/tasks` takes exactly one selector
 mode: `offset`, `attention`, or named selection. Named selection accepts
 comma-separated `keys`, `ids` and `reports`, with at most 50 entries across
