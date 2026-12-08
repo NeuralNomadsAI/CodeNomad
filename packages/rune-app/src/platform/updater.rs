@@ -507,6 +507,19 @@ async fn run_check(
     }
 }
 
+async fn finish_install(
+    lease: Option<UpdateLease>,
+    reservation: InstallReservation,
+    tx: Sender<InstallProgress>,
+    progress: InstallProgress,
+    wake: rune::Waker,
+) {
+    drop(lease);
+    drop(reservation);
+    let _ = tx.send(progress).await;
+    wake();
+}
+
 /// Downloads, cryptographically verifies (minisign Ed25519 + SHA-256 + `version:<v>`),
 /// and pre-stages the platform install BEFORE requesting a normal graceful window close.
 ///
@@ -529,28 +542,36 @@ pub fn install_and_restart_async(
     super::spawn(async move {
         let serial = CHECK_SERIAL.lock().await;
         let Ok(lease) = acquire_update_lease() else {
-            let _ = tx.send(InstallProgress::Busy).await;
-            wake();
+            drop(serial);
+            finish_install(None, reservation, tx, InstallProgress::Busy, wake).await;
             return;
         };
         drop(serial);
         match offer_feed_matches(offer.feed, backend.as_ref()).await {
             Ok(true) => {}
             Ok(false) => {
-                let _ = tx.try_send(InstallProgress::OfferChanged);
-                drop(lease);
-                drop(reservation);
-                wake();
+                finish_install(
+                    Some(lease),
+                    reservation,
+                    tx,
+                    InstallProgress::OfferChanged,
+                    wake,
+                )
+                .await;
                 return;
             }
             Err(reason) => {
-                let _ = tx.try_send(InstallProgress::Failed {
-                    reason,
-                    release_url: release_fallback_url(),
-                });
-                drop(lease);
-                drop(reservation);
-                wake();
+                finish_install(
+                    Some(lease),
+                    reservation,
+                    tx,
+                    InstallProgress::Failed {
+                        reason,
+                        release_url: release_fallback_url(),
+                    },
+                    wake,
+                )
+                .await;
                 return;
             }
         }
@@ -561,24 +582,32 @@ pub fn install_and_restart_async(
                 .installable
                 .filter(|_| supported_for_current_install()),
         ) else {
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason: "In-place update is unavailable for this build".into(),
                     release_url,
-                })
-                .await;
-            wake();
+                },
+                wake,
+            )
+            .await;
             return;
         };
 
         let Ok(mut cfg) = UpdaterConfig::new(current, &installable.manifest_url, pubkey) else {
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason: "Unsupported desktop platform for in-place update".into(),
                     release_url,
-                })
-                .await;
-            wake();
+                },
+                wake,
+            )
+            .await;
             return;
         };
         cfg = match installable.preview_ordering {
@@ -592,13 +621,17 @@ pub fn install_and_restart_async(
         // Android's installer reads the APK from the app's own cache folder.
         #[cfg(mobile)]
         let Some(staging_root) = super::mobile_install::staging_root() else {
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason: "Android installer unavailable".into(),
                     release_url,
-                })
-                .await;
-            wake();
+                },
+                wake,
+            )
+            .await;
             return;
         };
         #[cfg(not(mobile))]
@@ -606,13 +639,17 @@ pub fn install_and_restart_async(
         let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
             Ok(staged) => staged,
             Err(err) => {
-                let _ = tx
-                    .send(InstallProgress::Failed {
+                finish_install(
+                    Some(lease),
+                    reservation,
+                    tx,
+                    InstallProgress::Failed {
                         reason: err.to_string(),
                         release_url,
-                    })
-                    .await;
-                wake();
+                    },
+                    wake,
+                )
+                .await;
                 return;
             }
         };
@@ -638,14 +675,17 @@ pub fn install_and_restart_async(
                 Err(reason) => reason,
             };
             let _ = cleanup_staged(&staged);
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason,
                     release_url,
-                })
-                .await;
-            wake();
-            drop((lease, reservation));
+                },
+                wake,
+            )
+            .await;
         }
         #[cfg(not(mobile))]
         {
@@ -675,13 +715,17 @@ pub fn install_and_restart_async(
                         let stage_dir = prepared.stage_directory().to_path_buf();
                         drop(prepared);
                         let _ = std::fs::remove_dir_all(stage_dir);
-                        let _ = tx
-                            .send(InstallProgress::Failed {
+                        finish_install(
+                            Some(lease),
+                            reservation,
+                            tx,
+                            InstallProgress::Failed {
                                 reason: "Failed to arm pending update handoff".into(),
                                 release_url,
-                            })
-                            .await;
-                        wake();
+                            },
+                            wake,
+                        )
+                        .await;
                         return;
                     }
                     SHUTDOWN_REQUESTED.store(true, Ordering::Release);
@@ -690,27 +734,44 @@ pub fn install_and_restart_async(
                     wake_main_window();
                 }
                 Ok(Err(err)) => {
-                    let _ = tx
-                        .send(InstallProgress::Failed {
+                    finish_install(
+                        Some(lease),
+                        reservation,
+                        tx,
+                        InstallProgress::Failed {
                             reason: err.to_string(),
                             release_url,
-                        })
-                        .await;
-                    wake();
+                        },
+                        wake,
+                    )
+                    .await;
                 }
                 Err(join_err) => {
-                    let _ = tx
-                        .send(InstallProgress::Failed {
+                    finish_install(
+                        Some(lease),
+                        reservation,
+                        tx,
+                        InstallProgress::Failed {
                             reason: join_err.to_string(),
                             release_url,
-                        })
-                        .await;
-                    wake();
+                        },
+                        wake,
+                    )
+                    .await;
                 }
             }
         }
     });
     Some(rx)
+}
+
+#[cfg(test)]
+pub(crate) fn lock_for_test() -> std::sync::MutexGuard<'static, ()> {
+    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
 }
 
 #[cfg(test)]
@@ -845,6 +906,119 @@ mod tests {
         assert_eq!(resolve_feed(Some("preview")), UpdateFeed::Preview);
         assert_eq!(resolve_feed(Some("stable")), UpdateFeed::Stable);
         assert!(release_fallback_url().ends_with("/releases"));
+    }
+
+    #[test]
+    fn terminal_install_outcomes_release_lease_and_reservation_before_waking_ui() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        struct OfferGuard(UpdateFeed);
+        impl Drop for OfferGuard {
+            fn drop(&mut self) {
+                checks()
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .offers
+                    .retain(|old| old.feed != self.0);
+            }
+        }
+
+        let _serial = lock_for_test();
+        let run_case = |offer: VerifiedOffer, backend: Option<Backend>| {
+            let _guard = OfferGuard(offer.feed);
+            {
+                let mut guard = checks().lock().unwrap();
+                guard.offers.retain(|old| old.feed != offer.feed);
+                guard.offers.push(offer.clone());
+            }
+            let (wake_tx, wake_rx) = bounded(1);
+            let wake: rune::Waker = std::sync::Arc::new(move || {
+                let not_installing = !checks().lock().unwrap().installing;
+                let lease_free = acquire_update_lease().is_ok();
+                let _ = wake_tx.try_send((not_installing, lease_free));
+            });
+            let rx = install_and_restart_async(offer, backend, wake).expect("install reserved");
+            super::super::block_on(async move {
+                let progress = rx.recv().await.unwrap();
+                let observed = wake_rx.recv().await.unwrap();
+                assert!(rx.recv().await.is_err());
+                (progress, observed)
+            })
+        };
+
+        // 1. Failed path (unsigned test binary outside an install directory).
+        let default_feed = resolve_feed(None);
+        let (progress, (not_installing, lease_free)) =
+            run_case(fixture_offer("2.0.0", default_feed), None);
+        assert!(matches!(progress, InstallProgress::Failed { .. }));
+        assert!(
+            not_installing,
+            "InstallReservation must be dropped before waking UI on Failed"
+        );
+        assert!(
+            lease_free,
+            "UpdateLease must be dropped before waking UI on Failed"
+        );
+
+        // 2. OfferChanged path (backend reports a different feed than the retained offer).
+        let (progress, (not_installing, lease_free)) = super::super::block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend =
+                Backend::unauthenticated(&format!("http://{}/", listener.local_addr().unwrap()))
+                    .unwrap();
+            let server = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let _ = client.read(&mut request).await.unwrap();
+                let body = r#"{"updateFeed":"stable"}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                client.write_all(response.as_bytes()).await.unwrap();
+            });
+            let offer = fixture_offer("2.0.0-alpha.1", UpdateFeed::Alpha);
+            let _guard = OfferGuard(offer.feed);
+            {
+                let mut guard = checks().lock().unwrap();
+                guard.offers.retain(|old| old.feed != offer.feed);
+                guard.offers.push(offer.clone());
+            }
+            let (wake_tx, wake_rx) = bounded(1);
+            let wake: rune::Waker = std::sync::Arc::new(move || {
+                let not_installing = !checks().lock().unwrap().installing;
+                let lease_free = acquire_update_lease().is_ok();
+                let _ = wake_tx.try_send((not_installing, lease_free));
+            });
+            let rx =
+                install_and_restart_async(offer, Some(backend), wake).expect("install reserved");
+            let progress = rx.recv().await.unwrap();
+            let observed = wake_rx.recv().await.unwrap();
+            assert!(rx.recv().await.is_err());
+            server.await.unwrap();
+            (progress, observed)
+        });
+        assert_eq!(progress, InstallProgress::OfferChanged);
+        assert!(
+            not_installing,
+            "InstallReservation must be dropped before waking UI on OfferChanged"
+        );
+        assert!(
+            lease_free,
+            "UpdateLease must be dropped before waking UI on OfferChanged"
+        );
+
+        // 3. Busy path (external UpdateLease already held).
+        let held_lease = acquire_update_lease().expect("acquire external update lease");
+        let (progress, (not_installing, lease_free)) =
+            run_case(fixture_offer("2.0.1", default_feed), None);
+        drop(held_lease);
+        assert_eq!(progress, InstallProgress::Busy);
+        assert!(
+            not_installing,
+            "InstallReservation must be dropped before waking UI on Busy"
+        );
+        assert!(!lease_free);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::sync::Arc;
 const ALPHA: &str = "1.2.0-alpha-20261130-b8fd2aa1";
 
 fn start_check(info: &mut Info, expected_feed: &str) -> Sender<CheckResult> {
+    let _guard = platform::updater::lock_for_test();
     let (out, reply) = bounded(1);
     let wake: Waker = Arc::new(|| {});
     assert!(info.poll_desktop_updater(
