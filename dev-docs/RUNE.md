@@ -107,7 +107,7 @@ Status modules under `shell/` scope Permissions, Usage, MCP, Plugins, Goals, Aut
 
 An SSE drop alone keeps the bound session's HTTP send authority. Preserve the original attempt across a lost response: exact native confirmation takes precedence over its HTTP receipt, and startup restore preserves pending prompt IDs and draft ownership, including closed tabs. A lost slash-command receipt holds its input; settlement requires a receipt for that exact command. Shell requires the native `204` acknowledgement, rejects redirects, and rechecks uncertain attempts against native Shell history. A `401` without `x-codenomad-before-dispatch: 1` leaves delivery uncertain.
 
-Rune exposes session Shell and workspace Background Shells. The server proxy separately allowlists OpenCode's interactive `/api/pty` operations for API clients.
+Rune exposes session Shell and workspace Background Shells. The server proxy allowlists PTY list, get, create, update and delete operations. Attaching an interactive terminal requires routes outside that allowlist.
 
 ## Workspace and qualification
 
