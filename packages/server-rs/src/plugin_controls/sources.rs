@@ -220,14 +220,9 @@ async fn add_serialized(
     let timeout_err = || SourceError::with_code(Status::SERVICE_UNAVAILABLE, "timeout");
     // Fail fast on workspace/daemon errors (matching JS `Promise.all`) so a slow catalog cannot
     // mask an immediate 404/403 refusal as a 503 timeout.
-    let (snapshot, raw_docs, catalog) = tokio::try_join!(
+    let ((snapshot, raw_docs), catalog) = tokio::try_join!(
         async {
-            engine::read(app, workspace_id, &req.location, principal.as_ref(), Some(&cancel))
-                .await
-                .map_err(SourceError::from_fail)
-        },
-        async {
-            engine::read_config_documents(app, workspace_id, &req.location, principal.as_ref(), Some(&cancel))
+            engine::read_for_source_add(app, workspace_id, &req.location, principal.as_ref(), Some(&cancel))
                 .await
                 .map_err(SourceError::from_fail)
         },
