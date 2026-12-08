@@ -2686,7 +2686,7 @@
   "settings.opencode.logLevel.option.debug": "Debug",
   "settings.opencode.logLevel.option.error": "Fehler",
   "settings.opencode.logLevel.option.info": "Info",
-  "settings.opencode.logLevel.option.warn": "Warn",
+  "settings.opencode.logLevel.option.warn": "Warnung",
   "settings.opencode.logLevel.title": "OpenCode Log-Level",
   "settings.opencode.logs.empty": "Das Protokoll ist leer.",
   "settings.opencode.logs.failed": "Prüfen Sie Programm und Dateizugriff und aktualisieren Sie erneut.",

@@ -317,20 +317,47 @@ mod tests {
     }
 
     #[test]
-    fn opencode_log_level_options_are_localized_in_spanish_and_nepali() {
-        assert_eq!(
-            message("es", "settings.opencode.logLevel.option.info"),
-            Some("Información")
-        );
-        for key in [
+    fn opencode_log_level_options_are_localized_across_all_locales() {
+        const KEYS: [&str; 4] = [
             "settings.opencode.logLevel.option.debug",
             "settings.opencode.logLevel.option.info",
             "settings.opencode.logLevel.option.warn",
             "settings.opencode.logLevel.option.error",
-        ] {
-            let en = message("en", key).expect("en log level label");
-            let ne = message("ne", key).expect("ne log level label");
-            assert_ne!(ne, en, "ne must localize {key}");
+        ];
+        // Cognates/loanwords that intentionally match English in those locales.
+        let allowed_same_as_en = |locale: &str, key: &str| {
+            matches!(
+                (locale, key),
+                ("de", "settings.opencode.logLevel.option.debug")
+                    | ("de" | "fr", "settings.opencode.logLevel.option.info")
+                    | ("es", "settings.opencode.logLevel.option.error")
+            )
+        };
+        assert_eq!(
+            message("es", "settings.opencode.logLevel.option.info"),
+            Some("Información")
+        );
+        assert_eq!(
+            message("de", "settings.opencode.logLevel.option.warn"),
+            Some("Warnung")
+        );
+        for &locale in SUPPORTED_LOCALES {
+            let mut seen = std::collections::HashSet::new();
+            for key in KEYS {
+                let en = message("en", key).expect("en log level label");
+                let label = message(locale, key).expect("localized log level label");
+                assert!(
+                    !label.trim().is_empty(),
+                    "{locale}: {key} must not be empty"
+                );
+                assert!(
+                    seen.insert(label),
+                    "{locale}: duplicate log level label {label:?} for {key}"
+                );
+                if locale != "en" && !allowed_same_as_en(locale, key) {
+                    assert_ne!(label, en, "{locale}: {key} must be localized");
+                }
+            }
         }
     }
 }
