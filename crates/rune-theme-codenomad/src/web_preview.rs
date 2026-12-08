@@ -677,12 +677,17 @@ pub fn floating_window_spec<S: 'static>(
     on_close: fn(&mut S, &mut Tx),
     on_created: Option<Box<dyn FnOnce(rune::WindowHandle) + Send + 'static>>,
 ) -> rune::SharedWindowSpec<S> {
-    let spec = rune::SharedWindowSpec::new(key, title, default_size, view)
-        .min_size(min_size)
-        .keep_running()
-        .on_ready(on_ready)
-        .on_visibility(on_visibility)
-        .on_close(on_close);
+    let spec = crate::shell::shared_window(rune::SharedWindowSpec::new(
+        key,
+        title,
+        default_size,
+        view,
+    ))
+    .min_size(min_size)
+    .keep_running()
+    .on_ready(on_ready)
+    .on_visibility(on_visibility)
+    .on_close(on_close);
     #[cfg(target_os = "linux")]
     let spec = if let Some(main) = main {
         spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()))
@@ -889,5 +894,37 @@ mod tests {
         });
         rt.frame(0.02);
         assert!(rt.state.text.contains('x'));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn floating_preview_window_uses_standard_chrome_without_traffic_light_overlap() {
+        let mut app = rune::App::new(rune::AppSpec::new(
+            "Main",
+            (640.0, 480.0),
+            || std::cell::Cell::new(None::<f32>),
+            |_, _| el(),
+        ));
+        let _preview = app.shared_window(floating_window_spec(
+            "session-web-preview",
+            "Web preview",
+            (640.0, 480.0),
+            (480.0, 360.0),
+            None,
+            |slot, cx| {
+                slot.set(Some(cx.titlebar_inset()));
+                el()
+            },
+            |_| {},
+            |_, _, _| {},
+            |_, _| {},
+            None,
+        ));
+        let mut rt = app.headless_runtime_with_on_ready((640.0, 480.0), Env::new(true, 1.0));
+        assert!(
+            rt.with_window("session-web-preview", |w| w.frame(0.0))
+                .is_some()
+        );
+        assert_eq!(rt.state.get(), Some(0.0));
     }
 }

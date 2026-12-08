@@ -217,8 +217,27 @@ pub fn text_smoothing() -> Option<rune::FontSmoothing> {
     (rune::FontSmoothing::default() == rune::FontSmoothing::On).then_some(rune::FontSmoothing::Off)
 }
 
-/// A separate window drawing its text as the app's main window does.
+/// Standard OS titlebar chrome for secondary windows that do not render their own titlebar,
+/// keeping macOS traffic lights above the content view instead of overlapping top-left controls.
+pub fn secondary_chrome() -> rune::Chrome {
+    rune::Chrome {
+        full_size_content: false,
+        ..rune::Chrome::DEFAULT
+    }
+}
+
+/// A separate window drawing its text as the app's main window does, with standard OS chrome.
 pub fn window<S: 'static>(spec: rune::WindowSpec<S>) -> rune::WindowSpec<S> {
+    let spec = spec.chrome(secondary_chrome());
+    match text_smoothing() {
+        Some(mode) => spec.font_smoothing(mode),
+        None => spec,
+    }
+}
+
+/// A shared secondary window drawing its text as the app's main window does, with standard OS chrome.
+pub fn shared_window<S: 'static>(spec: rune::SharedWindowSpec<S>) -> rune::SharedWindowSpec<S> {
+    let spec = spec.chrome(secondary_chrome());
     match text_smoothing() {
         Some(mode) => spec.font_smoothing(mode),
         None => spec,
@@ -951,6 +970,24 @@ mod tests {
         let rt = app(spec, |_, _| CloseResponse::Close, |_, _| {}, false, "en")
             .headless_runtime((320.0, 200.0), rune::Env::new(true, 1.0));
         assert_eq!(rt.font_smoothing(), expected);
+    }
+
+    #[test]
+    fn secondary_windows_use_standard_chrome_without_full_size_traffic_light_overlap() {
+        let spec = AppSpec::new(
+            "Settings",
+            (640.0, 480.0),
+            || std::cell::Cell::new(None::<f32>),
+            |slot, cx| {
+                slot.set(Some(cx.titlebar_inset()));
+                rune::el()
+            },
+        );
+        let mut rt = window(rune::WindowSpec::new("settings", spec))
+            .app
+            .headless_runtime((640.0, 480.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert_eq!(rt.state.get(), Some(0.0));
     }
 
     #[test]

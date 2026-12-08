@@ -351,7 +351,8 @@ fn open_detached_window(
         spec.setup = Some(setup_floating);
         spec.poll = Some(poll_floating);
         Some(rune::open_window(
-            rune::WindowSpec::new(&window_id, spec).state(state),
+            rune_theme_codenomad::shell::window(rune::WindowSpec::new(&window_id, spec))
+                .state(state),
         ))
     };
 
