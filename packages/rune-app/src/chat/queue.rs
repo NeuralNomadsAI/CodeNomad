@@ -47,17 +47,18 @@ struct Job {
     returned: Receiver<codenomad_client::history::Result<Outcome>>,
     suspended: bool,
     draft_at_start: super::message_actions::DraftSnapshot,
+    edit_text: Option<String>,
 }
 
 enum Intent {
     UpdateDelivery { id: String, delivery: Delivery },
-    Edit { id: String, text: String },
+    Edit { id: String },
     Remove { id: String },
 }
 
 enum Outcome {
     UpdatedDelivery { id: String, delivery: Delivery },
-    Edited { id: String, text: String },
+    Edited { id: String },
     Removed { id: String },
 }
 
@@ -252,6 +253,7 @@ impl Queue {
             returned,
             suspended: false,
             draft_at_start: Default::default(),
+            edit_text: None,
         });
     }
 }
@@ -331,10 +333,7 @@ pub(super) fn invoke(s: &mut State, id: &str, action: Action, tx: &mut Tx) {
             delivery,
         },
         Action::Delivery(_) => return,
-        Action::Edit => Intent::Edit {
-            id: id.to_owned(),
-            text: item.text.clone(),
-        },
+        Action::Edit => Intent::Edit { id: id.to_owned() },
         Action::Remove => Intent::Remove { id: id.to_owned() },
     };
     start(s, intent);
@@ -344,17 +343,14 @@ fn start(s: &mut State, intent: Intent) {
     if !available(s) {
         return;
     }
-    if let Intent::Edit { id, .. } = &intent
-        && (!can_edit(s)
-            || !s
-                .transcript_display
-                .queue
-                .items
-                .iter()
-                .any(|item| &item.id == id && item.editable))
-    {
-        return;
-    }
+    let edit_text = if let Intent::Edit { id } = &intent {
+        let Some(item) = pending_row(s, id).filter(|item| item.editable && can_edit(s)) else {
+            return;
+        };
+        Some(item.text.clone())
+    } else {
+        None
+    };
     let draft_at_start = super::message_actions::draft_snapshot(&s.draft, &s.composer);
     let owner = &mut s.transcript_display.queue;
     let Some(backend) = owner.backend.clone() else {
@@ -364,7 +360,7 @@ fn start(s: &mut State, intent: Intent) {
     let (done, returned) = bounded(1);
     owner.error = None;
     owner.error_item = Some(match &intent {
-        Intent::UpdateDelivery { id, .. } | Intent::Edit { id, .. } | Intent::Remove { id } => {
+        Intent::UpdateDelivery { id, .. } | Intent::Edit { id } | Intent::Remove { id } => {
             id.clone()
         }
     });
@@ -375,6 +371,7 @@ fn start(s: &mut State, intent: Intent) {
         returned,
         suspended: false,
         draft_at_start,
+        edit_text,
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -387,9 +384,9 @@ fn start(s: &mut State, intent: Intent) {
                     backend.update_queued_prompt_delivery(&id, delivery).await?;
                     Outcome::UpdatedDelivery { id, delivery }
                 }
-                Intent::Edit { id, text } => {
+                Intent::Edit { id } => {
                     backend.cancel_queued_prompt(&id).await?;
-                    Outcome::Edited { id, text }
+                    Outcome::Edited { id }
                 }
                 Intent::Remove { id } => {
                     backend.cancel_queued_prompt(&id).await?;
@@ -550,7 +547,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         layout::announce_alert(tx, t(error));
         changed = true;
     }
-    let Some(job) = &s.transcript_display.queue.busy else {
+    let queue = &mut s.transcript_display.queue;
+    let Some(job) = &queue.busy else {
         return changed;
     };
     let result = match job.returned.try_recv() {
@@ -558,16 +556,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Err(codenomad_client::TryRecvError::Closed) => None,
         Err(codenomad_client::TryRecvError::Empty) => return changed,
     };
+    let Some(job) = queue.busy.take() else {
+        return changed;
+    };
     let job_suspended = job.suspended;
     let draft_unchanged =
         job.draft_at_start == super::message_actions::draft_snapshot(&s.draft, &s.composer);
-    let same_session = s
-        .transcript_display
-        .queue
+    let same_session = queue
         .backend
         .as_ref()
         .is_some_and(|current| same_conversation(&job.owner, current));
-    s.transcript_display.queue.busy = None;
     if !same_session {
         return true;
     }
@@ -591,7 +589,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     s.revision += 1;
                 }
-                Outcome::Edited { id, text } => {
+                Outcome::Edited { id } => {
                     crate::composer::confirm_unconfirmed_id(s, &id);
                     let next: Vec<_> = s
                         .transcript_display
@@ -612,15 +610,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.revision += 1;
                     // Text typed while the prompt was being withdrawn stays; the prompt waits
                     // in the recovery slot instead.
-                    if !job_suspended
-                        && draft_unchanged
-                        && !s.screen.is_launcher()
-                        && !s.composer.device.busy()
-                    {
-                        s.transcript_display.queue.saved_edit = None;
-                        restore_draft(s, &text, tx);
-                    } else {
-                        s.transcript_display.queue.saved_edit = Some(text);
+                    if let Some(text) = job.edit_text {
+                        if !job_suspended
+                            && draft_unchanged
+                            && !s.screen.is_launcher()
+                            && !s.composer.device.busy()
+                        {
+                            restore_draft(s, &text, tx);
+                        } else {
+                            s.transcript_display.queue.saved_edit = Some(text);
+                        }
                     }
                 }
                 Outcome::Removed { id } => {
@@ -645,15 +644,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
         }
-        Some(Err(err)) => {
-            let key = if err.is::<InboxUnavailable>() {
-                "session.messageActions.serverUnavailable"
-            } else {
-                "promptQueue.error.message"
-            };
-            mutation_failed(s, key, tx);
+        Some(Err(err)) if err.is::<InboxUnavailable>() => {
+            mutation_failed(s, "session.messageActions.serverUnavailable", tx);
         }
-        None => {
+        Some(Err(_)) | None => {
+            // The server may have withdrawn the prompt before losing the response.
+            if let Some(text) = job.edit_text {
+                queue.saved_edit = Some(text);
+            }
             mutation_failed(s, "promptQueue.error.message", tx);
         }
     }

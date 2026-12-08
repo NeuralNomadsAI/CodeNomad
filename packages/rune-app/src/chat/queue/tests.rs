@@ -579,6 +579,37 @@ fn stale_scope_ignores_late_queued_prompt_completion() {
 }
 
 #[test]
+fn edit_preserves_prompt_when_withdrawal_response_is_lost() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![queued("q1", Delivery::Queue, "Preserve me")],
+        );
+        let mut rt = runtime(s);
+
+        click(&mut rt, "queued-edit-q1");
+        let withdrawal = http.accept().await;
+        assert!(withdrawal.header.starts_with("DELETE "));
+        drop(withdrawal);
+        wait_queue(&mut rt, "lost withdrawal acknowledgement", |s| {
+            !s.transcript_display.queue.pending()
+        })
+        .await;
+
+        rt.update(|s, _| {
+            assert!(receive_authoritative(s, Vec::new(), None));
+        });
+        settle(&mut rt);
+        assert!(rt.state.transcript_display.queue.items().is_empty());
+        click(&mut rt, "queued-edit-restore");
+        assert_eq!(rt.state.draft.text, "Preserve me");
+    });
+}
+
+#[test]
 fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
     platform::block_on(async {
         let http = Http::new().await;
@@ -1014,6 +1045,7 @@ fn unconfirmed_queued_prompt_reconciles_on_authoritative_inbox_and_confirmed_can
         returned: done_rx,
         suspended: false,
         draft_at_start: Default::default(),
+        edit_text: None,
     });
     done_tx
         .try_send(Ok(Outcome::Removed {

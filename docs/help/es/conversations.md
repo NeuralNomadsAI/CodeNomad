@@ -103,6 +103,8 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 
 En reposo, un envío normal usa la ruta inmediata habitual independientemente de ese interruptor, y la alternativa de **Más acciones** no está disponible. Editar restaura un mensaje pendiente y sus adjuntos removibles en el editor; **Cancelar edición** sale del proceso de edición. Un mensaje ya consumido por OpenCode deja de ser una entrada pendiente editable. Eliminar una entrada no deshace el trabajo ya realizado.
 
+Si CodeNomad no puede confirmar que se retiró un prompt para editarlo, usa **Editar prompt en cola** en la fila de recuperación para recuperar el texto guardado.
+
 ## Hacer una pregunta aparte con /btw {#side-question}
 
 1. Envía `/btw your question` en una conversación existente, o `/btw` para abrir la ventana de pregunta aparte.

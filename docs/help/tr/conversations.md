@@ -103,6 +103,8 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
 
+CodeNomad düzenlenecek promptun kuyruktan çekildiğini doğrulayamazsa, kayıtlı metni geri almak için kurtarma satırındaki **Kuyruktaki promptu düzenle** seçeneğini kullanın.
+
 ## /btw ile yan soru sorun {#side-question}
 
 1. Mevcut bir görüşmede `/btw your question`'yi veya yan soru penceresini açmak için `/btw`'yi gönderin.
