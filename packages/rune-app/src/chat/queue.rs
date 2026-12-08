@@ -19,6 +19,7 @@ use rune_theme_codenomad::{
     markdown::{self, ProseAccent},
     transcript,
 };
+use std::collections::HashMap;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
@@ -31,7 +32,7 @@ pub(crate) struct Queue {
     items: Vec<QueuedPrompt>,
     stale: bool,
     busy: Option<Job>,
-    saved_edit: Option<String>,
+    saved_edits: HashMap<String, String>,
     copied: Option<(String, f64)>,
     error: Option<&'static str>,
     error_item: Option<String>,
@@ -76,13 +77,8 @@ impl Queue {
             .as_ref()
             .is_some_and(|old| same_conversation(old, &backend))
         {
-            if let Some(job) = self.busy.take() {
-                job.cancel.close();
-            }
-            *self = Self {
-                backend: Some(backend),
-                ..Self::default()
-            };
+            self.clear();
+            self.backend = Some(backend);
         } else {
             self.backend = Some(backend);
             self.stale = true;
@@ -111,10 +107,12 @@ impl Queue {
     pub(super) fn clear(&mut self) {
         if let Some(job) = self.busy.take() {
             job.cancel.close();
+            if let Some(text) = job.edit_text {
+                self.saved_edits.insert(job.owner.session, text);
+            }
         }
         self.items.clear();
         self.stale = false;
-        self.saved_edit = None;
         self.copied = None;
         self.error = None;
         self.error_item = None;
@@ -122,6 +120,11 @@ impl Queue {
         self.mutation_epoch = 0;
         self.pending_sync = None;
         self.deferred_snapshot = None;
+    }
+
+    pub(super) fn unbind(&mut self) {
+        self.clear();
+        self.backend = None;
     }
 
     pub(super) fn set_items(&mut self, items: Vec<QueuedPrompt>) -> bool {
@@ -206,7 +209,7 @@ impl Queue {
     }
 
     pub(super) fn has_saved_edit(&self) -> bool {
-        self.saved_edit.is_some()
+        self.saved_edit().is_some()
     }
 
     pub(crate) fn pending(&self) -> bool {
@@ -218,9 +221,21 @@ impl Queue {
         self.stale
     }
 
-    #[cfg(test)]
-    pub(crate) fn saved_edit(&self) -> Option<&str> {
-        self.saved_edit.as_deref()
+    fn saved_edit(&self) -> Option<&str> {
+        let session = &self.backend.as_ref()?.session;
+        self.saved_edits.get(session).map(String::as_str)
+    }
+
+    fn take_saved_edit(&mut self) -> Option<String> {
+        let session = &self.backend.as_ref()?.session;
+        self.saved_edits.remove(session)
+    }
+
+    pub(super) fn recovery_bytes(&self) -> usize {
+        self.saved_edits
+            .iter()
+            .map(|(session, text)| session.len() + text.len())
+            .sum()
     }
 
     #[cfg(test)]
@@ -228,7 +243,7 @@ impl Queue {
         self.backend = backend;
         self.items = items;
         self.stale = false;
-        self.saved_edit = None;
+        self.saved_edits.clear();
         self.copied = None;
         self.error = None;
         self.error_item = None;
@@ -618,7 +633,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         {
                             restore_draft(s, &text, tx);
                         } else {
-                            s.transcript_display.queue.saved_edit = Some(text);
+                            s.transcript_display
+                                .queue
+                                .saved_edits
+                                .insert(job.owner.session, text);
                         }
                     }
                 }
@@ -650,7 +668,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Some(Err(_)) | None => {
             // The server may have withdrawn the prompt before losing the response.
             if let Some(text) = job.edit_text {
-                queue.saved_edit = Some(text);
+                queue.saved_edits.insert(job.owner.session, text);
             }
             mutation_failed(s, "promptQueue.error.message", tx);
         }
@@ -752,8 +770,7 @@ pub(super) fn focused_action_owner(key: &str) -> Option<&str> {
 }
 
 pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
-    let saved = s.transcript_display.queue.saved_edit.as_ref()?;
-    let copy_text = saved.clone();
+    let copy_text = s.transcript_display.queue.saved_edit()?.to_owned();
     Some(
         layout::action_row()
             .key("queued-edit-recovery")
@@ -765,7 +782,7 @@ pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
                         if s.composer.device.busy() {
                             return;
                         }
-                        if let Some(text) = s.transcript_display.queue.saved_edit.take() {
+                        if let Some(text) = s.transcript_display.queue.take_saved_edit() {
                             restore_draft(s, &text, tx);
                         }
                     }),
@@ -787,7 +804,7 @@ pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
                     t("promptQueue.actions.cancelEdit"),
                     false,
                     screen::action(&s.input_scope, |s| {
-                        s.transcript_display.queue.saved_edit = None;
+                        s.transcript_display.queue.take_saved_edit();
                     }),
                 )
                 .key("queued-edit-discard"),

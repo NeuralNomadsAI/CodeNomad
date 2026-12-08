@@ -92,6 +92,8 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 ## Folgeprompts steuern, einreihen und bearbeiten {#follow-ups}
 
+Kann CodeNomad das Zurückziehen eines Prompts zur Bearbeitung nicht bestätigen, holen Sie den gesicherten Text über **Prompt bearbeiten** in der Wiederherstellungszeile zurück. Solange der Projekttab offen ist, bleibt die Zeile in der ursprünglichen Unterhaltung verfügbar.
+
 1. Aktivieren Sie unter **Einstellungen → Allgemein** die Option **Gesendete Prompts in die Warteschlange stellen**, um während einer beschäftigten Sitzung gesendete Folgeprompts einzureihen; lassen Sie sie deaktiviert (Standard), um die laufende Aufgabe zu steuern.
 2. Senden Sie während einer beschäftigten Sitzung einen Folgeprompt mit diesem Verhalten. Für das andere Verhalten wählen Sie **Nachricht einreihen** oder **Jetzt einschieben** im Menü **Weitere Aktionen** des Eingabefelds oder verwenden das alternative Sendetastenkürzel (Standard **Alt+Enter** unter Windows und Linux, **Cmd+Shift+Return** unter macOS; siehe [Tastenkürzel](shortcuts.md)).
 3. Verwenden Sie in der Prompt-Warteschlange **Kopieren**, **Jetzt einschieben**, **In Warteschlange verschieben**, **Prompt bearbeiten** oder **Prompt entfernen**, solange der Eintrag noch wartet. Ein Prompt, den CodeNomad noch nicht an OpenCode übergeben hat, bietet dieselben Aktionen außer dem Bearbeiten.
@@ -102,8 +104,6 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 | Warteschlange | Nativer Folgeprompt in der Warteschlange, zurückgehalten für spätere Verarbeitung |
 
 Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Bearbeiten stellt einen wartenden Prompt samt entfernbaren Anhängen im Eingabefeld wieder her; **Bearbeitung abbrechen** verlässt die Bearbeitung. Ein bereits von OpenCode verarbeiteter Prompt ist kein bearbeitbarer wartender Eintrag mehr. Das Entfernen eines Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
-
-Kann CodeNomad das Zurückziehen eines Prompts zur Bearbeitung nicht bestätigen, holen Sie den gesicherten Text über **Prompt bearbeiten** in der Wiederherstellungszeile zurück.
 
 ## Nebenfrage mit /btw stellen {#side-question}
 

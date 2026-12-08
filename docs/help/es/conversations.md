@@ -92,6 +92,8 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 
 ## Dirigir, poner en cola y editar seguimientos {#follow-ups}
 
+Si CodeNomad no puede confirmar que se retiró un prompt para editarlo, usa **Editar prompt en cola** en la fila de recuperación para recuperar el texto guardado. La fila sigue disponible en la conversación original mientras la pestaña del proyecto esté abierta.
+
 1. En **Configuración → General**, activa **Poner en cola los prompts enviados** para poner en cola los seguimientos enviados mientras la sesión está ocupada; déjalo desactivado (el valor predeterminado) para dirigir la tarea en curso.
 2. Mientras la sesión esté ocupada, envía un seguimiento con ese comportamiento. Para el otro comportamiento, elige **Poner mensaje en cola** o **Intervenir ahora** en el menú **Más acciones** del editor, o usa el atajo de envío alternativo (por defecto **Alt+Enter** en Windows y Linux, **Cmd+Shift+Return** en macOS; consulta [Atajos](shortcuts.md)).
 3. En la cola de mensajes, usa **Copiar**, **Intervenir ahora**, **Mover a la cola**, **Editar prompt en cola** o **Eliminar prompt en cola** mientras la entrada siga pendiente. Un prompt que CodeNomad aún no ha entregado a OpenCode ofrece las mismas acciones, salvo editar.
@@ -102,8 +104,6 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 | Poner en cola | Seguimiento nativo en cola, retenido para procesarlo posteriormente |
 
 En reposo, un envío normal usa la ruta inmediata habitual independientemente de ese interruptor, y la alternativa de **Más acciones** no está disponible. Editar restaura un mensaje pendiente y sus adjuntos removibles en el editor; **Cancelar edición** sale del proceso de edición. Un mensaje ya consumido por OpenCode deja de ser una entrada pendiente editable. Eliminar una entrada no deshace el trabajo ya realizado.
-
-Si CodeNomad no puede confirmar que se retiró un prompt para editarlo, usa **Editar prompt en cola** en la fila de recuperación para recuperar el texto guardado.
 
 ## Hacer una pregunta aparte con /btw {#side-question}
 

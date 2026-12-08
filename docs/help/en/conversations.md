@@ -92,6 +92,8 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 ## Steer, Queue and edit follow-ups {#follow-ups}
 
+If CodeNomad cannot confirm that a queued prompt was withdrawn for editing, use **Edit queued prompt** in the recovery row to retrieve the saved text. The recovery row stays with the original conversation while the project tab is open.
+
 1. In **Settings → General**, turn on **Queue sent prompts** to queue follow-ups sent while the session is busy; leave it off (the default) to steer the running task.
 2. While the session is busy, send a follow-up using that behavior. For the other behavior, choose **Queue message** or **Steer now** in the composer's **More actions** menu, or use the alternate-send shortcut (default **Alt+Enter** on Windows and Linux, **Cmd+Shift+Return** on macOS; see [Shortcuts](shortcuts.md)).
 3. In the prompt queue, use **Copy**, **Steer now**, **Move to queue**, **Edit queued prompt** or **Remove queued prompt** while the entry is still pending. A prompt CodeNomad has not yet handed to OpenCode offers the same actions except editing.
@@ -102,8 +104,6 @@ Shell mode runs a native session shell request, not a request for the model to s
 | Queue | Native queued follow-up, held for subsequent processing |
 
 At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
-
-If CodeNomad cannot confirm that a queued prompt was withdrawn for editing, use **Edit queued prompt** in the recovery row to retrieve the saved text.
 
 ## Ask a side question with /btw {#side-question}
 

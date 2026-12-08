@@ -616,6 +616,9 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
         let mut s = crate::init();
         s.phase = Phase::Streaming;
         s.messages = vec![user_row("u1", "First")];
+        let backend = &http.backend;
+        s.transcript_display
+            .bind(&backend.base, &backend.workspace, &backend.session);
         s.transcript_display.queue.fixture_set(
             Some(http.backend.clone()),
             vec![
@@ -710,6 +713,33 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
             rt.state.transcript_display.queue.saved_edit(),
             Some("Second queued")
         );
+
+        rt.update(|s, _| {
+            let mut other = backend.clone();
+            other.session = "other-session".into();
+            s.transcript_display
+                .bind(&other.base, &other.workspace, &other.session);
+            s.transcript_display.queue.bind(other);
+            assert_eq!(s.transcript_display.queue.saved_edit(), None);
+            s.transcript_display
+                .bind(&backend.base, &backend.workspace, &backend.session);
+            s.transcript_display.queue.bind(backend.clone());
+            assert_eq!(
+                s.transcript_display.queue.saved_edit(),
+                Some("Second queued")
+            );
+        });
+
+        let (events, incoming) = bounded(1);
+        events.try_send(Event::HistoryInvalidated).unwrap();
+        rt.update(|s, _| {
+            s.incoming = Some(incoming);
+            assert!(crate::chat::events::poll_chat(s, 4));
+            assert_eq!(
+                s.transcript_display.queue.saved_edit(),
+                Some("Second queued")
+            );
+        });
     });
 }
 

@@ -92,6 +92,8 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 ## Takipleri yönlendirin, sıraya koyun ve düzenleyin {#follow-ups}
 
+CodeNomad düzenlenecek promptun kuyruktan çekildiğini doğrulayamazsa, kayıtlı metni geri almak için kurtarma satırındaki **Kuyruktaki promptu düzenle** seçeneğini kullanın. Proje sekmesi açık kaldığı sürece kurtarma satırı özgün konuşmada kullanılabilir.
+
 1. **Ayarlar → Genel** bölümünde, oturum meşgulken gönderilen takipleri kuyruğa almak için **Gönderilen istemleri kuyruğa al** seçeneğini açın; çalışan görevi yönlendirmek için kapalı bırakın (varsayılan).
 2. Oturum meşgulken bu davranışı kullanarak bir takip gönderin. Diğer davranış için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Mesajı kuyruğa ekle** veya **Şimdi yönlendir** öğesini seçin ya da alternatif gönderme kısayolunu kullanın (Windows ve Linux'ta varsayılan **Alt+Enter**, macOS'ta **Cmd+Shift+Return**; bkz. [Kısayollar](shortcuts.md)).
 3. İstem kuyruğunda, giriş hala beklemedeyken **Kopyala**, **Şimdi yönlendir**, **Kuyruğa al**, **Kuyruktaki promptu düzenle** veya **Kuyruktaki promptu kaldır** öğesini kullanın. CodeNomad'ın henüz OpenCode'a iletmediği bir istem, düzenleme dışında aynı eylemleri sunar.
@@ -102,8 +104,6 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 | Kuyruk | Sonradan işlenmek üzere tutulan OpenCode takip girdisi |
 
 Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
-
-CodeNomad düzenlenecek promptun kuyruktan çekildiğini doğrulayamazsa, kayıtlı metni geri almak için kurtarma satırındaki **Kuyruktaki promptu düzenle** seçeneğini kullanın.
 
 ## /btw ile yan soru sorun {#side-question}
 
