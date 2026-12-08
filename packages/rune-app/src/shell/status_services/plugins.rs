@@ -1078,15 +1078,16 @@ impl PluginsPanel {
                                         .find(|target| target.scope == scope)
                                         .is_none_or(|target| target.expected_revision.is_none())
                                 }) {
-                                    self.failed = false;
                                     if let Some(&delay) = REVISION_RETRY_DELAYS_S
                                         .get(usize::from(self.revision_retries))
                                     {
+                                        self.failed = false;
                                         self.revision_retries += 1;
                                         let due = now + delay;
                                         self.revision_retry_at = Some(due);
                                         tx.wake_at(due);
                                     } else {
+                                        self.failed = true;
                                         self.revision_retry_at = None;
                                     }
                                     return true;
