@@ -203,13 +203,105 @@ async fn git_fallback_dubious_ownership_keeps_filesystem_linked_identity() {
     .await;
 }
 
+async fn git_common_dir(dir: &Path) -> Option<PathBuf> {
+    let output =
+        crate::git::run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024).await.unwrap();
+    if output.not_a_repository() {
+        return None;
+    }
+    let text = output.ok().unwrap().text();
+    Some(dunce::canonicalize(Path::new(text.trim())).unwrap())
+}
+
 #[tokio::test]
-async fn git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof() {
+async fn git_ceiling_fast_path_matches_git_rev_parse_above_repo() {
     let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
         run_fallback_child(
-            "git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof",
+            "git_ceiling_fast_path_matches_git_rev_parse_above_repo",
+            "GIT_CEILING_DIRECTORIES",
+            Path::to_path_buf,
+        )
+        .await;
+        return;
+    };
+    let repo = root.join("repo");
+    let sub = repo.join("nested");
+    let linked = root.join("linked");
+    let linked_sub = linked.join("sub");
+    let outside = root.join("outside");
+    std::fs::create_dir(&linked_sub).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+
+    assert!(crate::worktrees::inventory::root_verifier_uses_filesystem(""));
+    assert!(!crate::worktrees::inventory::root_verifier_uses_filesystem("core.worktree\n/elsewhere\0"));
+    for dir in [&repo, &linked, &sub, &linked_sub, &outside] {
+        let expected = git_common_dir(dir).await;
+        let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let actual = crate::worktrees::fence_test_trace::REQUEST
+            .scope(("ceiling-above", trace.clone()), read_common_directory(dir))
+            .await
+            .unwrap();
+        assert_eq!(actual, expected, "dir={}", dir.display());
+        assert!(
+            trace.lock().unwrap().iter().all(|entry| !entry.contains("git command")),
+            "fast path must not spawn Git for {}",
+            dir.display()
+        );
+        assert_eq!(strict_common_directory(dir).await, Ok(expected));
+    }
+    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
+}
+
+#[tokio::test]
+async fn git_ceiling_fast_path_stops_at_ceiling_and_keeps_direct_roots() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_ceiling_fast_path_stops_at_ceiling_and_keeps_direct_roots",
             "GIT_CEILING_DIRECTORIES",
             |root| root.join("repo"),
+        )
+        .await;
+        return;
+    };
+    let repo = root.join("repo");
+    let nested = repo.join("nested");
+    let deep = nested.join("deep");
+    let linked = root.join("linked");
+    std::fs::create_dir(&deep).unwrap();
+
+    assert!(crate::worktrees::inventory::root_verifier_uses_filesystem(""));
+    assert!(!crate::worktrees::inventory::root_verifier_uses_filesystem("core.worktree\n/elsewhere\0"));
+    // Root with `.git` directly (even when equal to the ceiling) and linked worktree
+    // keep their Git common dir; descendants whose parent repo sits at/above the ceiling
+    // stop at the ceiling and report non-Git (`Ok(None)`), matching `git rev-parse`.
+    for dir in [&repo, &linked, &nested, &deep] {
+        let expected = git_common_dir(dir).await;
+        let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let actual = crate::worktrees::fence_test_trace::REQUEST
+            .scope(("ceiling-at-repo", trace.clone()), read_common_directory(dir))
+            .await
+            .unwrap();
+        assert_eq!(actual, expected, "dir={}", dir.display());
+        assert!(
+            trace.lock().unwrap().iter().all(|entry| !entry.contains("git command")),
+            "fast path must not spawn Git for {}",
+            dir.display()
+        );
+        assert_eq!(strict_common_directory(dir).await, Ok(expected));
+    }
+    assert!(git_common_dir(&nested).await.is_none());
+    assert!(git_common_dir(&deep).await.is_none());
+    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
+    assert_eq!(shares_common_directory_strict(&repo, &nested).await, Ok(false));
+}
+
+#[tokio::test]
+async fn git_fallback_ambiguous_ceiling_refuses_a_filesystem_ownership_proof() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_fallback_ambiguous_ceiling_refuses_a_filesystem_ownership_proof",
+            "GIT_CEILING_DIRECTORIES",
+            |root| root.join("repo").join("nested").join(".."),
         )
         .await;
         return;
@@ -220,7 +312,8 @@ async fn git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof() {
     assert!(output.not_a_repository(), "Git discovery must stop before reaching the parent checkout");
     assert_eq!(strict_common_directory(&nested).await, Err(()));
     let linked = root.join("linked");
-    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Err(()));
+    // Direct `.git` roots still keep their fast path even under an unnormalized ceiling.
+    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
     let inside = nested.join("child");
     std::fs::create_dir(&inside).unwrap();
     crate::worktrees::root_probe_tests::assert_warm_git_fallback(

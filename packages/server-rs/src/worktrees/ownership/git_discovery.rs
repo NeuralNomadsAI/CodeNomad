@@ -162,6 +162,64 @@ pub(in crate::worktrees) fn valid_git_admin(admin: &Path, common: &Path) -> bool
     }
 }
 
+fn same_lexical_path(entry: &Path, canonical: &Path) -> bool {
+    let mut left = entry.components();
+    let mut right = canonical.components();
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) => {
+                #[cfg(windows)]
+                let equal =
+                    a.as_os_str().to_str().zip(b.as_os_str().to_str()).is_some_and(|(x, y)| x.eq_ignore_ascii_case(y));
+                #[cfg(not(windows))]
+                let equal = a == b;
+                if !equal {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn parse_ceiling_directories() -> Result<Vec<PathBuf>, ()> {
+    use std::io::ErrorKind;
+    let Some(raw) = std::env::var_os("GIT_CEILING_DIRECTORIES") else {
+        return Ok(Vec::new());
+    };
+    let text = raw.to_str().ok_or(())?;
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let mut ceilings = Vec::new();
+    for entry in text.split(sep) {
+        if entry.is_empty() {
+            // Git stops reading GIT_CEILING_DIRECTORIES at the first empty entry.
+            break;
+        }
+        let path = Path::new(entry);
+        if !path.is_absolute() {
+            continue;
+        }
+        reject_network_path(entry, path)?;
+        if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
+            return Err(());
+        }
+        match dunce::canonicalize(path) {
+            Ok(canonical) => {
+                // Git matches ceilings lexically against getcwd(), so a symlinked or
+                // non-canonical ceiling component may not match its target; fall back to Git.
+                if !same_lexical_path(path, &canonical) {
+                    return Err(());
+                }
+                ceilings.push(canonical);
+            }
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(_) => return Err(()),
+        }
+    }
+    Ok(ceilings)
+}
+
 /// Filesystem-only strict Git discovery mirroring TS `discoverCheckoutCommonDirectory`.
 /// Returns `Ok(None)` when absence of a checkout is verified, and `Err(())` on any
 /// ambiguous layout (incomplete `.git`, bare/separate markers, or Git env overrides).
@@ -173,7 +231,6 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
         "GIT_COMMON_DIR",
         "GIT_WORK_TREE",
         "GIT_IMPLICIT_WORK_TREE",
-        "GIT_CEILING_DIRECTORIES",
         "GIT_DISCOVERY_ACROSS_FILESYSTEM",
         "GIT_OBJECT_DIRECTORY",
     ];
@@ -191,6 +248,7 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
         use std::os::unix::fs::MetadataExt;
         info.dev()
     };
+    let mut ceilings: Option<Vec<PathBuf>> = None;
     let root = loop {
         if current.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(".git")) {
             return Err(());
@@ -208,6 +266,14 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
         }
         let Some(parent) = current.parent() else { return Ok(None) };
         if parent == current {
+            return Ok(None);
+        }
+        // GIT_CEILING_DIRECTORIES only stops upward traversal into a strict ancestor.
+        let active_ceilings = match ceilings.as_ref() {
+            Some(list) => list,
+            None => ceilings.insert(parse_ceiling_directories()?),
+        };
+        if active_ceilings.iter().any(|ceiling| ceiling == parent) {
             return Ok(None);
         }
         #[cfg(unix)]
