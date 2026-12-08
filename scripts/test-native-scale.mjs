@@ -364,11 +364,14 @@ async function runCase(fixture, report, metrics, gates) {
     })])
     await parallel(Array.from({ length: report.count }), 6, async (_, index) => {
       const tree = trees[index % trees.length]
-      const { id } = await client.session.create({
-        title: `Scale root ${index}`, location: { directory: tree.registeredDirectory }, model,
-      }, { signal })
-      roots[index] = id
+      try {
+        const { id } = await client.session.create({
+          title: `Scale root ${index}`, location: { directory: tree.registeredDirectory }, model,
+        }, { signal })
+        roots[index] = id
+      } catch (error) { metrics.fail("native/create", { index, error: String(error) }) }
     })
+    assert.equal(roots.filter(Boolean).length, report.count, "All root conversations must be created before the load starts")
     for (let i = 0; i < 3; i++) await Promise.all(runProbes("idle").map(probe => probe()))
     await sample()
     // Three SSE sockets, four independent read lanes, one product move lane. Bulk writes use the
@@ -443,7 +446,7 @@ async function runCase(fixture, report, metrics, gates) {
     streams.abort()
     await Promise.allSettled([nativeTask, ...disconnect.map(stop => stop()), ...pongs])
     Object.assign(report.load, {
-      roots: roots.length,
+      roots: roots.filter(Boolean).length,
       children: native.children.size,
       providerRequests: fixture.requests.length,
       peakNativeBusy: native.peakBusy,
@@ -452,7 +455,7 @@ async function runCase(fixture, report, metrics, gates) {
     })
     report.sse = { nativeEvents: native.events.size, nativeDuplicates: native.duplicates,
       subscribers: sources.map(source => reconcile(native, source)) }
-    if (roots.length !== report.count || native.children.size !== report.count || report.load.shellsCompleted !== report.count ||
+    if (report.load.roots !== report.count || native.children.size !== report.count || report.load.shellsCompleted !== report.count ||
         report.load.promptsCompleted !== report.count * rounds || report.load.movesConfirmed !== Math.ceil(report.count / 10) * 2) {
       metrics.fail("workload", { error: "Some expected operations did not complete; see load counters" })
     }
