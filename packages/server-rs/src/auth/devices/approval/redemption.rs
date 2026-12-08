@@ -1,5 +1,5 @@
 use super::*;
-use crate::auth::devices::{access_persisted_async, make_device, persist_doc_with};
+use crate::auth::devices::{access_persisted_async, log_pairing_refusal, make_device, persist_doc_with};
 use std::{fs, io};
 
 pub(in crate::auth::devices) async fn exchange_saved_grant(
@@ -19,7 +19,14 @@ pub(in crate::auth::devices) async fn exchange_saved_grant(
     Some(match redeem(app, channel.clone(), proof, true).await {
         Ok(Some((device, credential))) => json_response(json!({"device":device,"credential":credential})),
         Ok(None) => Refusal::Limited(1).into_response(),
-        Err(Refusal::Expired) => Refusal::Unauthorized.into_response(),
+        Err(Refusal::Expired) => {
+            log_pairing_refusal(channel, "approval no longer active");
+            Refusal::Unauthorized.into_response()
+        }
+        Err(Refusal::Unauthorized) => {
+            log_pairing_refusal(channel, "approval unauthorized");
+            Refusal::Unauthorized.into_response()
+        }
         Err(error) => error.into_response(),
     })
 }

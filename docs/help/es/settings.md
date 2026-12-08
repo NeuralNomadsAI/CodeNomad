@@ -1,6 +1,6 @@
 # Configuración y disposición
 
-La ventana de escritorio **Configuración** usa el servidor del proyecto seleccionado para sus ajustes, proveedores, estadísticas y memoria, incluido **Ordenar**. Si ese servidor no está disponible, los controles de proyecto quedan inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de imágenes y búsqueda web siguen al servidor del proyecto y sus valores globales.
+La ventana de escritorio **Configuración** usa el servidor del proyecto seleccionado para sus ajustes, proveedores y estadísticas. **Memoria** y **Ordenar** usan ese servidor en conexiones locales y directas. No están disponibles a través del servicio de retransmisión para servidores guardados. Si ese servidor no está disponible, los controles de proyecto quedan inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de imágenes y búsqueda web siguen al servidor del proyecto y sus valores globales.
 
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
@@ -46,7 +46,7 @@ En **Configuración → General**, **Permisos autónomos para conversaciones nue
 
 ## Memoria persistente del agente {#agent-memory}
 
-Consulta y edita la memoria del proyecto seleccionado en el cliente local. Una aplicación de escritorio emparejada con un servidor guardado por HTTPS directo también puede acceder a la memoria sin la opción requerida para el navegador. Si usas un navegador emparejado, el host debe habilitar `ui.settings.multiBackend: true`.
+Consulta y edita la memoria mediante una conexión local o directa. Los navegadores emparejados y las PWA instaladas que usen Control remoto o HTTPS directo requieren `ui.settings.multiBackend: true` en el archivo `config.yaml` del servidor.
 
 En **Configuración → General**, abre **Memoria**. La memoria está desactivada por defecto. Actívala para que el agente conserve datos y preferencias útiles entre conversaciones. El ajuste se aplica a la configuración de CodeNomad conectada; al desactivarlo se conservan las entradas y su historial. Mientras esté desactivada, los agentes no pueden usar la herramienta de memoria. El cambio surte efecto en unos segundos sin reiniciar. En el siguiente prompt, CodeNomad intenta quitar las instrucciones de memoria ya adjuntas a la conversación. Si falla la limpieza, pueden seguir adjuntas.
 

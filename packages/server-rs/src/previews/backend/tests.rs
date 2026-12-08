@@ -137,6 +137,18 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let status: Value = probe.try_clone().unwrap().json(&probe_body).send().await.unwrap().json().await.unwrap();
     assert_eq!(status["ok"], true);
     let connect = client.post(format!("{base}/api/remote-servers/pinned/connect")).header(header::ORIGIN, &base);
+    seen.lock().unwrap().clear();
+    for link in [
+        format!("{target}/remote-pair#truncated"),
+        format!("https://other.example/remote-pair#{code}"),
+        format!("{target}/remote-pair#{code}&tlsPin=invalid"),
+    ] {
+        let rejected =
+            connect.try_clone().unwrap().json(&json!({"expected":profile,"pairingLink":link})).send().await.unwrap();
+        assert_eq!(rejected.status(), Status::CONFLICT);
+        assert_eq!(rejected.json::<Value>().await.unwrap()["error"], "pairing_link_invalid");
+    }
+    assert!(seen.lock().unwrap().is_empty());
     let pairing = json!({
         "expected": profile,
         "pairingLink": format!("{target}/remote-pair#{code}&tlsPin={pin}"),
@@ -168,6 +180,7 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let bad_code = "x".repeat(32);
     let rejected = connect.try_clone().unwrap().json(&new_link(&bad_code)).send().await.unwrap();
     assert_eq!(rejected.status(), Status::CONFLICT);
+    assert_eq!(rejected.json::<Value>().await.unwrap()["error"], "pairing_expired");
     assert_eq!(saved_origin(&app, "pinned").unwrap().tls_pin.unwrap().as_str(), pin);
     assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], pin);
     let connected = connect.json(&new_link(&code)).send().await.unwrap();
@@ -342,6 +355,168 @@ fn relay_app(directory: std::path::PathBuf, settings: crate::settings::Settings,
 }
 
 #[tokio::test]
+async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
+    use axum::{
+        Extension, Json, Router,
+        body::{Body, to_bytes},
+        extract::Path,
+        http::{Method, Request},
+        routing::{any, get, patch},
+    };
+    use hyper::service::Service;
+    use hyper_util::service::TowerToHyperService;
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let received = seen.clone();
+    let instruction_writes = Arc::new(Mutex::new(Vec::new()));
+    let received_instructions = instruction_writes.clone();
+    let entries = "/workspaces/fixture/instance/api/experimental/session/ses_1/instructions/entries";
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer_addr = peer.local_addr().unwrap();
+    let upstream = Router::new()
+        .route("/api/meta", get(|| async { Json(json!({"serverId":"fake-ssh","capabilities":[]})) }))
+        .route("/api/auth/status", get(|| async { Json(json!({"authenticated":true})) }))
+        .route(
+            "/api/storage/config/{owner}",
+            patch(move |Path(owner): Path<String>, Json(body): Json<Value>| {
+                received.lock().unwrap().push((owner, body.clone()));
+                async move {
+                    if body.get("logLevel").is_some() {
+                        Json(json!({"memoryEnabled":true, "padding": "x".repeat(8 * 1024 * 1024)}))
+                    } else {
+                        Json(body)
+                    }
+                }
+            }),
+        )
+        .route(
+            entries,
+            get(|| async {
+                Json(json!({"data":[
+                    {"key":"codenomad.memory","value":"fixture memory"},
+                    {"key":"codenomad.voice-mode","value":"x".repeat(8 * 1024 * 1024)}
+                ]}))
+            }),
+        )
+        .route(
+            &format!("{entries}/{{key}}"),
+            any(move |method: Method, Path(key): Path<String>| {
+                received_instructions.lock().unwrap().push((method, key));
+                async { Status::NO_CONTENT }
+            }),
+        );
+    let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
+
+    let directory = crate::shared::test_dir("ssh-relay-config");
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        directory.join("config.yaml").to_str().unwrap(),
+    ));
+    let expected = json!({"baseUrl":"http://far.example:9987","skipTlsVerify":false,"ssh":{"host":"fixture"}});
+    let profile = json!({"id":"build","baseUrl":expected["baseUrl"],"ssh":expected["ssh"]});
+    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[profile]})).is_ok());
+    let app = relay_app(directory.clone(), settings, 0);
+    let dest = saved_origin(&app, "build").unwrap();
+    let forward = Arc::new(ssh::tests::fixture(dest.origin.clone(), "ready", Some(peer_addr)));
+    app.previews.owners.tunnels.lock().unwrap().insert("build".into(), (dest, forward));
+    let host = routes().layer(Extension(crate::auth::Principal(CancellationToken::new()))).with_state(app.clone());
+    let connect = Request::post("/api/remote-servers/build/connect")
+        .header(header::HOST, "127.0.0.1:9090")
+        .header(header::ORIGIN, "http://127.0.0.1:9090")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"expected":expected}).to_string()))
+        .unwrap();
+    let connected = TowerToHyperService::new(host.clone()).call(connect).await.unwrap();
+    assert_eq!(connected.status(), Status::OK);
+    let proof = connected.headers()[PROOF].clone();
+
+    let origin = "https://browser.example.test";
+    let channel = crate::auth::tls::Channel {
+        origin: origin.to_owned(),
+        origins: Arc::from(vec![origin.to_owned()]),
+        ingress: false,
+        socket: CancellationToken::new(),
+        principal: Arc::new(Mutex::new(None)),
+    };
+    let remote = TowerToHyperService::new(
+        host.layer(Extension(crate::auth::remote::BrowserDevice(uuid::Uuid::new_v4()))).layer(Extension(channel)),
+    );
+    let locale = json!({"settings":{"locale":"fr"}});
+    let memory = json!({"memoryEnabled":false});
+    let log_level = json!({"logLevel":"INFO"});
+    for (opted_in, owner, body, status) in [
+        (false, "ui", locale.clone(), Status::OK),
+        (false, "server", memory.clone(), Status::FORBIDDEN),
+        (true, "ui", json!({"settings":null}), Status::FORBIDDEN),
+        (true, "server", memory.clone(), Status::OK),
+        (false, "server", log_level.clone(), Status::OK),
+        (true, "server", log_level.clone(), Status::OK),
+    ] {
+        let flag = opted_in.then_some(true);
+        assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
+        let request = Request::patch(format!("/api/backends/build/api/storage/config/{owner}"))
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(PROOF, &proof)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let before = seen.lock().unwrap().len();
+        let response = remote.call(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        if body == log_level {
+            let bytes = to_bytes(response.into_body(), 9 * 1024 * 1024).await.unwrap();
+            let saved: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(saved["padding"].as_str().unwrap().len(), 8 * 1024 * 1024);
+            assert_eq!(saved.get("memoryEnabled").and_then(Value::as_bool), flag);
+        }
+        assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK));
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            ("ui".into(), locale),
+            ("server".into(), memory),
+            ("server".into(), log_level.clone()),
+            ("server".into(), log_level)
+        ]
+    );
+    assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":null}})).is_ok());
+    let request = |method: Method, suffix: &str, body| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/api/backends/build{entries}{suffix}"))
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(PROOF, &proof)
+            .body(body)
+            .unwrap()
+    };
+    for method in [Method::PUT, Method::DELETE] {
+        let body = || {
+            if method == Method::PUT { Body::from(json!({"value":"fixture voice"}).to_string()) } else { Body::empty() }
+        };
+        let protected = remote.call(request(method.clone(), "/codenomad.memory", body())).await.unwrap();
+        assert_eq!(protected.status(), Status::NOT_FOUND);
+        let allowed = remote.call(request(method.clone(), "/codenomad.voice-mode", body())).await.unwrap();
+        assert_eq!(allowed.status(), Status::NO_CONTENT);
+    }
+    assert_eq!(
+        *instruction_writes.lock().unwrap(),
+        [(Method::PUT, "codenomad.voice-mode".to_owned()), (Method::DELETE, "codenomad.voice-mode".to_owned())]
+    );
+    let projected = remote.call(request(Method::GET, "", Body::empty())).await.unwrap();
+    assert_eq!(projected.status(), Status::OK);
+    let projected: Value =
+        serde_json::from_slice(&to_bytes(projected.into_body(), 9 * 1024 * 1024).await.unwrap()).unwrap();
+    let rows = projected["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["key"], "codenomad.voice-mode");
+    assert_eq!(rows[0]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
+    assert!(app.previews.close().await);
+    peer_task.abort();
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[tokio::test]
 async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
     let directory = crate::shared::test_dir("ssh-relay");
     let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
@@ -386,6 +561,50 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
     let connected = connect.try_clone().unwrap().json(&expected).send().await.unwrap();
     assert_eq!(connected.status(), Status::OK);
     let proof = connected.headers()[PROOF].clone();
+    {
+        use axum::{
+            Extension,
+            body::{Body, to_bytes},
+            http::Request,
+        };
+        use hyper::service::Service;
+        use tokio_util::sync::CancellationToken;
+
+        let origin = "https://browser.example.test";
+        let channel = crate::auth::tls::Channel {
+            origin: origin.to_owned(),
+            origins: Arc::from(vec![origin.to_owned()]),
+            ingress: false,
+            socket: CancellationToken::new(),
+            principal: Arc::new(std::sync::Mutex::new(None)),
+        };
+        let remote = hyper_util::service::TowerToHyperService::new(
+            routes()
+                .layer(Extension(crate::auth::remote::BrowserDevice(uuid::Uuid::new_v4())))
+                .layer(Extension(crate::auth::Principal(CancellationToken::new())))
+                .layer(Extension(channel))
+                .with_state(app.clone()),
+        );
+        let get = |path| Request::builder().uri(path).header(PROOF, &proof).body(Body::empty()).unwrap();
+        let owner = "/api/backends/build/api/storage/config/server";
+        let entries =
+            "/api/backends/build/workspaces/fixture/instance/api/experimental/session/ses_1/instructions/entries";
+        for opted_in in [false, true] {
+            let flag = opted_in.then_some(true);
+            assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
+            let response = remote.call(get(owner)).await.unwrap();
+            assert_eq!(response.status(), Status::OK);
+            let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(value.get("memoryEnabled").and_then(Value::as_bool), flag);
+            assert_eq!(value["logLevel"], "INFO");
+            let response = remote.call(get(entries)).await.unwrap();
+            assert_eq!(response.status(), Status::OK);
+            let listing: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            let rows = listing["data"].as_array().unwrap();
+            assert_eq!(rows.len(), if opted_in { 2 } else { 1 });
+            assert_eq!(rows.last().unwrap()["key"], "codenomad.voice-mode");
+        }
+    }
     let browse =
         client.post(format!("{host}/browse")).header(header::ORIGIN, &base).json(&json!({})).send().await.unwrap();
     assert_eq!(browse.status(), Status::OK);

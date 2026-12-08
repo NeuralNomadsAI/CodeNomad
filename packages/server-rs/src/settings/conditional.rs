@@ -57,13 +57,14 @@ fn holds(settings: &Map<String, Value>, expected: &[Expected]) -> bool {
 /// `applyConditionalMissionPreferences`
 #[cfg(test)]
 pub fn apply(settings: &Settings, owner: &str, body: &Value) -> Result<Value, Failure> {
-    apply_committed(settings, owner, body, |_| {})
+    apply_committed(settings, owner, body, |_, _| Ok(()), |_| {})
 }
 
 pub fn apply_committed(
     settings: &Settings,
     owner: &str,
     body: &Value,
+    mut check: impl FnMut(&Doc, &Doc) -> Result<(), Failure>,
     on_committed: impl FnOnce(&Value),
 ) -> Result<Value, Failure> {
     if owner != "ui" {
@@ -82,7 +83,8 @@ pub fn apply_committed(
             "ui",
             &patch,
             &[],
-            |before: &Doc, _| {
+            |before: &Doc, after| {
+                check(before, after)?;
                 let ui = before.get("ui");
                 let latest = ui.and_then(|ui| ui.get("settings"));
                 if ui.is_some_and(|ui| !ui.is_object()) || latest.is_some_and(|s| !s.is_object()) {

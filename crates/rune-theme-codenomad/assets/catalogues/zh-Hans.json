@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}：请粘贴新的配对链接。",
   "remoteBrowse.pairingExpired": "配对链接无效或已过期。",
   "remoteBrowse.pairingLink": "新配对链接",
+  "remoteBrowse.pairingLinkInvalid": "这不是此服务器的配对链接。",
   "remoteBrowse.pairingRateLimited": "配对尝试过多。请稍后重试。",
   "remoteBrowse.pairingUnavailable": "服务器端远程控制配对不可用。",
   "remoteBrowse.secretEntryForbidden": "请使用 HTTPS 或远程控制输入凭据。",
