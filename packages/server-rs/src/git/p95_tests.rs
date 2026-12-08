@@ -447,6 +447,184 @@ async fn git_status_and_stage_distinguish_backslashes_from_slashes() {
 }
 
 #[tokio::test]
+async fn staged_discard_rejects_obstructing_parents_and_unconfirmed_edits() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-discard-guards").await;
+    let dir = f.root.join("dir");
+    let file = f.root.join("file");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("tracked"), "tracked\n").unwrap();
+    std::fs::write(&file, "base\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    raw_git(&f.root, &["rm", "dir/tracked"]);
+    if dir.is_dir() {
+        std::fs::remove_dir(&dir).unwrap();
+    }
+    std::fs::write(&dir, "unrelated obstruction\n").unwrap();
+    std::fs::write(&file, "staged\n").unwrap();
+    raw_git(&f.root, &["add", "file"]);
+    std::fs::write(&file, "new edit\n").unwrap();
+    for (path, message) in [
+        ("dir/tracked", "Cannot discard: a parent path is not a directory"),
+        ("file", "Changes no longer match the discard confirmation"),
+    ] {
+        let err = discard::confirmed_discard(
+            State(f.app.clone()),
+            Route((f.id.clone(), "root".into())),
+            Json(discard::ConfirmedDiscard {
+                discard: Discard { paths: vec![path.into()], staged: true },
+                also_unstaged: Vec::new(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, Status::CONFLICT);
+        assert_eq!(err.1.0["error"], message);
+    }
+    assert_eq!(std::fs::read_to_string(dir).unwrap(), "unrelated obstruction\n");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "new edit\n");
+    assert_eq!(raw_git(&f.root, &["show", ":file"]), "staged");
+}
+
+#[tokio::test]
+async fn confirmed_discard_rejects_ignored_recreations_and_restores_disclosed_edits() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-confirmed-discard").await;
+    std::fs::write(f.root.join(".gitignore"), "/ignored.txt\n").unwrap();
+    std::fs::write(f.root.join("ignored.txt"), "committed ignored path\n").unwrap();
+    std::fs::write(f.root.join("edited.txt"), "base\n").unwrap();
+    raw_git(&f.root, &["add", "-f", ".gitignore", "ignored.txt", "edited.txt"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    raw_git(&f.root, &["rm", "ignored.txt"]);
+    std::fs::write(f.root.join("ignored.txt"), "recreated privately\n").unwrap();
+    std::fs::write(f.root.join("edited.txt"), "staged\n").unwrap();
+    raw_git(&f.root, &["add", "edited.txt"]);
+    std::fs::write(f.root.join("edited.txt"), "  staged\n").unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = listener.local_addr().unwrap();
+    let router = routes().with_state(f.app.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::new();
+    let route = format!("http://{base}/api/workspaces/{}/worktrees/root/git-discard/confirmed", f.id);
+    let refused = client
+        .post(&route)
+        .json(&json!({"paths":["ignored.txt"],"staged":true,"alsoUnstaged":[]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), Status::CONFLICT);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["error"],
+        "Cannot discard a staged deletion: a worktree entry exists at that path"
+    );
+    assert_eq!(std::fs::read_to_string(f.root.join("ignored.txt")).unwrap(), "recreated privately\n");
+    let status: Vec<Value> = client
+        .get(format!("http://{base}/api/workspaces/{}/worktrees/root/git-status?hideWhitespace=1", f.id))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(status.iter().any(|row| row["path"] == "edited.txt" && row["unstagedWhitespaceOnly"] == true));
+    let confirmed = client
+        .post(&route)
+        .json(&json!({"paths":["edited.txt"],"staged":true,"alsoUnstaged":["edited.txt"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(confirmed.status(), Status::OK);
+    assert_eq!(std::fs::read_to_string(f.root.join("edited.txt")).unwrap(), "base\n");
+    assert_eq!(raw_git(&f.root, &["show", ":edited.txt"]), "base");
+    server.abort();
+}
+
+#[tokio::test]
+async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-scoped-snapshot").await;
+    let prefix = Path::new("pkg");
+    std::fs::create_dir(f.root.join(prefix)).unwrap();
+    std::fs::write(f.root.join("pkg/file"), "base\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    let old = raw_git(&f.root, &["rev-parse", "HEAD"]);
+    let target = raw_git(&f.root, &["symbolic-ref", "HEAD"]);
+    let nested = f.root.join(prefix);
+    std::fs::write(nested.join("file"), "scoped\n").unwrap();
+    raw_git(&f.root, &["add", "pkg/file"]);
+    let snapshot = scoped_commit::checked_tree(&nested, prefix, &old, false).await.unwrap();
+    raw_git(&f.root, &["config", "diff.ignoreSubmodules", "all"]);
+    raw_git(&f.root, &["update-index", "--add", "--cacheinfo", &format!("160000,{old},outside-link")]);
+    let err = scoped_commit::checked_tree(&nested, prefix, &old, false).await.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    let commit = raw_git(&f.root, &["commit-tree", &snapshot, "-p", &old, "-m", "scoped"]);
+    scoped_commit::publish(&nested, &target, &old, &commit, false).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["diff-tree", "--no-commit-id", "-r", "--name-only", "HEAD"]), "pkg/file");
+    let err = scoped_commit::publish(&nested, &target, &old, &commit, false).await.unwrap_err();
+    assert_eq!(err.1.0["code"], "git_head_changed");
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), commit);
+
+    raw_git(&f.root, &["update-index", "--force-remove", "--", "outside-link"]);
+    std::fs::write(nested.join("file"), "next scoped edit\n").unwrap();
+    raw_git(&f.root, &["add", "pkg/file"]);
+    let published = scoped_commit::commit(&nested, prefix, &f.app.data, "scoped commit", false, None).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), published);
+    assert_eq!(raw_git(&f.root, &["show", "HEAD:pkg/file"]), "next scoped edit");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn malformed_history_path_never_aliases_a_utf8_filename() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-history-invalid-path").await;
+    std::fs::write(f.root.join("bad-\u{fffd}"), "different file\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(f.root.join(OsStr::from_bytes(b"bad-\xff")), "invalid filename\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "invalid name"]);
+    let id = raw_git(&f.root, &["rev-parse", "HEAD"]);
+    let err = history::commit_details(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into(), id)),
+        axum::extract::Query(serde_json::from_value(json!({"path":"bad-\u{fffd}"})).unwrap()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.1.0["error"], "Git returned a filename that cannot be represented as UTF-8");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn git_status_and_stage_distinguish_backslashes_from_slashes() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-backslash").await;
+    let literal = r" lead\item.txt";
+    let nested = " lead/item.txt";
+    std::fs::create_dir(f.root.join(" lead")).unwrap();
+    std::fs::write(f.root.join(literal), "literal\n").unwrap();
+    std::fs::write(f.root.join(nested), "nested\n").unwrap();
+    let response =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), false, TWO_MIB, 10).await.unwrap();
+    let body = axum::body::to_bytes(response.into_body(), TWO_MIB).await.unwrap();
+    let rows: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    assert!(rows.iter().any(|row| row["path"] == literal));
+    assert!(rows.iter().any(|row| row["path"] == nested));
+    let _ =
+        stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec![literal.into()] }))
+            .await
+            .unwrap();
+    assert_eq!(raw_git(&f.root, &["show", &format!(":{literal}")]), "literal");
+    assert!(raw_git(&f.root, &["ls-files", "-s", "-z"]).ends_with(&format!("\t{literal}\0")));
+}
+
+#[tokio::test]
 async fn discard_restores_unstaged_removes_untracked_handles_staged_and_rejects_directories() {
     let _serial = test_git_serial().await;
     let f = setup_repo("p95-git-discard").await;

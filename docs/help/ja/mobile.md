@@ -27,6 +27,8 @@
 
 直接アクセスには、選択したアドレスへのネットワーク経路と信頼できる HTTPS が必要です。サイトデータを消去したりブラウザープロファイルを変更したりした場合は[再ペアリング](remote-control.md#re-pair)します。
 
+別の端末を追加するには、[ペアリング済み端末から承認できます](remote-control.md#add-device-from-paired-one)。
+
 ## PWA をインストールする {#install-pwa}
 
 1. インストールに対応したブラウザーで、動作する CodeNomad URL を信頼された HTTPS で開きます。

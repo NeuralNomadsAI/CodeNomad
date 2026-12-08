@@ -303,6 +303,9 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
 }
 
 fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
+    if value["type"] == "remoteControl.deviceRequestsChanged" {
+        return Some(WorkspaceEvent::DeviceRequestsChanged);
+    }
     if value["type"] == "storage.stateChanged"
         && matches!(
             value["owner"].as_str(),
