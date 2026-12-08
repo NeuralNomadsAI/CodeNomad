@@ -435,20 +435,6 @@ pub(in crate::worktrees) fn authority_revision(app: &App, workspace_id: Uuid) ->
 
 pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
     let cache = app.linked_events.lock().unwrap();
-    [HttpLane::Discovery, HttpLane::Registered].into_iter().any(|lane| {
-        cache.http_entries.get(&(workspace_id, lane)).is_some_and(|entry| {
-            entry.value.is_some()
-                && entry.loading.is_none()
-                && !entry.expired
-                && !entry.require_validation
-                && entry.at.elapsed() < MAX_AGE
-                && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
-        })
-    })
-}
-
-pub(crate) fn is_discovery_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
-    let cache = app.linked_events.lock().unwrap();
     cache.http_entries.get(&(workspace_id, HttpLane::Discovery)).is_some_and(|entry| {
         entry.value.is_some()
             && entry.loading.is_none()

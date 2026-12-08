@@ -184,7 +184,6 @@ pub(super) async fn parse_and_acquire(
         && head.headers.get("x-codenomad-permission-diff").is_some_and(|value| value == "summary-v1");
     let account_route = is_account_no_store_route(&route, &head.method);
     let resolved_location_route = account_route || is_workspace_location_mutation(&route, &head.method);
-    let active_page = route == "/api/session/active" && active_sessions::page_query(head.uri.query()).1;
     let active_deadline = (route == "/api/session/active").then(|| active_sessions::start_deadline(workspace.id));
     let list_deadline = Instant::now() + PROXY_IDLE;
     let proof_budget = ProofReadBudget::new();
@@ -207,9 +206,6 @@ pub(super) async fn parse_and_acquire(
             };
         }
         _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
-        _ = tokio::time::sleep_until(deadline), if active_page => {
-            return Ok(IntakeOutcome::Early(active_sessions::incomplete_page()));
-        }
         acquired = app.native.acquire(deadline) => match acquired {
             Ok(endpoint) => endpoint,
             Err(ref refusal @ native_admission::Refusal::Unsupported { ref actual, reason }) => {
@@ -250,9 +246,6 @@ pub(super) async fn parse_and_acquire(
         }
         _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
         _ = tokio::time::timeout_at(deadline, crate::extensions::lifecycle::prepare(app, &endpoint)) => {}
-    }
-    if active_page && Instant::now() >= deadline {
-        return Ok(IntakeOutcome::Early(active_sessions::incomplete_page()));
     }
     if dunce::canonicalize(&opened).ok().as_ref() != Some(&workspace.path) {
         return Err(foreign());

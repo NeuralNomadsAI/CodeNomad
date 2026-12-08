@@ -10,7 +10,7 @@ use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
 pub(crate) use cache::{
     HttpSnapshot, ReadMode, emit_git_changed, emit_worktrees_changed, http_read, http_read_with_local,
-    is_discovery_inventory_warm, is_http_inventory_warm, warm_http_snapshot,
+    is_http_inventory_warm, warm_http_snapshot,
 };
 pub(super) use cache::{
     authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,

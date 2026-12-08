@@ -67,11 +67,20 @@ async fn fake_native(State(f): State<Arc<Fixture>>, request: Request) -> Respons
             if f.include_uncertain_session.load(std::sync::atomic::Ordering::SeqCst) {
                 return Status::INTERNAL_SERVER_ERROR.into_response();
             }
+            let dir = {
+                let mut guard = f.move_linked_on_recheck.lock().unwrap();
+                if let Some((moved_dir, seen)) = guard.as_mut() {
+                    *seen += 1;
+                    if *seen >= 2 { moved_dir.clone() } else { f.session_dir.clone() }
+                } else {
+                    f.session_dir.clone()
+                }
+            };
             json(json!({
                 "data": [{
                     "id": "ses_linked",
                     "projectID": "project_root_probe",
-                    "location": {"directory": f.session_dir},
+                    "location": {"directory": dir},
                     "title": "Linked",
                     "time": {"created": 1}
                 }],

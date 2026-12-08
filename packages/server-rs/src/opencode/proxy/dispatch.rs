@@ -239,7 +239,6 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                         app.native.invalidate(&endpoint);
                         return Err(upstream_error());
                     }
-                    Err(_) if active_paginated => return Ok(super::active_sessions::incomplete_page()),
                     Err(_) => return Err(upstream_error()),
                 },
             };

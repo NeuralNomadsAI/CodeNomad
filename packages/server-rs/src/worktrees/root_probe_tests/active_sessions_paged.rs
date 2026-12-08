@@ -1,4 +1,4 @@
-use super::{Harness, Principal};
+use super::{Harness, Principal, TempDir, git_fixture};
 use axum::{
     Json, Router,
     body::Body,
@@ -63,10 +63,14 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
                         let query: std::collections::HashMap<_, _> =
                             url::form_urlencoded::parse(req.uri().query().unwrap().as_bytes()).into_owned().collect();
                         assert_eq!(query.get("directory").map(String::as_str), root.to_str());
-                        if lists.fetch_add(1, Ordering::SeqCst) == 1 {
+                        let list_call = lists.fetch_add(1, Ordering::SeqCst);
+                        // On page 2's Step 4 recheck (list_call >= 5), ses_005 has moved out of root.
+                        let ses5_moved = list_call >= 5;
+                        if list_call == 4 {
                             app.note_session_placement_change(Some("ses_005"));
                         }
                         let rows: Vec<_> = (0..100)
+                            .filter(|&id| !(ses5_moved && id == 5))
                             .map(|id| json!({"id":format!("ses_{id:03}"),"location":{"directory":root}}))
                             .collect();
                         Json(json!({"data":rows,"cursor":{}})).into_response()
@@ -74,6 +78,11 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
                     "/api/session/ses_other" => (
                         StatusCode::NOT_FOUND,
                         Json(json!({"_tag":"SessionNotFoundError","sessionID":"ses_other","message":"Session not found"})),
+                    )
+                        .into_response(),
+                    "/api/session/ses_005" if lists.load(Ordering::SeqCst) >= 5 => (
+                        StatusCode::NOT_FOUND,
+                        Json(json!({"_tag":"SessionNotFoundError","sessionID":"ses_005","message":"Session not found"})),
                     )
                         .into_response(),
                     path if path.starts_with("/api/session/") => panic!("unexpected native point read: {path}"),
@@ -93,12 +102,14 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
     let moved = page(&h).await;
     assert_eq!(moved["data"].as_object().unwrap().len(), 99, "{moved}");
     assert!(moved["data"].get("ses_005").is_none());
-    assert_eq!(moved["incomplete"], true);
+    assert!(moved.get("incomplete").is_none(), "{moved}");
     let idle = page(&h).await;
     assert_eq!(idle["data"], json!({}));
     assert!(idle.get("incomplete").is_none());
     assert_eq!(active_reads.load(Ordering::SeqCst), 3);
-    assert_eq!(catalogue_reads.load(Ordering::SeqCst), 2);
+    // Each non-idle page runs 4 scoped catalogue passes (Step 2, Step 4, Step 5c forward + reverse)
+    // with zero point reads for stationary owned sessions.
+    assert_eq!(catalogue_reads.load(Ordering::SeqCst), 8);
     assert_eq!(checkout_checks.load(Ordering::SeqCst), 2);
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
     server.abort();
@@ -107,6 +118,11 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
 #[tokio::test]
 async fn active_sessions_paged_deadline_keeps_rows_proved_before_slow_continuation() {
     let h = Harness::new("active-paged-deadline", false, false).await;
+    // Warm Discovery inventory so the per-page budget arms after page 1 proves a row, matching dev.
+    crate::worktrees::inventory::http_read(&h.app, &h.ws, crate::worktrees::inventory::ReadMode::Validated)
+        .await
+        .unwrap();
+    assert!(crate::worktrees::is_inventory_warm(&h.app, &h.ws));
     crate::opencode::proxy::active_sessions::set_test_budgets(
         h.id,
         Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
@@ -290,7 +306,9 @@ async fn active_sessions_paged_recovers_session_updated_mid_scan_via_per_id_fall
     assert!(reply.get("incomplete").is_none(), "{reply}");
     assert!(reply["data"].get("ses_in_page").is_some(), "{reply}");
     assert!(reply["data"].get("ses_slipped_desc").is_some(), "{reply}");
-    assert_eq!(per_id_calls.load(Ordering::SeqCst), 1);
+    // Step 2 placement, Step 4 recheck, and Step 5c forward confirmation each fall back per-ID
+    // for the mid-scan updated session omitted from the scoped catalogue.
+    assert_eq!(per_id_calls.load(Ordering::SeqCst), 3);
     server.abort();
 }
 
@@ -470,5 +488,306 @@ async fn active_sessions_paged_fails_closed_when_final_proof_exceeds_deadline() 
 
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
     crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    server.abort();
+}
+
+#[tokio::test]
+async fn active_sessions_paged_cold_git_does_not_arm_page_budget_before_page2_linked_scan() {
+    let h = Harness::new("active-paged-cold-p2-linked", true, true).await;
+    let root = h.ws.path.clone();
+    let linked = h.linked.clone().unwrap();
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws));
+    crate::opencode::proxy::active_sessions::set_test_budgets(
+        h.id,
+        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+            total: Duration::from_secs(4),
+            publication_reserve: Duration::from_millis(500),
+            final_proof_reserve: Duration::from_millis(200),
+            page: Duration::from_millis(250),
+        }),
+    );
+    let router = Router::new().fallback(any({
+        let (root, linked) = (root.clone(), linked.clone());
+        move |req: Request<Body>| {
+            let (root, linked) = (root.clone(), linked.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (axum::http::Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_cold_p2", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (axum::http::Method::POST, "/api/worktree/refresh") => StatusCode::NO_CONTENT.into_response(),
+                    (axum::http::Method::GET, "/api/worktree") => {
+                        // Exceed the 250 ms page budget so arming the budget on cold page 1 would drop ses_linked.
+                        tokio::time::sleep(Duration::from_millis(450)).await;
+                        Json(json!([{"directory": root}, {"directory": linked}])).into_response()
+                    }
+                    (axum::http::Method::GET, "/api/session/active") => Json(json!({
+                        "data": {"ses_root": {"type": "running"}, "ses_linked": {"type": "running"}}
+                    }))
+                    .into_response(),
+                    (axum::http::Method::GET, "/api/session") if req.uri().query() == Some("cursor=p2") => Json(json!({
+                        "data": [{"id": "ses_linked", "projectID": "project_cold_p2", "location": {"directory": linked}}],
+                        "cursor": {"next": null}
+                    }))
+                    .into_response(),
+                    (axum::http::Method::GET, "/api/session") => Json(json!({
+                        "data": [{"id": "ses_root", "projectID": "project_cold_p2", "location": {"directory": root}}],
+                        "cursor": {"next": "p2"}
+                    }))
+                    .into_response(),
+                    _ => StatusCode::NOT_IMPLEMENTED.into_response(),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let reply = page(&h).await;
+    assert_eq!(reply["paginated"], json!(true));
+    assert!(reply.get("incomplete").is_none(), "cold page 2 linked scan must finish without truncation: {reply}");
+    assert!(reply["data"].get("ses_root").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_linked").is_some(), "{reply}");
+    // Only the Discovery lane counts as warm for arming the page budget, matching dev.
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws));
+
+    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    server.abort();
+}
+
+#[tokio::test]
+async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_brokered_move() {
+    use std::sync::atomic::AtomicBool;
+
+    let h = Harness::new("active-paged-oob-brokered", true, true).await;
+    let root = h.ws.path.clone();
+    let linked = h.linked.clone().unwrap();
+    let foreign = h._dir.0.join("foreign-oob");
+    std::fs::create_dir_all(&foreign).unwrap();
+    let foreign = dunce::canonicalize(&foreign).unwrap();
+
+    let oob_moved = Arc::new(AtomicBool::new(false));
+    let move_after_first_list = Arc::new(AtomicBool::new(false));
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let (root, linked, foreign, oob_moved, move_after_first_list, list_calls) = (
+            root.clone(),
+            linked.clone(),
+            foreign.clone(),
+            oob_moved.clone(),
+            move_after_first_list.clone(),
+            list_calls.clone(),
+        );
+        move |req: Request<Body>| {
+            let (root, linked, foreign, oob_moved, move_after_first_list, list_calls) = (
+                root.clone(),
+                linked.clone(),
+                foreign.clone(),
+                oob_moved.clone(),
+                move_after_first_list.clone(),
+                list_calls.clone(),
+            );
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (axum::http::Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_oob", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (axum::http::Method::POST, "/api/worktree/refresh") => StatusCode::NO_CONTENT.into_response(),
+                    (axum::http::Method::GET, "/api/worktree") => {
+                        Json(json!([{"directory": root}, {"directory": linked}])).into_response()
+                    }
+                    (axum::http::Method::GET, "/api/session/active") => Json(json!({
+                        "data": {"ses_root": {"type": "running"}, "ses_linked": {"type": "running"}}
+                    }))
+                    .into_response(),
+                    (axum::http::Method::GET, "/api/session") => {
+                        let call = list_calls.fetch_add(1, Ordering::SeqCst);
+                        if move_after_first_list.load(Ordering::SeqCst) && call >= 1 {
+                            oob_moved.store(true, Ordering::SeqCst);
+                        }
+                        let linked_dir = if oob_moved.load(Ordering::SeqCst) { &foreign } else { &linked };
+                        Json(json!({
+                            "data": [
+                                {"id": "ses_root", "projectID": "project_oob", "location": {"directory": root}},
+                                {"id": "ses_linked", "projectID": "project_oob", "location": {"directory": linked_dir}}
+                            ],
+                            "cursor": {"next": null}
+                        }))
+                        .into_response()
+                    }
+                    _ => StatusCode::NOT_IMPLEMENTED.into_response(),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    // 1. Out-of-band move between Step 2 placement and Step 4 recheck (SSE withheld) omits ses_linked.
+    move_after_first_list.store(true, Ordering::SeqCst);
+    let step4_reply = page(&h).await;
+    assert!(step4_reply["data"].get("ses_root").is_some(), "{step4_reply}");
+    assert!(
+        step4_reply["data"].get("ses_linked").is_none(),
+        "Step 4 batched recheck must omit out-of-band moved session: {step4_reply}"
+    );
+
+    // 2. Out-of-band move between Step 5b proof.live and Step 5c confirmation (SSE withheld) fails closed 502.
+    move_after_first_list.store(false, Ordering::SeqCst);
+    oob_moved.store(false, Ordering::SeqCst);
+    let oob_hook = oob_moved.clone();
+    let linked_match = linked.to_string_lossy().into_owned();
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+        h.id,
+        Some(Arc::new(move |dir: &str| {
+            if dir == linked_match {
+                oob_hook.store(true, Ordering::SeqCst);
+            }
+        })),
+    );
+    let mut step5c_req = Request::builder()
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    step5c_req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let step5c_err = crate::opencode::proxy::relay(State(h.app.clone()), step5c_req).await.unwrap_err();
+    assert_eq!(step5c_err.0, StatusCode::BAD_GATEWAY, "Step 5c must fail closed on out-of-band move");
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+
+    // 3. Out-of-band move during a stalled CancelWrite aborts the response promptly.
+    oob_moved.store(false, Ordering::SeqCst);
+    let mut stalled_req = Request::builder()
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    stalled_req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let stalled_res = crate::opencode::proxy::relay(State(h.app.clone()), stalled_req).await.unwrap();
+    assert_eq!(stalled_res.status(), StatusCode::OK);
+    let cancel_abort = stalled_res
+        .extensions()
+        .get::<crate::shared::CancelWrite>()
+        .and_then(crate::shared::CancelWrite::take)
+        .expect("paginated response must carry CancelWrite");
+    oob_moved.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(2), cancel_abort)
+        .await
+        .expect("CancelWrite must abort stalled paginated write on out-of-band move");
+
+    // 4. In-flight brokered move guard (with SSE withheld) fences ?paginated=1 with 502.
+    oob_moved.store(false, Ordering::SeqCst);
+    {
+        let _move_guard = h.app.begin_session_placement_mutation(None);
+        let mut fenced_req = Request::builder()
+            .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+            .body(Body::empty())
+            .unwrap();
+        fenced_req.extensions_mut().insert(Principal(CancellationToken::new()));
+        let fenced_err = crate::opencode::proxy::relay(State(h.app.clone()), fenced_req).await.unwrap_err();
+        assert_eq!(fenced_err.0, StatusCode::BAD_GATEWAY, "in-flight brokered move must fence ?paginated=1 with 502");
+    }
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn active_sessions_paged_nested_git_subfolder_workspace() {
+    let dir = TempDir(crate::shared::test_dir("active-paged-nested-sub"));
+    let repo = dir.0.join("repo");
+    let sub = repo.join("packages").join("app");
+    let other = repo.join("packages").join("other");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    git_fixture(&repo, &["init", "--quiet"]).await;
+    git_fixture(
+        &repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@invalid",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "nested",
+        ],
+    )
+    .await;
+    let linked = dir.0.join("linked-nested");
+    git_fixture(&repo, &["worktree", "add", "--quiet", "--detach", linked.to_str().unwrap()]).await;
+    let linked_sub = linked.join("packages").join("app");
+    let linked_other = linked.join("packages").join("other");
+    std::fs::create_dir_all(&linked_sub).unwrap();
+    std::fs::create_dir_all(&linked_other).unwrap();
+    let repo = dunce::canonicalize(&repo).unwrap();
+    let sub = dunce::canonicalize(&sub).unwrap();
+    let other = dunce::canonicalize(&other).unwrap();
+    let linked = dunce::canonicalize(&linked).unwrap();
+    let linked_sub = dunce::canonicalize(&linked_sub).unwrap();
+    let linked_other = dunce::canonicalize(&linked_other).unwrap();
+
+    let h = Harness::attach(dir, sub.clone(), Some(linked.clone())).await;
+    let router = Router::new().fallback(any({
+        let (repo, sub, other, linked, linked_sub, linked_other) =
+            (repo.clone(), sub.clone(), other.clone(), linked.clone(), linked_sub.clone(), linked_other.clone());
+        move |req: Request<Body>| {
+            let (repo, sub, other, linked, linked_sub, linked_other) =
+                (repo.clone(), sub.clone(), other.clone(), linked.clone(), linked_sub.clone(), linked_other.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (axum::http::Method::GET, "/api/location") => Json(json!({
+                        "directory": sub,
+                        "project": {"id": "project_nested", "directory": repo, "canonical": repo}
+                    }))
+                    .into_response(),
+                    (axum::http::Method::POST, "/api/worktree/refresh") => StatusCode::NO_CONTENT.into_response(),
+                    (axum::http::Method::GET, "/api/worktree") => {
+                        Json(json!([{"directory": repo}, {"directory": linked}])).into_response()
+                    }
+                    (axum::http::Method::GET, "/api/session/active") => Json(json!({
+                        "data": {
+                            "ses_sub": {"type": "running"},
+                            "ses_linked_sub": {"type": "running"},
+                            "ses_repo_root": {"type": "running"},
+                            "ses_other_sub": {"type": "running"},
+                            "ses_linked_other": {"type": "running"}
+                        }
+                    }))
+                    .into_response(),
+                    (axum::http::Method::GET, "/api/session") => Json(json!({
+                        "data": [
+                            {"id": "ses_sub", "projectID": "project_nested", "location": {"directory": sub}},
+                            {"id": "ses_linked_sub", "projectID": "project_nested", "location": {"directory": linked_sub}},
+                            {"id": "ses_repo_root", "projectID": "project_nested", "location": {"directory": repo}},
+                            {"id": "ses_other_sub", "projectID": "project_nested", "location": {"directory": other}},
+                            {"id": "ses_linked_other", "projectID": "project_nested", "location": {"directory": linked_other}}
+                        ],
+                        "cursor": {"next": null}
+                    }))
+                    .into_response(),
+                    _ => StatusCode::NOT_IMPLEMENTED.into_response(),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let reply = page(&h).await;
+    assert_eq!(reply["paginated"], json!(true));
+    assert!(reply.get("incomplete").is_none(), "{reply}");
+    assert!(reply["data"].get("ses_sub").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_linked_sub").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_repo_root").is_none(), "{reply}");
+    assert!(reply["data"].get("ses_other_sub").is_none(), "{reply}");
+    assert!(reply["data"].get("ses_linked_other").is_none(), "{reply}");
+
     server.abort();
 }

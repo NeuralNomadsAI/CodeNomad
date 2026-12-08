@@ -520,7 +520,7 @@ async fn lookup_owned_tree_proof(
     registered_first: bool,
     prechecked_local: Option<std::sync::Arc<inventory::Physical>>,
 ) -> Result<Option<(linked::Tree, Option<linked::Tree>, u64, String, ownership::DirectoryAuthority)>, ()> {
-    if registered_first && !inventory::is_discovery_inventory_warm(app, w.id) {
+    if registered_first && !inventory::is_http_inventory_warm(app, w.id) {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
         if let Ok(hit) = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read_with_local(
