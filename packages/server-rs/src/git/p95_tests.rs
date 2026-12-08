@@ -878,3 +878,149 @@ async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combi
         "truncated unstaged candidate list must not misclassify a real edit as whitespace-only"
     );
 }
+
+#[tokio::test]
+async fn history_and_commit_details_reuse_verified_common_dir_and_raw_diff_tree() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-history-calls").await;
+    std::fs::write(f.root.join("note.txt"), "v1\n").unwrap();
+    raw_git(&f.root, &["add", "note.txt"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "first"]);
+    std::fs::write(f.root.join("note.txt"), "v2\n").unwrap();
+    raw_git(&f.root, &["add", "note.txt"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "second"]);
+    let second = raw_git(&f.root, &["rev-parse", "HEAD"]);
+    raw_git(&f.root, &["mv", "note.txt", "renamed.txt"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "rename"]);
+    let third = raw_git(&f.root, &["rev-parse", "HEAD"]);
+
+    // Warm the worktree inventory cache.
+    let _ = history::history(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+    )
+    .await
+    .unwrap();
+
+    // 1. Paginated history read with explicit head: 3 git calls (verify, branch, log),
+    // never spawning rev-parse --git-common-dir twice.
+    let page_timing = Arc::new(GitTiming::default());
+    let page = with_timing(
+        page_timing.clone(),
+        history::history(
+            State(f.app.clone()),
+            Route((f.id.clone(), "root".into())),
+            axum::extract::Query(serde_json::from_value(json!({"head": third, "offset": 1})).unwrap()),
+        ),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(page["commits"].as_array().unwrap().len(), 2);
+    assert_eq!(page["commits"][0]["subject"], "second");
+    assert_eq!(page_timing.calls(), 3, "paginated history should run 3 git calls, not 5");
+
+    // 2. Commit summary (no path): 3 git calls (verify, show, diff-tree --name-status).
+    let summary_timing = Arc::new(GitTiming::default());
+    let summary = with_timing(
+        summary_timing.clone(),
+        history::commit_details(
+            State(f.app.clone()),
+            Route((f.id.clone(), "root".into(), second.clone())),
+            axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+        ),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(summary["files"], json!([{"path": "note.txt", "originalPath": null, "status": "M"}]));
+    assert_eq!(summary_timing.calls(), 3, "commit summary should run 3 git calls, not 5");
+
+    // 3. Commit file diff (modified): 5 git calls (verify, show, diff-tree --raw, cat-file before & after),
+    // eliminating 2x rev-parse --git-common-dir and 2x ls-tree.
+    let diff_timing = Arc::new(GitTiming::default());
+    let diff = with_timing(
+        diff_timing.clone(),
+        history::commit_details(
+            State(f.app.clone()),
+            Route((f.id.clone(), "root".into(), second.clone())),
+            axum::extract::Query(serde_json::from_value(json!({"path": "note.txt"})).unwrap()),
+        ),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(diff["before"], "v1\n");
+    assert_eq!(diff["after"], "v2\n");
+    assert_eq!(diff_timing.calls(), 5, "commit file diff should run 5 git calls, not 9");
+
+    // 4. Pure rename (R100, identical mode & oid): 4 git calls (reads the shared blob once).
+    let rename_timing = Arc::new(GitTiming::default());
+    let rename = with_timing(
+        rename_timing.clone(),
+        history::commit_details(
+            State(f.app.clone()),
+            Route((f.id.clone(), "root".into(), third.clone())),
+            axum::extract::Query(serde_json::from_value(json!({"path": "renamed.txt"})).unwrap()),
+        ),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(rename["before"], "v2\n");
+    assert_eq!(rename["after"], "v2\n");
+    assert_eq!(rename_timing.calls(), 4, "pure rename should read the shared blob once (4 git calls)");
+
+    // 5. Large-commit fallback: when `--raw --full-index` truncates at `raw_diff_cap`, falls back
+    // to `--name-status` + `ls-tree`/`cat-file` and preserves exact diff contents.
+    let fallback = history::commit_details_with_cap(
+        f.app.clone(),
+        f.id.clone(),
+        "root".into(),
+        second.clone(),
+        Some("note.txt".into()),
+        32,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(fallback["before"], "v1\n");
+    assert_eq!(fallback["after"], "v2\n");
+
+    // 6. Alternates security check: adding objects/info/alternates immediately engages reachability
+    // enforcement via tree.common_dir() and rejects an unreachable commit from an alternate store.
+    let alt_repo = f.dir.join("alt-source");
+    std::fs::create_dir_all(&alt_repo).unwrap();
+    raw_git(&alt_repo, &["init", "-b", "main"]);
+    raw_git(&alt_repo, &["config", "user.email", "alt@example.com"]);
+    raw_git(&alt_repo, &["config", "user.name", "Alt"]);
+    std::fs::write(alt_repo.join("secret.txt"), "foreign\n").unwrap();
+    raw_git(&alt_repo, &["add", "secret.txt"]);
+    raw_git(&alt_repo, &["commit", "--quiet", "-m", "foreign"]);
+    let foreign_commit = raw_git(&alt_repo, &["rev-parse", "HEAD"]);
+    let alt_objects = dunce::canonicalize(alt_repo.join(".git").join("objects")).unwrap();
+    std::fs::create_dir_all(f.root.join(".git/objects/info")).unwrap();
+    std::fs::write(
+        f.root.join(".git/objects/info/alternates"),
+        format!("{}\n", alt_objects.to_string_lossy().replace('\\', "/")),
+    )
+    .unwrap();
+    let err = history::commit_details(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into(), foreign_commit)),
+        axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    let reachable = history::commit_details(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into(), second)),
+        axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(reachable["files"][0]["path"], "note.txt");
+}
