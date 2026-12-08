@@ -103,7 +103,7 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
 
-Si un envoi reste non confirmé, choisissez **Garder en brouillon** pour débloquer la saisie. Le message d’origine peut encore arriver ou avoir déjà été traité ; vérifiez la conversation et la file de messages avant de le renvoyer.
+Si un envoi reste non confirmé, **Garder en brouillon** devient disponible lorsque CodeNomad vérifie que la session est inactive et que le message est introuvable. Le message d’origine peut encore arriver ou avoir déjà été traité ; vérifiez la conversation et la file de messages avant de le renvoyer.
 
 ## Poser une question annexe avec /btw {#side-question}
 

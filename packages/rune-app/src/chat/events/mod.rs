@@ -551,6 +551,14 @@ fn drain_chat(
                 content::handle_prompt_acknowledged(s, attempted, outcome);
                 Step::Applied
             }
+            Event::PromptIdle { id, proof } => {
+                if let Some(proof) = proof {
+                    s.composer.idle_prompt_proofs.insert(id, proof);
+                } else {
+                    s.composer.idle_prompt_proofs.remove(&id);
+                }
+                Step::Applied
+            }
             Event::PromptObserved { id } => {
                 if !composer::confirm_unconfirmed_id(s, &id) && !visible {
                     s.composer.observed_prompts.push(id);

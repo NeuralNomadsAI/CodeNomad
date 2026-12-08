@@ -103,7 +103,7 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
 
-Gönderim doğrulanmadan kalırsa yazma alanının kilidini açmak için **Taslak olarak sakla** seçeneğini kullanın. İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir; yeniden göndermeden önce konuşmayı ve mesaj kuyruğunu kontrol edin.
+Gönderim doğrulanmadan kalırsa CodeNomad oturumun boşta olduğunu ve mesajın bulunamadığını doğruladığında **Taslak olarak sakla** seçeneği kullanılabilir. İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir; yeniden göndermeden önce konuşmayı ve mesaj kuyruğunu kontrol edin.
 
 ## /btw ile yan soru sorun {#side-question}
 

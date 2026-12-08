@@ -8,7 +8,12 @@ mod transport;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wake_tests;
 
+pub use prompt_observation::IdlePromptProof;
 pub use reader::{InitialWindow, ReadingLane};
+#[cfg(test)]
+pub(crate) fn prompt_observation_deadline_for_test() -> std::time::Duration {
+    prompt_observation::READ_DEADLINE
+}
 pub(crate) use transport::{run_with_reading, run_with_reading_fenced};
 
 use crate::{

@@ -561,6 +561,13 @@ pub(in crate::workspace::state) fn reject_unconfirmed_for(
             if index == ui.active {
                 s.composer.rollback_optimistic_running(&mut s.phase, id);
                 s.composer.reject_unconfirmed(id, failed);
+                s.composer.remove_unconfirmed_row(
+                    &mut s.messages,
+                    &mut s.transcript_display,
+                    s.reader.as_mut(),
+                    &mut s.revision,
+                    id,
+                );
             } else if let Some(cache) = &mut entry.cache {
                 cache.reject_unconfirmed(id, failed);
             }

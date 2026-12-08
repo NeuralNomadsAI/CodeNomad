@@ -222,17 +222,18 @@ fn settle_unconfirmed(s: &mut State, attempted: &str, outcome: PromptOutcome) {
 }
 
 fn release_unconfirmed(s: &mut State, attempted: &str, failed: bool) {
+    forget_prompt_check(s, attempted);
     s.composer
         .rollback_optimistic_running(&mut s.phase, attempted);
     s.composer.reject_unconfirmed(attempted, failed);
     workspace::reject_unconfirmed(s, attempted, failed);
-    if s.composer.is_optimistic(attempted) {
-        s.composer.clear_optimistic(Some(attempted));
-        crate::chat::reader::settle_bookmark(s, attempted, None);
-        s.messages.retain(|row| row.id != attempted);
-        s.transcript_display.note_session_candidates_changed();
-        s.revision += 1;
-    }
+    s.composer.remove_unconfirmed_row(
+        &mut s.messages,
+        &mut s.transcript_display,
+        s.reader.as_mut(),
+        &mut s.revision,
+        attempted,
+    );
     workspace::capture(s);
 }
 
@@ -241,13 +242,34 @@ pub(in crate::composer) fn releasable_prompt(s: &State) -> Option<String> {
         .unconfirmed_id()
         .map(str::to_owned)
         .or_else(|| workspace::pending_prompt_ids(s).into_iter().next())
-        .filter(|id| !workspace::prompt_post_pending(s, id))
+        .filter(|id| {
+            !workspace::prompt_post_pending(s, id)
+                && s.composer
+                    .idle_prompt_proofs
+                    .get(id)
+                    .is_some_and(|proof| proof.is_current())
+        })
 }
 
 pub(in crate::composer) fn keep_unconfirmed_draft(s: &mut State, id: &str, tx: &mut rune::Tx) {
     if releasable_prompt(s).as_deref() == Some(id) {
+        // Consume queued confirmation before allowing an explicit local override.
+        crate::chat::events::poll_chat(s, 64);
+        if releasable_prompt(s).as_deref() != Some(id)
+            || s.incoming.as_ref().is_some_and(|rx| !rx.is_empty())
+        {
+            return;
+        }
         release_unconfirmed(s, id, false);
         tx.focus("composer", false);
+    }
+}
+
+fn forget_prompt_check(s: &mut State, id: &str) {
+    if s.composer.idle_prompt_proofs.remove(id).is_some()
+        && let Some(commands) = &s.commands
+    {
+        let _ = commands.try_send(crate::transport::Command::ForgetPrompt(id.into()));
     }
 }
 
@@ -277,6 +299,9 @@ pub(crate) fn confirm_unconfirmed_id(s: &mut State, attempt_id: &str) -> bool {
     if had_workspace {
         workspace::confirm_unconfirmed(s, attempt_id);
         workspace::capture(s);
+    }
+    if had_local || had_workspace {
+        forget_prompt_check(s, attempt_id);
     }
     had_local || had_workspace
 }

@@ -8,48 +8,74 @@ use crate::{
 use rune::{Env, Runtime, edit::TextEdit};
 
 #[test]
-fn keeping_an_unconfirmed_draft_rolls_back_only_optimistic_streaming() {
-    for native_running in [false, true] {
-        let (sender, receiver) = codenomad_client::bounded(1);
-        let (out, incoming) = codenomad_client::bounded(4);
-        let mut s = crate::init();
-        s.phase = Phase::Ready;
-        s.commands = Some(sender);
-        s.incoming = Some(incoming);
-        s.draft = TextEdit::new("keep this");
-        let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
-        rt.update(|s, tx| send(s, tx, false));
-        let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
-            panic!("expected prompt");
-        };
-        let id = prompt.id.unwrap();
-        acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
-        if native_running {
-            out.try_send(crate::transport::Event::ObservedRunning {
-                running: true,
-                version: 1,
-            })
-            .unwrap();
-            crate::chat::events::poll_chat(&mut rt.state, 8);
-        }
-        assert!(rt.state.phase == Phase::Streaming);
-        rt.frame(0.0);
-        for key in ["composer-keep-unconfirmed-draft", "file-decision-confirm"] {
-            let (x, y) = rt.find(key).expect(key);
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(0.02);
-        }
-        assert!(if native_running {
-            rt.state.phase == Phase::Streaming
-        } else {
-            rt.state.phase == Phase::Ready
-        });
-        assert!(rt.state.composer.unconfirmed_id().is_none());
-        assert_eq!(rt.state.draft.text, "keep this");
-        assert!(can_send(&rt.state));
-        assert!(receiver.try_recv().is_err());
+fn keeping_an_unconfirmed_draft_requires_current_idle_proof_and_rolls_back_optimism() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    let (out, incoming) = codenomad_client::bounded(4);
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    s.commands = Some(sender);
+    s.incoming = Some(incoming);
+    s.draft = TextEdit::new("keep this");
+    let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
+    rt.update(|s, tx| send(s, tx, false));
+    let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+        panic!("expected prompt");
+    };
+    let id = prompt.id.unwrap();
+    acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
+    assert!(rt.state.phase == Phase::Streaming);
+    rt.frame(0.0);
+    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
+    out.try_send(crate::transport::Event::ObservedRunning {
+        running: true,
+        version: 1,
+    })
+    .unwrap();
+    rt.update(|s, _| {
+        crate::chat::events::poll_chat(s, 8);
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
+
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let (proof, obsolete) = codenomad_client::recovery::IdlePromptProof::fixture_idle(&backend);
+    obsolete.close();
+    out.try_send(crate::transport::Event::PromptIdle {
+        id: id.clone(),
+        proof: Some(proof),
+    })
+    .unwrap();
+    rt.update(|s, _| {
+        crate::chat::events::poll_chat(s, 8);
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
+
+    // A fresh idle read unlocks the draft even when the displayed phase is still optimistic.
+    rt.state.composer.optimistic_running = Some(id.clone());
+    let (proof, _current) = codenomad_client::recovery::IdlePromptProof::fixture_idle(&backend);
+    assert!(proof.is_current());
+    out.try_send(crate::transport::Event::PromptIdle {
+        id,
+        proof: Some(proof),
+    })
+    .unwrap();
+    rt.update(|s, _| {
+        crate::chat::events::poll_chat(s, 8);
+    });
+    rt.frame(0.02);
+    for key in ["composer-keep-unconfirmed-draft", "file-decision-confirm"] {
+        let (x, y) = rt.find(key).expect(key);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
     }
+    assert!(rt.state.phase == Phase::Ready);
+    assert!(rt.state.composer.unconfirmed_id().is_none());
+    assert_eq!(rt.state.draft.text, "keep this");
+    assert!(can_send(&rt.state));
+    assert!(matches!(receiver.try_recv(), Ok(Command::ForgetPrompt(_))));
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]

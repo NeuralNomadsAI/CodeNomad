@@ -40,11 +40,34 @@ fn scope_has_restored_key(
     scope: &crate::workspace::state::ProjectScope,
     id: &str,
 ) -> bool {
-    !is_local_draft_id(id)
-        && ui.entries.iter().any(|entry| {
-            matches!(&entry.saved, Tab::Workspace(w) if scope.matches(w))
-                && entry.restored_drafts.contains_key(id)
+    !is_local_draft_id(id) && probe_keys(ui, scope).any(|key| key == id)
+}
+
+fn probe_keys<'a>(
+    ui: &'a Ui,
+    scope: &'a crate::workspace::state::ProjectScope,
+) -> impl Iterator<Item = &'a String> {
+    std::iter::once(ui.active)
+        .chain((0..ui.entries.len()).filter(|&idx| idx != ui.active))
+        .filter_map(|idx| {
+            let entry = ui.entries.get(idx)?;
+            match &entry.saved {
+                Tab::Workspace(saved) if scope.matches(saved) => Some((entry, saved)),
+                _ => None,
+            }
         })
+        .flat_map(|(entry, saved)| {
+            entry
+                .restored_drafts
+                .keys()
+                .chain(saved.view.pending_prompts.keys())
+        })
+        .chain(
+            ui.closed
+                .iter()
+                .filter(|saved| scope.matches(saved))
+                .flat_map(|saved| saved.view.pending_prompts.keys()),
+        )
 }
 
 fn scope_has_in_flight_key(
@@ -147,13 +170,28 @@ fn prune_restored_probe_state(ui: &mut Ui, current_conn_gen: Option<u64>) {
                 continue;
             };
             let scope = crate::workspace::state::ProjectScope::from_workspace(w);
-            for id in entry.restored_drafts.keys() {
+            for id in entry
+                .restored_drafts
+                .keys()
+                .chain(w.view.pending_prompts.keys())
+            {
                 if !is_local_draft_id(id)
                     && !keys.iter().any(
                         |(sc, existing): &(crate::workspace::state::ProjectScope, String)| {
                             sc.same_scope(&scope) && existing == id
                         },
                     )
+                {
+                    keys.push((scope.clone(), id.clone()));
+                }
+            }
+        }
+        for saved in &ui.closed {
+            let scope = crate::workspace::state::ProjectScope::from_workspace(saved);
+            for id in saved.view.pending_prompts.keys() {
+                if !keys
+                    .iter()
+                    .any(|(sc, existing)| sc.same_scope(&scope) && existing == id)
                 {
                     keys.push((scope.clone(), id.clone()));
                 }
@@ -253,40 +291,29 @@ fn pump_restored_draft_probes(s: &mut State) {
             if available == 0 {
                 continue;
             }
-            let order =
-                std::iter::once(ui.active).chain((0..ui.entries.len()).filter(|&i| i != ui.active));
             let mut to_check = Vec::new();
-            for idx in order {
-                let entry = &ui.entries[idx];
-                if !matches!(&entry.saved, Tab::Workspace(w) if scope.matches(w)) {
+            for id in probe_keys(ui, &scope) {
+                if is_local_draft_id(id)
+                    || to_check.iter().any(|existing| existing == id)
+                    || ui
+                        .restored_draft_checked
+                        .iter()
+                        .any(|(sc, existing_id, out)| {
+                            sc.same_scope(&scope)
+                                && existing_id == id
+                                && (*out == RestoredProbeOutcome::Resolved
+                                    || *out == RestoredProbeOutcome::Transient(conn_gen))
+                        })
+                    || ui
+                        .restored_draft_in_flight
+                        .iter()
+                        .any(|(sc, existing_id, cg)| {
+                            sc.same_scope(&scope) && existing_id == id && *cg == conn_gen
+                        })
+                {
                     continue;
                 }
-                for id in entry.restored_drafts.keys() {
-                    if is_local_draft_id(id)
-                        || to_check.iter().any(|existing| existing == id)
-                        || ui
-                            .restored_draft_checked
-                            .iter()
-                            .any(|(sc, existing_id, out)| {
-                                sc.same_scope(&scope)
-                                    && existing_id == id
-                                    && (*out == RestoredProbeOutcome::Resolved
-                                        || *out == RestoredProbeOutcome::Transient(conn_gen))
-                            })
-                        || ui
-                            .restored_draft_in_flight
-                            .iter()
-                            .any(|(sc, existing_id, cg)| {
-                                sc.same_scope(&scope) && existing_id == id && *cg == conn_gen
-                            })
-                    {
-                        continue;
-                    }
-                    to_check.push(id.clone());
-                    if to_check.len() >= available {
-                        break;
-                    }
-                }
+                to_check.push(id.clone());
                 if to_check.len() >= available {
                     break;
                 }
@@ -568,7 +595,9 @@ pub(in crate::workspace::state) fn poll_restored_draft_checks(s: &mut State) -> 
                 })
         });
         if let Some(idx) = target_idx {
+            let revision = s.workspace.as_ref().map(|ui| ui.revision);
             changed |= recover_missing_session_draft_in(s, Some(idx), &id);
+            changed |= revision != s.workspace.as_ref().map(|ui| ui.revision);
         } else if let Some(ui) = &mut s.workspace
             && !ui
                 .closed_pending_deleted

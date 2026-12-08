@@ -55,6 +55,9 @@ codenomad-desktop-updater = { path = "../../crates/codenomad-desktop-updater" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
 
+[dev-dependencies]
+codenomad-client = { path = "../../crates/codenomad-client", features = ["test-support"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["io-util"] }
 

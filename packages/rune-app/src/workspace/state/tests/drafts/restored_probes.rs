@@ -102,6 +102,12 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
                             404,
                             r#"{"_tag":"SessionNotFoundError","sessionID":"ses_probe_404"}"#.into(),
                         )
+                    } else if line.contains("/instance/api/session/ses_voice_deleted ") {
+                        probed_srv.lock().unwrap().push("ses_voice_deleted".into());
+                        (404, r#"{"_tag":"SessionNotFoundError","sessionID":"ses_voice_deleted"}"#.into())
+                    } else if line.contains("/instance/api/session/ses_voice_unverified ") {
+                        probed_srv.lock().unwrap().push("ses_voice_unverified".into());
+                        (404, r#"{"_tag":"SessionNotFoundError","sessionID":"different_session"}"#.into())
                     } else if line.contains("/instance/api/session/ses_probe_403 ") {
                         probed_srv.lock().unwrap().push("ses_probe_403".into());
                         (403, r#"{"reason":"session_located_elsewhere"}"#.into())
@@ -168,13 +174,32 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
         t2.drafts
             .insert("ses_probe_inflight".into(), "controlled inflight".into());
         let scope_http = crate::workspace::state::ProjectScope::from_workspace(&t0);
+        let mut archived = closed("ses_voice_deleted", "");
+        archived.occurrence = 3;
+        archived.drafts.clear();
+        archived.active_session_id = None;
+        archived.view.archived_for_prompt_receipts = true;
+        for id in ["ses_voice_deleted", "ses_voice_unverified"] {
+            archived.view.pending_prompts.insert(
+                id.into(),
+                crate::workspace::SavedPrompt {
+                    id: format!("msg_{id}"),
+                    draft_fingerprint: None,
+                },
+            );
+        }
         let mut ui = Ui::new();
         ui.hydrate(crate::workspace::Snapshot {
             revision: 1,
             saved_at: 1,
             panel_widths: [None; 2],
             file_wrap: None,
-            tabs: vec![Tab::Workspace(t0), Tab::Workspace(t1), Tab::Workspace(t2)],
+            tabs: vec![
+                Tab::Workspace(t0),
+                Tab::Workspace(t1),
+                Tab::Workspace(t2),
+                Tab::Workspace(archived),
+            ],
             active: Some(0),
         });
         ui.ready = true;
@@ -206,7 +231,7 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
                     opened_once = true;
                 }
                 let others_done = opened_once
-                    && probed.lock().unwrap().len() >= 3
+                    && probed.lock().unwrap().len() >= 5
                     && r17_http
                         .workspace
                         .as_ref()
@@ -305,7 +330,13 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
         seen_probes.sort();
         assert_eq!(
             seen_probes,
-            vec!["ses_probe_200", "ses_probe_403", "ses_probe_404"],
+            vec![
+                "ses_probe_200",
+                "ses_probe_403",
+                "ses_probe_404",
+                "ses_voice_deleted",
+                "ses_voice_unverified"
+            ],
             "paginated Reply::Opened must probe each unlisted restored key once without starvation, cancellation, or duplicating in-flight probes"
         );
         let Tab::Workspace(after_t2) = &r17_http.workspace.as_ref().unwrap().entries[2].saved
@@ -336,6 +367,15 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
             Some("keep 200"),
             "200 OK session must remain intact"
         );
+        let pending: Vec<_> = r17_http
+            .workspace
+            .as_ref()
+            .unwrap()
+            .closed
+            .iter()
+            .flat_map(|saved| saved.view.pending_prompts.keys().map(String::as_str))
+            .collect();
+        assert_eq!(pending, vec!["ses_voice_unverified"]);
     }
 }
 

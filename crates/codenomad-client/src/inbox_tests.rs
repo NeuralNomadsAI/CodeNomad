@@ -125,6 +125,7 @@ struct FixtureState {
     delete_status: u16,
     running: bool,
     prompt_message_reads: usize,
+    prompt_message_error: (u16, Value),
     revert_prompt_before_receipt: bool,
     page_calls: usize,
     inbox_calls: usize,
@@ -148,6 +149,10 @@ impl FixtureState {
             delete_status: 204,
             running: true,
             prompt_message_reads: 0,
+            prompt_message_error: (
+                404,
+                json!({"_tag":"MessageNotFoundError","sessionID":"ses","messageID":"msg_attempt"}),
+            ),
             revert_prompt_before_receipt: false,
             page_calls: 0,
             inbox_calls: 0,
@@ -307,7 +312,9 @@ fn serve_socket(
 
     let (status, payload) = {
         let mut st = state.lock().unwrap();
-        if method == "POST" && path == "/api/workspaces/ws/session-history/window" {
+        if method == "GET" && path == "/api/meta" {
+            (200, json!({"apiContract":1,"serverId":"inbox-fixture"}))
+        } else if method == "POST" && path == "/api/workspaces/ws/session-history/window" {
             st.page_calls += 1;
             if st.blocked_window_count > 0 {
                 st.blocked_window_count -= 1;
@@ -357,16 +364,13 @@ fn serve_socket(
             if let Some(message) = st.rows.iter().find(|row| row["id"] == "msg_attempt") {
                 (200, json!({"data": message}))
             } else {
-                (
-                    404,
-                    json!({"_tag":"MessageNotFoundError","sessionID":"ses","messageID":"msg_attempt"}),
-                )
+                st.prompt_message_error.clone()
             }
         } else if method == "GET" && path == "/workspaces/ws/instance/api/session/ses" {
             let (busy, idle) = if st.running { (20, 10) } else { (10, 20) };
             (
                 200,
-                json!({"data":{"id":"ses","time":{"busy":busy,"idle":idle}},"mutationPending":false}),
+                json!({"data":{"id":"ses","time":{"busy":busy,"idle":idle}}}),
             )
         } else if method == "GET" && path == "/workspaces/ws/instance/api/session/ses/inbox" {
             st.inbox_calls += 1;
@@ -543,16 +547,137 @@ fn missing_message_after_commit_revert_does_not_reject_an_ambiguous_prompt() {
         })
         .await
         .unwrap();
+        // The loopback server runs on OS threads, so keep real time through the read deadline.
+        let window =
+            crate::recovery::prompt_observation_deadline_for_test() + Duration::from_secs(1);
         assert!(
-            tokio::time::timeout(Duration::from_millis(500), receipt())
-                .await
-                .is_err()
+            tokio::time::timeout(window, async {
+                loop {
+                    match events.recv().await.unwrap() {
+                        Event::PromptObserved { id } if id == "msg_attempt" => return,
+                        Event::PromptAcknowledged { attempted, .. }
+                            if attempted == "msg_attempt" =>
+                        {
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .is_err()
         );
         {
             let state = server.state.lock().unwrap();
             assert!(state.rows.is_empty() && state.inbox.is_empty() && !state.running);
             assert_eq!(state.mutations.len(), 1);
         }
+        commands.send(Command::Close).await.unwrap();
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn idle_release_requires_exact_absence_and_a_fresh_idle_read() {
+    run(async {
+        let exact =
+            json!({"_tag":"MessageNotFoundError","sessionID":"ses","messageID":"msg_attempt"});
+        for (error, inbox_status, running, expected) in [
+            ((404, exact.clone()), 200, false, true),
+            ((404, exact.clone()), 200, true, false),
+            ((404, exact.clone()), 502, false, false),
+            ((502, exact), 200, false, false),
+            (
+                (
+                    404,
+                    json!({"_tag":"MessageNotFoundError","sessionID":"ses","messageID":"other"}),
+                ),
+                200,
+                false,
+                false,
+            ),
+        ] {
+            let mut initial = FixtureState::new(vec![], vec![]);
+            initial.prompt_message_error = error;
+            initial.inbox_status = inbox_status;
+            initial.running = running;
+            let server = LoopbackServer::start(initial);
+            let (output, events) = bounded(64);
+            let (commands, input) = bounded(8);
+            let task = tokio::spawn(recovery::run(
+                server.backend(),
+                output,
+                input,
+                Arc::new(|| {}),
+            ));
+            commands
+                .send(Command::ObservePrompts(vec!["msg_attempt".into()]))
+                .await
+                .unwrap();
+            let allowed = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Event::PromptIdle { id, proof } = events.recv().await.unwrap()
+                        && id == "msg_attempt"
+                    {
+                        break proof.is_some_and(|proof| proof.is_current());
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(allowed, expected);
+            commands.send(Command::Close).await.unwrap();
+            task.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
+fn reconnect_rechecks_unresolved_restored_prompt_after_probe_errors() {
+    run(async {
+        let mut initial = FixtureState::new(vec![], vec![]);
+        initial.prompt_message_error = (502, json!({}));
+        initial.inbox_status = 502;
+        let server = LoopbackServer::start(initial);
+        let (output, events) = bounded(64);
+        let (commands, input) = bounded(8);
+        let backend = server.backend();
+        backend.attest_server().await.unwrap();
+        let task = tokio::spawn(recovery::run(backend, output, input, Arc::new(|| {})));
+        commands
+            .send(Command::ObservePrompts(vec!["msg_attempt".into()]))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let mut failures = 0;
+            while failures < 4 {
+                if matches!(
+                    events.recv().await.unwrap(),
+                    Event::PromptIdle { proof: None, .. }
+                ) {
+                    failures += 1;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        {
+            let mut state = server.state.lock().unwrap();
+            state.inbox_status = 200;
+            state.inbox = vec![inbox_json("msg_attempt", "queue", "arrived")];
+            state.drop_sse = true;
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Event::PromptObserved { id } = events.recv().await.unwrap() {
+                    assert_eq!(id, "msg_attempt");
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(server.state.lock().unwrap().sse_connections >= 2);
         commands.send(Command::Close).await.unwrap();
         task.await.unwrap().unwrap();
     });

@@ -1,104 +1,248 @@
-//! Positive prompt evidence, independent of the scrolling transcript.
+//! Exact prompt evidence, independent of the scrolling transcript.
 use crate::{
     Receiver, Sender, Wake,
     backend::{Backend, read_json_limited},
     history::valid_id,
-    runtime,
+    runtime, stream,
     transport::{Event, publish},
 };
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, atomic::Ordering::SeqCst},
+    time::Duration,
+};
 
-const READ_DEADLINE: Duration = Duration::from_secs(15);
-// A legal prompt may hold 20 MiB of files before base64 encoding, plus text and metadata.
+pub(crate) const READ_DEADLINE: Duration = Duration::from_secs(15);
+// The native message may contain the attachments from a legal prompt inline.
 const MESSAGE_WIRE_LIMIT: usize = 2 * crate::prompt::MAX_BODY_BYTES;
 
-async fn observe(backend: &Backend, id: &str) -> bool {
-    let inbox = async {
-        if backend
-            .session_inbox()
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|items| items.iter().any(|item| item.id == id))
-        {
-            return true;
-        }
-        std::future::pending().await
-    };
-    let message = async {
-        let evidence = async {
-            let response = backend
-                .client
-                .get(format!(
-                    "{}workspaces/{}/instance/api/session/{}/message/{id}",
-                    backend.base, backend.workspace, backend.session,
-                ))
-                .send()
-                .await
-                .ok()?
-                .error_for_status()
-                .ok()?;
-            read_json_limited(response, MESSAGE_WIRE_LIMIT).await.ok()
-        }
-        .await;
-        if evidence.as_ref().is_some_and(|body| {
-            let row = body.get("data").unwrap_or(body);
-            row["type"] == "user" && row["id"] == id
-        }) {
-            return true;
-        }
-        std::future::pending().await
-    };
-    // Both reads can confirm independently. Absence can also mean pre-dispatch or a committed revert.
-    runtime::timeout(READ_DEADLINE, futures_lite::future::or(inbox, message))
-        .await
-        .unwrap_or(false)
+enum Evidence {
+    Found,
+    Idle,
 }
 
-pub(super) fn watch(
-    backend: &Backend,
-    out: &Sender<Event>,
-    wake: &Wake,
-    cancel: &Receiver<()>,
-    mut attempts: Vec<String>,
-) {
-    attempts.retain(|id| valid_id(id));
-    if attempts.is_empty() || !valid_id(&backend.workspace) || !valid_id(&backend.session) {
-        return;
+#[derive(Clone)]
+pub struct IdlePromptProof {
+    fence: crate::backend::HistoryFence,
+    wire: Arc<stream::State>,
+    stopped: Receiver<()>,
+    history: u64,
+    execution: u64,
+    inbox: crate::inbox::InboxStamp,
+}
+
+impl std::fmt::Debug for IdlePromptProof {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("IdlePromptProof").finish_non_exhaustive()
     }
-    let (backend, out, wake, cancel) = (backend.clone(), out.clone(), wake.clone(), cancel.clone());
-    runtime::spawn(async move {
-        let check = async {
-            let mut delay = Duration::from_secs(1);
-            for _ in 0..4 {
-                let mut unresolved = Vec::new();
-                for id in attempts {
-                    if backend.client.server_identity_mismatch() {
-                        return;
-                    }
-                    let fence = backend.history_fence();
-                    if fence.is_current() && observe(&backend, &id).await && fence.is_current() {
-                        if !publish(&out, &wake, Event::PromptObserved { id }).await {
-                            return;
-                        }
-                    } else {
-                        unresolved.push(id);
-                    }
-                }
-                attempts = unresolved;
-                if attempts.is_empty() {
-                    break;
-                }
-                runtime::sleep(delay).await;
-                delay *= 2;
+}
+
+impl IdlePromptProof {
+    #[cfg(feature = "test-support")]
+    pub fn fixture_idle(backend: &Backend) -> (Self, Sender<()>) {
+        let wire = Arc::new(stream::State::default());
+        wire.alive.store(true, SeqCst);
+        wire.upstream.store(true, SeqCst);
+        let (sender, stopped) = crate::bounded(1);
+        (Self::capture(backend, &wire, &stopped), sender)
+    }
+
+    fn capture(backend: &Backend, wire: &Arc<stream::State>, stopped: &Receiver<()>) -> Self {
+        Self {
+            fence: backend.history_fence(),
+            wire: wire.clone(),
+            stopped: stopped.clone(),
+            history: wire.history_revision.load(SeqCst),
+            execution: wire.execution_revision.load(SeqCst),
+            inbox: wire.inbox.capture(),
+        }
+    }
+
+    pub fn is_current(&self) -> bool {
+        !self.stopped.is_closed()
+            && self.fence.is_current()
+            && self.wire.history_current(self.history)
+            && self.wire.execution_revision.load(SeqCst) == self.execution
+            && self.wire.inbox.is_admissible(self.inbox)
+    }
+}
+
+async fn observe(backend: &Backend, id: &str) -> Option<Evidence> {
+    // Read the inbox first: input delivered between reads can still be found in history.
+    let inbox = runtime::timeout(READ_DEADLINE / 2, backend.session_inbox())
+        .await
+        .and_then(Result::ok)
+        .flatten();
+    if inbox
+        .as_ref()
+        .is_some_and(|items| items.iter().any(|item| item.id == id))
+    {
+        return Some(Evidence::Found);
+    }
+
+    let response = backend
+        .client
+        .get(format!(
+            "{}workspaces/{}/instance/api/session/{}/message/{id}",
+            backend.base, backend.workspace, backend.session,
+        ))
+        .send()
+        .await
+        .ok()?;
+    let status = response.status();
+    if status.is_success() {
+        let body = read_json_limited(response, MESSAGE_WIRE_LIMIT).await.ok()?;
+        let row = body.get("data").unwrap_or(&body);
+        return (row["type"] == "user" && row["id"] == id).then_some(Evidence::Found);
+    }
+    if status.as_u16() != 404 || inbox.is_none() {
+        return None;
+    }
+    let error = read_json_limited(response, 4096).await.ok()?;
+    if error["_tag"] != "MessageNotFoundError"
+        || error["sessionID"] != backend.session
+        || error["messageID"] != id
+    {
+        return None;
+    }
+    let session = backend.read_activity_session(true).await.ok()?;
+    let time = &session["time"];
+    let location = &session["location"];
+    let idle = match (time["busy"].as_u64(), time["idle"].as_u64()) {
+        (Some(busy), Some(idle)) => idle >= busy,
+        (None, _) => {
+            time["busy"].is_null()
+                && time["created"].as_u64().is_some()
+                && (time["idle"].is_null() || time["idle"].as_u64().is_some())
+        }
+        _ => false,
+    };
+    (idle
+        && session["id"] == backend.session
+        && location.get("workspaceID").is_none()
+        && backend
+            .session_directory
+            .as_deref()
+            .is_none_or(|directory| {
+                location["directory"]
+                    .as_str()
+                    .is_some_and(|current| crate::server_path::same(directory, current))
+            }))
+    .then_some(Evidence::Idle)
+}
+
+#[derive(Default)]
+pub(super) struct Checks {
+    pending: Arc<Mutex<BTreeSet<String>>>,
+    cancel: Option<Sender<()>>,
+}
+
+impl Checks {
+    pub fn add(&self, ids: impl IntoIterator<Item = String>) {
+        self.pending
+            .lock()
+            .unwrap()
+            .extend(ids.into_iter().filter(|id| valid_id(id)));
+    }
+
+    pub fn forget(&self, id: &str) {
+        self.pending.lock().unwrap().remove(id);
+    }
+
+    pub fn pause(&mut self) {
+        self.cancel = None;
+    }
+
+    pub fn restart(
+        &mut self,
+        backend: &Backend,
+        wire: &Arc<stream::State>,
+        out: &Sender<Event>,
+        wake: &Wake,
+    ) {
+        self.pause();
+        let attempts = self.pending.lock().unwrap().clone();
+        if attempts.is_empty() || !valid_id(&backend.workspace) || !valid_id(&backend.session) {
+            return;
+        }
+        let (cancel, stopped) = crate::bounded(1);
+        self.cancel = Some(cancel);
+        let (backend, wire, out, wake, pending) = (
+            backend.clone(),
+            wire.clone(),
+            out.clone(),
+            wake.clone(),
+            self.pending.clone(),
+        );
+        runtime::spawn(async move {
+            let check = run(backend, wire, &out, wake, pending, &stopped, attempts);
+            runtime::until_closed(
+                &out,
+                futures_lite::future::or(check, async {
+                    let _ = stopped.recv().await;
+                }),
+            )
+            .await;
+        });
+    }
+}
+
+async fn run(
+    backend: Backend,
+    wire: Arc<stream::State>,
+    out: &Sender<Event>,
+    wake: Wake,
+    pending: Arc<Mutex<BTreeSet<String>>>,
+    stopped: &Receiver<()>,
+    mut attempts: BTreeSet<String>,
+) {
+    let mut delay = Duration::from_secs(1);
+    for _ in 0..4 {
+        let mut retry = BTreeSet::new();
+        for id in attempts {
+            if !pending.lock().unwrap().contains(&id) || backend.client.server_identity_mismatch() {
+                continue;
             }
-        };
-        let _ = runtime::until_closed(
-            &out,
-            futures_lite::future::or(check, async {
-                let _ = cancel.recv().await;
-            }),
-        )
-        .await;
-    });
+            let proof = IdlePromptProof::capture(&backend, &wire, stopped);
+            let observed = runtime::timeout(READ_DEADLINE, observe(&backend, &id))
+                .await
+                .flatten();
+            if stopped.is_closed() || !pending.lock().unwrap().contains(&id) {
+                continue;
+            }
+            if matches!(observed, Some(Evidence::Found)) && proof.fence.is_current() {
+                if publish(out, &wake, Event::PromptObserved { id: id.clone() }).await {
+                    pending.lock().unwrap().remove(&id);
+                }
+            } else if matches!(observed, Some(Evidence::Idle)) && proof.is_current() {
+                // A missing input may still have run. This grants an explicit draft action only.
+                publish(
+                    out,
+                    &wake,
+                    Event::PromptIdle {
+                        id,
+                        proof: Some(proof),
+                    },
+                )
+                .await;
+            } else {
+                publish(
+                    out,
+                    &wake,
+                    Event::PromptIdle {
+                        id: id.clone(),
+                        proof: None,
+                    },
+                )
+                .await;
+                retry.insert(id);
+            }
+        }
+        if retry.is_empty() {
+            break;
+        }
+        attempts = retry;
+        runtime::sleep(delay).await;
+        delay *= 2;
+    }
 }

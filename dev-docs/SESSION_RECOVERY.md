@@ -88,9 +88,11 @@ An unconfirmed Rune prompt keeps its draft and exact attempt ID in the window sn
 checks the owned native inbox and exact message independently of the transcript reader.
 A matching user input or a definitive dispatch acknowledgement settles the receipt.
 Missing input stays uncertain: a write may be delayed or its rows may have been reverted.
-Rune retries the read with bounded backoff. Once the source Rune transport can no longer
-issue the send, **Keep as draft** releases the local hold after confirmation. It preserves
-draft text and attachments and performs no native write. Only a new Send submits the draft.
+Rune retries unresolved receipts on reconnect. An authoritative empty match in the inbox,
+an exact message-not-found response and a fresh idle session read enable **Keep as draft**
+after the source Rune transport can no longer issue the send. It preserves draft text and
+attachments and performs no native write. Only a new Send submits the draft. An exact native
+session-not-found response also retires archived receipts in the owning project.
 
 ## Limits
 

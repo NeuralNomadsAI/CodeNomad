@@ -62,6 +62,8 @@ pub struct Owner {
     unconfirmed: Option<UnconfirmedPrompt>,
     rejected_unconfirmed: Option<String>,
     pub(crate) observed_prompts: Vec<String>,
+    pub(crate) idle_prompt_proofs:
+        std::collections::BTreeMap<String, codenomad_client::recovery::IdlePromptProof>,
     pub(crate) keep_draft_confirm: Option<String>,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
@@ -102,6 +104,7 @@ impl Default for Owner {
             unconfirmed: None,
             rejected_unconfirmed: None,
             observed_prompts: Vec::new(),
+            idle_prompt_proofs: Default::default(),
             keep_draft_confirm: None,
             restored_command: None,
             restored: false,
@@ -411,6 +414,23 @@ impl Owner {
             self.rejected_unconfirmed = Some(id.to_owned());
             self.send_error = failed;
             self.announce_unconfirmed = false;
+        }
+    }
+
+    pub(crate) fn remove_unconfirmed_row(
+        &mut self,
+        messages: &mut Vec<crate::history::Row>,
+        display: &mut crate::transcript_state::Display,
+        reader: Option<&mut crate::chat::reader::Reader>,
+        revision: &mut u64,
+        id: &str,
+    ) {
+        if self.is_optimistic(id) {
+            self.clear_optimistic(Some(id));
+            crate::chat::reader::settle_bookmarks(display, reader, id, None);
+            messages.retain(|row| row.id != id);
+            display.note_session_candidates_changed();
+            *revision += 1;
         }
     }
     pub(crate) fn unconfirmed_was_rejected(&self, id: &str) -> bool {

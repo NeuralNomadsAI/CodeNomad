@@ -140,6 +140,13 @@ impl Cache {
         self.composer
             .rollback_optimistic_running(&mut self.phase, attempt_id);
         self.composer.reject_unconfirmed(attempt_id, failed);
+        self.composer.remove_unconfirmed_row(
+            &mut self.messages,
+            &mut self.transcript_display,
+            self.reader.as_mut(),
+            &mut self.revision,
+            attempt_id,
+        );
     }
 
     pub(super) fn add_unique_inline_usage(
@@ -699,6 +706,42 @@ impl Cache {
         s.status_usage = self.status_usage;
         s.panel_scripts = self.panel_scripts;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn released_receipt_removes_cached_optimistic_row_and_bookmark() {
+    use crate::{chat::reading::Bookmark, transport::PromptOutcome};
+    use rune::{Env, Runtime};
+
+    let (sender, commands) = codenomad_client::bounded(1);
+    let mut state = crate::init();
+    state.phase = Phase::Ready;
+    state.commands = Some(sender);
+    state.draft = TextEdit::new("waiting on the receipt");
+    let mut rt = Runtime::new(state, crate::view, (800.0, 600.0), Env::new(false, 1.0));
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    let Command::Prompt(prompt) = commands.try_recv().unwrap() else {
+        panic!("expected prompt")
+    };
+    let id = prompt.id.unwrap();
+    crate::composer::acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
+    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    reader.anchor_in_place(Bookmark::Message {
+        id: id.clone(),
+        offset: 0.0,
+    });
+    rt.state.reader = Some(reader);
+    let mut cache = Cache::park(&mut rt.state);
+    cache.reject_unconfirmed(&id, false);
+    cache.apply(&mut rt.state);
+
+    assert_eq!(rt.state.draft.text, "waiting on the receipt");
+    assert!(!rt.state.messages.iter().any(|row| row.id == id));
+    assert!(matches!(
+        rt.state.reader.as_ref().unwrap().bookmark(),
+        Bookmark::Latest
+    ));
 }
 pub(super) fn status(
     phase: &Phase,
