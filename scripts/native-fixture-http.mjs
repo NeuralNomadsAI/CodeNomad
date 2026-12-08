@@ -658,7 +658,11 @@ export function createAttestedHttpAgent(port,pid,verifyOwnerOrOptions=verifyLoop
     const onClose=()=>finish(Error('Socket closed during peer attestation'))
     const entry={fail:err=>finish(err)}
     pending.add(entry)
-    verifyOwner(port,pid).then(()=>{
+    // Concurrent dials can share the listener scan; each socket still proves its peer and incarnation.
+    const listener=verifyOwner===verifyLoopbackListenerOwner
+      ?verifyLoopbackListenerOwner(port,pid,undefined,{coalesce:true})
+      :verifyOwner(port,pid)
+    listener.then(()=>{
       if(closed||settled){finish(Error('Attested HTTP agent is closed'));return}
       socket=net.createConnection({host:'127.0.0.1',port})
       socket.once('error',onError)
