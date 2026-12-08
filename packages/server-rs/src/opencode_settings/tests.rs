@@ -56,6 +56,7 @@ struct NativeMock {
     model_status: Status,
     model_reads: usize,
     config_reads: usize,
+    plugin_reads: usize,
     plugin_unavailable: bool,
     /// Optional hook triggered when `/api/model` is called (e.g. close workspace to simulate stale connection).
     on_model: Option<Box<dyn FnMut() + Send>>,
@@ -166,6 +167,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     }
 
     if path == "/api/plugin" {
+        g.plugin_reads += 1;
         return if g.plugin_unavailable {
             Status::SERVICE_UNAVAILABLE.into_response()
         } else {
@@ -260,6 +262,7 @@ impl Harness {
             model_status: Status::OK,
             model_reads: 0,
             config_reads: 0,
+            plugin_reads: 0,
             plugin_unavailable: false,
             on_model: None,
             on_config: None,
@@ -578,6 +581,7 @@ async fn websearch_settings_preserves_jsonc_enforces_scopes_fences_and_fastify_p
     h.mock.lock().unwrap().plugin_unavailable = true;
     let resp = h.client.get(&get_url).send().await.unwrap();
     assert_eq!(resp.status(), Status::OK);
+    assert_eq!(h.mock.lock().unwrap().plugin_reads, 0);
     let snap: Value = resp.json().await.unwrap();
     assert_eq!(snap["effective"], json!(false));
     assert_eq!(snap["scopes"].as_array().unwrap().len(), 2);

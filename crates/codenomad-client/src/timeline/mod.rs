@@ -216,7 +216,7 @@ impl Backend {
             }
             let response = self
                 .client
-                .post(&url)
+                .post_history_navigation(&url)
                 .header(HISTORY_PLACEMENT_HEADER, "1")
                 .json(&body)
                 .send()

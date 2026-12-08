@@ -62,6 +62,9 @@ qrcode = { version = "0.14", default-features = false }
 # Live voice WebSocket gateway (`/api/speech/conversation/live`, already in lock via opentunnel).
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [profile.release]
 # File and line in release panic backtraces (MSVC: in the PDB staged beside the binary).
 debug = "line-tables-only"

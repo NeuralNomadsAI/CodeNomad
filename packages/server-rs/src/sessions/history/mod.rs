@@ -195,6 +195,14 @@ fn parse_window_filter_header(headers: &axum::http::HeaderMap) -> Option<Value> 
     (!obj.is_empty()).then_some(Value::Object(obj))
 }
 
+const NAVIGATION_BODY_BUDGET: Duration = Duration::from_secs(15);
+const NAVIGATION_ADMISSION_BUDGET: Duration = Duration::from_secs(30);
+const NAVIGATION_RPC_BUDGET: Duration = Duration::from_secs(15);
+const NAVIGATION_PUBLICATION_BUDGET: Duration = Duration::from_secs(15);
+const HISTORY_STREAM_MAX: Duration = Duration::from_secs(120);
+static WINDOW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static OUTLINE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 pub async fn handle(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -233,7 +241,7 @@ pub async fn handle(
     let bytes = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-        res = tokio::time::timeout(Duration::from_secs(15), to_bytes(body, limit)) => match res {
+        res = tokio::time::timeout(NAVIGATION_BODY_BUDGET, to_bytes(body, limit)) => match res {
             Ok(Ok(bytes)) => bytes,
             Ok(Err(_)) => return Err(crate::shared::fastify::error(
                 Status::PAYLOAD_TOO_LARGE,
@@ -250,15 +258,12 @@ pub async fn handle(
     let schema = crate::sessions::contracts::get(&action, false);
     let input = parsed.filter(|i| crate::sessions::contracts::valid(schema, i)).ok_or_else(invalid)?;
     let session = input["sessionID"].as_str().ok_or_else(invalid)?;
-    // Admission and publication have their own bounded native checks. Give the
-    // history RPC its full budget once the request is ready to send.
-    let rpc_timeout = Duration::from_secs(15);
+    use tokio::time::{Instant, timeout_at};
+    let admission = Instant::now() + NAVIGATION_ADMISSION_BUDGET;
     let request = async {
         // Bound concurrent 16 MiB `session.get` admissions, 24 MiB RPC reads, and
         // `spawn_blocking` parses across all three navigation actions (`window`, `outline`,
         // `outlinePreview`).
-        static WINDOW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-        static OUTLINE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
         use crate::shared::ResponsePool;
         let (slots, pool) = if action == "window" {
             (&WINDOW_SLOTS, ResponsePool::HistoryWindow)
@@ -285,7 +290,7 @@ pub async fn handle(
             tokio::select! {
                 biased;
                 _ = workspace_closed => None,
-                permit = slots.acquire() => permit.ok(),
+                permit = timeout_at(admission, slots.acquire()) => permit.ok()?.ok(),
             }
         };
         let capture_slot = match acquire_slot().await {
@@ -294,31 +299,33 @@ pub async fn handle(
         };
         // Always capture deletion fences for history navigation (TS `session-navigation.ts:48-55`).
         let flight = app.history_placements.flight(&id, session);
-        let placement = match flight.get_or_init(|| Placement::capture_navigation(&app, &id, session)).await {
-            Ok(placement) => placement,
-            Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body.clone()).into_response(),
-            Err(_) => return blocked("unavailable"),
-        };
+        let placement =
+            match timeout_at(admission, flight.get_or_init(|| Placement::capture_navigation(&app, &id, session))).await
+            {
+                Ok(Ok(placement)) => placement,
+                Ok(Err((Status::FORBIDDEN, body))) => return (Status::FORBIDDEN, body.clone()).into_response(),
+                _ => return blocked("unavailable"),
+            };
         // Release the heavy-memory slot across plugin/readiness waiting so slow cold worktrees
         // never starve warm sessions waiting on `WINDOW_SLOTS` / `OUTLINE_SLOTS`.
         drop(capture_slot);
         let work = async {
-            let directory = match placement.prepare_readiness(&app, &id).await {
-                Ok(directory) => directory,
-                Err(Recheck::Conflict) => return blocked("conflict"),
-                Err(_) => return blocked("unavailable"),
+            let directory = match timeout_at(admission, placement.prepare_readiness(&app, &id)).await {
+                Ok(Ok(directory)) => directory,
+                Ok(Err(Recheck::Conflict)) => return blocked("conflict"),
+                _ => return blocked("unavailable"),
             };
             let slot = match acquire_slot().await {
                 Some(permit) => permit,
                 None => return blocked("unavailable"),
             };
             // Revalidate after readiness while holding the navigation slot.
-            match placement.current(&app, &id, session).await {
-                Recheck::Current => {}
-                Recheck::Conflict => return blocked("conflict"),
-                Recheck::Unavailable => return blocked("unavailable"),
+            match timeout_at(admission, placement.current(&app, &id, session)).await {
+                Ok(Recheck::Current) => {}
+                Ok(Recheck::Conflict) => return blocked("conflict"),
+                _ => return blocked("unavailable"),
             }
-            if !placement.operation_current(&app, &id).await {
+            if !timeout_at(admission, placement.operation_current(&app, &id)).await.unwrap_or(false) {
                 return blocked("unavailable");
             }
             let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
@@ -339,10 +346,10 @@ pub async fn handle(
                 tokio::select! {
                     biased;
                     _ = workspace_closed => return blocked("unavailable"),
-                    permit = crate::shared::reserve_response_memory(pool, reserve_bytes) => {
+                    permit = timeout_at(admission, crate::shared::reserve_response_memory(pool, reserve_bytes)) => {
                         match permit {
-                            Ok(permit) => Some(permit),
-                            Err(_) => return blocked("unavailable"),
+                            Ok(Ok(permit)) => Some(permit),
+                            _ => return blocked("unavailable"),
                         }
                     }
                 }
@@ -358,8 +365,16 @@ pub async fn handle(
                 payload
             });
             let rpc_input = filtered_input.as_ref().unwrap_or(&input);
-            let Ok((mut status, mut body)) =
-                rpc_with_limit(&app, &placement.endpoint, directory, method, rpc_input, rpc_timeout, rpc_limit).await
+            let Ok((mut status, mut body)) = rpc_with_limit(
+                &app,
+                &placement.endpoint,
+                directory,
+                method,
+                rpc_input,
+                NAVIGATION_RPC_BUDGET,
+                rpc_limit,
+            )
+            .await
             else {
                 return blocked("unavailable");
             };
@@ -373,13 +388,18 @@ pub async fn handle(
             if let Some(fallback_method) = fallback_method
                 && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND)
             {
+                let fallback_check = Instant::now() + NAVIGATION_PUBLICATION_BUDGET;
                 let fallback = if body.len() > 32 * 1024 {
-                    let Ok((found, returned_body, returned_mem)) = project(move |cancel| {
-                        let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
-                            raw_str_eq(envelope.tag, "RpcError") && raw_str_eq(envelope.kind, "rpc.method_not_found")
-                        });
-                        (found, body, mem)
-                    })
+                    let Ok(Ok((found, returned_body, returned_mem))) = timeout_at(
+                        fallback_check,
+                        project(move |cancel| {
+                            let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
+                                raw_str_eq(envelope.tag, "RpcError")
+                                    && raw_str_eq(envelope.kind, "rpc.method_not_found")
+                            });
+                            (found, body, mem)
+                        }),
+                    )
                     .await
                     else {
                         return blocked("unavailable");
@@ -397,10 +417,10 @@ pub async fn handle(
                     // bodies never coexist under a single reservation.
                     body.clear();
                     body.shrink_to_fit();
-                    match placement.current(&app, &id, session).await {
-                        Recheck::Current => {}
-                        Recheck::Conflict => return blocked("conflict"),
-                        Recheck::Unavailable => return blocked("unavailable"),
+                    match timeout_at(fallback_check, placement.current(&app, &id, session)).await {
+                        Ok(Recheck::Current) => {}
+                        Ok(Recheck::Conflict) => return blocked("conflict"),
+                        _ => return blocked("unavailable"),
                     }
                     let Ok(fallback) = rpc_with_limit(
                         &app,
@@ -408,7 +428,7 @@ pub async fn handle(
                         directory,
                         fallback_method,
                         &input,
-                        rpc_timeout,
+                        NAVIGATION_RPC_BUDGET,
                         rpc_limit,
                     )
                     .await
@@ -418,28 +438,32 @@ pub async fn handle(
                     (status, body) = fallback;
                 }
             }
+            let publication = Instant::now() + NAVIGATION_PUBLICATION_BUDGET;
             let body_len = body.len();
             // Disconnect drops the navigation slot with this request. A running projection
             // retains its memory reservation until it drops its buffers.
             let (projected, mut mem) = if body_len > 32 * 1024 {
                 let (action_owned, id_owned, session_owned) = (action.clone(), id.clone(), session.to_owned());
-                match project(move |cancel| {
-                    let result = process_history_payload(
-                        status,
-                        body,
-                        &action_owned,
-                        &id_owned,
-                        &session_owned,
-                        reference,
-                        defer,
-                        || !cancel.is_cancelled(),
-                    );
-                    (result, mem)
-                })
+                match timeout_at(
+                    publication,
+                    project(move |cancel| {
+                        let result = process_history_payload(
+                            status,
+                            body,
+                            &action_owned,
+                            &id_owned,
+                            &session_owned,
+                            reference,
+                            defer,
+                            || !cancel.is_cancelled(),
+                        );
+                        (result, mem)
+                    }),
+                )
                 .await
                 {
-                    Ok(triple) => triple,
-                    Err(_) => return blocked("unavailable"),
+                    Ok(Ok(triple)) => triple,
+                    _ => return blocked("unavailable"),
                 }
             } else {
                 (process_history_payload(status, body, &action, &id, session, reference, defer, || true), mem)
@@ -467,10 +491,10 @@ pub async fn handle(
                 Ok(pair) => pair,
                 Err(invalid_response) => return invalid_response,
             };
-            match placement.current(&app, &id, session).await {
-                Recheck::Current => {}
-                Recheck::Conflict => return blocked("conflict"),
-                Recheck::Unavailable => return blocked("unavailable"),
+            match timeout_at(publication, placement.current(&app, &id, session)).await {
+                Ok(Recheck::Current) => {}
+                Ok(Recheck::Conflict) => return blocked("conflict"),
+                _ => return blocked("unavailable"),
             }
             if !refs_valid {
                 return blocked("unavailable");
@@ -479,7 +503,6 @@ pub async fn handle(
             if principal.live().is_err() {
                 return crate::auth::unauthorized().into_response();
             }
-            const HISTORY_STREAM_MAX: Duration = Duration::from_secs(120);
             let length = axum::http::HeaderValue::from(payload.len());
             let abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
             let response_body = crate::shared::permit_body(payload, mem, abort);

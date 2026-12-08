@@ -183,9 +183,12 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
             let resolved = native_read(app, &endpoint, Method::GET, "/api/location", &dir, None, 128 * 1024)
                 .await
                 .map_err(|_| unavailable(Status::OK, "workspace-unavailable"))?;
-            if resolved["directory"].as_str().and_then(|v| {
-                crate::bench::checked_fixture_path(std::path::Path::new(v)).and_then(dunce::canonicalize).ok()
-            }).as_ref()
+            if resolved["directory"]
+                .as_str()
+                .and_then(|v| {
+                    crate::bench::checked_fixture_path(std::path::Path::new(v)).and_then(dunce::canonicalize).ok()
+                })
+                .as_ref()
                 != Some(&workspace.path)
             {
                 return Err(unavailable(Status::FORBIDDEN, "workspace-unavailable"));
@@ -538,7 +541,11 @@ mod tests {
 
     #[tokio::test]
     async fn panel_reads_reuse_cached_location_and_plugin_and_evict_on_rpc_failure_or_endpoint_change() {
-        use axum::{Router, extract::State as AxState, routing::{get, post}};
+        use axum::{
+            Router,
+            extract::State as AxState,
+            routing::{get, post},
+        };
 
         #[derive(Default)]
         struct FakeReads {
@@ -546,6 +553,7 @@ mod tests {
             plugin_calls: usize,
             rpc_fail: bool,
             plugin_status: String,
+            hold_rpc: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
         }
 
         let dir = dunce::canonicalize(crate::shared::test_dir("missions-reads-cache")).unwrap();
@@ -574,7 +582,9 @@ mod tests {
                     get(|AxState(st): AxState<Arc<Mutex<FakeReads>>>| async move {
                         let mut g = st.lock().unwrap();
                         g.plugin_calls += 1;
-                        Json(json!({ "data": [{ "id": "codenomad.missions", "state": { "status": g.plugin_status } }] }))
+                        Json(
+                            json!({ "data": [{ "id": "codenomad.missions", "state": { "status": g.plugin_status } }] }),
+                        )
                     }),
                 )
                 .route(
@@ -582,6 +592,11 @@ mod tests {
                     post(move |AxState(st): AxState<Arc<Mutex<FakeReads>>>| {
                         let d2 = d2.clone();
                         async move {
+                            let hold = st.lock().unwrap().hold_rpc.take();
+                            if let Some((entered, release)) = hold {
+                                entered.notify_one();
+                                release.notified().await;
+                            }
                             if st.lock().unwrap().rpc_fail {
                                 return (Status::BAD_REQUEST, Json(json!({ "type": "rpc.unavailable" })));
                             }
@@ -670,9 +685,22 @@ mod tests {
         };
 
         let heavy_read = app.mission_read_slot.acquire().await.unwrap();
-        let (s1, b1) = tokio::time::timeout(Duration::from_secs(5), call())
-            .await
-            .expect("compact panel requests must make progress while a full map holds its permit");
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        st.lock().unwrap().hold_rpc = Some((entered.clone(), release.clone()));
+        let panel_read = call();
+        tokio::pin!(panel_read);
+        tokio::select! {
+            entry = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => {
+                entry.expect("compact panel requests must reach the RPC while a full map holds its permit");
+            }
+            _ = &mut panel_read => panic!("panel read settled before its RPC was released"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::resume();
+        release.notify_one();
+        let (s1, b1) = panel_read.await;
         drop(heavy_read);
         let (s2, b2) = call().await;
         assert_eq!(s1, Status::OK);

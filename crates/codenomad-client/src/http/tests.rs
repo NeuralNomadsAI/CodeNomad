@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn history_navigation_uses_the_broker_deadline() {
+    let client = Http::new().unwrap();
+    let url = "http://127.0.0.1/api/workspaces/ws/session-history/window";
+    let history = client.post_history_navigation(url).build().unwrap();
+    let ordinary = client.post(url).build().unwrap();
+    assert_eq!(
+        history.timeout(),
+        Some(&history_deadline::HISTORY_NAVIGATION_TIMEOUT)
+    );
+    assert_eq!(ordinary.timeout(), Some(&REQUEST_TIMEOUT));
+}
+
 #[cfg(test)]
 #[test]
 fn loopback_requires_an_explicit_http_scheme_and_literal_host() {

@@ -10,6 +10,7 @@ use std::{
 
 mod attestation;
 mod auth;
+mod history_deadline;
 mod session_cache;
 mod url;
 
@@ -235,6 +236,11 @@ impl Http {
     pub(crate) fn stream_get(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
         self.scoped_request(&self.0, reqwest::Method::GET, url)
     }
+    pub(crate) fn post_history_navigation(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
+        self.post(url)
+            .timeout(history_deadline::HISTORY_NAVIGATION_TIMEOUT)
+    }
+
     pub fn post(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
         self.request(reqwest::Method::POST, url)
     }

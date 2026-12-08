@@ -77,9 +77,10 @@ challenge as history queries. Never expose generic RPC or SQL access through the
   (`seq`), as OpenCode commits it; message IDs do not follow that order. Missing/deleted targets
   return `anchor_missing` (distinct from ownership/revert conflicts); the broker rechecks location, project, revert and workspace
   ownership before publishing either result.
-- On the Rust server, each navigation RPC has a 15-second transport budget
-  after admission and readiness. Final placement and revert checks use their
-  own bounded native reads.
+- The Rust server budgets 30 seconds for navigation admission, readiness and permit
+  acquisition, 15 seconds per RPC, and 15 seconds each for fallback revalidation
+  and publication. Rune's request deadline covers those phases and the bounded
+  response transfer.
 
 ## UI navigation
 

@@ -490,7 +490,7 @@ impl Backend {
     async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
         let mut request = self
             .client
-            .post(format!(
+            .post_history_navigation(format!(
                 "{}api/workspaces/{}/session-history/window",
                 self.base, self.workspace
             ))
@@ -611,7 +611,7 @@ impl Backend {
     ) -> Result<(Vec<(String, Vec<Value>)>, Option<Value>)> {
         let mut v = read_json_limited(
             self.client
-                .post(format!(
+                .post_history_navigation(format!(
                     "{}api/workspaces/{}/session-history/window",
                     self.base, self.workspace
                 ))

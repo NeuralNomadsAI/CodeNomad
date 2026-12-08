@@ -23,6 +23,8 @@ use uuid::Uuid;
 
 use crate::{App, Workspace, auth, files, opencode::Native, sessions, settings};
 
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/codenomad-client/src/http/history_deadline.rs"));
+
 struct TempDir(PathBuf);
 impl TempDir {
     fn new(prefix: &str) -> Self {
@@ -75,7 +77,7 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         && let Some(sid) = path.strip_prefix("/api/session/")
     {
         if state.slow_reads.load(Relaxed) {
-            tokio::time::sleep(Duration::from_secs(6)).await;
+            tokio::time::sleep(Duration::from_secs(8)).await;
         }
         let dir = if sid.starts_with("ses_cold") { state.cold_dir.clone() } else { state.root.clone() };
         return Json(json!({
@@ -104,7 +106,7 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
     }
     if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/window" {
         if state.slow_reads.load(Relaxed) {
-            tokio::time::sleep(Duration::from_secs(6)).await;
+            tokio::time::sleep(Duration::from_secs(8)).await;
         }
         return Json(json!({
             "output": {
@@ -123,6 +125,7 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
 
 struct Harness {
     _dir: TempDir,
+    app: crate::Shared,
     state: Arc<MockState>,
     base: String,
     workspace_id: String,
@@ -209,12 +212,13 @@ impl Harness {
         let router = Router::new()
             .merge(sessions::routes(CancellationToken::new()))
             .layer(from_fn_with_state(app.clone(), auth::admit))
-            .with_state(app);
+            .with_state(app.clone());
         let server_task = tokio::spawn(async move {
             axum::serve(server_listener, router).await.unwrap();
         });
         Self {
             _dir: dir,
+            app,
             state,
             base: format!("http://{server_addr}"),
             workspace_id: ws_id.to_string(),
@@ -228,6 +232,7 @@ impl Harness {
         let resp = self
             .client
             .post(format!("{}/api/workspaces/{}/session-history/window", self.base, self.workspace_id))
+            .timeout(HISTORY_NAVIGATION_TIMEOUT)
             .json(&json!({ "sessionID": session, "target": { "kind": "latest" } }))
             .send()
             .await
@@ -261,11 +266,44 @@ async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait()
 
 #[tokio::test]
 async fn history_uses_separate_budgets_for_native_admission_rpc_and_publication() {
+    use super::*;
+    assert!(
+        HISTORY_NAVIGATION_TIMEOUT
+            > NAVIGATION_BODY_BUDGET
+                + NAVIGATION_ADMISSION_BUDGET
+                + 2 * NAVIGATION_RPC_BUDGET
+                + 2 * NAVIGATION_PUBLICATION_BUDGET
+                + HISTORY_STREAM_MAX
+    );
     let h = Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
     h.state.slow_reads.store(true, Relaxed);
-    // Each native read fits its budget, while their combined time exceeds 15 seconds.
-    let body = tokio::time::timeout(Duration::from_secs(40), h.window("ses_warm")).await.unwrap();
+    // Each read fits its stage, though the complete request exceeds the ordinary client timeout.
+    let body = h.window("ses_warm").await;
     assert_eq!(body["status"], "window");
+}
+
+#[tokio::test]
+async fn history_refuses_an_outline_when_all_admission_slots_stay_held() {
+    let h = Harness::new(json!([])).await;
+    let _slots = super::OUTLINE_SLOTS.acquire_many(2).await.unwrap();
+    let principal = auth::Principal(CancellationToken::new());
+    let request = Request::builder()
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(r#"{"sessionID":"ses_waiting"}"#))
+        .unwrap();
+    let wait = super::handle(
+        State(h.app.clone()),
+        axum::Extension(principal),
+        axum::extract::Path((h.workspace_id.clone(), "outline".into())),
+        request,
+    );
+    tokio::pin!(wait);
+    assert!(futures_util::poll!(&mut wait).is_pending());
+    tokio::time::pause();
+    tokio::time::advance(super::NAVIGATION_ADMISSION_BUDGET + Duration::from_secs(1)).await;
+    let response = tokio::time::timeout(Duration::from_secs(1), wait).await.unwrap().unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"status":"blocked","reason":"unavailable"}));
 }
 
 #[tokio::test]
