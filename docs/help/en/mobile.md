@@ -54,7 +54,7 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 | Projects, conversations, files and permissions | Operate on the connected backend host. Device attachments and saving downloads or diagnostics use Android's native system file picker (Storage Access Framework); project references resolve on the host. | Operate on the connected backend host, subject to its access controls. Device attachments upload from the phone; project references resolve on the host. |
 | Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Install and restart**. | Pair via system camera/link; UI updates are served from the connected host. |
 | Browser preview | Embedded Android WebView preview (no desktop browser-automation tools or viewport presets). | Browser iframe fallback (dimensions only; no native guest-browser capabilities). |
-| SideCar content and WebSockets | Host loopback only. | Host loopback only. |
+| SideCar content and WebSockets | Host loopback only. | Host loopback, or direct HTTPS with the [host opt-in](browser-sidecars.md#register-sidecar). |
 | Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard, notifications and install prompt depend on browser/OS support, secure context and user permissions. |
 | Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | Not supplied by installing the PWA. Static UI assets may be cached, but documents and API responses are not an offline workspace. |
 

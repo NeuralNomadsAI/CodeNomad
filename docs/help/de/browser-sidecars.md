@@ -96,9 +96,9 @@ Prüfen Sie bei Nichterreichbarkeit Prozess und Port auf dem Backend. Lädt HTML
 
 Ein SideCar ist eine vertrauenswürdige Erweiterung von CodeNomad, keine Vorschau in einer Sandbox: Seine Seite läuft unter dem eigenen Origin von CodeNomad, sodass seine Skripte CodeNomad mit Ihrem angemeldeten Zugang nutzen können. Registrieren Sie nur Dienste, deren Code Sie vertrauen. CodeNomad leitet seine eigenen Anmelde-Cookies nicht an den Dienst weiter, während die eigenen Cookies des Dienstes erhalten bleiben.
 
-SideCar-Inhalte (`/sidecars/`) und SideCar-WebSockets erfordern eine Loopback-Verbindung auf dem Host. SideCar-Registrierung über `/api/sidecars` ist für lokale Clients und gekoppelte Geräte verfügbar. Für [Web-Vorschauen in Sitzungen](#session-browser) gelten eigene Zugriffsregeln.
+SideCar-Inhalte (`/sidecars/`) und SideCar-WebSockets erfordern standardmäßig eine Loopback-Verbindung auf dem Host. Um sie auch von anderen Geräten zu öffnen, aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** und verwenden einen [über direktes HTTPS gekoppelten Browser](remote-control.md#direct-https). Die Registrierung über `/api/sidecars` ist für gekoppelte Geräte und authentifizierte direkte LAN-Clients verfügbar. Inhalte aktiver Vorschauen (`/previews/`) sind mit einem gültigen Berechtigungstoken über direkten LAN-Zugriff verfügbar; Web-Vorschauen der [Fernsteuerung](remote-control.md#remote-surface) bleiben mit ihrem Berechtigungstoken verfügbar, solange sie aktiviert sind.
 
-Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** auch die laufenden SideCars dieses Servers auf. Ein solcher SideCar öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Sein Tab wird nach einem Neustart nicht wiederhergestellt.
+Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** seine SideCars auf und aktualisiert ihren Status automatisch. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Sein Tab wird nach einem Neustart nicht wiederhergestellt.
 
 ## OpenVSCode-Server-Rezept {#openvscode}
 

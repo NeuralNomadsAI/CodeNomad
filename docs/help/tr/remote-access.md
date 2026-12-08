@@ -28,7 +28,7 @@ Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. Do
 | Başlatma/mod | HTTP şuraya bağlanır: | HTTPS bağlanır |
 | --- | --- | --- |
 | Bağımsız, yalnızca HTTPS (varsayılan) | Yalnızca özel geri döngü dinleyicisi | `--host` |
-| Bağımsız, yalnızca HTTP | `127.0.0.1` | Etkin değil |
+| Bağımsız, yalnızca HTTP | Yalnızca `127.0.0.1` | Etkin değil |
 | Bağımsız, her iki dinleyici | `127.0.0.1`, `--host`'den bağımsız olarak | `--host` |
 | Yerel masaüstü arka ucu | HTTP dinleyicisi, ana bilgisayar dahili dinleyicisi de dahil olmak üzere `127.0.0.1`'de kalır | HTTPS etkinleştirildiğinde `--host` |
 
@@ -54,7 +54,13 @@ Yönetici makine genelinde `CODENOMAD_LOCKED_HOST` ayarlayıp CodeNomad’i yeni
 
 ## İzin verilen kaynaklar {#upgrading}
 
-Cihazı **HTTPS adresi** seçicisinde gösterilen tam adresle eşleştirin. Eşleştirme yalnızca bu kaynak (şema, ana makine ve bağlantı noktası) için geçerlidir. Parolayla oturum açma, başlangıç belirteci ve Uzaktan Kontrol yönetimi için geri döngüyü kullanın.
+Sunucunun duyurduğu bir HTTPS adresini kullanıp [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https). Ters proxy, HTTPS dinleyicisine bağlanmalı ve duyurulan bir adresle eşleşen `Host` ve `Origin` başlıklarını iletmelidir.
+
+Arayüz ayrı barındırılıyorsa, sunucuyu güncellemeden önce arayüzü dağıtın ve açık sekme ve pencereleri yeniden yükleyin. Arayüzü sunucu sunuyorsa, bunları güncellemeden sonra yeniden yükleyin.
+
+Ana bilgisayara özel işlemler için loopback bağlantısı kullanın: SideCar içeriği (`/sidecars/`) ve WebSocket'ler, Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/opencode-plugin/`), uzak proxy'ler (`/api/remote-proxy/`), parola değişikliği ve belirteçle ilk kurulum. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, içeriklerini ve WebSocket'lerini [doğrudan HTTPS ile eşleştirilmiş tarayıcılara](remote-control.md#direct-https) açar. Etkin önizleme içeriği (`/previews/`), geçerli bir yetenek belirteciyle doğrudan LAN erişiminde kullanılabilir.
+
+`/api/sidecars` kayıt API'leri, kimliği doğrulanmış doğrudan LAN istemcileri ve eşleştirilmiş cihazlar için kullanılabilir kalır. Uzaktan Kontrol web önizlemeleri, ana bilgisayarda etkin oldukları sürece yetenek belirteçleriyle kullanılabilir. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
 
 ## Güvenilir TLS'yi yapılandırın {#tls}
 

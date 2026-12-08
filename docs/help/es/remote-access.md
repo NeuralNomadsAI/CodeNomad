@@ -28,7 +28,7 @@ La sección se abre automáticamente cuando el servidor escucha fuera de `localh
 | Inicio/modo | HTTP escucha en | HTTPS escucha en |
 | --- | --- | --- |
 | Independiente, solo HTTPS (predeterminado) | Solo el listener privado de loopback | `--host` |
-| Independiente, solo HTTP | `127.0.0.1` | No activado |
+| Independiente, solo HTTP | Solo `127.0.0.1` | No activado |
 | Independiente, ambos listeners | `127.0.0.1` independientemente de `--host` | `--host` |
 | Backend nativo de escritorio | Su listener HTTP permanece en `127.0.0.1`, incluido su listener interno del anfitrión | `--host` cuando HTTPS está activado |
 
@@ -54,7 +54,13 @@ El administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 ## Orígenes permitidos {#upgrading}
 
-Vincula el dispositivo con la dirección exacta del selector **Dirección HTTPS**. La vinculación solo vale para ese origen (esquema, host y puerto). Usa el bucle local para iniciar sesión con contraseña, inicializar mediante un token y gestionar el Control remoto.
+Usa una dirección HTTPS anunciada por el servidor y [empareja por HTTPS directo](remote-control.md#direct-https). Un proxy inverso debe conectarse al puerto HTTPS y reenviar `Host` y `Origin` que correspondan a una de las direcciones anunciadas.
+
+Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
+
+Usa una conexión loopback para las operaciones reservadas al anfitrión: contenido de SideCar (`/sidecars/`) y WebSockets, gestión de Control remoto (`/api/remote-control/`), puente de plugins (`/api/opencode-plugin/`), proxies remotos (`/api/remote-proxy/`), cambios de contraseña e inicialización por token. El ajuste **Abrir SideCars por HTTPS** del anfitrión abre su contenido y sus WebSockets a los [navegadores emparejados por HTTPS directo](remote-control.md#direct-https). El contenido de las vistas previas activas (`/previews/`) está disponible mediante acceso directo por LAN con un token de capacidad válido.
+
+Las API de registro `/api/sidecars` siguen disponibles para los clientes directos de LAN autenticados y los dispositivos emparejados. Las vistas previas web de Control remoto siguen disponibles con su token de capacidad mientras estén activadas en el anfitrión. Para gestionar servidores e introducir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
 
 ## Configurar TLS de confianza {#tls}
 

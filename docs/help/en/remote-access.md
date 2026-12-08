@@ -28,7 +28,7 @@ The disclosure opens automatically while the server listens beyond localhost. To
 | Launch/mode | HTTP binds to | HTTPS binds to |
 | --- | --- | --- |
 | Standalone, HTTPS only (default) | Private loopback listener only | `--host` |
-| Standalone, HTTP only | `127.0.0.1`; a non-loopback `--host` is refused | Not enabled |
+| Standalone, HTTP only | `127.0.0.1` only | Not enabled |
 | Standalone, both listeners | `127.0.0.1` regardless of `--host` | `--host` |
 | Native desktop backend | Its HTTP listener stays on `127.0.0.1`, including its host-internal listener | `--host` when HTTPS is enabled |
 
@@ -54,7 +54,13 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Allowed origins {#upgrading}
 
-Pair on the exact address shown in the **HTTPS address** picker. A device's pairing applies to that origin (scheme, host and port). Use the loopback connection for password sign-in, token bootstrap and Remote Control management.
+Use a server-advertised HTTPS address and [pair over direct HTTPS](remote-control.md#direct-https). A reverse proxy must connect to the HTTPS listener and forward `Host` and `Origin` matching an advertised address.
+
+When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
+
+Use a loopback connection for host-only operations: SideCar content (`/sidecars/`) and WebSockets, Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote proxies (`/api/remote-proxy/`), password changes and token bootstrap. The host's **Open SideCars over HTTPS** setting opens SideCar content and WebSockets to [browsers paired over direct HTTPS](remote-control.md#direct-https). Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
+
+The `/api/sidecars` registration APIs remain available to authenticated direct LAN clients and paired devices. Remote Control web previews remain available with their capability token while enabled on the host. For authenticated server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 
 ## Configure trusted TLS {#tls}
 

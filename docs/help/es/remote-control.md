@@ -41,7 +41,9 @@ Si se puede acceder al servidor por HTTPS de confianza, los dispositivos pueden 
 
 El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.
 
-El dispositivo se conecta por la dirección HTTPS que aparece bajo su nombre en **Dispositivos emparejados**. Detener el túnel deja activos los enlaces y dispositivos HTTPS directos. Si la vinculación caduca o se revoca, crea otro enlace y vuelve a vincular el dispositivo.
+Ese dispositivo se conecta solo por su dirección HTTPS, nunca por el túnel, y **Dispositivos emparejados** muestra esa dirección bajo su nombre. Detener el control remoto no cancela el enlace ni desconecta estos dispositivos; **Revocar**, 30 días sin uso, el límite de 32 dispositivos o quitar la dirección de la configuración terminan su acceso. HTTPS directo requiere un dispositivo emparejado. Si su credencial caduca, se revoca o se borra al eliminar los datos del sitio, vuelve a emparejarlo con un enlace nuevo.
+
+Consulta las [funciones disponibles](#remote-surface), incluida la excepción de HTTPS directo para el contenido de SideCar. El emparejamiento no concede privilegios de bucle local, ni siquiera a través de un proxy en el anfitrión.
 
 ## Gestionar dispositivos emparejados {#paired-devices}
 
@@ -86,7 +88,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Estado de Control remoto | Legible para un dispositivo emparejado; la gestión no está disponible. Iniciar/Detener, crear emparejamientos, la lista de dispositivos y la revocación permanecen en la vía de acceso del anfitrión. |
 | Servidores guardados y relé del backend | Los clientes vinculados pueden usar y gestionar los servidores guardados. Para conectarte a otro servidor CodeNomad por la red, usa su enlace de vinculación HTTPS. |
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
-| Contenido y WebSockets de SideCar (`/sidecars/`) | Solo en el bucle local del anfitrión. |
+| Contenido y WebSockets de SideCar (`/sidecars/`) | No disponibles a través del túnel. Usa el bucle local o activa el [acceso HTTPS directo a SideCars](browser-sidecars.md#register-sidecar) en el anfitrión. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para los dispositivos vinculados y los clientes locales. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
 | Puente de automatización | No disponible (`/api/opencode-plugin/`). Las capacidades nativas de escritorio no se convierten en capacidades del navegador. |

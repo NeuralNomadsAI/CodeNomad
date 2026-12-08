@@ -54,7 +54,7 @@ navigation र tool खोल्न **बायाँ प्यानल** र *
 | project, कुराकानी, file र permission | जोडिएको backend host मा चल्छन्। फाइल संलग्न गर्न र डाउनलोड वा निदान बचत गर्न Android को मूल प्रणाली फाइल चयनकर्ता (Storage Access Framework) प्रयोग हुन्छ; project reference host मा resolve हुन्छन्। | access control अन्तर्गत जोडिएको backend host मा चल्छन्। device attachment phone बाट upload हुन्छन्; project reference host मा resolve हुन्छन्। |
 | जोडी र अपडेट | **सर्भरको ठेगाना वा लिङ्क** छेउको अन्तरनिर्मित QR स्क्यानर; **सेटिङहरू → जानकारी → अपडेटहरू → स्थापना गरी पुनः सुरु गर्नुहोस्** मार्फत हस्ताक्षरित APK अपडेट। | प्रणाली क्यामेरा/लिङ्कबाट जोडी; UI अपडेट जोडिएको होस्टबाटै आउँछ। |
 | browser preview | एम्बेडेड Android WebView पूर्वावलोकन (डेस्कटप ब्राउजर अटोमेसन वा viewport प्रिसेट छैन)। | ब्राउजर iframe फलब्याक (आयाम मात्र; मूल गेस्ट-ब्राउजर क्षमता छैन)। |
-| SideCar content र WebSocket | होस्टको लुपब्याकमा मात्र। | होस्टको लुपब्याकमा मात्र। |
+| SideCar content र WebSocket | होस्टको लुपब्याकमा मात्र। | होस्टको लुपब्याकमा, वा [होस्टले अनुमति दिएमा](browser-sidecars.md#register-sidecar) प्रत्यक्ष HTTPS मार्फत। |
 | आवाज र प्रणाली सूचना | आवाजसम्बन्धी सुविधा र प्रणाली सूचना उपलब्ध छैनन्; एपभित्रका सूचना र इतिहास चलिरहन्छन्। | microphone, clipboard, notification र install prompt browser/OS support, secure context र user permission मा निर्भर। |
 | डेस्कटप विन्डो र offline काम | स्थानीय backend, डेस्कटप विन्डो वा offline workspace छैन; परियोजना, प्रमाणपत्र र एजेन्ट कार्यान्वयन होस्टमै रहन्छन्। | PWA स्थापनाले दिँदैन। static UI asset cache हुन सक्छन्, तर document र API response offline workspace होइनन्। |
 

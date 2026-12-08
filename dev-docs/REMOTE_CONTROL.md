@@ -83,13 +83,39 @@ override them. An unknown value refuses startup.
    routes each to its dedicated handler; other upgrades get 404.
 - `request-origin.ts` is the only authority for local privileges:
   `isLocalRequest()` requires a loopback peer **and** a non-ingress socket.
-- The Rust HTTPS gate (`packages/server-rs/src/auth/remote.rs`) applies the host-only
-  paths to paired devices on both the tunnel and direct HTTPS. Password sign-in,
-  token bootstrap and `/sidecars/` content and WebSocket upgrades require loopback.
-  Paired browsers can sign out of their device session. They can read
-  `/api/remote-control/status` with `manageable: false` and use SideCar registration
-  routes under `/api/sidecars`. `/api/meta` reports `localRequest: false` and
-  `sidecarsAllowed: false` for them. Live preview capabilities retain their scoped admission.
+- The direct listener applies the shared host-only paths to every non-local
+  request, including encoded route targets and SideCar WebSocket upgrades.
+  Direct password login, its page and logout remain available to LAN clients.
+  `GET /api/remote-control/status` is available to authenticated clients and
+  returns `manageable: false` for non-local peers. SideCar registration APIs remain
+  available to authenticated clients; content and WebSockets require loopback,
+  except under the host's SideCar opt-in below.
+  Live preview capabilities retain their scoped admission. `/api/meta` reports
+   `localRequest` using that same transport authority; the UI restricts password changes
+   to that authority. `/api/meta` also reports
+  `sidecarsAllowed` (local, or admitted by the opt-in); the UI shows SideCar opening
+  and the picker only when it or `localRequest` is true.
+- SideCar opt-in over direct HTTPS: the host setting `server.sidecarsOverDirectHttps`
+  (`config.yaml`, off unless `true`; **Settings → SideCars → Open SideCars over HTTPS**,
+  shown to local clients only) lifts the host-only gate for `/sidecars/` content and
+  SideCar WebSocket upgrades, and nothing else, for a direct-listener request from a
+  verified direct HTTPS origin (`server/sidecar-direct-https.ts`). The origin rule is
+  `remote-control/direct-https.ts`: the `https:` advertised local/remote URLs, reachable
+  addresses and `CODENOMAD_ALLOWED_ORIGINS` entries, never loopback or unspecified
+  hosts; mutations need their own `Origin`; GET/HEAD/OPTIONS use `Origin`, else the
+  `Referer` origin, else `https://` plus `Host`; ingress sockets never qualify. Plain-HTTP
+  LAN, loopback-alias and foreign or opaque origins stay refused. Authentication, the
+  direct source policy, SideCar cookie stripping and WebSocket Origin/Referer checks
+  still apply. Admission reads the setting from `config.yaml` as it is now
+  (`SettingsService.serverFlag`, `settings/server-flag-reader.ts`: re-parsed when its stat
+  signature changes; missing, unreadable or invalid reads as off), never the display cache,
+  so a host edit applies to the next request. The config routes refuse a change to this key
+  from non-local requests with 403 (`settings/host-only-settings.ts`), including deleting
+   the server owner, judged against the authoritative document each write starts from.
+   The Rust HTTPS listener applies `auth::remote::direct_sidecars_allowed` to both
+   content admission and `/api/meta` for paired browsers, reading the strict server
+   flag from the current configuration. Direct upgrades require an exact Origin
+   or Referer and retain the admitted device's revocation signal.
 - `gate.ts` runs before CORS, authentication and routing. It requires the exact
   tunnel `Host` and the public `Origin` on browser mutations, and strips forwarding
   headers. It accepts origin-form targets only (no absolute-form, leading `//`
@@ -129,10 +155,12 @@ override them. An unknown value refuses startup.
   there. Stop and tunnel failure cancel only a tunnel code. The link carries
   it in the fragment, never in the query or a log. It stores SHA-256 hashes of
   device credentials and expires devices after 30 days without use.
-  `__Host-codenomad_device` is `Secure; HttpOnly; SameSite=Lax`. Revocation,
-  and replacement of the least recently seen device at the 32-device limit,
-  also destroy that device's open connections. The registry file is written
-  only once Remote Control is used.
+  `__Host-codenomad_device` is `Secure; HttpOnly; SameSite=Lax`. Revocation
+  and eviction at the 32-device limit also destroy that device's open
+  connections. The registry file is written
+  only once Remote Control is used. Rust pairing merges live activity with
+  the on-disk registry before choosing the least recently seen existing device.
+  The on-disk registry owns membership.
 - Remote devices authenticate even with `--dangerously-skip-auth`, and the
   local session cookie is never accepted on the ingress.
 - With `multiBackend` enabled, paste a pairing link into the server address field
@@ -163,7 +191,7 @@ An originless native caller keeps local UI authority on a loopback target Host. 
 
 Registered wildcard families retain their static template, including `/api/backends/:id/*`. Only global `*` / `/*` fallbacks use `<catchall>`; unmatched routes use `<unmatched>`.
 
-Settings → Servers uses the host client for `POST /api/remote-servers/:id/connect` and `forget`, with caller cancellation and stable typed errors. Pairing keeps verified TLS, clears its field before waiting and saves only the origin. Its private device identity persists beside the host configuration across launches. Same-origin/TLS renames keep that identity. Address changes and removal check known tabs and use a known tab or recent project in the confirmation. Removal captures the profile policy, awaits Forget and then awaits profile persistence; a refused persistence leaves an actionable save error and the registered row. Mounting, adding and editing profiles are independent of backend attachment and project creation. View cancellation fences continuations while already dispatched durable mutations retain their result.
+Settings → Servers uses the host client for `POST /api/remote-servers/:id/connect` and `forget`, with caller cancellation and stable typed errors. Pairing keeps verified TLS, clears its field before waiting and saves only the origin. Its private device identity persists beside the host configuration across launches. Renaming keeps the current destination and identity. Address changes and removal check known tabs and use a known tab or recent project in the confirmation. The editor applies changed fields to the authoritative profile and verifies its original destination before a retarget or pairing. Removal commits the profile change before Forget; a refused write preserves the registered row and its connection. Mounting, adding and editing profiles are independent of backend attachment and project creation. View cancellation fences continuations while already dispatched durable mutations retain their result.
 
 An optional saved `ssh.host` routes the profile through a backend-owned OpenSSH local forward to its remote-visible `baseUrl`. The destination is part of credential scope and profile generation. Relay proofs bind that declared origin, SSH host and TLS policy. Each new forward with an admitted identity gates all waiting operations on one shared, bounded metadata check through that exact forward, using the saved TLS policy and declared server hostname. A matching `serverId` preserves the proof; a changed, missing or unreadable identity revokes it, removes credentials and closes the forward before business dispatch. Host retargeting also revokes the generation. SSH uses strict known-host verification and batch key authentication; the remote CodeNomad instance is already running. `GET /api/remote-servers/ssh-hosts` shares the authenticated UI relay guard and suggests concrete aliases from the backend account's `~/.ssh/config` and Includes. Stable failures are `ssh_unavailable`, `ssh_host_key` and `ssh_auth`. Tests in `codenomad-servers/ssh.test.ts` and `ssh-manager.test.ts` cover parsing, process readiness, authentication failure, credential scope, relay proof lifetime, concurrent renewal gates and shared tunnel ownership.
 
@@ -223,8 +251,9 @@ Authenticated browser admission retains these method/path boundaries:
 |---|---|
 | `/login`, `/auth/token`; POST `/api/auth/{login,token,logout,password}` | Local bootstrap/password administration; direct password clients retain login/logout |
 | POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control` (Rust also accepts POST `/api/remote-control/stop`); GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
+| Config document/owner patches changing `server.sidecarsOverDirectHttps` | Host-owned setting; authoritative before/after comparison |
 | GET `/api/opencode/logs`, including backend relays | Host-only global diagnostics: the absolute path and raw global log may contain credentials and data from other projects |
-| `/sidecars/:id` and descendants, HTTP/WS | Host loopback only |
+| `/sidecars/:id` and descendants, HTTP/WS | Device-local content, with the explicit host-controlled direct HTTPS opt-in |
 | `/api/backends/:id/preview-capabilities` and `/:capability`; preview HTTP/WS content | Scoped preview authority; live ingress content additionally follows the Web previews switch. Under `multiBackend`, remote clients may POST the collection and DELETE their own capability through the authenticated UI guard; collection DELETE stays local |
 | Remote-client `/previews/<capability>/…` HTTP/WS content | Cookie-free; bound to the issuing principal's liveness, channel and exact Host; paired devices also follow the Web previews switch |
 | POST `/api/opencode-plugin/automation` | Private loopback native bridge and token |
@@ -262,7 +291,9 @@ creation/deletion; content uses the cookie-free remote capability protocol.
 Preview and SideCar proxies apply a per-listener target boundary before HTTP,
 asset-fallback and WebSocket dispatch. Control APIs on this backend's own origins
 and loopback aliases, and every preview capability origin, return 404 before IO.
-Ordinary application targets retain their proxy behavior. Backend relays, memory and remote-client preview management follow the
+Ordinary application targets retain their proxy behavior. Direct HTTPS SideCar
+opt-in admits only SideCar content, including an authenticated direct browser
+device. Backend relays, memory and remote-client preview management follow the
 authenticated UI matrix; preview content retains its capability lifetime rules.
 
 The administrator's listening lock governs the ordinary application listener.
@@ -313,7 +344,8 @@ Authentication and the host-only gate also apply with explicitly allowed origins
 `--dangerously-skip-auth` retains the origin and host-only gates.
 
 SideCar WebSocket upgrades apply this same Origin/Referer policy before opening
-an upstream connection, alongside their loopback transport and session checks.
+an upstream connection, alongside their loopback transport (or the host's direct
+HTTPS opt-in) and session checks.
 Native loopback upgrades may omit both source headers. Preview WebSockets use
 their scoped capability admission.
 
@@ -406,8 +438,17 @@ credentials follow their separate registry lifetime and revocation rules.
 - Isolated preview listeners and SSH reservation/forward addresses register with
   `guardProxyListener`. Forward protection lasts until observed child exit;
   proof-owned capability WebSockets keep their captured pinned dial and TLS policy.
-- `packages/server-rs/src/auth/remote_tests.rs` checks direct HTTPS pairing and
-  host-only routes, including refusal of `/sidecars/` for a paired browser.
+- `direct-listener.test.ts` exercises the real application with LAN and loopback
+  peers, credentialed CORS, Origin/Referer checks and host-only routes.
+  `server/__tests__/sidecar-proxy.test.ts` covers SideCar upgrade source checks,
+  refusal before upstream contact, authenticated and skipped-auth exchanges,
+  native origin-less calls and logout revocation, and the direct HTTPS opt-in for
+  content and upgrades. `remote-control/direct-https.test.ts` covers the verified
+  origin rule, the opt-in's `/api/meta` matrix, the other host-only paths and the
+  ingress; `routes/settings.test.ts` covers the host-only setting guard and config writes
+  that start from the file on disk. The SideCar and settings tests use the real settings
+  service and edit `config.yaml` as the host would, including revocation after the display
+  cache loaded the opt-in.
   `session-manager.test.ts` covers idle/absolute deadlines, configuration and
   revocation; `auth-responsiveness.test.ts` covers logout and password replacement
   through real auth routes alongside concurrent credential checks.

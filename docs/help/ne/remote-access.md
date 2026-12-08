@@ -28,7 +28,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 | Launch/mode | HTTP bind | HTTPS bind |
 | --- | --- | --- |
 | Standalone, HTTPS मात्र (default) | निजी loopback listener मात्र | `--host` |
-| Standalone, HTTP मात्र | `127.0.0.1` | सक्षम छैन |
+| Standalone, HTTP मात्र | `127.0.0.1` मात्र | सक्षम छैन |
 | Standalone, दुवै listener | `127.0.0.1`, `--host` जे भए पनि | `--host` |
 | नेटिभ desktop backend | host-internal listener समेत HTTP `127.0.0.1` मै रहन्छ | HTTPS enabled हुँदा `--host` |
 
@@ -54,7 +54,13 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## अनुमति प्राप्त ओरिजिनहरू {#upgrading}
 
-**HTTPS ठेगाना** चयनकर्तामा देखिएको ठ्याक्कै ठेगानामा जोडा बनाउनुहोस्। जोडा त्यही ओरिजिन (स्किम, होस्ट र पोर्ट) मा लागू हुन्छ। पासवर्डले साइन इन गर्न, बुटस्ट्र्याप टोकन र रिमोट कन्ट्रोल व्यवस्थापनका लागि लुपब्याक प्रयोग गर्नुहोस्।
+सर्भरले देखाएको HTTPS ठेगाना प्रयोग गरेर [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)। रिभर्स प्रोक्सीले HTTPS लिस्नरसँग जोडिएर देखाइएको ठेगानासँग मिल्ने `Host` र `Origin` हेडर पठाउनुपर्छ।
+
+UI छुट्टै होस्टमा भए सर्भर अद्यावधिक गर्नुअघि UI तैनाथ गर्नुहोस् र खुला ट्याब तथा विन्डो पुनः लोड गर्नुहोस्। सर्भरले UI उपलब्ध गराउँछ भने अद्यावधिकपछि पुनः लोड गर्नुहोस्।
+
+होस्टमा सीमित कार्यका लागि loopback जडान प्रयोग गर्नुहोस्: SideCar सामग्री (`/sidecars/`) र WebSocket, Remote Control व्यवस्थापन (`/api/remote-control/`), प्लगइन ब्रिज (`/api/opencode-plugin/`), रिमोट प्रोक्सी (`/api/remote-proxy/`), पासवर्ड परिवर्तन र टोकनबाट प्रारम्भिक सेटअप। होस्टको **HTTPS मार्फत SideCars खोल्नुहोस्** सेटिङले [प्रत्यक्ष HTTPS बाट जोडी बनाइएका ब्राउजर](remote-control.md#direct-https) का लागि SideCar सामग्री र WebSocket खोल्छ। सक्रिय पूर्वावलोकन सामग्री (`/previews/`) वैध क्षमता टोकनसहित प्रत्यक्ष LAN पहुँचमा उपलब्ध छ।
+
+`/api/sidecars` दर्ता API प्रमाणीकृत प्रत्यक्ष LAN क्लाइन्ट र जोडी बनाइएका उपकरणलाई उपलब्ध रहन्छन्। होस्टमा सक्षम रहँदा Remote Control का वेब पूर्वावलोकन आफ्नो क्षमता टोकनसहित उपलब्ध रहन्छन्। सर्भर व्यवस्थापन र लगइन विवरण सुरक्षित रूपमा हाल्ने तरिकाका लागि हेर्नुहोस् [remote server बचत](remote-access.md#saved-servers).
 
 ## Trusted TLS कन्फिगर {#tls}
 

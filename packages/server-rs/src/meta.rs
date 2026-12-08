@@ -44,8 +44,10 @@ async fn read(
     {
         caps.push(json!("temporary-workspaces"));
     }
-    if channel.is_some() {
-        (meta["localRequest"], meta["sidecarsAllowed"]) = (json!(false), json!(false));
+    if let Some(Extension(channel)) = channel {
+        meta["localRequest"] = json!(false);
+        meta["sidecarsAllowed"] =
+            json!(browser.is_some() && crate::auth::remote::direct_sidecars_allowed(&app, &channel));
         let servers = browser.is_some() && crate::previews::backend::enabled(&app);
         (meta["serversUsable"], meta["serversManageable"], meta["secretEntryAllowed"]) =
             (json!(servers), json!(servers), json!(servers));

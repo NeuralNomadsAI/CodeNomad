@@ -35,7 +35,7 @@ Local sign-in creates an opaque in-memory backend session and a `codenomad_sessi
 
 Logout revokes the current local session. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 
-Paired devices authenticate on the HTTPS origin where they paired. See [Direct remote access](remote-access.md) for listener and certificate settings.
+Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Password changes, Remote Control management, desktop-window proxy tools and SideCars are managed on the loopback host. The host's **Open SideCars over HTTPS** setting opens SideCars to paired direct HTTPS browsers; enable it only if those users may use your SideCar services. A proxy that reaches the loopback HTTP listener has host privileges and needs its own access controls. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 
 For suspected compromise:
 

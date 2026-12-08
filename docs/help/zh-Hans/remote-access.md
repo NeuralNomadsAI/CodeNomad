@@ -28,7 +28,7 @@
 | 启动/模式 | HTTP 绑定到 | HTTPS 绑定到 |
 | --- | --- | --- |
 | 独立，仅 HTTPS（默认） | 仅私有回环监听器 | `--host` |
-| 独立，仅 HTTP | `127.0.0.1` | 未启用 |
+| 独立，仅 HTTP | 仅 `127.0.0.1` | 未启用 |
 | 独立，双监听器 | `127.0.0.1`，不受 `--host` 影响 | `--host` |
 | 原生桌面后端 | HTTP 监听器始终在 `127.0.0.1`，包括宿主内部监听器 | 启用 HTTPS 时为 `--host` |
 
@@ -54,7 +54,13 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 允许的来源 {#upgrading}
 
-请在 **HTTPS 地址** 选择器中显示的确切地址上配对设备。配对只适用于该来源（协议、主机和端口）。密码登录、令牌引导和远程控制管理均使用回环连接。
+使用服务器公布的 HTTPS 地址[通过直接 HTTPS 配对](remote-control.md#direct-https)。反向代理必须连接 HTTPS 监听器，并转发与公布地址匹配的 `Host` 和 `Origin` 请求头。
+
+如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
+
+仅限主机的操作需要回环连接：SideCar 内容（`/sidecars/`）及 WebSocket、远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程代理（`/api/remote-proxy/`）、密码更改和令牌初始化。主机的**通过 HTTPS 打开 SideCars**设置会向[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)开放 SideCar 内容及 WebSocket。持有有效能力令牌时，活动预览内容（`/previews/`）可通过局域网直接访问。
+
+`/api/sidecars` 注册 API 仍可供已认证的局域网直连客户端和已配对设备使用。远程控制网页预览在主机启用时，仍可通过其能力令牌访问。 有关管理服务器和安全输入凭据，请参阅 [保存远程服务器](remote-access.md#saved-servers).
 
 ## 配置可信 TLS {#tls}
 

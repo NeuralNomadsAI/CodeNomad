@@ -96,9 +96,9 @@ iframe 预览和 SideCar 会拒绝连接到 CodeNomad 自身的监听地址和�
 
 SideCar 是 CodeNomad 的可信扩展，而不是沙箱预览：其页面以 CodeNomad 自身的源运行，因此其脚本可以凭借你的登录访问权限使用 CodeNomad。只注册你信任其代码的服务。CodeNomad 不会将自身的登录 cookie 转发给该服务，但会保留该服务自己的 cookie。
 
-SideCar 内容（`/sidecars/`）和 SideCar WebSocket 要求在主机上使用回环连接。本地客户端和已配对设备可以通过 `/api/sidecars` 注册 SideCar。[会话网页预览](#session-browser)遵循独立的访问规则。
+默认情况下，SideCar 内容（`/sidecars/`）和 SideCar WebSocket 要求在主机上使用回环连接。如需从其他设备打开，请在主机的**设置 → SideCars**中开启**通过 HTTPS 打开 SideCars**，并使用[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)。通过 `/api/sidecars` 注册可供已配对设备和已认证的局域网直连客户端使用。持有有效能力令牌时，活动预览内容（`/previews/`）可通过局域网直接访问；[远程控制](remote-control.md#remote-surface)网页预览在启用时仍可通过其能力令牌访问。
 
-在空白标签页中浏览已保存的服务器时，**浏览** 也会列出该服务器正在运行的 SideCar。每个 SideCar 都会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后不会恢复其标签页。
+在空白标签页中浏览已保存的服务器时，**浏览** 会列出其 SideCar 并自动刷新状态。SideCar 开始运行后即可打开。它会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后不会恢复其标签页。
 
 ## OpenVSCode Server 示例 {#openvscode}
 

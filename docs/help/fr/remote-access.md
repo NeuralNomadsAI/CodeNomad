@@ -28,7 +28,7 @@ Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `loc
 | Lancement/mode | HTTP écoute sur | HTTPS écoute sur |
 | --- | --- | --- |
 | Autonome, HTTPS seul (défaut) | Écoute privée en boucle locale uniquement | `--host` |
-| Autonome, HTTP seul | `127.0.0.1` | Non activé |
+| Autonome, HTTP seul | `127.0.0.1` uniquement | Non activé |
 | Autonome, les deux écoutes | `127.0.0.1` quel que soit `--host` | `--host` |
 | Backend de bureau natif | Son écoute HTTP reste sur `127.0.0.1`, y compris son écoute interne à l’hôte | `--host` quand HTTPS est activé |
 
@@ -54,7 +54,13 @@ L’administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOS
 
 ## Origines autorisées {#upgrading}
 
-Appairez l’appareil sur l’adresse exacte du sélecteur **Adresse HTTPS**. L’appairage vaut pour cette origine (schéma, hôte et port). Utilisez la boucle locale pour la connexion par mot de passe, le jeton d’initialisation et la gestion du Contrôle à distance.
+Utilisez une adresse HTTPS annoncée par le serveur et [appairez en HTTPS direct](remote-control.md#direct-https). Un proxy inverse doit accéder au port HTTPS et transmettre les en-têtes `Host` et `Origin` correspondant à une adresse annoncée.
+
+Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
+
+Utilisez une connexion en boucle locale pour les opérations réservées à l’hôte : contenu SideCar (`/sidecars/`) et WebSockets, gestion du Contrôle à distance (`/api/remote-control/`), pont des plugins (`/api/opencode-plugin/`), proxys distants (`/api/remote-proxy/`), changement de mot de passe et initialisation par jeton. Le réglage **Ouvrir les SideCars en HTTPS** de l’hôte ouvre leur contenu et leurs WebSockets aux [navigateurs appairés en HTTPS direct](remote-control.md#direct-https). Le contenu des aperçus actifs (`/previews/`) est accessible directement depuis le LAN avec un jeton de capacité valide.
+
+Les API d’enregistrement `/api/sidecars` restent accessibles aux clients LAN directs authentifiés et aux appareils appairés. Les aperçus web du Contrôle à distance restent accessibles avec leur jeton de capacité lorsqu’ils sont activés sur l’hôte. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
 
 ## Configurer un TLS de confiance {#tls}
 

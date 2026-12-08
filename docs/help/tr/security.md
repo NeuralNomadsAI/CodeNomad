@@ -35,7 +35,7 @@ Doğrudan giriş, arka uç belleğinde opak bir oturum ve `codenomad_session` ç
 
 Çıkış, mevcut yerel oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm yerel oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
 
-Eşleştirilmiş cihazlar, eşleştikleri HTTPS kaynağında kimlik doğrular. Dinleme ve sertifika ayarları için [Doğrudan uzaktan erişim](remote-access.md) sayfasına bakın.
+Doğrudan HTTPS, [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) gerektirir. Tarayıcıdan yapılan değişiklikler için eşleşen HTTPS `Origin` başlığı gerekir. Parola değişikliği, Uzaktan Kontrol yönetimi, ayrı pencere proxy araçları ve SideCars, ana bilgisayarın loopback bağlantısından yönetilir. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, SideCars'ı doğrudan HTTPS ile eşleştirilmiş tarayıcılara açar; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabilecekse etkinleştirin. Loopback HTTP dinleyicisine ulaşan bir proxy ana bilgisayar yetkisine sahiptir ve kendi erişim denetimlerine ihtiyaç duyar. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
 
 Yetkisiz erişimden şüpheleniyorsanız:
 

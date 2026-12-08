@@ -41,7 +41,9 @@ Sunucuya güvenilir HTTPS üzerinden erişilebiliyorsa, tünel kapalıyken cihaz
 
 Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır.
 
-Cihaz, **Eşleştirilmiş cihazlar** bölümünde adının altında görünen HTTPS adresinden bağlanır. Tüneli durdurmak doğrudan HTTPS bağlantılarını ve cihazlarını etkilemez. Eşleştirmenin süresi dolarsa veya iptal edilirse yeni bağlantı oluşturup tekrar eşleştirin.
+Böyle bir cihaz yalnızca HTTPS adresi üzerinden bağlanır, asla tünel üzerinden bağlanmaz; **Eşleştirilmiş cihazlar** bu adresi adının altında gösterir. Uzaktan Kontrolü durdurmak bağlantıyı iptal etmez ve bu cihazların bağlantısını kesmez; **İptal et**, 30 gün kullanılmama, 32 cihaz sınırı veya adresin yapılandırmadan kaldırılması erişimlerini sonlandırır. Doğrudan HTTPS, eşleştirilmiş bir cihaz gerektirir. Cihazın kimlik bilgisi sona ererse, iptal edilirse veya site verileriyle birlikte silinirse yeni bir bağlantıyla tekrar eşleştirin.
+
+SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özelliklere](#remote-surface) bakın. Eşleştirme, ana bilgisayardaki bir proxy üzerinden bile loopback ayrıcalığı vermez.
 
 ## Eşleştirilmiş cihazları yönetin {#paired-devices}
 
@@ -86,7 +88,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Uzaktan Kontrol durumu | Eşleştirilmiş bir cihaz tarafından okunabilir; yönetim mevcut değildir. Başlat/Durdur, eşleştirme oluşturma, cihaz listesi ve iptal etme, ana bilgisayar erişim yolunda kalır. |
 | Kayıtlı sunucular ve arka uç aktarımı | Eşleştirilmiş istemciler kayıtlı sunucuları kullanabilir ve yönetebilir. Ağ üzerinden başka bir CodeNomad sunucusuna bağlanmak için o sunucunun HTTPS eşleştirme bağlantısını kullanın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
-| SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Yalnızca ana bilgisayarın geri döngüsünde. |
+| SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Tünel üzerinden kullanılamaz. Loopback kullanın veya ana bilgisayarda [SideCar için doğrudan HTTPS erişimini](browser-sidecars.md#register-sidecar) etkinleştirin. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
 | Otomasyon köprüsü | Kullanılamaz (`/api/opencode-plugin/`). Native masaüstü yetenekleri tarayıcı yeteneğine dönüşmez. |

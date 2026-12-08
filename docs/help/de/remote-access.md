@@ -28,7 +28,7 @@ Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhos
 | Start/Modus | HTTP bindet an | HTTPS bindet an |
 | --- | --- | --- |
 | Eigenständig, nur HTTPS (Standard) | Nur privater Loopback-Listener | `--host` |
-| Eigenständig, nur HTTP | `127.0.0.1` | Nicht aktiviert |
+| Eigenständig, nur HTTP | Nur `127.0.0.1` | Nicht aktiviert |
 | Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
 | Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
 
@@ -54,7 +54,13 @@ Die Administration kann die Listen-Adresse systemweit über `CODENOMAD_LOCKED_HO
 
 ## Erlaubte Ursprünge {#upgrading}
 
-Koppeln Sie das Gerät unter genau der Adresse aus **HTTPS-Adresse**. Die Kopplung gilt für diesen Ursprung (Schema, Host und Port). Passwortanmeldung, Einrichtungstoken und Fernsteuerungsverwaltung verwenden die Loopback-Verbindung.
+Verwenden Sie eine vom Server angezeigte HTTPS-Adresse und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https). Ein Reverse-Proxy muss den HTTPS-Listener erreichen und `Host` und `Origin` passend zu einer angezeigten Adresse weiterleiten.
+
+Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
+
+Verwenden Sie eine Loopback-Verbindung für dem Host vorbehaltene Vorgänge: SideCar-Inhalte (`/sidecars/`) und WebSockets, Fernsteuerungsverwaltung (`/api/remote-control/`), Plugin-Brücke (`/api/opencode-plugin/`), Remote-Proxys (`/api/remote-proxy/`), Passwortänderungen und Token-Ersteinrichtung. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCar-Inhalte und WebSockets für [über direktes HTTPS gekoppelte Browser](remote-control.md#direct-https) frei. Inhalte aktiver Vorschauen (`/previews/`) sind mit einem gültigen Berechtigungstoken über direkten LAN-Zugriff verfügbar.
+
+Die Registrierungs-APIs `/api/sidecars` bleiben für authentifizierte direkte LAN-Clients und gekoppelte Geräte verfügbar. Web-Vorschauen der Fernsteuerung bleiben mit ihrem Berechtigungstoken verfügbar, solange sie auf dem Host aktiviert sind. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
 
 ## Vertrauenswürdiges TLS konfigurieren {#tls}
 

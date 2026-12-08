@@ -49,7 +49,7 @@ If another client settles a request, it may disappear here. A timeout or failed 
 
 1. Look for **Permission decisions** beside the associated transcript content, even when native tool cards are hidden.
 2. For decisions without a source message, open **Session permission decisions**.
-3. Use **Load more decisions** to continue, or **Retry** after a read failure.
+3. Use **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
 
 Receipts record known requests/resources, the confirmed decision and available reason/provenance. **Decision in CodeNomad**, **Automatic decision** and **Native decision** distinguish observed origins; a native settlement is not proof of a user click in this window.
 

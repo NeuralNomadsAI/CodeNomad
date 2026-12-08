@@ -35,7 +35,7 @@ La connexion locale crée une session opaque en mémoire du backend et un cookie
 
 La déconnexion révoque la session locale courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
 
-Les appareils s’authentifient sur leur origine HTTPS d’appairage. Voir [Accès distant direct](remote-access.md) pour l’écoute et les certificats.
+L’accès HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et les modifications depuis le navigateur exigent l’en-tête `Origin` HTTPS correspondant. Le mot de passe, le Contrôle à distance, les outils de proxy des fenêtres distantes et les SideCars se gèrent sur l’hôte en boucle locale. Le réglage **Ouvrir les SideCars en HTTPS** de l’hôte les ouvre aux navigateurs appairés en HTTPS direct ; activez-le seulement si ces utilisateurs peuvent accéder à vos SideCars. Un proxy qui atteint le port HTTP en boucle locale dispose des privilèges de l’hôte et doit appliquer ses propres contrôles d’accès. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
 
 En cas de compromission suspectée :
 
