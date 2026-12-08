@@ -61,6 +61,8 @@ Implementation:
   before dispatch and after native placement. Moves share checkout deletion permits
   and hold exclusive family and destination keys. An abandoned admission releases its holds;
   a dispatched move retains them through verification or rollback.
+  Admission tries validated native registrations first and uses strategy
+  discovery when the selected checkout is missing from those registrations.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git

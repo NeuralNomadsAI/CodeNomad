@@ -81,6 +81,7 @@ struct CascadeHarness {
     hold_move: Mutex<Option<NativeHold>>,
     hold_children: Mutex<Option<NativeHold>>,
     feature_registered: std::sync::atomic::AtomicBool,
+    reject_refresh: std::sync::atomic::AtomicBool,
     move_calls: Arc<Mutex<Vec<String>>>,
     fail_move: Arc<Mutex<Option<(String, usize)>>>,
 }
@@ -150,6 +151,7 @@ async fn setup_cascade_fixture(
         hold_move: Mutex::new(None),
         hold_children: Mutex::new(None),
         feature_registered: std::sync::atomic::AtomicBool::new(true),
+        reject_refresh: std::sync::atomic::AtomicBool::new(false),
         move_calls: Arc::new(Mutex::new(Vec::new())),
         fail_move: Arc::new(Mutex::new(fail_move.map(|(id, n)| (id.to_owned(), n)))),
     });
@@ -179,7 +181,13 @@ async fn setup_cascade_fixture(
                         }))
                         .into_response()
                     }
-                    (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
+                    (Method::POST, "/api/worktree/refresh") => {
+                        if h.reject_refresh.load(std::sync::atomic::Ordering::Relaxed) {
+                            Status::SERVICE_UNAVAILABLE.into_response()
+                        } else {
+                            Status::NO_CONTENT.into_response()
+                        }
+                    }
                     (Method::GET, "/api/worktree") => {
                         let mut rows = vec![json!({"directory": h.root}), json!({"directory": h.other})];
                         if h.feature_registered.load(std::sync::atomic::Ordering::Relaxed) {
@@ -445,6 +453,29 @@ async fn move_refuses_a_destination_unregistered_during_family_verification() {
     release.notify_one();
     assert_eq!(pending.await.unwrap().unwrap_err().0, Status::CONFLICT);
     assert!(harness.move_calls.lock().unwrap().is_empty());
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn move_to_registered_destination_does_not_depend_on_discovery() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) =
+        setup_cascade_fixture("move-without-discovery", |main, _, _| vec![session_row("ses_root", None, main)], None)
+            .await;
+    let id = ws.to_string();
+    let inventory = catalogue(&app, &app.workspace(&id).unwrap(), false).await.unwrap();
+    let slug = inventory.trees.iter().find(|t| t.registered() == harness.feature).unwrap().slug.clone();
+    harness.reject_refresh.store(true, std::sync::atomic::Ordering::Relaxed);
+    let Json(result) = place(
+        State(app),
+        Route((id, "ses_root".into())),
+        Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())),
+        Json(Move { worktree_slug: slug }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["sessionIds"], json!(["ses_root"]));
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

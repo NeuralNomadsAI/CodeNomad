@@ -414,12 +414,11 @@ pub(super) async fn place_owned(
     let w = app.workspace(&id)?;
     principal.live()?;
     let slug = input.worktree_slug.trim();
-    let mut read = super::http_read(&app, &w, super::ReadMode::Validated).await?;
-    if read.from_cache
-        && !read.refreshed_on_miss
-        && matches!(&read.snapshot, super::HttpSnapshot::Git(c) if c.get(slug).is_err())
-    {
-        read = super::http_read(&app, &w, super::ReadMode::RefreshOnMiss(read.generation)).await?;
+    // A selected checkout usually has a native registration already. Discovery
+    // is useful when it is missing, but need not delay admission for a known slug.
+    let mut read = super::http_read(&app, &w, super::ReadMode::Registered).await?;
+    if read.registered_only && matches!(&read.snapshot, super::HttpSnapshot::Git(c) if c.get(slug).is_err()) {
+        read = super::http_read(&app, &w, super::ReadMode::Fresh).await?;
     }
     let cat = read.snapshot.catalogue().ok_or_else(|| conflict("Workspace is not a Git repository"))?;
     let target = cat.get(slug)?;
