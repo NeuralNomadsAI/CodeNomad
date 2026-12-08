@@ -378,7 +378,7 @@ async fn read_context(
     }
 
     let query = [("location[directory]", location.as_str())];
-    let config = native_get(app, &endpoint, "/api/config", &query, Duration::from_secs(20), 16 * 1024 * 1024).await;
+    let config = native_get(app, &endpoint, "/api/config", &query, Duration::from_secs(12), 16 * 1024 * 1024).await;
     assert_current(app, &endpoint, &workspace, principal)?;
     let entries = match config {
         Ok(Value::Array(entries)) => entries,

@@ -643,7 +643,10 @@ pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request
     if !id(&req.session_id, 240) {
         return Err(bad());
     }
-    let (scope, co) = super::bridge::owner(&app, &req.session_id).await?;
+    let lifecycle_request = req.mode == "mission-input"
+        && req.purpose.is_none()
+        && req.command.as_ref().is_some_and(|command| command["kind"] == "lifecycle");
+    let (scope, co) = super::bridge::owner(&app, &req.session_id, lifecycle_request).await?;
     if req.mode == "browser-claim"
         && matches!(req.purpose.as_deref(), Some("mission" | "mission-preferences" | "mission-prepare"))
         && req.command.is_none()

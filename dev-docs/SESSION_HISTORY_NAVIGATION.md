@@ -14,11 +14,6 @@ connection (`packages/opencode-plugins/src/opencode/session-pruning/history-data
 
 ## Read contract
 
-The broker allows 15 seconds to receive the request body and 30 seconds for
-admission, readiness and permit acquisition. Each native RPC has a 15-second
-deadline, and fallback revalidation and publication each have a separate
-15-second deadline.
-
 The bundled plugin implements these operations in
 `packages/opencode-plugins/src/opencode/session-pruning/`:
 

@@ -357,25 +357,28 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     // 1. configurations
     let configs = bridge_call(&app, &secret, json!({"kind":"configurations","input":{}})).await.unwrap();
     assert_eq!(configs["result"], json!([]));
-    for action in ["pause", "stop"] {
-        let entered = Arc::new(tokio::sync::Notify::new());
-        state.lock().unwrap().hold_owner = Some(entered.clone());
-        let control = bridge_call(
-            &app,
-            &secret,
+    let controls = ["pause", "stop"].map(|action| {
+        (
             json!({"kind":"lifecycle","input":{
                 "missionID":"msn_test", "operationID":action, "sessionID":"ses_co"
             }}),
-        );
-        tokio::pin!(control);
+            11,
+        )
+    });
+    for (command, seconds) in [(json!({"kind":"configurations","input":{}}), 5)].into_iter().chain(controls) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        state.lock().unwrap().hold_owner = Some(entered.clone());
+        let response = bridge_call(&app, &secret, command);
+        tokio::pin!(response);
         tokio::select! {
             ready = tokio::time::timeout(Duration::from_secs(3), entered.notified()) => ready.unwrap(),
-            _ = &mut control => panic!("{action} settled before the ownership lookup"),
+            _ = &mut response => panic!("bridge request settled before the ownership lookup"),
         }
         tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::advance(Duration::from_secs(seconds)).await;
         tokio::time::resume();
-        assert_eq!(control.await.unwrap_err().0, StatusCode::BAD_GATEWAY);
+        let response = tokio::time::timeout(Duration::from_secs(1), response).await.expect("ownership deadline elapsed");
+        assert_eq!(response.unwrap_err().0, StatusCode::BAD_GATEWAY);
         let observed = state.lock().unwrap();
         assert_eq!(observed.snapshot_calls, 0, "expired ownership must prevent lifecycle admission");
         assert!(observed.interrupted.is_empty());
