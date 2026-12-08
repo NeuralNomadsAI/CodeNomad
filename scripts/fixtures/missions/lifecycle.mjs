@@ -103,6 +103,7 @@ export async function lifecycle() {
       }
       const acknowledgement = controlled.control.receipts.find(receipt => receipt.sessionID === runWorker)?.nativeAcknowledgement
       assert.equal(acknowledgement?.action, "stop")
+      assert.equal(acknowledgement.descendants?.complete, true, "The retried Stop verifies the worker's native family is quiet")
       assert.deepEqual(acknowledgement.cancellations.find(item => item.inboxID === parked.id),
         { inboxID: parked.id, disposition: "native-acknowledged" }, "The worker's Stop receipt confirms cancellation")
       assert.ok(!(await client.session.inbox.list({ sessionID: runWorker })).some(item => item.id === parked.id))
