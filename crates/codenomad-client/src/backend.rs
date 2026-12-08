@@ -329,7 +329,8 @@ impl Backend {
             | reqwest::StatusCode::GONE => return Err(PairingError::InvalidOrExpired),
             reqwest::StatusCode::FORBIDDEN
             | reqwest::StatusCode::NOT_FOUND
-            | reqwest::StatusCode::METHOD_NOT_ALLOWED => return Err(PairingError::Unavailable),
+            | reqwest::StatusCode::METHOD_NOT_ALLOWED
+            | reqwest::StatusCode::SERVICE_UNAVAILABLE => return Err(PairingError::Unavailable),
             _ => return Err(PairingError::Unreachable),
         }
         let token = crate::pairing::extract_device_cookie(response.headers())
