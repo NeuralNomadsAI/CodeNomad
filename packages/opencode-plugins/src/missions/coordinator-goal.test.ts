@@ -361,3 +361,128 @@ test("a Mission without the option never reaches the goal runtime; one with it a
     assert.deepEqual(reconciled, [{ id: kept.mission.id, coordinatorGoal: true }])
   } finally { await dispose() }
 })
+
+test("native coordinator goal runtime avoids O(N^2) watchdog scans, tolerates list errors, and reconciles all missions on a reused session", async () => {
+  const { Effect, Queue, Stream } = await import("effect")
+  const { registerNativeCoordinatorGoalRuntime, COORDINATOR_GOAL_STORAGE_PREFIX } = await import("../opencode/missions/native-coordinator-goal")
+  const { missionAutomationService } = await import("../opencode/missions/native-mission-automation")
+  const { MissionJournal, stableToken } = await import("./journal")
+
+  const kv = new Map<string, unknown>()
+  const projectID = "prj_goal_perf", canonical = "D:\\repo"
+  const token = stableToken(`${projectID}\0${canonical}`, 24)
+  let scanCalls = 0, listCalls = 0, createCalls = 0, failList = false, failNextScan = false
+  const storage: any = {
+    get: async (k: string) => kv.get(k),
+    set: async (k: string, v: unknown) => { kv.set(k, v) },
+    remove: async (k: string) => { kv.delete(k) },
+    scan: async ({ prefix }: { prefix: string }) => {
+      if (failNextScan) { failNextScan = false; throw new Error("transient scan failure") }
+      scanCalls++
+      const entries = [...kv.entries()].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => ({ key, value }))
+      return { entries }
+    },
+  }
+  const journal = new MissionJournal(storage, projectID, canonical)
+  // Two missions share the same reused coordinator session: the lexicographically earlier one is finished,
+  // while the later one is active and expects goal.changed reconciliation.
+  for (const [id, finished, sessionID] of [["msn_001", true, "ses_reused"], ["msn_002", false, "ses_reused"], ["msn_003", true, "ses_other"], ["msn_004", false, "ses_other2"]] as const) {
+    await journal.append({
+      version: 1, id: `evt_${id}_1`, type: "mission.created", missionID: id, projectID, projectCanonical: canonical,
+      objective: `Objective ${id}`, template: "custom", coordinatorGoal: true,
+      coordinator: { sessionID, title: "Lead", location: { directory: canonical } }, createdAt: 1000,
+    } as any)
+    if (finished) {
+      await journal.append({
+        version: 1, id: `evt_${id}_2`, type: "mission.finished", missionID: id, projectID, projectCanonical: canonical,
+        outcome: "completed", summary: "done", actorSessionID: sessionID, createdAt: 2000,
+      } as any)
+    }
+    kv.set(`${COORDINATOR_GOAL_STORAGE_PREFIX}/${token}/${id}`, { version: 1, missionID: id, sessionID, restartResumes: 0, updatedAt: 1000 })
+  }
+
+  let subscribeCalls = 0
+  const changedQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string } }>())
+  const changedStream = Stream.fromQueue(changedQueue)
+  const armedSessions: string[] = []
+  let activeGoal: LiveCoordinatorGoal | null = null
+  const ctx: any = {
+    location: { directory: canonical, project: { id: projectID, canonical } },
+    storage: {
+      get: (k: string) => Effect.promise(() => storage.get(k)),
+      set: (k: string, v: unknown) => Effect.promise(() => storage.set(k, v)),
+      remove: (k: string) => Effect.promise(() => storage.remove(k)),
+      scan: (o: any) => Effect.promise(() => storage.scan(o)),
+    },
+    session: {
+      hook: () => Effect.void,
+      get: () => Effect.fail({ _tag: "Session.NotFoundError" }),
+      create: () => Effect.void,
+      update: () => Effect.void,
+      command: ({ sessionID }: { sessionID: string }) => Effect.sync(() => { armedSessions.push(sessionID) }),
+    },
+    agent: { list: () => Effect.succeed([{ id: "build" }]) },
+    tool: { transform: () => Effect.void },
+    rpc: () => ({
+      get: ({ sessionID }: { sessionID: string }) => Effect.succeed(sessionID === "ses_reused" ? activeGoal : null),
+      events: {
+        subscribe: () => {
+          subscribeCalls++
+          return subscribeCalls === 1
+            ? Stream.fail({ _tag: "RpcError", type: "rpc.unavailable" })
+            : changedStream
+        },
+      },
+    }),
+  }
+  const autoRows: any[] = []
+  const autoSvc = {
+    enabled: () => Effect.succeed(true),
+    list: () => failList ? Effect.fail(new Error("transient list error")) : Effect.sync(() => { listCalls++; return [...autoRows] }),
+    create: (x: any) => Effect.sync(() => {
+      createCalls++
+      const row = { id: `aut_${createCalls}`, ...x, status: "active", tz: "UTC", runCount: 0 }
+      autoRows.push(row)
+      return row
+    }),
+    remove: (id: string) => Effect.sync(() => {
+      const idx = autoRows.findIndex(r => r.id === id)
+      if (idx >= 0) autoRows.splice(idx, 1)
+    }),
+  }
+
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const rt = yield* registerNativeCoordinatorGoalRuntime(ctx)
+    scanCalls = 0; listCalls = 0
+    yield* Effect.promise(() => rt.reconcileProject(false))
+    assert.equal(listCalls, 1, "reconcileProject syncs watchdog once instead of per mission")
+    assert.equal(scanCalls, 5, "reconcileProject does 1 prefix scan + 4 mission projections (no O(N^2) rescans)")
+    assert.equal(createCalls, 1, "exactly one watchdog automation created")
+
+    // Transient list failure must not create duplicate watchdog automations.
+    failList = true
+    yield* Effect.promise(() => rt.reconcileProject(false))
+    assert.equal(createCalls, 1, "list failure does not create a duplicate watchdog")
+    failList = false
+
+    // Seed an earlier finished record for ses_reused again, then fire goal.changed and verify msn_002 adopts activeGoal.
+    kv.set(`${COORDINATOR_GOAL_STORAGE_PREFIX}/${token}/msn_001`, { version: 1, missionID: "msn_001", sessionID: "ses_reused", restartResumes: 0, updatedAt: 1000 })
+    const msn2Key = `${COORDINATOR_GOAL_STORAGE_PREFIX}/${token}/msn_002`
+    const before = parseCoordinatorGoalRecord(kv.get(msn2Key))
+    assert.equal(before?.goalID, undefined)
+    activeGoal = {
+      id: "goal_adopted_2",
+      objective: coordinatorGoalObjective({ title: "Objective msn_002", objective: "Objective msn_002" }),
+      status: "active", rounds: 0, maxRounds: 50, boot: "boot-1", updatedAt: 5000,
+    }
+    // A transient storage.scan error inside goal.changed must not kill the event fiber.
+    failNextScan = true
+    yield* Queue.offer(changedQueue, { data: { sessionID: "ses_reused" } })
+    yield* Effect.sleep("600 millis")
+    yield* Queue.offer(changedQueue, { data: { sessionID: "ses_reused" } })
+    yield* Effect.sleep("200 millis")
+    const after = parseCoordinatorGoalRecord(kv.get(msn2Key))
+    assert.ok(subscribeCalls >= 2, "event subscription retries after startup rpc.unavailable")
+    assert.equal(after?.goalID, "goal_adopted_2", "goal.changed survives transient scan error and reconciles active mission behind earlier finished record")
+  })).pipe(Effect.provideService(missionAutomationService, autoSvc)))
+})

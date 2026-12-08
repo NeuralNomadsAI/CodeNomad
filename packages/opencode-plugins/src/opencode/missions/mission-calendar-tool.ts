@@ -16,7 +16,7 @@ type Context = Parameters<Plugin.Plugin["setup"]>[0]
  * service's own HTTP RPC, as CodeNomad's Create and Play do. Only the default
  * registration of this very process is accepted. */
 async function ownMissions(directory: string): Promise<MissionCalendarControl> {
-  const file = path.join(process.env["XDG_STATE_HOME"] ?? path.join(homedir(), ".local", "state"), "opencode", "service.json")
+  const file = path.join(process.env["XDG_STATE_HOME"] || path.join(homedir(), ".local", "state"), "opencode", "service.json")
   const endpoint = await (async () => readNativeScheduleIncarnation(file).pid === process.pid ? Service.discover({ file }) : undefined)().catch(() => undefined)
   if (!endpoint) throw new Error("mission-calendar-service")
   const rpc = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) }).rpc(CODENOMAD_MISSIONS_RPC), options = { location: { directory } }

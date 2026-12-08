@@ -356,3 +356,15 @@ test("a previous launch reopened at deletion holds the already prepared replacem
   assert.deepEqual(released.history, [{ at: 2_000, outcome: "completed" }])
   assert.equal(f.missions.get(next)!.runState, "running")
 })
+
+test("a repeated occurrence after the user deleted its launch returns removed instead of recreating", async () => {
+  const f = fixture()
+  await f.run(1)
+  f.missions.delete("msn_calendar_aut_a_1")
+  const callsBefore = f.calls.length
+  const repeated = await f.run(1)
+  assert.equal(repeated.outcome, "launched")
+  assert.equal(repeated.status, "removed")
+  assert.equal(f.missions.size, 0, "repeated run must not recreate a deleted launch")
+  assert.ok(!f.calls.slice(callsBefore).some(call => call.startsWith("create ")))
+})

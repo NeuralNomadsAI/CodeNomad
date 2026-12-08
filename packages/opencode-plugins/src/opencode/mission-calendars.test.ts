@@ -81,3 +81,42 @@ test("a project that never had a calendar lists none, and has none to pause or d
   await assert.rejects(f.calendars.delete("cal_sync"), MissionCalendarMissing)
   assert.deepEqual(f.calls, [], "listing creates nothing")
 })
+
+test("a pause failure during save rolls back newly created rules without leaving active duplicates", async () => {
+  const dir = process.platform === "win32" ? "D:\\project" : "/project"
+  const storedDir = process.platform === "win32" ? "d:/project/" : "/project/"
+  const rule = (cron: string, calendar: string, objective = "Review"): MissionCalendarAutomation => ({
+    name: "Sync",
+    trigger: { type: "cron", cron, tz: "UTC" },
+    action: { type: "code", code: MISSION_CALENDAR_CODE, args: { calendar, objective, template: "custom", launch: { when: [] }, prepared: "msn_prepared" } },
+  })
+  const rows: any[] = []
+  const sessions = new Map<string, any>()
+  let next = 1
+  const abortController = new AbortController()
+  let rollbackSignalAborted: boolean | undefined
+  const client = {
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => { const found = sessions.get(sessionID); if (!found) throw new Error("not found"); return found },
+      create: async () => assert.fail("existing carrier should be reused across path separator/casing variants"),
+    },
+    experimental: { automation: {
+      list: async () => rows.map(row => ({ ...row })),
+      create: async (input: any) => { const row = { id: `aut_${++next}`, tz: "UTC", status: "active", runCount: 0, ...input }; rows.push(row); return row },
+      pause: async () => { abortController.abort(); throw new Error("pause failed") },
+      resume: async () => {},
+      delete: async ({ automationID }: { automationID: string }, options?: { signal?: AbortSignal }) => {
+        rollbackSignalAborted = options?.signal?.aborted
+        if (options?.signal?.aborted) throw new Error("aborted")
+        const idx = rows.findIndex(row => row.id === automationID)
+        if (idx >= 0) rows.splice(idx, 1)
+      },
+    } },
+  }
+  const calendars = missionCalendars(client as never, { directory: dir }, "project", abortController.signal)
+  sessions.set(calendars.carrier, { id: calendars.carrier, location: { directory: storedDir }, metadata: { [MISSION_CALENDAR_CARRIER]: { version: 1 } } })
+  rows.push({ id: "aut_1", sessionID: calendars.carrier, tz: "UTC", status: "paused", runCount: 0, ...rule("0 9 * * *", "cal_sync") })
+  await assert.rejects(calendars.save("cal_sync", [rule("0 10 * * *", "cal_sync")], true), /pause failed/)
+  assert.equal(rollbackSignalAborted, false, "rollback delete must not reuse an aborted caller signal")
+  assert.deepEqual(rows.map(row => [row.id, row.status]), [["aut_1", "paused"]], "created rule rolled back and previous paused rule intact")
+})

@@ -48,17 +48,28 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
       // journal only for a project whose Missions were registered when the service stopped.
       const registered = `codenomad-missions/registered-v1/${stableToken(`${ctx.location.project.id}\0${ctx.location.project.canonical}`, 24)}`
       let runs = 0, marked = await ctx.storage.get(registered).then(value => value !== undefined, () => false)
-      const mark = async (next: boolean) => {
-        if (marked === next) return
-        marked = next
-        await (next ? ctx.storage.set(registered, true) : ctx.storage.remove(registered)).catch(() => undefined)
+      let markChain = Promise.resolve()
+      const mark = (next: boolean) => {
+        markChain = markChain.then(async () => {
+          const effective = next || runs > 0
+          if (marked === effective) return
+          try {
+            if (effective) await ctx.storage.set(registered, true)
+            else await ctx.storage.remove(registered)
+            marked = effective
+          } catch {
+            // Keep prior `marked` state so a subsequent call retries the write.
+          }
+        })
+        return markChain
       }
       // Prepared and paused Missions wait for a person: only a running one resumes by itself.
-      let resumable = marked && await journal.snapshot().then(snapshot => snapshot.missions.some(mission => mission.status === "active" && missionIsRunning(mission)), () => false)
+      // A transient snapshot failure keeps the marker rather than permanently disabling restart re-registration.
+      let resumable = marked && await journal.snapshot().then(snapshot => snapshot.missions.some(mission => mission.status === "active" && missionIsRunning(mission)), () => true)
       if (!resumable) await mark(false)
       // Without a CodeNomad backend claiming the coordinator, the plugin sends through its own session API.
       const start: NonNullable<MissionInputTransport["lifecycle"]> = async (coordinatorID, input) => {
-        const mission = (await core?.snapshot())?.missions.find(mission => mission.id === input.missionID), operation = mission?.control
+        const mission = (await core?.mission(input.missionID))?.mission, operation = mission?.control
         if (!mission || mission.coordinatorSessionId !== coordinatorID || operation?.id !== input.operationID || operation.action !== "start"
           || !operation.pending.includes(input.sessionID)) throw new Error("Mission controls unavailable")
         const route = missionActorResumeInput(mission.id, operation.id, input.sessionID, coordinatorID)
@@ -108,7 +119,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
           return async () => { ordinary = core = undefined; await dispose() }
         } catch (error) { ordinary = core = undefined; throw error }
       }, console.error, async () => {
-        const retained = runs > 0 || await retainMissionWork(() => journal.snapshot(), () => journal.readHints(hintsShowWork))
+        const retained = runs > 0 || await retainMissionWork(() => journal.snapshot(), () => journal.readHints(hintsShowWork)) || runs > 0
         if (!retained) await mark(false)
         return retained
       }, undefined, () => runs > 0 || resumable) }
@@ -117,8 +128,10 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
       const calendar = await registerMissionCalendarTool(ctx, async work => {
         runs++
         try {
+          await presence.reconcile()
           for (let pass = 0; !core && pass < 2; pass++) await presence.reconcile()
           if (!core) throw new Error("mission-calendar-unavailable")
+          await mark(true)
           return await work()
         } finally { runs-- }
       }).catch(async error => { await disposeBusiness(); await presence(); index.dispose(); throw error })
