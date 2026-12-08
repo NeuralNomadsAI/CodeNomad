@@ -24,12 +24,12 @@
 | 操作 | 默认值 |
 | --- | --- |
 | 打开命令面板 | `Mod+Shift+P` |
-| 新建实例 / 打开空白标签页 | `Mod+N` |
+| **新建实例**（项目标签页）/ **浏览文件夹**（已就绪的空标签页） | `Mod+N` |
 | 关闭应用标签页 | `Mod+W` |
 | 上一个 / 下一个应用标签页 | `Mod+[` / `Mod+]` |
 | 应用标签页 1-9 | `Mod+1` 至 `Mod+9` |
 | 重命名实例（标签页上下文） | `F2` |
-| 新建会话 | `Ctrl+Alt+N`（Windows）或 `Mod+Shift+N`（Linux、macOS） |
+| 新建会话 | `Ctrl+Alt+N`（Windows 桌面应用）；`Mod+Shift+N`（浏览器及其他桌面版本） |
 | 关闭会话 | `Mod+Shift+W` |
 | 上一个 / 下一个会话 | `Mod+Shift+[` / `Mod+Shift+]` |
 | 会话标签页 1-9 | `Mod+Shift+1` 至 `Mod+Shift+9` |
@@ -54,14 +54,14 @@
 
 ## 原生按键与平台拦截 {#native-keys}
 
-原生按键固定，更改或禁用渲染器绑定后仍然有效。在 Windows 上，原生**新建窗口**使用 `Ctrl+Shift+N`，因此**新建会话**默认为 `Ctrl+Alt+N`。`Mod+W` 仍用于**关闭应用标签页**，而原生**关闭窗口**在 Linux 上为 `Ctrl+Alt+W`，在 macOS 上为 `Cmd+Option+W`。单独的 `F6` 和 `Shift+F6` 始终保留用于区域焦点导航。
+原生快捷键是固定的，更改或停用界面快捷键后仍然有效。在 Windows 桌面应用中，**新建窗口** 使用 `Ctrl+Shift+N`，因此 **新建会话** 默认为 `Ctrl+Alt+N`。在 Windows 上的浏览器客户端中，**新建会话** 默认为 `Ctrl+Shift+N`。`Mod+W` 仍分配给 **关闭应用标签页**，而 **关闭窗口** 在 Linux 上使用 `Ctrl+Alt+W`，在 macOS 上使用 `Cmd+Option+W`。单独按 `F6` 或 `Shift+F6` 始终用于在区域之间移动焦点。
 
 | 原生操作 | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | 新建窗口 | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | 关闭窗口 | 菜单 / 关闭窗口 | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | 最小化 | 窗口控件 | 窗口控件 | `Cmd+M` |
-| 重新加载 / 强制重新加载 | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **刷新** / **强制刷新** (Windows); **重新加载** / **强制重新加载** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | 实际大小 / 缩放 | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | 全屏 | `F11` | `F11` | `Ctrl+Cmd+F` |
 | 开发者工具 | `Ctrl+Alt+I` | — | — |

@@ -19,40 +19,37 @@ Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalışt
 
 Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi hiçbir zaman otomatik olarak sağlamaz.
 
-## Rune paketleri ve HTML geçişi {#rune}
+## Rune paketleri {#rune}
 
-Panel uzantıları masaüstü ve mobil uygulamalarda yerel olarak JavaScript/TypeScript paketleri (`manifest.json` ve `init.js`/`init.ts`/`init.jsx`/`init.tsx`, ayrıca isteğe bağlı modüller) biçiminde çalışır. Yerel ZIP dosyaları çevrimiçi katalog olmadan çalışır: **ZIP dosyasından yükle…** öğesini seçin, izinleri inceleyip pakete güvendiğinizi onayladıktan sonra **Devre dışı yükle** seçeneğini kullanın. Bir Rune uzantısını tarayıcıdan yükleyip masaüstü veya mobil uygulamada etkinleştirebilirsiniz.
-
-Bu sunucu profilinde HTML (`panel.html`) tabanlı bir uzantı varsa ve katalogda Rune karşılığı listeleniyorsa **Rune sürümünü yükle…** seçeneğiyle inceleyin. Karşılığı yoksa **Rune sürümü yok** görünür. Mevcut HTML uzantıları, kayıtlı ayarlar ve notlar bozulmadan kalır.
+Tarayıcı istemcisinde veya yerel uygulamada **Sağ paneli özelleştir** üzerinden çevrimiçi katalogdan ya da güvenilir bir ZIP dosyasından Rune paketi yükleyin. **Design** dahil uzantı sekmeleri yalnızca yerel uygulamalarda çalışır.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
-1. **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üzerindeki eklenti satırına dönün. Yüklü ancak devre dışı eklentiler bu listede kalır.
+1. Yerel uygulamada **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üstünde eklenti satırını bulun. Kurulu ancak devre dışı olan eklentiler de burada kalır.
 2. Etkinleştirmek için onay kutusunu seçin. Devre dışı bırakmak için aynı onay kutusunun işaretini kaldırın.
 
 Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genelinde yapılır. Uzak bağlantıda bu durum yalnızca görüntüleme cihazınızı değil, sunucunun yüklü uzantı deposunu da etkiler.
 
-Uzantı verileri seçili CodeNomad yapılandırmasının yanında saklanır (`panel-scripts.json` ve taşınan veriler için `panel-extensions/`). Ayrı masaüstü veri profilleri aynı yapılandırma dizinini kullanıyorsa uzantıları **yalıtmaz**. Ayrım için [Masaüstü pencereleri ve verileri](desktop.md) sayfasına bakın.
+Uzantı paketleri ve etkinleştirme durumları, bağlı sunucunun veri dizinindeki `panel-scripts.json` dosyasında saklanır. Aynı dizini kullanan istemciler etkinleştirme durumunu paylaşır. Bkz. [Masaüstü pencereleri ve verileri](desktop.md#data-profiles).
 
-Özelleştirmede **Sıfırla** yalnızca yerleşik düzeni geri yükler ve uzantıları etkinleştirmez, devre dışı bırakmaz veya kaldırmaz.
+Özelleştirmede **Sıfırla** yerleşik düzeni geri yükler ve uzantıların kurulum ve etkinleştirme durumunu korur.
 
 ## Sürümü değiştirin veya kaldırın {#replace-remove}
 
 1. Yüklü bir paketi değiştirmek için **Sürümü değiştir…** kullanın veya aynı kimliğe sahip başka bir ZIP'i inceleyin.
-2. Yeni özeti ve izinleri inceleyin, güven onayını verip devre dışı olarak yükleyin.
+2. Yeni özeti ve izinleri inceleyin, güven onayı verin ve değişen paketi yükleyin.
 3. Yalnızca yeni sürüme güvenmeye karar verdikten sonra normal onay kutusunu kullanarak yeniden etkinleştirin.
 4. Kaldırmak için hedefi inceledikten sonra **Kaldır…** ve **Kaldırmayı onayla** öğesini kullanın.
 
-Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etkinleştirmeyi iptal eder ve panelin kaydedilmiş kendi ayarlarını temizler. Sessiz uzantı güncellemesi yok, tek bir istisna dışında: etkin bir OpenCode entegrasyonuyla gelen panel, yeni sürüm daha yeniyse, aynı entegrasyondan, yazardan ve depodan geliyorsa ve yeni bir izin istemiyorsa o entegrasyonun güncellemelerini izler; elle yapılan değiştirmenin aksine, etkinlik durumunu (açık veya kapalı) korur. Kaldırma işlemi, OpenCode oturumlarını veya proje dosyalarını değil, paketi, etkinleştirme ayarlarını ve kaydedilmiş panel ayarlarını siler. İstenmeyen koddan kurtulmak için önce onu devre dışı bırakın; yalnızca doğrulanmış güvenilir bir paketi yeniden yükleyin.
+Farklı baytlara sahip bir paketle elle değiştirme, paketi tüm projelerde devre dışı bırakır ve panel ayarlarını korur. Aynı baytları yeniden yüklemek, etkinleştirme durumu dahil kurulu kaydı değiştirmez. Etkin bir OpenCode entegrasyonuyla gelen panel, sürüm daha yeniyse, aynı entegrasyon, yazar ve depodan geliyorsa ve yeni izin istemiyorsa entegrasyonun güncellemelerini izler; etkinleştirme durumu ve ayarları korunur. Kaldırmak paketi, etkinleştirme durumunu ve ayarları siler. İstenmeyen kodu önce devre dışı bırakın; yalnızca doğrulanmış, güvenilir bir paketi yeniden yükleyin.
 
 ## Bağlam, varlık izni ve korumalı alan sınırları {#permissions-sandbox}
 
+Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İnceleme, paketin istediği ek izinlerin her birini gösterir. Etkinleştirme bildirilen izinleri birlikte verir; elle değiştirme yeniden inceleme gerektirir. **Design**, API 1 ile ek görsel, yazma alanı, ajan ve panel ayarı izinlerini kullanır.
+
 | Sözleşme | Etkinleştirmeye izin verilenler |
 | --- | --- |
-| API 1 / `session.context` | Geçerli oturum tanımlayıcısı (veya hiçbiri), arayüz dili ve görünümü. Konuşma dökümü metni veya dosya sistemi erişimi yok. |
-| API 2 / `session.assets.read` artı bağlam | Sınırlı geçerli oturum aracı-sonuç resmini/ek meta verilerini listelemek ve desteklenen gömülü baytları okumak için açıkça gözden geçirilmiş izin. Genel konuşma dökümü, dosya veya URL erişimi değildir. |
-| API 3 / `repository.workItems.read` ve bağlam | GitHub, GitLab veya Gitea/Forgejo üzerindeki proje deposunun issue ve pull request'lerini sınırlı sayfalar halinde listelemek ve birini tarayıcıda açmak için açıkça incelenmiş izin. Dosya, kimlik bilgisi veya genel ağ erişimi değildir. |
-| API 4 / bağlam artı aşağıdaki izinlerden bir veya daha fazlası | İnceleme, bildirilen her izin için bir cümle listeler; etkinleştirme hepsini birlikte verir ve bir değiştirme hepsini iptal eder. |
+| `session.context` | Varsa geçerli oturumun kimliği, arayüz dili ve görünüm. |
 | `session.images.read` | Görüntülenen konuşmada read aracının döndürdüğü görselleri, doğrulanabildiğinde oluşturma durumu ve kökeniyle birlikte okumak. |
 | `session.images.prompts` (`session.images.read` gerektirir) | Projenin Design konuşmasında oluşturulan her görselin istemini ve modelini okumak. |
 | `composer.prefill` | Görüntülenen konuşmanın ileti düzenleyicisine metin eklemek. Asla mesaj göndermez. |
@@ -65,11 +62,13 @@ Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etki
 | `repository.worktrees.write` (`repository.worktrees.read` gerektirir) | Bir issue veya pull request için dal ve worktree oluşturmayı (pull request depodan alınır) ve görüntülenen konuşmayı oraya taşımayı istemek. CodeNomad her seferinde size sorar. |
 | `integration.viewport` | Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar. |
 
-Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Eklentiler** altında görünür.
+Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 
-`session.images.prompts` iznine sahip bir uzantı, sizin veya ajanın bir Design konuşmasında görseller için yazdığı istemleri okuyabilir ve korumalı alana rağmen bunları başkasına aktarabilir; bu nedenle bu izni yalnızca onları emanet ettiğiniz yazarlara verin. `composer.prefill` ile eklenen metin, siz onu düzenleyene veya **Mesaj gönder** öğesini seçene kadar ileti düzenleyicisinde kalır; asla bir komutla başlamaz, asla açık bir `@` bahsiyle bitmez ve görsel yollarını düz metin olarak belirtir. İleti düzenleyicisinde Ctrl+Z (macOS'ta Cmd+Z) ile geri almak onu kaldırmaz. Kaydedilmiş panel ayarları bu CodeNomad profiline aittir, uzantı başına en fazla 4 KiB; bir uzantıyı devre dışı bırakmak onları korur. `panel.notes` ile tutulan notlar da bu profile aittir ve proje başına saklanır: bir deponun worktree'leri onları paylaşır, uzak deposu aynı barındırılan depoyu gösteren klonları da. Uzantıyı devre dışı bırakmak veya değiştirmek notları korur, kaldırmak siler. Ajan belleği gibi notlar da projelerini belirlemek için Git gerektirir.
+`session.images.prompts` iznine sahip bir uzantı, sizin veya ajanın bir Design konuşmasında görseller için yazdığı istemleri okuyabilir ve korumalı alana rağmen bunları başkasına aktarabilir; bu nedenle bu izni yalnızca onları emanet ettiğiniz yazarlara verin. `composer.prefill` ile eklenen metin, siz onu düzenleyene veya **Mesaj gönder** öğesini seçene kadar ileti düzenleyicisinde kalır; asla bir komutla başlamaz, asla açık bir `@` bahsiyle bitmez ve görsel yollarını düz metin olarak belirtir. Önceden doldurulan metin, Ctrl+Z (macOS’ta Cmd+Z) kullanıldığında da ileti kutusunda kalır.
+
+Panel ayarları (uzantı başına en fazla 4 KiB) ve `panel.notes`, bağlı sunucunun veri dizinine kaydedilir. Notlar proje bazında tutulur; aynı barındırılan Git deposuna bağlı çalışma ağaçları ve klonlar bunları paylaşır. Uzantıyı devre dışı bırakmak veya değiştirmek ayarları ve notları korur; kaldırmak bunları siler. Notların projesini belirlemek için Git gerekir.
 
 Öğeler proje klasörünün `upstream` uzak deposundan, yoksa `origin`'den gelir. CodeNomad bunları oturum açtığınız GitHub, GitLab veya Gitea CLI'si (`gh`, `glab`, `tea`) ile ya da herkese açık depolarda anonim olarak okur ve hiçbir belirteç saklamaz; eklenti yalnızca depo adını ve öğeleri görür. Anonim okuma github.com, gitlab.com, codeberg.org ve gitea.com içindir; kendi barındırdığınız bir platform yalnızca orada oturum açılmış CLI'si üzerinden okunur. Bir öğeyi açmak, CodeNomad'den o öğenin aynı platformdaki sayfasını tarayıcınızda açmasını ister (saniyede en fazla bir kez); eklenti başka adresler açamaz.
 
@@ -84,14 +83,14 @@ Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu ga
 **Design** uzantısı, bir projenin **Design sohbeti** içinde CodeNomad'in Design ajanıyla oluşturduğunuz görseller için bir ışık masasıdır. Görselleri gösterir, mesaj kutusunda istekler hazırlar ve her üretimi sizin gönderdiğiniz mesajlara bırakır.
 
 1. Görsel modeli sunan bir sağlayıcı bağlayın. Görsel oluşturma, **Ayarlar → Provider'lar → Görseller** içinde kapatılmadıkça açıktır ([Görsel oluşturma ve saklama](providers.md#images)).
-2. **Sağ paneli özelleştir → Uzantılar** içinde, izinlerini inceledikten sonra ([Bağlam, varlık izni ve korumalı alan sınırları](#permissions-sandbox)) **Design** uzantısını katalogdan yükleyin ([İnceleyin ve devre dışı olarak yükleyin](#install)), ardından onay kutusunu seçin ([Etkinleştirin ve kapsamını anlayın](#activate-scope)).
-3. **Design** panelini açın ve **Design sohbetini aç** öğesini seçin.
+2. Yerel uygulamada **Sağ paneli özelleştir → Uzantılar** bölümünü açın. İnceleyip [**Design** uzantısını kurun](#install), ardından [kutusunu işaretleyin](#activate-scope).
+3. **Design** panelini açın ve **Design konuşmasını aç** öğesini seçin.
 
 Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.
 
 ### Design sohbeti {#design-conversation}
 
-Her proje klasörünün veya worktree'nin, başlığı **Design** olan kendi Design sohbeti vardır. **Design sohbetini aç** onu bulur ya da Design ajanı ve CodeNomad'in bu ajanla yeni bir sohbet için seçtiği modelle oluşturur, ardından odak mesaj kutusundayken gösterir; açmak hiçbir şey göndermez. Mevcut bir Design sohbeti kendi modelini korur. **Yeni Design sohbeti** boş bir ışık masasıyla başka bir sohbet başlatır; bir sohbette çok sayıda görsel olduğunda panel bunu önerir ve ardından **Aç** en yenisini gösterir. Arşivlenmiş ve silinmiş Design sohbetleri atlanır.
+Her proje klasörünün veya worktree'nin, başlığı **Design** olan kendi Design sohbeti vardır. **Design konuşmasını aç** onu bulur ya da Design ajanı ve CodeNomad'in bu ajanla yeni bir sohbet için seçtiği modelle oluşturur, ardından odak mesaj kutusundayken gösterir; açmak hiçbir şey göndermez. Mevcut bir Design sohbeti kendi modelini korur. **Yeni Design konuşması** boş bir ışık masasıyla başka bir sohbet başlatır; bir sohbette çok sayıda görsel olduğunda panel bunu önerir ve ardından **Aç** en yenisini gösterir. Arşivlenmiş ve silinmiş Design sohbetleri atlanır.
 
 İhtiyacınızı yazıp gönderin: ajan birkaç çerçeveleme sorusu sorar, kaç görsel üreteceğini söyler, onları üretir, her birini geri okur ve değerlendirir. Görseller proje klasörünün `.codenomad/design/` klasörüne kaydedilir. CodeNomad bu klasörü deponun yerel Git hariç tutmalarına (`.git/info/exclude`) ekler ve `.gitignore` dosyasına dokunmaz; ekleyemediğinde panel **Bu konumdaki görseller Git’te görünebilir.** gösterir. Bir turu geri almak, görsellerini ışık masasından kaldırır ama dosyalarını korur; ajanın üzerine yazdığı bir görsel ise geri getirilemez.
 

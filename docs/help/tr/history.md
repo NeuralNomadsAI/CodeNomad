@@ -52,7 +52,7 @@ Arama, seçilen daraltılmış sonucu açar. Sonuç gizliyse **Mesaj içeriği**
 2. Komut paletinden **Session'ı Sıkıştır** öğesini çalıştırın.
 3. Yeniden denemeye karar vermeden önce yerel sıkıştırma sonucunu bekleyin veya **Sıkıştırma başarısız** öğesini inceleyin.
 
-Sıkıştırma, OpenCode'un oturuma devam etmek için kullandığı bağlamı değiştirir. Daha önce saklanmış mesajların silineceğini vaat etmez: tam geçmiş araması ve teknik temizlik sıkıştırma öncesi içeriğe hâlâ ulaşabilir. Saklanan hassas geçmişi silmek yerine sıkıştırmayı kullanmayın.
+Sıkıştırma, OpenCode’un oturumu sürdürmek için kullandığı bağlamı değiştirir. Daha önce kaydedilen mesajlara tüm geçmişte arama ve teknik temizleme üzerinden erişilebilir.
 
 ## Araçları ve akıl yürütmeyi kaldırın {#technical-cleanup}
 

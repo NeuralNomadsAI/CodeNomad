@@ -52,7 +52,7 @@ Unter **Werkzeuggruppen** schalten Sie das Auge aus, um jeden Aufruf einzeln anz
 2. Führen Sie **Sitzung komprimieren** in der Befehlspalette aus.
 3. Warten Sie auf das native Komprimierungsergebnis oder prüfen Sie **Komprimierung fehlgeschlagen**, bevor Sie über eine Wiederholung entscheiden.
 
-Komprimierung ändert den Kontext, mit dem OpenCode die Sitzung fortsetzt. Sie garantiert keine Löschung früherer gespeicherter Nachrichten: Vollverlaufssuche und technische Bereinigung erreichen weiterhin Inhalte vor der Komprimierung. Verwenden Sie Komprimierung nicht als Ersatz zum Löschen sensibler gespeicherter Verläufe.
+Die Komprimierung ändert den Kontext, mit dem OpenCode die Sitzung fortsetzt. Früher gespeicherte Nachrichten bleiben über die Suche im gesamten Verlauf und die technische Bereinigung zugänglich.
 
 ## Werkzeuge und Denkprozesse entfernen {#technical-cleanup}
 

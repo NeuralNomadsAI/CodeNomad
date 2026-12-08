@@ -4,7 +4,7 @@
 
 ### macOS 隔离 {#macos-quarantine}
 
-CodeNomad 的 macOS 发行版未经 Apple 公证，因此即使是从官方仓库下载并已验证的副本，macOS 也可能阻止其首次启动：可能显示 **"CodeNomad" Not Opened**（Apple 无法验证其不含恶意软件），或提示应用已损坏。
+macOS 可能阻止处于隔离状态的应用首次启动，例如该构建未经过 Apple 公证。允许运行前请与官方发布核对归档。
 
 1. 检查下载来源和已安装应用路径。
 2. 如果应用安装在 `/Applications/CodeNomad Rune.app`，请移除其隔离属性：
@@ -25,13 +25,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-桌面应用（`codenomad-rune`）使用 `wgpu`（Vulkan/OpenGL）在 GPU 上渲染界面。如果在没有可用 Vulkan 驱动的 Linux 主机上窗口无法打开或显示空白，请安装 Vulkan/Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`），或在从终端启动时强制指定备用后端：
+若 Linux 窗口无法打开或显示空白，请检查显卡驱动。Debian 或 Ubuntu 上可按需安装 Vulkan 加载器和 Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`）。若要排查 GPU 启动问题，可用 Rune 的 CPU 优先设置启动：
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-在没有硬件 GPU 加速的无头或虚拟化系统上，可将 OpenGL 与 Mesa 软件渲染结合使用（`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`）。如果本地 `codenomad-rs` 后端无法随 `codenomad-rune` 一起启动，请从终端运行 AppImage 以查看启动错误，并确认二进制文件与系统的架构和 glibc 版本匹配。
+符合条件的不透明窗口会使用 CPU 渲染，直到某帧需要 GPU 专属功能。透明窗口仍可能使用 GPU。若本地 `codenomad-rs` 无法启动，请在终端运行 AppImage，查看错误并检查系统架构及 glibc 版本。
 
 ## Git 与工作区可用性 {#git-and-workspaces}
 
@@ -45,13 +45,13 @@ WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
 
 ## OpenCode 运行时与 WSL {#opencode-runtime}
 
-在启动错误对话框中，选择**打开 OpenCode 设置**以检查可执行文件和版本；要检查自定义环境值，请切换到**高级 → 环境变量**。
+如需覆盖环境变量，请使用 **高级 → 环境变量**。
 
-1. 打开**偏好设置 → OpenCode**，检查 **OpenCode 版本**卡片（已安装版本和运行服务状态），然后检查 **OpenCode 可执行文件**下所选的可执行文件。
+1. 打开 **设置 → OpenCode**。在 **OpenCode 版本** 中检查已安装版本和服务状态，再在 **OpenCode 可执行文件** 中检查所选可执行文件。
 2. 缺少必需运行时时，使用受支持安装/更新操作。当前最低版本：**2.4.2**；推荐/已验证版本：**2.4.5**。
 3. 已安装 CLI 与运行服务不同时，显式决定是否重启共享服务。
 
-**故障排查**下提供**重启 OpenCode 服务**，需要确认。会中断所有已连接客户端的活动工作，但保留会话历史。重新加载配置是独立操作：保留进程，但重建已加载 Location 并取消待处理问题/权限。两者都不是无害刷新。
+**故障排查** 下的 **重启 OpenCode 服务** 需要确认。重启会中断所有已连接客户端的工作，并保留会话历史。重新加载配置会保留进程、重建已加载的位置，并取消待处理的问题和权限请求。执行任一操作前，请安排工作中断。
 
 对于 WSL 可执行文件，确认目标发行版和 Windows localhost 转发。服务生命周期在 Linux 内运行；CodeNomad 仍须从 Windows 访问其回环端点。切勿从 Windows 编辑服务注册/数据库或向猜测的 Linux 进程 ID 发送信号。
 
@@ -59,10 +59,10 @@ WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
 
 | 症状 | 安全检查与恢复 |
 | --- | --- |
-| **重新登录 CodeNomad** | 在主机上通过回环连接时： 保持页面打开，输入服务器用户名/密码并选择**登录**。恢复会就地重连以保留草稿；不会重放失败操作。 |
+| **重新登录 CodeNomad** | 通过环回 HTTP 访问时，输入凭据并选择 **登录**。若为配对连接，请[重新配对](remote-control.md#re-pair)。保持页面打开以保留草稿。 |
 | 服务器不可达 | 确认后端运行，使用打印地址/实际端口。 |
-| 证书名称/信任错误 | 检查实际主机名/IP 与证书 SAN 是否匹配，安装预期 CA 信任或有效服务器证书。不要禁用 TLS 验证。 |
-| 直接连接被拒绝 | 检查实际 HTTPS 绑定、防火墙和路由。 |
+| 证书名称/信任错误 | 在浏览器中，确认 IP 或主机名与证书的 SAN 匹配，并信任签发证书的 CA。在 Rune 中，如果固定的生成证书发生变化，请使用新链接重新配对。参见[生成的本地 CA](remote-access.md#generated-certificates)。 |
+| 直接连接被拒绝 | 检查实际 HTTP/HTTPS 绑定、防火墙和路由。 |
 
 运行时密码必须每次后端启动都提供；通过设置保存的密码会持久保留。参阅[安全](security.md)、[TLS/绑定规则](remote-access.md)和[服务器参考](server.md)。
 
@@ -89,8 +89,8 @@ WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
 
 ## 日志与安全诊断 {#diagnostics}
 
-1. 打开**设置 → OpenCode → 查看 OpenCode 日志**。通过 `opencode debug paths log` 定位并读取所选执行主机的全局 `opencode.log`。最多显示最后 128 KiB；**刷新**会重新读取文件。
-2. 在**偏好设置 → OpenCode**中，仅在需要更多细节时选择目标**日志详细程度**。对于独立的 `codenomad-rs` 后端，请收集其终端或服务管理器输出（`stdout`/`stderr`）；参阅[服务器 CLI 参考](server.md#cli-reference)。
+1. 在主机上打开 **设置 → OpenCode → 查看 OpenCode 日志**。窗口显示所选执行主机的全局日志末尾最多 128 KiB。选择 **刷新** 可重新读取。
+2. 如需更多细节，请在 **设置 → OpenCode** 中打开 **OpenCode 日志级别**。CodeNomad 后端日志参阅 [CLI 参考](server.md#cli-reference)。
 3. 打开**设置 → 信息 → 诊断**，使用**报告错误**、**复制到剪贴板**或**下载 .txt**。
 
 详细日志可能暴露路径、输出和应用数据。共享日志/截图前请脱敏凭据、配对链接、网络地址、私有路径和对话内容。完整诊断报告包含路径/地址；预填错误表单有意排除它们。参阅[报告错误](support.md#report-a-bug)。

@@ -24,12 +24,12 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Action | Default |
 | --- | --- |
 | Open command palette | `Mod+Shift+P` |
-| New instance / Open an empty tab | `Mod+N` |
+| **New instance** (project tab) / **Browse for a folder** (ready empty tab) | `Mod+N` |
 | Close app tab | `Mod+W` |
 | Previous / next app tab | `Mod+[` / `Mod+]` |
 | App tab 1–9 | `Mod+1` through `Mod+9` |
 | Rename instance (tab context) | `F2` |
-| New session | `Ctrl+Alt+N` (Windows) or `Mod+Shift+N` (Linux, macOS) |
+| New session | `Ctrl+Alt+N` (Windows desktop); `Mod+Shift+N` (browser and other desktop builds) |
 | Close session | `Mod+Shift+W` |
 | Previous / next session | `Mod+Shift+[` / `Mod+Shift+]` |
 | Session tab 1–9 | `Mod+Shift+1` through `Mod+Shift+9` |
@@ -54,14 +54,14 @@ For a configuration with Enter-to-submit disabled, **Send prompt** defaults to `
 
 ## Native keys and platform interception {#native-keys}
 
-Native keys are fixed and remain active even after you change or disable renderer bindings. On Windows, native **New Window** uses `Ctrl+Shift+N`, so **New session** defaults to `Ctrl+Alt+N`. `Mod+W` stays assigned to **Close app tab**, while native **Close Window** uses `Ctrl+Alt+W` on Linux and `Cmd+Option+W` on macOS. Bare `F6` and `Shift+F6` are always reserved for region focus navigation.
+Native keys are fixed and remain active even after you change or disable renderer bindings. In the Windows desktop app, native **New Window** uses `Ctrl+Shift+N`, so **New session** defaults to `Ctrl+Alt+N`. In the browser client on Windows, **New session** defaults to `Ctrl+Shift+N`. `Mod+W` stays assigned to **Close app tab**, while native **Close Window** uses `Ctrl+Alt+W` on Linux and `Cmd+Option+W` on macOS. Bare `F6` and `Shift+F6` are always reserved for region focus navigation.
 
 | Native action | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | New Window | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Close Window | Menu / window close | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Minimize | Window control | Window control | `Cmd+M` |
-| Reload / Force Reload | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Refresh** / **Force refresh** (Windows); **Reload** / **Force Reload** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Actual Size / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Full Screen | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Developer Tools | `Ctrl+Alt+I` | — | — |

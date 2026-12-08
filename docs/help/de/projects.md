@@ -4,7 +4,7 @@ Ein Projekt-Tab verbindet CodeNomad mit einem Ordner auf dem Backend-Rechner. Da
 
 ## Projekt öffnen {#open-project}
 
-Klicken Sie auf **Neue Instanz** (`+`) oder drücken Sie `Ctrl/Cmd+N`, um einen neuen leeren Tab zu öffnen. Wählen Sie ein Projekt unter **Zuletzt verwendete Tabs** oder **Durchsuchen**. Wenn keine Tabs wiederhergestellt werden oder der letzte Tab geschlossen wird, zeigt CodeNomad einen leeren Tab. Klonen und temporäre Tabs verwenden das lokale Backend.
+Wenn kein Tab wiederhergestellt oder der letzte geschlossen wird, zeigt CodeNomad einen leeren Tab. Öffnen Sie in einem Projekt-Tab über **Neue Instanz** (`+`) oder `Ctrl/Cmd+N` einen leeren Tab. Im verbundenen, bereiten leeren Tab startet die Tastenkombination **Ordner auswählen**, wenn der Fokus im Schnellstarter außerhalb eines Textfelds liegt. Wählen Sie ein Projekt unter **Durchsuchen** oder **Zuletzt verwendete Tabs**. **Temporärer Tab** und **Git-Repo klonen** verwenden den lokalen Server.
 
 Unter den zuletzt verwendeten Tabs wechselt **Offen** zu einem Tab in diesem Fenster. Der grüne Punkt **Anderswo geöffnet** zeigt eine Verbindung auf dem Projektserver außerhalb dieses Fensters an. Ein Klick auf die Zeile öffnet einen eigenen Tab.
 
@@ -25,7 +25,7 @@ Die Aktion zum Wechseln wählt auch einen Tab aus, der auf seinen Server wartet,
 Halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf; bei Tastaturfokus dort verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
 Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus zurück auf `+`.
 
-Wählen Sie **SideCar öffnen** und dann einen laufenden SideCar, um ihn in einem neuen Tab zu öffnen.
+Wählen Sie im Schnellstarter einen laufenden SideCar anhand seines Namens aus, um ihn in einem neuen Tab zu öffnen.
 
 ## Projekt-Tab schließen {#close-stop}
 
@@ -38,7 +38,7 @@ Wählen Sie **SideCar öffnen** und dann einen laufenden SideCar, um ihn in eine
 | Tab schließen | Entfernt die CodeNomad-Projektverbindung dieses Tabs; ein anderer, separat geöffneter Tab desselben Ordners bleibt unberührt | Löscht weder Projektdateien noch nativen Verlauf, stoppt keine Sitzungen und entlädt nicht die OpenCode-Location |
 | Sitzung stoppen | Ausführung der ausgewählten Unterhaltung | Schließt weder Projekt noch löscht es dessen Verlauf |
 
-Ungesendete Entwürfe und Anhänge des geschlossenen Tabs kehren zurück, wenn Sie denselben Ordner in diesem Fenster erneut öffnen; das Fenster behält sie für seine 16 zuletzt geschlossenen Projekte, bis es neu geladen oder geschlossen wird. Sie gehören nicht zur Startwiederherstellung.
+Ungesendete Entwürfe und Anhänge kehren zurück, wenn Sie denselben Ordner im Fenster erneut öffnen. Das Fenster hält reguläre Entwürfe für bis zu 16 kürzlich geschlossene Projekte, solange es geöffnet bleibt. CodeNomad speichert geeignete Entwürfe und Anhänge geschlossener Tabs über das Neuladen hinweg, wenn es den Eingang eines unbestätigten Prompts prüfen muss.
 
 Beim Schließen oder Neuladen eines Fensters oder Browser-Tabs und beim Beenden der App fordert CodeNomad die Server auf, die zugehörigen Projektverbindungen freizugeben. Auf einem nicht erreichbaren Server können die Einträge bestehen bleiben. Andere Fenster behalten ihre Tabs. Die Startwiederherstellung verbindet gespeicherte Tabs erneut und behält offene temporäre Ordner. Stoppen Sie Ausführungen ausdrücklich, wenn Sie sie beenden möchten. Hinweise zur Wartung des gemeinsamen Dienstes finden Sie unter [OpenCode-Einrichtung](opencode.md).
 
@@ -48,7 +48,7 @@ Ein duplizierter Browser-Tab öffnet eigene Projektverbindungen. Eine noch offen
 
 ## Remote-Tabs wiederherstellen {#restore-remote-tabs}
 
-Beim Neuladen behalten entfernte Tabs ihre Reihenfolge, Auswahl und Entwürfe. Ist der Server vorübergehend nicht erreichbar, wählen Sie nach seiner Rückkehr **Erneut versuchen**. Zur erneuten Kopplung fügen Sie einen neuen Link in **Neuer Kopplungslink** ein und wählen **Verbinden**. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der Server nicht mehr gespeichert ist.
+Mit aktivierter Wiederherstellung behalten entfernte Tabs beim Neuladen Reihenfolge, Auswahl und Entwürfe. Wählen Sie **Erneut versuchen**, wenn der Server wieder erreichbar ist. Zur erneuten Kopplung über HTTPS oder den Tunnel fügen Sie einen Link unter **Neuer Kopplungslink** ein und wählen **Verbinden**. Benutzername und Kennwort gelten nur für Loopback-HTTP. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der gespeicherte Server fehlt.
 
 **Wiederholen** verbindet das Projekt auf dem gespeicherten Server erneut und erstellt seine Verbindung bei Bedarf neu.
 

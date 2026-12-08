@@ -42,11 +42,11 @@ Répondez dans le dock d’interruption, ouvert en sélectionnant la mission ou 
 
 Le coordinateur a pour instruction de publier un point de situation après son plan initial, après chaque tâche qu’il clôt, chaque fois qu’il commence à vous attendre et avant son rapport final ; voir [Points de situation et demandes de mise à jour](missions.md#briefings).
 
-Le rapport final indique ce qui a été livré, ce qui reste à faire et ce qui demande votre décision. Une mission ponctuelle se termine uniquement comme réussie : quand plus rien ne peut avancer sans vous, le coordinateur vous pose la question et attend au lieu d’échouer, et vous seul arrêtez une mission. Un passage programmé peut aussi se terminer en échec.
+Le rapport final indique le résultat, le travail restant et les décisions qui vous reviennent. Pour une mission unique, il marque l’achèvement ; si le travail attend votre réponse, le coordinateur pose la question et attend. Un passage programmé peut se terminer en échec. Voir les [commandes de mission](missions.md#controls-recovery).
 
 ### Ce que CodeNomad vérifie dans chaque mission {#common-checks}
 
-- Chaque tâche demande l’agent et le modèle choisis pour son rôle à la création, sauf si le coordinateur en désigne un autre dans le catalogue du projet.
+- Chaque tâche demande l’agent et le modèle choisis pour son rôle à la création, sauf si le coordinateur en désigne un autre dans le catalogue du projet. Pour les deux exécutions de comparaison, le modèle et le niveau **Réflexion** choisis restent fixes.
 
 ## Mission flexible {#custom}
 
@@ -147,7 +147,7 @@ Les responsables ne vous interrogent jamais ; ils renvoient au coordinateur des 
 
 Il n’écrit jamais votre réponse lui-même et ne présente jamais sa propre décision comme la vôtre. L’endroit où lire l’issue dépend de **Sessions des tâches** :
 
-- Avec **Sous-agents natifs**, chaque question du formulaire tranche une seule décision et se termine par l’étiquette de cette décision, par exemple `[decision choose-seam 3fa9c21b]`. Le résultat de la tâche de décision porte le libellé **Décision du coordinateur**, avec sa justification et les éventuelles indications pour revenir dessus que le coordinateur a fournies, ou **Votre réponse** ; [Questions et décisions](missions.md#questions) décrit les deux libellés.
+- Avec **Sous-agents natifs**, chaque question du formulaire règle une décision et se termine par son tag, par exemple `[decision choose-seam 3fa9c21b]`. Sélectionnez la tâche de décision pour lire son résultat et son **Résumé**. Voir [Questions et décisions](missions.md#questions).
 - Avec **Sessions indépendantes**, le coordinateur consigne chaque issue dans les **Notes**, en précisant qui, de lui ou de vous, a décidé.
 
 ### Ce que CodeNomad vérifie {#wayfinder-checks}
@@ -162,7 +162,7 @@ Vous obtenez une carte : la destination, les décisions enregistrées avec leur 
 
 - Exploration planifie ; elle ne construit pas la destination. Utilisez un autre scénario, ou la mission de suite préparée, pour implémenter.
 - Répondez dans le dock d’interruption ouvert depuis la ligne rouge, pas dans le chat : seule une réponse donnée dans le dock d’interruption compte comme la vôtre.
-- Avec **Sous-agents natifs**, lisez les résultats libellés **Décision du coordinateur** ; avec **Sessions indépendantes**, lisez les issues dans les **Notes**. Pour modifier une décision, écrivez au coordinateur depuis **Ouvrir la conversation**.
+- Avec **Sous-agents natifs**, lisez le **Résumé** ou la **Note du coordinateur** de la tâche de décision ; avec **Sessions indépendantes**, lisez les résultats dans les **Notes**. Pour modifier une décision, écrivez au coordinateur via **Ouvrir la conversation**.
 - Une destination formulée vaguement laisse l’essentiel de la carte dans le brouillard.
 
 ## Livraison produit {#delivery}

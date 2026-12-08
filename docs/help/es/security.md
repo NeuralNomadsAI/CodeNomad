@@ -11,7 +11,7 @@ El acceso a CodeNomad permite ejecutar trabajo en el equipo del backend mediante
 | `--generate-token` | Activa la inicialización local de un solo uso; el token indicado dura 60 segundos. No es un token API reutilizable ni un enlace de Control remoto. |
 | Vinculación de dispositivos | Obligatoria para otros dispositivos, por HTTPS directo o mediante el [Control remoto](remote-control.md). |
 
-El usuario predeterminado es `codenomad`. Un archivo de autenticación almacenado conserva su nombre de usuario; cambiar solo `--username` no renombra esa identidad almacenada. Sin una contraseña configurada, modo de inicialización o autenticación omitida explícitamente, el servidor rechaza el inicio.
+El usuario predeterminado es `codenomad`. El archivo de autenticación conserva el nombre guardado. El servidor autónomo requiere contraseña, token inicial, `--remote-control` o desactivar expresamente la autenticación local. Con `serve --remote-control` sin contraseña se entra por el túnel mediante emparejamiento. Añade `--generate-token` para administrar el host por el bucle local.
 
 Prefiere un secreto protegido del entorno/servicio a insertar una contraseña en argumentos de comandos o en el historial del shell. Cualquiera que pueda inspeccionar el entorno de tu proceso o el directorio de configuración aún puede comprometer el despliegue.
 
@@ -21,7 +21,7 @@ Prefiere un secreto protegido del entorno/servicio a insertar una contraseña en
 2. En el equipo del backend, abre `/auth/token` en la **Local Connection URL** indicada y envía el valor mostrado después de `CODENOMAD_BOOTSTRAP_TOKEN:`. No compartas esa salida.
 3. Abre **Configuración → Acceso remoto → Acceso directo (red local, avanzado) → Contraseña del servidor (solo en este equipo)**.
 4. Elige **Configurar contraseña**, rellena **Nueva contraseña** y **Confirmar contraseña** con al menos ocho caracteres y elige **Guardar contraseña**.
-5. En el siguiente inicio, omite `--generate-token` y usa la contraseña guardada en la conexión de bucle local del equipo anfitrión.
+5. La próxima vez, omite `--generate-token` y usa la contraseña por HTTP de bucle local. Para HTTPS remoto, configura [TLS y emparejamiento](remote-access.md).
 
 La inicialización se acepta solo desde el listener loopback del propio anfitrión, no desde un cliente LAN ni la entrada de Control remoto. Mantén la escucha loopback predeterminada para la configuración inicial. Un token caducado o consumido requiere un inicio nuevo de inicialización. Si ya existe una contraseña persistente, la sesión de inicialización permite elegir **Cambiar contraseña** en su lugar.
 
@@ -29,22 +29,22 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 ## Sesiones de navegador y revocación {#sessions}
 
-Si la aplicación de escritorio inició el servidor local sin contraseña, la aplicación renueva la sesión caducada sin cerrar la ventana. Los borradores se conservan y las acciones fallidas no se repiten. Cerrar o revocar la sesión impide renovarla.
+Si la aplicación de escritorio inició el servidor local sin contraseña, puede renovar en el mismo lugar una sesión gestionada caducada. Los borradores permanecen abiertos. Comprueba el resultado de una acción antes de reintentarla.
 
-El inicio de sesión local crea una sesión opaca en memoria del backend y una cookie `codenomad_session` (o el nombre de cookie configurado). Las cookies son `HttpOnly`, `SameSite=Lax`, tienen ámbito `/` y se marcan `Secure` al emitirse por HTTPS. La cookie se conserva siete días aunque se reinicie el navegador; reiniciar el backend invalida las sesiones en memoria. Vuelve a autenticarte sin abandonar la vista cuando se solicite, en lugar de reenviar modificaciones fallidas.
+El inicio de sesión local crea una sesión opaca en memoria en el servidor y una cookie `codenomad_session` (o el nombre configurado) con `HttpOnly`, `SameSite=Lax` y `Path=/`. La cookie aparte del dispositivo emparejado también lleva `Secure`. La cookie local dura siete días incluso si reinicias el navegador; reiniciar el servidor invalida las sesiones en memoria. Si se te solicita, vuelve a iniciar sesión en la misma página en lugar de reenviar operaciones que fallaron.
 
-Cerrar sesión revoca la sesión directa actual. Cambiar correctamente la contraseña en el anfitrión revoca todas las sesiones locals de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Ajusta estos límites con `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el backend. Los dispositivos de Control remoto se revocan por separado.
+Cerrar sesión de forma deliberada revoca la sesión local actual. En una sesión gestionada de escritorio, también revoca el derecho de la aplicación a renovarla automáticamente. Un cambio de contraseña correcto en el host revoca todas las sesiones locales de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Para ajustar estos límites, establece `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el servidor. Los dispositivos emparejados se revocan por separado.
 
-El acceso HTTPS directo requiere un [navegador emparejado](remote-control.md#direct-https), y el navegador debe enviar el `Origin` HTTPS correspondiente para hacer cambios. Los cambios de contraseña, la gestión de Control remoto, las herramientas de proxy de ventanas remotas y los SideCars se administran en el anfitrión por loopback. El ajuste **Abrir SideCars por HTTPS** del anfitrión abre los SideCars a los navegadores emparejados por HTTPS directo; actívalo solo si esos usuarios pueden usar tus servicios SideCar. [Conecta los proxies inversos al puerto HTTPS](remote-access.md#upgrading) para conservar las mismas comprobaciones de vinculación y origen. Los encabezados de reenvío no otorgan permisos. Para gestionar servidores e introducir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
+HTTPS directo requiere un [navegador emparejado](remote-control.md#direct-https), y las escrituras deben usar el `Origin` HTTPS correspondiente. Usa el bucle local del host para cambiar contraseñas, gestionar Control remoto y usar los proxies de ventanas de escritorio. Las páginas de SideCar y los WebSockets también usan el bucle local por defecto. En el host, **Abrir SideCars por HTTPS** en **Configuración → SideCars** concede acceso a ambos a los navegadores emparejados por HTTPS directo; actívalo solo si esos usuarios pueden usar tus servicios SideCar. El túnel bloquea las páginas de SideCar y los WebSockets. [Conecta los proxies inversos al listener HTTPS](remote-access.md#upgrading) para conservar las comprobaciones de emparejamiento y origen. Un proxy que llegue al listener HTTP del bucle local tiene privilegios del host y necesita controles de acceso propios. Para gestionar servidores y escribir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
 
 Si sospechas una intrusión:
 
 1. Restringe la exposición de red y establece una contraseña nueva en el anfitrión, o cambia el secreto de ejecución y reinicia.
 2. Reinicia el backend para invalidar sus sesiones locals existentes.
 3. En **Control remoto → Dispositivos emparejados**, usa **Revocar** por separado para los dispositivos desconocidos. Detén Control remoto si necesitas cortar inmediatamente toda su vía de acceso.
-4. Revisa los archivos afectados, las cuentas de proveedores y la actividad nativa de OpenCode. Detener el acceso no revierte el trabajo ya admitido.
+4. Revisa los archivos afectados, las cuentas de proveedores y la actividad de OpenCode. Comprueba los cambios del trabajo admitido antes de cortar el acceso.
 
-Consulta [Control remoto](remote-control.md) para su caducidad independiente de 30 días de inactividad y sus enlaces de emparejamiento de cinco minutos. Cambiar una contraseña no revoca dispositivos, y detener un túnel no elimina dispositivos.
+Consulta [Control remoto](remote-control.md) para el plazo de 30 días de inactividad y los enlaces de emparejamiento de cinco minutos. La lista de dispositivos emparejados se conserva al cambiar la contraseña o detener el túnel.
 
 ## Proteger el transporte y la exposición de listeners {#transport}
 

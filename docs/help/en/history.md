@@ -52,7 +52,7 @@ In **Tool groups**, turn off the eye to show each call on its own, or use the ch
 2. Run **Compact Session** from the command palette.
 3. Wait for the native compaction result or inspect **Compact failed** before deciding whether to retry.
 
-Compaction changes the context OpenCode uses to continue the session. It is not a promise to erase earlier stored messages: full-history search and technical cleanup can still reach pre-compaction content. Do not compact as a substitute for deleting sensitive stored history.
+Compaction changes the context OpenCode uses to continue the session. Earlier stored messages remain accessible to full-history search and technical cleanup.
 
 ## Remove tools and reasoning {#technical-cleanup}
 
