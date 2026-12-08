@@ -27,8 +27,15 @@ For a subfolder commit, the server checks one index tree against HEAD with
 submodule changes included, then publishes that exact tree with an expected-old
 ref update. Worktree changes after the snapshot stay out of the commit.
 
-A commit waits for the user's Git hooks and signing. If they fail, the staged
-changes remain available for another attempt.
+An ordinary commit waits for Git hooks and signing. A failure keeps staged changes
+available for another attempt.
+Replace requires a checked-out branch and sends its displayed ref and commit hash to
+`git-commit-amend/:head`. It skips commit hooks and builds from the captured index
+tree and the raw commit's parents. Shallow boundaries and commits with extra
+headers that Git cannot preserve are refused. An expected-old update targets the
+displayed branch ref. A HEAD conflict refreshes the checkout and keeps the draft
+and Replace mode active, even with no staged changes.
+Changes previews show a symbolic link's target text regardless of filename extension.
 
 The Rust server stages a save beside the resolved target and replaces the name
 only after writing and flushing it. Symbolic links keep pointing to the target.
@@ -40,6 +47,9 @@ length. If restoration fails, the response and server log identify the retained
 backup, and `original-path.json` alongside it records the target.
 
 ### Large inventories
+
+Opening the Files worktree picker revalidates the checkout list while keeping
+the current choices available.
 
 Large `filesystem.changed` inventories, including nested worktrees, use three rules:
 
@@ -231,6 +241,11 @@ directories per backend. A replaced directory rebinds its inode identity; setup
 errors stay best effort and a later listing retries. Directory entries carry an
 opaque device/inode identity distinct from mtime.
 
+Git mutations capture the opened folder at admission and invalidate its live occurrences
+even if the initiating tab closes during the write. They also invalidate other
+occurrences with a cached projection of the same checkout, using each
+occurrence's browsed directory.
+
 - `/api/workspaces/:id/files/preview` accepts a relative `path` and the browsed
   `directory`, validates it through the manager's worktree ownership,
   and uses the bounded filesystem content reader (5 MiB, base64). It returns a
@@ -269,6 +284,8 @@ opaque device/inode identity distinct from mtime.
   authoritative change list. Git commands run in the shared Git worker with a
   timeout and output bound. Renames use their original path; gitlinks show their
   object IDs rather than reading another repository. Binary diffs use a fallback.
+- Stage and unstage requests with edge whitespace in any path use `/literal`
+  route variants that require the server to preserve filename spaces.
 
 ## Validation
 
