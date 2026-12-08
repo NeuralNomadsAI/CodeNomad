@@ -227,8 +227,14 @@ impl Ui {
         self.refresh(refresh_catalog);
     }
 
+    pub(crate) fn close_picker(&mut self) {
+        self.picker = false;
+        *self.search = rune::edit::TextEdit::default();
+    }
+
     pub fn toggle_picker(&mut self) {
         self.picker = !self.picker;
+        *self.search = rune::edit::TextEdit::default();
         if self.picker {
             self.request_providers();
             self.refresh(true)
@@ -376,7 +382,7 @@ impl Ui {
         }
         self.synced_thinking = None;
         self.act(Action::Model(reference));
-        self.picker = false;
+        self.close_picker();
     }
 
     pub(crate) fn pick_model(&mut self, reference: serde_json::Value) -> Option<Receiver<bool>> {

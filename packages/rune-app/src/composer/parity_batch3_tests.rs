@@ -679,3 +679,65 @@ fn ba73_thinking_menu_renders_40px_rows_and_blue_checkmark_on_current_value() {
         "BA73: choosing thinking variant must dispatch Action::Model with variant=low"
     );
 }
+
+#[test]
+fn model_picker_clears_search_on_close_and_reopen() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (ui, _jobs_rx, _confirm) = sample_agent_ui();
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::toggle_favorite_model(s, "openai", "gpt-5");
+    });
+    rt.frame(0.02);
+
+    // Open picker, enter a search query, and choose the matching model.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.fixture_ready();
+            a.search.replace_text("gpt-5");
+        }
+    });
+    rt.frame(0.02);
+    let gpt_key = format!("model-{}", json!({"providerID": "openai", "id": "gpt-5"}));
+    let sonnet_key = format!(
+        "model-{}",
+        json!({"providerID": "claude-agent", "id": "sonnet"})
+    );
+    assert!(rt.find(&gpt_key).is_some());
+    assert!(rt.find(&sonnet_key).is_none());
+
+    click(&mut rt, &gpt_key);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "closing model picker must clear search text"
+    );
+
+    // Reopen picker: all models should be visible again and favorites-only toggle enabled.
+    click(&mut rt, "composer-model-selector");
+    assert!(
+        rt.find(&sonnet_key).is_some(),
+        "reopened model picker must show unfiltered models"
+    );
+    let tree = rt.accessibility_json();
+    let toggle = node(&tree, "model-favorites-toggle").expect("favorites-only toggle");
+    assert!(
+        !has_state(toggle, "disabled"),
+        "favorites-only toggle must be re-enabled after reopening picker"
+    );
+
+    // Also verify toggling closed via trigger clears an active search.
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("sonnet");
+        }
+    });
+    rt.frame(0.02);
+    click(&mut rt, "composer-model-selector");
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "toggling model picker closed must clear search text"
+    );
+}
