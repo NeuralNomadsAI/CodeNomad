@@ -46,7 +46,7 @@ function fixture(options: { completedFinalOnly?: boolean } = {}) {
   const journal = `${MISSION_JOURNAL_STORAGE_PREFIX}/${new MissionJournal(storage, "project-1", "/repo").projectToken}/`
   const events = async () => [...storage.values].filter(([key]) => key.startsWith(journal))
     .map(([, value]) => parseMissionEvent(value)!).sort((left, right) => left.createdAt - right.createdAt)
-  return { control, storage, synthetics, start, finish, current, events }
+  return { control, sessions, storage, synthetics, start, finish, current, events }
 }
 
 const code = (expected: string) => (error: unknown) => error instanceof MissionControlError && error.code === expected
@@ -108,6 +108,18 @@ test("a failed mission whose coordinator joined another active mission is not re
   assert.equal(missions.find(mission => mission.id === other.id)?.status, "active")
   assert.equal(f.synthetics.length, 0)
   assert.equal((await f.events()).filter(event => event.type === "mission.reopened").length, 0)
+})
+
+test("a failed mission keeps its conclusion if its coordinator is missing", async () => {
+  const f = fixture()
+  await f.start()
+  const failed = (await f.finish("failed")).mission
+  f.sessions.delete(coordinator)
+
+  await assert.rejects(f.control.recover({ missionID: failed.id, expectedRevision: failed.revision, target: "coordinator" }),
+    code("session-not-found"))
+  assert.deepEqual(await f.current(), failed)
+  assert.equal(f.synthetics.length, 0)
 })
 
 test("a reopen event resumes only a failure at its exact revision, and a later Stop ends the resumed mission", async () => {

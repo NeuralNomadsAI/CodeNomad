@@ -803,9 +803,8 @@ export class MissionControl {
     return this.mutate(async () => {
       let snapshot = await this.snapshot()
       let mission = this.requireMission(snapshot, input.missionID)
-      // Resuming a failed mission reopens it first; the ordinary coordinator
-      // recovery then applies to the active mission's new revision.
-      if (input.target === "coordinator" && mission.status === "failed") {
+      const reopening = input.target === "coordinator" && mission.status === "failed"
+      if (reopening) {
         if (mission.revision !== input.expectedRevision) throw new MissionControlError("Mission changed; reload before recovery", "revision-conflict")
         if (!missionIsRunning({ ...mission, status: "active" }) || mission.control?.pending.length) {
           throw new MissionControlError("Mission is not running", "mission-not-running")
@@ -816,15 +815,8 @@ export class MissionControl {
           && (other.status === "active" || other.control?.pending.some(id => own.has(id))))) {
           throw new MissionControlError("A session of this mission already belongs to an active mission", "already-member")
         }
-        await this.journal.append({ version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `reopened-${mission.revision}`),
-          type: "mission.reopened", missionID: mission.id, projectID: mission.projectID, expectedRevision: mission.revision,
-          createdAt: this.timestamp(snapshot) })
-        snapshot = await this.snapshot()
-        mission = this.requireMission(snapshot, mission.id)
-        await this.emitChanged(mission.id, snapshot)
-        input = { ...input, expectedRevision: mission.revision }
       }
-      const notification = missionRecoveryInput(mission, input)
+      let notification = missionRecoveryInput(reopening ? { ...mission, status: "active" } : mission, input)
       for (const sessionID of new Set([mission.coordinatorSessionId, notification.sessionID])) {
         const session = await this.ownedRootSession(sessionID)
         const actor = mission.actors.find(actor => actor.sessionId === sessionID)
@@ -833,6 +825,15 @@ export class MissionControl {
       // Production recovery must use the authenticated backend's fresh native
       // observations, environment and fences. Never fall back to ctx.synthetic.
       if (!this.options.transport) throw new MissionControlError("Recovery admission unavailable", "recovery-unknown")
+      if (reopening) {
+        await this.journal.append({ version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `reopened-${mission.revision}`),
+          type: "mission.reopened", missionID: mission.id, projectID: mission.projectID, expectedRevision: mission.revision,
+          createdAt: this.timestamp(snapshot) })
+        snapshot = await this.snapshot()
+        mission = this.requireMission(snapshot, mission.id)
+        await this.emitChanged(mission.id, snapshot)
+        notification = missionRecoveryInput(mission, { ...input, expectedRevision: mission.revision })
+      }
       await this.options.transport.synthetic(mission.coordinatorSessionId, notification)
       return { mission: this.requireMission(await this.snapshot(), mission.id), admitted: true }
     })
