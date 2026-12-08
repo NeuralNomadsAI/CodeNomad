@@ -132,6 +132,8 @@ rewrite buffers for them, under a 15-second deadline. The host also admits up to
 128 pending and live relay preview records together. Binary bodies and SSE stream
 without a rewrite slot; WebSocket messages pass through unchanged.
 
+Session preview proxies keep URL path escapes and the query separate when forwarding a capability's content path.
+
 In `packages/rune-app/src/preview/web.rs`, opaque path documents keep the iframe sandbox without
 `allow-same-origin` and expect `null` message origins, while logical addresses and
 history mapping stay as for isolated sources. Previews sharing the public hostname

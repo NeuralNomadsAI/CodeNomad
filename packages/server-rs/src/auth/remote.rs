@@ -227,13 +227,15 @@ fn route_path(uri: &axum::http::Uri) -> Option<String> {
         // final key, and rechecks them against an open workspace.
         let storage = index == 3 && path.starts_with("/api/storage/instances/");
         let media_id = media_route && matches!(index, 4 | 5);
+        // The capability tail belongs to the upstream path, not to the app router.
+        let preview_tail = index >= 2 && path.starts_with("/previews/");
         if decoded == "."
             || decoded == ".."
             || decoded.contains('\0')
-            || (!media_id && decoded.contains([';', '#', '?']))
+            || (!media_id && !preview_tail && decoded.contains([';', '#', '?']))
             || (!storage && !media_id && decoded.contains('/'))
             || (!storage && !media_id && decoded.contains('\\'))
-            || (!storage && !media_id && decoded.contains('%'))
+            || (!storage && !media_id && !preview_tail && decoded.contains('%'))
         {
             return None;
         }
