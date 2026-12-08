@@ -104,6 +104,10 @@ pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>,
 pub(super) async fn shares_common_directory(left: &Path, right: &Path) -> Result<bool, ()> {
     let (a, b) = tokio::join!(read_common_directory(left), read_common_directory(right));
     let (a, b) = (a?, b?);
+    #[cfg(all(test, any(unix, windows)))]
+    if a.is_some() && a == b {
+        crate::worktrees::fence_test_trace::after_shared_directory().await;
+    }
     Ok(a.is_some() && a == b)
 }
 
