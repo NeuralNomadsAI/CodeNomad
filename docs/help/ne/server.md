@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 पूर्वनिर्धारित रूपमा, `codenomad-rs` ले बाइनरी छेउको `public/` (वा macOS `.app` बन्डलभित्र `Contents/Resources/public`) बाट WebAssembly UI बन्डल serve गर्छ। अर्को UI बन्डल डाइरेक्टरी देखाउन `--ui-dir <path>` पास गर्नुहोस्।
 
-1. होस्टको ब्राउजरमा देखाइएको **Local Connection URL** खोल्नुहोस्। देखाइएको `CODENOMAD_BOOTSTRAP_TOKEN` प्रयोग गरी [स्थानीय HTTP को सुरुवाती सेटअप](security.md#bootstrap) पूरा गर्नुहोस् र स्थायी सर्भर पासवर्ड बचत गर्नुहोस्।
-2. त्यसपछिका सुरुवातमा `--generate-token` नराख्नुहोस् वा हरेक पटक `CODENOMAD_SERVER_PASSWORD` दिनुहोस्। पासवर्ड स्थानीय HTTP listener मा प्रयोग गर्नुहोस्। HTTPS listener प्रयोग गर्न [उपकरणलाई त्यसको HTTPS ठेगानामा जोडी बनाउनुहोस्](remote-control.md#direct-https)।
+1. होस्टको ब्राउजरमा छापिएको **Local Connection URL** खोल्नुहोस्। छापिएको `CODENOMAD_BOOTSTRAP_TOKEN` प्रयोग गरी [local bootstrap](security.md) पूरा गर्नुहोस्, त्यसपछि स्थायी सर्भर पासवर्ड बचत गर्नुहोस्।
+2. पछिका start मा `--generate-token` नदिनुहोस्; वा हरेक start मा `CODENOMAD_SERVER_PASSWORD` दिनुहोस्।
 3. स्थापित बाइनरीका विकल्प हेर्न `codenomad-rs --help` प्रयोग गर्नुहोस्।
 
 `codenomad-rs` foreground मा चल्छ। टर्मिनल बन्द वा Ctrl+C गर्दा त्यो ब्याकएन्ड र यसको Remote Control जडान रोकिन्छ। unattended उपलब्धतामा स्पष्ट configuration, working directory, environment र restart policy सहित OS process/service manager अन्तर्गत उही आदेश चलाउनुहोस्। service log वा सार्वजनिक unit file मा secret नराख्नुहोस्।
@@ -39,7 +39,7 @@ startup ले **Local Connection URL** र **Remote Connection URL** छाप�
 
 HTTPS ले **9898** र HTTP ले **9899** प्राथमिकता दिन्छ। port override नहुँदा व्यस्त preferred port OS-assigned port मा फर्कन्छ। स्पष्ट nonzero port fallback हुँदैन; `0` ले OS-assigned माग्छ। port 0 देखि 65535 सम्म integer हुन्छन्।
 
-listener exposure, certificate, VPN/SSH र reverse proxy का लागि [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्। inbound port बिनाको पहुँचका लागि [Remote Control](remote-control.md) प्रयोग गर्नुहोस्।
+लिस्नर, प्रमाणपत्र र अर्को उपकरणसँग जोडा बनाउन [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्। आगमन पोर्ट नखोली पहुँचका लागि [रिमोट कन्ट्रोल](remote-control.md) प्रयोग गर्नुहोस्।
 
 ## सार्वजनिक CLI सन्दर्भ {#cli-reference}
 
@@ -73,7 +73,10 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; one-use, 60-second local bootstrap token छाप्छ। |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; पासवर्डबिना Remote Control सुरु गर्छ। standard output टर्मिनलमा जोडिएको भए एकपटक मात्र प्रयोग गर्न मिल्ने pairing link र QR कोड छाप्छ। |
 | `pair [--config <path>]` | `CLI_CONFIG` | Remote Control को नयाँ pairing link र QR कोड छाप्छ। सर्भर चलिरहेको होस्टको टर्मिनलमा `serve` कै प्रयोगकर्ता खाताबाट उही configuration सहित यो आदेश चलाउनुहोस्। |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; स्थानीय listener मा पासवर्ड प्रमाणीकरण असक्षम गर्छ। HTTPS listener र रिमोट कन्ट्रोलमा अझै उपकरण जोडी बनाउनुपर्छ। |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टर्मिनलमा एक पटक प्रयोग हुने निमन्त्रणा लिंक र QR कोड छाप्छ। पूर्वनिर्धारित अवधि ७ दिन, दायरा १–३० दिन हो। |
+| `pair --invites` | `CLI_CONFIG` | निमन्त्रणाको नाम, सिर्जना र म्याद सकिने मिति, प्रयोगको स्थिति र अन्तिम प्रयोग देखाउँछ। |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | निमन्त्रणा रद्द गर्छ। त्यसबाट pair भएको उपकरणको पहुँच पनि हटाउन `--with-devices` थप्नुहोस्। |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; लुपब्याक साइन इन छोड्छ। प्रत्यक्ष HTTPS र रिमोट कन्ट्रोलका लागि उपकरणको जोडा आवश्यक नै हुन्छ। [सुरक्षा](security.md) हेर्नुहोस्। |
 | `--ui-dir <path>` | `CLI_UI_DIR` | बाइनरी छेउको `public/` (वा macOS `.app` बन्डलमा `Contents/Resources/public`); स्पष्ट ओभरराइडले त्यो WebAssembly UI बन्डल serve गर्छ। |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |
@@ -88,7 +91,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `CODENOMAD_REMOTE_CONTROL_API` | unset: hosted OpenTunnel API। self-hosted relay deployment का लागि `http`/`https` origin सेट गर्नुहोस्। |
 | `CODENOMAD_REMOTE_CONTROL` | सेट नगरिएको: प्रयोगकर्ताले रिमोट कन्ट्रोल सुरु गर्न सक्छन्। `disabled`: प्रशासकद्वारा बन्द ([नीति](remote-control.md#administrator-policy)); सेट नगरिएको वा खाली: कुनै नीति छैन, अरू कुनै मान (खाली ठाउँसमेत) ले सुरु हुन दिँदैन। |
 | `CODENOMAD_LOCKED_HOST` | सेट नगरिएको वा खाली: `--host` लागू हुन्छ; खाली ठाउँ मात्र भए सुरु हुँदैन। IP ठेगाना: `--host`, `CLI_HOST` वा सुन्ने स्विच जे भए पनि सर्भर त्यहीँ सुन्छ ([नीति](remote-access.md#administrator-policy))। |
-| `CODENOMAD_ALLOWED_ORIGINS` | अल्पविरामले छुट्याइएका ठ्याक्कै HTTP(S) ओरिजिनहरू; अमान्य प्रविष्टि भए सर्भर सुरु हुँदैन। HTTPS प्रविष्टिले प्रत्यक्ष HTTPS होस्ट र जोडी बनाउन मिल्ने ओरिजिन थप्छन्। HTTP प्रविष्टिले Rust सर्भरमा पहुँच दिँदैनन्। [अनुमति प्राप्त ओरिजिनहरू](remote-access.md#upgrading) हेर्नुहोस्। |
+| `CODENOMAD_ALLOWED_ORIGINS` | अल्पविरामले छुट्याइएका ठ्याक्कै मिल्ने HTTP(S) ओरिजिनहरू; अमान्य प्रविष्टि भए सर्भर सुरु हुँदैन। जोडीका लागि योग्य HTTPS प्रविष्टिले मात्र नयाँ ठेगाना थप्छन्। [अनुमति प्राप्त ओरिजिनहरू](remote-access.md#upgrading) हेर्नुहोस्। |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | प्रत्यक्ष सत्र म्याद सकिने सेकेन्डमा धनात्मक पूर्ण अङ्क (पूर्वनिर्धारित: `86400` निष्क्रिय, `604800` पूर्ण)। |
 | `NODE_EXTRA_CA_CERTS` | SideCar अपस्ट्रिम HTTPS प्रमाणीकरणका लागि लोड गरिने र हराइरहेको OpenCode डेमन सुरु गर्दा पठाइने ऐच्छिक अतिरिक्त PEM CA फाइल। चलिरहेको डेमन बदल्दैन। |
 

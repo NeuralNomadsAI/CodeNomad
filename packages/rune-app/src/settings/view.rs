@@ -851,6 +851,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     "remote",
                     s.remote.view(
                         &s.shared,
+                        &mut layers,
                         |s: &mut Window| {
                             (s.section == Section::Remote
                                 && !s.closing

@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın yanındaki `public/` dizininden (veya macOS `.app` paketi içinde `Contents/Resources/public` dizininden) sunar. Başka bir arayüz paketi dizinine yönlendirmek için `--ui-dir <path>` iletin.
 
-1. Ana bilgisayardaki tarayıcıda yazdırılan **Local Connection URL** adresini açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel HTTP ilk kurulumunu](security.md#bootstrap) tamamlayıp kalıcı bir sunucu parolası kaydedin.
-2. Sonraki başlatmalarda `--generate-token` seçeneğini kullanmayın veya her başlatmada `CODENOMAD_SERVER_PASSWORD` sağlayın. Parolayı yerel HTTP dinleyicisinde kullanın. HTTPS dinleyicisini kullanmak için [cihazı HTTPS adresinde eşleştirin](remote-control.md#direct-https).
+1. Yazdırılan **Local Connection URL** adresini ana bilgisayardaki bir tarayıcıda açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel ilk kurulumu](security.md) tamamlayın, ardından kalıcı bir sunucu parolası kaydedin.
+2. Sonraki başlatmalarda `--generate-token` bayrağını atlayın; alternatif olarak her başlatmada `CODENOMAD_SERVER_PASSWORD` sağlayın.
 3. Kurulu ikili dosyanın seçeneklerini incelemek için `codenomad-rs --help` kullanın.
 
 `codenomad-rs` ön planda çalışır. Terminalin kapatılması veya Ctrl+C gönderilmesi bu arka ucu ve Uzaktan Kontrol bağlantısını durdurur. Gözetimsiz kullanılabilirlik için aynı komutu işletim sistemi işlem/hizmet yöneticiniz altında açık yapılandırma, çalışma dizini, ortam ve yeniden başlatma politikasıyla çalıştırın. Hizmet günlüklerine veya ortak birim dosyasına sır koymayın.
@@ -39,7 +39,7 @@ Başlangıç, **Local Connection URL** ve **Remote Connection URL** adreslerini 
 
 HTTPS **9898**, HTTP **9899** portunu tercih eder. Port belirtilmemişse tercih edilen port doluyken işletim sisteminin atadığı porta geçilir. Açıkça belirtilmiş sıfır olmayan port başka porta geçmez; `0` işletim sisteminin port atamasını ister. Portlar 0 ile 65535 arasında tam sayı kabul eder.
 
-Dinleyicinin erişimi, sertifikalar, VPN/SSH ve ters proxy'ler için [Doğrudan uzaktan erişim](remote-access.md) kullanın. Gelen bağlantı noktası olmadan erişim için [Uzaktan Kontrol](remote-control.md) kullanın.
+Dinleme, sertifikalar ve başka bir cihazı eşleştirme için [Doğrudan uzaktan erişim](remote-access.md) sayfasına bakın. Gelen bağlantı noktası açmadan erişmek için [Uzaktan Kontrol](remote-control.md) kullanın.
 
 ## Genel CLI referansı {#cli-reference}
 
@@ -73,7 +73,10 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme belirteci yazdırın. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; parola gerektirmeden Uzaktan Kontrolü başlatır. Standart çıkış bir terminale bağlıysa tek kullanımlık bir eşleştirme bağlantısı ve QR kodu yazdırır. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Uzaktan Kontrol için yeni bir eşleştirme bağlantısı ve QR kodu yazdırır. Komutu sunucunun çalıştığı ana bilgisayarda, bir terminalde, `serve` ile aynı kullanıcı hesabıyla ve aynı yapılandırmayla çalıştırın. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; Yerel dinleyicide parola doğrulamasını devre dışı bırakır. HTTPS dinleyicisi ve Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Terminalde tek kullanımlık davet bağlantısı ve QR kodu yazdırır. Varsayılan: 7 gün; aralık: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | Davetlerin adlarını, oluşturulma ve sona erme tarihlerini, kullanım durumunu ve son kullanım zamanını listeler. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Bir daveti iptal eder. Eşleştirilen cihazın erişimini de iptal etmek için `--with-devices` ekleyin. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; geri döngüde oturum açmayı atlar. Doğrudan HTTPS ve Uzaktan Kontrol için cihaz eşleştirme gerekir. Bkz. [Güvenlik](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | İkili dosyanın yanındaki `public/` (veya macOS `.app` paketinde `Contents/Resources/public`); açık bir geçersiz kılma o WebAssembly arayüz paketini sunar. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
@@ -88,7 +91,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `CODENOMAD_REMOTE_CONTROL_API` | Ayarlanmadı: barındırılan OpenTunnel API. Kendi barındırdığınız bir aktarım dağıtımı için bir `http`/`https` kaynağı ayarlayın. |
 | `CODENOMAD_REMOTE_CONTROL` | Ayarlanmamış: kullanıcılar Uzaktan Kontrol'ü başlatabilir. `disabled`: bir yönetici tarafından kapatıldı ([ilke](remote-control.md#administrator-policy)); ayarlanmamış veya boş: ilke yok, başka herhangi bir değer (boşluklar dahil) başlatmayı engeller. |
 | `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boş: `--host` geçerlidir; yalnızca boşluk başlatmayı engeller. Bir IP adresi: sunucu `--host`, `CLI_HOST` veya dinleme anahtarından bağımsız olarak orada dinler ([ilke](remote-access.md#administrator-policy)). |
-| `CODENOMAD_ALLOWED_ORIGINS` | Virgülle ayrılmış tam HTTP(S) origin’leri; geçersiz girdiler sunucunun başlamasını engeller. HTTPS girdileri doğrudan HTTPS ana bilgisayarları ve eşleştirmeye uygun origin’ler ekler. HTTP girdileri Rust sunucusuna erişim vermez. Bkz. [İzin verilen kaynaklar](remote-access.md#upgrading). |
+| `CODENOMAD_ALLOWED_ORIGINS` | Virgülle ayrılmış tam HTTP(S) kaynakları; geçersiz girdiler sunucunun başlamasını engeller. Yalnızca uygun HTTPS girdileri eşleştirme adresi ekler. Bkz. [İzin verilen kaynaklar](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Doğrudan oturumun süresi dolması için saniye cinsinden pozitif tam sayılar (varsayılanlar: `86400` boşta, `604800` mutlak). |
 | `NODE_EXTRA_CA_CERTS` | SideCar giden HTTPS doğrulaması için yüklenen ve eksik bir OpenCode daemon'ı başlatılırken iletilen isteğe bağlı ek PEM CA dosyası. Çalışan bir daemon'ı değiştirmez. |
 

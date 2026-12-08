@@ -9,7 +9,7 @@ L’accès à CodeNomad peut exécuter du travail sur l’hôte du backend via O
 | `--password` ou `CODENOMAD_SERVER_PASSWORD` | Remplacement d’exécution pour ce processus backend. Requis à chaque démarrage ; non enregistré. Remplace le fichier de mot de passe géré. |
 | Mot de passe défini dans les paramètres | Enregistre un hachage scrypt salé dans `auth.json` à côté du YAML de configuration actif. Utilisé aux démarrages suivants sans remplacement d’exécution. |
 | `--generate-token` | Active une initialisation locale à usage unique ; le jeton affiché dure 60 secondes. Ce n’est ni un jeton API réutilisable ni un lien de Contrôle à distance. |
-| Appairage de Contrôle à distance | Authentification distincte par cookie d’appareil, gérée depuis l’hôte ; voir [Contrôle à distance](remote-control.md). |
+| Appairage d’appareil | Requis pour les autres appareils, en HTTPS direct ou via le [Contrôle à distance](remote-control.md). |
 
 Le nom d’utilisateur par défaut est `codenomad`. Un fichier d’authentification enregistré conserve son nom ; changer seulement `--username` ne renomme pas cette identité. Sans mot de passe configuré, mode d’initialisation ou authentification explicitement ignorée, le serveur refuse de démarrer.
 
@@ -19,9 +19,9 @@ Préférez un secret d’environnement/de service protégé plutôt qu’un mot 
 
 1. Démarrez localement sans remplacement de mot de passe d’exécution. Pour initialiser en boucle locale avant de configurer un certificat, utilisez `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. Sur la machine du backend, ouvrez `/auth/token` à la **Local Connection URL** affichée et soumettez la valeur après `CODENOMAD_BOOTSTRAP_TOKEN:`. Ne partagez pas cette sortie.
-3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur**.
+3. Ouvrez **Paramètres → Accès distant → Accès direct (réseau local, avancé) → Mot de passe du serveur (sur cet ordinateur uniquement)**.
 4. Choisissez **Définir le mot de passe**, remplissez **Nouveau mot de passe** et **Confirmer le mot de passe** avec au moins huit caractères, puis choisissez **Enregistrer le mot de passe**.
-5. Au prochain lancement, omettez `--generate-token` et utilisez le mot de passe enregistré en boucle locale. Pour l’accès distant, configurez un [HTTPS de confiance](remote-access.md) et appairez l’appareil.
+5. Au prochain démarrage, omettez `--generate-token` et utilisez le mot de passe enregistré sur la connexion de boucle locale de l’hôte.
 
 L’initialisation n’est acceptée que depuis l’écoute de boucle locale de l’hôte, pas depuis un client LAN ou l’entrée du Contrôle à distance. Gardez l’adresse d’écoute de boucle locale par défaut pour la configuration. Un jeton expiré ou consommé nécessite un nouveau démarrage d’initialisation. Si un mot de passe permanent existe déjà, la session d’initialisation permet plutôt **Changer le mot de passe**.
 
@@ -31,16 +31,16 @@ L’initialisation n’est acceptée que depuis l’écoute de boucle locale de 
 
 Si l’application de bureau a lancé le serveur local sans mot de passe, l’application renouvelle la session expirée sur place. Les brouillons restent ouverts et les actions en échec ne sont pas rejouées. La déconnexion ou la révocation empêche le renouvellement.
 
-La connexion par mot de passe crée une session opaque en mémoire du backend et un cookie `codenomad_session` (ou le nom configuré). Les cookies sont `HttpOnly`, `SameSite=Lax` et limités à `/`. Le cookie est conservé sept jours, même après fermeture du navigateur ; le redémarrage du backend invalide les sessions en mémoire. Réauthentifiez-vous sur place si demandé plutôt que de renvoyer les modifications échouées.
+La connexion locale crée une session opaque en mémoire du backend et un cookie `codenomad_session` (ou le nom configuré). Les cookies sont `HttpOnly`, `SameSite=Lax`, limités à `/` et marqués `Secure` s’ils sont émis en HTTPS. Le cookie est conservé sept jours, même après fermeture du navigateur ; le redémarrage du backend invalide les sessions en mémoire. Réauthentifiez-vous sur place si demandé plutôt que de renvoyer les modifications échouées.
 
-La déconnexion révoque la session directe courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions directes de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
+La déconnexion révoque la session locale courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
 
-L’écoute HTTPS exige un appareil appairé. Pour toute modification, le navigateur doit fournir un `Origin` correspondant à l’hôte et au port HTTPS demandés ; si un `Referer` est fourni, il doit également correspondre. Les [Origines autorisées](remote-access.md#upgrading) ajoutent des noms d’hôtes HTTPS pour les proxys inverses et les alias DNS. L’authentification des appareils et les restrictions d’accès aux fonctions de l’hôte y sont les mêmes. Les en-têtes de transfert ne confèrent aucun droit.
+L’accès HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et les modifications depuis le navigateur exigent l’en-tête `Origin` HTTPS correspondant. Le mot de passe, le Contrôle à distance, les outils de proxy des fenêtres distantes et les SideCars se gèrent sur l’hôte en boucle locale. Le réglage **Ouvrir les SideCars en HTTPS** de l’hôte les ouvre aux navigateurs appairés en HTTPS direct ; activez-le seulement si ces utilisateurs peuvent accéder à vos SideCars. [Connectez les proxys inverses au port HTTPS](remote-access.md#upgrading) pour conserver les mêmes contrôles d’appairage et d’origine. Les en-têtes de transfert ne confèrent aucun droit. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
 
 En cas de compromission suspectée :
 
 1. Restreignez l’exposition réseau et définissez un nouveau mot de passe sur l’hôte, ou changez votre secret d’exécution et redémarrez.
-2. Redémarrez le backend pour invalider ses sessions directes existantes.
+2. Redémarrez le backend pour invalider ses sessions locales existantes.
 3. Sous **Contrôle à distance → Appareils appairés**, utilisez séparément **Révoquer** pour les appareils inconnus. Arrêtez le Contrôle à distance pour couper immédiatement tout ce chemin d’accès au besoin.
 4. Vérifiez les fichiers, comptes fournisseurs et l’activité native OpenCode concernés. Couper l’accès n’annule pas le travail déjà admis.
 
@@ -48,11 +48,9 @@ Voir [Contrôle à distance](remote-control.md) pour son expiration distincte de
 
 ## Protéger le transport et l’exposition des écoutes {#transport}
 
-Utilisez un HTTPS de confiance pour l’accès distant direct. Le serveur Rust limite son écoute HTTP à `127.0.0.1`. Si TLS se termine sur un proxy inverse, [utilisez aussi HTTPS entre le proxy et le backend](remote-access.md#upgrading).
+Utilisez un HTTPS de confiance pour l’accès distant direct. Le HTTP simple est limité à la boucle locale ; les clients du LAN ou du VPN s’appairent via HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` désactive l’authentification par mot de passe sur l’écoute locale. L’écoute HTTPS et le Contrôle à distance exigent toujours un appareil appairé. Un proxy vers l’écoute locale donne également cet accès à ses clients.
-
-Voir les [procédures TLS](remote-access.md#tls). En cas d’échec de la vérification, vérifiez le nom du certificat, son expiration et la confiance accordée à l’autorité de certification.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` ignore la connexion locale. L’appairage reste obligatoire en HTTPS direct et via le Contrôle à distance.
 
 **`CODENOMAD_SKIP_AUTH=false` maintient l’authentification activée, sauf si `--dangerously-skip-auth` est passé.** `1`, `true`, `yes` ou `on` activent le contournement de l’authentification, sans tenir compte de la casse ni des espaces autour ; `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie le laissent désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI. L’option prévaut sur une valeur valide de désactivation ; voir la [référence CLI](server.md#cli-reference).
 

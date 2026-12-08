@@ -2,7 +2,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
-    extract::State,
+    extract::{OriginalUri, State},
     http::{HeaderMap, StatusCode as Status, header},
     middleware::from_fn_with_state,
     routing::get,
@@ -65,7 +65,7 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
         false,
         settings::Settings::new(settings::document::Location::resolve(dir.0.join("config.yaml").to_str().unwrap())),
         Value::Null,
-        opencode::Native::connect("opencode").unwrap(),
+        opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
         PathBuf::new(),
         Some(devices_lock),
         files::watch::Watches::new(tx),
@@ -74,24 +74,28 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     // The previewed page, and a preview of it created locally.
     let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target_port = target.local_addr().unwrap().port();
-    let page = axum::Router::new().route(
-        "/app",
-        get(|headers: HeaderMap| async move {
-            assert!(!headers.contains_key("x-forwarded-prefix"));
-            "preview page"
-        }),
-    );
+    let page = axum::Router::new().fallback(|OriginalUri(uri): OriginalUri, headers: HeaderMap| async move {
+        assert!(!headers.contains_key("x-forwarded-prefix"));
+        if uri.path_and_query().is_some_and(|p| p.as_str() == "//docs/chapter%231%3F%25.html?mode=read") {
+            (Status::OK, "preview page")
+        } else {
+            (Status::NOT_FOUND, "unexpected preview target")
+        }
+    });
     let target_server = tokio::spawn(async move { axum::serve(target, page).await.unwrap() });
     let local = axum::http::Request::builder()
         .method(axum::http::Method::POST)
         .uri("/api/previews")
         .header(header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(format!(
-            r#"{{"sessionId":"ses_direct","url":"http://127.0.0.1:{target_port}/app"}}"#
+            r#"{{"sessionId":"ses_direct","url":"http://127.0.0.1:{target_port}//docs/chapter%231%3F%25.html?mode=read"}}"#
         )))
         .unwrap();
     let created = crate::previews::create(State(app.clone()), local).await.unwrap().0;
     let proxy_url = created["proxyUrl"].as_str().unwrap().to_owned();
+    let request = axum::http::Request::builder().uri(proxy_url.as_str()).body(axum::body::Body::empty()).unwrap();
+    let local_content = super::content(State(app.clone()), request).await;
+    assert_eq!(local_content.status(), Status::OK);
 
     // Observe the headers handed to an admitted saved-backend relay route.
     let router = auth::routes()

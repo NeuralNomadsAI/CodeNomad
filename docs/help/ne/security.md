@@ -9,7 +9,7 @@ CodeNomad पहुँचले OpenCode मार्फत backend host मा 
 | `--password` वा `CODENOMAD_SERVER_PASSWORD` | त्यस backend process को runtime override। हरेक start मा फेरि दिनुपर्छ; स्थायी रूपमा बचत हुँदैन। managed password file override गर्छ। |
 | Settings बाट password | सक्रिय configuration YAML छेउ `auth.json` मा salted scrypt hash बचत गर्छ। runtime override नभएका पछिल्ला start मा प्रयोग हुन्छ। |
 | `--generate-token` | local, one-time bootstrap सक्षम; छापिएको token 60 सेकेन्ड चल्छ। reusable API token वा Remote Control link होइन। |
-| Remote Control pairing | host बाट व्यवस्थित छुट्टै device-cookie authentication; [Remote Control](remote-control.md) हेर्नुहोस्। |
+| उपकरणको जोडा | अन्य उपकरणका लागि अनिवार्य; प्रत्यक्ष HTTPS वा [रिमोट कन्ट्रोल](remote-control.md) मार्फत। |
 
 default username `codenomad` हो। सुरक्षित auth file ले username राख्छ; `--username` मात्र बदल्दा त्यस identity को नाम बदलिँदैन। configured password, bootstrap mode वा स्पष्ट skipped authentication नभए server startup अस्वीकार हुन्छ।
 
@@ -19,9 +19,9 @@ command argument वा shell history मा password राख्नुभन�
 
 1. runtime password override बिना स्थानीय start गर्नुहोस्। पहिले certificate setup नगरी loopback bootstrap का लागि `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` प्रयोग गर्नुहोस्।
 2. backend machine मा छापिएको **Local Connection URL** को `/auth/token` खोलेर `CODENOMAD_BOOTSTRAP_TOKEN:` पछि छापिएको मान बुझाउनुहोस्। त्यो output नबाँड्नुहोस्।
-3. **सेटिङहरू → रिमोट पहुँच → प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत) → सर्भर पासवर्ड** खोल्नुहोस्।
+3. **सेटिङहरू → रिमोट पहुँच → प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत) → सर्भर पासवर्ड (यो कम्प्युटरमा मात्र)** खोल्नुहोस्।
 4. **पासवर्ड सेट गर्नुहोस्** रोजी **नयाँ पासवर्ड** र **पासवर्ड पुष्टि गर्नुहोस्** मा कम्तीमा आठ character भरेर **पासवर्ड बचत गर्नुहोस्**।
-5. अर्को पटक सुरु गर्दा `--generate-token` नराख्नुहोस् र loopback मा बचत गरिएको पासवर्ड प्रयोग गर्नुहोस्। टाढाबाट पहुँच गर्न [विश्वसनीय HTTPS](remote-access.md) कन्फिगर गरी उपकरण जोडी बनाउनुहोस्।
+5. अर्को पटक सुरु गर्दा `--generate-token` नराख्नुहोस् र होस्टको लुपब्याक जडानमा सुरक्षित पासवर्ड प्रयोग गर्नुहोस्।
 
 bootstrap host कै loopback listener बाट मात्र स्वीकार हुन्छ, LAN client वा Remote Control ingress बाट होइन। setup मा default loopback binding राख्नुहोस्। म्याद सकिएको वा प्रयोग भएको token लाई नयाँ bootstrap start चाहिन्छ। persistent password पहिल्यै भए bootstrap session ले **पासवर्ड परिवर्तन गर्नुहोस्** रोज्न दिन्छ।
 
@@ -31,16 +31,16 @@ bootstrap host कै loopback listener बाट मात्र स्वी�
 
 डेस्कटप एपले स्थानीय सर्भर पासवर्डबिना सुरु गरेको भए एपले म्याद सकिएको सेसन त्यहीँ नवीकरण गर्छ। मस्यौदा खुलै रहन्छन् र असफल कार्य दोहोरिँदैनन्। साइन आउट गरेपछि वा सेसन रद्द गरेपछि नवीकरण हुँदैन।
 
-पासवर्डबाट sign-in गर्दा ब्याकएन्डको मेमोरीमा अपारदर्शी सत्र र `codenomad_session` cookie (वा कन्फिगर गरिएको नाम) बन्छ। cookie `HttpOnly`, `SameSite=Lax` र `/` दायराका हुन्छन्। ब्राउजर फेरि खोल्दा पनि cookie सात दिनसम्म रहन्छ; ब्याकएन्ड पुनः सुरु हुँदा मेमोरीका सत्रहरू अमान्य हुन्छन्। माग्दा असफल परिवर्तन फेरि पठाउनुको सट्टा त्यहीँ पुनः प्रमाणीकरण गर्नुहोस्।
+direct sign-in ले opaque in-memory backend session र `codenomad_session` cookie (वा configured नाम) बनाउँछ। cookie `HttpOnly`, `SameSite=Lax`, `/` दायराका र HTTPS बाट जारी हुँदा `Secure` हुन्छन्। ब्राउजर फेरि खोल्दा पनि cookie सात दिनसम्म रहन्छ; backend restart ले in-memory session अमान्य गर्छ। माग्दा असफल परिवर्तन फेरि पठाउनुको सट्टा त्यहीं reauthenticate गर्नुहोस्।
 
-logout ले हालको direct session रद्द गर्छ। host मा password सफलतापूर्वक बदल्दा त्यस प्रयोगकर्ताका सबै direct session, हालको समेत, रद्द हुन्छन्; फेरि sign-in गर्नुहोस्। authenticated request नभएको 24 घण्टा वा सिर्जनादेखि सात दिनमा session म्याद सकिन्छ। सीमा बदल्न backend सुरु गर्नुअघि `CODENOMAD_SESSION_IDLE_SECONDS` र `CODENOMAD_SESSION_ABSOLUTE_SECONDS` धनात्मक पूर्णाङ्क सेकेन्डमा सेट गर्नुहोस्। Remote Control device छुट्टै रद्द गरिन्छन्।
+logout ले हालको स्थानीय सेसन रद्द गर्छ। host मा password सफलतापूर्वक बदल्दा त्यस प्रयोगकर्ताका सबै स्थानीय सेसन, हालको समेत, रद्द हुन्छन्; फेरि sign-in गर्नुहोस्। authenticated request नभएको 24 घण्टा वा सिर्जनादेखि सात दिनमा session म्याद सकिन्छ। सीमा बदल्न backend सुरु गर्नुअघि `CODENOMAD_SESSION_IDLE_SECONDS` र `CODENOMAD_SESSION_ABSOLUTE_SECONDS` धनात्मक पूर्णाङ्क सेकेन्डमा सेट गर्नुहोस्। Remote Control device छुट्टै रद्द गरिन्छन्।
 
-HTTPS listener का लागि जोडी बनाइएको उपकरण चाहिन्छ। ब्राउजरबाट परिवर्तन गर्ने अनुरोधमा मागिएको HTTPS होस्ट र पोर्टसँग मिल्ने `Origin` चाहिन्छ; `Referer` पठाइएको छ भने त्यो पनि मिल्नुपर्छ। [अनुमति प्राप्त ओरिजिनहरू](remote-access.md#upgrading) बाट रिभर्स प्रोक्सी र DNS उपनामका HTTPS होस्टनाम थपिन्छन्। सबैमा उही उपकरण प्रमाणीकरण र होस्टमा सीमित नियमहरू लागू हुन्छन्। फर्वार्डिङ हेडरले अधिकार दिँदैनन्।
+प्रत्यक्ष HTTPS का लागि [जोडी बनाइएको ब्राउजर](remote-control.md#direct-https) चाहिन्छ, र ब्राउजरबाट परिवर्तन गर्दा मिल्ने HTTPS `Origin` हेडर पठाउनुपर्छ। पासवर्ड परिवर्तन, रिमोट कन्ट्रोल व्यवस्थापन, छुट्टै सञ्झ्यालका प्रोक्सी उपकरण र SideCars होस्टको लुपब्याकबाट व्यवस्थापन गरिन्छन्। होस्टको **HTTPS मार्फत SideCars खोल्नुहोस्** सेटिङले प्रत्यक्ष HTTPS बाट जोडी बनाइएका ब्राउजरका लागि SideCars खोल्छ; ती प्रयोगकर्ताले तपाईंका SideCar सेवा प्रयोग गर्न पाउने भए मात्र सक्रिय गर्नुहोस्। जोडी र ओरिजिनको उही जाँच लागू गर्न [रिभर्स प्रोक्सीलाई HTTPS लिस्नरमा जोड्नुहोस्](remote-access.md#upgrading)। फर्वार्डिङ हेडरले अधिकार दिँदैनन्। सर्भर व्यवस्थापन र लगइन विवरण सुरक्षित रूपमा हाल्ने तरिकाका लागि [रिमोट सर्भर बचत](remote-access.md#saved-servers) हेर्नुहोस्।
 
 compromise शङ्का भए:
 
 1. network exposure सीमित गरी host मा नयाँ password सेट, वा runtime secret बदलेर restart गर्नुहोस्।
-2. विद्यमान direct session अमान्य गर्न backend restart गर्नुहोस्।
+2. विद्यमान स्थानीय सेसन अमान्य गर्न backend restart गर्नुहोस्।
 3. **रिमोट कन्ट्रोल → जोडिएका उपकरणहरू** मा अज्ञात device छुट्टै **हटाउनुहोस्**। सम्पूर्ण मार्ग तुरुन्त काट्न Remote Control रोक्नुहोस्।
 4. प्रभावित file, provider account र native OpenCode गतिविधि समीक्षा गर्नुहोस्। पहुँच रोक्नु admitted काम rollback होइन।
 
@@ -48,11 +48,9 @@ compromise शङ्का भए:
 
 ## transport र listener exposure सुरक्षित {#transport}
 
-प्रत्यक्ष रिमोट पहुँचमा विश्वसनीय HTTPS प्रयोग गर्नुहोस्। Rust सर्भरले HTTP का लागि `127.0.0.1` मा सुन्छ। TLS रिभर्स प्रोक्सीमा टर्मिनेट भए [ब्याकएन्ड जडानमा पनि HTTPS प्रयोग गर्नुहोस्](remote-access.md#upgrading)।
+प्रत्यक्ष रिमोट पहुँचका लागि विश्वसनीय HTTPS प्रयोग गर्नुहोस्। साधारण HTTP लुपब्याकमै सीमित छ; LAN वा VPN का क्लाइन्टले HTTPS मार्फत जोडा बनाउँछन्।
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` ले स्थानीय listener मा पासवर्ड प्रमाणीकरण असक्षम गर्छ। HTTPS listener र रिमोट कन्ट्रोलमा अझै जोडी बनाइएको उपकरण चाहिन्छ। स्थानीय listener मा जोडिएको प्रोक्सीले आफ्ना क्लाइन्टलाई पनि त्यो पहुँच दिन्छ।
-
-[TLS प्रक्रिया](remote-access.md#tls) हेर्नुहोस्। प्रमाणित हुन सकेन भने प्रमाणपत्रको नाम, म्याद र CA माथिको विश्वास जाँच्नुहोस्।
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` स्थानीय साइन इन छोड्ने विकल्प हो। प्रत्यक्ष HTTPS र रिमोट कन्ट्रोलका लागि उपकरणको जोडा आवश्यक नै हुन्छ।
 
 **`--dangerously-skip-auth` नदिएसम्म `CODENOMAD_SKIP_AUTH=false` ले authentication सक्षम नै राख्छ।** `1`, `true`, `yes` वा `on` ले authentication bypass सक्षम गर्छन्; ठूला/साना अक्षर र सुरु तथा अन्त्यका whitespace बेवास्ता गरिन्छन्। `0`, `false`, `no`, `off`, खाली वा whitespace मात्र भएको मान र unset variable ले bypass बन्द नै राख्छन्। अन्य कुनै मानले CLI flag भए पनि server सुरु हुन दिँदैन। flag ले मान्य बन्द मानलाई उछिन्छ; [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
 

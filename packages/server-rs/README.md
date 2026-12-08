@@ -12,9 +12,11 @@ Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve` with t
 
 With HTTPS enabled, `--host 0.0.0.0` or `--host ::` listens on all interfaces for the selected address family. `CODENOMAD_LOCKED_HOST` takes precedence over `--host` and `CLI_HOST`. With `--host-from-config` and no address override, a native desktop launch uses `0.0.0.0` for `server.listeningMode: all` in the selected configuration, and `127.0.0.1` otherwise. Only local requests may change the saved listening mode. The HTTPS listener admits paired devices only; `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing. The local URL always points to the HTTP listener on `127.0.0.1`.
 
-`CODENOMAD_ALLOWED_ORIGINS` accepts comma-separated, canonical HTTP(S) origins and refuses invalid entries at startup. Only its HTTPS entries extend the direct listener's accepted `Host` values and, for non-loopback and non-unspecified hosts, its pairing origins. Device authentication and browser source checks use the matched HTTPS origin. A TLS-terminating reverse proxy must preserve the original `Host` and use HTTPS to reach the backend; see the [reverse-proxy example](../../docs/help/en/remote-access.md#upgrading). For generated certificates, use `--tlsSANs` for names or IPs that the proxy verifies.
+`CODENOMAD_ALLOWED_ORIGINS` accepts comma-separated, canonical HTTP(S) origins and refuses invalid entries at startup. Only its HTTPS entries extend the direct listener's accepted `Host` values and, for non-loopback and non-unspecified hosts, its pairing origins. The local status API lists eligible aliases in `directOrigins` for Rune's HTTPS address picker. Device authentication and browser source checks use the matched HTTPS origin. A TLS-terminating reverse proxy must preserve the original `Host` and any `Origin` header and use HTTPS to reach the backend; see the [reverse-proxy example](../../docs/help/en/remote-access.md#upgrading). For generated certificates, use `--tlsSANs` for names or IPs that the proxy verifies.
 
 Use `serve --generate-token` to set up a local password on first launch, or `serve --remote-control` for passwordless headless access through paired devices. Run `codenomad-rs pair` in a terminal on the host for a new one-use link for each additional device.
+
+Use `pair --invite --name <label> [--days N]` to create a one-use tunnel invitation valid for 7 days by default (1–30). `pair --invites` lists invitation dates and use; `pair --revoke-invite <name> [--with-devices]` revokes the invitation and optionally its paired device. Run these commands on the tunnel host as the server user with the same configuration.
 
 `serve` reads `server.opencodeBinary` from the selected profile at startup. A saved custom executable takes precedence over automatic discovery; an empty selection, `opencode` or `opencode2` uses discovery.
 
@@ -47,7 +49,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/memory/` | Agent memory: private Git store, Preferences routes, native tool bridge |
 | `src/extensions/` | Panel extensions; bundled plugin provisioning, readiness, lifecycle |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |
-| `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy (loopback listener only) |
+| `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy on loopback and opted-in direct HTTPS |
 | `src/usage.rs` | Settings › Stats: the service's native aggregate and its display cache in `state.yaml` |
 | `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped plugin RPC |
 | `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |

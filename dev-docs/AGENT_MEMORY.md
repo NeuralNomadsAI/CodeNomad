@@ -105,9 +105,9 @@ the pending journal. Before publication, an atomic `.transaction.json` records
 the intended file operation and its unique transaction ID. A failed commit
 keeps that journal, and later access completes the operation and its commit
 before returning data. Interrupted deletions follow the same roll-forward
-policy. Each accepted write has a commit, including identical content. Recovery
-recognizes the transaction ID and tree at the current commit to avoid duplicate
-history. Corrupt recovery data fails explicitly.
+policy. Each storage write has a commit. Recovery recognizes the transaction ID
+and tree at the current commit to avoid duplicate history. Corrupt recovery data
+fails explicitly.
 
 `memory/lock.ts` atomically publishes a populated `memory.lock/` directory next
 to the repository. Its owner records a nonce, PID, native process-start identity,
@@ -161,8 +161,9 @@ or filesystem errors leave memory unavailable until the storage is repaired.
 `memory/rules.ts` applies duplicate and capacity decisions inside the store's
 locked mutation callback. `MemoryStore.save(namespace, content, sessionId,
 enabled, id?)` checks the current enablement through the supplied synchronous
-callback under that same lock. Successful saves return only `{ id, flagged }`
-after the local commit. The lower-level `mutate` callback remains available to
+callback under that same lock. Successful saves return `{ id, flagged, revision }`
+after a local commit or a verified replay that keeps the committed timestamp.
+The lower-level `mutate` callback remains available to
 owned policy consumers; it receives all stored entries, including flagged ones.
 
 Titles compare after Unicode NFKC normalization, lowercasing, trimming and
@@ -172,7 +173,7 @@ at least four words on each side. `Intl.Segmenter` performs word segmentation
 with a fixed `en` locale; its Unicode segmentation covers mixed-language text.
 Stopwords from all ten UI languages apply together. Tokens must contain a Unicode
 letter, excluding numbers while preserving names such as `node22`. The highest score wins; ties
-resolve by ascending portable entry ID. Each save replaces at most one entry,
+resolve by ascending portable entry ID. A changed save replaces at most one entry,
 preserving its ID and creation time while updating content, time and session.
 
 Explicit-ID edits preserve the selected entry and report `conflict` when
@@ -234,13 +235,19 @@ configuration inside the write lock, together with its merge, for document and
 owner patches.
 
 Reads return content-derived SHA-256 revisions over all entry fields. Explicit-ID
-saves and deletes require the displayed revision; stale or missing entries yield
-`conflict`. Mutations revalidate current session/project ownership under the
-repository lock before publication. Reads, lists and mutation acknowledgements
-revalidate ownership, the resolved namespace and agent enablement after storage
-awaits, including the UI writability probe. Session title preparation also
-revalidates the project identity after its scope reads. Implicit agent saves retain duplicate
-replacement policy. UI entries include freshly computed `flagged` and, when
+saves and deletes require a revision; changing or deleting an entry requires its
+current revision. Mutations revalidate session/project ownership and enablement
+under the repository lock before publication. Saves acknowledge the Git result.
+While the selected entry still has the same content and session provenance, a
+repeat save verifies the committed entry and returns its current committed ID
+and revision without another commit, even if the submitted revision is stale.
+An explicit agent edit targeting a flagged entry returns `conflict` (HTTP 409)
+before Git verification, including a retry of the edit that flagged it. Reads,
+lists and delete acknowledgements revalidate
+ownership, namespace and applicable enablement after storage awaits, including
+the UI writability probe. Session title preparation also revalidates the project
+identity after its scope reads. Implicit agent saves use duplicate replacement
+policy. UI entries include freshly computed `flagged` and, when
 flagged, `warning: suspected_injection`. Agent lists contain safe headers and
 revisions; reads contain safe text; save acknowledgements contain only ID,
 revision and flag. Safe capacity errors include safe titles and a merge-or-delete
@@ -296,8 +303,9 @@ connection and authority checks run again before the input dispatch.
 directory, checks the fresh preference and independently reads both safe scope
 projections. It rechecks session ownership and enablement after the reads.
 Unreadable scopes stay absent; missing folders supply empty title lists.
-Disabled memory reads its preference first, bypasses capability discovery and
-storage, and attempts removal of only `codenomad.memory`. Preparation failures
+Disabled preparation checks the preference before capability discovery and
+storage and attempts removal of only `codenomad.memory`. The native bridge
+verifies ownership before preparation. Preparation failures
 and uncertain instruction puts also attempt removal of that key. Discovery,
 storage and instruction transport failures leave ordinary admission available;
 cancellation, retired connections and Missions authority fences remain blocking.
@@ -323,9 +331,14 @@ counts exclusions and the instructions direct the agent to `list` for all titles
 The native plugin awaits `memory-context` through the authenticated bridge before
 every prompt admission, including children outside the proxy. The bridge applies
 the same capability, ownership, preference and scope projection as direct sends.
+A sole registered backend verifies ownership in the context call. Discovery
+among multiple backends uses ownership probes. The server checks exact opened
+roots before worktree inventory resolution.
 The hook shares the two-second memory budget across discovery, publication and
-cleanup. Tool cancellation propagates through ownership discovery and is checked
-again immediately before dispatch; admitted writes retain transaction recovery.
+cleanup. Content-free warnings distinguish retrieval timeout from instruction
+publication timeout or failure. Tool cancellation propagates through ownership
+discovery and is checked again immediately before dispatch; admitted writes
+retain transaction recovery.
 Each activation owns and disposes its prompt hook with its tool registration.
 An explicit ownership refusal from every live backend clears the named entry and
 leaves unrelated native Locations usable. Missing/ambiguous backends and transport
@@ -490,8 +503,7 @@ npm run typecheck --workspace @neuralnomads/codenomad
 node --import tsx scripts/test-memory-instructions-native.mjs <absolute-opencode-executable>
 node --import tsx --test packages/server/src/opencode/memory/*.test.ts
 node --import tsx --test packages/server/src/workspaces/session-memory-context.test.ts packages/server/src/server/__tests__/session-environment.test.ts packages/server/src/server/routes/mission-input.test.ts packages/server/src/server/routes/mission-lifecycle.test.ts packages/server/src/server/routes/mission-authority-checkpoint.test.ts
-npm run build:memory --workspace @neuralnomads/codenomad
-node --import tsx scripts/test-memory-tool-native.mjs <absolute-opencode-executable>
+npm run test:native:memory-tool -- <absolute-opencode-executable>
 node --import tsx --test packages/ui/tests/browser/agent-memory.test.ts
 npm run test:help
 npm run build:help
@@ -505,12 +517,14 @@ loopback synthetic provider. It checks session-local parent entries, first-call
 child instructions through the awaited hook, resumed-child updates, removal of
 only the memory key and independent mandatory admission refusal with an empty inbox. Its plugin bundle uses
 `packages/server/scripts/native-plugin-build.mjs`.
-The shipped-tool qualification also exercises the real bridge/store projection
+The [shipped-tool qualification](NATIVE_FIXTURES.md#plugins-integrations-and-settings) exercises the Rust bridge and store projection
 before a native child's first model call, title-only safe instructions, removal
 after disable while preserving another key, an unrelated native Location, and
 successful prompt admission with stale-key cleanup during a memory bridge outage.
 It also holds an accepted context request until the native hook's own budget
 admits the prompt, preserving other instruction owners.
+The fixture bundles the shipped hook in a private child environment, then times
+its original bridge call across ten first-child admissions against the two-second budget.
 
 ## Agent conventions
 

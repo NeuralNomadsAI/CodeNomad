@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 De forma predeterminada, `codenomad-rs` sirve el paquete de interfaz WebAssembly desde `public/` junto al binario (o desde `Contents/Resources/public` dentro de un paquete `.app` de macOS). Pasa `--ui-dir <path>` para señalar otro directorio de paquete de interfaz.
 
-1. En el anfitrión, abre la **Local Connection URL** que se muestra en un navegador. Completa la [inicialización por HTTP local](security.md#bootstrap) con el `CODENOMAD_BOOTSTRAP_TOKEN` indicado y guarda una contraseña persistente del servidor.
-2. En los siguientes inicios, omite `--generate-token` o proporciona `CODENOMAD_SERVER_PASSWORD` en cada inicio. Usa la contraseña en el listener HTTP local. Para usar el listener HTTPS, [empareja el dispositivo en su dirección HTTPS](remote-control.md#direct-https).
+1. Abre la **Local Connection URL** indicada en un navegador en el anfitrión. Completa la [inicialización local](security.md) con el `CODENOMAD_BOOTSTRAP_TOKEN` indicado y guarda una contraseña persistente del servidor.
+2. En inicios posteriores, omite `--generate-token`; como alternativa, proporciona `CODENOMAD_SERVER_PASSWORD` en cada inicio.
 3. Usa `codenomad-rs --help` para inspeccionar las opciones del binario instalado.
 
 `codenomad-rs` se ejecuta en primer plano. Cerrar la terminal o enviar Ctrl+C detiene ese backend y su conexión de Control remoto. Para disponibilidad desatendida, ejecuta el mismo comando bajo el gestor de procesos/servicios del sistema operativo con configuración, directorio de trabajo, entorno y política de reinicio explícitos. No pongas secretos en registros de servicio ni en un archivo público de unidad.
@@ -39,7 +39,7 @@ Al iniciar se indican **Local Connection URL** y **Remote Connection URL**. Usa 
 
 HTTPS prefiere el puerto **9898** y HTTP, **9899**. Sin un valor de puerto explícito, un puerto preferido ocupado se sustituye por uno asignado por el sistema operativo. Un puerto explícito distinto de cero no cambia a otro; `0` solicita un puerto asignado por el sistema operativo. Los puertos aceptan enteros de 0 a 65535.
 
-Para exposición de listeners, certificados, VPN/SSH y proxies inversos, usa [Acceso remoto directo](remote-access.md). Para acceso sin puerto entrante, usa [Control remoto](remote-control.md).
+Consulta [Acceso remoto directo](remote-access.md) para configurar la escucha, los certificados y la vinculación de otro dispositivo. Para acceder sin abrir un puerto de entrada, usa el [Control remoto](remote-control.md).
 
 ## Referencia de la CLI pública {#cli-reference}
 
@@ -73,7 +73,10 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; muestra un token de inicialización local de un uso y 60 segundos. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; inicia Control remoto sin necesidad de contraseña. Muestra un enlace de emparejamiento de un solo uso y un código QR cuando la salida estándar está conectada a una terminal. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Muestra un nuevo enlace de emparejamiento de Control remoto y un código QR. Ejecuta el comando en una terminal del equipo donde se ejecuta el servidor, con la misma cuenta de usuario y la misma configuración que `serve`. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; Desactiva la autenticación por contraseña en el listener local. El listener HTTPS y Control remoto siguen requiriendo emparejar el dispositivo. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Muestra un enlace de invitación de un solo uso y un código QR en una terminal. Por defecto: 7 días; intervalo: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | Lista los nombres, las fechas de creación y caducidad, el estado y el último uso de las invitaciones. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoca una invitación. Añade `--with-devices` para revocar también el acceso del dispositivo que se emparejó con ella. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; omite el inicio de sesión en bucle local. HTTPS directo y Control remoto siguen requiriendo la vinculación. Consulta [Seguridad](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` junto al binario (o `Contents/Resources/public` en un paquete `.app` de macOS); un valor explícito sirve ese paquete de interfaz WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aceptadas por compatibilidad de CLI; `codenomad-rs` sirve directamente su interfaz integrada o la indicada en `--ui-dir`. |
@@ -88,7 +91,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `CODENOMAD_REMOTE_CONTROL_API` | Sin definir: API alojada de OpenTunnel. Establece un origen `http`/`https` para un despliegue de relé autoalojado. |
 | `CODENOMAD_REMOTE_CONTROL` | Sin definir: los usuarios pueden iniciar el control remoto. `disabled`: desactivado por un administrador ([política](remote-control.md#administrator-policy)); sin definir o vacía no aplica ninguna política, cualquier otro valor (incluidos espacios) impide el inicio. |
 | `CODENOMAD_LOCKED_HOST` | Sin definir o vacía: se aplica `--host`; solo espacios impide el inicio. Una dirección IP: el servidor escucha en ella sin importar `--host`, `CLI_HOST` ni el interruptor de escucha ([política](remote-access.md#administrator-policy)). |
-| `CODENOMAD_ALLOWED_ORIGINS` | Orígenes HTTP(S) exactos separados por comas; las entradas no válidas impiden el inicio. Las entradas HTTPS añaden hosts de HTTPS directo y orígenes aptos para emparejar. Las entradas HTTP no conceden acceso en el servidor Rust. Consulta [Orígenes permitidos](remote-access.md#upgrading). |
+| `CODENOMAD_ALLOWED_ORIGINS` | Orígenes HTTP(S) exactos separados por comas; las entradas no válidas impiden el inicio. Solo las entradas HTTPS aptas añaden direcciones de vinculación. Consulta [Orígenes permitidos](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Enteros positivos en segundos para la caducidad de sesiones directas (valores predeterminados: `86400` por inactividad, `604800` absoluto). |
 | `NODE_EXTRA_CA_CERTS` | Archivo CA PEM adicional opcional cargado para la verificación HTTPS ascendente de SideCars y pasado al iniciar un daemon OpenCode ausente. No cambia un daemon ya en ejecución. |
 

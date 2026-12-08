@@ -161,6 +161,10 @@ impl Harness {
                 git_fixture(&root, &["worktree", "add", "--quiet", "--detach", checkout.to_str().unwrap()]).await;
             }
         }
+        Self::attach(dir, root, linked).await
+    }
+
+    async fn attach(dir: TempDir, root: PathBuf, linked: Option<PathBuf>) -> Self {
         let session_dir = linked.clone().unwrap_or_else(|| root.clone());
         let trace = Arc::new(Mutex::new(Vec::new()));
         let fixture = Arc::new(Fixture {
@@ -241,6 +245,185 @@ impl Harness {
     }
 }
 
+pub(super) async fn assert_warm_git_fallback(
+    scope: &Path,
+    opened: &Path,
+    inside: &Path,
+    linked: &Path,
+    git_available: bool,
+    expected_event_ownership: EventOwnership,
+) {
+    let h = Harness::attach(TempDir(scope.to_path_buf()), opened.to_path_buf(), Some(linked.to_path_buf())).await;
+    let response = list(State(h.app.clone()), Path(h.id.to_string()), Ok(Query(Input { fresh: None }))).await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    let mut root = json!({"slug": "root", "kind": "root", "directory": opened, "serviceDirectory": opened});
+    let expected = if git_available {
+        json!({"isGitRepo": false, "worktrees": [root]})
+    } else {
+        root["directoryOnly"] = json!(true);
+        json!({"gitAvailable": false, "worktrees": [root]})
+    };
+    assert_eq!(body, expected, "display uses the root fallback");
+    assert!(is_inventory_warm(&h.app, &h.ws));
+
+    let (opened, inside, linked) = (opened.to_str().unwrap(), inside.to_str().unwrap(), linked.to_str().unwrap());
+    let resolve = |directory, strict| ownership::resolve_checked(&h.app, &h.ws, directory, strict);
+    assert!(resolve(opened, true).await.unwrap().is_some(), "the exact opened root remains owned");
+    if git_available {
+        assert!(
+            resolve(inside, false).await.unwrap().is_some(),
+            "the display fallback keeps descendant browsing usable"
+        );
+        assert!(resolve(linked, false).await.unwrap().is_none());
+    } else {
+        assert!(resolve(linked, false).await.is_err(), "directory-only fallback refuses linked checkout requests");
+    }
+    assert!(resolve(inside, true).await.is_err(), "strict ownership must distrust the warm fallback");
+    assert!(resolve(linked, true).await.is_err());
+    let endpoint = h.app.native.endpoint().unwrap();
+    assert_eq!(
+        event_ownership(&h.app, &h.ws, &endpoint, linked).await,
+        expected_event_ownership,
+        "the warm display fallback must not confer linked checkout ownership for events"
+    );
+}
+
+#[tokio::test]
+async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("memory-exact-root", true, false).await;
+    let mut root = h.ws.clone();
+    root.path = dunce::canonicalize(&root.path).unwrap();
+    let mut nested = root.clone();
+    nested.id = Uuid::new_v4();
+    nested.path = root.path.join("sub");
+    std::fs::create_dir(&nested.path).unwrap();
+    nested.location = json!({"directory": nested.path});
+
+    for workspaces in [vec![nested.clone(), root.clone()], vec![root, nested]] {
+        h.app.inner.lock().unwrap().workspaces = workspaces;
+        let response = REQUEST
+            .scope(("memory-root", h.trace.clone()), crate::memory::bridge(&h.app, "memory-probe", "ses_linked", None))
+            .await
+            .unwrap();
+        assert_eq!(response.0["result"]["available"], true);
+    }
+    assert_eq!(h.git_runs("memory-root"), 0);
+    assert_eq!(h.native_calls("native GET /api/worktree"), 0);
+    assert_eq!(h.native_calls("native POST /api/worktree/refresh"), 0);
+}
+
+#[tokio::test]
+async fn memory_context_rejects_closed_workspace_before_capability_or_storage() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("memory-context-closed", false, false).await;
+    std::fs::write(h._dir.0.join("config.yaml"), "server:\n  memoryEnabled: true\n").unwrap();
+    // Keep capability discovery cold, so it would be visible to the native fixture.
+    h.app.inner.lock().unwrap().generation = u64::MAX;
+    let saved = crate::memory::bridge(
+        &h.app,
+        "memory-input",
+        "ses_linked",
+        Some(json!({
+            "action": "save", "scope": "global",
+            "content": {"title": "Pending deletion", "type": "fact", "text": "Test memory."}
+        })),
+    )
+    .await
+    .unwrap();
+    // A storage read would recover this admitted delete.
+    let file = format!("global/{}.md", saved.0["result"]["id"].as_str().unwrap());
+    let memory = h._dir.0.join("memory");
+    let journal = memory.join(".transaction.json");
+    let pending = json!({"version": 1, "id": Uuid::new_v4(), "file": file, "content": null}).to_string();
+    std::fs::write(&journal, &pending).unwrap();
+    h.app.inner.lock().unwrap().workspaces.clear();
+
+    let (status, Json(body)) = crate::memory::bridge(&h.app, "memory-context", "ses_linked", None).await.unwrap_err();
+    assert_eq!(status, Status::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid");
+    assert_eq!(h.native_calls("native GET /openapi.json"), 0);
+    assert_eq!(std::fs::read_to_string(journal).unwrap(), pending);
+    assert!(memory.join(file).exists());
+}
+
+#[tokio::test]
+#[cfg(any(unix, windows))]
+async fn memory_linked_directory_is_resolved_again_after_the_git_directory_check() {
+    use crate::worktrees::fence_test_trace::{AFTER_SHARED_DIRECTORY, Pause};
+    use tokio::sync::Semaphore;
+
+    fn link_directory(link: &Path, target: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // A directory junction needs no Windows symlink privilege.
+            let created = std::process::Command::new("cmd.exe")
+                .creation_flags(0x0800_0000)
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+        }
+    }
+
+    fn unlink_directory(alias: &Path) {
+        #[cfg(unix)]
+        std::fs::remove_file(alias).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(alias).unwrap();
+    }
+
+    async fn assert_retarget_refused(h: &Harness, initial: &Path, destination: &Path) {
+        let alias = h._dir.0.join("alias");
+        link_directory(&alias, initial);
+        let directory = alias.to_str().unwrap();
+        assert!(ownership::resolve_session_directory(&h.app, directory).await.is_some());
+
+        let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
+        let check =
+            AFTER_SHARED_DIRECTORY.scope(pause.clone(), ownership::resolve_session_directory(&h.app, directory));
+        let retarget = async {
+            tokio::time::timeout(Duration::from_secs(10), pause.reached.acquire()).await.unwrap().unwrap().forget();
+            unlink_directory(&alias);
+            link_directory(&alias, destination);
+            pause.release.add_permits(1);
+        };
+        let (owned, ()) = tokio::join!(check, retarget);
+        unlink_directory(&alias);
+        assert!(owned.is_none(), "retargeted alias to {destination:?} was authorized: {owned:?}");
+    }
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("memory-retarget-directory", true, true).await;
+    let linked = h.linked.as_deref().unwrap();
+    let outside = TempDir(crate::shared::test_dir("memory-retarget-outside"));
+    assert!(!crate::files::paths::under(&h.app.scope, &outside.0));
+    assert_retarget_refused(&h, linked, &outside.0).await;
+
+    // The first workspace projects only `narrow`. The second used to see the
+    // original location under its root and skip checking the destination's Git repository.
+    let mut first = h.ws.clone();
+    first.id = Uuid::new_v4();
+    first.path = h.ws.path.join("narrow");
+    first.location = json!({"directory": first.path});
+    let initial = h.ws.path.join("initial");
+    let foreign = linked.join("foreign");
+    for path in [&first.path, &linked.join("narrow"), &initial, &foreign] {
+        std::fs::create_dir(path).unwrap();
+    }
+    git_fixture(&foreign, &["init", "--quiet"]).await;
+    assert!(crate::files::paths::under(&h.app.scope, &foreign));
+    h.app.inner.lock().unwrap().workspaces = vec![first, h.ws.clone()];
+    assert_retarget_refused(&h, &initial, &foreign).await;
+}
+
 #[tokio::test]
 async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     let _git = crate::git::test_git_serial().await;
@@ -255,6 +438,13 @@ async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     assert_eq!(res, Some(true), "non-Git folder must be recognized as directory-only");
     assert_eq!(non_git.git_runs("root-only"), 1, "non-Git root_only must run through git::run semaphore");
     assert_eq!(non_git.rev_parse_runs("root-only"), 1);
+
+    let child = non_git.ws.path.join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(non_git.ws.path.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let resolve = |strict| ownership::resolve_checked(&non_git.app, &non_git.ws, child.to_str().unwrap(), strict);
+    assert!(resolve(false).await.unwrap().is_some(), "Git with a stray HEAD still permits non-Git browsing");
+    assert!(resolve(true).await.is_err(), "a stray HEAD prevents strict proof that the folder is non-Git");
 
     // Broken gitfile ("fatal: not a git repository: ..."): display list falls back to isGitRepo=false
     // (TS native-worktree-fallback.test.ts), while authority checks fail closed (503) and strict

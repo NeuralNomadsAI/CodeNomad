@@ -44,7 +44,7 @@ codenomad-rs serve --generate-token
 | Einstellungen und Desktop-Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen im Browser | Eingebettete Einstellungen; nur auf dem Host verfügbare Desktop-Steuerung nicht verfügbar |
 | Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
 | Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
-| Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Server-Passwortsitzung | Integrierter QR-Scanner oder Kopplungslink (Fernsteuerung) oder vertrauenswürdige HTTPS-Passwortanmeldung |
+| Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Passwort über Loopback auf dem Host; [direkte HTTPS-Kopplung](remote-control.md#direct-https) von anderen Geräten | [Kopplung per Link oder QR-Code](mobile.md#connect) über Fernsteuerung oder direktes HTTPS |
 | Installation und Updates | Native App mit signierten In-App-Updates | Bereitgestellt durch `codenomad-rs`; Browser-PWA optional über vertrauenswürdiges HTTPS | Signierte Android-`arm64`-APK mit In-App-Updates über **Installieren und neu starten** oder mobiler Browser/PWA |
 
 Die genauen Grenzen erläutern [Browser-Vorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [Mobil/PWA](mobile.md). Das Verbinden von einem anderen Gerät macht dessen Dateisystem nicht zum Server-Arbeitsbereich.

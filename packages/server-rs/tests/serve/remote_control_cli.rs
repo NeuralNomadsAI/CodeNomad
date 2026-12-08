@@ -55,11 +55,27 @@ async fn cli_remote_control_parses_strict_switch_and_pair_config() {
     .await;
     refused(command(&root).args(["pair", "--config"]), "option '--config <value>' argument missing").await;
     refused(command(&root).args(["pair", "--remote-control"]), "unknown option '--remote-control'").await;
-    refused(
-        command(&root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").args(["pair"]),
-        "pair command is unavailable in a bench launch",
-    )
-    .await;
+    for args in [
+        &["pair"][..],
+        &["pair", "--invite", "--name", "Ada"],
+        &["pair", "--invites"],
+        &["pair", "--revoke-invite", "Ada", "--with-devices"],
+    ] {
+        refused(
+            command(&root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").args(args),
+            "pair command is unavailable in a bench launch",
+        )
+        .await;
+    }
+    for (args, reason) in [
+        (&["pair", "--invite"][..], "--invite requires --name"),
+        (&["pair", "--invite", "--name", "Ada", "--days", "0"], "--days must be"),
+        (&["pair", "--invite", "--name", "Ada", "--days", "31"], "--days must be"),
+        (&["pair", "--invites", "--with-devices"], "Use --revoke-invite"),
+        (&["pair", "--invites", "--revoke-invite", "Ada"], "Use --revoke-invite"),
+    ] {
+        refused(command(&root).args(args), reason).await;
+    }
     refused(
         command(&root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").env("CLI_REMOTE_CONTROL", "on").arg("serve"),
         "No server password configured",
@@ -137,12 +153,18 @@ async fn allowed_origins_use_direct_https_admission_and_pairing() {
     let args = ["serve", "--generate-token"].into_iter().chain(LISTEN.iter().copied()).collect::<Vec<_>>();
     let root = scratch("allowed-origins");
     fs::create_dir_all(root.join("config")).unwrap();
+    let sidecar_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sidecar_port = sidecar_listener.local_addr().unwrap().port();
+    let sidecar_server = tokio::spawn(async move {
+        let routes = axum::Router::new().route("/", axum::routing::get(|| async { "docs sidecar" }));
+        axum::serve(sidecar_listener, routes).await.unwrap();
+    });
     // The test only sends WebSocket control frames, so the provider is never contacted.
-    fs::write(
-        root.join("config/config.yaml"),
-        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: gemini-live\n",
-    )
-    .unwrap();
+    let config_file = root.join("config/config.yaml");
+    let config = format!(
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: gemini-live\n  sidecars:\n    - {{ id: docs, name: Docs, kind: port, port: {sidecar_port}, insecure: true }}\n"
+    );
+    fs::write(&config_file, &config).unwrap();
     let mut server = Server::start_with(root, Path::new(EXE), &args, |command| {
         command
             .env("CODENOMAD_NATIVE_PARENT", "1")
@@ -222,7 +244,17 @@ async fn allowed_origins_use_direct_https_admission_and_pairing() {
         assert_eq!(status.json::<Value>().await.unwrap()["authenticated"], expected, "{host}");
     }
     let meta = get("/api/meta", HOST).header("cookie", cookie).send().await.unwrap();
-    assert_eq!(meta.json::<Value>().await.unwrap()["localRequest"], false);
+    let meta = meta.json::<Value>().await.unwrap();
+    assert_eq!(meta["localRequest"], false);
+    assert_eq!(meta["sidecarsAllowed"], false);
+    let sidecar = || get("/sidecars/docs/", HOST).header("cookie", cookie).header("origin", ALIAS);
+    assert_eq!(sidecar().send().await.unwrap().status(), 404);
+    fs::write(&config_file, format!("{config}  sidecarsOverDirectHttps: true\n")).unwrap();
+    let meta = get("/api/meta", HOST).header("cookie", cookie).send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(meta["sidecarsAllowed"], true);
+    assert_eq!(sidecar().send().await.unwrap().text().await.unwrap(), "docs sidecar");
+    assert_eq!(get("/sidecars/docs/", HOST).header("origin", ALIAS).send().await.unwrap().status(), 404);
+    sidecar_server.abort();
     let host_only = post(pairings, HOST).header("cookie", cookie).header("origin", ALIAS).send().await.unwrap();
     assert_eq!(host_only.status(), 404);
 

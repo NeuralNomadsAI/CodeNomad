@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 By default, `codenomad-rs` serves the WebAssembly UI bundle from `public/` beside the binary (or `Contents/Resources/public` inside a macOS `.app` bundle). Pass `--ui-dir <path>` to point to another UI bundle directory.
 
-1. On the host, open the printed **Local Connection URL** in a browser. Complete [local HTTP bootstrap](security.md#bootstrap) with the printed `CODENOMAD_BOOTSTRAP_TOKEN`, then save a persistent server password.
-2. On subsequent starts, omit `--generate-token`; alternatively supply `CODENOMAD_SERVER_PASSWORD` on every start. Use the password on the local HTTP listener. For the HTTPS listener, [pair the device on its HTTPS address](remote-control.md#direct-https).
+1. Open the printed **Local Connection URL** on the host. Complete [local bootstrap](security.md) with the printed `CODENOMAD_BOOTSTRAP_TOKEN`, then save a persistent server password.
+2. On subsequent starts, omit `--generate-token`; alternatively supply `CODENOMAD_SERVER_PASSWORD` on every start.
 3. Use `codenomad-rs --help` to inspect the installed binary's options.
 
 `codenomad-rs` runs in the foreground. Closing the terminal or sending Ctrl+C stops that backend and its Remote Control connection. For unattended availability, run the same command under your OS process/service manager with explicit configuration, working directory, environment and restart policy. Do not put secrets in service logs or a public unit file.
@@ -39,7 +39,7 @@ Startup prints **Local Connection URL** and **Remote Connection URL**. Use the p
 
 HTTPS prefers port **9898** and HTTP prefers **9899**. With no port override, an occupied preferred port falls back to an OS-assigned port. An explicit nonzero port does not fall back; `0` requests an OS-assigned port. Ports accept integers from 0 through 65535.
 
-For listener exposure, certificates, VPN/SSH and reverse proxies, use [Direct remote access](remote-access.md). For access without an inbound port, use [Remote Control](remote-control.md).
+For listener exposure, certificates and pairing on another device, use [Direct remote access](remote-access.md). For access without an inbound port, use [Remote Control](remote-control.md).
 
 ## Public CLI reference {#cli-reference}
 
@@ -73,7 +73,10 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; print a one-use, 60-second local bootstrap token. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; start Remote Control without requiring a password. Prints a one-use pairing link and QR code when stdout is a terminal. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Print a fresh Remote Control pairing link and QR code in a terminal on the running server's host, as its user. Use the same configuration as `serve`. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; Disables password authentication on the local listener. The HTTPS listener and Remote Control still require device pairing. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Print a one-use invitation link and QR code in a terminal. Default: 7 days; range: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | List invitation names, creation and expiry dates, use status, and last use. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoke an invitation. Add `--with-devices` to also revoke the device it paired. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; skips loopback sign-in. Direct HTTPS and Remote Control still require device pairing. See [Security](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` beside the binary (or `Contents/Resources/public` in a macOS `.app` bundle); an explicit override serves that WebAssembly UI bundle. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Accepted for CLI compatibility; `codenomad-rs` serves its bundled or `--ui-dir` UI directly. |
@@ -88,7 +91,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `CODENOMAD_REMOTE_CONTROL_API` | Unset: hosted OpenTunnel API. Set an `http`/`https` origin for a self-hosted relay deployment. |
 | `CODENOMAD_REMOTE_CONTROL` | Unset: users may start Remote Control. `disabled`: turned off by an administrator ([policy](remote-control.md#administrator-policy)); unset or empty means no policy, any other value (spaces included) refuses startup. |
 | `CODENOMAD_LOCKED_HOST` | Unset or empty: `--host` applies; spaces only refuse startup. An IP address: the server listens there whatever `--host`, `CLI_HOST` or the listening switch request ([policy](remote-access.md#administrator-policy)). |
-| `CODENOMAD_ALLOWED_ORIGINS` | Comma-separated exact HTTP(S) origins; invalid entries prevent startup. HTTPS entries add direct HTTPS hosts and eligible pairing origins. HTTP entries confer no access in the Rust server. See [Allowed origins](remote-access.md#upgrading). |
+| `CODENOMAD_ALLOWED_ORIGINS` | Comma-separated exact HTTP(S) origins; invalid entries prevent startup. Only eligible HTTPS entries enable additional pairing addresses. See [Allowed origins](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Positive integers in seconds for direct session expiration (defaults: `86400` idle, `604800` absolute). |
 | `NODE_EXTRA_CA_CERTS` | Optional additional PEM CA file loaded for SideCar upstream HTTPS verification and passed when starting a missing OpenCode daemon. Does not change an already running daemon. |
 

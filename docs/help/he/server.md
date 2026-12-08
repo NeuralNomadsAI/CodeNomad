@@ -25,8 +25,8 @@ codenomad-rs serve --generate-token
 
 כברירת מחדל, `codenomad-rs` מגיש את חבילת הממשק ב־WebAssembly מתוך `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בתוך חבילת `.app` ב־macOS). העבירו `--ui-dir <path>` כדי להצביע על תיקיית חבילת ממשק אחרת.
 
-1. במארח, פתחו בדפדפן את **Local Connection URL** המודפס. השלימו את [האתחול ב־HTTP מקומי](security.md#bootstrap) באמצעות `CODENOMAD_BOOTSTRAP_TOKEN` המודפס, ואז שמרו סיסמת שרת קבועה.
-2. בהפעלות הבאות השמיטו `--generate-token`, או ספקו `CODENOMAD_SERVER_PASSWORD` בכל הפעלה. השתמשו בסיסמה במאזין ה־HTTP המקומי. כדי להשתמש במאזין ה־HTTPS, [צמדו את המכשיר בכתובת ה־HTTPS שלו](remote-control.md#direct-https).
+1. פתחו בדפדפן במארח את **Local Connection URL** המודפס. השלימו [אתחול מקומי](security.md) באמצעות `CODENOMAD_BOOTSTRAP_TOKEN` המודפס, ואז שמרו סיסמת שרת קבועה.
+2. בהפעלות הבאות השמיטו `--generate-token`; לחלופין, ספקו `CODENOMAD_SERVER_PASSWORD` בכל הפעלה.
 3. השתמשו ב־`codenomad-rs --help` לעיון באפשרויות של קובץ ההרצה המותקן.
 
 `codenomad-rs` פועל בחזית. סגירת המסוף או שליחת Ctrl+C עוצרות את שרת הקצה הזה ואת חיבור השליטה מרחוק שלו. לזמינות ללא השגחה, הריצו אותה פקודה במנהל תהליכים/שירותים של מערכת ההפעלה עם תצורה, תיקיית עבודה, סביבה ומדיניות הפעלה מחדש מפורשות. אל תכניסו סודות ליומני שירות או לקובץ יחידת שירות ציבורי.
@@ -39,7 +39,7 @@ codenomad-rs serve --generate-token
 
 HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דריסת יציאה, אם היציאה המועדפת תפוסה נבחרת יציאה שמערכת ההפעלה מקצה. יציאה מפורשת שאינה אפס אינה עוברת לחלופה; `0` מבקש יציאה בהקצאת מערכת ההפעלה. יציאות מקבלות מספרים שלמים מ־0 עד 65535.
 
-לחשיפת מאזין, תעודות, VPN/SSH ומתווכים הפוכים, ראו [גישה ישירה מרחוק](remote-access.md). לגישה ללא יציאה נכנסת, השתמשו ב־[שליטה מרחוק](remote-control.md).
+ראו [גישה ישירה מרחוק](remote-access.md) לגבי האזנה, תעודות וצימוד מכשיר אחר. לגישה בלי לפתוח יציאה לחיבורים נכנסים, השתמשו ב[שליטה מרחוק](remote-control.md).
 
 ## מדריך CLI ציבורי {#cli-reference}
 
@@ -73,7 +73,10 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; מדפיס אסימון אתחול מקומי לשימוש יחיד, ל־60 שניות. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; מפעיל שליטה מרחוק ללא צורך בסיסמה. מציג קישור צימוד חד־פעמי וקוד QR כאשר הפלט הסטנדרטי מחובר למסוף. |
 | `pair [--config <path>]` | `CLI_CONFIG` | מציג קישור צימוד חדש לשליטה מרחוק וקוד QR. הריצו את הפקודה במסוף במארח שבו השרת פועל, באותו חשבון משתמש ועם אותה תצורה כמו `serve`. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; משבית אימות סיסמה במאזין המקומי. מאזין ה־HTTPS ושליטה מרחוק עדיין דורשים צימוד מכשיר. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מציג במסוף קישור להזמנה חד־פעמית וקוד QR. ברירת מחדל: 7 ימים; טווח: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | מציג את שמות ההזמנות, תאריכי היצירה והתפוגה, מצב השימוש והשימוש האחרון. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | מבטל הזמנה. הוסיפו `--with-devices` כדי לבטל גם את הגישה של המכשיר שצומד באמצעותה. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; מדלג על כניסה בלולאה המקומית. HTTPS ישיר ושליטה מרחוק דורשים צימוד. ראו [אבטחה](security.md). |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בחבילת `.app` ב־macOS); דריסה מפורשת מגישה את חבילת הממשק הזו ב־WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים לצורך תאימות CLI; `codenomad-rs` מגיש ישירות את הממשק המצורף שלו או את `--ui-dir`. |
@@ -88,7 +91,7 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `CODENOMAD_REMOTE_CONTROL_API` | לא מוגדר: API של OpenTunnel המתארח בשירות. הגדירו מקור `http`/`https` לפריסת ממסר באירוח עצמי. |
 | `CODENOMAD_REMOTE_CONTROL` | לא מוגדר: משתמשים יכולים להפעיל שליטה מרחוק. `disabled`: כובתה על ידי מנהל מערכת ([מדיניות](remote-control.md#administrator-policy)); ללא הגדרה או ריק: אין מדיניות, כל ערך אחר (כולל רווחים) מונע הפעלה. |
 | `CODENOMAD_LOCKED_HOST` | לא מוגדר או ריק: `--host` חל; רווחים בלבד מונעים הפעלה. כתובת IP: השרת מאזין בה, ללא קשר ל־`--host`, ל־`CLI_HOST` או למתג ההאזנה ([מדיניות](remote-access.md#administrator-policy)). |
-| `CODENOMAD_ALLOWED_ORIGINS` | מקורות HTTP(S) מדויקים המופרדים בפסיקים; ערכים שגויים מונעים הפעלה. ערכי HTTPS מוסיפים מארחים לגישה דרך HTTPS ישיר ומקורות זכאים לצימוד. ערכי HTTP אינם מקנים גישה בשרת Rust. ראו [מקורות מורשים](remote-access.md#upgrading). |
+| `CODENOMAD_ALLOWED_ORIGINS` | מקורות HTTP(S) מדויקים המופרדים בפסיקים; ערכים שגויים מונעים הפעלה. רק ערכי HTTPS מתאימים מוסיפים כתובות לצימוד. ראו [מקורות מורשים](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | מספרים שלמים חיוביים בשניות לתפוגת סשן ישיר (ברירת מחדל: `86400` בחוסר פעילות, `604800` מוחלט). |
 | `NODE_EXTRA_CA_CERTS` | קובץ CA נוסף אופציונלי ב־PEM הנטען לאימות HTTPS מול שרתי יעד של SideCar ומועבר כשמפעילים דמון OpenCode חסר. אינו משנה דמון שכבר פועל. |
 

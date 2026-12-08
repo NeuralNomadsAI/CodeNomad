@@ -507,6 +507,30 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
     resolve_checked(app, w, directory, false).await.ok().flatten()
 }
 
+/// Memory needs the authorized directory, so an exact opened root needs no checkout lookup.
+pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
+    let workspaces = app.inner.lock().unwrap().workspaces.clone();
+    if workspaces.is_empty() {
+        return None;
+    }
+    if crate::files::paths::local_absolute(directory)
+        && let Ok(path) = crate::bench::checked_fixture_path(Path::new(directory)).and_then(dunce::canonicalize)
+        && crate::files::paths::under(&app.scope, &path)
+        && workspaces.iter().any(|w| w.path == path && app.workspace(&w.id.to_string()).is_ok())
+    {
+        return Some(path.to_string_lossy().into_owned());
+    }
+
+    for w in workspaces {
+        if let Some(owned) = resolve(app, &w, directory).await
+            && app.workspace(&w.id.to_string()).is_ok()
+        {
+            return Some(owned.directory);
+        }
+    }
+    None
+}
+
 /// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered
 /// worktree inventory (`ReadMode::Registered`) without triggering full `git worktree list` scans.
 pub async fn resolve_registered(app: &App, w: &Workspace, directory: &str) -> Option<Owned> {

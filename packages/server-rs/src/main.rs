@@ -67,8 +67,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
             Ok(host::cli::Command::Serve(launch)) => *launch,
-            Ok(host::cli::Command::Pair(location)) => {
-                if let Err(message) = remote_control::cli_pair::command(&location).await {
+            Ok(host::cli::Command::Pair(location, operation)) => {
+                if let Err(message) = remote_control::cli_pair::command(&location, operation).await {
                     eprintln!("error: {message}");
                     std::process::exit(1);
                 }
@@ -250,6 +250,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     let remote_router = routes
         .clone()
         .merge(auth::remote_routes())
+        .merge(sidecars::proxy::routes(Arc::new(host::ui::Source::Absent)))
         .fallback(|| async { unavailable() })
         .layer(from_fn(panic_guard::catch))
         .layer(from_fn_with_state((state.clone(), launch.ui.remote_bundle()), auth::remote::admit))

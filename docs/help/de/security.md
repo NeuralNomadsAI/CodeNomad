@@ -9,7 +9,7 @@ Zugriff auf CodeNomad kann über OpenCode Arbeit auf dem Backend-Host ausführen
 | `--password` oder `CODENOMAD_SERVER_PASSWORD` | Laufzeitüberschreibung für diesen Backend-Prozess. Bei jedem Start erneut nötig; nicht gespeichert. Übersteuert die verwaltete Passwortdatei. |
 | In Einstellungen gesetztes Passwort | Speichert einen gesalzenen scrypt-Hash in `auth.json` neben der aktiven Konfigurations-YAML. Bei späteren Starts ohne Laufzeitüberschreibung verwendet. |
 | `--generate-token` | Aktiviert lokale einmalige Ersteinrichtung; ausgegebenes Token gilt 60 Sekunden. Kein wiederverwendbares API-Token und kein Fernsteuerungslink. |
-| Fernsteuerungskopplung | Separate Geräte-Cookie-Authentifizierung, vom Host verwaltet; siehe [Fernsteuerung](remote-control.md). |
+| Gerätekopplung | Für andere Geräte erforderlich, direkt über HTTPS oder per [Fernsteuerung](remote-control.md). |
 
 Standardbenutzername ist `codenomad`. Eine gespeicherte Auth-Datei behält ihren Benutzernamen; nur `--username` zu ändern benennt diese gespeicherte Identität nicht um. Ohne konfiguriertes Passwort, Ersteinrichtungsmodus oder ausdrücklich übersprungene Authentifizierung verweigert der Server den Start.
 
@@ -19,9 +19,9 @@ Bevorzugen Sie geschützte Umgebungs-/Dienstgeheimnisse gegenüber Passwörtern 
 
 1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. Öffnen Sie auf dem Backend-Rechner `/auth/token` an der ausgegebenen **Local Connection URL** und übermitteln Sie den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Teilen Sie diese Ausgabe nicht.
-3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Server-Passwort**.
+3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Serverpasswort (nur auf diesem Computer)**.
 4. Wählen Sie **Passwort festlegen**, füllen Sie **Neues Passwort** und **Passwort bestätigen** mit mindestens acht Zeichen aus und wählen Sie **Passwort speichern**.
-5. Lassen Sie beim nächsten Start `--generate-token` weg und verwenden Sie auf Loopback das gespeicherte Passwort. Richten Sie für Fernzugriff [vertrauenswürdiges HTTPS](remote-access.md) ein und koppeln Sie das Gerät.
+5. Lassen Sie beim nächsten Start `--generate-token` weg und verwenden Sie das gespeicherte Passwort über die Loopback-Verbindung des Hosts.
 
 Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nicht von LAN-Clients oder Fernsteuerungseingängen. Behalten Sie dafür die standardmäßige Loopback-Bindung. Ein abgelaufenes/verbrauchtes Token erfordert einen neuen Ersteinrichtungsstart. Existiert bereits ein dauerhaftes Passwort, erlaubt die Ersteinrichtungssitzung stattdessen **Passwort ändern**.
 
@@ -31,11 +31,11 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 Wenn die Desktop-App den lokalen Server ohne Passwort gestartet hat, erneuert die App eine abgelaufene Sitzung direkt. Entwürfe bleiben geöffnet und fehlgeschlagene Aktionen werden nicht wiederholt. Abmelden oder Widerrufen verhindert die Erneuerung.
 
-Die Anmeldung mit Passwort erzeugt eine undurchsichtige Backend-Sitzung im Arbeitsspeicher und ein `codenomad_session`-Cookie (oder den konfigurierten Cookie-Namen). Cookies sind `HttpOnly`, `SameSite=Lax` und auf `/` begrenzt. Das Cookie bleibt auch nach einem Browser-Neustart sieben Tage gespeichert; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle neu, statt fehlgeschlagene Änderungen erneut zu senden.
+Direkte Anmeldung erzeugt eine undurchsichtige Backend-Sitzung im Arbeitsspeicher und ein `codenomad_session`-Cookie (oder den konfigurierten Cookie-Namen). Cookies sind `HttpOnly`, `SameSite=Lax`, auf `/` begrenzt und bei Ausgabe über HTTPS als `Secure` markiert. Das Cookie bleibt auch nach einem Browser-Neustart sieben Tage gespeichert; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle neu, statt fehlgeschlagene Änderungen erneut zu senden.
 
-Abmelden widerruft die aktuelle direkte Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle direkten Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
+Abmelden widerruft die aktuelle lokale Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
 
-Der HTTPS-Listener verlangt ein gekoppeltes Gerät. Schreibende Browseranfragen erfordern einen `Origin`, der zu HTTPS-Host und Port der Anfrage passt; ein mitgesendeter `Referer` muss bei solchen Anfragen ebenfalls passen. Mit [Erlaubte Ursprünge](remote-access.md#upgrading) fügen Sie HTTPS-Hostnamen für Reverse-Proxys und DNS-Aliasse hinzu. Für alle gelten dieselbe Geräteauthentifizierung und dieselben Beschränkungen für Host-Funktionen. Weiterleitungsheader verleihen keine Rechte.
+Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-https). Änderungen aus dem Browser erfordern den passenden HTTPS-`Origin`. Passwortänderungen, Fernsteuerungsverwaltung, Proxy-Werkzeuge für separate Fenster und SideCars werden auf dem Loopback-Host verwaltet. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCars für über direktes HTTPS gekoppelte Browser frei. Aktivieren Sie sie nur, wenn diese Nutzer Ihre SideCar-Dienste verwenden dürfen. [Verbinden Sie Reverse-Proxys mit dem HTTPS-Listener](remote-access.md#upgrading), damit dieselben Kopplungs- und Ursprungsprüfungen gelten. Weiterleitungsheader gewähren keine Berechtigungen. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
 
 Bei Kompromittierungsverdacht:
 
@@ -48,11 +48,9 @@ Die separate 30-Tage-Inaktivitätsgrenze und Fünf-Minuten-Kopplungslinks erläu
 
 ## Transport und Listenerfreigabe schützen {#transport}
 
-Verwenden Sie vertrauenswürdiges HTTPS für direkten Fernzugriff. Der Rust-Server bindet HTTP an `127.0.0.1`. Wenn TLS an einem Reverse-Proxy endet, [verwenden Sie auch für die Verbindung zum Backend HTTPS](remote-access.md#upgrading).
+Verwenden Sie für direkten Fernzugriff vertrauenswürdiges HTTPS. Unverschlüsseltes HTTP bleibt auf Loopback beschränkt; Geräte im LAN oder VPN koppeln sich über HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` deaktiviert die Passwortauthentifizierung am lokalen Listener. Der HTTPS-Listener und die Fernsteuerung benötigen weiterhin ein gekoppeltes Gerät. Ein Proxy zum lokalen Listener gibt diesen Zugriff auch an seine Clients weiter.
-
-Siehe [TLS-Verfahren](remote-access.md#tls). Prüfen Sie bei fehlgeschlagener Verifikation den Zertifikatsnamen, das Ablaufdatum und die Vertrauensstellung der CA.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` überspringt die lokale Anmeldung. Direktes HTTPS und Fernsteuerung erfordern weiterhin Gerätekopplung.
 
 **`CODENOMAD_SKIP_AUTH=false` lässt die Authentifizierung aktiviert, sofern `--dangerously-skip-auth` nicht angegeben wird.** `1`, `true`, `yes` oder `on` aktivieren die Authentifizierungsumgehung; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie eine nicht gesetzte Variable lassen sie aus. Jeder andere Wert verhindert den Serverstart, auch mit dem CLI-Flag. Das Flag hat Vorrang vor einem gültigen Aus-Wert; siehe [CLI-Referenz](server.md#cli-reference).
 
