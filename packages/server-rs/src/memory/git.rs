@@ -42,7 +42,12 @@ pub fn clean(cmd: &mut Command) {
 }
 
 /// `runGitProcess(directory, args, { env, timeout })` (1 MiB stdout like `execFile`).
-pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result<String, GitError> {
+pub async fn execute(cmd: Command, timeout: Duration) -> std::result::Result<String, GitError> {
+    let stdout = execute_bytes(cmd, timeout).await?;
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+async fn execute_bytes(mut cmd: Command, timeout: Duration) -> std::result::Result<Vec<u8>, GitError> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
@@ -54,7 +59,6 @@ pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result
     })
     .await;
     let Ok(Ok((stdout, stderr, status))) = finished else { return Err(GitError::Failed) };
-    let stdout = String::from_utf8_lossy(&stdout).into_owned();
     match status.code() {
         Some(0) => Ok(stdout),
         Some(code) => Err(GitError::Exit(code, String::from_utf8_lossy(&stderr).into_owned())),
@@ -98,6 +102,10 @@ pub struct MemoryGit {
 
 impl MemoryGit {
     pub async fn run(&self, args: &[&str], index: Option<&Path>) -> std::result::Result<String, GitError> {
+        execute(self.command(args, index), Duration::from_secs(15)).await
+    }
+
+    fn command(&self, args: &[&str], index: Option<&Path>) -> Command {
         let mut cmd = crate::bench::command("git");
         cmd.arg("-C").arg(&self.directory);
         cmd.arg(format!("--git-dir={}", self.directory.join(".git").display()));
@@ -123,7 +131,7 @@ impl MemoryGit {
         if let Some(index) = index {
             cmd.env("GIT_INDEX_FILE", index);
         }
-        execute(cmd, Duration::from_secs(15)).await
+        cmd
     }
 
     /// `run` with the reference's error translation: a missing Git is `git_required`.
@@ -138,16 +146,20 @@ impl MemoryGit {
         Ok(self.checked(&["symbolic-ref", "HEAD"], None).await?.trim().to_owned())
     }
 
-    pub async fn committed_file(&self, relative: &str) -> Result<Option<String>> {
-        match self.run(&["show", "--no-textconv", &format!("{BRANCH}:{relative}")], None).await {
-            Ok(content) => Ok(Some(content)),
+    pub async fn committed_file(&self, relative: &str) -> Result<Option<Vec<u8>>> {
+        self.validate_layout()?;
+        let cmd = self.command(&["show", "--no-textconv", &format!("{BRANCH}:{relative}")], None);
+        match execute_bytes(cmd, Duration::from_secs(15)).await {
+            Ok(content) => {
+                self.validate_branch().await?;
+                Ok(Some(content))
+            }
             Err(GitError::Exit(128, _)) => Ok(None), // Unborn branch or path absent from its tree.
             Err(e) => Err(failure(e).await),
         }
     }
 
-    pub async fn initialize(&self) -> Result<()> {
-        require_host_git().await?;
+    fn validate_layout(&self) -> Result<()> {
         let git = self.directory.join(".git");
         match std::fs::symlink_metadata(&git) {
             Ok(info) if !info.is_dir() || info.file_type().is_symlink() => {
@@ -162,13 +174,23 @@ impl MemoryGit {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(storage()),
         }
-        super::store::private_dir(&self.directory, true).map_err(|_| storage())?;
-        // Git's idempotent init also completes an initialization interrupted by a crash.
-        self.checked(&["init", "--initial-branch=main", "--template="], None).await?;
+        Ok(())
+    }
+
+    async fn validate_branch(&self) -> Result<()> {
         if self.symbolic_head().await? != BRANCH {
             return Err(fail(Code::Conflict, "Memory repository branch changed"));
         }
         Ok(())
+    }
+
+    pub async fn initialize(&self) -> Result<()> {
+        require_host_git().await?;
+        self.validate_layout()?;
+        super::store::private_dir(&self.directory, true).map_err(|_| storage())?;
+        // Git's idempotent init also completes an initialization interrupted by a crash.
+        self.checked(&["init", "--initial-branch=main", "--template="], None).await?;
+        self.validate_branch().await
     }
 
     async fn head(&self) -> Result<Option<String>> {

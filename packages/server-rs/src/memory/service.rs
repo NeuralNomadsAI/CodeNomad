@@ -288,7 +288,7 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
                 return Err(fail(Code::Conflict, "Memory entry requires human review"));
             }
             if let Operation::Delete { id, .. } = &decide_op {
-                return Ok(Mutation::Delete(id.clone(), (json!({"deleted": true}), true)));
+                return Ok(Mutation::Delete(id.clone(), json!({"deleted": true})));
             }
             let Operation::Save { content, .. } = &decide_op else { unreachable!() };
             let provenance =
@@ -298,11 +298,11 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
                     let result =
                         json!({"id": entry.id, "revision": model::revision(&entry), "flagged": rules::flagged(&entry)});
                     if entries.contains(&entry) && decide_store.is_committed(&decide_ns, &entry).await? {
-                        Ok(Mutation::Unchanged((result, false)))
+                        Ok(Mutation::Unchanged(result))
                     } else if stale {
                         Err(conflict())
                     } else {
-                        Ok(Mutation::Save(entry, (result, true)))
+                        Ok(Mutation::Save(entry, result))
                     }
                 }
                 Err(_) if stale => Err(conflict()),

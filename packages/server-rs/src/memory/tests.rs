@@ -13,6 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod replays;
+
 fn entry(id: &str, title: &str, text: &str) -> Entry {
     Entry {
         id: id.into(),
@@ -654,6 +656,38 @@ fn memory_app(base: &Path, native: crate::opencode::Native) -> crate::Shared {
     ))
 }
 
+fn open_memory_project(app: &crate::App, path: PathBuf) {
+    app.inner.lock().unwrap().workspaces.push(crate::Workspace {
+        id: uuid::Uuid::new_v4(),
+        request_id: None,
+        path,
+        name: None,
+        status: "ready",
+        proxy_path: String::new(),
+        binary_id: PathBuf::new(),
+        binary_label: String::new(),
+        created_at: crate::now(),
+        updated_at: crate::now(),
+        location: Value::Null,
+        temporary: None,
+    });
+}
+
+async fn wait_for_memory_lock_candidate(base: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting = fs::read_dir(base)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("memory.lock.")));
+        if waiting {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "operation must queue for the memory lock");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn project_save_acknowledges_the_commit_and_retries_without_another_commit() {
     use axum::{Json, Router, http::StatusCode, routing::get};
@@ -688,20 +722,7 @@ async fn project_save_acknowledges_the_commit_and_retries_without_another_commit
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let app = memory_app(&base, crate::opencode::Native::test_connection(listener.local_addr().unwrap()));
     let upstream = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
-    app.inner.lock().unwrap().workspaces.push(crate::Workspace {
-        id: uuid::Uuid::new_v4(),
-        request_id: None,
-        path: project,
-        name: None,
-        status: "ready",
-        proxy_path: String::new(),
-        binary_id: PathBuf::new(),
-        binary_label: String::new(),
-        created_at: crate::now(),
-        updated_at: crate::now(),
-        location: Value::Null,
-        temporary: None,
-    });
+    open_memory_project(&app, project);
 
     let save = json!({"action":"save","scope":"project",
         "content":{"title":"Build","type":"fact","text":"Run npm test."}});
@@ -783,18 +804,7 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
     ));
 
     // Wait until the detached task publishes its lock candidate, proving `tokio::spawn` started.
-    let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let waiting = fs::read_dir(&base)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("memory.lock.")));
-        if waiting {
-            break;
-        }
-        assert!(std::time::Instant::now() < wait_deadline, "detached operation must queue for lock");
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_for_memory_lock_candidate(&base).await;
 
     // Abort the HTTP handler future (client disconnect) and release our lock.
     handler.abort();
