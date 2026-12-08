@@ -689,3 +689,59 @@ async fn discard_refuses_staged_submodule_without_deleting_nested_work_and_handl
     assert_eq!(err.0, Status::BAD_REQUEST);
     assert_eq!(std::fs::read_to_string(nested.join("wip.txt")).unwrap(), "uncommitted work\n");
 }
+
+#[tokio::test]
+async fn status_combines_diff_passes_and_skips_whitespace_pass_when_no_modified_files() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-status-calls").await;
+    std::fs::write(f.root.join("alpha.txt"), "hello world\nsecond line\n").unwrap();
+    std::fs::write(f.root.join("beta.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "init"]);
+
+    // Warm the worktree inventory cache so we measure only `status_read::status`.
+    let _ =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64).await.unwrap();
+
+    // 1. Clean repo with hide_whitespace=true: 4 git calls (config, cached diff, unstaged diff, ls-files),
+    // skipping the --ignore-all-space pass because there are no modified unstaged files.
+    let clean_timing = Arc::new(GitTiming::default());
+    let clean_resp = with_timing(
+        clean_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64),
+    )
+    .await
+    .unwrap();
+    let clean_body = axum::body::to_bytes(clean_resp.into_body(), TWO_MIB).await.unwrap();
+    let clean_rows: Value = serde_json::from_slice(&clean_body).unwrap();
+    assert_eq!(clean_rows, json!([]));
+    assert_eq!(clean_timing.calls(), 4, "clean status should run 4 git commands, not 7");
+
+    // 2. Modified whitespace-only file + staged rename + real modified file + untracked file:
+    // 5 git calls total (includes scoped --ignore-all-space), with exact status/numstat/whitespace flags.
+    raw_git(&f.root, &["mv", "beta.txt", "beta_renamed.txt"]);
+    std::fs::write(f.root.join("alpha.txt"), "hello   world\nsecond line\n").unwrap();
+    std::fs::write(f.root.join("untracked.txt"), "a\nb\n").unwrap();
+    let dirty_timing = Arc::new(GitTiming::default());
+    let dirty_resp = with_timing(
+        dirty_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64),
+    )
+    .await
+    .unwrap();
+    let dirty_body = axum::body::to_bytes(dirty_resp.into_body(), TWO_MIB).await.unwrap();
+    let dirty_rows: Value = serde_json::from_slice(&dirty_body).unwrap();
+    let rows = dirty_rows.as_array().unwrap();
+    let alpha = rows.iter().find(|r| r["path"] == "alpha.txt").unwrap();
+    assert_eq!(alpha["unstagedStatus"], "modified");
+    assert_eq!(alpha["unstagedAdditions"], 1);
+    assert_eq!(alpha["unstagedDeletions"], 1);
+    assert_eq!(alpha["unstagedWhitespaceOnly"], true);
+    let renamed = rows.iter().find(|r| r["path"] == "beta_renamed.txt").unwrap();
+    assert_eq!(renamed["stagedStatus"], "renamed");
+    assert_eq!(renamed["originalPath"], "beta.txt");
+    let untracked = rows.iter().find(|r| r["path"] == "untracked.txt").unwrap();
+    assert_eq!(untracked["unstagedStatus"], "untracked");
+    assert_eq!(untracked["unstagedAdditions"], 2);
+    assert_eq!(dirty_timing.calls(), 5, "dirty status with modified file should run 5 git commands, not 7");
+}
