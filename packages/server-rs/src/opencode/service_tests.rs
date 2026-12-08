@@ -26,12 +26,16 @@ fn scratch(name: &str) -> PathBuf {
 struct FakeDaemon {
     url: String,
     reloads: Arc<AtomicUsize>,
+    config_directory: Arc<std::sync::Mutex<Option<PathBuf>>>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> FakeDaemon {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let reloads = Arc::new(AtomicUsize::new(0));
+    let config_directory = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+    let reported_directory = config_directory.clone();
     let reload_counter = reloads.clone();
     let auth =
         format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
@@ -61,7 +65,7 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
     })
     .to_string();
 
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
@@ -75,6 +79,11 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
                 ("200 OK", json!({"version": version, "pid": pid, "urls": []}).to_string())
             } else if head.starts_with("get /openapi.json ") {
                 ("200 OK", openapi.clone())
+            } else if head.starts_with("get /api/config ") {
+                match reported_directory.lock().unwrap().as_ref() {
+                    Some(directory) => ("200 OK", json!([{"type":"directory","path":directory}]).to_string()),
+                    None => ("404 Not Found", String::new()),
+                }
             } else if head.starts_with("post /api/location/reload ") {
                 reload_counter.fetch_add(1, Ordering::SeqCst);
                 ("200 OK", json!({"ok": true}).to_string())
@@ -88,7 +97,7 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
             let _ = socket.write_all(reply.as_bytes()).await;
         }
     });
-    FakeDaemon { url, reloads }
+    FakeDaemon { url, reloads, config_directory, task }
 }
 
 fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
@@ -103,7 +112,7 @@ fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
                  if \"%1 %2\"==\"service stop\" ((echo stop)>>\"%~dp0stop.log\" & (echo stopped)>\"%~dp0status.txt\" & exit /b 0)\r\n\
                  if \"%1 %2\"==\"service status\" (type \"%~dp0status.txt\" & exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"service get password\" (type \"%~dp0password.txt\" & exit /b 0)\r\n\
-                 if \"%1 %2\"==\"service start\" ((echo start)>>\"%~dp0start.log\" & copy /y \"%~dp0start.txt\" \"%~dp0status.txt\" >nul & type \"%~dp0start.txt\" & exit /b 0)\r\n\
+                 if \"%1 %2\"==\"service start\" ((echo start)>>\"%~dp0start.log\" & (set OPENCODE_LOG_LEVEL)>\"%~dp0level.log\" & copy /y \"%~dp0start.txt\" \"%~dp0status.txt\" >nul & type \"%~dp0start.txt\" & exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"debug paths state\" (echo %~dp0state& exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"debug paths config\" (echo %~dp0config& exit /b 0)\r\n\
                  exit /b 3\r\n"
@@ -125,7 +134,7 @@ fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
                  'service stop') echo stop >> '{d}/stop.log'; echo stopped > '{d}/status.txt';;\n\
                  'service status') cat '{d}/status.txt';;\n\
                  'service get password') cat '{d}/password.txt';;\n\
-                 'service start') echo start >> '{d}/start.log'; cp '{d}/start.txt' '{d}/status.txt'; cat '{d}/start.txt';;\n\
+                 'service start') echo start >> '{d}/start.log'; echo \"OPENCODE_LOG_LEVEL=$OPENCODE_LOG_LEVEL\" > '{d}/level.log'; cp '{d}/start.txt' '{d}/status.txt'; cat '{d}/start.txt';;\n\
                  'debug paths state') echo '{d}/state';;\n\
                  'debug paths config') echo '{d}/config';;\n\
                  *) exit 3;;\nesac\n"
@@ -201,6 +210,86 @@ async fn send_json(base: &str, method: Method, uri: &str, body: Option<Value>) -
 }
 
 #[tokio::test]
+async fn config_files_validate_a_running_daemon_with_an_empty_or_dead_cache() {
+    let dir = scratch("cold-config-files");
+    let daemon = spawn_daemon("2.5.0", 111, true).await;
+    let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{}\n", daemon.url)).unwrap();
+    let global = dir.join("config");
+    fs::write(global.join("opencode.json"), r#"{"found":true}"#).unwrap();
+    *daemon.config_directory.lock().unwrap() = Some(global);
+    let (app, router) = test_app(&dir, &cli);
+    let (base, server) = start_server(router).await;
+    assert!(app.native.endpoint().is_none());
+    let (status, body) = send_json(&base, Method::GET, "/api/config-files/opencode-global-config/content", None).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["contents"], r#"{"found":true}"#);
+    let endpoint = app.native.endpoint().unwrap();
+    assert!(app.native.current(&endpoint));
+    assert_eq!(endpoint.pid, 111);
+
+    daemon.task.abort();
+    let _ = daemon.task.await;
+    let replacement = spawn_daemon("2.5.0", 112, true).await;
+    let next = dir.join("next-config");
+    fs::create_dir(&next).unwrap();
+    fs::write(next.join("opencode.json"), r#"{"found":"replacement"}"#).unwrap();
+    *replacement.config_directory.lock().unwrap() = Some(next);
+    fs::write(dir.join("status.txt"), format!("{}\n", replacement.url)).unwrap();
+    assert!(app.native.current(&endpoint));
+    let (status, body) = send_json(&base, Method::GET, "/api/config-files/opencode-global-config/content", None).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["contents"], r#"{"found":"replacement"}"#);
+    assert_eq!(app.native.endpoint().unwrap().pid, 112);
+    assert!(!dir.join("start.log").exists());
+    replacement.task.abort();
+    server.abort();
+    let _ = server.await;
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn config_files_are_unavailable_after_the_daemon_is_retired() {
+    let dir = scratch("retired-config-files");
+    let daemon = spawn_daemon("2.5.0", 111, true).await;
+    let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{}\n", daemon.url)).unwrap();
+    let (app, router) = test_app(&dir, &cli);
+    let (base, server) = start_server(router).await;
+    let endpoint = app.native.acquire(tokio::time::Instant::now() + opencode::daemon::TIMEOUT).await.unwrap();
+    app.native.invalidate(&endpoint);
+    assert!(app.native.endpoint().is_some() && !app.native.current(&endpoint));
+    fs::write(dir.join("status.txt"), "stopped\n").unwrap();
+    fs::write(dir.join("config").join("service.json"), r#"{"password":"secret"}"#).unwrap();
+    let config_file = dir.join("config").join("opencode.json");
+    fs::write(&config_file, r#"{"kept":true}"#).unwrap();
+    let url = "/api/config-files/opencode-global-config/content";
+    assert_eq!(send_json(&base, Method::GET, "/api/config-files", None).await.0, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(send_json(&base, Method::GET, url, None).await.0, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        send_json(
+            &base,
+            Method::PUT,
+            url,
+            Some(json!({
+                "contents": "{}", "expectedVersion": "a".repeat(64)
+            }))
+        )
+        .await
+        .0,
+        Status::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(fs::read_to_string(config_file).unwrap(), r#"{"kept":true}"#);
+    assert!(!dir.join("start.log").exists());
+    server.abort();
+    let _ = server.await;
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     let dir = scratch("service-route");
     let first = spawn_daemon("2.5.0", 101, true).await;
@@ -227,6 +316,9 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     }
 
     // Empty body starts the stopped daemon and exposes real canRestart & canReload.
+    let set_level =
+        |level| send_json(&base, Method::PATCH, "/api/storage/config/server", Some(json!({"logLevel":level})));
+    assert_eq!(set_level("error").await.0, Status::OK);
     let (status, body) = send_json(&base, Method::POST, "/api/opencode/service", None).await;
     assert_eq!(status, Status::OK);
     assert_eq!(body["serviceState"], "ready");
@@ -234,15 +326,25 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["canReload"], true);
     assert_eq!(body["daemonVersion"], "2.5.0");
     assert_eq!(app.native.endpoint().unwrap().pid, 101);
+    let level = || {
+        let level = fs::read_to_string(dir.join("level.log")).unwrap().trim().to_owned();
+        level.strip_prefix("OPENCODE_LOG_LEVEL=").unwrap_or(&level).to_owned()
+    };
+    assert_eq!(level(), "ERROR");
 
     // Explicit reload calls POST /api/location/reload without stopping the daemon.
+    assert_eq!(set_level("debug").await.0, Status::OK);
     let (status, body) = send_json(&base, Method::POST, "/api/opencode/service", Some(json!({"reload": true}))).await;
     assert_eq!(status, Status::OK);
     assert_eq!(body["serviceState"], "ready");
     assert_eq!(first.reloads.load(Ordering::SeqCst), 1);
     assert!(!dir.join("stop.log").exists());
+    assert_eq!(level(), "ERROR");
 
     // Explicit restart stops and reconnects to the restarted daemon.
+    let service_config = dir.join("config").join("service.json");
+    let service_bytes = b"{\n  \"password\":\"secret\",\n  \"env\":{\"OPENCODE_LOG_LEVEL\":\"WARN\"}\n}\n";
+    fs::write(&service_config, service_bytes).unwrap();
     fs::write(dir.join("start.txt"), format!("{}\n", second.url)).unwrap();
     let (status, body) = send_json(&base, Method::POST, "/api/opencode/service", Some(json!({"restart": true}))).await;
     assert_eq!(status, Status::OK);
@@ -250,6 +352,8 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["canRestart"], true);
     assert_eq!(fs::read_to_string(dir.join("stop.log")).unwrap().lines().count(), 1);
     assert_eq!(app.native.endpoint().unwrap().pid, 202);
+    assert_eq!(level(), "DEBUG");
+    assert_eq!(fs::read(&service_config).unwrap(), service_bytes);
 
     // Daemon without /api/location/reload reports canReload: false and refuses reload with 502.
     fs::write(dir.join("status.txt"), format!("{}\n", no_reload.url)).unwrap();
