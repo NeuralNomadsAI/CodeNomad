@@ -494,7 +494,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         app.remove(&mut store, idx, false);
     }
     let _ = drain_hub(&app, &sub);
-    Routes::pulse_routing_resync(&app, ws.id, live_gen);
+    routes.pulse_routing_resync(&app, ws.id, live_gen);
     assert!(drain_hub(&app, &sub).is_empty(), "removed workspace must never receive late resync pulse");
 
     let _ = routes.reset_locations();

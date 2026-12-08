@@ -25,6 +25,11 @@ impl<T> Lock<T> {
     pub fn lock(&self) -> Result<MutexGuard<'_, T>, Infallible> {
         Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_locked(&self) -> bool {
+        matches!(self.0.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+    }
 }
 
 #[derive(Default)]

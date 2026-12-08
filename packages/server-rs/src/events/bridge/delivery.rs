@@ -107,7 +107,7 @@ pub(super) async fn route(
                     routes.learn(generation, session, loc.clone());
                 }
                 if let Some(fid) = form {
-                    routes.learn_form(generation, kind, fid, loc.clone());
+                    routes.learn_form(generation, kind, fid, session, loc.clone());
                 }
                 resolved = Some(loc);
             }
@@ -322,7 +322,7 @@ pub(super) async fn deliver(
             }
             if inbox {
                 let Some((proof, dir)) = inbox_proof else { break };
-                let still_live = proof.live(app, dir).await;
+                let still_live = proof.live(&routes.placements, app, dir).await;
                 if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                     continue;
                 }

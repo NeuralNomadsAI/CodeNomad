@@ -217,6 +217,30 @@ fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
 }
 
 #[test]
+fn locationless_form_replies_do_not_restore_a_stale_session_directory() {
+    let routes = Routes::default();
+    let generation = routes.reset_locations();
+    let session = Some("ses_move");
+    let old = CachedLocation::Directory("/old".into());
+    let new = CachedLocation::Directory("/new".into());
+    let reply = |id: &str| json!({"data":{"id":id,"sessionID":"ses_move"}});
+
+    routes.learn_form(generation, "form.created", "frm_old", "ses_move", old.clone());
+    routes.learn(generation, "ses_move", new.clone());
+    assert_eq!(routes.location(generation, "form.replied", session, &reply("frm_old")), Some(old.clone()));
+    assert_eq!(routes.location(generation, "session.text.delta", session, &json!({})), Some(new.clone()));
+
+    routes.learn_form(generation, "form.created", "frm_move", "ses_move", old.clone());
+    routes.learn_form(generation, "form.created", "frm_other", "ses_other", old.clone());
+    routes.location(generation, "session.moved", session, &json!({"data":{"location":{"directory":"/new"}}}));
+    assert_eq!(routes.location(generation, "form.replied", session, &reply("frm_move")), Some(new));
+    assert_eq!(
+        routes.location(generation, "form.replied", Some("ses_other"), &json!({"data":{"id":"frm_other"}})),
+        Some(old)
+    );
+}
+
+#[test]
 fn integration_event_filter_sanitizes_rpc_and_preserves_integration_updated() {
     assert!(is_global("integration.updated"));
     let updated = json!({"type": "integration.updated", "data": {"id": "app-1"}});

@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tokio::{sync::watch, task::JoinHandle};
+use tokio::{
+    sync::{Semaphore, watch},
+    task::JoinHandle,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -18,13 +21,14 @@ use crate::{
 
 const PROOF_TTL: Duration = Duration::from_secs(2);
 const MAX_LOCATIONS: usize = 1024;
+const PATH_RECHECK_LIMIT: usize = 128;
 type Revision = (u64, u64);
 
 #[derive(Clone)]
 pub(super) enum Placement {
     Owned(Arc<EventPath>),
     Inbox(Arc<InboxProof>),
-    NotOwned,
+    NotOwned(Option<Arc<EventPath>>),
     Unavailable,
 }
 
@@ -43,37 +47,27 @@ impl EventPath {
         let identity = crate::files::directory_identity(&anchor).map_err(|_| ())?;
         Ok(Some(Self { physical, anchor, identity }))
     }
-
-    async fn live(self: Arc<Self>, app: &Shared, directory: Arc<str>) -> bool {
-        let scope = app.scope.clone();
-        tokio::task::spawn_blocking(move || {
-            Self::resolve(&scope, &directory).is_ok_and(|path| path.as_ref() == Some(&*self))
-        })
-        .await
-        .unwrap_or(false)
-    }
 }
 
 pub(super) struct InboxProof {
-    physical: PathBuf,
-    identity: String,
+    path: Arc<EventPath>,
     proof: DirectoryProof,
 }
 
 impl InboxProof {
-    pub(super) async fn live(self: Arc<Self>, app: &Shared, dir: Arc<str>) -> bool {
+    pub(super) async fn live(self: Arc<Self>, placements: &Placements, app: &Shared, dir: Arc<str>) -> bool {
         let scope = app.scope.clone();
-        tokio::task::spawn_blocking(move || {
-            crate::files::paths::canonical(&scope, &*dir).as_ref() == Some(&self.physical)
-                && crate::files::directory_identity(&self.physical).ok().as_ref() == Some(&self.identity)
-                && self.proof.live(&self.physical)
-        })
-        .await
-        .unwrap_or(false)
+        placements
+            .recheck(move || {
+                EventPath::resolve(&scope, &dir).is_ok_and(|path| path.as_ref() == Some(&*self.path))
+                    && self.proof.live(&self.path.physical)
+            })
+            .await
+            .unwrap_or(false)
     }
 }
 
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     workspace: Uuid,
     directory: Arc<str>,
@@ -112,12 +106,28 @@ impl Drop for Entry {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Placements {
     entries: Lock<HashMap<Key, Entry>>,
+    rechecks: Arc<Semaphore>,
+}
+
+impl Default for Placements {
+    fn default() -> Self {
+        Self { entries: Lock::default(), rechecks: Arc::new(Semaphore::new(PATH_RECHECK_LIMIT)) }
+    }
 }
 
 impl Placements {
+    async fn recheck<T: Send + 'static>(&self, check: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let permit = self.rechecks.clone().try_acquire_owned().ok()?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            check()
+        })
+        .await
+        .ok()
+    }
+
     pub(super) fn clear(&self) {
         self.entries.lock().unwrap().clear();
     }
@@ -137,9 +147,9 @@ impl Placements {
         generation: u64,
         revision: Revision,
     ) -> Placement {
-        let read = {
+        let key = Key { workspace: workspace.id, directory: directory.clone(), inbox };
+        let mut read = {
             let mut entries = self.entries.lock().unwrap();
-            let key = Key { workspace: workspace.id, directory: directory.clone(), inbox };
             if let Some(entry) = entries.get(&key)
                 && entry.generation == generation
                 && entry.revision == revision
@@ -157,15 +167,15 @@ impl Placements {
                         lookup(&app, &workspace, &endpoint, dir, inbox).await
                     });
                     let read = entry.read.clone();
-                    entries.insert(key, entry);
+                    entries.insert(key.clone(), entry);
                     Some(read)
                 } else {
                     None
                 }
             }
         };
-        let placement = match read {
-            Some(mut read) => read
+        let placement = match read.as_mut() {
+            Some(read) => read
                 .wait_for(Option::is_some)
                 .await
                 .ok()
@@ -173,12 +183,30 @@ impl Placements {
                 .unwrap_or(Placement::Unavailable),
             None => lookup(app, workspace, endpoint, directory.clone(), inbox).await,
         };
-        if let Placement::Owned(path) = &placement
-            && !path.clone().live(app, directory).await
+        let path = match &placement {
+            Placement::Owned(path) => Some(path.clone()),
+            Placement::NotOwned(path) => path.clone(),
+            _ => return placement,
+        };
+        let scope = app.scope.clone();
+        match self
+            .recheck(move || {
+                EventPath::resolve(&scope, &directory).map(|resolved| resolved.as_ref() == path.as_deref())
+            })
+            .await
         {
-            return Placement::Unavailable;
+            Some(Ok(true)) => placement,
+            Some(Ok(false)) => {
+                let mut entries = self.entries.lock().unwrap();
+                if let Some(read) = read
+                    && entries.get(&key).is_some_and(|entry| entry.read.same_channel(&read))
+                {
+                    entries.remove(&key);
+                }
+                Placement::Unavailable
+            }
+            _ => Placement::Unavailable,
         }
-        placement
     }
 }
 
@@ -189,18 +217,18 @@ async fn lookup(
     directory: Arc<str>,
     inbox: bool,
 ) -> Placement {
-    if inbox {
-        return inbox_placement(app, workspace, endpoint, directory).await;
-    }
     let scope = app.scope.clone();
     let path = match tokio::task::spawn_blocking(move || EventPath::resolve(&scope, &directory)).await {
-        Ok(Ok(Some(path))) => path,
-        Ok(Ok(None)) => return Placement::NotOwned,
+        Ok(Ok(Some(path))) => Arc::new(path),
+        Ok(Ok(None)) => return Placement::NotOwned(None),
         _ => return Placement::Unavailable,
     };
+    if inbox {
+        return inbox_placement(app, workspace, endpoint, path).await;
+    }
     match check_ownership(app, workspace, endpoint, &path.physical).await {
-        EventOwnership::Owned => Placement::Owned(Arc::new(path)),
-        EventOwnership::NotOwned => Placement::NotOwned,
+        EventOwnership::Owned => Placement::Owned(path),
+        EventOwnership::NotOwned => Placement::NotOwned(Some(path)),
         EventOwnership::Unavailable => Placement::Unavailable,
     }
 }
@@ -225,35 +253,26 @@ async fn inbox_placement(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    directory: Arc<str>,
+    path: Arc<EventPath>,
 ) -> Placement {
-    let resolved = {
-        let scope = app.scope.clone();
-        let directory = directory.clone();
-        tokio::task::spawn_blocking(move || {
-            let physical = crate::files::paths::canonical(&scope, &*directory)?;
-            // `directory_identity` is stat-only on Unix; a replaced FIFO cannot block on open.
-            let identity = crate::files::directory_identity(&physical).ok()?;
-            Some((physical, identity))
-        })
-        .await
-        .ok()
-        .flatten()
-    };
-    let Some((physical, identity)) = resolved else { return Placement::NotOwned };
-    let mut proof = worktrees::ownership::capture_event_directory(app, workspace, endpoint, &physical).await;
+    // Inbox payloads require an existing directory, not just an owned ancestor.
+    if path.physical != path.anchor {
+        return Placement::NotOwned(Some(path));
+    }
+    let physical = &path.physical;
+    let mut proof = worktrees::ownership::capture_event_directory(app, workspace, endpoint, physical).await;
     if proof.is_none() && app.native.current(endpoint) {
-        match check_ownership(app, workspace, endpoint, &physical).await {
+        match check_ownership(app, workspace, endpoint, physical).await {
             EventOwnership::Owned => {
-                proof = worktrees::ownership::capture_event_directory(app, workspace, endpoint, &physical).await;
+                proof = worktrees::ownership::capture_event_directory(app, workspace, endpoint, physical).await;
             }
             EventOwnership::Unavailable => return Placement::Unavailable,
             EventOwnership::NotOwned => {}
         }
     }
     match proof {
-        Some(proof) => Placement::Inbox(Arc::new(InboxProof { physical, identity, proof })),
-        None => Placement::NotOwned,
+        Some(proof) => Placement::Inbox(Arc::new(InboxProof { path, proof })),
+        None => Placement::NotOwned(Some(path)),
     }
 }
 
@@ -272,7 +291,7 @@ mod tests {
                 let _permit = semaphore.acquire_owned().await.unwrap();
                 entered.notify_one();
                 finish.notified().await;
-                Placement::NotOwned
+                Placement::NotOwned(None)
             }
         });
         let waiter = tokio::spawn({
@@ -323,6 +342,71 @@ mod tests {
             std::fs::create_dir(&owned).unwrap();
         }
         assert!(matches!(get().await, Placement::Unavailable));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_not_owned_cache_hit_rechecks_and_releases_a_changed_target() {
+        let _serial = crate::git::test_git_serial().await;
+        let dir = crate::shared::test_dir("bridge-negative-target");
+        let owned = dir.join("owned");
+        let other = dir.join("other");
+        std::fs::create_dir(&owned).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let (app, workspace) = super::super::tests::build_bridge_test_app(&dir, &owned, "127.0.0.1:1".parse().unwrap());
+        let endpoint = app.native.endpoint().unwrap();
+        let placements = Placements::default();
+        #[cfg(unix)]
+        let location = {
+            let alias = dir.join("alias");
+            std::os::unix::fs::symlink(&other, &alias).unwrap();
+            alias
+        };
+        #[cfg(not(unix))]
+        let location = other.clone();
+        let location_text = Arc::<str>::from(location.to_str().unwrap());
+        let get = || placements.get(&app, &workspace, &endpoint, location_text.clone(), false, 1, (0, 0));
+        assert!(matches!(get().await, Placement::NotOwned(Some(_))));
+
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&location).unwrap();
+            std::os::unix::fs::symlink(&owned, &location).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::rename(&other, dir.join("retired")).unwrap();
+            std::fs::create_dir(&other).unwrap();
+        }
+        assert!(matches!(get().await, Placement::Unavailable));
+        assert!(placements.entries.lock().unwrap().is_empty());
+        #[cfg(unix)]
+        assert!(matches!(get().await, Placement::Owned(_)));
+        #[cfg(not(unix))]
+        assert!(matches!(get().await, Placement::NotOwned(Some(_))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn saturated_path_rechecks_refuse_instead_of_waiting_for_a_worker() {
+        let dir = crate::shared::test_dir("bridge-path-check-limit");
+        let (app, workspace) = super::super::tests::build_bridge_test_app(&dir, &dir, "127.0.0.1:1".parse().unwrap());
+        let endpoint = app.native.endpoint().unwrap();
+        let placements = Placements::default();
+        let location = Arc::<str>::from(dir.to_str().unwrap());
+        let get = || placements.get(&app, &workspace, &endpoint, location.clone(), false, 1, (0, 0));
+        let inbox = placements.get(&app, &workspace, &endpoint, location.clone(), true, 1, (0, 0)).await;
+        let Placement::Inbox(proof) = inbox else { panic!("expected an inbox proof") };
+        assert!(matches!(get().await, Placement::Owned(_)));
+        let slots = placements.rechecks.try_acquire_many(PATH_RECHECK_LIMIT as u32).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            assert!(matches!(get().await, Placement::Unavailable));
+            assert!(!proof.live(&placements, &app, location.clone()).await);
+        })
+        .await
+        .expect("a saturated pool must refuse both rechecks");
+        drop(slots);
+        assert!(matches!(get().await, Placement::Owned(_)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
