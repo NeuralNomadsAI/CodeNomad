@@ -732,9 +732,11 @@ async fn call(
                 if let Some(obj) = payload.as_object_mut() {
                     obj.insert("sessionID".into(), json!(sid));
                 }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let dir = workspace.path.to_string_lossy();
-                let resp = tokio::time::timeout(remaining, app.native.rpc(&endpoint, &route, &dir, &payload).send())
+                let dir = crate::sessions::pruning::panel_session_directory(&app, &workspace, &endpoint, sid, deadline)
+                    .await
+                    .map_err(|()| UNAVAILABLE)?;
+                granted(&app, &id, &p.digest)?;
+                let resp = tokio::time::timeout_at(deadline, app.native.rpc(&endpoint, &route, &dir, &payload).send())
                     .await
                     .map_err(|_| UNAVAILABLE)?
                     .map_err(|_| UNAVAILABLE)?;

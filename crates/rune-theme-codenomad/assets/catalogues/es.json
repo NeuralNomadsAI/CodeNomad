@@ -2507,6 +2507,7 @@
   "settings.configFiles.empty": "No hay ningún archivo de configuración seleccionado.",
   "settings.configFiles.errors.loadContent": "No se pudo cargar el archivo de configuración.",
   "settings.configFiles.errors.loadList": "No se pudieron cargar los archivos de configuración.",
+  "settings.configFiles.errors.partialWrite": "No se pudo guardar. Es posible que el archivo de configuración se haya escrito solo en parte.",
   "settings.configFiles.errors.save": "No se pudo guardar el archivo de configuración.",
   "settings.configFiles.selector.label": "Archivo",
   "settings.configFiles.selector.placeholder": "Seleccionar archivo de configuración",

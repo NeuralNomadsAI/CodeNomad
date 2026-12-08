@@ -46,6 +46,8 @@ The Rust daemon lifecycle requires a host CLI and rejects WSL executables before
 
 ### Global log snapshots
 
+**OpenCode Log Level** sets `OPENCODE_LOG_LEVEL` in CodeNomad's daemon-start environment, taking precedence over the same key in profile overrides. OpenCode then overlays its [saved service environment](SESSION_ENVIRONMENT.md#scope) when spawning the daemon (`packages/server-rs/src/opencode/launch.rs`).
+
 `GET /api/opencode/logs` (`packages/server-rs/src/opencode/logs.rs`) resolves the selected host CLI, runs `debug paths log`, and reads the fixed regular `opencode.log` file from the reported absolute directory. Only the local host may request it; callers can only request a snapshot of the selected executable's log. The response is `no-store`, contains at most the last 128 KiB of input (skipping the first partial line when possible) and flags truncation. After reading, the server compares the selected executable path strings and returns HTTP 409 `logs_source_changed` if the path changed. Rune opens the snapshot on demand in the log output window; Refresh obtains a new snapshot. The file may contain private data.
 
 ## Start OpenCode at login

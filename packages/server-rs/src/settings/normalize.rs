@@ -5,10 +5,8 @@ use super::{Failure, document::Doc};
 
 /// `normalizeServerConfigOwner`.
 pub(super) fn normalize_server(mut server: Doc) -> Doc {
-    if let Some(level) = server.get("logLevel") {
-        let canonical = level.as_str().map(|s| js_trim(s).to_uppercase());
-        let valid = canonical.filter(|s| ["DEBUG", "INFO", "WARN", "ERROR"].contains(&s.as_str()));
-        server.insert("logLevel".into(), json!(valid.unwrap_or_else(|| "DEBUG".into())));
+    if let Some(level) = server_log_level(server.get("logLevel")) {
+        server.insert("logLevel".into(), json!(level));
     }
     if server.get("updateFeed").is_some_and(|feed| feed != "stable" && feed != "preview" && feed != "alpha") {
         server.remove("updateFeed");
@@ -17,6 +15,11 @@ pub(super) fn normalize_server(mut server: Doc) -> Doc {
         server.insert("opencodeBinary".into(), json!("opencode2"));
     }
     server
+}
+pub(crate) fn server_log_level(value: Option<&Value>) -> Option<&'static str> {
+    let value = value?;
+    let value = value.as_str().map(|value| js_trim(value).to_uppercase()).unwrap_or_default();
+    Some(["DEBUG", "INFO", "WARN", "ERROR"].into_iter().find(|level| *level == value).unwrap_or("DEBUG"))
 }
 pub(super) fn normalize_config(mut doc: Doc) -> Doc {
     if let Some(Value::Object(server)) = doc.get_mut("server") {
