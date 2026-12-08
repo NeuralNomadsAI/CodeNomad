@@ -407,10 +407,6 @@ async fn latest_stable_endpoint_release(client: &Client, mut base: Url, repo: &s
     get_optional(client, base, 2 << 20).await
 }
 
-async fn latest_stable_endpoint(client: &Client, base: Url, repo: &str) -> Result<Option<(String, String)>, ()> {
-    Ok(latest_stable_endpoint_release(client, base, repo).await?.and_then(|release| stable_release(&release, repo)))
-}
-
 async fn latest_stable_only(
     client: &Client,
     base: Url,
@@ -462,11 +458,7 @@ fn build_offer(release: &Value, repo: &str, newest: &str, newest_tag: &str) -> V
     let mut offer = json!({
         "version": newest,
         "tag": newest_tag,
-        "url": release
-            .get("html_url")
-            .filter(|v| !v.is_null())
-            .cloned()
-            .unwrap_or_else(|| json!(release_url(repo, release, newest_tag))),
+        "url": release_url(repo, release, newest_tag),
         "channel": channel,
     });
     if has_asset(release, "latest-rune.json") {
@@ -537,10 +529,16 @@ async fn latest(
     let page = get(client, list_url, 16 << 20).await?;
     let list = page.as_array().map(Vec::as_slice).unwrap_or_default();
     let mut stable = stable_from_list(list, repo);
-    if stable.is_none() && crate::bench::releases_fixture().is_none() {
-        stable = latest_stable_endpoint(client, origin, repo).await.ok().flatten();
+    let mut stable_rune = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
+    if stable.is_none()
+        && crate::bench::releases_fixture().is_none()
+        && let Ok(Some(release)) = latest_stable_endpoint_release(client, origin, repo).await
+    {
+        stable = stable_release(&release, repo);
+        if stable_rune.is_none() {
+            stable_rune = stable_rune_offer(&release, repo, installed);
+        }
     }
-    let stable_rune = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
     let Some(latest) = select_latest(list, feed) else {
         return Ok((None, stable, stable_rune));
     };
@@ -941,6 +939,67 @@ mod tests {
                 "/repos/NeuralNomadsAI/PreviewParity/releases/tags/v0.1.0",
             ]
         );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn latest_preserves_stable_rune_offer_from_latest_endpoint_and_falls_back_empty_html_url() {
+        let list_payload = json!([
+            {
+                "tag_name": "v9.0.0-dev-20261208-aaaaaaaa",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-08T01:00:00Z",
+                "html_url": "",
+                "assets": [{"name": "latest-rune.json"}]
+            }
+        ])
+        .to_string();
+        let latest_payload = json!({
+            "tag_name": "v8.5.0",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-11-20T00:00:00Z",
+            "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v8.5.0",
+            "assets": [{"name": "latest-rune.json"}]
+        })
+        .to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if head.contains("/releases?per_page=30 ") {
+                    ("200 OK", list_payload.as_str())
+                } else if head.contains("/releases/latest ") {
+                    ("200 OK", latest_payload.as_str())
+                } else {
+                    ("404 Not Found", "{}")
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let base = Url::parse(&origin).unwrap();
+
+        let (preview_offer, stable, stable_rune) =
+            latest(&client, base, "NeuralNomadsAI/CodeNomad", "8.0.0", "preview").await.unwrap();
+        let preview_offer = preview_offer.expect("preview offer expected");
+        assert_eq!(
+            preview_offer["url"],
+            "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v9.0.0-dev-20261208-aaaaaaaa"
+        );
+        assert_eq!(stable.as_ref().map(|(v, _)| v.as_str()), Some("8.5.0"));
+        let stable_rune = stable_rune.expect("stable Rune offer from /releases/latest must be preserved");
+        assert_eq!(stable_rune["version"], "8.5.0");
+        assert_eq!(stable_rune["rune"], true);
 
         server.abort();
     }
