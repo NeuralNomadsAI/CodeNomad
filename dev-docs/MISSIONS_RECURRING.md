@@ -100,8 +100,10 @@ an existing binding, including a continuation, or a qualified native return
 by its exact call and generation. An unbound worker needs a fresh
 child-creating subagent call from the expected parent
 carrying the exact canonical assignment prompt. Only local
-native parts (`executed === false`) qualify. The gate rechecks stored question
-and answer provenance and the decision binding at final report.
+native parts (`executed === false`) qualify. In addition to a confirmed mark,
+verification requires a durable, completed native question tool part whose
+answer metadata matches the marked answer. The gate rechecks the question,
+answer provenance and decision binding at final report.
 
 The bounded scan of the coordinator's own conversation selects marks mentioning
 the task's tag in a field description or title. Tags quoted only in options or

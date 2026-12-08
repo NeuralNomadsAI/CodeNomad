@@ -178,7 +178,8 @@ absent from that resolved slot unconstrained.
 Compare fills a missing judge model from the known coordinator model. Saved
 selection records the requested profiles, task mode and origins (`explicit`,
 `preference` or `opencode-default`). Actual execution is established by native
-profile/admission evidence.
+profile/admission evidence. Rune keeps a saved model selected and labels it
+**Unavailable** when it is absent from the usable catalog.
 An explicit or preferred Compare judge slot retains its origin when it
 inherits only the model; an absent judge slot takes the coordinator's origin.
 Task mode resolves explicit selection, playbook preference, global preference,
@@ -368,6 +369,8 @@ repair a redundant empty project block. When the winning legacy General block
 cannot accept the nesting rule, Rust saves the depth and returns
 `project.nestingSkipped`; Rune shows its
 [warning](../packages/rune-app/src/settings/missions/depth_view.rs).
+Rune limits new depth choices to the runtime-supported subset of 1–10 and
+keeps a saved value visible even outside that subset, including 0.
 A retained block without depth selects the runtime default. The project limit
 and resolved native agent permissions
 remain authoritative. The snapshot distinguishes configured, effective and
@@ -730,8 +733,7 @@ coordinator or ask an admitted actor for its missing report. The agent tool uses
 Mission, Rune offers coordinator recovery only with `IdleWithoutReport` and
 no observed work.
 A pending specialist-report notification suppresses the coordinator's
-final-report obligation in activity evidence, so an otherwise idle
-coordinator does not qualify for **Recover coordinator**.
+final-report obligation in activity evidence.
 For a failed Mission, Rune can also offer it with unknown or absent activity.
 Ordinary recovery requires a running Mission at the exact revision with no
 pending lifecycle control. Failed-coordinator
