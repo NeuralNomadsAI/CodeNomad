@@ -127,7 +127,7 @@ Tests may inject channels with `buildHelp({ funding })`, validated like the file
 when at least one channel exists and the `sponsor` page is built. Tests allow sponsorship URLs
 (GitHub Sponsors, Open Collective, Liberapay, Polar, thanks.dev, PayPal, Patreon, Buy Me a
 Coffee, Ko-fi) only inside the generated block, which must list exactly `funding.json`, and only
-on `sponsor.html` and `download.html`; never hand-write a funding link in Markdown.
+on `sponsor.html`; never hand-write a funding link in Markdown.
 
 ## Translation workflow
 

@@ -118,7 +118,7 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   assert.ok(!/<[a-z][^>]*\sstyle\s*=/i.test(html), "no inline styles")
   assert.match(html, /<nav class="site-links" aria-label="[^"]*"><a href="download\.html">/, "the header Download link opens the download page")
   assert.match(html, /class="help-search" hidden/)
-  // Funding URLs come only from funding.json, inside the {{funding}} block of the pages that allow it.
+  // Funding URLs come only from funding.json, inside the {{funding}} block of the sponsor page.
   const blocks = html.match(/<ul class="funding">[\s\S]*?<\/ul>/g) ?? []
   if (blocks.length) {
     assert.equal(page, "sponsor", `${locale}/${page}: funding channels only on the sponsor page`)
@@ -609,8 +609,7 @@ test("funding channels render in order and escaped on the sponsor page, with the
   const manifest = JSON.parse(await readFile(join(source, "site.json"), "utf8"))
   manifest.sections.at(-1).pages = manifest.sections.at(-1).pages.filter((page) => page !== "sponsor")
   await writeFile(join(source, "site.json"), JSON.stringify(manifest))
-  for (const locale of LOCALES.slice(1)) await rm(join(source, locale, "download.md"))
-  assert.deepEqual((await buildHelp({ content: source, output, funding: channels })).problems.filter((problem) => !TRANSLATION_PROBLEMS.has(problem.kind)), [])
+  assert.deepEqual((await buildHelp({ content: source, output, funding: channels })).problems, [])
   await assert.rejects(readFile(join(output, "en/sponsor.html")))
   for (const page of ["download", "index"]) await checkHtml(output, "en", page, LOCALES, channels)
   assert.ok(!(await readFile(join(output, "en/index.html"), "utf8")).includes('href="sponsor.html"'), "no Sponsor link without the sponsor page")
@@ -654,17 +653,18 @@ test("the page check rejects sponsorship URLs outside the funding block, blocks 
   const output = await temporary(ctx)
   await buildHelp({ content, output })
   const read = (page) => readFile(join(output, "en", `${page}.html`), "utf8")
-  const sponsor = await read("sponsor"), install = await read("install")
+  const sponsor = await read("sponsor"), install = await read("install"), download = await read("download")
   const [block] = sponsor.match(/<ul class="funding">[\s\S]*?<\/ul>/)
   for (const [page, original, changed, pattern] of [
     ["install", install, install.replace("</article>", '<p><a href="https://github.com/sponsors/pascalandr">Sponsor</a></p></article>'), /sponsorship URLs only inside/],
     ["install", install, install.replace("</article>", '<p><a href="https://opencollective.com/codenomad">Fund</a></p></article>'), /sponsorship URLs only inside/],
     ["install", install, install.replace("</article>", `${block}</article>`), /only on the sponsor page/],
+    ["download", download, download.replace("</article>", `${block}</article>`), /only on the sponsor page/],
     ["sponsor", sponsor, sponsor.replace("</article>", '<p><a href="https://www.paypal.com/donate">Donate</a></p></article>'), /sponsorship URLs only inside/],
     ["sponsor", sponsor, sponsor.replace("https://github.com/sponsors/pascalandr", "https://github.com/sponsors/someone"), /exactly the funding channels/],
     ["sponsor", sponsor, sponsor.replace("</article>", `${block}</article>`), /exactly the funding channels/],
     ["install", install, install.replace(/<a href="sponsor\.html">[^<]*<\/a>/, ""), /header Sponsor link/],
-    ["install", install, install.replace("</article>", '<h2 id="support-development">Support</h2></article>'), /no support-development section/],
+    ["download", download, download.replace("</article>", '<h2 id="support-development">Support</h2></article>'), /no support-development section/],
   ]) {
     assert.notEqual(changed, original, `${page}: the mutation applies`)
     await writeFile(join(output, "en", `${page}.html`), changed)
