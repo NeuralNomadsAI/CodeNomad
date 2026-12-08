@@ -20,7 +20,6 @@
     "test:missions-native-trajectory": "node scripts/test-missions-native-trajectory.mjs",
     "test:mission-document-native": "node scripts/test-mission-document-native.mjs",
     "test:missions-activation-native": "node scripts/test-missions-activation-native.mjs",
-    "test:native:active-sessions-load": "node scripts/test-active-sessions-load-native.mjs",
     "test:native:automation": "node scripts/test-automation-native.mjs",
     "test:native:event-relay": "node scripts/test-native-event-relay.mjs",
     "test:native:git-degraded": "node scripts/test-git-degraded-native.mjs",

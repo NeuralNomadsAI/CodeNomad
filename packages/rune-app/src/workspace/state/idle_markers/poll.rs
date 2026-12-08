@@ -171,10 +171,10 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                             entry.idle_markers.active_retry_after = None;
                             entry.idle_markers.active_retry_backoff = 0.0;
                         } else if entry.idle_markers.active_continuation.is_some() {
-                            // Continue this scan promptly; only a complete scan resets
-                            // the backoff between scans.
+                            // Forward cursor progress: continue promptly without backoff.
                             entry.idle_markers.active_hydration_needed = true;
                             entry.idle_markers.active_retry_after = None;
+                            entry.idle_markers.active_retry_backoff = 0.0;
                         } else {
                             entry.idle_markers.active_hydration_needed = true;
                             let next_backoff = if entry.idle_markers.active_retry_backoff <= 0.0 {

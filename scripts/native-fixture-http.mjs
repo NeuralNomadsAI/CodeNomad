@@ -885,7 +885,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
         const upstream=httpRequest(url,{agent,method:req.method,headers},handleResponse)
         upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()})
         req.on('aborted',()=>upstream.destroy())
-        res.on('close',()=>{if(!res.writableFinished)upstream.destroy()})
+        res.on('close',()=>upstream.destroy())
         upstream.end(body)
         return
       }catch{
@@ -902,7 +902,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       if(!res.headersSent)res.writeHead(502);res.end()
     })
     req.on('aborted',()=>upstream.destroy())
-    res.on('close',()=>{if(!res.writableFinished)upstream.destroy()})
+    res.on('close',()=>upstream.destroy())
     if(req.readableEnded)upstream.end()
     else req.pipe(upstream)
   })

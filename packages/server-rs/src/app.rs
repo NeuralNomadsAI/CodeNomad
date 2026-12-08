@@ -58,7 +58,6 @@ pub struct App {
     pub linked_authority_changed: Notify,
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
-    pub(crate) active_checkout_proofs: crate::opencode::proxy::active_sessions::cached::Proofs,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
     pub mission_bridge: Option<String>,
     /// The published automation bridge token: the Missions fixture's when it runs, else fresh.
@@ -95,26 +94,6 @@ pub struct SessionPlacementTracker {
     global_fallback_rev: u64,
     in_flight: HashMap<String, usize>,
     in_flight_any: usize,
-    pub(crate) locations: crate::opencode::session_placement::Locations,
-}
-
-impl SessionPlacementTracker {
-    pub(crate) fn revision(&self) -> u64 {
-        self.rev
-    }
-
-    pub(crate) fn changed(&self, since: u64, session: &str) -> bool {
-        self.in_flight_any > 0
-            || self.global_fallback_rev > since
-            || self.in_flight.contains_key(session)
-            || self.by_session.get(session).is_some_and(|rev| *rev > since)
-    }
-
-    pub(crate) fn track_display(&mut self, endpoint: &Arc<crate::opencode::Endpoint>) {
-        if self.locations.set_source(endpoint) {
-            PlacementMutationGuard::bump_locked(self, None);
-        }
-    }
 }
 
 /// RAII guard fencing brokered session moves/deletes through `/api/session/active` publication
@@ -148,7 +127,6 @@ impl PlacementMutationGuard<'_> {
         const MAX_TRACKED_PLACEMENT_CHANGES: usize = 2048;
         tracker.rev = tracker.rev.wrapping_add(1).max(1);
         let rev = tracker.rev;
-        tracker.locations.invalidate(session_id);
         if let Some(sid) = session_id {
             tracker.by_session.insert(sid.to_owned(), rev);
             tracker.order.push_back((sid.to_owned(), rev));
@@ -273,7 +251,6 @@ impl App {
             linked_authority_changed: Notify::new(),
             session_placement: Default::default(),
             session_placement_changed: Notify::new(),
-            active_checkout_proofs: Default::default(),
             active_cursors: Default::default(),
             mission_bridge,
             mission_control_slot: Semaphore::new(1),

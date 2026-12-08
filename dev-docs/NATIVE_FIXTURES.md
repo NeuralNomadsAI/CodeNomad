@@ -237,14 +237,8 @@ npm run test:native:opencode-replacement -- <cli>
 npm run test:native:opencode-upgrade
 npm run test:native:opencode-reload -- <cli>
 npm run test:native:opencode-location -- <cli>
-npm run test:native:active-sessions-load -- <cli>
 npm run test:native:event-relay -- <cli>
 ```
-
-The active-session load case checks the first page separately and measures warmed
-reads at Rune's activity retry cadence while 44 roots submit prompts and create children.
-Eight roots move between independently owned workspaces; both views are checked for their
-arrival and departure by session ID.
 
 The worktree and relay cases are also Cargo integration tests. Set
 `CODENOMAD_NATIVE_CLI` to `<cli>` and run
@@ -275,6 +269,7 @@ leave the fixture-job launcher configured as above.
 ```sh
 npm run --silent test:native:scale -- <cli> > scale.jsonl
 npm run --silent test:native:scale -- <cli> --counts=2
+npm run --silent test:native:scale -- <cli> --active-only
 ```
 
 The default sweep starts 20, 50 and 100 root conversations in separate private
@@ -290,6 +285,11 @@ continuations, including when a traversal reaches its page cap. At least one
 complete active traversal must verify a still-busy root during provider
 traffic. Worktree inventory and web search reads validate their response
 shape. Every acknowledged family move is verified through native reads.
+
+`--active-only` measures four warmed traversals in each of two held prompt waves,
+with brokered worktree moves between waves. Each traversal compares the
+expected and returned root IDs separately for stationary roots and movers.
+Its report includes page completeness and activity, catalogue and checkout timings.
 
 The fake provider keeps idle connections open until teardown. A lost shell
 acknowledgement is reconciled against the exact command and output token in

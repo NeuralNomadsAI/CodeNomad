@@ -201,34 +201,7 @@ pub async fn list(
     let mode =
         if input.fresh.as_deref() == Some("true") { inventory::ReadMode::Fresh } else { inventory::ReadMode::Cached };
     let git = match inventory::http_list(&app, &workspace, mode).await? {
-        inventory::HttpSnapshot::Git(catalogue) => {
-            if let Some(endpoint) = app.native.endpoint() {
-                let authority = ownership::DirectoryAuthority::capture(&app, &workspace);
-                let stamp = app.linked_events.lock().unwrap().stamp();
-                if inventory::current_http_catalogue(&app, workspace.id, &endpoint, &catalogue) {
-                    let proofs = catalogue.trees.iter().filter_map(|tree| {
-                        let directory = std::path::Path::new(&tree.service);
-                        (!tree.nested_missing
-                            && crate::files::paths::local_absolute(&tree.service)
-                            && crate::files::paths::under(&app.scope, directory)
-                            && tree.path.starts_with(&app.scope))
-                        .then(|| OwnedProof::Linked {
-                            directory: tree.service.clone(),
-                            root: workspace.path.clone(),
-                            tree: tree.clone(),
-                            root_tree: catalogue.get("root").ok().cloned(),
-                            stamp,
-                            project: catalogue.project.clone(),
-                            authority,
-                        })
-                    });
-                    crate::opencode::proxy::active_sessions::cached::Proofs::warm_listed_checkouts(
-                        &app, &workspace, &endpoint, proofs,
-                    );
-                }
-            }
-            return Ok(Json(catalogue.response()).into_response());
-        }
+        inventory::HttpSnapshot::Git(catalogue) => return Ok(Json(catalogue.response()).into_response()),
         inventory::HttpSnapshot::NonGit => true,
         inventory::HttpSnapshot::MissingGit => false,
     };
@@ -544,12 +517,14 @@ async fn lookup_owned_tree_proof(
     app: &App,
     w: &Workspace,
     directory: &str,
-    mode: inventory::ReadMode,
 ) -> Result<Option<(linked::Tree, Option<linked::Tree>, u64, String, ownership::DirectoryAuthority)>, ()> {
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        let hit = crate::automation::diagnostics::suppress(inventory::http_read(app, w, mode)).await.map_err(|_| ())?;
+        let hit =
+            crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
+                .await
+                .map_err(|_| ())?;
         if !authority.current(app) {
             continue;
         }
@@ -587,9 +562,6 @@ async fn lookup_owned_tree_proof(
                 continue;
             }
             return Ok(Some((tree, root_tree, stamp, project, authority)));
-        }
-        if mode == inventory::ReadMode::Registered {
-            return Err(());
         }
         let needs_refresh = hit.from_cache && (!root_live || !hit.refreshed_on_miss || found.is_err());
         if needs_refresh {
@@ -640,24 +612,6 @@ pub(crate) fn is_inventory_warm(app: &App, w: &Workspace) -> bool {
 }
 
 pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
-    owns_proof_in(app, w, directory, inventory::ReadMode::Validated).await
-}
-
-/// Prefer the registered-only lane for display cache fills. Fall back to discovery
-/// when the registry cannot prove ownership (including discovered worktree strategies).
-pub(crate) async fn active_checkout_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
-    match owns_proof_in(app, w, directory, inventory::ReadMode::Registered).await {
-        Err(()) => owns_proof(app, w, directory).await,
-        proved => proved,
-    }
-}
-
-async fn owns_proof_in(
-    app: &App,
-    w: &Workspace,
-    directory: &str,
-    mode: inventory::ReadMode,
-) -> Result<Option<OwnedProof>, ()> {
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
     }
@@ -699,7 +653,7 @@ async fn owns_proof_in(
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(lookup_owned_tree_proof(app, w, directory, mode).await?.map(|(tree, root_tree, stamp, project, authority)| {
+    Ok(lookup_owned_tree_proof(app, w, directory).await?.map(|(tree, root_tree, stamp, project, authority)| {
         OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),

@@ -152,7 +152,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     );
     ses_a_moved.store(false, Ordering::SeqCst);
 
-    // 2a. The strict read rechecks a session that moves into the workspace during filtering.
+    // 2a. The strict route rechecks a session that moves in during a point lookup.
     mode.store(2, Ordering::SeqCst);
     {
         ses_a_in_moved.store(false, Ordering::SeqCst);
@@ -169,7 +169,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
             serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert!(
             body["data"].get("ses_a_in").is_some(),
-            "session moving into the workspace mid-scan must be rechecked and included: {body}"
+            "session moving INTO workspace mid-scan must be rechecked and included: {body}"
         );
         assert!(body["data"].get("ses_z").is_some());
         assert!(body.get("paginated").is_none());
@@ -523,64 +523,54 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         "paginated response must mark incomplete when a provisionally omitted MovedOrGone session moves back in: {paged_ret_body}"
     );
 
-    task.abort();
-}
-#[tokio::test]
-async fn active_sessions_warm_from_one_batch_and_point_read_unlisted_ids() {
-    use axum::{Json, Router, body::Body, extract::Request, response::IntoResponse, routing::any};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    // 4. Paginated continuation cursor binds to prefix placement authority: if a session sorting
+    //    at or before the cursor moves in between Page 1 and Page 2, Page 2 marks `incomplete: true`.
+    mode.store(4, Ordering::SeqCst);
+    slow_page1_tail.store(true, Ordering::SeqCst);
+    crate::opencode::proxy::active_sessions::set_test_budgets(
+        h.ws.id,
+        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+            total: Duration::from_millis(2000),
+            publication_reserve: Duration::from_millis(300),
+            final_proof_reserve: Duration::from_millis(100),
+            page: Duration::from_millis(220),
+        }),
+    );
+    let mut page1_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    page1_req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let page1_res = crate::opencode::proxy::relay(State(h.app.clone()), page1_req).await.unwrap();
+    assert_eq!(page1_res.status(), Status::OK);
+    let page1_body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(page1_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let cursor =
+        page1_body["nextCursor"].as_str().expect("page 1 hitting page budget before ses_03_tail must issue nextCursor");
+    assert!(page1_body["data"].get("ses_01").is_some());
 
-    let h = Harness::new("active-batched-placement", false, false).await;
-    let root = h.fixture.root.clone();
-    let pages = Arc::new(AtomicUsize::new(0));
-    let point_reads = Arc::new(AtomicUsize::new(0));
-    let router = Router::new().fallback(any({
-        let pages = pages.clone();
-        let point_reads = point_reads.clone();
-        move |req: Request<Body>| {
-            let root = root.clone();
-            let pages = pages.clone();
-            let point_reads = point_reads.clone();
-            async move {
-                match req.uri().path() {
-                    "/api/session/active" => {
-                        let data: serde_json::Map<String, Value> =
-                            (0..20).map(|id| (format!("ses_{id:02}"), json!({"type": "running"}))).collect();
-                        Json(json!({"data":data})).into_response()
-                    }
-                    "/api/session" => {
-                        pages.fetch_add(1, Ordering::SeqCst);
-                        let rows: Vec<_> = (0..19)
-                            .map(|id| json!({"id":format!("ses_{id:02}"),"location":{"directory":root}}))
-                            .collect();
-                        Json(json!({"data":rows,"cursor":{"next":null}})).into_response()
-                    }
-                    "/api/session/ses_19" => {
-                        point_reads.fetch_add(1, Ordering::SeqCst);
-                        Json(json!({"data":{"id":"ses_19","location":{"directory":root}}})).into_response()
-                    }
-                    _ => Status::NOT_IMPLEMENTED.into_response(),
-                }
-            }
-        }
-    }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
-    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    // Move a session sorting below the cursor into the workspace before Page 2 runs.
+    h.app.note_session_placement_change(Some("ses_00_inbound"));
+    slow_page1_tail.store(false, Ordering::SeqCst);
+    let mut page2_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{}/api/session/active?paginated=1&after={cursor}", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    page2_req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let page2_res = crate::opencode::proxy::relay(State(h.app.clone()), page2_req).await.unwrap();
+    crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
+    assert_eq!(page2_res.status(), Status::OK);
+    let page2_body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(page2_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(page2_body["paginated"], json!(true));
+    assert_eq!(
+        page2_body["incomplete"],
+        json!(true),
+        "continuation page must mark incomplete when a session at or before the cursor moved after page 1: {page2_body}"
+    );
+    assert!(page2_body["data"].get("ses_03_tail").is_some());
 
-    tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            let body = super::active_sessions_cached::page(&h).await;
-            if body.get("incomplete").is_none() {
-                assert_eq!(body["data"].as_object().unwrap().len(), 20);
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(pages.load(Ordering::SeqCst), 1);
-    assert_eq!(point_reads.load(Ordering::SeqCst), 1);
     task.abort();
 }

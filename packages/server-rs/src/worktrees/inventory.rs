@@ -12,8 +12,7 @@ pub(crate) use cache::{
     HttpSnapshot, ReadMode, emit_git_changed, emit_worktrees_changed, http_read, is_http_inventory_warm,
 };
 pub(super) use cache::{
-    authority_revision, current_http_catalogue, event_revision, history_catalogue, http_list, media_http_read,
-    receipt_catalogue, revision,
+    authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
 };
 pub use layout::readable_checkout;
 pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read};
