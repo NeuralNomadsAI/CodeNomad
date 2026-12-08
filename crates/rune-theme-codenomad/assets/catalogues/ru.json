@@ -2508,6 +2508,7 @@
   "settings.configFiles.empty": "Файл конфигурации не выбран.",
   "settings.configFiles.errors.loadContent": "Не удалось загрузить файл конфигурации.",
   "settings.configFiles.errors.loadList": "Не удалось загрузить список файлов конфигурации.",
+  "settings.configFiles.errors.partialWrite": "Не удалось сохранить. Возможно, файл конфигурации записан частично.",
   "settings.configFiles.errors.save": "Не удалось сохранить файл конфигурации.",
   "settings.configFiles.selector.label": "Файл",
   "settings.configFiles.selector.placeholder": "Выберите файл конфигурации",

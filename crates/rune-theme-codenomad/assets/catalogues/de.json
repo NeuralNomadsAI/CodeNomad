@@ -2508,6 +2508,7 @@
   "settings.configFiles.empty": "Keine Konfigurationsdatei ausgewählt.",
   "settings.configFiles.errors.loadContent": "Konfigurationsdatei konnte nicht geladen werden.",
   "settings.configFiles.errors.loadList": "Konfigurationsdateien konnten nicht geladen werden.",
+  "settings.configFiles.errors.partialWrite": "Speichern fehlgeschlagen. Die Konfigurationsdatei wurde möglicherweise nur teilweise geschrieben.",
   "settings.configFiles.errors.save": "Konfigurationsdatei konnte nicht gespeichert werden.",
   "settings.configFiles.selector.label": "Datei",
   "settings.configFiles.selector.placeholder": "Konfigurationsdatei auswählen",

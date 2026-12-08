@@ -2508,6 +2508,7 @@
   "settings.configFiles.empty": "Yapılandırma dosyası seçilmedi.",
   "settings.configFiles.errors.loadContent": "Yapılandırma dosyası yüklenemedi.",
   "settings.configFiles.errors.loadList": "Yapılandırma dosyaları yüklenemedi.",
+  "settings.configFiles.errors.partialWrite": "Kaydetme başarısız oldu. Yapılandırma dosyası kısmen yazılmış olabilir.",
   "settings.configFiles.errors.save": "Yapılandırma dosyası kaydedilemedi.",
   "settings.configFiles.selector.label": "Dosya",
   "settings.configFiles.selector.placeholder": "Yapılandırma dosyası seç",

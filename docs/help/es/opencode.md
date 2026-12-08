@@ -48,6 +48,8 @@ Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode 
 
 Elige un **Servidor** remoto guardado para gestionar su entorno OpenCode, las actualizaciones, el servicio compartido y **Iniciar al arrancar**. Para seleccionar el ejecutable, abre CodeNomad en el anfitrión de ese servidor y usa su tarjeta **Binario de OpenCode**. El nivel de registro y los registros también se gestionan en ese equipo.
 
+CodeNomad pasa el nivel de registro guardado al iniciar el servicio compartido de OpenCode. El nivel que haya guardado el propio OpenCode tiene prioridad.
+
 | Acción | Ámbito y efecto |
 | --- | --- |
 | Actualizar CLI | Cambia el ejecutable instalado compatible; no reinicia implícitamente el daemon en ejecución. |
@@ -74,7 +76,7 @@ Las variables permitidas también se pasan al iniciar un servicio detenido; cone
 2. Comprueba la ruta mostrada, edita y elige **Guardar**.
 3. Usa **Recargar** para volver a leer el archivo; no es **Recargar la configuración de OpenCode**.
 
-Este editor expone solo los archivos globales `opencode.json` y `opencode.jsonc` enumerados bajo el directorio `.config/opencode` del **usuario del servidor CodeNomad**. No es un editor de archivos arbitrarios, un selector de configuración de Proyecto ni una garantía de que un daemon WSL/con descubrimiento personalizado lea ese archivo. Usa la ruta mostrada para verificar el destino; usa las herramientas propias del daemon para otras raíces.
+El editor de configuración abre `opencode.json` y `opencode.jsonc` en el directorio global que indica el servicio OpenCode conectado. Comprueba el destino con la ruta que aparece en pantalla.
 
 Guardar escribe el archivo como texto; no valida toda la configuración nativa ni reinicia/recarga OpenCode. Coordina las ediciones con otros clientes: esta superficie no ofrece combinación de cambios externos. Conserva una copia antes de reemplazar una parte sustancial de la configuración. Cambiar de archivo o recargar un borrador modificado pregunta si quieres descartarlo.
 

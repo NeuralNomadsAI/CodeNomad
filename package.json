@@ -41,6 +41,7 @@
     "test:native:provider-account-selection": "node scripts/test-provider-account-selection-native.mjs",
     "test:native:provider-usage": "node scripts/test-provider-usage-native.mjs",
     "test:native:pruning-location-ready": "node scripts/test-pruning-location-ready-native.mjs",
+    "test:native:scale": "node scripts/test-native-scale.mjs",
     "test:native:service-usage": "node scripts/test-service-usage-native.mjs",
     "test:native:session-environment": "node scripts/test-session-environment-native.mjs",
     "test:native:session-goal": "node scripts/test-session-goal-native.mjs",

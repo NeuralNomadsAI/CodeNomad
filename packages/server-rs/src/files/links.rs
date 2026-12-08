@@ -53,7 +53,7 @@ fn is_dir_link(path: &Path, link: &Path) -> bool {
 
 /// Resolve the file or its parent before admitting a write, including a
 /// not-yet-created file behind a directory link.
-pub(super) fn write_target(mut path: PathBuf, reject_dir_link: bool, conditional: bool) -> Result<PathBuf, Error> {
+pub(crate) fn write_target(mut path: PathBuf, reject_dir_link: bool, conditional: bool) -> Result<PathBuf, Error> {
     for _ in 0..40 {
         if let Ok(real) = dunce::canonicalize(&path) {
             return Ok(real);
@@ -157,6 +157,7 @@ pub fn read_lenient(base: &Path, relative: &str, max: usize) -> Result<Option<Ve
 }
 
 /// Non-blocking wrapper around `read_lenient` for the single-threaded Tokio runtime.
+#[cfg(test)]
 pub async fn read_lenient_async(base: PathBuf, relative: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
     tokio::task::spawn_blocking(move || read_lenient(&base, &relative, max)).await.map_err(|_| unavailable())?
 }

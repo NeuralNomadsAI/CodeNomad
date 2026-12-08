@@ -2508,6 +2508,7 @@
   "settings.configFiles.empty": "未选择配置文件。",
   "settings.configFiles.errors.loadContent": "加载配置文件内容失败。",
   "settings.configFiles.errors.loadList": "加载配置文件失败。",
+  "settings.configFiles.errors.partialWrite": "保存失败。配置文件可能只写入了一部分。",
   "settings.configFiles.errors.save": "保存配置文件失败。",
   "settings.configFiles.selector.label": "文件",
   "settings.configFiles.selector.placeholder": "选择配置文件",

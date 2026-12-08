@@ -104,18 +104,33 @@ impl Backend {
         Ok(())
     }
 
-    /// Amends the latest commit in worktree `slug` with `message`, returning the new commit SHA if provided.
-    /// Uses the dedicated `git-commit-amend` route so servers without amend support fail closed with 404
-    /// instead of creating a new ordinary commit.
-    pub async fn git_commit_amend(&self, slug: &str, message: &str) -> Result<Option<String>> {
+    /// Amends the displayed HEAD, using a distinct route that requires a supported precondition.
+    pub async fn git_commit_amend(
+        &self,
+        slug: &str,
+        head: &str,
+        reference: &str,
+        message: &str,
+    ) -> Result<Option<String>> {
         let message = message.trim();
-        if message.is_empty() || message.len() > MAX_COMMIT_MESSAGE_BYTES || message.contains('\0')
+        if !valid_sha(head)
+            || message.is_empty()
+            || message.len() > MAX_COMMIT_MESSAGE_BYTES
+            || message.contains('\0')
         {
             return Err(GitError::InvalidRequest.into());
         }
-        let route = self.git_ops_tree_route(slug, "git-commit-amend")?;
-        let value =
-            read_mutation(self.client.post(route).json(&json!({"message": message}))).await?;
+        let mut route = self.git_ops_tree_route(slug, "git-commit-amend")?;
+        route
+            .path_segments_mut()
+            .map_err(|_| GitError::InvalidRequest)?
+            .push(head);
+        let value = read_mutation(
+            self.client
+                .post(route)
+                .json(&json!({"message": message, "reference": reference})),
+        )
+        .await?;
         if value["ok"] != true {
             return Err(GitError::UnconfirmedMutation.into());
         }
@@ -211,8 +226,18 @@ mod tests {
             client_id: "c1".into(),
             fresh_mode: false,
         };
-        block_on(backend.git_discard("root", "/repo", &["src/a.rs".into()], true, &[])).unwrap();
-        let amended_sha = block_on(backend.git_commit_amend("root", "amend msg")).unwrap();
+        block_on(backend.git_discard(
+            "root",
+            "/repo",
+            &["src/a.rs".into(), " file.txt".into()],
+            true,
+            &[],
+        ))
+        .unwrap();
+        let expected = "b".repeat(40);
+        let amended_sha =
+            block_on(backend.git_commit_amend("root", &expected, "refs/heads/main", "amend msg"))
+                .unwrap();
         handle.join().unwrap();
 
         assert_eq!(amended_sha.as_deref(), Some("a".repeat(40).as_str()));
@@ -223,15 +248,17 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[0].1).unwrap(),
-            json!({"paths": ["src/a.rs"], "staged": true, "alsoUnstaged":[]})
+            json!({"paths": ["src/a.rs", " file.txt"], "staged": true, "alsoUnstaged":[]})
         );
         assert_eq!(
             reqs[1].0,
-            "POST /api/workspaces/ws_1/worktrees/root/git-commit-amend HTTP/1.1"
+            format!(
+                "POST /api/workspaces/ws_1/worktrees/root/git-commit-amend/{expected} HTTP/1.1"
+            )
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[1].1).unwrap(),
-            json!({"message": "amend msg"})
+            json!({"message": "amend msg", "reference": "refs/heads/main"})
         );
         let too_many: Vec<String> = (0..=MAX_PATHS).map(|i| format!("f{i}.txt")).collect();
         assert!(block_on(backend.git_discard("root", "/repo", &too_many, false, &[])).is_err());

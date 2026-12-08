@@ -221,7 +221,8 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
   const providerRequests = []
   const kinds = new WeakMap()
   let providerError
-  const provider = createServer(async (req, res) => {
+  // Keep idle sockets until fixture teardown: OpenCode's pooled reuse can race a server idle close.
+  const provider = createServer({ keepAliveTimeout: 0 }, async (req, res) => {
     providerRequests.push({ method: req.method, path: req.url.split("?", 1)[0] })
     try {
       if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
