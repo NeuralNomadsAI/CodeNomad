@@ -426,11 +426,110 @@ fn renewal_pipe_ignores_unrelated_uuid_wakes_on_eof_and_skips_expired_writes() {
         authority.clone(),
         1,
         pending.clone(),
+        Arc::new(Mutex::new(None)),
     );
     assert!(
         captured.lock().unwrap().is_empty(),
         "expired or cleared renewal command must not be written to stdin"
     );
+
+    // 1b. Pending close reason is flushed ahead of codenomad:shutdown; absent reason sends only shutdown.
+    for (detail, expected) in [
+        (
+            Some("cause=close_requested focused=false"),
+            "codenomad:close-reason cause=close_requested focused=false\ncodenomad:shutdown\n",
+        ),
+        (None, "codenomad:shutdown\n"),
+    ] {
+        let (_tx, rx) = mpsc::sync_channel::<Control>(2);
+        let written = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let reason = Arc::new(Mutex::new(detail.map(protocol::close_reason_command)));
+        write_control_loop(
+            SharedBuf(written.clone()),
+            rx,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicU64::new(1)),
+            1,
+            Arc::new(Mutex::new(None)),
+            reason,
+        );
+        assert_eq!(
+            String::from_utf8(written.lock().unwrap().clone()).unwrap(),
+            expected
+        );
+    }
+
+    // 1c. A close reason stored right before shutdown (between the initial drain and the shutdown
+    // check) is still flushed ahead of codenomad:shutdown.
+    {
+        let (_tx, rx) = mpsc::sync_channel::<Control>(2);
+        let written = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let shutdown_flag = Arc::new(AtomicBool::new(false));
+        let reason = Arc::new(Mutex::new(Some(protocol::close_reason_command(
+            "cause=menu_close",
+        ))));
+        struct RaceHookBuf {
+            out: Arc<Mutex<Vec<u8>>>,
+            reason: Arc<Mutex<Option<String>>>,
+            shutdown: Arc<AtomicBool>,
+            injected: bool,
+        }
+        impl Write for RaceHookBuf {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.out.lock().unwrap().extend_from_slice(buf);
+                if !self.injected {
+                    self.injected = true;
+                    *self.reason.lock().unwrap() =
+                        Some(protocol::close_reason_command("cause=session_end"));
+                    self.shutdown.store(true, Ordering::SeqCst);
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        write_control_loop(
+            RaceHookBuf {
+                out: written.clone(),
+                reason: reason.clone(),
+                shutdown: shutdown_flag.clone(),
+                injected: false,
+            },
+            rx,
+            shutdown_flag,
+            Arc::new(AtomicU64::new(1)),
+            1,
+            Arc::new(Mutex::new(None)),
+            reason,
+        );
+        assert_eq!(
+            String::from_utf8(written.lock().unwrap().clone()).unwrap(),
+            "codenomad:close-reason cause=menu_close\ncodenomad:close-reason cause=session_end\ncodenomad:shutdown\n"
+        );
+    }
+
+    // 1d. close_reason_command strips control characters and truncates by UTF-8 bytes on char boundaries.
+    assert_eq!(
+        protocol::close_reason_command("cause=file_quit\r\n\x07\t\0ok"),
+        "codenomad:close-reason cause=file_quitok\n"
+    );
+    let multibyte = "é".repeat(200);
+    let framed = protocol::close_reason_command(&multibyte);
+    let payload = framed
+        .strip_prefix(protocol::CLOSE_REASON_PREFIX)
+        .and_then(|s| s.strip_suffix('\n'))
+        .expect("framed close-reason command");
+    assert_eq!(payload.len(), protocol::MAX_CLOSE_REASON_BYTES);
+    assert_eq!(payload, "é".repeat(128));
+    let boundary = format!("a{}", "€".repeat(100));
+    let framed_boundary = protocol::close_reason_command(&boundary);
+    let payload_boundary = framed_boundary
+        .strip_prefix(protocol::CLOSE_REASON_PREFIX)
+        .and_then(|s| s.strip_suffix('\n'))
+        .expect("framed close-reason boundary command");
+    assert_eq!(payload_boundary.len(), 1 + 85 * 3);
+    assert!(payload_boundary.len() <= protocol::MAX_CLOSE_REASON_BYTES);
 
     // 2. Unrelated valid UUID is ignored; matching UUID resolves the pending wait.
     let (writer_tx, writer_rx) = mpsc::sync_channel::<Control>(4);

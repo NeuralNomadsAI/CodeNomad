@@ -328,6 +328,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     if platform::updater::take_shutdown_request() {
+        platform::close_reason::arm(platform::close_reason::CloseCause::Updater);
         if matches!(
             settings::close_request(s, tx),
             rune_theme_codenomad::shell::CloseResponse::Close
@@ -653,6 +654,8 @@ fn run_app() {
             ..layout::app_spec(platform::desktop_window_title(), init, view)
         },
         |s, tx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            platform::close_reason::log_close();
             s.notifications.clear_badge();
             #[cfg(any(windows, target_os = "linux"))]
             s.titlebar_menu.close_devtools();

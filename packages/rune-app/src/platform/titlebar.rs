@@ -125,27 +125,42 @@ pub(crate) fn toggle_full_screen(tx: &mut Tx) {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-fn close_from_menu(s: &mut State, tx: &mut Tx) {
+fn close_window_with_cause(s: &mut State, tx: &mut Tx, cause: super::close_reason::CloseCause) {
     if !rune_theme_codenomad::automation::refuse_native_activation(
         "Automation cannot close the native window from its menu",
-    ) && matches!(
-        crate::settings::close_request(s, tx),
-        shell::CloseResponse::Close
     ) {
-        tx.close_window();
+        super::close_reason::arm(cause);
+        if matches!(
+            crate::settings::close_request(s, tx),
+            shell::CloseResponse::Close
+        ) {
+            tx.close_window();
+        }
     }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn close_from_menu(s: &mut State, tx: &mut Tx) {
+    close_window_with_cause(s, tx, super::close_reason::CloseCause::MenuClose);
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn close_from_accelerator(s: &mut State, tx: &mut Tx) {
+    close_window_with_cause(s, tx, super::close_reason::CloseCause::AcceleratorClose);
+}
+
+fn native_close_request(s: &mut State, tx: &mut Tx) -> shell::CloseResponse {
+    #[cfg(not(target_arch = "wasm32"))]
+    super::close_reason::arm(super::close_reason::CloseCause::CloseRequested {
+        focused: super::close_reason::is_focused(),
+    });
+    crate::settings::close_request(s, tx)
 }
 
 pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
-    let app = shell::app(
-        spec,
-        crate::settings::close_request,
-        closing,
-        available(),
-        locale(),
-    );
+    let app = shell::app(spec, native_close_request, closing, available(), locale());
     #[cfg(not(target_arch = "wasm32"))]
     let app = if let Some(placement) = crate::platform::window_placement::saved_placement() {
         shell::placed_app(app, placement)
@@ -176,7 +191,10 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         let handle = app.handle();
         let updates = handle.clone();
         super::window_restore::watch(
-            move || handle.quit(),
+            move || {
+                super::close_reason::arm(super::close_reason::CloseCause::ProfileQuit);
+                handle.quit();
+            },
             move |policy| {
                 updates.update(move |s, _| {
                     super::window_placement::profile_policy_changed(&policy.generation);
@@ -592,6 +610,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                             if !rune_theme_codenomad::automation::refuse_native_activation(
                                 "Automation cannot quit CodeNomad from its menu",
                             ) {
+                                super::close_reason::arm(super::close_reason::CloseCause::FileQuit);
                                 crate::settings::request_quit(s, tx);
                             }
                         } else {

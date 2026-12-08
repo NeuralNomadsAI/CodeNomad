@@ -1,4 +1,4 @@
-use super::{close_from_menu, minimize, new_window, reload_view, toggle_full_screen};
+use super::{close_from_accelerator, minimize, new_window, reload_view, toggle_full_screen};
 use crate::{State, platform::Desktop};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
@@ -187,7 +187,7 @@ pub(super) fn dispatch(desktop: Desktop, s: &mut State, event: &KeyEvent, tx: &m
     if !tx.key_repeat() {
         match action {
             Action::NewWindow => new_window(s, tx),
-            Action::Close => close_from_menu(s, tx),
+            Action::Close => close_from_accelerator(s, tx),
             Action::Minimize => minimize(s, tx),
             Action::Reload => reload_view(s, false, tx),
             Action::ForceReload => reload_view(s, true, tx),

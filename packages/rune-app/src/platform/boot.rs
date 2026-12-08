@@ -12,6 +12,7 @@ use std::{
 };
 
 enum HostCommand {
+    CloseReason(String),
     Stop { force: bool },
     Renew(codenomad_client::Sender<crate::host::ManagedRenewal>),
 }
@@ -52,6 +53,13 @@ impl Workers {
 fn workers() -> &'static Mutex<Workers> {
     static WORKERS: OnceLock<Mutex<Workers>> = OnceLock::new();
     WORKERS.get_or_init(|| Mutex::new(Workers::default()))
+}
+pub(super) fn record_close_reason(detail: &str) {
+    if let Ok(workers) = workers().lock() {
+        for (_, _, commands, _) in &workers.owners {
+            let _ = commands.send(HostCommand::CloseReason(detail.to_owned()));
+        }
+    }
 }
 pub fn finish() {
     let pending = std::mem::take(&mut *workers().lock().unwrap());
@@ -146,6 +154,7 @@ impl LocalHost {
         std::thread::spawn(move || {
             while let Ok(command) = rx.recv() {
                 match command {
+                    HostCommand::CloseReason(_) => {}
                     HostCommand::Stop { .. } => break,
                     HostCommand::Renew(reply) => {
                         let _ = reply.send_blocking(handler());
@@ -424,6 +433,14 @@ fn attach_with_hold(
     )))
 }
 
+fn drain_close_reason(rx: &mpsc::Receiver<HostCommand>, child: &crate::host::ChildHost) {
+    while let Ok(command) = rx.try_recv() {
+        if let HostCommand::CloseReason(detail) = command {
+            child.log_close_reason(&detail);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_owner_loop<C>(
     ctx: &mut C,
@@ -434,11 +451,13 @@ fn run_owner_loop<C>(
     #[cfg(not(mobile))] mut has_attached: impl FnMut() -> bool,
     #[cfg(not(mobile))] mut try_retire: impl FnMut() -> bool,
     mut child_exited: impl FnMut(&mut C) -> bool,
+    mut on_close_reason: impl FnMut(&mut C, String),
     mut on_renew: impl FnMut(&mut C, codenomad_client::Sender<crate::host::ManagedRenewal>),
 ) {
     let mut forced = force_stop.load(Ordering::SeqCst);
     while !forced {
         match rx.recv() {
+            Ok(HostCommand::CloseReason(detail)) => on_close_reason(ctx, detail),
             Ok(HostCommand::Stop { force }) => {
                 forced = force || force_stop.load(Ordering::SeqCst);
                 break;
@@ -454,6 +473,7 @@ fn run_owner_loop<C>(
         loop {
             while !force_stop.load(Ordering::SeqCst) && !child_exited(ctx) && has_attached() {
                 match rx.recv_timeout(poll_interval) {
+                    Ok(HostCommand::CloseReason(detail)) => on_close_reason(ctx, detail),
                     Ok(HostCommand::Stop { force: true }) => return,
                     Ok(HostCommand::Stop { force: false })
                     | Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -626,6 +646,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             let mut child = controller.launch_cancellable(config, &stopping, || {})?;
             if stopping.load(Ordering::SeqCst) {
                 child_cancel.store(true, Ordering::SeqCst);
+                drain_close_reason(&rx, &child);
                 drop(rx);
                 #[cfg(not(mobile))]
                 if is_desktop {
@@ -642,6 +663,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 Ok(backend) => backend,
                 Err(err) => {
                     child_cancel.store(true, Ordering::SeqCst);
+                    drain_close_reason(&rx, &child);
                     drop(rx);
                     #[cfg(not(mobile))]
                     if is_desktop {
@@ -702,6 +724,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                         }
                     },
                     |child| child.has_exited(),
+                    |child, detail| child.log_close_reason(&detail),
                     |child, reply| {
                         let renewed = if child_cancel.load(Ordering::SeqCst) {
                             crate::host::ManagedRenewal::Denied
@@ -735,6 +758,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 );
             }
             child_cancel.store(true, Ordering::SeqCst);
+            drain_close_reason(&rx, &child);
             drop(rx);
             #[cfg(not(mobile))]
             if is_desktop {
@@ -1043,6 +1067,7 @@ mod tests {
                 },
                 || !crate::host::has_attached_windows(&worker_lock),
                 |_| false,
+                |_, _| {},
                 |_, reply| {
                     let _ = reply.send_blocking(crate::host::ManagedRenewal::Transient);
                 },
@@ -1094,6 +1119,7 @@ mod tests {
                 || crate::host::has_attached_windows(&force_lock),
                 || !crate::host::has_attached_windows(&force_lock),
                 |_| false,
+                |_, _| {},
                 |_, _| {},
             );
             let _ = force_exited.send(());
@@ -1293,5 +1319,66 @@ mod tests {
         assert!(matches!(isolated, Some(Ok(BootPlan::Isolated(_)))));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn owner_loop_forwards_close_reason_before_stop_and_while_kept_alive() {
+        let (commands, rx) = mpsc::channel();
+        let force_stop = Arc::new(AtomicBool::new(false));
+        let attached = Arc::new(AtomicBool::new(true));
+        let attached_check = attached.clone();
+        let attached_retire = attached.clone();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_worker = seen.clone();
+        let (forwarded_tx, forwarded_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut unit = ();
+            run_owner_loop(
+                &mut unit,
+                &rx,
+                &force_stop,
+                true,
+                std::time::Duration::from_millis(10),
+                || attached_check.load(Ordering::SeqCst),
+                || !attached_retire.load(Ordering::SeqCst),
+                |_| false,
+                |_, detail| {
+                    seen_worker.lock().unwrap().push(detail.clone());
+                    let _ = forwarded_tx.send(detail);
+                },
+                |_, _| {},
+            );
+        });
+
+        let deadline = std::time::Duration::from_secs(5);
+        commands
+            .send(HostCommand::CloseReason(
+                "cause=close_requested focused=true".into(),
+            ))
+            .unwrap();
+        assert_eq!(
+            forwarded_rx.recv_timeout(deadline).unwrap(),
+            "cause=close_requested focused=true"
+        );
+
+        commands.send(HostCommand::Stop { force: false }).unwrap();
+        commands
+            .send(HostCommand::CloseReason("cause=profile_quit".into()))
+            .unwrap();
+        assert_eq!(
+            forwarded_rx.recv_timeout(deadline).unwrap(),
+            "cause=profile_quit"
+        );
+
+        attached.store(false, Ordering::SeqCst);
+        worker.join().unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                "cause=close_requested focused=true".to_owned(),
+                "cause=profile_quit".to_owned(),
+            ]
+        );
     }
 }

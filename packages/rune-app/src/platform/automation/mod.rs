@@ -557,6 +557,7 @@ pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     attach_compositor(app, &bridge).on_focus(|s, focused, _tx| {
         crate::shell::notifications::record_focus(s, focused);
         global().set_focused(focused);
+        super::close_reason::record_focus(focused);
         #[cfg(not(mobile))]
         super::window_restore::focus_changed(focused);
     })
