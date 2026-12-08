@@ -246,6 +246,16 @@ async fn allowed_origins_use_direct_https_admission_and_pairing() {
             json!({"error":"This pairing link is invalid, already used or expired"})
         );
     }
+    let malformed = "malformed-pairing-code";
+    let response = redeem(malformed).send().await.unwrap();
+    assert_eq!(response.status(), 401);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"error":"This pairing link is invalid, already used or expired"})
+    );
+    let response = server_pair(malformed).send().await.unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"Invalid server pairing body"}));
     let paired = redeem(code).send().await.unwrap();
     assert_eq!(paired.status(), 200);
     assert_eq!(paired.headers()["access-control-allow-origin"], ALIAS);
@@ -253,22 +263,34 @@ async fn allowed_origins_use_direct_https_admission_and_pairing() {
     let device = paired.json::<Value>().await.unwrap();
     let cookie = cookie.as_str();
     assert_eq!(redeem(code).send().await.unwrap().status(), 401);
-    let log = fs::read_to_string(server.config.join("logs/server.log")).unwrap();
-    let refusals = log
-        .lines()
-        .filter_map(|line| line.split_once(" [INFO] [remote-control] Pairing refused: ").map(|(_, details)| details))
-        .collect::<Vec<_>>();
+    let log_file = server.config.join("logs/server.log");
+    let log = fs::read_to_string(&log_file).unwrap();
+    let refusal_prefix = " [INFO] [remote-control] Pairing refused: ";
+    let refusals =
+        log.lines().filter_map(|line| line.split_once(refusal_prefix).map(|(_, details)| details)).collect::<Vec<_>>();
     assert_eq!(
         refusals,
         [
             format!("channel={ALIAS} reason=code mismatch"),
             format!("channel={OTHER_HTTPS} reason=other channel"),
+            format!("channel={ALIAS} reason=invalid code format"),
+            format!("channel={OTHER_HTTPS} reason=invalid code format"),
             format!("channel={ALIAS} reason=no pending link"),
         ]
     );
     assert!(!log.contains(code));
     assert!(!log.contains(wrong));
+    assert!(!log.contains(malformed));
     assert!(!log.contains(cookie));
+    for _ in refusals.len()..10 {
+        assert_eq!(redeem(wrong).send().await.unwrap().status(), 401);
+    }
+    for response in [redeem(malformed).send().await.unwrap(), server_pair(malformed).send().await.unwrap()] {
+        assert_eq!(response.status(), 429);
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"Pairing rate limited"}));
+    }
+    let log = fs::read_to_string(log_file).unwrap();
+    assert_eq!(log.matches(refusal_prefix).count(), 10);
     for (host, expected) in [(HOST, true), ("second.example.com:8443", false)] {
         let status = get(status_path, host).header("cookie", cookie).send().await.unwrap();
         assert_eq!(status.json::<Value>().await.unwrap()["authenticated"], expected, "{host}");

@@ -39,6 +39,7 @@ pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
 }
 const INVALID: &str = "This pairing link is invalid, already used or expired";
+const INVALID_CODE_FORMAT: &str = "invalid code format";
 const TOUCH_INTERVAL: Duration = Duration::from_secs(600);
 const INVITATION_FULL: &str = "Device limit reached; revoke a paired device before using this invitation";
 const PAIRING_RATE_LIMITED: &str = "Pairing rate limited";
@@ -1081,12 +1082,11 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     let invalid_json = parsed_json.is_err();
     let value = parsed_json.unwrap_or(Value::Null);
     let code = value["code"].as_str().filter(|s| !s.is_empty() && s.encode_utf16().count() <= 256);
+    let valid_code = code.is_some_and(valid_code_format);
     let hostname =
         value["hostName"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255);
-    let valid_server = !invalid_json
-        && code.is_some_and(valid_code_format)
-        && hostname.is_some()
-        && value.as_object().is_some_and(|o| o.len() == 2);
+    let valid_server =
+        !invalid_json && valid_code && hostname.is_some() && value.as_object().is_some_and(|o| o.len() == 2);
     let tunnel_active = app.remote_control.is_tunnel_active();
     let devices = app.devices.as_ref().unwrap();
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
@@ -1132,7 +1132,7 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
             }
         }
     } else {
-        "invalid code format"
+        INVALID_CODE_FORMAT
     };
     let rate_limit = devices.lock().unwrap().failure().or((reason == PAIRING_RATE_LIMITED).then_some(1));
     let mut failure = if let Some(seconds) = rate_limit {
@@ -1142,13 +1142,18 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
             Json(json!({"error":PAIRING_RATE_LIMITED})),
         )
             .into_response()
-    } else if server && !valid_server {
-        reply(Status::BAD_REQUEST, "Invalid server pairing body")
-    } else if invalid_json {
-        reply(Status::BAD_REQUEST, "Invalid pairing body")
     } else {
-        log_pairing_refusal(&channel, reason);
-        reply(Status::UNAUTHORIZED, INVALID)
+        let (status, message) = if server && !valid_server {
+            (Status::BAD_REQUEST, "Invalid server pairing body")
+        } else if invalid_json {
+            (Status::BAD_REQUEST, "Invalid pairing body")
+        } else {
+            (Status::UNAUTHORIZED, INVALID)
+        };
+        if !invalid_json && (!valid_code || status == Status::UNAUTHORIZED) {
+            log_pairing_refusal(&channel, if valid_code { reason } else { INVALID_CODE_FORMAT });
+        }
+        reply(status, message)
     };
     if server {
         failure.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
