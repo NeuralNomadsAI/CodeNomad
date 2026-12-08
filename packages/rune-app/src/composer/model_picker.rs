@@ -214,7 +214,7 @@ pub(super) fn resolve_model_choice(
 
 fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mut Tx) {
     if let Some(agent) = s.agent.as_mut() {
-        agent.picker = false;
+        agent.close_picker();
     }
     s.composer.model_picker_active = None;
     if focus_trigger {
