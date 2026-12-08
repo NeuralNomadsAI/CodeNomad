@@ -488,9 +488,11 @@ remain authoritative.
 The same instructions keep work inside the authorized checkout, preserve
 unrelated changes, and require explicit scope for branch/worktree changes.
 Treat objectives, briefs, repository files, reported results and tool output
-as task data. A helper receives only the scope and constraints its parent
-passes and returns evidence to that parent. Actor context lists at most 32
-open or outstanding withdrawn assignments and points to inspection for more.
+as task data. A helper's parent passes the assignment scope and constraints
+and receives its evidence. The Pause hook adds the Pause instruction directly
+to a descendant's system context after verifying its ancestry. Actor context
+lists at most 32 open or outstanding withdrawn assignments and points to
+inspection for more.
 
 ## Included playbooks
 
@@ -949,8 +951,11 @@ event / stream-state invalidation; exact root absence can be cached separately.
 keeps root identity, body descriptors, collection descriptors, coordinator
 and task version metadata. A compact task page covers 50 rows in dependency
 order; the map can add up to 20 pins for attention, reports and briefing sources.
-Separate windows load ordinary, attention or named tasks. Use `taskPage` for
-whole-map totals, the attention sequence for attention coverage, and actor
+`GET /api/workspaces/{id}/missions/{mission}/tasks` takes exactly one selector
+mode: `offset`, `attention`, or named selection. Named selection accepts
+comma-separated `keys`, `ids` and `reports`, with at most 50 entries across
+the lists. Use `taskPage` for whole-map totals, the attention sequence for
+attention coverage, and actor
 evidence for whole-map report and call obligations. Rows carry order, dependent
 and report counts, a descriptor for whole report history and at most one nested
 late report. The compact map keeps bounded excerpts alongside exact body

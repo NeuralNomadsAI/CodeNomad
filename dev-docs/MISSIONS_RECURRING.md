@@ -108,11 +108,12 @@ answer provenance and decision binding at final report.
 The bounded scan of the coordinator's own conversation selects marks mentioning
 the task's tag in a field description or title. Tags quoted only in options or
 answers stay outside that budget. Unreadable records mentioning the tag count
-conservatively. For worker answers, discovery scans only children created by a
-fresh subagent call carrying the canonical assignment. It reads those workers'
-marks regardless of tag. A decoded non-question Form is skipped before
-mark-state checks; its only effect on completeness is the scan budget it uses
-if selected.
+conservatively. For worker answers, discovery first limits the expected parent's
+direct project children to 64, so unrelated children can exhaust that budget.
+It reads marks regardless of tag only for children created by a fresh subagent
+call carrying the canonical assignment. A decoded non-question Form is skipped
+before mark-state checks; its only effect on completeness is the scan budget
+it uses if selected.
 Exceeded bounds, pending or invalid marks that could belong to questions, and
 candidates that fail verification make discovery incomplete.
 `mission.inspect({ taskKey })` lists discovered and verified candidates. An
