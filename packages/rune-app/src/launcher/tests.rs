@@ -12,6 +12,76 @@ fn row(id: &str) -> Session {
 }
 
 #[test]
+fn reply_placed_clears_rebind_after_send_and_hold_blocks_deferred_rebind() {
+    crate::platform::block_on(async {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let project = Project {
+            id: "proj-1".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        let bound = Backend {
+            workspace: project.id.clone(),
+            session: "ses-1".into(),
+            ..backend.clone()
+        };
+        crate::workspace::opened(&mut s, &project);
+        crate::workspace::bound(&mut s, &bound);
+        crate::git::connected_placed(&mut s, &bound, "root");
+        let (placed_out, placed_in) = bounded(1);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend);
+            l.project = Some(project);
+            l.sessions = vec![row("ses-1")];
+            l.rebind_after_send = Some("ses-1".into());
+            l.pending = true;
+            l.result = Some(placed_in);
+        }
+        s.phase = Phase::Ready;
+
+        placed_out
+            .try_send(Ok(Reply::Placed(
+                bound,
+                "Moved".into(),
+                "wt-1".into(),
+                true,
+                true,
+            )))
+            .unwrap();
+        let mut tx = rune::Tx::default();
+        assert!(poll(&mut s, &mut tx));
+        assert_eq!(
+            s.screen.launcher().unwrap().rebind_after_send,
+            None,
+            "Reply::Placed must clear rebind_after_send so the next frame does not tear down and double-rebind"
+        );
+        assert!(!s.screen.launcher().unwrap().pending);
+
+        // An active unconfirmed placement hold must block deferred rebind_after_send in poll().
+        crate::git::hold_placement(
+            &mut s,
+            crate::git::PlacementHold {
+                members: std::collections::HashSet::from(["ses-1".into()]),
+                answered: false,
+            },
+        );
+        s.screen.launcher_mut().unwrap().rebind_after_send = Some("ses-1".into());
+        let _ = poll(&mut s, &mut tx);
+        assert_eq!(
+            s.screen.launcher().unwrap().rebind_after_send.as_deref(),
+            Some("ses-1"),
+            "deferred rebind must stay gated while session is under PlacementHold"
+        );
+        assert!(!s.screen.launcher().unwrap().pending);
+    });
+}
+
+#[test]
 fn refreshing_the_opened_folder_keeps_previously_listed_linked_sessions() {
     let mut launcher = Launcher::fixture();
     launcher.sessions = vec![row("root"), row("linked")];

@@ -70,7 +70,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             return Some(None);
         }
-        if !s.composer.pending() && !l.pending && !s.status_permissions.writing() {
+        if !s.composer.pending()
+            && !l.pending
+            && !s.status_permissions.writing()
+            && !crate::git::placement_unconfirmed(s)
+        {
             return Some(Some(id.clone()));
         }
         None

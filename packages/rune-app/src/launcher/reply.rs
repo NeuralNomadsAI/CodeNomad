@@ -503,6 +503,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             }
         }
         Ok(Reply::Placed(backend, title, slug, confirmed, attempted)) => {
+            if l.rebind_after_send.as_deref() == Some(backend.session.as_str()) {
+                l.rebind_after_send = None;
+            }
             if selected.as_deref() == Some(backend.session.as_str()) {
                 let auth_required = l.authentication_required;
                 l.error = (!confirmed).then_some("sessionList.worktreeMove.error");
@@ -528,6 +531,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             crate::workspace::schedule_catalogue(s);
         }
         Ok(Reply::PlacementReconciled(backend, title, slug, family)) => {
+            if l.rebind_after_send.as_deref() == Some(backend.session.as_str()) {
+                l.rebind_after_send = None;
+            }
             let auth_required = l.authentication_required;
             crate::git::release_placement(s, &backend.base, &family);
             crate::workspace::schedule_catalogue(s);
