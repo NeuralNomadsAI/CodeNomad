@@ -18,7 +18,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Check **Reachable addresses** for the HTTPS address the other device will use, such as a LAN or Tailscale address. Rune verifies the generated certificate using the pairing link or QR code. A browser shows a certificate warning unless you [configure trusted TLS](#tls) for that address.
+3. Use a LAN or Tailscale address from **Reachable addresses**, or [configure a DNS alias](#upgrading). For a generated certificate on a direct address, Rune verifies it using the pairing link or QR code. Browsers and configured aliases use [trusted TLS](#tls).
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 
@@ -35,7 +35,7 @@ The disclosure opens automatically while the server listens beyond localhost. To
 | Standalone, both listeners | `127.0.0.1` regardless of `--host` | `--host` |
 | Native desktop backend | Its HTTP listener stays on `127.0.0.1`, including its host-internal listener | `--host` when HTTPS is enabled |
 
-`0.0.0.0` means all IPv4 interfaces; `::` is the dual-stack wildcard listener. Use a reachable address in a browser. IPv6 zone identifiers are not supported in `--host`.
+An explicit HTTPS bind address must be loopback, private IPv4, or unique-local IPv6. The server rejects explicit public addresses. `0.0.0.0` listens on all IPv4 interfaces; `::` listens on all IPv6 interfaces and accepts IPv4 only if dual-stack setup succeeds. Use a reachable address in a browser. IPv6 zone identifiers are not supported in `--host`.
 
 For a standalone HTTPS deployment, set up [local sign-in](security.md#bootstrap) so you can create pairing links on the host. For a generated certificate, replace `192.0.2.10` with the advertised address the client will use:
 
@@ -53,11 +53,11 @@ Do not assume port 9898 or 9899: omitted ports can fall back when busy. An expli
 
 ## Administrator policy {#administrator-policy}
 
-An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide and restart CodeNomad. It takes precedence over `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address for direct HTTPS pairing within the network, or `127.0.0.1` to limit the direct listener to this computer. `CODENOMAD_REMOTE_CONTROL=disabled` blocks the tunnel and device pairing ([Remote Control](remote-control.md#administrator-policy)).
+An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` machine-wide to the address the server must use, then restart CodeNomad. It takes precedence over `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address for direct HTTPS pairing on that network, or `127.0.0.1` for local access. `CODENOMAD_REMOTE_CONTROL=disabled` turns off the tunnel and disables both new pairings and existing device credentials, including those for direct HTTPS. See [Remote Control policy](remote-control.md#administrator-policy).
 
-## Allowed origins {#upgrading}
+## Accepted HTTPS addresses {#upgrading}
 
-For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
+For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to exact origins separated by commas, for example `https://code.example.test,https://vpn.example.test:8443`. Use the scheme, host and any non-default port; omit paths, credentials and wildcards. The backend trims whitespace, skips empty entries and refuses startup on an invalid entry. Only HTTPS entries extend the direct listener’s accepted origins; non-loopback, non-unspecified HTTPS entries can also be pairing addresses. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
 
 Before running this example with a proxy on the same host, make sure the server has a password. For a fresh profile, complete [first-launch setup on the host](security.md#bootstrap) first.
 
@@ -69,7 +69,7 @@ Give the proxy a certificate trusted by clients for `code.example.test`. Configu
 
 When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
 
-Use a loopback connection for host-only operations: SideCar content (`/sidecars/`) and WebSockets, Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote proxies (`/api/remote-proxy/`), password changes and token bootstrap. The host's **Open SideCars over HTTPS** setting opens SideCar content and WebSockets to [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured proxy origins.
+Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https), including on configured aliases. The tunnel blocks both.
 
 The `/api/sidecars` registration APIs are available to local clients and paired devices. Web preview content (`/previews/`) requires a valid capability token and the host's **Web previews** setting. For server management, see [Save a remote server](#saved-servers).
 
@@ -77,9 +77,9 @@ The `/api/sidecars` registration APIs are available to local clients and paired 
 
 ### Supply your own certificate {#custom-certificates}
 
-1. Obtain a certificate whose Subject Alternative Names (SANs) cover the hostname or IP clients actually use.
-2. Supply both `--tls-key <path>` and `--tls-cert <path>` as PEM files. Add `--tls-ca <path>` if your deployment needs a CA chain/bundle.
-3. Restart CodeNomad and verify the certificate and printed HTTPS address from the client device.
+1. Use a certificate whose Subject Alternative Names (SANs) cover the address the browser opens: the advertised IP or the hostname of a [configured HTTPS alias](#upgrading). For a private LAN IP, use the [generated local CA](#generated-certificates) or another CA that your browser trusts.
+2. Supply both `--tls-key <path>` and `--tls-cert <path>` as PEM files. Add `--tls-ca <path>` if your deployment needs a CA chain. If a reverse proxy terminates browser TLS, put the browser-facing certificate on the proxy and configure the backend certificate for the proxy’s HTTPS connection separately.
+3. Restart CodeNomad, choose the matching **HTTPS address** for pairing, then open the link in a browser that trusts the certificate for that address.
 
 Custom certificate files are read at startup and are never rewritten by CodeNomad. You own renewal and the restart needed to load renewed files. `--tlsSANs` configures generated certificates; it cannot add names to a supplied certificate. Protect private keys and trust only certificates whose host identity you have verified.
 
@@ -94,13 +94,15 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 | `tls/server-cert.pem` | Server certificate. |
 | `tls/server-key.pem` | Server private key; never distribute. |
 
-1. Add every client-facing DNS name or IP to the comma-separated `CLI_TLS_SANS` variable in the environment that launches CodeNomad, or pass `--tlsSANs "host.example.test,192.0.2.10"` to a standalone server. A wildcard listener does not add the advertised LAN addresses to the certificate.
+1. Add the DNS names or IP addresses used to reach the backend over TLS to `CLI_TLS_SANS` before launching CodeNomad, separated by commas, or pass `--tlsSANs "host.example.test,192.0.2.10"` to a standalone server. With a wildcard listener, explicitly include the advertised LAN IP if clients will use it.
 2. Restart the backend to generate/recheck the certificate.
 3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store. Alternatively, supply a publicly trusted certificate.
 
-The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Clients must trust the replacement CA. There is no continuous in-process renewal: arrange a deliberate restart before expiry in long-running deployments.
+For browser pairing, use the advertised IP or configured HTTPS alias and make sure the browser trusts the certificate it receives. For a generated certificate on a direct LAN or Tailscale address, [pair Rune using the link or QR code](remote-control.md#direct-https); Rune verifies the certificate using the fingerprint in the link. Configured aliases and supplied certificates use standard TLS trust.
 
-If a client reports a certificate warning, stop and check the hostname, SANs, trust store and expiry. Do not disable verification or make clicking through warnings your deployment procedure. Trusted HTTPS is also required for remote browser features such as [PWA installation and microphone access](mobile.md).
+The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Browsers must trust the replacement CA. Schedule a restart before expiry on long-running deployments.
+
+If a client reports a certificate warning, check the hostname, SANs, trust store and expiry. Use trusted HTTPS for remote browser access, including [microphone access](mobile.md#secure-context).
 
 ## Save a remote server {#saved-servers}
 
@@ -124,6 +126,6 @@ Local and remote projects share the same window. **Recent tabs** shows the selec
 
 In **Settings → Servers**, **Open** selects the server in **Browse**, reusing an empty tab if one is open.
 
-### `--connect-server` {#connect-server}
+### Connect to a saved server {#connect-server}
 
-`--connect-server <name-or-url>` opens a separate remote window regardless of `multiBackend`. Use a saved name, saved ID or HTTP(S) URL. A new URL is saved under its host name. Launch URLs cannot carry a username, password or pairing code. See the [desktop launch table](desktop.md#desktop-cli) for syntax and remote-only startup.
+If a paired connection has expired, use a fresh link for that same address. Paste it into the connection form on the server or project row.

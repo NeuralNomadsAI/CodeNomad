@@ -28,13 +28,13 @@ Les fichiers `.html` et `.htm` du Workspace s’ouvrent en aperçu rendu. **Affi
 1. Ouvrez un fichier texte du Workspace avec son œil.
 2. Pour Markdown, choisissez **Afficher la source** pour modifier, ou **Aperçu Markdown** pour lire le rendu.
 3. Modifiez et choisissez **Enregistrer**, ou appuyez sur **Ctrl/Cmd+S** lorsque l’éditeur a le focus. Modifiez ou effacez **Enregistrer le fichier** dans les [Raccourcis clavier](shortcuts.md).
+4. Si le fichier a changé à l’extérieur, examinez la confirmation d’écrasement ; choisissez **Annuler** pour conserver votre brouillon sans écraser ce changement.
 
 Si l’application de bureau ouvre une fenêtre de récupération des brouillons, utilisez **Copier** pour conserver les modifications listées avant de la fermer.
-4. Si le fichier a changé à l’extérieur, examinez la confirmation d’écrasement ; choisissez **Annuler** pour conserver votre brouillon sans écraser ce changement.
 
 L’enregistrement écrit le fichier réel dans la copie parcourue, y compris un worktree lié ; il n’envoie pas de prompt et n’indexe/ne valide pas la modification. Le dialogue de conflit indique **Le fichier a été modifié par l'agent. Écraser les modifications de l'agent ?** ; traitez les changements de tout auteur externe avec la même prudence. L’enregistrement vérifie la version du fichier avant de le remplacer ; si une modification est détectée pendant l’enregistrement, celui-ci est refusé et votre brouillon est conservé pour vous permettre d’**Actualiser** ou d’**Enregistrer** à nouveau.
 
-Si **Restaurer l’état précédent** est activé, rouvrez le même fichier dans le même projet et la même copie de travail après le redémarrage de l’application pour retrouver le brouillon. Si le fichier a changé sur le disque, CodeNomad garde le brouillon et signale le conflit. L’original n’est modifié que lorsque vous l’enregistrez. Chaque profil de bureau conserve jusqu’à 32 brouillons, dans la limite de 256 Kio au total. Si la fenêtre reste ouverte parce qu’un brouillon n’a pas pu être conservé, enregistrez vos modifications ou copiez-les avant d’abandonner le brouillon. **Actualiser** demande confirmation avant d’abandonner un brouillon.
+Si **Restaurer l’état précédent** est activé, rouvrez le même fichier dans le même projet et la même copie de travail après le redémarrage de l’application pour retrouver le brouillon. Si le fichier a changé sur le disque, CodeNomad garde le brouillon et signale le conflit. L’original n’est modifié que lorsque vous l’enregistrez. Chaque fenêtre de bureau conserve jusqu’à 32 brouillons de fichiers, dans la limite de 256 Kio au total. Si la fenêtre reste ouverte parce qu’un brouillon n’a pas pu être conservé, enregistrez vos modifications ou copiez-les avant d’abandonner le brouillon. **Actualiser** demande confirmation avant d’abandonner un brouillon.
 
 Fermer le lecteur avec son bouton de fermeture final revient à la conversation ; la zone de saisie reste disponible sous le lecteur. Masquer le volet avec **Volet droit**, ou une fenêtre trop étroite pour lui, laisse le lecteur ouvert avec la largeur libérée ; réafficher le volet le conserve tel quel. Changer de session/worktree efface le lecteur sélectionné, sans promettre d’enregistrer son brouillon. Ouvrir un aperçu navigateur remplace le lecteur ; ouvrir un fichier remet cette vue en mode chat.
 
@@ -85,7 +85,7 @@ Chaque arbre de travail garde son propre brouillon de message de commit. La conf
 2. Utilisez **Filtrer les commits chargés…** pour filtrer l’ensemble chargé, ou **Charger les commits précédents** pour récupérer une autre page.
 3. Ouvrez un fichier modifié avec son œil.
 
-L’historique texte compare le commit à son premier parent (ou une base vide pour un commit racine). Il ne change pas HEAD et ne déplace pas les sessions. Filtrer les commits chargés n’est pas une recherche Git log sur tout le serveur. Actualisez pour repartir de l’historique courant après de nouveaux commits ; la pagination existante conserve son instantané initial.
+L’historique texte compare le commit à son premier parent, ou à une base vide pour un commit racine. Il conserve HEAD et l’emplacement de la conversation. Le filtre porte sur les commits déjà chargés. Actualisez pour repartir de l’historique actuel après de nouveaux commits ; la pagination conserve son point de départ.
 
 ## Espaces et fins de ligne {#whitespace-line-endings}
 
@@ -95,9 +95,9 @@ L’historique texte compare le commit à son premier parent (ou une base vide p
 
 Le réglage est activé par défaut. Il masque principalement les modifications admissibles de texte suivi non indexé dans la liste Changements, les comptes, la sélection, l’indexation en masse et le glisser-déposer. Les fichiers masqués restent non indexés. Les fichiers indexés restent visibles, ainsi que les fichiers non suivis, ajoutés/supprimés/renommés et binaires.
 
-La détection des listes Git peut ignorer les espaces internes, les changements CRLF seuls et l’ajout/le retrait du saut de ligne final. La comparaison des espaces du lecteur de diff est plus restreinte : indentation et espaces/tabulations de fin, pas tous les espaces internes. Indexer et Valider agissent toujours sur le contenu exact, quelle que soit la préférence d’affichage.
+La détection de Git pour la liste peut ignorer les espaces internes, les changements limités à CRLF et les sauts de ligne finaux ajoutés ou supprimés. Avec **Masquer les changements d'espaces** activé, la vue de diff ignore l’indentation et les espaces ou tabulations de fin de ligne. Une fois le réglage désactivé, Rune compare les lignes sans retirer ces caractères : le remplacement d’un espace final par une tabulation marque la ligne comme modifiée. L’indexation et le commit portent sur le contenu réel, quel que soit le réglage d’affichage.
 
-Les différences de fin de ligne et de marque d’ordre des octets peuvent produire une note factuelle plutôt que des lignes surlignées. Désactiver le réglage ne permet pas à l’éditeur de dessiner tout changement de fin de ligne/BOM ni tout remplacement d’espaces finaux de même longueur. Un diff visuellement vide ne prouve pas l’identité des octets.
+Quel que soit le réglage des espaces, la vue de diff normalise les fins de ligne et retire le marqueur d’ordre des octets initial avant de comparer les lignes. Si seuls ces octets changent, Rune affiche une note au lieu de surligner des lignes. Inspectez les octets du fichier si les différences exactes comptent.
 
 ## Initialiser Git {#initialize-git}
 

@@ -24,12 +24,12 @@ Les affectations sont enregistrées dans la configuration d’interface CodeNoma
 | Action | Valeur par défaut |
 | --- | --- |
 | Ouvrir la palette de commandes | `Mod+Shift+P` |
-| Nouvelle instance / Ouvrir un onglet vide | `Mod+N` |
+| **Nouvelle instance** (onglet de projet) / **Parcourir les dossiers** (onglet vide et prêt) | `Mod+N` |
 | Fermer l’onglet de l’application | `Mod+W` |
 | Onglet d’application précédent / suivant | `Mod+[` / `Mod+]` |
 | Onglet d’application 1–9 | `Mod+1` à `Mod+9` |
 | Renommer l’instance (contexte d’onglet) | `F2` |
-| Nouvelle session | `Ctrl+Alt+N` (Windows) ou `Mod+Shift+N` (Linux, macOS) |
+| Nouvelle session | `Ctrl+Alt+N` (application de bureau Windows) ; `Mod+Shift+N` (navigateur et autres applications de bureau) |
 | Fermer la session | `Mod+Shift+W` |
 | Session précédente / suivante | `Mod+Shift+[` / `Mod+Shift+]` |
 | Onglet de session 1–9 | `Mod+Shift+1` à `Mod+Shift+9` |
@@ -54,14 +54,14 @@ Si l’envoi par Entrée est désactivé, **Envoyer la saisie** vaut par défaut
 
 ## Touches natives et interception par la plateforme {#native-keys}
 
-Les touches natives sont fixes et restent actives même après modification ou désactivation des affectations du moteur de rendu. Sous Windows, **Nouvelle fenêtre** utilise `Ctrl+Shift+N`, si bien que **Nouvelle session** vaut par défaut `Ctrl+Alt+N`. `Mod+W` reste affecté à **Fermer l’onglet de l’application**, tandis que **Fermer la fenêtre** utilise `Ctrl+Alt+W` sous Linux et `Cmd+Option+W` sous macOS. `F6` et `Shift+F6` seuls restent réservés à la navigation entre régions.
+Les touches natives sont fixes et restent actives après modification ou désactivation des raccourcis de l’interface. Dans l’application de bureau Windows, **Nouvelle fenêtre** utilise `Ctrl+Shift+N`, donc **Nouvelle session** utilise par défaut `Ctrl+Alt+N`. Dans le navigateur sous Windows, **Nouvelle session** utilise par défaut `Ctrl+Shift+N`. `Mod+W` reste affecté à **Fermer l’onglet d’application**, tandis que **Fermer la fenêtre** utilise `Ctrl+Alt+W` sous Linux et `Cmd+Option+W` sous macOS. `F6` et `Shift+F6` seuls sont toujours réservés à la navigation entre régions.
 
 | Action native | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | Nouvelle fenêtre | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Fermer la fenêtre | Menu / fermeture de fenêtre | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Réduire | Contrôle de fenêtre | Contrôle de fenêtre | `Cmd+M` |
-| Recharger / Forcer le rechargement | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Actualiser** / **Forcer l’actualisation** (Windows); **Recharger** / **Forcer le rechargement** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Taille réelle / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Plein écran | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Outils de développement | `Ctrl+Alt+I` | — | — |

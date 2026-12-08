@@ -2,105 +2,177 @@
 
 ## Contract
 
-`scripts/test-missions-native.mjs` checks a private native session: `succeeded`
-clears a saved working marker; a queued `resume:false` synthetic preserves the last outcome
-and pending admission; resuming it yields the newer `time.idle` boundary that settles admission.
+Rune reconciles catalogue metadata, current native activity and pending
+requests separately. `crates/codenomad-client/src/catalog/inventory.rs`
+projects an explicit interrupted outcome when active, retrying and
+pending-request facts permit. The idle boundary comes from native
+`time.idle` and defaults to zero when absent. Interruption requires native
+outcome or event evidence.
 
-Never infer interruption from a saved `working` marker plus idle activity (work can
-finish while the desktop is absent); saved `interrupted` markers are revalidated
-against native state. Native `outcome` records the last finished turn only.
-
-Recovery reconciles these separate facts:
-
-| Current native activity | Native last outcome | Projection |
-| --- | --- | --- |
-| Active / compacting | Any previous outcome | Active, no recovery marker; old outcome cleared |
-| Idle | succeeded | Normal completion, no Interrupted marker |
-| Idle | failed | `Session.outcome=failed`, no Interrupted marker |
-| Idle | interrupted | Native Interrupted marker retained |
-| Idle, saved work | Missing / unproven | `pending` |
-| Activity unavailable | Last outcome alone | Existing activity/recovery retained |
-
-`session-generation-recovery.ts` owns the projection and merge policy;
-`session-api.ts` preserves native outcomes and wires it into list/runtime reads.
-The activity read occurs after the list/inventory outcome reads, without blocking
-publication of the root directory page. Active-only liveness refresh reads native
-session info only for inactive rows with outstanding work/recovery, then rechecks
-activity so unseen restarted work supersedes the last outcome.
-
-`session-state.ts` passes outcome to saved-marker hydration and clears the old
-outcome when native activity is observed or new input is admitted (rollback restores
-the original outcome). An in-memory admission epoch survives acknowledgement,
-fencing fetches even if recovery/status values return to identical values.
-Queued/admitted idle input completes only on observed active work or a newer native
-`time.idle` boundary; missing boundary evidence leaves it pending.
-The admission captures that baseline separately as
-`generationAdmissionIdleBoundary`. Non-blocking metadata publication can advance
-`time.idle` while activity is unavailable without consuming the captured boundary.
-Later authoritative list or liveness reads can therefore recognize the newer
-completion; rollback restores the prior epoch/boundary as well as outcome.
-
-The merge preserves activity/recovery/admission/outcome as an authority group
-when newer SSE/local authority supersedes the captured baseline. Deletion,
-instance/client-generation and abort fences apply. Recovery never prompts,
-interrupts, updates a session or replays anything automatically.
-Deferred statuses sharing an in-flight metadata read publish only while their
-native lifecycle generation is current.
+`packages/rune-app/src/workspace/state/idle_markers/` combines live events
+and bounded activity/ancestry reads. An active snapshot can clear a working
+marker by omission only when complete; newer activity events take precedence.
+Pending requests keep their own coverage and override stale interruption
+attention. Reconnect revalidates native state through read-only recovery.
 
 ## Display acknowledgement
 
-Remote app-tab Retry rebinds the saved server's inventory and runs this same read-only hydration. Explicit Open can create a missing workspace. See [remote opening ownership](PROJECTS.md#remote-opening-ownership) for placeholder preservation, cancellation and uncertain creation.
+Acknowledging an Interrupted badge clears its in-memory marker. Rune also
+saves the per-tab, per-session `seenInterruptions` boundary if the catalogue
+already has a native idle boundary newer than any saved acknowledgement.
+A newer native boundary can show Interrupted again. Viewing the conversation
+in the focused window with no pending interruption clears its ordinary Idle
+marker across tracking tabs and marks its notifications read. These markers
+drive display only; native activity, pending requests and send admission keep
+their own authority
+(`packages/rune-app/src/workspace/state/idle_markers/api.rs`,
+`packages/rune-app/src/workspace/state/idle_markers/poll.rs`).
 
-`session-interruption-seen.ts` owns per-window, per-project-tab acknowledgement
-watermarks keyed by session ID and the native `time.idle` boundary. The session
-list's explicit badge click and sweep acknowledge
-Interrupted through `markSessionInterruptionSeen`. Viewing a visible, focused
-conversation clears only Idle through `markSessionIdleSeen`. Native outcome,
-recovery, admission and pending-request facts keep their existing authority.
+Remote tab Retry preserves its saved descriptor and validates its backend
+again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 
-The native interruption event claims acknowledgement authority before its activity
-read. It invalidates the prior acknowledgement and uses the event timestamp while
-SessionInfo catches up. The accepted runtime merge retires that association once
-the native idle boundary reaches the event timestamp. It extends a gap-time clear
-only when native `time.busy` identifies a run started at or before the acknowledged
-event; a later or unknown run start leaves the watermark unchanged.
-An observed `session.execution.started` retires the pending association while
-preserving the clear, including when successive native events share a timestamp.
-Acknowledgements stay monotonic through older metadata, and later event
-continuations preserve intervening clears. A newer native idle boundary shows
-interrupted attention again; the same or an older boundary preserves acknowledgement
-across refresh/reconnect.
-Work and pending input/permission always retain priority.
-
-`seenInterruptions` persists beside idle and recovery markers in window client
-state, including each session's content-addressed leaf. Capture and hydration use
-native graph byte/partition budgets and unavailable-session preservation; live
-event tombstones fence late snapshot hydration. Native settlement past an
-acknowledged boundary drops its marker. Authoritative deletion and inventory
-pruning release both per-session maps; instance removal releases the whole scope.
-Restoration revalidates recovery separately against native
-activity/outcome while preserving the acknowledged boundary.
-
-## Limits
-
-- `failed` is a distinct native outcome; a missing outcome is unknown.
-- Native interruption events set their proven marker. Only authoritative outcome
-  reads settle pending work; an idle event alone never does.
-- The admission epoch lives in window memory, because native outcomes carry no
-  execution ID. Qualify queued-input `time.idle` behavior with
-  `scripts/test-missions-native.mjs`; absent a newer boundary, recovery stays pending.
 ## Blank-session cleanup
 
-Automatic cleanup and confirmed Scrub Sessions share `POST /api/workspaces/:id/session-cleanup/:sessionId`. Renderer checks preserve local drafts, attachments and generation admissions. The backend checks native ownership and the worktree deletion fence, rejects schedule carriers, archived sessions, forks and staged reverts, and requires a complete empty children page, no pending Forms or permissions, an empty inbox, an inactive session and a complete empty message page. The message proof and final protection lookup immediately precede native removal. Failed or incomplete proofs skip the candidate. Explicit row deletion uses its own confirmation and native proxy path.
+Automatic cleanup and confirmed **Scrub Sessions** share
+`POST /api/workspaces/:id/session-cleanup/:sessionId`. Rune protects local
+drafts, attachments and pending generation. A held slash or shell command
+receipt or a pending conversation rebind also protects the session
+(`packages/rune-app/src/workspace/state/cleanup.rs`). Rune skips candidates
+with incomplete native preflight. Capturing a newly protected draft aborts
+that session's pending cleanup preflight. Rune waits for the outcome of an
+already dispatched delete
+(`packages/rune-app/src/workspace/state/drafts/capture.rs`).
+The server verifies exact placement and a
+worktree deletion permit. It excludes favorites, archived sessions, forks,
+schedule carriers and staged reverts, and requires complete empty child and
+message pages, an empty candidate Form queue and inbox, and inactive native
+execution. The permission read must match the candidate's directory. A
+permission row blocks cleanup if its `sessionID` matches the candidate or
+is missing or non-string. Permissions with another string ID can remain
+queued. The final message and favorite checks precede removal
+(`packages/rune-app/src/shell/blank_cleanup/`,
+`packages/server-rs/src/sessions/cleanup.rs`).
 
-The cleanup reservation is keyed by native session ID across every workspace in the backend. Addressed proxy writes and favorite additions for the reserved session or its descendants conflict with it. Favorite protection covers all stored scopes, including closed and narrower folders. The backend reuses its validated protection index while the state file identity and timestamps match.
+The backend reserves a session across workspace occurrences and checks
+addressed proxy mutations against that reservation. A proxy write acquires
+the session's cleanup guard before dispatch, so cleanup skips a session
+with an admitted write. The guard stays held while the native response
+drains, up to 60 seconds after the observer detaches
+(`packages/server-rs/src/opencode/proxy/prepare.rs`,
+`packages/server-rs/src/opencode/proxy_write.rs`).
 
-Closing the client cancels preflight. After dispatch, cleanup and addressed native proxy writes keep their reservation through native settlement independently of that client. A lost acknowledgement or uncertain upstream failure leaves an in-memory hold for that ID; expiry never establishes cancellation and does not replay a write. A native deletion event or a current connection’s exact absence can retire the hold. A surviving session with an unprovable outcome stays held for the backend lifetime. `SessionRemoveInput` takes only `sessionID`; native clients and other backends can still write between the last proof and removal.
+Favorites in every stored scope protect the favorited sessions and their
+recorded ancestors. Adding a
+favorite holds cleanup mutation guards for the target and each ancestor
+through the saved write. An unreadable or changing protection store fails
+closed; the backend verifies the state-file identity, length and timestamps
+around the read (`packages/server-rs/src/sessions/favorites.rs`).
+Client disconnect cancels preflight; after dispatch the reservation outlives
+the observer. The native delete has a 60-second response deadline. HTTP
+200 or 204 confirms deletion; every other result, including an explicit
+upstream error or timeout, is uncertain unless absence was already observed.
+While the backend runs, its in-memory hold blocks further cleanup and
+addressed mutations until exact native absence or a deletion event proves
+settlement. A backend restart clears the hold; settling deletion still
+requires native evidence. The native delete
+accepts the session ID, so other native clients can still write between proof
+and removal.
+Keep explicit row deletion on its own confirmed mutation path.
+See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
+for staged undo.
 
-Local edits abort the requesting window's cleanup demand. Confirmed cleanup and unrequested native deletion recover unsent text and attachments together in the same tab. Startup and project reopening use the same transfer for a deletion tombstone or an exact native `SessionNotFoundError` for the draft's own session. Transport errors and ownership refusals leave the draft unresolved. Complete inventory refreshes may evict display rows and their runtime caches; draft text, attachments and their authority stay under the original session ID. Capture transfers saved prompts before merging deletion tombstones and retires the transferred source; recovery and explicit clears carry authority against replay. If the new-conversation composer is occupied, **Switch draft** swaps whole bundles in the existing client-state draft graph. Each draft keeps its text and references under the existing budgets.
+## Draft recovery
 
-Validation: the cleanup and instance proxy tests use held native requests and real downstream socket closure; they cover both admission orders and ambiguity. The isolated browser fixture checks the text and attachment bytes accessible in the recovery composer.
+Confirmed deletion recovers unsent text and attachments together. An active
+editor can defer transfer until leaving the conversation. Recovery places
+the bundle in the new-conversation slot if free, otherwise in a separate
+recoverable local draft; it preserves sibling drafts and clear authority.
+When creating a blank conversation, Rune adopts the new-conversation draft
+if present, otherwise the first queued recovery by draft key. If the
+new-conversation slot is free across matching tabs, Rune promotes the next
+queued bundle into it (`packages/rune-app/src/workspace/state/drafts/deletion.rs`,
+`packages/rune-app/src/workspace/state/drafts/closed.rs`).
 
-On reopening, prompt hydration supplies the tab's own snapshot before claiming vault bundles. An exact saved `workspaceId` in the same folder grants precedence to the vault's text, attachments and clears for that occurrence. Undelivered bundles return to their original owner after a failure or early close. Once delivered, the current bundle follows the receiving occurrence, and closing it retires the predecessor's saved copy. A plain folder opening fills empty, untouched slots from shared content or from a sole delivered successor without a competing bundle. An identified sibling uses its own saved state and matching bundles. Capture includes unresolved claimed bundles. A point-read absence carries the workspace/client generation and exact session record seen at admission; transfer and deletion recheck the proof per session after sibling reads settle.
+When unselecting or switching conversations, or closing a tab and keeping
+its drafts, Rune drains queued confirmations and captures the draft state
+before processing deletion recovery. This keeps a confirmed prompt from
+resurfacing as an unsent draft
+(`packages/rune-app/src/workspace/state/lifecycle.rs`,
+`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
+`packages/rune-app/src/workspace/state/tabs.rs`). If recovery cannot reserve a
+destination for an unsent draft during tab close, Rune leaves the tab open
+and keeps the deletion pending for retry
+(`packages/rune-app/src/workspace/state/drafts/recovery.rs`).
 
-The owned native `POST /api/experimental/session/:id/wait` observes execution settlement. It follows read admission and cancellation. Only writes reserve the session against cleanup or retain a hold after an uncertain native result.
+An observed `session.deleted` event or a typed `NotFound` from an owned-session
+probe authorizes transfer. The probe requires HTTP 404 with `_tag` set to
+`SessionNotFoundError` and the exact `sessionID`; a generic 404 leaves the
+draft associated with its session (`crates/codenomad-client/src/catalog/binding.rs`).
+Reopening carries matching closed-occurrence deletion markers into the tab,
+where they remain evidence for deferred recovery
+(`packages/rune-app/src/workspace/state/lifecycle.rs`,
+`packages/rune-app/src/workspace/state/drafts/recovery.rs`). Startup and
+reopen probes require the same backend and current connection generation.
+A current binding or presence evidence newer than the probe supersedes its
+result (`packages/rune-app/src/workspace/state/drafts/probes.rs`). Partial
+inventories, a verified move elsewhere and uncertain reads retain the
+original association.
+
+A closed occurrence stashes its draft bundles in memory. Each window retains
+up to 16 ordinary closed occurrences and evicts the oldest first. Pending
+prompts or commands exempt an occurrence from this eviction rule
+(`packages/rune-app/src/workspace/state/tabs.rs`). The snapshot saves a
+standalone closed occurrence only if it has pending prompts or commands,
+or if it is marked for prompt receipts and has a saved draft
+(`packages/rune-app/src/workspace/mod.rs`,
+`packages/rune-app/src/workspace/state/snapshot.rs`). Ordinary closed drafts
+can enter the snapshot through an eligible matching tab. Snapshot persistence
+caps prompt and command receipts at 24 combined, preferring the active
+conversation, then other open conversations, and trimming older receipts
+first within each priority. Trimming a receipt can leave its draft text in
+the snapshot without the corresponding send or command hold
+(`packages/rune-app/src/workspace/save_snapshot.rs`).
+
+Opening in the same project can claim eligible bundles after loading its
+own snapshot. An exact saved workspace ID establishes precedence for that
+occurrence; folder-only fallback fills untouched slots. While delivery is
+pending, snapshots preserve each distinct eligible claimed bundle once for
+restart, reconciling pending copies across matching open and stashed tabs
+(`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
+`packages/rune-app/src/workspace/state/snapshot.rs`). A failed or early close
+returns undelivered bundles, and a delivered bundle follows the receiving
+occurrence.
+
+An unconfirmed prompt blocks further ordinary sends in that conversation.
+Unconfirmed slash and shell receipts block matching commands in the same
+conversation. These holds survive reopening in the same window; after
+restart, only receipts retained in the snapshot restore their holds. Rune
+restores the attempted draft only when the composer can accept it without
+displacing newer edits.
+Never replay an unconfirmed attempt. A late confirmation clears only an
+unchanged draft owned by that attempt. On reopening, an independent draft
+from another tab inherits only the send hold, so the draft survives
+confirmation even if its text is identical
+(`packages/rune-app/src/composer/command_receipts.rs`,
+`packages/rune-app/src/composer/actions/reconcile.rs`,
+`packages/rune-app/src/workspace/state/drafts/delivery.rs`,
+`packages/rune-app/src/workspace/state/drafts/receipts.rs`).
+
+**Keep as draft** is enabled once the local prompt POST settles and no check
+is pending. It releases the hold without sending only when the message
+lookup returns `MessageNotFoundError` for the exact conversation and message
+and a fresh activity read finds the conversation idle. A check that finds
+the message, reports `Running` or fails leaves the hold in place. If a
+newer running event arrives before Rune applies `MissingWhileIdle`, Rune
+releases the hold and preserves the newer running state. On release, Rune
+warns that the original message may still arrive or may have run and tells
+the user to check the conversation and prompt queue before sending again
+(`packages/rune-app/src/composer/actions/recover_draft.rs`,
+`crates/codenomad-client/src/prompt_recovery.rs`).
+
+Clearing a draft derived from a restored copy retires matching copies and
+preserves independent sibling edits. The snapshot keeps a clear marker or
+omits the matching copies directly when the marker would
+exceed snapshot limits or a sibling has independent edits
+(`packages/rune-app/src/workspace/state/drafts/capture.rs`,
+`packages/rune-app/src/workspace/state/snapshot.rs`).

@@ -1,12 +1,12 @@
 # Dikte, oynatma ve sesli sohbet
 
-Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) kullanılamıyor.
+Ses özelliklerini masaüstünde veya desteklenen tarayıcıda kullanın. Android ve iPhone/iPad uygulamalarında bu özellikler yoktur.
 
 ## Ses ayarlarını yapılandırın {#configure}
 
-**Tercihler → Ses** bölümünü açın (tarayıcıda veya uzak pencerede **Ayarlar → Ses**). **Dikte**, **Oynatma** ve **Sohbet** kartlarının her biri kendi durumunu gösterir.
+**Ayarlar → Ses** bölümünü açın. Masaüstünde, kayıtlı uzak projelerde de yerel ayar penceresi açılır. Tarayıcıda ayarlar ana görünümdedir ve mikrofon kaydı güvenli bağlam gerektirir. **Dikte**, **Oynatma** ve **Sohbet** kartları durumlarını gösterir.
 
-1. Yerel masaüstü uygulamasında **Dikte** kartından [cihazın motorunu](#desktop-dictation) seçin. Tarayıcı ve mobil istemciler yalnızca API kullanır.
+1. Masaüstü **Ayarlar** penceresinde **Dikte** altında [cihaz motorunu](#desktop-dictation) seçin. Tarayıcı API’yi kullanır.
 2. API ile dikte ve oynatma için iki karttan birinde **API erişim bilgileri** bölümünü açın. **API anahtarı** ve gerekirse **Temel URL**, **Transkripsiyon modeli** ve **Konuşma modeli** alanlarını doldurun. İki ayrı hizmet için **Girdi ve çıktı için ayrı provider'lar** seçeneğini açın, ilgili alanları doldurun ve **Kaydet** düğmesine basın.
 3. **Oynatma** kartı **Sağlayıcı** bilgisini gösterir. **Varsayılan ses**, **Oynatma modu** ve **Çıktı formatı** seçeneklerini ayarlayıp **Kaydet** düğmesine basın.
 
@@ -38,14 +38,14 @@ Oynatma testi seçilen modu ve biçimi hemen kullanır, ancak uç nokta, anahtar
 
 1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
 2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin (ses modlarından birini işaretlemek doğrudan ona geçer ve düğmesini **Diğer eylemler** yanında gösterir).
-3. **Diğer eylemler** yanındaki mikrofonu basılı tutup konuşun, ardından metne dönüştürmek için bırakın. İstenirse mikrofon izni verin. Uyumlu uzak pencerede tıklamak yerel kayıt denetimlerini açar.
+3. Yerel ve kayıtlı uzak projeler için ileti düzenleyicisinde **Diğer eylemler** yanındaki aynı mikrofonu kullanın. Düğmeyi basılı tutun (veya düğme odaktayken Boşluk tuşunu basılı tutun), konuşun ve yazıya dökmek için bırakın. İstenirse mikrofon erişimine izin verin. Konuşmayı değiştirmek veya ileti düzenleyicisini kapatmak dikteyi iptal eder.
 4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Dikte taslağı göndermez.
 
 Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırında (masaüstü WAV kaydında yaklaşık 49 saniye veya tarayıcı boyut sınırı içinde en fazla 120 saniye) otomatik olarak durur ve yazıya dökülür.
 
 ### Masaüstünde motor seçin {#desktop-dictation}
 
-Yerel masaüstü uygulamasında **Tercihler → Ses → Dikte** bölümünden **Bu cihazdaki dikte motoru** seçeneğini ayarlayın. Seçim cihazdaki tüm projeler için geçerlidir. **API sağlayıcısı**, bağlı sunucunun ayarlarını kullanır ve mikrofon için güvenli bir bağlam gerektirir.
+Masaüstünde **Ayarlar → Ses → Dikte** altında **Bu cihazdaki dikte motoru** seçin. Seçim bu cihazdaki tüm projelere uygulanır. **API sağlayıcısı** bağlı projenin sunucu ayarlarını kullanır.
 
 - Kayıtlı motor kullanılamıyorsa burada varsa **Hex (yerel)** veya **API sağlayıcısı** seçin. Intel Mac’lerde ve macOS 15 öncesi sürümlerde **API sağlayıcısı** kullanın.
 - Ses bölümünde Hex için eksik bileşenler, her bileşenin indirme boyutu ve toplam boyut gösterilir. **Hex’i etkinleştir** düğmesine bir kez basmak uyumlu dosyaları doğrulayıp yeniden kullanır, eksikleri indirir ve hazır olduğunda Hex’i seçer. İlerlemeyi burada izleyin. **Hex etkinleştirmesini iptal et** ile durdurabilir, seçenek sunulduğunda **Hex etkinleştirmesini sürdür** ile devam edebilirsiniz. Başarısızlık veya iptal durumunda önceki motor seçili kalır. Ayarları açmak, hazır **Hex (yerel)** seçeneğini seçmek veya onunla dikte etmek yeniden indirme başlatmaz.
@@ -55,7 +55,7 @@ Ubuntu 24.04 glibc gereksinimini karşılar, Ubuntu 22.04 karşılamaz. Hex, kon
 
 Hex, kayıt başladığında modelini arka planda yükler ve son diktenin ardından üç dakika hazır tutar.
 
-Yerel tanıma, yerel uygulamada açılan WSL projelerinde de çevrimdışı çalışır. Uyumlu bir uzak pencerede **Bu cihazda dikte et** penceresini açmak için mikrofona tıklayın. Hedefi doğrulayın ve bu penceredeki kayıt ve ekleme denetimlerini kullanın. Taslağa yalnızca metin döner. Uzak proje için sunucu bağlantısı yine gerekir.
+Masaüstü proje sekmesinde, yerel veya uzak projeler için yazma alanının mikrofonunu kullanın. **Hex (yerel)** WSL projeleri dahil bu cihazda çevrimdışı yazıya döker. **API sağlayıcısı** kaydı seçili projenin sunucusu üzerinden gönderir. Yazma alanındaki metni gözden geçirin.
 
 ## Mesajları yüksek sesle oku {#playback}
 

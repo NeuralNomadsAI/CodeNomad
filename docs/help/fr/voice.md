@@ -1,12 +1,12 @@
 # Dictée, lecture et conversation vocale
 
-Les fonctions vocales (dictée, lecture et conversation vocale en direct) sont indisponibles dans l’application Android.
+Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs compatibles. Les applications Android et iPhone/iPad n’en disposent pas.
 
 ## Configurer la voix {#configure}
 
-Ouvrez **Préférences → Voix** (**Paramètres → Voix** dans un navigateur ou une fenêtre distante). Les cartes **Dictée**, **Lecture** et **Conversation** affichent chacune leur état.
+Ouvrez **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé. Les cartes **Dictée**, **Lecture** et **Conversation** affichent leur état.
 
-1. Dans **Dictée**, choisissez le [moteur de l’appareil](#desktop-dictation) dans les préférences locales. Le navigateur et le mobile utilisent uniquement l’API.
+1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur utilise l’API.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
 3. **Lecture** indique le **Fournisseur**. Réglez **Voix par défaut**, **Mode de lecture** et **Format de sortie**, puis cliquez sur **Enregistrer**.
 
@@ -38,14 +38,14 @@ Le test de lecture utilise immédiatement le mode et le format sélectionnés, m
 
 1. Gardez **Saisie vocale du prompt** activée dans **Voix** (elle l’est par défaut).
 2. Dans **Plus d'actions**, cochez **Mode dictée** (cocher l’un des modes vocaux y bascule directement et affiche son bouton à côté de **Plus d'actions**).
-3. Maintenez le bouton micro à côté de **Plus d'actions** (ou la barre d’espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez le microphone si nécessaire. Changer de conversation ou fermer la zone de saisie annule la dictée.
+3. Utilisez le même micro de la zone de saisie, à côté de **Plus d'actions**, pour les projets locaux et les projets distants enregistrés. Maintenez le bouton enfoncé (ou maintenez Espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez l’accès au micro si demandé. Changer de conversation ou fermer la zone de saisie annule la dictée.
 4. Relisez le texte. Il remplace la sélection d’origine si le brouillon et la sélection n’ont pas changé ; sinon, choisissez **Insérer la transcription** en mode normal ou **Ignorer la transcription** avant de dicter de nouveau. La dictée n’envoie jamais le brouillon.
 
 Les enregistrements locaux Hex s’arrêtent à 120 secondes. Les enregistrements API s’arrêtent automatiquement à la limite de taille de requête (environ 49 secondes pour la capture WAV sur ordinateur, ou jusqu’à 120 secondes dans la limite de taille du navigateur) et sont transcrits automatiquement.
 
 ### Choisir un moteur sur ordinateur {#desktop-dictation}
 
-Dans **Préférences → Voix → Dictée** sur le bureau local, sélectionnez **Moteur de dictée sur cet appareil**. Ce choix vaut pour tous les projets sur cet appareil. **Fournisseur API** utilise les réglages du serveur connecté et nécessite un contexte sécurisé pour le microphone.
+Sur ordinateur, ouvrez **Paramètres → Voix → Dictée** et réglez **Moteur de dictée sur cet appareil**. Le choix s’applique à tous les projets de cet appareil. **Fournisseur API** utilise les réglages du serveur du projet connecté.
 
 - Si le moteur enregistré est indisponible, choisissez ici **Hex (local)** s’il est proposé, ou **Fournisseur API**. Sur un Mac Intel ou sous macOS antérieur à la version 15, utilisez **Fournisseur API**.
 - Voix indique ce qui manque à Hex, le volume à télécharger pour chaque composant et le total. Un clic sur **Activer Hex** vérifie et réutilise les fichiers compatibles, télécharge ce qui manque, puis sélectionne Hex dès qu’il est prêt. Suivez la progression dans Voix ; utilisez **Annuler l’activation de Hex** pour arrêter et **Reprendre l’activation de Hex** lorsque l’action est proposée. En cas d’échec ou d’annulation, le moteur précédent reste sélectionné. Rouvrir les préférences, sélectionner **Hex (local)** déjà prêt ou dicter avec ne déclenche aucun téléchargement.
@@ -55,7 +55,7 @@ Ubuntu 24.04 satisfait au prérequis glibc, contrairement à Ubuntu 22.04. Hex d
 
 Hex charge son modèle en arrière-plan dès le début de l’enregistrement et le garde prêt pendant trois minutes après la dernière dictée.
 
-La reconnaissance locale fonctionne hors ligne, y compris pour les projets WSL ouverts dans l’application locale. Dans une fenêtre distante compatible, cliquez sur le micro pour ouvrir **Dicter sur cet appareil**. Vérifiez la destination, puis utilisez les commandes d’enregistrement et d’insertion de cette fenêtre. Seul le texte revient dans le brouillon ; le projet distant doit rester connecté à son serveur.
+Dans un onglet de projet de l’application de bureau, utilisez le microphone du composeur pour un projet local ou distant. **Hex (local)** transcrit hors ligne sur cet appareil, y compris pour un projet WSL. **Fournisseur API** transmet l’audio via le serveur du projet sélectionné. Relisez le texte dans le composeur.
 
 ## Lire les messages à voix haute {#playback}
 

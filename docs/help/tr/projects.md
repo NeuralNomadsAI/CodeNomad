@@ -4,7 +4,7 @@ Bir proje sekmesi CodeNomad'i arka uç bilgisayarındaki bir klasöre bağlar. S
 
 ## Bir proje açın {#open-project}
 
-Yeni bir boş sekme açmak için **Yeni instance** (`+`) veya `Ctrl/Cmd+N` kullanın. **Son sekmeler** ya da **Gözat** üzerinden proje seçin. Geri yüklenecek sekme olmadığında veya son sekme kapatıldığında CodeNomad boş bir sekme gösterir. Klonlama ve geçici sekmeler yerel sunucuyu kullanır.
+Hiç sekme geri yüklenmediğinde veya son sekme kapandığında CodeNomad boş bir sekme gösterir. Proje sekmesinden boş sekme açmak için **Yeni instance** (`+`) veya `Ctrl/Cmd+N` kullanın. Bağlı ve hazır bir boş sekmede odak başlatıcıda metin alanı dışındaysa aynı kısayol **Klasör seç** işlemini açar. **Gözat** veya **Son sekmeler** bölümünden proje seçin. **Geçici sekme** ve **Git Deposunu Klonla** yerel sunucuyu kullanır.
 
 
 Son sekmelerde **Aç**, bu penceredeki sekmeye geçer. Yeşil **Başka bir pencerede açık** noktası, projenin sunucusunda bu pencerenin dışında bir bağlantı olduğunu gösterir. Satırı seçmek ayrı bir sekme açar.
@@ -26,7 +26,7 @@ Açık sekmeye geçme eylemi sunucusunu bekleyen sekmeyi de seçer ve başlangı
 `+`'ye uzun basın veya sağ tıklayın; Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
 Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine döndürür.
 
-**SideCar aç** seçeneğini, ardından yeni sekmede açmak istediğiniz çalışan SideCar'ı seçin.
+Çalışan bir SideCar’ı yeni sekmede açmak için başlatıcıda adını seçin.
 
 ## Bir projeyi kapatın {#close-stop}
 
@@ -39,7 +39,7 @@ Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine 
 | Sekmeyi Kapat | O sekmenin CodeNomad proje bağlantısını kaldırır; aynı klasörde ayrı açılmış başka bir sekme etkilenmez | Proje dosyalarını veya yerel geçmişi silmez, oturumları durdurmaz veya OpenCode'un Location bağlamını kaldırmaz |
 | Oturumu durdur | Seçilen görüşmenin yürütülmesi | Projeyi kapatmaz veya geçmişini silmez |
 
-Kapatılan sekmenin gönderilmemiş taslakları ve ekleri, aynı klasörü o pencerede yeniden açtığınızda geri gelir; pencere bunları yeniden yüklenene veya kapanana kadar en son kapatılan 16 proje için tutar. Başlangıç geri yüklemesine dahil değildir.
+Aynı klasörü aynı pencerede yeniden açtığınızda gönderilmemiş taslaklar ve ekler geri gelir. Pencere açıkken yakın zamanda kapatılan en fazla 16 projenin normal taslakları tutulur. CodeNomad, doğrulanmamış bir istemin durumunu denetlemek gerektiğinde uygun kapalı sekme taslaklarını ve eklerini yeniden yüklemeden sonra da saklar.
 
 Bir pencereyi veya tarayıcı sekmesini kapattığınızda ya da yenilediğinizde veya uygulamadan çıktığınızda CodeNomad sunuculardan ilgili proje bağlantılarını bırakmalarını ister. Sunucuya ulaşılamazsa kayıtlar sunucuda kalabilir. Diğer pencerelerin sekmeleri açık kalır. Başlangıçta geri yükleme, kayıtlı sekmeleri yeniden bağlar ve açık geçici klasörleri korur. Yürütmeyi sonlandırmak için ilgili çalıştırmaları açıkça durdurun; paylaşılan hizmetin bakımı için [OpenCode kurulumu](opencode.md) bölümüne bakın.
 
@@ -49,7 +49,7 @@ Bir tarayıcı sekmesini çoğaltmak, o sekmeye ait ayrı proje bağlantıları 
 
 ## Uzak sekmeleri geri yükleme {#restore-remote-tabs}
 
-Yeniden yüklediğinizde uzak sekmelerin sırası, seçimi ve taslakları korunur. Sunucu erişilemiyorsa geri geldiğinde **Yeniden dene** seçeneğini kullanın. Yeniden eşleştirmek için **Yeni eşleştirme bağlantısı** alanına yeni bir bağlantı yapıştırıp **Bağlan** seçeneğini kullanın. Diğer sunucular kullanılabilir durumda kalır. **Sunucu bulunamadı**, kayıtlı sunucunun bulunamadığını belirtir.
+Geri yükleme açıksa uzak sekmeler sıralarını, seçimlerini ve taslaklarını korur. Sunucu geri geldiğinde **Yeniden dene** seçeneğini kullanın. HTTPS veya tünel üzerinden yeniden eşleştirmek için **Yeni eşleştirme bağlantısı** alanına yeni bağlantı yapıştırıp **Bağlan** düğmesini seçin. Kullanıcı adı ve parolayı yalnızca döngüsel HTTP için kullanın. Diğer sunucular çalışır. **Sunucu bulunamadı** kayıtlı sunucunun bulunamadığını belirtir.
 
 **Yeniden dene**, kayıtlı sunucudaki projeye yeniden bağlanır ve gerekirse bağlantıyı yeniden oluşturur.
 

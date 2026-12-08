@@ -8,7 +8,7 @@
 2. **バグを報告** を選んで GitHub の Issue フォームを開きます。
 3. 事前入力されたバージョン／クライアント情報を確認します。最小の再現手順、期待する動作、実際の結果を追加し、GitHub から送信します。
 
-この操作は、CodeNomad と OpenCode のバージョン（インストール済みと異なる場合は稼働中の OpenCode サービスのバージョンを含む）、お使いの OS、クライアントの種類（ウェブブラウザーではブラウザーのユーザーエージェントを含む）、サーバーの OS を事前入力します。リスナーアドレス、ワークスペースパス、認証情報、会話テキストは事前入力しません。フォームを開くことは、Issue の送信ではありません。
+CodeNomad と OpenCode のバージョン（稼働中のサービスがインストール済みと異なる場合は両方）、クライアントの OS とランタイム、ウィンドウのコンテキスト、UI の提供元、サーバーの OS とアーキテクチャが自動入力されます。ブラウザーではユーザーエージェントも含まれます。GitHub に投稿する前に下書きを確認します。
 
 より詳しい診断が必要なら、**クリップボードにコピー** または **.txt をダウンロード** で別のレポートを作れます。詳細レポートはローカルパスとネットワークアドレスを含む場合があるため、添付前に確認して伏せ字にしてください。自動診断レポートが認証の秘密情報を除いていても、スクリーンショットやログ抜粋には秘密が含まれる場合があります。
 
@@ -29,16 +29,17 @@ CodeNomad の操作ではなく、OpenCode ネイティブ設定の問題は、[
 
 ## ソースからビルドする {#build-from-source}
 
-Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.node-version` に固定された Node.js（バンドルおよびヘルプスクリプト用）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
+Windows では Visual Studio Build Tools と MSVC C++ ツールチェーンをインストールします。macOS では Xcode Command Line Tools（`xcode-select --install`）をインストールします。Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.node-version` に固定された Node.js（バンドルおよびヘルプスクリプト用）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-ブラウザー向け WebAssembly バンドルを作るには、`wasm32-unknown-unknown` ターゲットを追加し（`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`）、`Cargo.lock` に固定されたバージョンの `wasm-bindgen-cli` をインストールして `--profile wasm-dist` でビルドしたあと、`node scripts/rune/bundle-web.mjs` でパッケージ化します。Android 向けには `aarch64-linux-android` を追加して Android SDK/NDK を構成し、`--features android` で `android` ライブラリ例をビルドしたあと、`node scripts/rune/bundle-android.mjs` で APK を組み立てます。
+パッケージ化には BUILD.md の [WebAssembly バンドル](../../../BUILD.md#web--webassembly-bundle)または [Android APK](../../../BUILD.md#android-apk-arm64) の完全なコマンドを使います。`CARGO_TARGET_DIR` には絶対パスを設定し、Web では `--wasm`、Android では `--lib` と `--abi` を渡します。
 
 ネイティブのパッケージ化には対象に合ったツールが必要です。対象 OS 上のビルドを優先してください。
 
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | パッケージ / クレート | 役割 |
 | --- | --- |
-| `packages/rune-app`（`codenomad-rune-app`） | ネイティブデスクトップ・WebAssembly・Android クライアントのワークスペース、操作 UI、プラットフォームアダプター。 |
+| `packages/rune-app` (`codenomad-rune-app`) | デスクトップ、WebAssembly、Android、iOS のクライアント、操作系、アダプター。 |
 | `packages/server-rs`（`codenomad-rs`） | Rust サーバー：ワークスペース／API／Git 制御、OpenCode 接続、認証、リモートコントロール、イベント、音声。 |
 | `crates/rune-theme-codenomad` | テーマトークン、共有 UI コンポーネント、Markdown／数式レンダリング、10 言語カタログ。 |
 | `crates/codenomad-*` | クライアントプロトコル（`codenomad-client`）、PsychoScript パネルスクリプト実行環境（`codenomad-panel-script`）、デスクトップ WebView、ホストプロセス、アップデーター、インストーラー、通知。 |

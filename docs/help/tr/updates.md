@@ -8,7 +8,7 @@
 
 Akış yalnızca sunulan sürümleri değiştirir. Masaüstü veri profilleri, taslaklar, pencereler, OpenCode oturumları ve hizmet yapılandırması değişmeden kalır. Açık bir seçim olmadan `-alpha` derlemeleri varsayılan olarak alfa akışını, `-dev` derlemeleri önizleme akışını, diğer derlemeler ise kararlı akışı kullanır.
 
-Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizleme derlemeleri aynı temel sürüm numarasını paylaşabildiğinden önizleme ve alfa akışları yayımlanma sırasını izler; sürüm düşürmeler reddedilir. Önizleme paketleri test içindir; yeniden başlatmadan önce sürüm notlarını inceleyin ve önemli taslakları koruyun.
+Kararlı akış `latest-rune.json` içeren son nihai sürümü seçer ve daha düşük anlamsal sürümü reddeder. Önizleme ve alfa akışları varsa yayın zamanını kullanır; daha sonra yayımlanmış bir sürümün numarası daha düşük olsa bile önerilebilir. Yeniden başlatmadan önce sürüm notlarını okuyun ve önemli taslakları koruyun.
 
 ## Masaüstü veya Android kurulumunu güncelleme {#desktop-update}
 
@@ -19,30 +19,30 @@ Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizl
 
 | Kurulum | Uygulama içi güncelleme davranışı |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | Sürüm yükleyicisini indirir, SHA-256 ve Ed25519 minisign imzasını doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan kurulumu sessizce (`--silent --launch`) çalıştırır. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Yükleyici imzasını ve verilmişse SHA-256 özetini doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan yükleyiciyi çalıştırır. |
 | macOS Apple Silicon / Intel (`.app` paketi) | İmzalı `.app.tar.gz` paketini indirip doğrular, yazılabilir `.app` paketini atomik olarak değiştirir ve yeniden başlatır. |
-| Linux x64 / arm64 AppImage | Yazılabilir bir `$APPIMAGE` dosyası ve gömülü güncelleyici anahtarı gerektirir; imzalı `.AppImage` dosyasını indirip doğrular, atomik olarak değiştirir ve yeniden başlatır. |
+| Linux x64 / arm64 AppImage | Yerleşik bir güncelleme anahtarı ve yazılabilir bir üst dizindeki normal dosyayı gösteren `$APPIMAGE` gerekir. Dosya da üst dizini de sembolik bağlantı olamaz. Güncelleyici imzalı `.AppImage` dosyasını indirip doğrular, dosyayı atomik olarak değiştirir ve uygulamayı yeniden başlatır. |
 | Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından **Yükle ve yeniden başlat** seçeneğini sunar: uygulama APK'yı indirir, imzasını ve SHA-256 değerini denetler ve kendi üzerine yükler. |
-| Kurulmamış ikili dosya, salt okunur konum, imzasız/anahtarsız derleme veya tarayıcı | Uygulama içi kurulum yerine **Güncellemeyi indir** (sürüm sayfasını açar) öğesini gösterir. |
+| Elle indirme | Android’de sunulursa **APK’yı indir** seçeneğini kullanın. Masaüstü ve tarayıcıda **Güncellemeyi indir** sürüm sayfasını açar. |
 
-**Ayarlar → Bilgi → Güncellemeler** bölümünde, doğrulanmış bir sürüm mevcut olduğunda uygun masaüstü kurulumları ve Android **Yükle ve yeniden başlat**, tarayıcı veya uygun olmayan derlemeler ise **Güncellemeyi indir** öğesini gösterir. **Yardım → Güncellemeleri denetle…** yerel güncelleme denetimini çalıştırır ve bir güncelleme hazır olduğunda sizi bilgilendirir.
+**Ayarlar → Bilgi → Güncellemeler** altında, doğrulanmış sürüm varsa uygun masaüstü kurulumları ve Android **Yükle ve yeniden başlat** seçeneğini gösterir. **Yardım → Güncellemeleri denetle…** masaüstünde denetimi başlatır ve güncelleme hazır olduğunda bildirir.
 
-Her masaüstü ve Android güncellemesi, yüklemeden veya indirmeden önce `latest-rune.json` dosyasını ve Ed25519 minisign imzalarını (listelendiğinde yük SHA-256 değeriyle birlikte) doğrular. Güncelleyici imzaları, işletim sistemi kod imzalama veya noter onayı güvencelerinden farklıdır.
+Uygulama içi kurulum, paket imzasını ve varsa SHA-256 özetini doğrular. Kararlı sürümler ve Android ayrıca `latest-rune.json` dosyasının ayrı imzasının doğrulanmasını ve paketin SHA-256 özetini gerektirir. Güncelleme anahtarı olmayan masaüstü derlemesi, manifesti doğrulamadan sürüm sayfasını açan **Güncellemeyi indir** seçeneğini sunabilir.
 
-Masaüstü kurulumu, uygulamayı değiştirip yeniden başlatmadan önce pencere durumunu kaydeder, profilin tüm pencerelerini kapatır ve kendisine ait yerel `codenomad-rs` arka ucunu durdurur. Bağımsız yönetilen OpenCode daemon'ı durdurulmaz. CodeNomad'i kapatmak, geri dönene kadar arka uca bağlı özellikleri yine kesintiye uğratır; süren bir OpenCode oturumundan kesintisiz arayüz hizmeti sonucu çıkarmayın.
+Masaüstü kurulumu pencere durumunu kaydeder, profil pencerelerini kapatır ve uygulamayı değiştirip yeniden başlatmadan önce yerel `codenomad-rs` sunucusunu durdurur. CodeNomad’ın sunucuya bağlı özellikleri uygulamanın dönüşünü beklerken ortak OpenCode hizmeti çalışmayı sürdürür.
 
 ## Bağımsız bir sunucuyu güncelleme {#standalone-update}
 
 1. `codenomad-rs`'yi nasıl çalıştırdığınızı (sürüm ikili dosyası veya kaynak derlemesi) belirleyin ve bu arka uca bağlı tüm çalışmaları kaydedin.
 2. Çalışan `codenomad-rs` işlemini normal işlem veya hizmet denetimiyle durdurun.
-3. `codenomad-rs` ikili dosyasını ve yanındaki `public/` WebAssembly arayüz paketini değiştirin (veya kaynaktan yeniden derleyin; bkz. [Kaynaktan derleyin](support.md#build-from-source)).
+3. `codenomad-rs` ikili dosyasını ve yanındaki `public/` ile `plugins/` dizinlerini aynı sunucu arşivinden değiştirin. Kaynak derleme için [Kaynaktan derleme](support.md#build-from-source) bölümüne bakın.
 4. `codenomad-rs`'yi aynı `--config` yolu, kimlik doğrulama ve TLS bayraklarıyla yeniden başlatın; bkz. [Bağımsız sunucu](server.md).
 
-Ayarlar'da **Güncelleme akışı** seçmek yalnızca sunulan sürümleri değiştirir; bağımsız bir sunucu ikili dosyasını değiştirmez veya çalışan bir işlemi yeniden başlatmaz.
+Desteklenen bağımsız kurulumlarda `codenomad-rs --upgrade` yürütülebilir dosyayı, web arayüzünü ve birlikte gelen eklentileri değiştirir. Önce akış bağımsız değişkenini, sonra `CODENOMAD_UPDATE_FEED` değerini, son olarak kurulu sürüme göre varsayılanı kullanır. Ayarlardaki **Güncelleme akışı** uygulamanın sunduğu sürümleri belirler. Bkz. [Bağımsız sunucu](server.md).
 
 ## OpenCode bakımını ayrı tutun {#opencode-separate}
 
-CodeNomad'in güncellenmesi, seçilen OpenCode CLI'nin güncellenmesi anlamına gelmez. Bu CLI'nin güncellenmesi, çalışan paylaşılan arka plan programını yeniden başlatmaz. Yerel yapılandırmanın yeniden yüklenmesi, yüklenen Konumlar ve istekler üzerinde kendi etkileri olan başka bir açık işlemdir.
+CodeNomad güncellemesi, OpenCode CLI güncellemesi, ortak hizmeti yeniden başlatma ve yerel yapılandırmayı yeniden yükleme ayrı işlemlerdir. Yapılandırmayı yeniden yüklemek, yüklenmiş konumları ve istekleri etkiler.
 
 Masaüstü derlemeleri `codenomad-rune`, yerel `codenomad-rs` arka ucu ve WebAssembly arayüz paketini birlikte içerir; yerleşik bir Node.js veya npm çalışma zamanı gönderilmez ve gerekmez. Sistem araçları, platform WebView bileşeni (WebView2, WKWebView veya WebKitGTK) ve OpenCode hizmeti bağımsız yönetilir.
 

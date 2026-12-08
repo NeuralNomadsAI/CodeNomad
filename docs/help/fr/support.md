@@ -8,7 +8,7 @@ Utilisez le dépôt pour les signalements de bugs, versions actuelles et contrib
 2. Sélectionnez **Signaler un bug** pour ouvrir le formulaire de ticket GitHub.
 3. Vérifiez les informations de version/client préremplies. Ajoutez une reproduction minimale, le comportement attendu et le résultat réel, puis soumettez via GitHub.
 
-L’action préremplit les versions de CodeNomad et d’OpenCode (y compris celle du service OpenCode en cours lorsqu’elle diffère de la version installée), votre système d’exploitation, le type de client (avec l’agent utilisateur du navigateur dans un navigateur web) et le système d’exploitation du serveur. Elle ne préremplit pas les adresses d’écoute, chemins de travail, identifiants ou textes de conversation. Ouvrir le formulaire ne soumet pas de ticket.
+L’action préremplit les versions de CodeNomad et d’OpenCode (service actif compris s’il diffère de la version installée), le système et le type de client, le contexte de la fenêtre, la source de l’interface et le système et l’architecture du serveur. Dans un navigateur, elle inclut aussi l’agent utilisateur. Relisez le brouillon avant de le soumettre sur GitHub.
 
 Pour davantage de diagnostics, **Copier dans le presse-papiers** ou **Télécharger .txt** produit un rapport distinct. Ce rapport plus complet peut contenir des chemins locaux et adresses réseau : relisez-le et masquez-les avant de le joindre. Une capture ou un extrait de journal peut encore contenir des secrets même si le diagnostic automatique exclut les secrets d’authentification.
 
@@ -29,16 +29,17 @@ Pour les problèmes de configuration native OpenCode plutôt que de commandes Co
 
 ## Compiler depuis les sources {#build-from-source}
 
-Utilisez Rust `1.99.1` (`rustup`), Git, une CLI OpenCode compatible et la version de Node.js épinglée dans `.node-version` (pour les scripts d’empaquetage et d’aide). Sur les hôtes de bureau x86_64 et Linux, installez `nasm` pour l’assemblage AVIF ; Linux nécessite aussi les en-têtes de développement Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 et `pkg-config`. Exécutez les commandes depuis une copie de développement :
+Sous Windows, installez Visual Studio Build Tools et la chaîne C++ MSVC. Sur macOS, installez les outils de ligne de commande Xcode (`xcode-select --install`). Utilisez Rust `1.99.1` (`rustup`), Git, une CLI OpenCode compatible et la version de Node.js épinglée dans `.node-version` (pour les scripts d’empaquetage et d’aide). Sur les hôtes de bureau x86_64 et Linux, installez `nasm` pour l’assemblage AVIF ; Linux nécessite aussi les en-têtes de développement Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 et `pkg-config`. Exécutez les commandes depuis une copie de développement :
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Pour le paquet WebAssembly navigateur, ajoutez la cible `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), installez la version de `wasm-bindgen-cli` épinglée dans `Cargo.lock`, compilez avec `--profile wasm-dist`, puis assemblez-le avec `node scripts/rune/bundle-web.mjs`. Pour Android, ajoutez `aarch64-linux-android`, configurez le SDK/NDK Android, compilez l’exemple de bibliothèque `android` avec `--features android`, puis assemblez l’APK avec `node scripts/rune/bundle-android.mjs`.
+Pour créer les paquets, suivez les commandes de BUILD.md pour le [paquet WebAssembly](../../../BUILD.md#web--webassembly-bundle) ou l’[APK Android](../../../BUILD.md#android-apk-arm64). Utilisez un `CARGO_TARGET_DIR` absolu ; le script web attend `--wasm`, celui d’Android `--lib` et `--abi`.
 
 La création de paquets natifs nécessite les outils de cible appropriés ; privilégiez une compilation sur le système cible.
 
@@ -64,7 +65,7 @@ La compilation de l’aide ne nécessite pas de service CodeNomad ou OpenCode ac
 
 | Paquet / crate | Responsabilité |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Espace de travail client natif bureau, WebAssembly et Android, commandes et adaptateurs de plateforme. |
+| `packages/rune-app` (`codenomad-rune-app`) | Clients de bureau, WebAssembly, Android et iOS, contrôles et adaptateurs. |
 | `packages/server-rs` (`codenomad-rs`) | Serveur Rust : commandes espace de travail/API/Git, connexion OpenCode, authentification, Contrôle à distance, événements et voix. |
 | `crates/rune-theme-codenomad` | Jetons de thème, composants d’interface partagés, rendu Markdown/math et catalogues en dix langues. |
 | `crates/codenomad-*` | Protocole client (`codenomad-client`), moteur de scripts PsychoScript (`codenomad-panel-script`), vues web bureau, processus hôte, mise à jour, installateurs et notifications. |

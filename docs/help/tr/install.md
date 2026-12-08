@@ -1,6 +1,6 @@
 # CodeNomad kurulumu
 
-Yerel masaüstü uygulamasını (yerleşik `codenomad-rs` arka ucuyla birlikte `codenomad-rune`), yerel Android uzak uygulamasını kurun veya [bağımsız sunucuyu](server.md) (`codenomad-rs`) çalıştırın. Her durumda paylaşılan yerel hizmete ve geçmişe OpenCode sahiptir.
+`codenomad-rs` içeren masaüstü uygulamasını kurun, çalışan bir ana makineyle [mobil istemciyi](mobile.md) kullanın veya [bağımsız sunucuyu](server.md) çalıştırın. Paylaşılan hizmet ve geçmişi OpenCode yönetir.
 
 ## Masaüstü indirmeleri {#desktop-downloads}
 
@@ -13,10 +13,10 @@ Yerel masaüstü uygulamasını (yerleşik `codenomad-rs` arka ucuyla birlikte `
 | Windows | Yükleyici (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 veya sonrası; gömülü önizlemeler WebView2 kullanır. |
 | macOS | Arşiv (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad Rune.app` uygulamasını çıkarır; gömülü önizlemeler WKWebView kullanır (macOS 14+ sürümünde profil başına depolar). |
 | Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) ve Ubuntu 24.04 (`arm64`, glibc 2.39+) üzerinde derlenmiştir; gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
-| Android | İmzalı APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil ve PWA](mobile.md)). |
-| iPhone, iPad | İmzasız uygulama (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil ve PWA](mobile.md#ios-app)). |
+| Android | İmzalı APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil erişim](mobile.md#android-app)). |
+| iPhone, iPad | İmzasız uygulama (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil erişim](mobile.md#ios-app)). |
 
-Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır; bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
+Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. Bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
 
 Başlatma sırasında engellenen doğrulanmış bir indirme için bkz. [platform sorunlarını giderme](troubleshooting.md#desktop-launch). Asla güvenilmeyen bir arşivi yalnızca bir uyarıyı atlamak için çalıştırmayın.
 
@@ -56,12 +56,12 @@ Git olmadan, yine de fiziksel bir klasörü açabilir ve aracıdan kurulum yard�
 
 1. Kurulumda, mevcut uyumlu bir yürütülebilir dosyayı seçin veya sunulan OpenCode kurulum işlemini kullanın.
 2. Bir projeyi açmadan önce çalışma zamanı durumunu doğrulayın.
-3. Yürütülebilir dosyayı, kurulumu ve paylaşılan hizmeti ayrı ayrı yönetmek için **Preferences → OpenCode** öğesini tekrar ziyaret edin.
+3. Yürütülebilir dosyayı, kurulumu ve ortak hizmeti ayrı ayrı yönetmek için **Ayarlar → OpenCode** bölümüne dönün.
 
 CodeNomad, `PATH` üzerinde uyumlu yürütülebilir dosyaları tercih eder ve açıkça seçilmiş bir yürütülebilir dosyayı destekler. `PATH` daha eski bir OpenCode başlatıyorsa kurulum, npm ile kurulmuş bir OpenCode 1.x'i onaydan sonra değiştirmeyi ya da başka bir yolla yapılmış bir kurulumun yanına, ona hiç dokunmadan CodeNomad için OpenCode 2 kurmayı önerir; bkz. [OpenCode kurulumu](opencode.md#select-cli). CLI'nin kurulması/güncellenmesi, halihazırda çalışan bir paylaşılan hizmeti sessizce yeniden başlatmaz. Yeniden başlatma/yeniden yükleme sonuçları, WSL ve oturum ortamı için bkz. [OpenCode kurulumu](opencode.md).
 
 ## Bunun yerine bir tarayıcı kullanın {#browser-install}
 
-Sunucu ana bilgisayarına Git ve OpenCode kurun, `codenomad-rs` sunucu ikili dosyasını ve `public/` WebAssembly arayüz paketini hazırlayın, ardından [sunucu başlatma prosedürlerini](server.md) izleyin. Yazdırılan adres, yapılandırılmış kimlik doğrulama ve güvenilir bir sertifika ile bağlanın. Bir tarayıcı/PWA veya Android uygulaması canlı bir arka uca ihtiyaç duyar; projelerinizin çevrimdışı bir kopyası değildir.
+Git ve OpenCode’u ana makineye kurun ve `codenomad-rs` yürütülebilir dosyasıyla `public/` WebAssembly arayüz paketine ilişkin [sunucu başlatma adımlarını](server.md) izleyin. Ana makinede gösterilen döngüsel HTTP adresini, başka cihazda tünel veya doğrudan HTTPS eşleştirme bağlantısını kullanın. Kullanım sırasında sunucuyu açık tutun.
 
 Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-access.md) sayfasını kullanın. Bir cihazı gelen bağlantı noktalarını açmadan eşleştirmek için [Uzaktan Kontrol](remote-control.md) sayfasını kullanın. Geliştirme ve paketleme komutları için bkz. [kaynak derlemeleri](support.md#build-from-source).
