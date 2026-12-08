@@ -2315,6 +2315,7 @@
   "sessionPreview.owner.go": "Ir a la pestaña",
   "sessionPreview.owner.otherTab": "Vista previa abierta en otra pestaña",
   "sessionPreview.owner.transfer": "Abrir aquí",
+  "sessionPreview.pinnedUnavailable": "Vista previa no disponible con un certificado fijado.",
   "sessionPreview.title": "Vista previa web",
   "sessionRenameDialog.actions.cancel": "Cancelar",
   "sessionRenameDialog.actions.rename": "Renombrar",

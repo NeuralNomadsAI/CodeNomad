@@ -2315,6 +2315,7 @@
   "sessionPreview.owner.go": "Go to tab",
   "sessionPreview.owner.otherTab": "Preview open in another tab",
   "sessionPreview.owner.transfer": "Open here",
+  "sessionPreview.pinnedUnavailable": "Preview unavailable with a pinned certificate.",
   "sessionPreview.title": "Web preview",
   "sessionRenameDialog.actions.cancel": "Cancel",
   "sessionRenameDialog.actions.rename": "Rename",

@@ -75,6 +75,7 @@ struct CapabilityState {
     message_meta: Mutex<MessageMetaTable>,
     window_filter: Arc<Mutex<Option<String>>>,
     paired_device: AtomicBool,
+    tls_pin_mismatch: AtomicBool,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
     #[cfg(not(target_arch = "wasm32"))]
@@ -98,6 +99,7 @@ pub struct Http(
 struct RelayAuthority {
     base: String,
     proof: reqwest::header::HeaderValue,
+    tls_pin: Option<crate::pairing::TlsPin>,
     #[cfg(not(target_arch = "wasm32"))]
     local_origin: Option<reqwest::header::HeaderValue>,
 }
@@ -107,7 +109,12 @@ struct Identity {
 }
 
 impl Http {
-    pub(crate) fn for_relay(&self, base: String, proof: reqwest::header::HeaderValue) -> Self {
+    pub(crate) fn for_relay(
+        &self,
+        base: String,
+        proof: reqwest::header::HeaderValue,
+        tls_pin: Option<crate::pairing::TlsPin>,
+    ) -> Self {
         let mut relay = Self::from_parts(
             self.0.clone(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -124,10 +131,40 @@ impl Http {
         relay.8 = Some(Arc::new(RelayAuthority {
             base,
             proof,
+            tls_pin,
             #[cfg(not(target_arch = "wasm32"))]
             local_origin,
         }));
         relay
+    }
+
+    pub fn relay_tls_pin(&self) -> Option<&crate::pairing::TlsPin> {
+        self.8.as_ref()?.tls_pin.as_ref()
+    }
+
+    pub fn pinned_transport(&self) -> bool {
+        self.relay_tls_pin().is_some() || {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.tls_pin().is_some()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        }
+    }
+
+    pub fn tls_pin_mismatch(&self) -> bool {
+        self.6
+            .tls_pin_mismatch
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn record_tls_pin_mismatch(&self) {
+        self.6
+            .tls_pin_mismatch
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn set_window_filter(&self, filter: Option<String>) {

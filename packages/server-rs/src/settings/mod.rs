@@ -408,7 +408,7 @@ fn publish(app: &App, kind: Kind, name: &str, value: Value) {
     publish_with_order(app, kind, name, value, &[]);
 }
 
-fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
+pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
     if kind == Kind::Config
         && name == "server"
         && let Some(map) = value.as_object()

@@ -2315,6 +2315,7 @@
   "sessionPreview.owner.go": "מעבר לכרטיסייה",
   "sessionPreview.owner.otherTab": "התצוגה המקדימה פתוחה בכרטיסייה אחרת",
   "sessionPreview.owner.transfer": "פתיחה כאן",
+  "sessionPreview.pinnedUnavailable": "תצוגה מקדימה אינה זמינה עם תעודה מוצמדת.",
   "sessionPreview.title": "תצוגה מקדימה של אתר",
   "sessionRenameDialog.actions.cancel": "ביטול",
   "sessionRenameDialog.actions.rename": "שנה שם",

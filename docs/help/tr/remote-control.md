@@ -40,7 +40,7 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel kapalıyken cihazları yerel ağ veya Tailscale üzerinden doğrudan eşleştirebilirsiniz. Bağlantıyı Rune’a yapıştırın veya Android’de Rune ile eşleştirme QR kodunu tarayın. Rune, oluşturulan sertifikayı bağlantıdan doğrular. Sertifika değişirse yeni bir bağlantıyla tekrar eşleştirin. Kayıtlı sunucu için **Sunucuyu düzenle** altında yeni bağlantıyı **URL** alanına yapıştırın. Tarayıcılar sertifikaya güvenmiyorsa uyarı gösterir. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) [güvenilir TLS](remote-access.md#tls) kullanır.
+Tünel kapalıyken cihazları yerel ağ veya Tailscale üzerinden doğrudan eşleştirebilirsiniz. Bağlantıyı Rune’a yapıştırın veya Android’de Rune ile eşleştirme QR kodunu tarayın. Rune, oluşturulan sertifikayı bağlantıdan doğrular. Sertifika değişirse yeni bir bağlantıyla tekrar eşleştirin. Kayıtlı sunucuyu **Gözat** bölümünde seçip bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırın. Sabitlenmiş sertifikayla web önizlemeleri ve gömülü SideCars kullanılamaz. Tarayıcılar sertifikaya güvenmiyorsa uyarı gösterir. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) [güvenilir TLS](remote-access.md#tls) kullanır.
 
 Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı ana makine adları kullanın. Aynı ana makine adının tüm bağlantı noktaları çerezleri paylaşır; başka bir bağlantı noktasında eşleştirme yapmak tarayıcının önceki eşleştirme çerezini değiştirir.
 

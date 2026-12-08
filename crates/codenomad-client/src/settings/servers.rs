@@ -226,7 +226,9 @@ pub async fn admit_profile(
         .map(str::to_owned)
         .collect();
     let base = format!("{}api/backends/{}/", host.base, profile.id);
-    let client = host.client.for_relay(base.clone(), proof);
+    let client = host
+        .client
+        .for_relay(base.clone(), proof, profile.tls_pin.clone());
     client.require_attestation();
     let (generation, seq, drop_epoch) = client.begin_meta_probe();
     client.observe_capabilities_at(
@@ -310,8 +312,12 @@ pub async fn open_profile(
         })
         .cloned()
         .ok_or(ServerError::Unreachable)?;
+    let tls_pin = pairing
+        .and_then(pairing::parse_pairing_link)
+        .and_then(|link| link.tls_pin)
+        .or_else(|| profile.tls_pin.clone());
     Ok(Backend {
-        client: host.client.for_relay(base.clone(), proof),
+        client: host.client.for_relay(base.clone(), proof, tls_pin),
         base,
         workspace: String::new(),
         session: String::new(),

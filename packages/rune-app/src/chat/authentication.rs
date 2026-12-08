@@ -72,10 +72,15 @@ pub(crate) fn expired(
         return;
     }
     s.renew_scope();
+    let pin_mismatch = expired.client.tls_pin_mismatch();
     s.direct_authentication = Box::new(Recovery {
         challenge: Some(Challenge {
             target: Target::Direct,
-            auth_mode: HomeAuthMode::Password,
+            auth_mode: if pin_mismatch {
+                HomeAuthMode::Pairing
+            } else {
+                HomeAuthMode::Password
+            },
             managed: false,
             dismissed: false,
             backend: expired.clone(),
@@ -84,8 +89,8 @@ pub(crate) fn expired(
             #[cfg(not(target_arch = "wasm32"))]
             pending_pairing: None,
             flight: None,
-            required: confirmed,
-            error: None,
+            required: confirmed || pin_mismatch,
+            error: pin_mismatch.then_some("remoteBrowse.tlsPinMismatch"),
         }),
         username: TextEdit::new("codenomad"),
         password: TextEdit::new(""),

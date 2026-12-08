@@ -118,7 +118,7 @@ pub(super) fn saved_origin(app: &crate::App, id: &str) -> Option<Destination> {
     destination(&app.settings.private_state_owner("ui").ok()?, id)
 }
 
-fn destination(ui: &serde_json::Map<String, Value>, id: &str) -> Option<Destination> {
+pub(super) fn destination(ui: &serde_json::Map<String, Value>, id: &str) -> Option<Destination> {
     let p = ui
         .get("remoteServers")?
         .as_array()?

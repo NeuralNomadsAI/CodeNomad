@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     EXPECTED_SERVER, Generation, PROOF,
     credentials::{
-        Credential, Destination, Secret, Ssh, credentials_path, erase_credential, normalize, profile,
+        Credential, Destination, Secret, Ssh, credentials_path, destination, erase_credential, normalize, profile,
         read_credential_file, saved_origin,
     },
     deny, enabled, guard, id_ok, proof, refused, ssh,
@@ -451,19 +451,20 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         if body.expected.as_ref().is_some_and(|expected| !expected.matches(&dest)) {
             return Some(endpoint_error(Status::NOT_FOUND, "unknown_server"));
         }
-        let origin = &dest.origin;
+        let mut candidate = dest.clone();
         let (login_input, pairing) = match (body.username, body.password, body.pairing_link) {
-            (None, None, Some(link)) if origin.scheme() == "https" && !dest.skip => {
-                let marker = format!("{}/remote-pair#", origin.origin().ascii_serialization());
-                let Some((code, _)) =
-                    link.strip_prefix(&marker).and_then(codenomad_tls_pin::pairing_fragment).filter(|(code, pin)| {
-                        *pin == dest.tls_pin
-                            && code.len() == 32
-                            && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            (None, None, Some(link)) if dest.origin.scheme() == "https" && !dest.skip => {
+                let marker = format!("{}/remote-pair#", dest.origin.origin().ascii_serialization());
+                let Some((code, pin)) =
+                    link.strip_prefix(&marker).and_then(codenomad_tls_pin::pairing_fragment).filter(|(code, _)| {
+                        code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
                     })
                 else {
                     return Some(endpoint_error(Status::CONFLICT, "pairing_expired"));
                 };
+                if pin.is_some() {
+                    candidate.tls_pin = pin;
+                }
                 (None, Some(code.to_owned()))
             }
             (Some(username), Some(password), None)
@@ -487,36 +488,43 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             Err(error) => return Some(ssh_failure(error)),
         };
         let mut trial = app.previews.owners.trial(&id, &forward);
+        let original = &dest;
+        let dest = candidate;
+        let repin = dest.tls_pin != original.tls_pin;
+        let origin = &dest.origin;
         let target_identity = saved.server_id.clone().or_else(|| body.expected_server_id.clone());
         let mut legacy_session_valid = false;
-        let client =
-            match verified_destination(&app, &dest, forward.as_deref(), target_identity.as_deref(), &saved, true).await
+        let client = match if repin
+            && target_identity.is_none()
+            && let Some(forward) = forward.as_deref()
+        {
+            forward.attach_once(super::super::proxy::client_builder(false, true, dest.tls_pin.as_ref()).await).await
+        } else {
+            verified_destination(&app, &dest, forward.as_deref(), target_identity.as_deref(), &saved, true).await
+        } {
+            Ok(client) => {
+                legacy_session_valid =
+                    saved.legacy_identity && saved.server_id.is_some() && saved.ssh_key.is_some() && forward.is_some();
+                client
+            }
+            Err(ssh::Error::Credentials)
+                if saved.legacy_identity && (login_input.is_some() || pairing.is_some()) && forward.is_some() =>
             {
-                Ok(client) => {
-                    legacy_session_valid = saved.legacy_identity
-                        && saved.server_id.is_some()
-                        && saved.ssh_key.is_some()
-                        && forward.is_some();
-                    client
-                }
-                Err(ssh::Error::Credentials)
-                    if saved.legacy_identity && (login_input.is_some() || pairing.is_some()) && forward.is_some() =>
+                let forward = forward.as_deref()?;
+                match forward
+                    .attach_once(super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await)
+                    .await
                 {
-                    let forward = forward.as_deref()?;
-                    match forward
-                        .attach_once(super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await)
-                        .await
-                    {
-                        Ok(client) => client,
-                        Err(error) => return Some(ssh_failure(error)),
-                    }
+                    Ok(client) => client,
+                    Err(error) => return Some(ssh_failure(error)),
                 }
-                Err(error) if forward.is_some() => return Some(ssh_failure(error)),
-                Err(_) => return Some(endpoint_error(Status::BAD_GATEWAY, "unreachable")),
-            };
+            }
+            Err(error) if forward.is_some() || repin => return Some(ssh_failure(error)),
+            Err(_) => return Some(endpoint_error(Status::BAD_GATEWAY, "unreachable")),
+        };
         let current = || {
             !admitted.is_cancelled()
-                && saved_origin(&app, &id).as_ref() == Some(&dest)
+                && saved_origin(&app, &id).as_ref() == Some(original)
                 && enabled(&app)
                 && !app.previews.owners.closed.is_cancelled()
                 && forward.as_ref().is_none_or(|forward| !forward.failed())
@@ -525,7 +533,8 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         if !current() {
             return None;
         }
-        let known_recovery = match verify_forward(&app, &id, &dest, &saved, &forward).await {
+        let known_recovery = match if repin { Ok(()) } else { verify_forward(&app, &id, &dest, &saved, &forward).await }
+        {
             Ok(()) => false,
             Err(ssh::Error::Credentials) if login_input.is_some() || pairing.is_some() => true,
             Err(error) => return Some(ssh_failure(error)),
@@ -607,6 +616,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         }
         let meta = if body.expected.is_some()
             || body.expected_server_id.is_some()
+            || repin
             || known_recovery
             || dest.ssh.is_some() && !matches!(credential.secret, Secret::None)
         {
@@ -651,8 +661,21 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             } else {
                 json!({"servers":{}})
             };
+            let previous = stored["servers"][&id].take();
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
             crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
+            if repin && !commit_pin(&app, &id, original, &dest, current) {
+                if previous.is_null() {
+                    stored["servers"].as_object_mut()?.remove(&id);
+                } else {
+                    stored["servers"][&id] = previous;
+                }
+                let _ = crate::auth::tls::write_private(&file, stored.to_string().as_bytes());
+                return Some(endpoint_error(Status::CONFLICT, "save"));
+            }
+        }
+        if repin {
+            app.previews.owners.reconcile(&app);
         }
         if let Some(meta) = meta {
             return Some(
@@ -663,7 +686,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     &credential,
                     &meta,
                     credential.cookie(),
-                    forward.clone(),
+                    if repin { None } else { forward.clone() },
                 ) {
                     Ok(owner) if body.expected.is_some() => {
                         ([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(json!({"ok":true})))
@@ -685,4 +708,40 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         _ = admitted.cancelled() => refused(),
         r = tokio::time::timeout(Duration::from_secs(45), action) => r.ok().flatten().unwrap_or_else(refused),
     }
+}
+
+fn commit_pin(
+    app: &Shared,
+    id: &str,
+    original: &Destination,
+    candidate: &Destination,
+    current: impl Fn() -> bool,
+) -> bool {
+    use crate::settings::{Failure, Kind, publish_with_order};
+    let Ok(ui) = app.settings.private_state_owner("ui") else { return false };
+    if destination(&ui, id).as_ref() != Some(original) {
+        return false;
+    }
+    let before = &ui["remoteServers"];
+    let mut after = before.clone();
+    let Some(row) = after.as_array_mut().and_then(|rows| rows.iter_mut().find(|row| row["id"] == id)) else {
+        return false;
+    };
+    row["tlsPin"] = json!(candidate.tls_pin);
+    app.settings
+        .patch_checked_committed(
+            Kind::State,
+            "ui",
+            &json!({"remoteServers":after}),
+            &[],
+            |doc, _| {
+                if current() && doc["ui"]["remoteServers"] == *before {
+                    Ok(())
+                } else {
+                    Err(Failure::ServerProfilesConflict)
+                }
+            },
+            |saved, order| publish_with_order(app, Kind::State, "ui", saved.clone(), order),
+        )
+        .is_ok()
 }

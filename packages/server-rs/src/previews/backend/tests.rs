@@ -38,7 +38,7 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
         (tokio_rustls::TlsAcceptor::from(Arc::new(cfg)), pin)
     };
     let (original, pin) = leaf("original.test");
-    let (replacement, _) = leaf("replacement.test");
+    let (replacement, new_pin) = leaf("replacement.test");
     let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = format!("https://{}", peer.local_addr().unwrap());
     let (rotate, acceptor) = tokio::sync::watch::channel(original);
@@ -52,8 +52,8 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
                 let credential = credential.clone();
                 move |headers: HeaderMap, Json(body): Json<Value>| async move {
                     assert_eq!(headers["x-codenomad-server-pairing"], "1");
-                    assert_eq!(body["code"], code);
-                    Json(json!({"credential":credential}))
+                    let status = if body["code"] == code { Status::OK } else { Status::UNAUTHORIZED };
+                    (status, Json(json!({"credential":credential})))
                 }
             }),
         )
@@ -115,12 +115,35 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     assert_eq!(request.try_clone().unwrap().send().await.unwrap().status(), Status::OK);
 
     rotate.send(replacement).unwrap();
-    for rejected in [request.send().await.unwrap(), connect.json(&json!({"expected":profile})).send().await.unwrap()] {
+    for rejected in [
+        request.try_clone().unwrap().send().await.unwrap(),
+        connect.try_clone().unwrap().json(&json!({"expected":profile})).send().await.unwrap(),
+    ] {
         assert_eq!(rejected.status(), Status::BAD_GATEWAY);
         assert_eq!(rejected.json::<Value>().await.unwrap()["error"], "tls_pin_mismatch");
     }
     let status: Value = probe.json(&probe_body).send().await.unwrap().json().await.unwrap();
     assert_eq!(status["errorCode"], "tls_pin_mismatch");
+    let new_link = |code: &str| {
+        json!({
+            "expected": profile,
+            "expectedServerId": "pinned-peer",
+            "pairingLink": format!("{target}/remote-pair#{code}&tlsPin={new_pin}"),
+        })
+    };
+    let bad_code = "x".repeat(32);
+    let rejected = connect.try_clone().unwrap().json(&new_link(&bad_code)).send().await.unwrap();
+    assert_eq!(rejected.status(), Status::CONFLICT);
+    assert_eq!(saved_origin(&app, "pinned").unwrap().tls_pin.unwrap().as_str(), pin);
+    assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], pin);
+    let connected = connect.json(&new_link(&code)).send().await.unwrap();
+    assert_eq!(connected.status(), Status::OK);
+    assert_eq!(saved_origin(&app, "pinned").unwrap().tls_pin.unwrap().as_str(), new_pin);
+    assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], new_pin);
+    assert_eq!(request.send().await.unwrap().status(), Status::NOT_FOUND);
+    let workspace =
+        client.get(format!("{base}/api/backends/pinned/api/workspaces")).header(PROOF, &connected.headers()[PROOF]);
+    assert_eq!(workspace.send().await.unwrap().status(), Status::OK);
     assert!(app.previews.close().await);
     host.abort();
     tls.abort();

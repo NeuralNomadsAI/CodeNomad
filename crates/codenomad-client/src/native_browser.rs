@@ -200,7 +200,7 @@ mod tests {
         let base = format!("{}api/backends/a/", host.base);
         let proof = reqwest::header::HeaderValue::from_str(&"a".repeat(43)).unwrap();
         let relayed = Backend {
-            client: host.client.for_relay(base.clone(), proof),
+            client: host.client.for_relay(base.clone(), proof, None),
             base: base.clone(),
             ..host
         };

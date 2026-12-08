@@ -548,23 +548,21 @@ impl Servers {
             editor.error = Some(ServerError::Save.error_key());
             return;
         }
-        let (base_url, pairing_entry, tls_pin) = match link {
-            CodeNomadLink::Address { base_url } => {
-                let pin = editor
-                    .original
-                    .as_ref()
-                    .filter(|original| {
-                        (original.base_url.trim() == raw_url || original.base_url == base_url)
-                            && original.ssh == ssh
-                    })
-                    .and_then(|original| original.tls_pin.clone());
-                (base_url, None, pin)
-            }
+        let (base_url, pairing_entry, link_pin) = match link {
+            CodeNomadLink::Address { base_url } => (base_url, None, None),
             CodeNomadLink::Pairing {
                 base_url,
                 entry_url,
                 tls_pin,
             } => (base_url, Some(entry_url), tls_pin),
+        };
+        // The relay publishes a replacement pin only after pairing on an existing origin.
+        // Changing the route to that origin does not change its certificate identity.
+        let tls_pin = match editor.original.as_ref().filter(|original| {
+            matches!(classify_link(&original.base_url), Some(CodeNomadLink::Address { base_url: old }) if old == base_url)
+        }) {
+            Some(original) => original.tls_pin.clone(),
+            None => link_pin.clone(),
         };
         let skip_tls_verify = if pairing_entry.is_some() || tls_pin.is_some() {
             false
@@ -621,7 +619,7 @@ impl Servers {
                         &backend,
                         &base_url,
                         skip_tls_verify,
-                        tls_pin.as_ref(),
+                        link_pin.as_ref().or(tls_pin.as_ref()),
                     )
                     .await
                     {
@@ -1425,6 +1423,41 @@ mod tests {
                 .any(|line| line.eq_ignore_ascii_case(&expected))
         );
         patch
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editing_ssh_keeps_the_pin_for_the_same_origin() {
+        platform::block_on(async {
+            let (http, mut prefs, mut profile) = saved_server_fixture().await;
+            profile.base_url = "https://docs.example:8000".into();
+            profile.tls_pin = Some("ab".repeat(32).try_into().unwrap());
+            for old_host in [
+                None,
+                Some(SshConfig {
+                    host: "old-forward".into(),
+                }),
+            ] {
+                profile.ssh = old_host;
+                prefs.apply_remote_servers_snapshot(json!({"remoteServers": [profile]}));
+                let mut servers = Servers::default();
+                servers.open_editor(Some(&profile), &Preferences::default());
+                servers.editor.ssh_host = TextEdit::new("new-forward");
+                servers.submit_editor(&prefs, false, None);
+                assert!(servers.editor.confirm_change);
+                servers.submit_editor(&prefs, false, None);
+                let patch = receive_profile_patch(&http, std::slice::from_ref(&profile)).await;
+                let saved = servers::parse_profiles(&patch.body).remove(0);
+                assert_eq!(saved.ssh.unwrap().host, "new-forward");
+                assert_eq!(saved.tls_pin, profile.tls_pin);
+                let snapshot = patch.body.clone();
+                patch.reply(200, snapshot).await;
+                assert!(matches!(
+                    wait(servers.flight.take().unwrap().recv()).await.unwrap(),
+                    FlightResult::Saved { .. }
+                ));
+            }
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -130,6 +130,7 @@ impl Http {
                 message_meta: Mutex::new(MessageMetaTable::default()),
                 window_filter,
                 paired_device: AtomicBool::new(false),
+                tls_pin_mismatch: AtomicBool::new(false),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
                 #[cfg(not(target_arch = "wasm32"))]

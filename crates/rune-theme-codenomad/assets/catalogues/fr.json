@@ -2315,6 +2315,7 @@
   "sessionPreview.owner.go": "Y aller",
   "sessionPreview.owner.otherTab": "Aperçu ouvert dans un autre onglet",
   "sessionPreview.owner.transfer": "L’ouvrir ici",
+  "sessionPreview.pinnedUnavailable": "Aperçu indisponible avec un certificat épinglé.",
   "sessionPreview.title": "Aperçu web",
   "sessionRenameDialog.actions.cancel": "Annuler",
   "sessionRenameDialog.actions.rename": "Renommer",

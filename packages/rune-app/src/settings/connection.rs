@@ -68,6 +68,7 @@ pub(crate) fn conversation_authentication(
 }
 
 pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::Backend) -> bool {
+    let pin_mismatch = expired.client.tls_pin_mismatch();
     let mut prefs = s.settings.shared.borrow_mut();
     let current = match s.screen.launcher() {
         Some(launcher) => launcher.connection.as_ref(),
@@ -84,7 +85,11 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             if let Some(launcher) = s.screen.launcher_mut() {
                 launcher.authentication_required = true;
                 launcher.password_required = true;
-                launcher.error = Some("remoteBrowse.connectionRequired");
+                launcher.error = Some(if pin_mismatch {
+                    "remoteBrowse.tlsPinMismatch"
+                } else {
+                    "remoteBrowse.connectionRequired"
+                });
             }
             s.workspace_open.cancel();
             s.show_launcher();
@@ -105,7 +110,11 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
                 let store_dir = launcher.pairing_store_dir();
                 let _ = crate::platform::paired_device::clear(store_dir.as_deref());
                 launcher.saved_pairing_origin = None;
-                launcher.error = Some("remoteBrowse.pairingExpired");
+                launcher.error = Some(if pin_mismatch {
+                    "remoteBrowse.tlsPinMismatch"
+                } else {
+                    "remoteBrowse.pairingExpired"
+                });
             }
             launcher.start_managed_renewal(expired)
         });
