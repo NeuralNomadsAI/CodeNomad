@@ -1,6 +1,7 @@
 //! Saved remote CodeNomad server profiles (`Owner::State.remoteServers`) and relay operations.
 use crate::{
     backend::{Backend, read_json, read_json_limited},
+    pairing::{self, TlsPin},
     settings::Owner,
 };
 use reqwest::Url;
@@ -22,6 +23,8 @@ pub struct RemoteServerProfile {
     #[serde(default)]
     pub skip_tls_verify: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_pin: Option<TlsPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshConfig>,
     #[serde(flatten, default)]
     pub extra: serde_json::Map<String, Value>,
@@ -29,8 +32,14 @@ pub struct RemoteServerProfile {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodeNomadLink {
-    Pairing { base_url: String, entry_url: String },
-    Address { base_url: String },
+    Pairing {
+        base_url: String,
+        entry_url: String,
+        tls_pin: Option<TlsPin>,
+    },
+    Address {
+        base_url: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +49,7 @@ pub enum ServerError {
     Invalid,
     SecretEntryForbidden,
     TlsError,
+    PinMismatch,
     Auth,
     PairingExpired,
     PairingRateLimited,
@@ -63,6 +73,7 @@ impl ServerError {
             Self::Invalid => "folderSelection.browseMenu.errorInvalid",
             Self::SecretEntryForbidden => "remoteBrowse.secretEntryForbidden",
             Self::TlsError => "remoteBrowse.tlsError",
+            Self::PinMismatch => "remoteBrowse.tlsPinMismatch",
             Self::Auth => "authRecovery.credentials",
             Self::PairingExpired => "remoteBrowse.pairingExpired",
             Self::PairingRateLimited => "remoteBrowse.pairingRateLimited",
@@ -87,6 +98,7 @@ impl ServerError {
             Some("credentials") => Self::Credentials,
             Some("invalid") => Self::Invalid,
             Some("tls_error") => Self::TlsError,
+            Some("tls_pin_mismatch") => Self::PinMismatch,
             Some("auth" | "needs_credentials") => Self::Auth,
             Some("pairing_expired") => Self::PairingExpired,
             Some("pairing_rate_limited") => Self::PairingRateLimited,
@@ -107,6 +119,7 @@ pub fn same_destination(a: &RemoteServerProfile, b: &RemoteServerProfile) -> boo
     a.id == b.id
         && a.base_url == b.base_url
         && a.skip_tls_verify == b.skip_tls_verify
+        && a.tls_pin == b.tls_pin
         && a.ssh == b.ssh
 }
 
@@ -115,6 +128,7 @@ pub enum RemoteAdmissionError {
     Refused,
     Unauthorized,
     Unreachable,
+    PinMismatch,
 }
 
 impl std::fmt::Display for RemoteAdmissionError {
@@ -123,6 +137,9 @@ impl std::fmt::Display for RemoteAdmissionError {
             Self::Refused => f.write_str("remote backend refused"),
             Self::Unauthorized => f.write_str("remote backend unauthorized"),
             Self::Unreachable => f.write_str("remote backend unreachable"),
+            Self::PinMismatch => {
+                f.write_str("Server certificate changed. Pair again with a new link.")
+            }
         }
     }
 }
@@ -180,6 +197,11 @@ pub async fn admit_profile(
         return Err(RemoteAdmissionError::Unauthorized);
     }
     if !status.is_success() {
+        if status == reqwest::StatusCode::BAD_GATEWAY
+            && profile_failure(response).await == ServerError::PinMismatch
+        {
+            return Err(RemoteAdmissionError::PinMismatch);
+        }
         return Err(RemoteAdmissionError::Unreachable);
     }
     let proof = valid_relay_proof(response.headers()).ok_or(RemoteAdmissionError::Refused)?;
@@ -204,7 +226,9 @@ pub async fn admit_profile(
         .map(str::to_owned)
         .collect();
     let base = format!("{}api/backends/{}/", host.base, profile.id);
-    let client = host.client.for_relay(base.clone(), proof);
+    let client = host
+        .client
+        .for_relay(base.clone(), proof, profile.tls_pin.clone());
     client.require_attestation();
     let (generation, seq, drop_epoch) = client.begin_meta_probe();
     client.observe_capabilities_at(
@@ -241,12 +265,7 @@ pub async fn open_profile(
     if !id_ok(&profile.id) {
         return Err(ServerError::Invalid);
     }
-    let expected = json!({
-        "baseUrl": profile.base_url,
-        "skipTlsVerify": profile.skip_tls_verify,
-        "ssh": profile.ssh,
-    });
-    let mut body = json!({ "expected": expected });
+    let mut body = json!({ "expected": expected_destination(profile) });
     if let Some((username, password)) = login {
         body["username"] = json!(username);
         body["password"] = json!(password);
@@ -285,8 +304,12 @@ pub async fn open_profile(
         })
         .cloned()
         .ok_or(ServerError::Unreachable)?;
+    let tls_pin = match pairing {
+        Some(entry) => pairing::parse_pairing_link(entry).and_then(|link| link.tls_pin),
+        None => profile.tls_pin.clone(),
+    };
     Ok(Backend {
-        client: host.client.for_relay(base.clone(), proof),
+        client: host.client.for_relay(base.clone(), proof, tls_pin),
         base,
         workspace: String::new(),
         session: String::new(),
@@ -294,6 +317,54 @@ pub async fn open_profile(
         client_id: crate::http::client_id().map_err(|_| ServerError::Unreachable)?,
         fresh_mode: false,
     })
+}
+
+fn expected_destination(profile: &RemoteServerProfile) -> Value {
+    let mut expected = json!({
+        "baseUrl": profile.base_url,
+        "skipTlsVerify": profile.skip_tls_verify,
+        "ssh": profile.ssh,
+    });
+    if let Some(pin) = &profile.tls_pin {
+        expected["tlsPin"] = json!(pin);
+    }
+    expected
+}
+
+/// Save or retarget through a pairing exchange. The link supplies the candidate TLS policy.
+pub async fn save_paired_profile(
+    host: &Backend,
+    original: Option<&RemoteServerProfile>,
+    draft: &RemoteServerProfile,
+    link: &str,
+) -> std::result::Result<(), ServerError> {
+    if !id_ok(&draft.id) || original.is_some_and(|profile| profile.id != draft.id) {
+        return Err(ServerError::Invalid);
+    }
+    let name = original
+        .is_none_or(|profile| profile.name != draft.name)
+        .then_some(draft.name.as_str());
+    let body = json!({
+        "expected": original.map(expected_destination),
+        "pairingLink": link,
+        "stagedProfile": {"name": name, "baseUrl": draft.base_url, "ssh": draft.ssh},
+    });
+    let response = with_local_origin(
+        host.client.post(format!(
+            "{}api/remote-servers/{}/connect",
+            host.base, draft.id
+        )),
+        host,
+    )
+    .timeout(std::time::Duration::from_secs(46))
+    .json(&body)
+    .send()
+    .await
+    .map_err(|_| ServerError::Unreachable)?;
+    if !response.status().is_success() {
+        return Err(profile_failure(response).await);
+    }
+    Ok(())
 }
 
 async fn profile_failure(response: reqwest::Response) -> ServerError {
@@ -380,6 +451,9 @@ pub fn relay_response_failure(
         }
         reqwest::StatusCode::FORBIDDEN => Some(RemoteAdmissionError::Unreachable),
         reqwest::StatusCode::BAD_GATEWAY => {
+            if body.is_some_and(|body| body["error"] == "tls_pin_mismatch") {
+                return Some(RemoteAdmissionError::PinMismatch);
+            }
             let is_relay_error = body
                 .and_then(|value| value.get("error"))
                 .and_then(Value::as_str)
@@ -418,9 +492,11 @@ pub async fn check_relayed_response(
         return Ok(response);
     }
     if backend.client.relayed() {
-        if status == reqwest::StatusCode::BAD_GATEWAY && !treat_any_502_as_unreachable {
+        if status == reqwest::StatusCode::BAD_GATEWAY {
             let body = read_json_limited(response, 4096).await.ok();
-            if let Some(err) = relay_response_failure(status, body.as_ref(), false) {
+            if let Some(err) =
+                relay_response_failure(status, body.as_ref(), treat_any_502_as_unreachable)
+            {
                 return Err(Box::new(err));
             }
             return Err(format!("HTTP {status}").into());
@@ -457,6 +533,25 @@ pub fn classify_link(input: &str) -> Option<CodeNomadLink> {
         return None;
     }
     let base_url = url.origin().ascii_serialization();
+    if url.path() == pairing::PAIR_PAGE_PATH
+        && url
+            .fragment()
+            .is_some_and(|fragment| fragment.contains(codenomad_tls_pin::PAIRING_PIN_SEPARATOR))
+    {
+        let link = pairing::parse_pairing_link(text)?;
+        let pin = link.tls_pin.as_ref()?;
+        let entry_url = format!(
+            "{base_url}/remote-pair#{}{}{pin_value}",
+            link.code(),
+            codenomad_tls_pin::PAIRING_PIN_SEPARATOR,
+            pin_value = pin.as_str()
+        );
+        return Some(CodeNomadLink::Pairing {
+            base_url,
+            entry_url,
+            tls_pin: link.tls_pin,
+        });
+    }
     if url.path() == "/remote-pair"
         && let Some(code) = pairing_code(&url)
     {
@@ -464,6 +559,7 @@ pub fn classify_link(input: &str) -> Option<CodeNomadLink> {
         return Some(CodeNomadLink::Pairing {
             base_url,
             entry_url,
+            tls_pin: None,
         });
     }
     if url.fragment().is_some() || url.path() == "/remote-pair" {
@@ -563,14 +659,19 @@ pub fn new_server_id() -> Option<String> {
     (!clean.is_empty()).then(|| format!("srv-{clean}"))
 }
 
-pub async fn probe(
+pub async fn probe_with_pin(
     backend: &Backend,
     base_url: &str,
     skip_tls_verify: bool,
+    tls_pin: Option<&TlsPin>,
 ) -> std::result::Result<String, ServerError> {
     let url = format!("{}api/remote-servers/probe", backend.base);
+    let mut body = json!({ "baseUrl": base_url, "skipTlsVerify": skip_tls_verify });
+    if let Some(pin) = tls_pin {
+        body["tlsPin"] = json!(pin);
+    }
     let response = with_local_origin(backend.client.post(url), backend)
-        .json(&json!({ "baseUrl": base_url, "skipTlsVerify": skip_tls_verify }))
+        .json(&body)
         .send()
         .await
         .map_err(|_| ServerError::Unreachable)?;
@@ -649,38 +750,6 @@ where
         .map_err(|_| ServerError::Save)
 }
 
-pub async fn connect(
-    backend: &Backend,
-    id: &str,
-    pairing_link: Option<&str>,
-) -> std::result::Result<(), ServerError> {
-    if !id_ok(id) {
-        return Err(ServerError::Invalid);
-    }
-    let url = format!("{}api/remote-servers/{id}/connect", backend.base);
-    let payload = match pairing_link {
-        Some(link) => json!({ "pairingLink": link }),
-        None => json!({}),
-    };
-    let response = with_local_origin(backend.client.post(url), backend)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|_| ServerError::Unreachable)?;
-    if response.status().is_success() {
-        return Ok(());
-    }
-    let status = response.status();
-    let body = read_json(response).await.ok();
-    let code = body
-        .as_ref()
-        .and_then(|v| v["error"].as_str().or_else(|| v["errorCode"].as_str()));
-    if status == reqwest::StatusCode::UNAUTHORIZED && code.is_none() {
-        return Err(ServerError::Auth);
-    }
-    Err(ServerError::from_code(code))
-}
-
 pub async fn forget(backend: &Backend, id: &str) -> std::result::Result<(), ServerError> {
     if !id_ok(id) {
         return Err(ServerError::Invalid);
@@ -732,6 +801,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pinned_link_round_trips_as_a_profile_without_its_code() {
+        let pin = "f1".repeat(32);
+        let entry = format!("https://100.64.1.2:9898/remote-pair#one-use&tlsPin={pin}");
+        let Some(CodeNomadLink::Pairing {
+            base_url,
+            entry_url,
+            tls_pin,
+        }) = classify_link(&entry)
+        else {
+            panic!("expected pinned pairing link");
+        };
+        assert_eq!(entry_url, entry);
+        let profile = RemoteServerProfile {
+            id: "pinned".into(),
+            name: "LAN".into(),
+            base_url,
+            skip_tls_verify: false,
+            tls_pin,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let mut stored = json!({"remoteServers":[profile]});
+        assert_eq!(stored["remoteServers"][0]["tlsPin"], pin);
+        assert!(!stored.to_string().contains("one-use"));
+        assert_eq!(parse_profiles(&stored), [profile.clone()]);
+        stored["remoteServers"][0]["tlsPin"] = json!("invalid");
+        assert!(parse_profiles(&stored).is_empty());
+        stored["remoteServers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("tlsPin");
+        assert!(!same_destination(&profile, &parse_profiles(&stored)[0]));
+    }
+
+    #[test]
     fn link_classification_and_credentials_match_solid() {
         assert!(carries_credentials("https://user:pass@example.com"));
         assert!(!carries_credentials("https://example.com/@path"));
@@ -746,6 +850,7 @@ mod tests {
             Some(CodeNomadLink::Pairing {
                 base_url: "https://remote.example.com".into(),
                 entry_url: "https://remote.example.com/remote-pair#abc123".into(),
+                tls_pin: None,
             })
         );
         assert_eq!(
@@ -753,6 +858,7 @@ mod tests {
             Some(CodeNomadLink::Pairing {
                 base_url: "https://remote.example.com".into(),
                 entry_url: "https://remote.example.com/remote-pair#xyz789".into(),
+                tls_pin: None,
             })
         );
         assert_eq!(
@@ -780,6 +886,7 @@ mod tests {
             name: "mybox.local:9899".into(),
             base_url: "https://mybox.local:9899".into(),
             skip_tls_verify: false,
+            tls_pin: None,
             ssh: None,
             extra: Default::default(),
         };
@@ -788,6 +895,7 @@ mod tests {
             name: "".into(),
             base_url: "https://mybox.local:9900".into(),
             skip_tls_verify: false,
+            tls_pin: None,
             ssh: None,
             extra: Default::default(),
         };
@@ -918,6 +1026,7 @@ mod tests {
                 name: "Buildbox".into(),
                 base_url: "http://buildbox.test".into(),
                 skip_tls_verify: false,
+                tls_pin: None,
                 ssh: None,
                 extra: Default::default(),
             };
@@ -1087,6 +1196,7 @@ mod tests {
                 name: "Buildbox".into(),
                 base_url: "http://buildbox.test".into(),
                 skip_tls_verify: false,
+                tls_pin: None,
                 ssh: None,
                 extra: Default::default(),
             };

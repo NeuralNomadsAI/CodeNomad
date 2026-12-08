@@ -150,6 +150,7 @@ pub fn is_allowed_url(raw: &str) -> bool {
 /// Typed error for preview proxy operations so callers map cleanly to i18n keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewError {
+    PinnedTransport,
     InvalidUrl,
     RequestFailed(Option<u16>),
     InvalidResponse,
@@ -158,6 +159,7 @@ pub enum PreviewError {
 impl PreviewError {
     pub fn i18n_key(&self) -> &'static str {
         match self {
+            Self::PinnedTransport => "sessionPreview.pinnedUnavailable",
             Self::InvalidUrl => "sessionPreview.open.invalidUrl",
             Self::RequestFailed(_) | Self::InvalidResponse => "rune.connect_error",
         }
@@ -167,6 +169,7 @@ impl PreviewError {
 impl std::fmt::Display for PreviewError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PinnedTransport => f.write_str("preview unavailable on a pinned TLS connection"),
             Self::InvalidUrl => f.write_str("invalid preview URL"),
             Self::RequestFailed(Some(code)) => write!(f, "preview request failed ({code})"),
             Self::RequestFailed(None) => f.write_str("preview request failed"),
@@ -182,6 +185,9 @@ pub async fn create(
     session_id: &str,
     url: &str,
 ) -> std::result::Result<PreviewSession, PreviewError> {
+    if backend.client.pinned_transport() {
+        return Err(PreviewError::PinnedTransport);
+    }
     let normalized = normalize_url(url).map_err(|_| PreviewError::InvalidUrl)?;
     let response = backend
         .client
@@ -594,7 +600,7 @@ mod tests {
             let base = format!("{}api/backends/a/", host.base);
             let proof = reqwest::header::HeaderValue::from_str(&"a".repeat(43)).unwrap();
             let backend = Backend {
-                client: host.client.for_relay(base.clone(), proof),
+                client: host.client.for_relay(base.clone(), proof, None),
                 base,
                 ..host
             };

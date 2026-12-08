@@ -18,7 +18,7 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
 2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp CodeNomad'i yeniden açın.
-3. **Erişilebilir adresler** bölümünden bir IP adresi kullanın veya [bir DNS takma adı yapılandırın](#upgrading). Eşleştirme bağlantısını oluşturmadan önce diğer cihazın açacağı IP adresi veya ana makine adı için [güvenilen TLS’yi yapılandırın](#tls).
+3. **Erişilebilir adresler** bölümündeki bir LAN veya Tailscale adresini kullanın ya da [DNS takma adı yapılandırın](#upgrading). Doğrudan adreste oluşturulmuş bir sertifikayı Rune, eşleştirme bağlantısı veya QR koduyla doğrular. Tarayıcılar ve yapılandırılmış takma adlar [güvenilen TLS](#tls) kullanır.
 4. **Uzaktan Kontrol** → **Doğrudan HTTPS eşleştirme** altında **HTTPS adresi** alanında bu adresi ve ardından **HTTPS eşleştirme bağlantısı oluştur** düğmesini seçin. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya tek kullanımlık bağlantıyı diğer cihazda açın. Tünel kapalı kalabilir.
 5. Aynı eşleştirilmiş tarayıcıdan yeniden bağlanmak için HTTPS adresini açın. **Erişilebilir adresler** altında **QR göster** taranabilir adresi gösterir; eşleştirme kodu içermez.
 

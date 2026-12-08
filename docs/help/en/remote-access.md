@@ -18,7 +18,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Use an IP address from **Reachable addresses** or [configure a DNS alias](#upgrading). Before creating a pairing link, [configure trusted TLS](#tls) for the IP address or hostname the other device will open.
+3. Use a LAN or Tailscale address from **Reachable addresses**, or [configure a DNS alias](#upgrading). For a generated certificate on a direct address, Rune verifies it using the pairing link or QR code. Browsers and configured aliases use [trusted TLS](#tls).
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 

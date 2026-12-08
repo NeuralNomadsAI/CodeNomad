@@ -18,7 +18,7 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
-3. Verwenden Sie eine IP-Adresse aus **Erreichbare Adressen** oder [richten Sie einen DNS-Alias ein](#upgrading). [Konfigurieren Sie vor dem Erstellen eines Kopplungslinks vertrauenswürdiges TLS](#tls) für die IP-Adresse oder den Hostnamen, die das andere Gerät verwendet.
+3. Verwenden Sie eine LAN- oder Tailscale-Adresse unter **Erreichbare Adressen** oder [richten Sie einen DNS-Alias ein](#upgrading). Bei einer direkten Adresse mit generiertem Zertifikat prüft Rune das Zertifikat anhand des Kopplungslinks oder QR-Codes. Browser und konfigurierte Aliase nutzen [vertrauenswürdiges TLS](#tls).
 4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
 5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
 

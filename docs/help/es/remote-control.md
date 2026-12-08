@@ -42,12 +42,12 @@ Solo puede aprobar un dispositivo emparejado en la misma conexión: usa el mismo
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Los dispositivos pueden vincularse directamente en una dirección HTTPS anunciada fuera del bucle local, incluidos [los alias DNS y proxies inversos configurados](remote-access.md#upgrading), con el túnel detenido. Antes de vincularlos, [configura TLS de confianza](remote-access.md#tls) para la dirección que usarán.
+Los dispositivos pueden emparejarse directamente por la red local o Tailscale con el túnel detenido. Pega el enlace en Rune o escanea el código QR desde Rune en Android. Rune verifica el certificado generado con el enlace. Si el certificado cambia, vuelve a emparejar con un enlace nuevo. Para un servidor guardado, selecciónalo en **Explorar** y pega el enlace en **Nuevo enlace de emparejamiento**. Las vistas previas web y los SideCars integrados no están disponibles en las conexiones con certificado fijado. Los navegadores muestran una advertencia si no confían en el certificado. [Los alias DNS y proxies inversos configurados](remote-access.md#upgrading) usan [TLS de confianza](remote-access.md#tls).
 
 Para mantener varios emparejamientos en el mismo perfil del navegador, usa nombres de host distintos. Las cookies se comparten entre los puertos de un mismo nombre de host, así que emparejar en otro puerto sustituye la cookie de emparejamiento anterior de ese navegador.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
-2. En **Emparejamiento HTTPS directo**, selecciona la dirección cubierta por el certificado en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
+2. En **Emparejamiento HTTPS directo**, selecciona la dirección en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
 3. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace en el dispositivo previsto.
 
 El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cualquier enlace sin usar; los códigos erróneos repetidos se limitan.

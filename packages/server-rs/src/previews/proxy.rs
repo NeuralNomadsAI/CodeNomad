@@ -18,6 +18,11 @@ use tokio::time::Instant;
 use super::{Preview, rewrite, suffix};
 use crate::{Shared, error, shared::decode_component};
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_ROOT_CERTIFICATE: reqwest::Certificate;
+}
+
 pub(super) const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
 const DERIVED: &[&str] = &[
     "content-length",
@@ -252,23 +257,44 @@ async fn address(app: &Shared, host: &str, port: u16) -> Result<Vec<SocketAddr>,
     }
     Ok(answers)
 }
-pub(super) async fn pinned_client(app: &Shared, target: &Url, skip_tls: bool, decode: bool) -> Result<Client, Status> {
+pub(super) async fn pinned_client(
+    app: &Shared,
+    target: &Url,
+    skip_tls: bool,
+    decode: bool,
+    tls_pin: Option<&codenomad_tls_pin::TlsPin>,
+) -> Result<Client, Status> {
     let host = target.host_str().ok_or(Status::BAD_GATEWAY)?;
     let port = target.port_or_known_default().ok_or(Status::BAD_GATEWAY)?;
     let addresses = address(app, host, port).await?;
-    client_builder(skip_tls, decode).await.resolve_to_addrs(host, &addresses).build().map_err(|_| Status::BAD_GATEWAY)
+    client_builder(skip_tls, decode, tls_pin)
+        .await
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|_| Status::BAD_GATEWAY)
 }
 
-pub(super) async fn client_builder(skip_tls: bool, decode: bool) -> reqwest::ClientBuilder {
+pub(super) async fn client_builder(
+    skip_tls: bool,
+    decode: bool,
+    tls_pin: Option<&codenomad_tls_pin::TlsPin>,
+) -> reqwest::ClientBuilder {
     let mut client = Client::builder()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .no_proxy()
         .http1_only()
-        .connect_timeout(Duration::from_secs(10))
-        .danger_accept_invalid_certs(skip_tls);
+        .connect_timeout(Duration::from_secs(10));
     if !decode {
         client = client.no_gzip().no_deflate().no_brotli();
+    }
+    if let Some(pin) = tls_pin {
+        return client.https_only(true).use_preconfigured_tls(pin.client_config());
+    }
+    client = client.danger_accept_invalid_certs(skip_tls);
+    #[cfg(test)]
+    if let Ok(cert) = TEST_ROOT_CERTIFICATE.try_with(Clone::clone) {
+        client = client.add_root_certificate(cert);
     }
     if let Some(file) = std::env::var_os("NODE_EXTRA_CA_CERTS")
         && let Ok(bytes) = tokio::fs::read(file).await
@@ -321,7 +347,7 @@ pub async fn relay(app: &Shared, mut request: Request, preview: Preview, path: &
     }
     let method = parts.method;
     let perform = async {
-        let client = pinned_client(app, &target, false, false).await?;
+        let client = pinned_client(app, &target, false, false, None).await?;
         let mut req = client.request(method.clone(), target.clone()).headers(headers);
         if !matches!(method, Method::GET | Method::HEAD) && !upgrade {
             req = req.body(reqwest::Body::wrap_stream(body.into_data_stream()));

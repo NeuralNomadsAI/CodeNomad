@@ -42,12 +42,12 @@ Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Si
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Geräte können auch bei gestopptem Tunnel direkt über eine vom Server angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden, einschließlich [konfigurierter DNS-Aliasse und Reverse-Proxys](remote-access.md#upgrading). [Richten Sie für die vom Gerät verwendete Adresse vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
+Geräte lassen sich bei gestopptem Tunnel direkt über LAN oder Tailscale koppeln. Fügen Sie den Link in Rune ein oder scannen Sie den QR-Code in Rune für Android. Rune prüft das generierte Zertifikat anhand des Links. Koppeln Sie mit einem neuen Link, wenn sich das Zertifikat ändert. Wählen Sie einen gespeicherten Server unter **Durchsuchen** aus und fügen Sie den neuen Link in **Neuer Kopplungslink** ein. Web-Vorschauen und eingebettete SideCars sind bei Verbindungen mit fest hinterlegtem Zertifikat nicht verfügbar. Browser zeigen eine Warnung, solange sie dem Zertifikat nicht vertrauen. [Konfigurierte DNS-Aliasse und Reverse-Proxys](remote-access.md#upgrading) verwenden [vertrauenswürdiges TLS](remote-access.md#tls).
 
 Verwenden Sie unterschiedliche Hostnamen, um mehrere Kopplungen im selben Browserprofil zu behalten. Cookies gelten für alle Ports eines Hostnamens. Eine Kopplung an einem anderen Port ersetzt daher das bisherige Kopplungs-Cookie des Browsers.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
-2. Wählen Sie unter **Direkte HTTPS-Kopplung** die vom Zertifikat abgedeckte Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
+2. Wählen Sie unter **Direkte HTTPS-Kopplung** die Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
 3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
 
 Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.

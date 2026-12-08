@@ -18,7 +18,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
-3. Usa una IP de **Direcciones accesibles** o [configura un alias DNS](#upgrading). Antes de crear un enlace de emparejamiento, [configura TLS de confianza](#tls) para la IP o el nombre de host que abrirá el otro dispositivo.
+3. Usa una dirección LAN o Tailscale de **Direcciones accesibles**, o [configura un alias DNS](#upgrading). Para una dirección directa con un certificado generado, Rune lo verifica mediante el enlace o el código QR de emparejamiento. Los navegadores y los alias configurados usan [TLS de confianza](#tls).
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
