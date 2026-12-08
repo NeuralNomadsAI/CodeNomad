@@ -284,7 +284,7 @@ fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {
     out
 }
 
-fn build_bridge_test_app(
+pub(super) fn build_bridge_test_app(
     dir: &std::path::Path,
     ws_root: &std::path::Path,
     native_addr: std::net::SocketAddr,

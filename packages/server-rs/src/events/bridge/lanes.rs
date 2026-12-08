@@ -197,7 +197,6 @@ impl Lanes {
     }
 
     fn recover(&self, app: &Shared, routes: &Arc<Routes>, key: &str, recovery: Recovery) {
-        self.receipts.schedule();
         match recovery {
             Recovery::Route { generation, app_generation } => {
                 routes.forget_lane(key, generation);
@@ -209,14 +208,19 @@ impl Lanes {
                         &format!("deliver:{workspace}:{key}"),
                         Recovery::Deliver { workspace, app_generation },
                     ) {
-                        routes.request_routing_resync(app, workspace, app_generation);
+                        self.resync_workspace(app, routes, workspace, app_generation);
                     }
                 }
             }
             Recovery::Deliver { workspace, app_generation } => {
-                routes.request_routing_resync(app, workspace, app_generation)
+                self.resync_workspace(app, routes, workspace, app_generation);
             }
         }
+    }
+
+    fn resync_workspace(&self, app: &Shared, routes: &Arc<Routes>, workspace: uuid::Uuid, app_generation: u64) {
+        self.receipts.rescan_workspace(workspace);
+        routes.request_routing_resync(app, workspace, app_generation);
     }
 
     async fn drain(self: Arc<Self>, app: Shared, routes: Arc<Routes>, key: String) {

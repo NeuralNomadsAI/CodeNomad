@@ -788,3 +788,142 @@ async fn overflow_and_expiry_resync_only_the_affected_delivery_recipient() {
     lanes.closed.cancel();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstream() {
+    use axum::{
+        Extension, Json, Router,
+        response::sse::{Event, Sse},
+        routing::get,
+    };
+    use futures_util::StreamExt;
+    use std::{
+        convert::Infallible,
+        sync::{Mutex, atomic::AtomicUsize},
+    };
+    use tokio::{
+        sync::{Notify, mpsc},
+        time::timeout,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    timeout(Duration::from_secs(10), async {
+        let dir = crate::shared::test_dir("bridge-root-overflow");
+        let root = dunce::canonicalize(&dir).unwrap();
+        let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (app, workspace) = build_bridge_test_app(&root, &root, native_listener.local_addr().unwrap());
+        let (tx, rx) = mpsc::unbounded_channel::<serde_json::Value>();
+        let upstreams = Arc::new(AtomicUsize::new(0));
+        let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let native = Router::new()
+            .route(
+                "/api/event",
+                get({
+                    let rx = Arc::new(Mutex::new(Some(rx)));
+                    let upstreams = upstreams.clone();
+                    move || async move {
+                        upstreams.fetch_add(1, Relaxed);
+                        let mut rx = rx.lock().unwrap().take();
+                        Sse::new(async_stream::stream! {
+                            if let Some(rx) = &mut rx {
+                                while let Some(event) = rx.recv().await {
+                                    yield Ok::<_, Infallible>(Event::default().data(event.to_string()));
+                                }
+                            }
+                        })
+                    }
+                }),
+            )
+            .route(
+                "/api/session/ses_overflow",
+                get({
+                    let (entered, release, root) = (entered.clone(), release.clone(), root.clone());
+                    move || async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Json(json!({"data":{"id":"ses_overflow","location":{"directory":root}}}))
+                    }
+                }),
+            );
+        let native = tokio::spawn(async move { axum::serve(native_listener, native).await.unwrap() });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let api = crate::events::routes()
+            .layer(Extension(crate::auth::Principal(CancellationToken::new())))
+            .with_state(app.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let shutdown = CancellationToken::new();
+        let bridge = tokio::spawn(crate::events::bridge(app.clone(), shutdown.clone()));
+        tx.send(json!({"type":"server.connected","data":{}})).unwrap();
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/api/events?clientId=fixture&connectionId=fixture"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let mut frames = std::pin::pin!(crate::events::upstream::events::<serde_json::Value, _, _>(
+            Box::pin(response.bytes_stream()),
+            || {},
+        ));
+        let workspace_id = workspace.id.to_string();
+        loop {
+            let frame = frames.next().await.unwrap().unwrap();
+            if frame["instanceId"] == workspace_id && frame["status"] == "connected" {
+                break;
+            }
+        }
+
+        tx.send(json!({"type":"session.text.started","data":{"sessionID":"ses_overflow"}})).unwrap();
+        entered.notified().await;
+        let before = app.session_placement_snapshot();
+        for seq in 0..LANE_JOBS {
+            tx.send(json!({"type":"session.text.ended","location":{"directory":root},
+                "data":{"sessionID":"ses_overflow","seq":seq}}))
+                .unwrap();
+        }
+        tx.send(json!({"type":"session.moved","location":{"directory":root},
+            "data":{"sessionID":"ses_overflow","location":{"directory":root}}}))
+            .unwrap();
+        loop {
+            let changed = app.session_placement_changed.notified();
+            if app.session_placement_changed_since(before, &["ses_overflow".into()]) {
+                break;
+            }
+            changed.await;
+        }
+        release.notify_one();
+
+        let mut delivered = 0;
+        loop {
+            let frame = frames.next().await.unwrap().unwrap();
+            if frame["event"]["type"] == "session.text.ended" {
+                assert_eq!(frame["event"]["data"]["seq"], delivered);
+                delivered += 1;
+            }
+            if frame["status"] == "error" {
+                assert_eq!(frame["instanceId"], workspace_id);
+                assert_eq!(frame["reason"], "event routing failed");
+                break;
+            }
+        }
+        assert_eq!(delivered, LANE_JOBS);
+        let recovered = frames.next().await.unwrap().unwrap();
+        assert_eq!(recovered["instanceId"], workspace_id);
+        assert_eq!(recovered["status"], "connected");
+        tx.send(json!({"type":"config.updated","data":{}})).unwrap();
+        assert_eq!(frames.next().await.unwrap().unwrap()["event"]["type"], "config.updated");
+        assert_eq!(upstreams.load(Relaxed), 1);
+
+        shutdown.cancel();
+        bridge.await.unwrap();
+        server.abort();
+        native.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    })
+    .await
+    .expect("the admitted events, resync pair and subsequent event must reach the SSE subscriber");
+}

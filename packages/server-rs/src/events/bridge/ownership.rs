@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_util::future::{BoxFuture, FutureExt, Shared as Flight};
+use tokio::{sync::watch, task::JoinHandle};
 use uuid::Uuid;
 
 use crate::{
@@ -22,10 +22,36 @@ type Revision = (u64, u64);
 
 #[derive(Clone)]
 pub(super) enum Placement {
-    Owned,
+    Owned(Arc<EventPath>),
     Inbox(Arc<InboxProof>),
     NotOwned,
     Unavailable,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct EventPath {
+    physical: PathBuf,
+    anchor: PathBuf,
+    identity: String,
+}
+
+impl EventPath {
+    fn resolve(scope: &std::path::Path, directory: &str) -> Result<Option<Self>, ()> {
+        let Some((physical, anchor)) = worktrees::ownership::resolve_media_path_checked(scope, directory)? else {
+            return Ok(None);
+        };
+        let identity = crate::files::directory_identity(&anchor).map_err(|_| ())?;
+        Ok(Some(Self { physical, anchor, identity }))
+    }
+
+    async fn live(self: Arc<Self>, app: &Shared, directory: Arc<str>) -> bool {
+        let scope = app.scope.clone();
+        tokio::task::spawn_blocking(move || {
+            Self::resolve(&scope, &directory).is_ok_and(|path| path.as_ref() == Some(&*self))
+        })
+        .await
+        .unwrap_or(false)
+    }
 }
 
 pub(super) struct InboxProof {
@@ -57,12 +83,32 @@ struct Key {
 struct Entry {
     generation: u64,
     revision: Revision,
-    read: Flight<BoxFuture<'static, (Instant, Placement)>>,
+    read: watch::Receiver<Option<(Instant, Placement)>>,
+    task: JoinHandle<()>,
 }
 
 impl Entry {
+    fn start(generation: u64, revision: Revision, lookup: impl Future<Output = Placement> + Send + 'static) -> Self {
+        // A lane deadline cancels its wait, leaving the shared check free to release its I/O permits.
+        let (send, read) = watch::channel(None);
+        let task = tokio::spawn(async move {
+            let result = lookup.await;
+            let _ = send.send(Some((Instant::now(), result)));
+        });
+        Self { generation, revision, read, task }
+    }
+
     fn fresh(&self) -> bool {
-        self.read.peek().is_none_or(|(settled, _)| settled.elapsed() < PROOF_TTL)
+        match self.read.borrow().as_ref() {
+            Some((settled, _)) => settled.elapsed() < PROOF_TTL,
+            None => !self.task.is_finished(),
+        }
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.task.abort();
     }
 }
 
@@ -74,6 +120,10 @@ pub(super) struct Placements {
 impl Placements {
     pub(super) fn clear(&self) {
         self.entries.lock().unwrap().clear();
+    }
+
+    pub(super) fn retain_workspaces(&self, live: &std::collections::HashSet<Uuid>) {
+        self.entries.lock().unwrap().retain(|key, _| live.contains(&key.workspace));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -95,33 +145,63 @@ impl Placements {
                 && entry.revision == revision
                 && entry.fresh()
             {
-                entry.read.clone()
+                Some(entry.read.clone())
             } else {
-                let (app, workspace, endpoint) = (app.clone(), workspace.clone(), endpoint.clone());
-                let read = async move {
-                    let result = if inbox {
-                        inbox_placement(&app, &workspace, &endpoint, directory).await
-                    } else {
-                        match check_ownership(&app, &workspace, &endpoint, &directory).await {
-                            EventOwnership::Owned => Placement::Owned,
-                            EventOwnership::NotOwned => Placement::NotOwned,
-                            EventOwnership::Unavailable => Placement::Unavailable,
-                        }
-                    };
-                    (Instant::now(), result)
-                }
-                .boxed()
-                .shared();
                 if entries.len() >= MAX_LOCATIONS {
                     entries.retain(|_, entry| entry.generation == generation && entry.fresh());
                 }
                 if entries.len() < MAX_LOCATIONS || entries.contains_key(&key) {
-                    entries.insert(key, Entry { generation, revision, read: read.clone() });
+                    let (app, workspace, endpoint, dir) =
+                        (app.clone(), workspace.clone(), endpoint.clone(), directory.clone());
+                    let entry = Entry::start(generation, revision, async move {
+                        lookup(&app, &workspace, &endpoint, dir, inbox).await
+                    });
+                    let read = entry.read.clone();
+                    entries.insert(key, entry);
+                    Some(read)
+                } else {
+                    None
                 }
-                read
             }
         };
-        read.await.1
+        let placement = match read {
+            Some(mut read) => read
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|result| result.as_ref().map(|(_, placement)| placement.clone()))
+                .unwrap_or(Placement::Unavailable),
+            None => lookup(app, workspace, endpoint, directory.clone(), inbox).await,
+        };
+        if let Placement::Owned(path) = &placement
+            && !path.clone().live(app, directory).await
+        {
+            return Placement::Unavailable;
+        }
+        placement
+    }
+}
+
+async fn lookup(
+    app: &Shared,
+    workspace: &Workspace,
+    endpoint: &Arc<Endpoint>,
+    directory: Arc<str>,
+    inbox: bool,
+) -> Placement {
+    if inbox {
+        return inbox_placement(app, workspace, endpoint, directory).await;
+    }
+    let scope = app.scope.clone();
+    let path = match tokio::task::spawn_blocking(move || EventPath::resolve(&scope, &directory)).await {
+        Ok(Ok(Some(path))) => path,
+        Ok(Ok(None)) => return Placement::NotOwned,
+        _ => return Placement::Unavailable,
+    };
+    match check_ownership(app, workspace, endpoint, &path.physical).await {
+        EventOwnership::Owned => Placement::Owned(Arc::new(path)),
+        EventOwnership::NotOwned => Placement::NotOwned,
+        EventOwnership::Unavailable => Placement::Unavailable,
     }
 }
 
@@ -129,16 +209,16 @@ async fn check_ownership(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    directory: &str,
+    physical: &std::path::Path,
 ) -> EventOwnership {
-    let first = worktrees::event_ownership(app, workspace, endpoint, directory).await;
+    let first = worktrees::event_path_ownership(app, workspace, endpoint, physical.to_path_buf()).await;
     if first != EventOwnership::Unavailable
         || !app.native.current(endpoint)
         || app.workspace(&workspace.id.to_string()).is_err()
     {
         return first;
     }
-    worktrees::event_ownership(app, workspace, endpoint, directory).await
+    worktrees::event_path_ownership(app, workspace, endpoint, physical.to_path_buf()).await
 }
 
 async fn inbox_placement(
@@ -163,7 +243,7 @@ async fn inbox_placement(
     let Some((physical, identity)) = resolved else { return Placement::NotOwned };
     let mut proof = worktrees::ownership::capture_event_directory(app, workspace, endpoint, &physical).await;
     if proof.is_none() && app.native.current(endpoint) {
-        match check_ownership(app, workspace, endpoint, &directory).await {
+        match check_ownership(app, workspace, endpoint, &physical).await {
             EventOwnership::Owned => {
                 proof = worktrees::ownership::capture_event_directory(app, workspace, endpoint, &physical).await;
             }
@@ -174,5 +254,75 @@ async fn inbox_placement(
     match proof {
         Some(proof) => Placement::Inbox(Arc::new(InboxProof { physical, identity, proof })),
         None => Placement::NotOwned,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::{Notify, Semaphore};
+
+    #[tokio::test]
+    async fn a_check_releases_its_permit_after_its_only_waiter_leaves() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let (entered, finish) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let entry = Entry::start(1, (0, 0), {
+            let (semaphore, entered, finish) = (semaphore.clone(), entered.clone(), finish.clone());
+            async move {
+                let _permit = semaphore.acquire_owned().await.unwrap();
+                entered.notify_one();
+                finish.notified().await;
+                Placement::NotOwned
+            }
+        });
+        let waiter = tokio::spawn({
+            let mut read = entry.read.clone();
+            async move {
+                let _ = read.wait_for(Option::is_some).await;
+            }
+        });
+        entered.notified().await;
+        waiter.abort();
+        let _ = waiter.await;
+        finish.notify_one();
+        let _permit = tokio::time::timeout(Duration::from_secs(2), semaphore.acquire()).await.unwrap().unwrap();
+        assert!(entry.read.borrow().is_some(), "the bounded cache retains the finished result");
+    }
+
+    #[tokio::test]
+    async fn an_owned_cache_hit_checks_the_same_physical_directory() {
+        let dir = crate::shared::test_dir("bridge-proof-target");
+        let dir = dunce::canonicalize(dir).unwrap();
+        let owned = dir.join("owned");
+        let other = dir.join("other");
+        std::fs::create_dir(&owned).unwrap();
+        let (app, workspace) = super::super::tests::build_bridge_test_app(&dir, &owned, "127.0.0.1:1".parse().unwrap());
+        let endpoint = app.native.endpoint().unwrap();
+        let placements = Placements::default();
+        #[cfg(unix)]
+        let location = {
+            let alias = dir.join("alias");
+            std::os::unix::fs::symlink(&owned, &alias).unwrap();
+            alias
+        };
+        #[cfg(not(unix))]
+        let location = owned.clone();
+        let location_text = Arc::<str>::from(location.to_str().unwrap());
+        let get = || placements.get(&app, &workspace, &endpoint, location_text.clone(), false, 1, (0, 0));
+        assert!(matches!(get().await, Placement::Owned(_)));
+
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(&other).unwrap();
+            std::fs::remove_file(&location).unwrap();
+            std::os::unix::fs::symlink(&other, &location).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::rename(&owned, &other).unwrap();
+            std::fs::create_dir(&owned).unwrap();
+        }
+        assert!(matches!(get().await, Placement::Unavailable));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

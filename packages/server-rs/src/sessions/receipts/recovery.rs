@@ -16,6 +16,7 @@ use crate::{
 pub(crate) struct Recovery {
     wake: tokio::sync::Notify,
     active: Lock<Option<Arc<Scan>>>,
+    rescan: Lock<HashSet<uuid::Uuid>>,
 }
 
 #[derive(Default)]
@@ -27,6 +28,17 @@ struct Scan {
 impl Recovery {
     pub(crate) fn schedule(&self) {
         self.wake.notify_one();
+    }
+
+    pub(crate) fn rescan_workspace(&self, workspace: uuid::Uuid) {
+        self.rescan.lock().unwrap().insert(workspace);
+        self.schedule();
+    }
+
+    fn forget_rescans(&self, seen: &mut HashSet<uuid::Uuid>) {
+        for id in self.rescan.lock().unwrap().drain() {
+            seen.remove(&id);
+        }
     }
 
     pub(crate) fn retire(&self, session: &str) {
@@ -47,6 +59,7 @@ impl Recovery {
                 _ = cancel.cancelled() => return,
                 _ = self.wake.notified() => {}
             }
+            self.forget_rescans(&mut seen);
             let mut workspaces = app.inner.lock().unwrap().workspaces.clone();
             seen.retain(|id| workspaces.iter().any(|w| w.id == *id));
             workspaces.retain(|w| !seen.contains(&w.id));
@@ -67,6 +80,21 @@ impl Recovery {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_rescan_reopens_a_covered_workspace_only() {
+    let (affected, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let recovery = Recovery::default();
+    let mut seen = HashSet::from([affected, other]);
+    recovery.rescan_workspace(affected);
+    recovery.rescan_workspace(affected);
+    recovery.forget_rescans(&mut seen);
+    assert_eq!(seen, HashSet::from([other]));
+    seen.insert(affected);
+    recovery.forget_rescans(&mut seen);
+    assert_eq!(seen, HashSet::from([affected, other]));
 }
 
 async fn get(

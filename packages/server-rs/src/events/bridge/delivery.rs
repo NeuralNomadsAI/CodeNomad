@@ -217,7 +217,7 @@ pub(super) async fn deliver(
             let source = match directory.clone() {
                 Some(dir) if !foreign_workspace && event["location"].get("workspaceID").is_none() => {
                     match routes.placements.get(app, &workspace, &endpoint, dir, false, app_generation, rev).await {
-                        Placement::Owned => true,
+                        Placement::Owned(_) => true,
                         Placement::Unavailable => {
                             lookup_failed = true;
                             false
@@ -232,7 +232,7 @@ pub(super) async fn deliver(
                 .get(app, &workspace, &endpoint, Arc::clone(&destination), false, app_generation, rev)
                 .await
             {
-                Placement::Owned => true,
+                Placement::Owned(_) => true,
                 Placement::Unavailable => {
                     lookup_failed = true;
                     false
@@ -291,7 +291,7 @@ pub(super) async fn deliver(
             let mut lookup_failed = false;
             let owned = if let Some(dir) = directory.clone() {
                 match routes.placements.get(app, &workspace, &endpoint, dir.clone(), inbox, app_generation, rev).await {
-                    Placement::Owned => true,
+                    Placement::Owned(_) => true,
                     Placement::Inbox(proof) => {
                         inbox_proof = Some((proof, dir));
                         true
