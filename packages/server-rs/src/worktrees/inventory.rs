@@ -292,7 +292,12 @@ async fn catalogue_in_at_timed(
                 if left.is_zero() { Err(native_error()) } else { Ok(left) }
             };
             let (Root { project, local, main }, config) = match prechecked_local {
-                Some(pre_local) if !scoped || pre_local.root.starts_with(&app.scope) => {
+                Some(pre_local)
+                    if !scoped
+                        || (pre_local.root.starts_with(&app.scope)
+                            && pre_local.admin.starts_with(&app.scope)
+                            && pre_local.common.starts_with(&app.scope)) =>
+                {
                     let cfg_root = pre_local.root.clone();
                     let mut root_fut = Box::pin(root_at(
                         app,
@@ -313,6 +318,7 @@ async fn catalogue_in_at_timed(
                         Config(Result<(String, Duration), Error>),
                     }
                     let first = tokio::select! {
+                        biased;
                         res = &mut root_fut => First::Root(res),
                         res = &mut config_fut => First::Config(res),
                     };

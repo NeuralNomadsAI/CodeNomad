@@ -70,40 +70,41 @@ async fn run_http_scan(
         Box::pin(async {
             let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
             let root_observation = next_observation();
-            let (probed, pre_acquired) = if pinned_endpoint.is_none() && app.native.endpoint().is_some() {
-                phases.enter(Phase::ProbeRoot);
-                let mut probe_fut = Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout(w)));
-                let mut acquire_fut = Box::pin(app.native.acquire(deadline));
-                let mut acquired = None;
-                let probed = loop {
-                    tokio::select! {
-                        biased;
-                        res = &mut probe_fut => break res,
-                        res = &mut acquire_fut, if acquired.is_none() => {
-                            acquired = Some(res);
+            let (probed, pre_acquired) =
+                if pinned_endpoint.is_none() && app.native.endpoint().is_some_and(|ep| app.native.current(&ep)) {
+                    phases.enter(Phase::ProbeRoot);
+                    let mut probe_fut = Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout(w)));
+                    let mut acquire_fut = Box::pin(app.native.acquire(deadline));
+                    let mut acquired = None;
+                    let probed = loop {
+                        tokio::select! {
+                            biased;
+                            res = &mut probe_fut => break res,
+                            res = &mut acquire_fut, if acquired.is_none() => {
+                                acquired = Some(res);
+                            }
                         }
-                    }
+                    };
+                    phases.leave();
+                    let pre_acquired = match &probed {
+                        Ok(Ok(RootCheckout::Git(Ok(_)))) => match acquired {
+                            Some(res) => Some(res),
+                            None => {
+                                phases.enter(Phase::Acquire);
+                                let res = acquire_fut.await;
+                                phases.leave();
+                                Some(res)
+                            }
+                        },
+                        _ => None,
+                    };
+                    (probed, pre_acquired)
+                } else {
+                    phases.enter(Phase::ProbeRoot);
+                    let probed = tokio::time::timeout_at(deadline, probe_root_checkout(w)).await;
+                    phases.leave();
+                    (probed, None)
                 };
-                phases.leave();
-                let pre_acquired = match &probed {
-                    Ok(Ok(RootCheckout::Git(Ok(_)))) => match acquired {
-                        Some(res) => Some(res),
-                        None => {
-                            phases.enter(Phase::Acquire);
-                            let res = acquire_fut.await;
-                            phases.leave();
-                            Some(res)
-                        }
-                    },
-                    _ => None,
-                };
-                (probed, pre_acquired)
-            } else {
-                phases.enter(Phase::ProbeRoot);
-                let probed = tokio::time::timeout_at(deadline, probe_root_checkout(w)).await;
-                phases.leave();
-                (probed, None)
-            };
             let probed = match probed {
                 Ok(res) => res,
                 Err(_) => {
