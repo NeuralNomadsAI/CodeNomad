@@ -73,6 +73,9 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; print a one-use, 60-second local bootstrap token. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; start Remote Control without requiring a password. Prints a one-use pairing link and QR code when stdout is a terminal. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Print a fresh Remote Control pairing link and QR code in a terminal on the running server's host, as its user. Use the same configuration as `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | Print a one-use invitation link and QR code in a terminal. Default: 7 days; range: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | List invitation names, creation and expiry dates, use status, and last use. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | Revoke an invitation. Add `--with-devices` to also revoke the device it paired. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; disables direct-listener authentication. Dangerous: see [Security](security.md). Remote Control still requires device pairing. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` beside the binary (or `Contents/Resources/public` in a macOS `.app` bundle); an explicit override serves that WebAssembly UI bundle. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |
