@@ -144,6 +144,13 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 "url": path
             }))
         }
+        (Method::POST, p)
+            if (p.starts_with("/api/session/") && p.ends_with("/compact"))
+                || (p.starts_with("/api/experimental/session/") && p.ends_with("/wait")) =>
+        {
+            f.calls.lock().unwrap().push(Recorded { method: method.to_string(), path, query, body });
+            Status::NO_CONTENT.into_response()
+        }
         (Method::GET, "/api/experimental/job") => {
             f.calls.lock().unwrap().push(Recorded { method: method.to_string(), path, query, body });
             if f.fail_jobs.load(Ordering::SeqCst) {
@@ -676,4 +683,60 @@ async fn workspace_background_shells_inventory_intersects_jobs_and_authorizes_se
     assert_eq!(cc.as_deref(), Some("no-store"));
 
     server.abort();
+}
+
+#[tokio::test]
+async fn session_compact_and_experimental_wait_are_guarded_and_fenced() {
+    let h = make_harness("p95-compact-wait").await;
+
+    // /compact accepts `{}` (sent by Rune `/compact` and Command Palette) and empty body.
+    let (status, _) = send_proxy(&h, Method::POST, "/api/session/ses_p95_owned/compact", Some(json!({}))).await;
+    assert_eq!(status, Status::NO_CONTENT);
+    let (status, _) = send_proxy(&h, Method::POST, "/api/session/ses_p95_linked/compact", None).await;
+    assert_eq!(status, Status::NO_CONTENT);
+
+    // /experimental/session/:id/wait accepts empty body (sent by busy-session revert) and `{}`.
+    let (status, _) = send_proxy(&h, Method::POST, "/api/experimental/session/ses_p95_owned/wait", None).await;
+    assert_eq!(status, Status::NO_CONTENT);
+    let (status, _) =
+        send_proxy(&h, Method::POST, "/api/experimental/session/ses_p95_linked/wait", Some(json!({}))).await;
+    assert_eq!(status, Status::NO_CONTENT);
+
+    let calls = h.native.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0].path, "/api/session/ses_p95_owned/compact");
+    assert_eq!(calls[0].body, b"{}");
+    assert_eq!(calls[1].path, "/api/session/ses_p95_linked/compact");
+    assert!(calls[1].body.is_empty());
+    assert_eq!(calls[2].path, "/api/experimental/session/ses_p95_owned/wait");
+    assert!(calls[2].body.is_empty());
+    assert_eq!(calls[3].path, "/api/experimental/session/ses_p95_linked/wait");
+    assert_eq!(calls[3].body, b"{}");
+
+    // Unexpected JSON fields are rejected with 501.
+    let (status, _) =
+        send_proxy(&h, Method::POST, "/api/session/ses_p95_owned/compact", Some(json!({"extra": 1}))).await;
+    assert_eq!(status, Status::NOT_IMPLEMENTED);
+    let (status, _) =
+        send_proxy(&h, Method::POST, "/api/experimental/session/ses_p95_owned/wait", Some(json!({"extra": 1}))).await;
+    assert_eq!(status, Status::NOT_IMPLEMENTED);
+
+    // Foreign sessions and mission schedule carriers are rejected with 403.
+    for route in [
+        "/api/session/ses_p95_foreign/compact",
+        "/api/session/ses_p95_carrier/compact",
+        "/api/experimental/session/ses_p95_foreign/wait",
+        "/api/experimental/session/ses_p95_carrier/wait",
+    ] {
+        let (status, _) = send_proxy(&h, Method::POST, route, None).await;
+        assert_eq!(status, Status::FORBIDDEN, "expected 403 for {route}");
+    }
+
+    // Worktree deletion fence returns 409 Conflict for both routes.
+    let key = fence::identity(&h.root);
+    let _delete_guard = fence::block(std::slice::from_ref(&key)).await.unwrap();
+    let (status, _) = send_proxy(&h, Method::POST, "/api/session/ses_p95_owned/compact", Some(json!({}))).await;
+    assert_eq!(status, Status::CONFLICT);
+    let (status, _) = send_proxy(&h, Method::POST, "/api/experimental/session/ses_p95_owned/wait", None).await;
+    assert_eq!(status, Status::CONFLICT);
 }

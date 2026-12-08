@@ -166,11 +166,17 @@ pub(super) fn guarded(route: &str, method: &Method) -> bool {
                 "/model",
                 "/fork",
                 "/background",
+                "/compact",
                 "/revert/stage",
                 "/generate",
             ]
             .iter()
             .any(|suffix| route.ends_with(suffix)))
+        || (*method == Method::POST
+            && route
+                .strip_prefix("/api/experimental/session/")
+                .and_then(|r| r.strip_suffix("/wait"))
+                .is_some_and(|r| !r.contains('/')))
         || (matches!(*method, Method::PATCH | Method::DELETE)
             && route.strip_prefix("/api/session/").is_some_and(|r| !r.contains('/')))
         || (matches!(*method, Method::PATCH | Method::DELETE)
