@@ -246,8 +246,17 @@ impl Backend {
     /// Establish a Remote Control connection seeded with a persisted paired-device cookie.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn connect_with_device_cookie(address: &str, token: &str) -> Result<Self> {
+        Self::connect_with_pinned_device_cookie(address, token, None)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn connect_with_pinned_device_cookie(
+        address: &str,
+        token: &str,
+        tls_pin: Option<&crate::pairing::TlsPin>,
+    ) -> Result<Self> {
         Ok(Self {
-            client: Http::with_device_cookie(address, token)?,
+            client: Http::with_device_cookie(address, token, tls_pin)?,
             base: crate::http::https_endpoint(address)?,
             workspace: String::new(),
             session: String::new(),
@@ -282,7 +291,7 @@ impl Backend {
         if !link.base.starts_with("https://") {
             return Err(crate::pairing::PairingError::InsecureTransport);
         }
-        Self::pair_at(&link.origin, &link.base, link.code(), false).await
+        Self::pair_at(link, &link.base, false).await
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
@@ -292,35 +301,43 @@ impl Backend {
     ) -> std::result::Result<crate::pairing::PairedConnection, crate::pairing::PairingError> {
         let base = crate::http::loopback_endpoint(loopback_base)
             .map_err(|_| crate::pairing::PairingError::Unreachable)?;
-        Self::pair_at(&link.origin, &base, link.code(), true).await
+        Self::pair_at(link, &base, true).await
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     async fn pair_at(
-        origin: &str,
+        link: &crate::pairing::PairingLink,
         base: &str,
-        code: &str,
         loopback_test: bool,
     ) -> std::result::Result<crate::pairing::PairedConnection, crate::pairing::PairingError> {
         use crate::pairing::{PAIR_EXCHANGE_PATH, PairedConnection, PairingError};
-        let client = reqwest::Client::builder()
+        let origin = &link.origin;
+        let builder = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none());
+        let tls_pin = link.tls_pin.as_ref();
+        let client = crate::http::with_tls_pin(builder, tls_pin)
             .build()
             .map_err(|_| PairingError::Unreachable)?;
         let url = format!("{}{}", base.trim_end_matches('/'), PAIR_EXCHANGE_PATH);
         let response = client
             .post(url)
             .timeout(crate::http::REQUEST_TIMEOUT)
-            .header(reqwest::header::ORIGIN, origin)
+            .header(reqwest::header::ORIGIN, origin.as_str())
             .header(
                 reqwest::header::USER_AGENT,
                 crate::pairing::native_user_agent(),
             )
-            .json(&json!({ "code": code }))
+            .json(&json!({ "code": link.code() }))
             .send()
             .await
-            .map_err(|_| PairingError::Unreachable)?;
+            .map_err(|error| {
+                if crate::pairing::is_pin_mismatch(&error) {
+                    PairingError::PinMismatch
+                } else {
+                    PairingError::Unreachable
+                }
+            })?;
         match response.status() {
             reqwest::StatusCode::OK => {}
             reqwest::StatusCode::TOO_MANY_REQUESTS => return Err(PairingError::RateLimited),
@@ -354,10 +371,15 @@ impl Backend {
                 return Err(PairingError::InsecureTransport);
             }
         } else {
-            Self::connect_with_device_cookie(base, &token)
+            Self::connect_with_pinned_device_cookie(base, &token, tls_pin)
                 .map_err(|_| PairingError::InvalidResponse)?
         };
-        Ok(PairedConnection::new(backend, origin.to_owned(), token))
+        Ok(PairedConnection::new(
+            backend,
+            origin.clone(),
+            token,
+            tls_pin.cloned(),
+        ))
     }
 
     /// Extract a loopback session cookie value for local desktop second-window handoff.

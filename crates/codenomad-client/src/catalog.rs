@@ -175,6 +175,11 @@ impl Backend {
         let request = request.fetch_cache_no_store();
         let response = request.send().await?;
         let status = response.status();
+        let response = if self.client.relayed() && status == reqwest::StatusCode::BAD_GATEWAY {
+            crate::settings::servers::check_relayed_response(self, response, true).await?
+        } else {
+            response
+        };
         let response = match response.error_for_status() {
             Ok(response) => response,
             Err(err) => {

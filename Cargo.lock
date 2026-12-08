@@ -721,6 +721,7 @@ dependencies = [
  "avif-parse",
  "base64 0.22.1",
  "bitreader",
+ "codenomad-tls-pin",
  "flate2",
  "futures-lite",
  "getrandom 0.4.3",
@@ -850,6 +851,15 @@ dependencies = [
  "codenomad-windows-install",
  "windows-sys 0.61.2",
  "winresource",
+]
+
+[[package]]
+name = "codenomad-tls-pin"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "serde",
+ "sha2",
 ]
 
 [[package]]

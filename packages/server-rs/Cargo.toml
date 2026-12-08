@@ -15,6 +15,7 @@ brotli-decompressor = "6"
 bytes = "1"
 cap-std = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+codenomad-tls-pin = { path = "../../crates/codenomad-tls-pin" }
 dunce = "1"
 futures-util = "0.3"
 getrandom = "0.4"

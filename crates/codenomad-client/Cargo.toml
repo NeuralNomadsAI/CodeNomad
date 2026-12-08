@@ -10,6 +10,7 @@ test-support = []
 
 [dependencies]
 base64 = "0.22"
+codenomad-tls-pin = { path = "../codenomad-tls-pin" }
 flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 serde_json = { version = "1", features = ["raw_value"] }
