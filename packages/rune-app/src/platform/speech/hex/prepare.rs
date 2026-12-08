@@ -367,7 +367,7 @@ fn write_verified_receipt(path: &Path, spec: ArtifactSpec) -> Result<String, Hex
 }
 
 fn is_cancelled(cancel: &Receiver<()>) -> bool {
-    super::super::is_shutting_down() || cancel.is_closed() || cancel.try_recv().is_ok()
+    super::super::is_shutting_down() || cancel.is_closed() || !cancel.is_empty()
 }
 
 async fn download_artifact(
@@ -544,10 +544,11 @@ async fn run_prepare(
     if current_id != expected_plan_id {
         return Err(HexPrepareError::PlanChanged);
     }
+    super::stop_service();
     fs::create_dir_all(&engine_dir).map_err(|_| HexPrepareError::Failed)?;
     fs::create_dir_all(version_dir.join("models")).map_err(|_| HexPrepareError::Failed)?;
 
-    let total_bytes: u64 = parts
+    let mut total_bytes: u64 = parts
         .iter()
         .filter(|p| !p.ready)
         .map(|p| p.download_bytes)
@@ -569,22 +570,29 @@ async fn run_prepare(
         let already_present = file_stamp(&part.path)
             .ok()
             .is_some_and(|m| m.len() == part.spec.bytes);
+        let mut redownload_corrupt = false;
         if already_present {
             let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Verifying));
             wake();
             let path_clone = part.path.clone();
             let spec = part.spec;
-            let ok = tokio::task::spawn_blocking(move || {
-                codenomad_client::speech::sha256_file_hex(&path_clone, spec.bytes)
-                    .is_ok_and(|d| d == spec.sha256)
-            })
+            let Some(verified) = super::super::cancellable_or_shutdown(
+                cancel,
+                tokio::task::spawn_blocking(move || {
+                    codenomad_client::speech::sha256_file_hex(&path_clone, spec.bytes)
+                        .is_ok_and(|d| d == spec.sha256)
+                }),
+            )
             .await
-            .unwrap_or(false);
-            if ok {
+            else {
+                return Err(HexPrepareError::Failed);
+            };
+            if verified.unwrap_or(false) {
                 seal_part(part, &engine_dir)?;
                 continue;
             }
             let _ = fs::remove_file(&part.path);
+            redownload_corrupt = true;
         }
 
         let offset = if part.offset < part.spec.bytes {
@@ -593,6 +601,9 @@ async fn run_prepare(
             let _ = fs::remove_file(&part.partial);
             0
         };
+        if redownload_corrupt && part.download_bytes == 0 {
+            total_bytes = total_bytes.saturating_add(part.spec.bytes.saturating_sub(offset));
+        }
         let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Downloading {
             downloaded_bytes: downloaded,
             total_bytes,
@@ -622,13 +633,18 @@ async fn run_prepare(
         wake();
         let partial_clone = part.partial.clone();
         let spec = part.spec;
-        let hash_ok = tokio::task::spawn_blocking(move || {
-            codenomad_client::speech::sha256_file_hex(&partial_clone, spec.bytes)
-                .is_ok_and(|d| d == spec.sha256)
-        })
+        let Some(verified) = super::super::cancellable_or_shutdown(
+            cancel,
+            tokio::task::spawn_blocking(move || {
+                codenomad_client::speech::sha256_file_hex(&partial_clone, spec.bytes)
+                    .is_ok_and(|d| d == spec.sha256)
+            }),
+        )
         .await
-        .unwrap_or(false);
-        if !hash_ok {
+        else {
+            return Err(HexPrepareError::Failed);
+        };
+        if !verified.unwrap_or(false) {
             let _ = fs::remove_file(&part.partial);
             return Err(HexPrepareError::PlanChanged);
         }
@@ -827,5 +843,16 @@ mod tests {
             assert_eq!(state, HexCapabilitiesState::Unavailable);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_cancelled_does_not_consume_pending_cancel_signal() {
+        let (tx, rx) = codenomad_client::bounded(1);
+        assert!(!is_cancelled(&rx));
+        tx.try_send(()).unwrap();
+        assert!(is_cancelled(&rx));
+        assert!(is_cancelled(&rx));
+        drop(tx);
+        assert!(is_cancelled(&rx));
     }
 }
