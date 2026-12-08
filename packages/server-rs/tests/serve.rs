@@ -1113,4 +1113,20 @@ async fn serve_writes_timestamped_server_log_and_honors_log_destination() {
     let stop_pos = stop_re.find(&contents).expect("missing shutdown line in server.log").start();
     assert!(close_pos < stop_pos, "close reason must appear before Shutdown complete:\n{contents}");
     let _ = fs::remove_dir_all(&root);
+
+    // 5. Standalone server (without `CODENOMAD_NATIVE_PARENT=1`) ignores `codenomad:close-reason`.
+    let root = scratch("server-log-close-reason-standalone");
+    let mut server = Server::start_with(root.clone(), executable, &base_args, |cmd| {
+        cmd.env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").env("CNRS_FIXTURE_PASSWORD", "placeholder");
+    });
+    let config = server.config.clone();
+    let _ = server.ready().await;
+    server.stop_without_cleanup(b"codenomad:close-reason cause=close_requested focused=false\n").await;
+    let contents = fs::read_to_string(config.join("logs").join("server.log")).unwrap();
+    assert!(stop_re.is_match(&contents), "missing shutdown line in standalone log:\n{contents}");
+    assert!(
+        !contents.contains("Main window closed:"),
+        "standalone server must ignore codenomad:close-reason:\n{contents}"
+    );
+    let _ = fs::remove_dir_all(&root);
 }

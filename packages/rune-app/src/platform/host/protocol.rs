@@ -7,6 +7,7 @@ use std::{
 pub(super) const MAX_LINE: usize = 1024 * 1024;
 pub(super) const SHUTDOWN: &[u8] = b"codenomad:shutdown\n";
 pub(super) const CLOSE_REASON_PREFIX: &str = "codenomad:close-reason ";
+pub(super) const MAX_CLOSE_REASON_BYTES: usize = 256;
 pub(super) const RENEW_PREFIX: &str = "CODENOMAD_MANAGED_SESSION:";
 pub(super) const OPENCODE_SERVICE_START: &str = "opencode.service.start";
 pub(super) const DEVELOPER_TARGETS: &str = "developer.targets";
@@ -58,11 +59,13 @@ pub(super) fn renew_command(id: &str) -> String {
     format!("codenomad:renew-session {id}\n")
 }
 pub(super) fn close_reason_command(detail: &str) -> String {
-    let clean: String = detail
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(256)
-        .collect();
+    let mut clean = String::new();
+    for ch in detail.chars().filter(|c| !c.is_control()) {
+        if clean.len() + ch.len_utf8() > MAX_CLOSE_REASON_BYTES {
+            break;
+        }
+        clean.push(ch);
+    }
     format!("{CLOSE_REASON_PREFIX}{clean}\n")
 }
 fn valid_request_id(id: &str) -> bool {

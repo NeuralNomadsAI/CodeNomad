@@ -529,6 +529,23 @@ enum RenewalWait {
     Transient,
 }
 
+fn flush_close_reason<W: Write>(
+    stdin: &mut W,
+    pending_close_reason: &Mutex<Option<String>>,
+) -> bool {
+    let Some(command) = pending_close_reason
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    else {
+        return true;
+    };
+    stdin
+        .write_all(command.as_bytes())
+        .and_then(|_| stdin.flush())
+        .is_ok()
+}
+
 fn write_control_loop<W: Write>(
     mut stdin: W,
     receiver: mpsc::Receiver<Control>,
@@ -539,21 +556,15 @@ fn write_control_loop<W: Write>(
     pending_close_reason: Arc<Mutex<Option<String>>>,
 ) {
     loop {
-        if let Some(command) = pending_close_reason
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            && stdin
-                .write_all(command.as_bytes())
-                .and_then(|_| stdin.flush())
-                .is_err()
-        {
+        if !flush_close_reason(&mut stdin, &pending_close_reason) {
             break;
         }
         if shutdown.load(Ordering::SeqCst) {
-            let _ = stdin
-                .write_all(protocol::SHUTDOWN)
-                .and_then(|_| stdin.flush());
+            if flush_close_reason(&mut stdin, &pending_close_reason) {
+                let _ = stdin
+                    .write_all(protocol::SHUTDOWN)
+                    .and_then(|_| stdin.flush());
+            }
             break;
         }
         let control = match receiver.recv_timeout(Duration::from_millis(20)) {

@@ -1320,4 +1320,65 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn owner_loop_forwards_close_reason_before_stop_and_while_kept_alive() {
+        let (commands, rx) = mpsc::channel();
+        let force_stop = Arc::new(AtomicBool::new(false));
+        let attached = Arc::new(AtomicBool::new(true));
+        let attached_check = attached.clone();
+        let attached_retire = attached.clone();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_worker = seen.clone();
+        let (forwarded_tx, forwarded_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut unit = ();
+            run_owner_loop(
+                &mut unit,
+                &rx,
+                &force_stop,
+                true,
+                std::time::Duration::from_millis(10),
+                || attached_check.load(Ordering::SeqCst),
+                || !attached_retire.load(Ordering::SeqCst),
+                |_| false,
+                |_, detail| {
+                    seen_worker.lock().unwrap().push(detail.clone());
+                    let _ = forwarded_tx.send(detail);
+                },
+                |_, _| {},
+            );
+        });
+
+        let deadline = std::time::Duration::from_secs(5);
+        commands
+            .send(HostCommand::CloseReason(
+                "cause=close_requested focused=true".into(),
+            ))
+            .unwrap();
+        assert_eq!(
+            forwarded_rx.recv_timeout(deadline).unwrap(),
+            "cause=close_requested focused=true"
+        );
+
+        commands.send(HostCommand::Stop { force: false }).unwrap();
+        commands
+            .send(HostCommand::CloseReason("cause=profile_quit".into()))
+            .unwrap();
+        assert_eq!(
+            forwarded_rx.recv_timeout(deadline).unwrap(),
+            "cause=profile_quit"
+        );
+
+        attached.store(false, Ordering::SeqCst);
+        worker.join().unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                "cause=close_requested focused=true".to_owned(),
+                "cause=profile_quit".to_owned(),
+            ]
+        );
+    }
 }
