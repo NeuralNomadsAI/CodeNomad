@@ -166,7 +166,9 @@ pub(super) async fn prepare_relay(
                 _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                proof = crate::worktrees::ownership::capture_directory_with_refresh(&app, &workspace, &physical, true) => {
+                proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                    &app, &workspace, &physical, true,
+                )) => {
                     proof.map_err(|err| input_proof_error(send_input, err))?.ok_or_else(foreign)?
                 }
             };
@@ -189,7 +191,7 @@ pub(super) async fn prepare_relay(
                 } else {
                     false
                 };
-            if !ctx_verified && !crate::worktrees::owns(&app, &workspace, ctx_dir).await {
+            if !ctx_verified && !Box::pin(crate::worktrees::owns(&app, &workspace, ctx_dir)).await {
                 return Err(foreign());
             }
             if let Some(req_dir) = requested.as_deref()
@@ -258,7 +260,7 @@ pub(super) async fn prepare_relay(
         return Err(session_list::invalid());
     }
     let session_list_filter = if session_list {
-        let auth = session_list::authorize(session_list::AuthorizeArgs {
+        let auth = Box::pin(session_list::authorize(session_list::AuthorizeArgs {
             app: &app,
             endpoint: &endpoint,
             principal: &principal,
@@ -273,7 +275,7 @@ pub(super) async fn prepare_relay(
             seen_literal_directory,
             explicit,
             target: &mut target,
-        })
+        }))
         .await?;
         explicit = auth.explicit;
         auth.filter
@@ -284,7 +286,7 @@ pub(super) async fn prepare_relay(
         if !global_form {
             return Ok(PreparedRelay::Response(unavailable()));
         }
-        if !crate::worktrees::exact_root_supported(&app, &workspace).await? {
+        if !Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)).await? {
             return Ok(PreparedRelay::Response(unavailable()));
         }
     }
@@ -304,7 +306,10 @@ pub(super) async fn prepare_relay(
                     return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
                 }
                 _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                result = tokio::time::timeout_at(proof_budget.deadline, crate::worktrees::exact_root_supported(&app, &workspace)) => {
+                result = tokio::time::timeout_at(
+                    proof_budget.deadline,
+                    Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
+                ) => {
                     result.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })??
                 },
             };

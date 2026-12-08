@@ -73,7 +73,12 @@ impl InputRecheck<'_> {
         let admitted = self.input_checkout.as_ref().ok_or_else(foreign)?;
         let current = tokio::time::timeout_at(
             self.proof_budget.deadline,
-            crate::worktrees::ownership::capture_directory_with_refresh(self.app, self.workspace, physical, false),
+            Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                self.app,
+                self.workspace,
+                physical,
+                false,
+            )),
         )
         .await
         .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
@@ -362,11 +367,12 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(error(Status::BAD_REQUEST, "Invalid inbox delivery"));
             }
             if send_input && !shell {
-                input_authority
-                    .extend(recheck.prompt_proof(crate::opencode::prompt::validate(app, workspace, &data)).await?);
+                input_authority.extend(
+                    recheck.prompt_proof(Box::pin(crate::opencode::prompt::validate(app, workspace, &data))).await?,
+                );
             }
             if create {
-                if !crate::worktrees::exact_root_supported(app, workspace).await? {
+                if !Box::pin(crate::worktrees::exact_root_supported(app, workspace)).await? {
                     return Ok(MutationOutcome::Early(unavailable()));
                 }
                 data.insert("location".into(), json!({"directory": directory}));
@@ -446,7 +452,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
             }
             let recheck_live = fence::capture_display(&key);
-            match recheck.prompt_proof(crate::opencode::prompt::directory(app, workspace, raw)).await {
+            match recheck.prompt_proof(Box::pin(crate::opencode::prompt::directory(app, workspace, raw))).await {
                 Ok(current) if &current == initial => {
                     live_rechecks.push((raw.as_str(), initial, recheck_live, current.authority));
                 }
@@ -488,7 +494,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             if !recheck_live.load(std::sync::atomic::Ordering::Relaxed)
                 || authority.is_some_and(|authority| !authority.current(app))
             {
-                match recheck.prompt_proof(crate::opencode::prompt::directory(app, workspace, raw)).await {
+                match recheck.prompt_proof(Box::pin(crate::opencode::prompt::directory(app, workspace, raw))).await {
                     Ok(current) if &current == initial => authority = current.authority,
                     Err(error) if error.0.is_server_error() => return Err(error),
                     _ => return Err(foreign()),
@@ -496,7 +502,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             }
             input_authority.extend(authority);
         }
-        if create && !crate::worktrees::owns(app, workspace, directory).await {
+        if create && !Box::pin(crate::worktrees::owns(app, workspace, directory)).await {
             return Err(foreign());
         }
         Some(permit)
@@ -750,7 +756,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && !send_input
         && let Some(session) = session
     {
-        let verify_under_fence = async {
+        let verify_under_fence = Box::pin(async {
             let fresh = crate::opencode::session_record_before(app, endpoint, session, recheck.proof_budget)
                 .await
                 .map_err(|e| if e.0 == Status::NOT_FOUND { foreign() } else { e })?;
@@ -765,19 +771,23 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(foreign());
             }
             if let (Some((_, physical, _)), Some(admitted)) = (recheck.initial_identity, recheck.input_checkout) {
-                if !crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, physical, false)
-                    .await?
-                    .is_some_and(|current| admitted.same_checkout(&current))
+                if !Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                    app, workspace, physical, false,
+                ))
+                .await?
+                .is_some_and(|current| admitted.same_checkout(&current))
                 {
                     return Err(foreign());
                 }
-            } else if !crate::worktrees::owns(app, workspace, fresh_dir).await {
+            } else if !Box::pin(crate::worktrees::owns(app, workspace, fresh_dir)).await {
                 return Err(foreign());
             }
             for (_raw, physical, _initial_id, proof) in extra_mutation_dirs {
-                if !crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, physical, false)
-                    .await?
-                    .is_some_and(|current| proof.same_checkout(&current))
+                if !Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                    app, workspace, physical, false,
+                ))
+                .await?
+                .is_some_and(|current| proof.same_checkout(&current))
                 {
                     return Err(foreign());
                 }
@@ -796,7 +806,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 }
             }
             Ok(())
-        };
+        });
         tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
@@ -841,7 +851,7 @@ async fn capture_account_location(
     workspace: &Workspace,
     raw: String,
 ) -> Result<VerifiedAccountLocation, Error> {
-    let owned = crate::worktrees::ownership::resolve(app, workspace, &raw).await.ok_or_else(foreign)?;
+    let owned = Box::pin(crate::worktrees::ownership::resolve(app, workspace, &raw)).await.ok_or_else(foreign)?;
     let dir_path = PathBuf::from(&owned.directory);
     let checkout_path = owned.checkout.clone();
     let (checkout_handle, anchor, anchor_handle) = tokio::task::spawn_blocking(move || {
@@ -865,7 +875,7 @@ pub(super) async fn verify_account_location_live(
     if !crate::sessions::permission_mode::workspace_current(app, workspace) {
         return false;
     }
-    let Some(latest) = crate::worktrees::ownership::resolve(app, workspace, &loc.raw).await else {
+    let Some(latest) = Box::pin(crate::worktrees::ownership::resolve(app, workspace, &loc.raw)).await else {
         return false;
     };
     if latest.directory != loc.owned.directory || latest.checkout != loc.owned.checkout {

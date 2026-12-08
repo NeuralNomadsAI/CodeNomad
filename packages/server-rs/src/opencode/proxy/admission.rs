@@ -99,7 +99,7 @@ pub(super) async fn admit_location_and_session(
     } else {
         None
     };
-    let admission_work = async {
+    let admission_work = Box::pin(async {
         for req_dir in requested_dirs.iter() {
             if message_list {
                 let Some((resolved, anchor)) =
@@ -107,7 +107,7 @@ pub(super) async fn admit_location_and_session(
                 else {
                     return Err(foreign());
                 };
-                let proof = crate::worktrees::ownership::media_directory_with_slot(
+                let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
                     app,
                     workspace,
                     endpoint,
@@ -115,7 +115,7 @@ pub(super) async fn admit_location_and_session(
                     &anchor,
                     false,
                     list_admission_slot.clone(),
-                )
+                ))
                 .await?
                 .ok_or_else(foreign)?;
                 verified_media_dirs.push((req_dir.clone(), resolved, proof.authority));
@@ -138,7 +138,7 @@ pub(super) async fn admit_location_and_session(
                     requested_checkout = Some(proof);
                 }
             } else if !instruction_entry && !resolved_location_route {
-                match crate::worktrees::owns_checked(app, workspace, req_dir).await {
+                match Box::pin(crate::worktrees::owns_checked(app, workspace, req_dir)).await {
                     Ok(true) => {}
                     Ok(false) => return Err(foreign()),
                     Err(()) => return Err(upstream_error()),
@@ -156,7 +156,7 @@ pub(super) async fn admit_location_and_session(
                 else {
                     return Err(foreign());
                 };
-                let proof = crate::worktrees::ownership::media_directory_with_slot(
+                let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
                     app,
                     workspace,
                     endpoint,
@@ -164,7 +164,7 @@ pub(super) async fn admit_location_and_session(
                     &anchor,
                     false,
                     list_admission_slot.clone(),
-                )
+                ))
                 .await?
                 .ok_or_else(foreign)?;
                 verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
@@ -214,7 +214,7 @@ pub(super) async fn admit_location_and_session(
             None
         };
         Ok(actual)
-    };
+    });
     let actual = if message_list {
         tokio::select! {
             biased;
@@ -306,7 +306,7 @@ pub(super) async fn admit_location_and_session(
                 _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                 proof = tokio::time::timeout_at(
                     list_deadline,
-                    crate::worktrees::ownership::media_directory_with_slot(
+                    Box::pin(crate::worktrees::ownership::media_directory_with_slot(
                         app,
                         workspace,
                         endpoint,
@@ -314,7 +314,7 @@ pub(super) async fn admit_location_and_session(
                         anchor,
                         false,
                         list_admission_slot.clone(),
-                    ),
+                    )),
                 ) => proof.map_err(|_| upstream_error())??,
             }
         } else {
@@ -356,7 +356,7 @@ pub(super) async fn admit_location_and_session(
                     _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                     res = tokio::time::timeout_at(
                         list_deadline,
-                        crate::worktrees::placement_verified(app, workspace, &record["location"]),
+                        Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])),
                     ) => res.map_err(|_| upstream_error())?,
                 }
             } else {
@@ -365,7 +365,7 @@ pub(super) async fn admit_location_and_session(
                     _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
-                    res = crate::worktrees::placement_verified(app, workspace, &record["location"]) => res,
+                    res = Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])) => res,
                 }
             };
             match placement {
@@ -402,7 +402,8 @@ pub(super) async fn admit_location_and_session(
         } else {
             false
         };
-        if !resolved_location_route && !reused_ok && !crate::worktrees::owns(app, workspace, &directory).await {
+        if !resolved_location_route && !reused_ok && !Box::pin(crate::worktrees::owns(app, workspace, &directory)).await
+        {
             return Err(foreign());
         }
     }

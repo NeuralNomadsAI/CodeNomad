@@ -1159,3 +1159,52 @@ async fn sse_join_retries_when_invalidated_during_in_flight_scan() {
     assert_eq!(cat1.trees.len(), 2);
     assert_eq!(cat2.trees.len(), 2);
 }
+
+#[tokio::test]
+async fn forget_removes_and_prevents_http_authority_reinsertion() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("forget-http-authority").await;
+    let hit = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
+    assert_eq!(hit.snapshot.catalogue().unwrap().trees.len(), 1);
+    assert!(
+        h.app.linked_events.lock().unwrap().http_authority.contains_key(&h.id),
+        "cold HTTP scan must populate http_authority"
+    );
+
+    // Removing the workspace and forgetting it clears http_authority.
+    h.app.inner.lock().unwrap().workspaces.retain(|w| w.id != h.id);
+    forget(&h.app, h.id);
+    assert!(
+        !h.app.linked_events.lock().unwrap().http_authority.contains_key(&h.id),
+        "forget must remove the workspace's http_authority entry"
+    );
+
+    // A late spawned scan obtaining native_list_gate after forget must not re-insert a leaked entry.
+    let _gate = super::native_list_gate(&h.app, h.id);
+    assert!(
+        !h.app.linked_events.lock().unwrap().http_authority.contains_key(&h.id),
+        "native_list_gate for a forgotten workspace must not leak an http_authority entry"
+    );
+
+    // Completing an in-flight scan after workspace removal also prunes any remaining http_authority entry.
+    let h2 = Harness::new("forget-http-authority-inflight").await;
+    h2.native.gate.arm();
+    let (app2, ws2) = (h2.app.clone(), h2.ws.clone());
+    let inflight = tokio::spawn(async move { http_read(&app2, &ws2, ReadMode::Fresh).await });
+    h2.native.gate.wait_entered().await;
+    assert!(
+        h2.app.linked_events.lock().unwrap().http_authority.contains_key(&h2.id),
+        "in-flight scan must have created http_authority before removal"
+    );
+    h2.app.inner.lock().unwrap().workspaces.retain(|w| w.id != h2.id);
+    h2.native.gate.open();
+    let err = match inflight.await.unwrap() {
+        Err(err) => err,
+        Ok(_) => panic!("removed workspace scan must fail with 404"),
+    };
+    assert_eq!(err.0, Status::NOT_FOUND);
+    assert!(
+        !h2.app.linked_events.lock().unwrap().http_authority.contains_key(&h2.id),
+        "finishing an in-flight scan for a removed workspace must prune http_authority"
+    );
+}
