@@ -855,12 +855,27 @@ mod tests {
         let body = public("claude", Some("---"), resolve("claude"), "Claude", Ok(usage), 1000);
         assert!(body["windows"].get("7d:Claude Sonnet").is_none());
 
-        let mut empty_entry = Usage::default();
-        empty_entry.windows.insert("5h".into(), window(Some(20.0), Some(FIVE_HOURS), None, None));
-        empty_entry
+        // Empty-key entry before a valid entry is skipped in favor of the matching entry.
+        let mut empty_before_valid = Usage::default();
+        empty_before_valid.windows.insert("5h".into(), window(Some(20.0), Some(FIVE_HOURS), None, None));
+        empty_before_valid
             .models
             .push(("---".into(), Fields::from_iter([("7d".into(), window(Some(90.0), Some(WEEK), None, None))])));
-        let body = public("claude", Some("claude-sonnet-4"), resolve("claude"), "Claude", Ok(empty_entry), 1000);
+        empty_before_valid.models.push((
+            "Claude Sonnet".into(),
+            Fields::from_iter([("7d".into(), window(Some(42.0), Some(WEEK), None, None))]),
+        ));
+        let body = public("claude", Some("claude-sonnet-4"), resolve("claude"), "Claude", Ok(empty_before_valid), 1000);
+        assert!(body["windows"].get("7d:---").is_none());
+        assert_eq!(body["windows"]["7d:Claude Sonnet"]["usedPercent"].as_f64(), Some(42.0));
+
+        // Two different punctuation-only strings never match each other.
+        let mut punctuation_entry = Usage::default();
+        punctuation_entry.windows.insert("5h".into(), window(Some(20.0), Some(FIVE_HOURS), None, None));
+        punctuation_entry
+            .models
+            .push(("---".into(), Fields::from_iter([("7d".into(), window(Some(90.0), Some(WEEK), None, None))])));
+        let body = public("claude", Some("..."), resolve("claude"), "Claude", Ok(punctuation_entry), 1000);
         assert!(body["windows"].get("7d:---").is_none());
     }
 }

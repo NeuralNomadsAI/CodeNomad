@@ -41,7 +41,9 @@ pub async fn copilot(p: &Provider, auth: &Value, http: &Http) -> Quota {
         if !s.is_object() {
             continue;
         }
-        let at = timestamp(&s["quota_reset_at"]).or(reset);
+        let at = timestamp(&s["quota_reset_at"])
+            .or_else(|| num(&s["quota_reset_at"]).map(|n| if n < 1e12 { n * 1000.0 } else { n }))
+            .or(reset);
         if s["unlimited"] == true {
             let mut w = window(None, None, at, None);
             w["consumption"] = if let Some(n) = num(&s["credits_used"]).filter(|n| *n >= 0.0 && s["has_quota"] != false)
@@ -269,32 +271,21 @@ fn parse_claude_usage(p: &Value) -> Quota {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Json, Router, routing::get};
+    use axum::{Json, Router, extract::State as AxumState, routing::get};
+    use std::sync::{Arc, Mutex};
 
     #[tokio::test]
-    async fn copilot_snapshot_reset_at_parses_rfc3339_and_overrides_account_reset() {
-        let app = Router::new().route(
-            "/api.github.com/copilot_internal/user",
-            get(|| async {
-                Json(json!({
-                    "quota_reset_date_utc": "2026-06-01T00:00:00Z",
-                    "quota_snapshots": {
-                        "premium_interactions": {
-                            "entitlement": 300,
-                            "quota_remaining": 150,
-                            "percent_remaining": 50.0,
-                            "quota_reset_at": "2026-05-15T12:30:00Z"
-                        },
-                        "chat": {
-                            "entitlement": 100,
-                            "quota_remaining": 80,
-                            "percent_remaining": 80.0,
-                            "quota_reset_at": 1_800_000_000
-                        }
-                    }
-                }))
-            }),
-        );
+    async fn copilot_snapshot_reset_at_parses_rfc3339_and_numeric_formats_with_account_fallback() {
+        let payload = Arc::new(Mutex::new(json!({})));
+        let state = Arc::clone(&payload);
+        let app = Router::new()
+            .route(
+                "/api.github.com/copilot_internal/user",
+                get(
+                    |AxumState(state): AxumState<Arc<Mutex<Value>>>| async move { Json(state.lock().unwrap().clone()) },
+                ),
+            )
+            .with_state(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -307,12 +298,96 @@ mod tests {
         let auth = json!({
             "github-copilot": { "type": "oauth", "access": "synthetic-copilot-token" }
         });
+        let account_reset =
+            chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z").unwrap().timestamp_millis() as f64;
+
+        // Round 1: UTC RFC 3339, non-UTC offset RFC 3339, and fractional seconds RFC 3339.
+        *payload.lock().unwrap() = json!({
+            "quota_reset_date_utc": "2026-06-01T00:00:00Z",
+            "quota_snapshots": {
+                "premium_interactions": {
+                    "entitlement": 300,
+                    "quota_remaining": 150,
+                    "percent_remaining": 50.0,
+                    "quota_reset_at": "2026-05-15T12:30:00Z"
+                },
+                "chat": {
+                    "entitlement": 100,
+                    "quota_remaining": 80,
+                    "percent_remaining": 80.0,
+                    "quota_reset_at": "2026-05-15T14:30:00+02:00"
+                },
+                "completions": {
+                    "entitlement": 100,
+                    "quota_remaining": 60,
+                    "percent_remaining": 60.0,
+                    "quota_reset_at": "2026-05-15T12:30:00.250Z"
+                }
+            }
+        });
+        let usage = copilot(provider, &auth, &http).await.unwrap();
+        let expected_utc =
+            chrono::DateTime::parse_from_rfc3339("2026-05-15T12:30:00Z").unwrap().timestamp_millis() as f64;
+        assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(expected_utc));
+        assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(expected_utc));
+        assert_eq!(usage.windows["completions"]["resetAt"].as_f64(), Some(expected_utc + 250.0));
+
+        // Round 2: stringified Unix seconds, stringified Unix ms, and numeric ms.
+        *payload.lock().unwrap() = json!({
+            "quota_reset_date_utc": "2026-06-01T00:00:00Z",
+            "quota_snapshots": {
+                "premium_interactions": {
+                    "entitlement": 300,
+                    "quota_remaining": 150,
+                    "percent_remaining": 50.0,
+                    "quota_reset_at": "1800000000"
+                },
+                "chat": {
+                    "entitlement": 100,
+                    "quota_remaining": 80,
+                    "percent_remaining": 80.0,
+                    "quota_reset_at": "1800000000123"
+                },
+                "completions": {
+                    "entitlement": 100,
+                    "quota_remaining": 60,
+                    "percent_remaining": 60.0,
+                    "quota_reset_at": 1_800_000_000_456_i64
+                }
+            }
+        });
+        let usage = copilot(provider, &auth, &http).await.unwrap();
+        assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(1_800_000_000_000.0));
+        assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(1_800_000_000_123.0));
+        assert_eq!(usage.windows["completions"]["resetAt"].as_f64(), Some(1_800_000_000_456.0));
+
+        // Round 3: numeric seconds, missing quota_reset_at, and invalid quota_reset_at fall back to account reset.
+        *payload.lock().unwrap() = json!({
+            "quota_reset_date_utc": "2026-06-01T00:00:00Z",
+            "quota_snapshots": {
+                "premium_interactions": {
+                    "entitlement": 300,
+                    "quota_remaining": 150,
+                    "percent_remaining": 50.0,
+                    "quota_reset_at": 1_800_000_000
+                },
+                "chat": {
+                    "entitlement": 100,
+                    "quota_remaining": 80,
+                    "percent_remaining": 80.0
+                },
+                "completions": {
+                    "entitlement": 100,
+                    "quota_remaining": 60,
+                    "percent_remaining": 60.0,
+                    "quota_reset_at": "not-a-timestamp"
+                }
+            }
+        });
         let usage = copilot(provider, &auth, &http).await.unwrap();
         server.abort();
-
-        let expected_rfc3339 =
-            chrono::DateTime::parse_from_rfc3339("2026-05-15T12:30:00Z").unwrap().timestamp_millis() as f64;
-        assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(expected_rfc3339));
-        assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(1_800_000_000_000.0));
+        assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(1_800_000_000_000.0));
+        assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(account_reset));
+        assert_eq!(usage.windows["completions"]["resetAt"].as_f64(), Some(account_reset));
     }
 }
