@@ -2144,7 +2144,7 @@
   "rune.older": "Önceki mesajlar",
   "rune.open_error": "Açılamadı · Klasörü veya oturumu kontrol edin",
   "rune.other_values": "Diğer değerler",
-  "rune.pairing_guide": "Eşleştirme bağlantısı oluşturmak için CodeNomad sunucusunda admin.sh veya admin.ps1 çalıştırın. Bağlantıyı bu cihazda başka bir sekmede açın.",
+  "rune.pairing_guide": "CodeNomad masaüstü uygulamasında Ayarlar → Uzak Erişim bölümünden bir eşleştirme bağlantısı oluşturun. Ekransız bir sunucuda codenomad-rs pair çalıştırın. Bağlantıyı bu cihazda açın.",
   "rune.prompt": "Mesaj",
   "rune.quitBlocked": "Diğer CodeNomad pencerelerindeki tercihleri kapatıp tekrar deneyin.",
   "rune.ready": "Hazır",

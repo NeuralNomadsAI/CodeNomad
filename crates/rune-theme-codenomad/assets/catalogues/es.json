@@ -2144,7 +2144,7 @@
   "rune.older": "Mensajes anteriores",
   "rune.open_error": "Error al abrir · Revisa carpeta o sesión",
   "rune.other_values": "Otros valores",
-  "rune.pairing_guide": "En el equipo que ejecuta CodeNomad, usa admin.sh o admin.ps1 para crear un enlace de emparejamiento. Ábrelo en otra pestaña de este dispositivo.",
+  "rune.pairing_guide": "En la aplicación de escritorio de CodeNomad, crea un enlace de emparejamiento en Configuración → Acceso remoto. En un servidor sin pantalla, ejecuta codenomad-rs pair. Abre el enlace en este dispositivo.",
   "rune.prompt": "Mensaje",
   "rune.quitBlocked": "Cierra las preferencias en las demás ventanas de CodeNomad y vuelve a intentarlo.",
   "rune.ready": "Listo",

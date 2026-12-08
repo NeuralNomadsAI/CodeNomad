@@ -2144,7 +2144,7 @@
   "rune.older": "Messages précédents",
   "rune.open_error": "Ouverture impossible · Vérifiez le dossier ou la session",
   "rune.other_values": "Autres valeurs",
-  "rune.pairing_guide": "Sur l’hôte CodeNomad, utilisez admin.sh ou admin.ps1 pour créer un lien d’appairage. Ouvrez le lien dans un autre onglet sur cet appareil.",
+  "rune.pairing_guide": "Dans l’application de bureau CodeNomad, créez un lien d’appairage dans Paramètres → Accès distant. Sur un serveur sans écran, exécutez codenomad-rs pair. Ouvrez le lien sur cet appareil.",
   "rune.prompt": "Message",
   "rune.quitBlocked": "Fermez les préférences dans les autres fenêtres de CodeNomad, puis réessayez.",
   "rune.ready": "Prêt",

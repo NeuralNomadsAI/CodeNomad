@@ -343,6 +343,52 @@ fn device_approval_action_requires_a_plain_https_server_address() {
 }
 
 #[test]
+fn saved_server_device_approval_cancel_keeps_the_open_project() {
+    let address = "https://family.example";
+    let backend = Backend::unauthenticated(address).unwrap();
+    let mut launcher = Launcher::fixture();
+    launcher.saved_server = Some(saved_server::Selection::fixture_connected(
+        codenomad_client::settings::servers::RemoteServerProfile {
+            id: "srv-family".into(),
+            name: "Family".into(),
+            base_url: address.into(),
+            skip_tls_verify: false,
+            ssh: None,
+            extra: Default::default(),
+        },
+        backend.clone(),
+        "server-family".into(),
+    ));
+    launcher.connection = Some(backend);
+    launcher.project = Some(Project {
+        id: "p-family".into(),
+        path: "/projects/family".into(),
+        temporary: false,
+    });
+    launcher.authentication_required = true;
+    launcher.saved_server_connecting = true;
+    launcher.pending = true;
+    let _updates = launcher.access_request.begin();
+    let (out, result) = codenomad_client::bounded(1);
+    launcher.result = Some(result);
+
+    let mut s = crate::init();
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(rt.a11y_json().contains(t("alertDialog.actions.cancel")));
+    click_key(&mut rt, "saved-server-back");
+
+    let l = rt.state.screen.launcher().unwrap();
+    assert!(out.is_closed(), "Cancel must stop the pending connection");
+    assert!(!l.pending && !l.saved_server_connecting);
+    assert!(!l.access_request.active());
+    assert_eq!(l.project.as_ref().unwrap().id, "p-family");
+    assert_eq!(l.saved_server.as_ref().unwrap().profile.id, "srv-family");
+    assert!(l.authentication_required);
+}
+
+#[test]
 fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_grant() {
     let origin = "https://family.opentunnel.xyz";
     let proof = "x".repeat(32);

@@ -2144,7 +2144,7 @@
   "rune.older": "较早消息",
   "rune.open_error": "打开失败 · 检查文件夹或会话",
   "rune.other_values": "其他值",
-  "rune.pairing_guide": "在 CodeNomad 主机上运行 admin.sh 或 admin.ps1，创建配对链接。然后在此设备的另一个标签页中打开链接。",
+  "rune.pairing_guide": "在 CodeNomad 桌面应用中，通过设置 → 远程访问创建配对链接。在无头服务器上，运行 codenomad-rs pair。请在此设备上打开链接。",
   "rune.prompt": "消息",
   "rune.quitBlocked": "请关闭其他 CodeNomad 窗口中的偏好设置，然后重试。",
   "rune.ready": "就绪",

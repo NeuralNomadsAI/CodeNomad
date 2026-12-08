@@ -170,7 +170,9 @@ pub(crate) fn select(
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    cancel_browse_connection(l, &intent);
+    if l.project.is_none() {
+        cancel_connection(l, &intent);
+    }
     if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
         return false;
     }
@@ -198,34 +200,41 @@ pub(crate) fn select(
 
 pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     let intent = current_intent(s);
-    if let Some(l) = s.screen.launcher_mut()
-        && l.saved_server.is_some()
-        && l.project.is_none()
-    {
-        #[cfg(not(target_arch = "wasm32"))]
-        if l.access_request.active() && !l.access_request.cancel_wait() {
+    let Some(l) = s.screen.launcher_mut().filter(|l| l.saved_server.is_some()) else {
+        return;
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let cancelled_approval = if l.access_request.active() {
+        if !l.access_request.cancel_wait() {
             return;
         }
-        cancel_browse_connection(l, &intent);
-        if l.pending || saving_recents(l) {
-            return;
-        }
-        let restore = l
-            .saved_server
-            .as_ref()
-            .is_some_and(|selection| selection.expected_server.is_some());
-        let switched = activate(l, None);
-        l.folder = TextEdit::default();
-        l.error = None;
-        if switched {
-            s.session_snapshots.clear();
-        }
-        if restore {
-            crate::workspace::cancel_saved_server_restore(s);
-        }
-        super::meta::sync(s);
-        tx.focus("browse", true);
+        true
+    } else {
+        false
+    };
+    #[cfg(target_arch = "wasm32")]
+    let cancelled_approval = false;
+    if cancelled_approval || l.project.is_none() {
+        cancel_connection(l, &intent);
     }
+    if l.project.is_some() || l.pending || saving_recents(l) {
+        return;
+    }
+    let restore = l
+        .saved_server
+        .as_ref()
+        .is_some_and(|selection| selection.expected_server.is_some());
+    let switched = activate(l, None);
+    l.folder = TextEdit::default();
+    l.error = None;
+    if switched {
+        s.session_snapshots.clear();
+    }
+    if restore {
+        crate::workspace::cancel_saved_server_restore(s);
+    }
+    super::meta::sync(s);
+    tx.focus("browse", true);
 }
 
 fn current_intent(s: &State) -> String {
@@ -235,8 +244,8 @@ fn current_intent(s: &State) -> String {
         .unwrap_or_else(|| "launcher".into())
 }
 
-fn cancel_browse_connection(l: &mut Launcher, intent: &str) {
-    if l.project.is_none() && std::mem::take(&mut l.saved_server_connecting) {
+fn cancel_connection(l: &mut Launcher, intent: &str) {
+    if std::mem::take(&mut l.saved_server_connecting) {
         l.openings.revoke_intent(intent);
         l.result = None;
         l.pending = false;
