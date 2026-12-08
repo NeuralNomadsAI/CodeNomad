@@ -274,52 +274,6 @@ impl RefreshQueue {
     }
 }
 
-#[cfg(test)]
-pub(super) async fn process_for_test(
-    app: &Shared,
-    endpoint: &Arc<Endpoint>,
-    stream: &tokio_util::sync::CancellationToken,
-    event: &Value,
-) {
-    process(app, endpoint, stream, event).await;
-}
-
-async fn open_workspace_roots(app: &App) -> Vec<PathBuf> {
-    let workspaces = app.inner.lock().unwrap().workspaces.clone();
-    let mut roots = Vec::with_capacity(workspaces.len());
-    for w in workspaces {
-        roots.push(w.path.clone());
-        if let Ok(hit) = crate::automation::diagnostics::suppress(worktrees::linked::http_read(
-            app,
-            &w,
-            worktrees::linked::ReadMode::Validated,
-        ))
-        .await
-            && let Some(catalogue) = hit.snapshot.catalogue()
-        {
-            for tree in &catalogue.trees {
-                if !roots.iter().any(|existing| existing == &tree.path) {
-                    roots.push(tree.path.clone());
-                }
-            }
-        }
-    }
-    roots
-}
-
-fn under_any_root(roots: &[PathBuf], directory: &str) -> bool {
-    let path = std::path::Path::new(directory);
-    if roots.iter().any(|root| files::paths::under(root, path)) {
-        return true;
-    }
-    if files::paths::local_absolute(directory)
-        && let Ok(canonical) = dunce::canonicalize(path)
-    {
-        return roots.iter().any(|root| files::paths::under(root, &canonical));
-    }
-    false
-}
-
 async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sync::CancellationToken, event: &Value) {
     let kind = event["type"].as_str().unwrap_or_default();
     let created = &event["created"];
@@ -334,25 +288,11 @@ async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sy
         if app.inner.lock().unwrap().workspaces.is_empty() {
             return;
         }
-        let rows = records(&app, dir, None);
-        if rows.is_empty() {
-            return;
-        }
-        let roots = open_workspace_roots(&app).await;
-        if roots.is_empty() {
-            return;
-        }
-        let mut owned_dirs: HashMap<String, bool> = HashMap::new();
-        for (_, row) in rows {
+        for (_, row) in records(&app, dir, None) {
             if !live() {
                 return;
             }
             let t = &row["target"];
-            let Some(target_dir) = t["directory"].as_str() else { continue };
-            let owned = *owned_dirs.entry(target_dir.to_owned()).or_insert_with(|| under_any_root(&roots, target_dir));
-            if !owned {
-                continue;
-            }
             let session = opencode::session_record_at(&app, &endpoint, t["id"].as_str().unwrap()).await;
             if let Ok(session) = session
                 && session["time"]["created"] == t["created"]
@@ -400,5 +340,244 @@ async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sy
     refresh(&app, &endpoint, &row, live).await;
     if kind == "session.forked" && crate::bench::fixture_route_tracing() {
         crate::bench::route_trace(format_args!("permission fork refresh complete {id}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{auth, opencode::Native, sessions::permission_mode::record, settings::Settings};
+    use axum::{
+        Json, Router,
+        extract::{Path, Query, State},
+        http::StatusCode as Status,
+        response::IntoResponse,
+        routing::{get, patch, post},
+    };
+    use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
+
+    struct FakeNative {
+        workspace_root: String,
+        sessions: HashMap<String, Value>,
+        config_entries: Vec<Value>,
+        get_counts: HashMap<String, usize>,
+    }
+
+    async fn spawn_native(state: Arc<Mutex<FakeNative>>) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let router = Router::new()
+            .route(
+                "/api/location",
+                get(|State(st): State<Arc<Mutex<FakeNative>>>, Query(q): Query<HashMap<String, String>>| async move {
+                    let g = st.lock().unwrap();
+                    let dir = q
+                        .get("location[directory]")
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| g.workspace_root.clone());
+                    Json(json!({
+                        "directory": dir,
+                        "project": { "id": "prj_perm", "directory": g.workspace_root, "canonical": g.workspace_root }
+                    }))
+                }),
+            )
+            .route(
+                "/api/worktree",
+                get(|State(st): State<Arc<Mutex<FakeNative>>>| async move {
+                    Json(json!([{ "directory": st.lock().unwrap().workspace_root }]))
+                }),
+            )
+            .route("/api/worktree/refresh", post(|| async { Status::NO_CONTENT }))
+            .route(
+                "/api/config",
+                get(|State(st): State<Arc<Mutex<FakeNative>>>| async move {
+                    Json(json!(st.lock().unwrap().config_entries.clone()))
+                }),
+            )
+            .route(
+                "/api/session/{id}",
+                get(|State(st): State<Arc<Mutex<FakeNative>>>, Path(id): Path<String>| async move {
+                    let mut g = st.lock().unwrap();
+                    *g.get_counts.entry(id.clone()).or_default() += 1;
+                    match g.sessions.get(&id) {
+                        Some(row) => (Status::OK, Json(json!({ "data": row }))).into_response(),
+                        None => (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": id })))
+                            .into_response(),
+                    }
+                }),
+            )
+            .route(
+                "/api/session/{id}",
+                patch(
+                    |State(st): State<Arc<Mutex<FakeNative>>>, Path(id): Path<String>, Json(body): Json<Value>| async move {
+                        if let Some(row) = st.lock().unwrap().sessions.get_mut(&id) {
+                            row["permissions"] = body["permissions"].clone();
+                        }
+                        Status::NO_CONTENT.into_response()
+                    },
+                ),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        (addr, task)
+    }
+
+    fn build_app(root: &PathBuf, addr: std::net::SocketAddr, workspaces: Vec<Workspace>) -> Shared {
+        let auth = auth::Auth::new(auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings =
+            Settings::new(crate::settings::document::Location::resolve(root.join("config.yaml").to_str().unwrap()));
+        let app = App::new(
+            auth,
+            0,
+            root.clone(),
+            root.clone(),
+            false,
+            settings,
+            Value::Null,
+            Native::test_connection(addr),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        );
+        app.inner.lock().unwrap().workspaces = workspaces;
+        Arc::new(app)
+    }
+
+    fn make_workspace(dir: &PathBuf) -> Workspace {
+        let wid = uuid::Uuid::new_v4();
+        Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir.to_string_lossy() }),
+            temporary: None,
+        }
+    }
+
+    fn session_row(id: &str, dir: &str, created: u64, permissions: Value) -> Value {
+        json!({
+            "id": id,
+            "projectID": "prj_perm",
+            "parentID": Value::Null,
+            "fork": Value::Null,
+            "time": { "created": created },
+            "location": { "directory": dir },
+            "permissions": permissions,
+            "metadata": {}
+        })
+    }
+
+    #[tokio::test]
+    async fn config_updated_matches_normalized_directory_and_empty_workspaces_skip_reads() {
+        let _git = crate::git::test_git_serial().await;
+        let dir = dunce::canonicalize(crate::shared::test_dir("perm-observed-narrow")).unwrap();
+        let repo = dir.join("RepoDir");
+        std::fs::create_dir_all(&repo).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        assert!(
+            std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=t@e",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "init",
+                ])
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo_str = repo.to_string_lossy().into_owned();
+        let other_str = dir.join("OtherDir").to_string_lossy().into_owned();
+
+        let initial = rules::start();
+        let row_open = session_row("ses_open_cfg", &repo_str, 1_720_000_000_001, json!(initial));
+        let row_other = session_row("ses_other_cfg", &other_str, 1_720_000_000_002, json!(initial));
+        let native = Arc::new(Mutex::new(FakeNative {
+            workspace_root: repo_str.clone(),
+            sessions: HashMap::from([
+                ("ses_open_cfg".into(), row_open.clone()),
+                ("ses_other_cfg".into(), row_other.clone()),
+            ]),
+            config_entries: vec![json!({
+                "type": "document",
+                "info": { "permissions": [{ "action": "shell", "resource": "rm *", "effect": "deny" }] }
+            })],
+            get_counts: HashMap::new(),
+        }));
+        let (addr, server) = spawn_native(native.clone()).await;
+        let app = build_app(&dir, addr, vec![make_workspace(&repo)]);
+        let endpoint = app.native.endpoint().unwrap();
+
+        remember(&app.settings, &key(&row_open).unwrap(), None, Some(record(&row_open, &initial, None))).unwrap();
+        remember(&app.settings, &key(&row_other).unwrap(), None, Some(record(&row_other, &initial, None))).unwrap();
+
+        let stream = CancellationToken::new();
+        let variant_dir =
+            if cfg!(windows) { format!("{}/", repo_str.to_lowercase().replace('\\', "/")) } else { repo_str.clone() };
+        process(
+            &app,
+            &endpoint,
+            &stream,
+            &json!({ "type": "config.updated", "location": { "directory": variant_dir } }),
+        )
+        .await;
+        {
+            let g = native.lock().unwrap();
+            assert_eq!(
+                g.sessions["ses_open_cfg"]["permissions"].as_array().unwrap().len(),
+                3,
+                "config.updated must refresh matching session across Windows casing/separator variants"
+            );
+            assert_eq!(
+                g.get_counts.get("ses_other_cfg").copied().unwrap_or(0),
+                0,
+                "config.updated must not query unrelated directories"
+            );
+        }
+
+        // When no workspaces are open, server.connected and config.updated issue zero session GETs.
+        app.inner.lock().unwrap().workspaces.clear();
+        native.lock().unwrap().get_counts.clear();
+        for event in [
+            json!({ "type": "server.connected" }),
+            json!({ "type": "config.updated", "location": { "directory": repo_str } }),
+        ] {
+            process(&app, &endpoint, &stream, &event).await;
+        }
+        assert!(native.lock().unwrap().get_counts.is_empty());
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2,8 +2,6 @@
 mod observed;
 pub(super) mod routes;
 mod rules;
-#[cfg(test)]
-mod write_and_refresh_tests;
 pub(crate) use observed::{RefreshQueue, observe_fork};
 pub(crate) use routes::workspace_current;
 
@@ -503,33 +501,12 @@ async fn mode_locked(target: &Target<'_>, requested: Option<routes::Mode>) -> Re
                 }
             });
             let fork = if fork { json!({"copy":copy}) } else { Value::Null };
-            let intent = match &blocks.active {
-                Some(active) => recorded(session, active, Some(&block), &fork),
-                None => recorded(session, &block, None, &fork),
-            };
-            let settled = recorded(session, &block, None, &fork);
-            let mut written = false;
-            let replace = target
+            target
                 .replace(&original, &updated, || {
-                    remember(settings, &key, prior.as_ref(), Some(intent.clone()))?;
-                    written = true;
-                    Ok(())
+                    remember(settings, &key, prior.as_ref(), Some(recorded(session, &block, None, &fork)))
                 })
-                .await;
-            match replace {
-                Ok(()) => {
-                    if intent != settled {
-                        remember(settings, &key, Some(&intent), Some(settled))?;
-                    }
-                    Ok(Supervised)
-                }
-                Err(err) => {
-                    if written && target.read().await.is_ok_and(|latest| latest == original) {
-                        let _ = remember(settings, &key, Some(&intent), prior.clone());
-                    }
-                    Err(err)
-                }
-            }
+                .await?;
+            Ok(Supervised)
         }
     }
 }
