@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: вставьте новую ссылку сопряжения.",
   "remoteBrowse.pairingExpired": "Ссылка сопряжения недействительна или истекла.",
   "remoteBrowse.pairingLink": "Новая ссылка сопряжения",
+  "remoteBrowse.pairingLinkInvalid": "Это не ссылка сопряжения для этого сервера.",
   "remoteBrowse.pairingRateLimited": "Слишком много попыток сопряжения. Повторите позже.",
   "remoteBrowse.pairingUnavailable": "Сопряжение удалённого управления на стороне сервера недоступно.",
   "remoteBrowse.secretEntryForbidden": "Для ввода учётных данных используйте HTTPS или удалённое управление.",

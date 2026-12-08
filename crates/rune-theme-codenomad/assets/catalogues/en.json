@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: paste a new pairing link.",
   "remoteBrowse.pairingExpired": "Pairing link invalid or expired.",
   "remoteBrowse.pairingLink": "New pairing link",
+  "remoteBrowse.pairingLinkInvalid": "Not a pairing link for this server.",
   "remoteBrowse.pairingRateLimited": "Too many pairing attempts. Try again later.",
   "remoteBrowse.pairingUnavailable": "Server-side Remote Control pairing unavailable.",
   "remoteBrowse.secretEntryForbidden": "Use HTTPS or Remote Control to enter credentials.",

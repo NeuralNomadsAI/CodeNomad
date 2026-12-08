@@ -137,6 +137,18 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let status: Value = probe.try_clone().unwrap().json(&probe_body).send().await.unwrap().json().await.unwrap();
     assert_eq!(status["ok"], true);
     let connect = client.post(format!("{base}/api/remote-servers/pinned/connect")).header(header::ORIGIN, &base);
+    seen.lock().unwrap().clear();
+    for link in [
+        format!("{target}/remote-pair#truncated"),
+        format!("https://other.example/remote-pair#{code}"),
+        format!("{target}/remote-pair#{code}&tlsPin=invalid"),
+    ] {
+        let rejected =
+            connect.try_clone().unwrap().json(&json!({"expected":profile,"pairingLink":link})).send().await.unwrap();
+        assert_eq!(rejected.status(), Status::CONFLICT);
+        assert_eq!(rejected.json::<Value>().await.unwrap()["error"], "pairing_link_invalid");
+    }
+    assert!(seen.lock().unwrap().is_empty());
     let pairing = json!({
         "expected": profile,
         "pairingLink": format!("{target}/remote-pair#{code}&tlsPin={pin}"),
@@ -168,6 +180,7 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let bad_code = "x".repeat(32);
     let rejected = connect.try_clone().unwrap().json(&new_link(&bad_code)).send().await.unwrap();
     assert_eq!(rejected.status(), Status::CONFLICT);
+    assert_eq!(rejected.json::<Value>().await.unwrap()["error"], "pairing_expired");
     assert_eq!(saved_origin(&app, "pinned").unwrap().tls_pin.unwrap().as_str(), pin);
     assert_eq!(super::credentials::read_credential_file(&app).unwrap()["servers"]["pinned"]["tlsPin"], pin);
     let connected = connect.json(&new_link(&code)).send().await.unwrap();

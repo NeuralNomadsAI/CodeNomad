@@ -169,26 +169,30 @@ on the removed checkout. Unrelated orphans stay outside the transaction
 (`packages/server-rs/src/worktrees/linked/placement.rs`,
 `packages/server-rs/src/worktrees/linked/remove.rs`).
 
-An ordinary family move enters deletion permits for the destination and
-every source checkout, then blocks conflicting requests for each family
-member. With those guards held, it checks inactivity and rereads the family
-before the first move. A changed family signature restarts admission within
-the retry bound. The server groups the family into same-Location subtrees
+Placement and removal share the repository lock through verification and
+rollback. Placement starts from a fresh checkout inventory and takes deletion
+permits for the destination and every source checkout, then blocks conflicting
+requests for each family member. It scans project sessions once per attempt and
+verifies the selected root and its project-scoped children before dispatch and
+after the move. A changed family restarts admission within the retry bound.
+An ordinary move compares live checkout identity; a work-item move also checks
+its pinned branch and revision. The server groups the family into same-Location subtrees
 and calls native move once per subtree root that needs relocation, relying
 on the [native descendant cascade](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/session/move.ts#L169-L183).
 It verifies every moved group's members and then the whole family. A member
 left behind fails verification; rollback is guarded against concurrent changes
 (`packages/server-rs/src/worktrees/linked/placement.rs`).
 
-The family-move task retains its verification and rollback obligations after
-the HTTP observer disconnects. Each subsequent forward move still requires
-a live principal and current workspace.
+A disconnected observer cancels admission before dispatch. After dispatch,
+verification and rollback continue against the captured identities. Each
+subsequent forward move still requires a live principal and current workspace.
 
 Removal blocks and drains the checkout being deleted, the evacuation
 destination, and the checkouts implicated by the affected families. The
 server rereads the family inventory under those fences and refuses evacuation
 if it now requires a checkout outside the fenced set. Before deletion it
-moves entire affected families, including members already in other checkouts,
+moves entire affected families after verifying each source session,
+including members already in other checkouts,
 and verifies that every member reached the opened workspace's exact native
 Location (the `root` inventory row's service directory), which may be a nested
 folder or a linked checkout. An ambiguous deletion leaves evacuated sessions
@@ -250,6 +254,10 @@ compare its exact session read, directory-scoped inventory and workspace proof.
 
 - Keep native strategy discovery out of event routing. Establish checkout
   authority from current filesystem and native registration evidence.
+- Concurrent root-only and common-directory Git probes share a queued command
+  for the same path and probe kind. Slot acquisition closes the probe to new
+  callers before Git starts; last-waiter cancellation removes an abandoned
+  entry. Each caller retains its physical and inventory checks.
 - Keep creation, family moves and removal under the existing physical identity
   and deletion fences. Use native worktree mutation APIs and Git for checkout
   proof and branch attachment.
