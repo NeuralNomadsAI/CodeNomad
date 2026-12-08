@@ -196,11 +196,24 @@ impl DeviceSpeech {
     pub(super) fn close(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let was_preparing = self.prepare_phase.is_some()
+                || self.prepare_cancel.is_some()
+                || self.prepare_events.is_some();
             if let Some(cancel) = self.prepare_cancel.take() {
+                let _ = cancel.try_send(());
                 cancel.close();
+            }
+            if was_preparing {
+                self.resume_prepare = true;
+                self.prepare_error = None;
             }
             self.prepare_events = None;
             self.prepare_phase = None;
+            if self.reading {
+                self.flight = None;
+                self.reading = false;
+            }
+            self.loaded = false;
         }
     }
 
@@ -223,6 +236,7 @@ impl DeviceSpeech {
                         revision: String::new(),
                     }),
                 };
+                reconcile_hex_service(pref.as_ref().ok().and_then(|p| p.engine));
                 let hex = hex_cache_root()
                     .map(|root| inspect_capabilities(&root))
                     .unwrap_or(HexCapabilitiesState::Unavailable);
@@ -413,6 +427,7 @@ impl DeviceSpeech {
                 } else {
                     Ok(expected_rev)
                 };
+                reconcile_hex_service(effective_selected_engine(engine, &result));
                 let hex = hex_cache_root()
                     .map(|root| inspect_capabilities(&root))
                     .unwrap_or(HexCapabilitiesState::Unavailable);
@@ -483,6 +498,40 @@ impl DeviceSpeech {
         }
         self.save_failed = false;
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn effective_selected_engine(
+    requested: DeviceEngine,
+    result: &Result<String, Option<ChoicePreference>>,
+) -> Option<DeviceEngine> {
+    match result {
+        Ok(_) => Some(requested),
+        Err(Some(refreshed)) => refreshed.engine,
+        Err(None) => None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reconcile_hex_service_with(
+    engine: Option<DeviceEngine>,
+    retire: impl FnOnce(),
+    keep: impl FnOnce(),
+) {
+    match engine {
+        Some(DeviceEngine::Api) => retire(),
+        Some(DeviceEngine::Hex) => keep(),
+        None => {}
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reconcile_hex_service(engine: Option<DeviceEngine>) {
+    reconcile_hex_service_with(
+        engine,
+        platform::speech::hex::retire_service_if_idle,
+        platform::speech::hex::cancel_service_retire,
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -924,5 +973,163 @@ mod tests {
         .unwrap();
         assert!(has_ready_receipt(&dir));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_cancels_prepare_marks_resume_and_invalidates_loaded_snapshot() {
+        let (cancel_tx, cancel_rx) = bounded(1);
+        let (_ev_tx, ev_rx) = bounded(4);
+        let (_flight_tx, flight_rx) = bounded(1);
+        let mut device = DeviceSpeech {
+            loaded: true,
+            reading: true,
+            prepare_phase: Some(HexPreparePhase::Downloading {
+                downloaded_bytes: 1024,
+                total_bytes: 4096,
+            }),
+            prepare_cancel: Some(cancel_tx),
+            prepare_events: Some(ev_rx),
+            flight: Some(flight_rx),
+            ..DeviceSpeech::default()
+        };
+
+        device.close();
+
+        assert!(cancel_rx.is_closed());
+        assert!(device.prepare_phase.is_none());
+        assert!(device.prepare_events.is_none());
+        assert!(device.resume_prepare);
+        assert!(!device.loaded);
+        assert!(!device.reading);
+        assert!(device.flight.is_none());
+
+        // An in-flight engine selection write must not be dropped by close().
+        let (_sel_tx, sel_rx) = bounded(1);
+        device.loaded = true;
+        device.selecting = true;
+        device.flight = Some(sel_rx);
+        device.close();
+        assert!(!device.loaded);
+        assert!(device.selecting);
+        assert!(device.flight.is_some());
+    }
+
+    #[test]
+    fn cancel_prepare_then_close_preserves_resume_state_and_reloads_fresh_plan() {
+        let (cancel_tx, cancel_rx) = bounded(1);
+        let (_ev_tx, ev_rx) = bounded(4);
+        let mut device = DeviceSpeech {
+            loaded: true,
+            prepare_phase: Some(HexPreparePhase::Downloading {
+                downloaded_bytes: 512,
+                total_bytes: 4096,
+            }),
+            prepare_cancel: Some(cancel_tx),
+            prepare_events: Some(ev_rx),
+            ..DeviceSpeech::default()
+        };
+
+        // Clicking Cancel takes prepare_cancel and enters Stopping.
+        device.cancel_prepare();
+        assert_eq!(device.prepare_phase, Some(HexPreparePhase::Stopping));
+        assert!(device.prepare_cancel.is_none());
+        assert!(cancel_rx.try_recv().is_ok());
+        assert!(cancel_rx.is_closed());
+
+        // Leaving the Voice section before Cancelled arrives must still mark resume_prepare
+        // and invalidate loaded so reopening reloads a fresh HexPlan and resumes cleanly.
+        device.close();
+        assert!(device.resume_prepare);
+        assert!(device.prepare_phase.is_none());
+        assert!(device.prepare_events.is_none());
+        assert!(device.prepare_error.is_none());
+        assert!(!device.loaded);
+
+        // Returning to the section delivers a refreshed NeedsPreparation plan ready to resume.
+        let fresh_plan = HexPlan {
+            id: "fresh-plan-after-cancel".into(),
+            missing: vec![platform::speech::hex::prepare::HexPlanPart {
+                component: platform::speech::hex::prepare::HexComponent::Vad,
+                download_bytes: 2048,
+            }],
+        };
+        let (flight_tx, flight_rx) = bounded(1);
+        device.reading = true;
+        device.flight = Some(flight_rx);
+        flight_tx
+            .try_send(DeviceReply::Loaded {
+                pref: Ok(ChoicePreference {
+                    engine: Some(DeviceEngine::Api),
+                    revision: String::new(),
+                }),
+                hex: HexCapabilitiesState::NeedsPreparation(fresh_plan.clone()),
+            })
+            .unwrap();
+        let wake: Waker = std::sync::Arc::new(|| {});
+        assert!(device.poll(&wake, true));
+        assert!(device.loaded);
+        assert!(device.resume_prepare);
+        assert!(device.can_change());
+        assert_eq!(
+            device.hex_plan().map(|p| p.id.as_str()),
+            Some(fresh_plan.id.as_str())
+        );
+    }
+
+    #[test]
+    fn reconcile_hex_service_covers_select_conflict_and_reload_paths() {
+        let run = |engine: Option<DeviceEngine>| {
+            let mut retired = false;
+            let mut kept = false;
+            reconcile_hex_service_with(engine, || retired = true, || kept = true);
+            (retired, kept)
+        };
+
+        // Normal select to API -> retire when idle; select to Hex -> keep warm.
+        assert_eq!(
+            run(effective_selected_engine(
+                DeviceEngine::Api,
+                &Ok("rev-1".into())
+            )),
+            (true, false)
+        );
+        assert_eq!(
+            run(effective_selected_engine(
+                DeviceEngine::Hex,
+                &Ok("rev-2".into())
+            )),
+            (false, true)
+        );
+
+        // Revision conflict while selecting Hex where disk holds API -> retire when idle.
+        let conflict_api = Err(Some(ChoicePreference {
+            engine: Some(DeviceEngine::Api),
+            revision: "rev-other".into(),
+        }));
+        assert_eq!(
+            run(effective_selected_engine(DeviceEngine::Hex, &conflict_api)),
+            (true, false)
+        );
+
+        // Revision conflict where disk holds Hex -> keep warm.
+        let conflict_hex = Err(Some(ChoicePreference {
+            engine: Some(DeviceEngine::Hex),
+            revision: "rev-other".into(),
+        }));
+        assert_eq!(
+            run(effective_selected_engine(DeviceEngine::Api, &conflict_hex)),
+            (false, true)
+        );
+
+        // Unreadable / unknown preference -> fail closed without retiring or keeping.
+        assert_eq!(
+            run(effective_selected_engine(DeviceEngine::Api, &Err(None))),
+            (false, false)
+        );
+        assert_eq!(run(None), (false, false));
+
+        // Reload path: confirmed API retires; confirmed Hex keeps warm.
+        assert_eq!(run(Some(DeviceEngine::Api)), (true, false));
+        assert_eq!(run(Some(DeviceEngine::Hex)), (false, true));
     }
 }
