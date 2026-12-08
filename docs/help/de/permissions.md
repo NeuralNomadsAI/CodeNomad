@@ -49,7 +49,7 @@ Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Ein Timeou
 
 1. Suchen Sie **Berechtigungsentscheidungen** neben dem zugehörigen Verlaufsinhalt, auch bei ausgeblendeten nativen Werkzeugkarten.
 2. Öffnen Sie für Entscheidungen ohne Quellnachricht **Berechtigungsentscheidungen der Sitzung**.
-3. Verwenden Sie **Weitere Entscheidungen laden** zum Fortfahren oder **Erneut versuchen** nach einem Lesefehler.
+3. Verwenden Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Wählen Sie nach einem Lesefehler **Erneut versuchen**.
 
 Belege erfassen bekannte Anfragen/Ressourcen, die bestätigte Entscheidung sowie verfügbare Begründung/Herkunft. **Entscheidung in CodeNomad**, **Automatische Entscheidung** und **Native Entscheidung** unterscheiden beobachtete Ursprünge; eine native Erledigung beweist keinen Benutzerklick in diesem Fenster.
 

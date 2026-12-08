@@ -49,7 +49,7 @@ Si un autre client règle une demande, elle peut disparaître ici. Un délai dé
 
 1. Cherchez **Décisions d’autorisation** à côté du contenu de transcription associé, même si les cartes d’outils natives sont masquées.
 2. Pour les décisions sans message source, ouvrez **Décisions d’autorisation de la session**.
-3. Utilisez **Charger d’autres décisions** pour continuer, ou **Réessayer** après un échec de lecture.
+3. Utilisez **Charger d’autres décisions** tant que le bouton est affiché, même si une page n’ajoute aucun reçu. Utilisez **Réessayer** après un échec de lecture.
 
 Les reçus enregistrent les demandes/ressources connues, la décision confirmée et le motif/la provenance disponible. **Décision dans CodeNomad**, **Décision automatique** et **Décision native** distinguent les origines observées ; un règlement natif ne prouve pas un clic utilisateur dans cette fenêtre.
 
