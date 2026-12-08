@@ -486,3 +486,65 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     );
     assert!(super::is_expanded(&s, "linked-root-b"));
 }
+
+#[test]
+fn transient_favorites_read_failure_schedules_retry_instead_of_disabling_forever() {
+    let mut s = state_with_sessions("http://127.0.0.1:9/");
+    s.screen.show_chat();
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| strings::with_locale("en", || crate::view(s, cx)),
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state.shell.visible(0),
+        "sidebar must be visible in fixture"
+    );
+    let backend = rt
+        .state
+        .screen
+        .launcher()
+        .unwrap()
+        .connection
+        .clone()
+        .unwrap();
+    let project = rt.state.screen.launcher().unwrap().project.clone().unwrap();
+    let (done_tx, done_rx) = codenomad_client::bounded(1);
+    let _ = done_tx.try_send(Err(false));
+
+    rt.update(|s, tx| {
+        s.session_actions.scope_key = Some((backend.base.clone(), project.id.clone(), 0));
+        s.session_actions.favorites_attempted = true;
+        s.session_actions.favorites_read = Some((backend.clone(), done_rx));
+        let _ = poll(s, tx);
+    });
+
+    assert!(
+        !rt.state.session_actions.favorites_ready,
+        "failed read must not mark favorites ready"
+    );
+    assert!(
+        rt.state.session_actions.favorites_refresh_needed,
+        "transient failure must queue a retry instead of permanently disabling favorites"
+    );
+    assert!(
+        rt.state.session_actions.favorites_retry_after.is_some(),
+        "transient failure must schedule backoff retry deadline"
+    );
+    assert_eq!(rt.state.session_actions.favorites_retry_backoff_secs, 2);
+
+    // Once the retry deadline is due, poll must spawn a retry read.
+    rt.update(|s, tx| {
+        s.session_actions.favorites_retry_after =
+            Some(codenomad_client::runtime::Instant::now() - std::time::Duration::from_secs(1));
+        let _ = poll(s, tx);
+    });
+    assert!(
+        rt.state.session_actions.favorites_read.is_some(),
+        "due retry must spawn a new favorites read"
+    );
+}

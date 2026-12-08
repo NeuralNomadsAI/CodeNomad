@@ -65,37 +65,63 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    // Trigger initial authoritative favorites read once per connected workspace scope
-    // once the sessions sidebar is visible and has rows to annotate.
+    // Cross-window favorites updates arrive via `storage.stateChanged` (`owner: "sessionFavorites"`).
+    if s.screen
+        .launcher()
+        .and_then(|l| l.catalogue_watch.as_ref())
+        .is_some_and(|w| w.take_session_favorites_changed())
+    {
+        s.session_actions.favorites_refresh_needed = true;
+        s.session_actions.favorites_retry_after = None;
+        s.session_actions.favorites_retry_backoff_secs = 0;
+    }
+
+    // Trigger initial authoritative favorites read (or retry/cross-window refresh) once per
+    // connected workspace scope while the sessions sidebar is visible with rows or already ready.
     let sidebar_has_rows = s.shell.visible(0)
         && s.screen.launcher().is_some_and(|l| {
             !l.sessions.is_empty() || !l.linked.rows.is_empty() || !l.search_results.rows.is_empty()
         });
-    if let Some((backend, project, _)) = current.as_ref()
-        && sidebar_has_rows
+    let should_read_favorites = (sidebar_has_rows
         && !s.session_actions.favorites_ready
-        && !s.session_actions.favorites_attempted
+        && !s.session_actions.favorites_attempted)
+        || (s.session_actions.favorites_refresh_needed
+            && (sidebar_has_rows || s.session_actions.favorites_ready));
+    let now_instant = codenomad_client::runtime::Instant::now();
+    let retry_remaining = s
+        .session_actions
+        .favorites_retry_after
+        .and_then(|at| at.checked_duration_since(now_instant));
+    if let Some((backend, project, _)) = current.as_ref()
+        && should_read_favorites
         && s.session_actions.favorites_read.is_none()
     {
-        s.session_actions.favorites_attempted = true;
-        let (done_tx, done_rx) = bounded(1);
-        let wake = s.wake.clone();
-        let req_backend = backend.clone();
-        let req_project = project.clone();
-        platform::spawn(async move {
-            let result = req_backend
-                .read_session_favorites(&req_project, true)
-                .await
-                .map_err(|err| is_unauthorized(err.as_ref()));
-            let _ = done_tx.send(result).await;
-            wake();
-        });
-        s.session_actions.favorites_read = Some((backend.clone(), done_rx));
+        if let Some(remaining) = retry_remaining {
+            tx.wake_after(remaining);
+        } else {
+            s.session_actions.favorites_attempted = true;
+            s.session_actions.favorites_refresh_needed = false;
+            s.session_actions.favorites_retry_after = None;
+            let reconcile = !s.session_actions.favorites_ready;
+            let (done_tx, done_rx) = bounded(1);
+            let wake = s.wake.clone();
+            let req_backend = backend.clone();
+            let req_project = project.clone();
+            platform::spawn(async move {
+                let result = req_backend
+                    .read_session_favorites(&req_project, reconcile)
+                    .await
+                    .map_err(|err| is_unauthorized(err.as_ref()));
+                let _ = done_tx.send(result).await;
+                wake();
+            });
+            s.session_actions.favorites_read = Some((backend.clone(), done_rx));
+        }
     }
 
     let mut unauthorized_backend: Option<Backend> = None;
 
-    // Poll initial favorites read.
+    // Poll initial/refresh favorites read.
     let fav_read_outcome = s
         .session_actions
         .favorites_read
@@ -105,16 +131,32 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match outcome {
             Ok(Ok(snap)) => {
                 s.session_actions.favorites_read = None;
+                s.session_actions.favorites_retry_after = None;
+                s.session_actions.favorites_retry_backoff_secs = 0;
                 changed |= s.session_actions.apply_favorites(snap);
             }
-            Ok(Err(unauth)) => {
+            Ok(Err(true)) => {
                 let backend = s.session_actions.favorites_read.take().map(|(b, _)| b);
-                if unauth {
-                    unauthorized_backend = unauthorized_backend.or(backend);
-                }
+                s.session_actions.favorites_refresh_needed = true;
+                s.session_actions.favorites_retry_after = None;
+                unauthorized_backend = unauthorized_backend.or(backend);
             }
-            Err(TryRecvError::Closed) => {
+            Ok(Err(false)) | Err(TryRecvError::Closed) => {
                 s.session_actions.favorites_read = None;
+                s.session_actions.favorites_refresh_needed = true;
+                let delay_secs = match s.session_actions.favorites_retry_backoff_secs {
+                    0 => 2,
+                    prev => (prev.saturating_mul(2)).min(30),
+                };
+                s.session_actions.favorites_retry_backoff_secs = delay_secs;
+                let delay = std::time::Duration::from_secs(delay_secs);
+                s.session_actions.favorites_retry_after =
+                    Some(codenomad_client::runtime::Instant::now() + delay);
+                let wake = s.wake.clone();
+                platform::spawn(async move {
+                    codenomad_client::runtime::sleep(delay).await;
+                    wake();
+                });
             }
             Err(TryRecvError::Empty) => {}
         }

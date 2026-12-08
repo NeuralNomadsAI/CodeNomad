@@ -173,6 +173,9 @@ pub(crate) struct Host {
     favorites_version: u64,
     favorites_ready: bool,
     favorites_attempted: bool,
+    favorites_refresh_needed: bool,
+    favorites_retry_after: Option<codenomad_client::runtime::Instant>,
+    favorites_retry_backoff_secs: u64,
     favorites_source: Option<String>,
     favorites_revision: u64,
     favorites_retired_sources: HashSet<String>,
@@ -241,6 +244,9 @@ impl Host {
         self.favorites_version = self.favorites_version.wrapping_add(1);
         self.favorites_ready = false;
         self.favorites_attempted = false;
+        self.favorites_refresh_needed = false;
+        self.favorites_retry_after = None;
+        self.favorites_retry_backoff_secs = 0;
         self.favorites_source = None;
         self.favorites_revision = 0;
         self.favorites_retired_sources.clear();
