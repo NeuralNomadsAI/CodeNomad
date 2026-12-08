@@ -59,20 +59,19 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 
 | Belirti | Güvenli kontrol ve kurtarma |
 | --- | --- |
-| **CodeNomad’a yeniden giriş yapın** | Sayfayı açık tutun, sunucu kullanıcı adını/şifresini girin ve **Giriş yap** öğesini seçin. Taslakları tutmak için kurtarma yeniden bağlanır; başarısız olan eylemi tekrarlamaz. |
+| **CodeNomad’a yeniden giriş yapın** | Ana bilgisayarın geri döngü bağlantısında: Sayfayı açık tutun, sunucu kullanıcı adını/şifresini girin ve **Giriş yap** öğesini seçin. Taslakları tutmak için kurtarma yeniden bağlanır; başarısız olan eylemi tekrarlamaz. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
 | Sertifika adı/güven hatası | Gerçek ana bilgisayar adını/IP'yi SANs sertifikasına göre kontrol edin ve amaçlanan CA güvenini veya geçerli bir sunucu sertifikasını yükleyin. TLS doğrulamasını devre dışı bırakmayın. |
-| Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
+| Doğrudan bağlantı reddedildi | Etkili HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
 
 Çalışma zamanı parolaları her arka uç başlangıcında sağlanmalıdır; ayarlar aracılığıyla kaydedilen şifre kalır. Bkz. [güvenlik](security.md), [TLS/bağlama kuralları](remote-access.md) ve [sunucu referansı](server.md).
 
 ## Uzaktan Kontrol eşleştirme {#pairing}
 
-1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve Uzaktan Kontrol'ün çalıştığını kontrol edin.
-2. Yeni bir eşleştirme bağlantısı oluşturun ve süresi dolmadan bu bağlantıyı amaçlanan cihazda açın.
-3. İstemci **Bu cihazı yeniden eşleştirin** gösteriyorsa, ana bilgisayardan eşleştirin ve ardından istemcide **Bağlantıyı kontrol et** öğesini seçin.
+1. Ana bilgisayarda ilk bağlantı için yeni bir bağlantı oluşturun ([Uzaktan Kontrol](remote-control.md#start-and-pair) veya [doğrudan HTTPS](remote-control.md#direct-https)). Süre dolmadan QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
+2. İstemci **Bu cihazı yeniden eşleştirin** gösteriyorsa, ana bilgisayardan eşleştirin ve ardından istemcide **Bağlantıyı kontrol et** öğesini seçin.
 
-Eşleştirme bağlantıları tek kullanımlıktır ve kısa ömürlüdür; doğrudan erişim şifresi onun yerine geçmez. İptal edilen veya etkinliğin sona erdiği cihaz kimlik bilgilerinin yeniden eşleştirilmesi gerekir. Son masaüstü penceresinin kapatılması, arka ucunu ve dolayısıyla Uzaktan Kontrolü durdurur; Etkinleştirilmiş bir hizmet, bir sonraki uygulama açılışında devam eder. Kullanılamayan yalnızca ana bilgisayar yüzeyleri ve iptal için [Uzaktan Kontrol](remote-control.md) bölümüne bakın.
+İptal edilen veya etkinliğin sona erdiği cihaz kimlik bilgilerinin yeniden eşleştirilmesi gerekir. Son masaüstü penceresinin kapatılması, arka ucunu ve dolayısıyla Uzaktan Kontrolü durdurur; Etkinleştirilmiş bir hizmet, bir sonraki uygulama açılışında devam eder. Kullanılamayan yalnızca ana bilgisayar yüzeyleri ve iptal için [Uzaktan Kontrol](remote-control.md) bölümüne bakın.
 
 ## Sağlayıcı, eklenti ve uzantı durumu {#providers-and-addons}
 

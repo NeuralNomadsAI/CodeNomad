@@ -10,6 +10,10 @@ use std::{
 };
 
 #[cfg(windows)]
+#[path = "codenomad-fixture-job/windows_attestation.rs"]
+mod windows_attestation;
+
+#[cfg(windows)]
 struct ParentWatch(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
@@ -248,6 +252,11 @@ fn probe_system_dir() -> io::Result<i32> {
 
 #[cfg(windows)]
 fn probe_pid(pid: u32) -> io::Result<i32> {
+    probe_windows_pid(pid, &mut io::stdout().lock())
+}
+
+#[cfg(windows)]
+fn probe_windows_pid(pid: u32, output: &mut impl Write) -> io::Result<i32> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Foundation::{
@@ -278,7 +287,7 @@ fn probe_pid(pid: u32) -> io::Result<i32> {
     ) -> i32;
 
     if pid == 0 {
-        println!(r#"{{"status":"dead"}}"#);
+        writeln!(output, r#"{{"status":"dead"}}"#)?;
         return Ok(0);
     }
     let mut has_sync = true;
@@ -297,11 +306,11 @@ fn probe_pid(pid: u32) -> io::Result<i32> {
     if handle.is_null() {
         let err = unsafe { GetLastError() };
         if err == ERROR_INVALID_PARAMETER {
-            println!(r#"{{"status":"dead"}}"#);
+            writeln!(output, r#"{{"status":"dead"}}"#)?;
         } else if err == ERROR_ACCESS_DENIED {
-            println!(r#"{{"status":"unknown"}}"#);
+            writeln!(output, r#"{{"status":"unknown"}}"#)?;
         } else {
-            println!(r#"{{"status":"unknown"}}"#);
+            writeln!(output, r#"{{"status":"unknown"}}"#)?;
         }
         return Ok(0);
     }
@@ -318,22 +327,22 @@ fn probe_pid(pid: u32) -> io::Result<i32> {
         // SAFETY: zero-timeout wait checks signaled termination without colliding with exit code 259.
         let wait = unsafe { WaitForSingleObject(handle, 0) };
         if wait == WAIT_OBJECT_0 {
-            println!(r#"{{"status":"dead"}}"#);
+            writeln!(output, r#"{{"status":"dead"}}"#)?;
             return Ok(0);
         }
         if wait != WAIT_TIMEOUT {
-            println!(r#"{{"status":"unknown"}}"#);
+            writeln!(output, r#"{{"status":"unknown"}}"#)?;
             return Ok(0);
         }
     } else {
         let mut exit_code: u32 = 0;
         // SAFETY: fallback exit code check when PROCESS_SYNCHRONIZE is unavailable.
         if unsafe { GetExitCodeProcess(handle, &mut exit_code) } == 0 {
-            println!(r#"{{"status":"unknown"}}"#);
+            writeln!(output, r#"{{"status":"unknown"}}"#)?;
             return Ok(0);
         }
         if exit_code != STILL_ACTIVE as u32 {
-            println!(r#"{{"status":"dead"}}"#);
+            writeln!(output, r#"{{"status":"dead"}}"#)?;
             return Ok(0);
         }
     }
@@ -346,7 +355,7 @@ fn probe_pid(pid: u32) -> io::Result<i32> {
     let mut user = creation;
     // SAFETY: querying process timestamps into stack FILETIME structs.
     if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
-        println!(r#"{{"status":"unknown"}}"#);
+        writeln!(output, r#"{{"status":"unknown"}}"#)?;
         return Ok(0);
     }
     let ticks_100ns = ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
@@ -412,9 +421,10 @@ fn probe_pid(pid: u32) -> io::Result<i32> {
         Some(path) => json_escape(&path),
         None => "null".to_owned(),
     };
-    println!(
+    writeln!(
+        output,
         r#"{{"status":"ok","ppid":{ppid_json},"startId":"{ticks_100ns}","createdAt":"{ticks_100ns}","exe":{exe_json}}}"#
-    );
+    )?;
     Ok(0)
 }
 
@@ -579,6 +589,10 @@ fn run() -> io::Result<i32> {
                     .parse()
                     .map_err(|_| io::Error::other("Invalid PID for --probe-pid"))?;
                 return probe_pid(pid);
+            }
+            #[cfg(windows)]
+            if first == "--socket-attestation" {
+                return windows_attestation::run();
             }
             #[cfg(windows)]
             if first == "--system-dir" {
