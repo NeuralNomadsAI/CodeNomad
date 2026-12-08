@@ -192,6 +192,7 @@ pub(super) fn handle_sync(
     } else {
         page.running
     };
+    s.composer.observe_prompt_activity();
     s.phase = if running {
         Phase::Streaming
     } else {

@@ -823,8 +823,7 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
             loop {
                 let req = request(&listener).await;
                 let headers = req.headers.to_ascii_lowercase();
-                if headers.contains("\r\nx-codenomad-session-placement: 1\r\n")
-                    || req.first.contains("/session/session/inbox ")
+                if req.first.contains("/session/session/inbox ")
                     || req.first.contains("/session/session/message/")
                 {
                     assert!(headers.contains("\r\ncookie: fixture=renewed\r\n"));

@@ -846,13 +846,26 @@ pub fn view(
                 || crate::workspace::prompt_receipts_full(s)
                 || super::actions::command_held(s))
             .then(|| {
-                theme_composer::notice_slot(
-                    "composer-unconfirmed-notice-slot",
-                    form_controls::field_error(
-                        "composer-unconfirmed-notice",
-                        t("missionsPanel.action.requestUpdateUncertain"),
-                    ),
-                )
+                let key = "composer-unconfirmed-notice-slot";
+                let alert = form_controls::field_error(
+                    "composer-unconfirmed-notice",
+                    t("missionsPanel.action.requestUpdateUncertain"),
+                );
+                if let Some(id) = super::actions::releasable_prompt(s) {
+                    let action = layout::button_tx(
+                        t("promptInput.send.keepDraft"),
+                        false,
+                        screen::action_tx(&scope, move |s, _| {
+                            if super::actions::releasable_prompt(s).as_deref() == Some(&id) {
+                                s.composer.keep_draft_confirm = Some(id.clone());
+                            }
+                        }),
+                    )
+                    .key("composer-keep-unconfirmed-draft");
+                    theme_composer::notice_action_slot(key, alert, action)
+                } else {
+                    theme_composer::notice_slot(key, alert)
+                }
             }),
         )
         .child(super::selectors::resize_handle(s));
@@ -991,6 +1004,29 @@ fn editor(
 
 pub fn overlays(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
+    if let Some(id) = s.composer.keep_draft_confirm.clone()
+        && super::actions::releasable_prompt(s).as_deref() == Some(&id)
+    {
+        let confirm_scope = scope.clone();
+        layer.push(rune_theme_codenomad::document_reader::editor::confirmation(
+            layout::dark(),
+            t("promptInput.send.keepDraftWarning"),
+            t("alertDialog.actions.cancel"),
+            t("promptInput.send.keepDraft"),
+            move |s: &mut State, accept, tx| {
+                if s.current_scope(&confirm_scope)
+                    && s.composer.keep_draft_confirm.as_deref() == Some(&id)
+                {
+                    s.composer.keep_draft_confirm = None;
+                    if accept {
+                        super::actions::keep_unconfirmed_draft(s, &id, tx);
+                    } else {
+                        tx.focus("composer-keep-unconfirmed-draft", false);
+                    }
+                }
+            },
+        ));
+    }
     super::btw::overlay(s, layer);
     super::live_voice::overlay(s, layer);
     super::selectors::agent_overlay(s, layer);

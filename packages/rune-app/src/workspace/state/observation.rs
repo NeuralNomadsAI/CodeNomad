@@ -85,7 +85,8 @@ pub(super) fn poll_cached(
             crate::shell::notifications::collect(s, |s| notification::entry_target(item, s));
             let next_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
             let unconfirmed_cleared = prev_unconfirmed.is_some() && next_unconfirmed.is_none();
-            if prev_unconfirmed != next_unconfirmed
+            let observed = std::mem::take(&mut s.composer.observed_prompts);
+            if (prev_unconfirmed != next_unconfirmed || !observed.is_empty())
                 && let Tab::Workspace(saved) = &item.saved
                 && let Some(session_id) = saved.active_session_id.as_deref()
                 && item
@@ -101,6 +102,7 @@ pub(super) fn poll_cached(
                         .is_some_and(|id| s.composer.unconfirmed_was_rejected(id)),
                     prev_unconfirmed,
                     next_unconfirmed,
+                    observed,
                 ));
             }
             let command_changed = prev_command
@@ -140,11 +142,16 @@ pub(super) fn poll_cached(
     for (scope, id) in projection_sync {
         drafts::sync_pending_closed_projections(ui, &scope, &id);
     }
-    for (saved, session_id, rejected, prev, next) in unconfirmed_updates {
-        if let Some(attempt_id) = next {
-            drafts::note_unconfirmed_for(s, ui, &saved, &session_id, &attempt_id);
-        } else if let Some(attempt_id) = prev {
-            settle_hidden_prompt(s, ui, &saved, &session_id, &attempt_id, rejected);
+    for (saved, session_id, rejected, prev, next, observed) in unconfirmed_updates {
+        if prev != next {
+            if let Some(attempt_id) = next {
+                drafts::note_unconfirmed_for(s, ui, &saved, &session_id, &attempt_id);
+            } else if let Some(attempt_id) = prev {
+                settle_hidden_prompt(s, ui, &saved, &session_id, &attempt_id, rejected);
+            }
+        }
+        for id in observed {
+            drafts::confirm_unconfirmed_for(s, ui, &saved, &session_id, &id);
         }
     }
     if drafts_changed {
@@ -162,7 +169,7 @@ fn settle_hidden_prompt(
     rejected: bool,
 ) {
     if rejected {
-        drafts::reject_unconfirmed_for(s, ui, saved, session_id, attempt_id);
+        drafts::reject_unconfirmed_for(s, ui, saved, session_id, attempt_id, true);
     } else {
         drafts::confirm_unconfirmed_for(s, ui, saved, session_id, attempt_id);
     }
@@ -199,7 +206,8 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
             let (_, deleted) = crate::chat::events::poll_hidden_chat(s, 1024, other_healthy_stream);
             session_deleted = deleted;
             let next_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
-            if prev_unconfirmed != next_unconfirmed
+            let observed = std::mem::take(&mut s.composer.observed_prompts);
+            if (prev_unconfirmed != next_unconfirmed || !observed.is_empty())
                 && let Tab::Workspace(saved) = &item.saved
                 && let Some(session_id) = saved.active_session_id.as_deref()
                 && item
@@ -215,6 +223,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                         .is_some_and(|id| s.composer.unconfirmed_was_rejected(id)),
                     prev_unconfirmed,
                     next_unconfirmed,
+                    observed,
                 ));
             }
             let before = match &item.saved {
@@ -244,11 +253,16 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
     for (scope, id) in projection_sync {
         drafts::sync_pending_closed_projections(&mut ui, &scope, &id);
     }
-    if let Some((saved, session_id, rejected, prev, next)) = unconfirmed_update {
-        if let Some(attempt_id) = next {
-            drafts::note_unconfirmed_for(s, &mut ui, &saved, &session_id, &attempt_id);
-        } else if let Some(attempt_id) = prev {
-            settle_hidden_prompt(s, &mut ui, &saved, &session_id, &attempt_id, rejected);
+    if let Some((saved, session_id, rejected, prev, next, observed)) = unconfirmed_update {
+        if prev != next {
+            if let Some(attempt_id) = next {
+                drafts::note_unconfirmed_for(s, &mut ui, &saved, &session_id, &attempt_id);
+            } else if let Some(attempt_id) = prev {
+                settle_hidden_prompt(s, &mut ui, &saved, &session_id, &attempt_id, rejected);
+            }
+        }
+        for id in observed {
+            drafts::confirm_unconfirmed_for(s, &mut ui, &saved, &session_id, &id);
         }
     }
     if drafts_changed {

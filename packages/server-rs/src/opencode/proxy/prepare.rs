@@ -331,13 +331,7 @@ pub(super) async fn prepare_relay(
             if principal.0.is_cancelled() {
                 return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
             }
-            return Ok(PreparedRelay::Response(
-                Json(json!({
-                    "data": data,
-                    "mutationPending": app.session_cleanup.mutation_pending(session_id),
-                }))
-                .into_response(),
-            ));
+            return Ok(PreparedRelay::Response(Json(json!({ "data": data })).into_response()));
         }
     }
     let recheck = mutation::InputRecheck {

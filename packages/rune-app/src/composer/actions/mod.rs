@@ -8,6 +8,7 @@ mod unconfirmed;
 
 pub use reconcile::{acknowledge, reconcile, settle_pending};
 pub(crate) use reconcile::{confirm_shell, confirm_unconfirmed_id, confirmed_rows, observe_shell};
+pub(super) use reconcile::{keep_unconfirmed_draft, releasable_prompt};
 pub use send::{can_send, send};
 pub(crate) use send::{
     cancel_queued_input, command_held, current_session_instructions, interrupt, poll_queued_input,
@@ -57,8 +58,11 @@ pub struct Owner {
     settled_slash: Option<(String, bool)>,
     pub(crate) announce_unconfirmed: bool,
     optimistic_ids: Vec<String>,
+    optimistic_running: Option<String>,
     unconfirmed: Option<UnconfirmedPrompt>,
     rejected_unconfirmed: Option<String>,
+    pub(crate) observed_prompts: Vec<String>,
+    pub(crate) keep_draft_confirm: Option<String>,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
     pub attachments_missing: bool,
@@ -94,8 +98,11 @@ impl Default for Owner {
             settled_slash: None,
             announce_unconfirmed: false,
             optimistic_ids: Vec::new(),
+            optimistic_running: None,
             unconfirmed: None,
             rejected_unconfirmed: None,
+            observed_prompts: Vec::new(),
+            keep_draft_confirm: None,
             restored_command: None,
             restored: false,
             attachments_missing: false,
@@ -207,6 +214,9 @@ impl Owner {
         self.restored_command = Some(state);
     }
     pub(crate) fn mark_prompt_received(&mut self, id: &str) {
+        if self.optimistic_running.as_deref() == Some(id) {
+            self.optimistic_running = None;
+        }
         if let Some(send) = &mut self.sending
             && send.command.is_none()
             && send.id == id
@@ -382,11 +392,24 @@ impl Owner {
     pub(crate) fn restore_unconfirmed(&mut self, pending: UnconfirmedPrompt) {
         self.unconfirmed = Some(pending);
     }
-    pub(crate) fn reject_unconfirmed(&mut self, id: &str) {
+    pub(crate) fn observe_prompt_activity(&mut self) {
+        self.optimistic_running = None;
+    }
+
+    pub(crate) fn rollback_optimistic_running(&mut self, phase: &mut crate::Phase, id: &str) {
+        if self.optimistic_running.as_deref() == Some(id) {
+            self.optimistic_running = None;
+            if phase.running() {
+                *phase = send::optimistic_phase(phase, false);
+            }
+        }
+    }
+
+    pub(crate) fn reject_unconfirmed(&mut self, id: &str, failed: bool) {
         if self.unconfirmed_id() == Some(id) {
             self.unconfirmed = None;
             self.rejected_unconfirmed = Some(id.to_owned());
-            self.send_error = true;
+            self.send_error = failed;
             self.announce_unconfirmed = false;
         }
     }
@@ -453,7 +476,6 @@ struct PendingSend {
     id: String,
     edit: TextEdit,
     draft: Draft,
-    was_running: bool,
     command: Option<CommandAttempt>,
     edited: bool,
     stashed: bool,

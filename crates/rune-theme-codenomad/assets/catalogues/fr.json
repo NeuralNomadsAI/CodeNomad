@@ -1877,6 +1877,8 @@
   "promptInput.send.ariaLabel": "Envoyer le message",
   "promptInput.send.errorFallback": "Impossible d'envoyer le message",
   "promptInput.send.errorTitle": "Échec de l'envoi",
+  "promptInput.send.keepDraft": "Garder en brouillon",
+  "promptInput.send.keepDraftWarning": "Le message d’origine peut encore arriver ou avoir déjà été traité. Vérifiez la conversation avant de renvoyer le message.",
   "promptInput.send.queueAriaLabel": "Mettre le message en file d'attente",
   "promptInput.skills.empty": "Aucun skill disponible dans ce dossier.",
   "promptInput.skills.error": "Chargement impossible. Fermez et rouvrez pour réessayer.",

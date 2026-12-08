@@ -1877,6 +1877,8 @@
   "promptInput.send.ariaLabel": "メッセージを送信",
   "promptInput.send.errorFallback": "メッセージの送信に失敗しました",
   "promptInput.send.errorTitle": "送信に失敗",
+  "promptInput.send.keepDraft": "下書きとして残す",
+  "promptInput.send.keepDraftWarning": "元のメッセージはこの後届くか、すでに処理されている可能性があります。再送信する前に会話を確認してください。",
   "promptInput.send.queueAriaLabel": "メッセージをキューに追加",
   "promptInput.skills.empty": "このディレクトリにはスキルがありません。",
   "promptInput.skills.error": "スキルを読み込めません。閉じて開き直してください。",

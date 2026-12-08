@@ -98,10 +98,6 @@ impl Fence {
         Some(MutationGuard { inner: self.inner.clone(), id: id.to_owned() })
     }
 
-    pub fn mutation_pending(&self, id: &str) -> bool {
-        self.inner.lock().unwrap().mutations.contains_key(id)
-    }
-
     #[cfg(test)]
     pub fn mark_uncertain(&self, id: &str) {
         self.inner.lock().unwrap().uncertain.insert(id.to_owned());

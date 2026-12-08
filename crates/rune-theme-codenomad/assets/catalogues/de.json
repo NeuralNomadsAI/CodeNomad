@@ -1877,6 +1877,8 @@
   "promptInput.send.ariaLabel": "Nachricht senden",
   "promptInput.send.errorFallback": "Nachricht konnte nicht gesendet werden",
   "promptInput.send.errorTitle": "Senden fehlgeschlagen",
+  "promptInput.send.keepDraft": "Als Entwurf behalten",
+  "promptInput.send.keepDraftWarning": "Die ursprüngliche Nachricht kann noch ankommen oder bereits verarbeitet worden sein. Prüfe vor dem erneuten Senden die Unterhaltung.",
   "promptInput.send.queueAriaLabel": "Nachricht einreihen",
   "promptInput.skills.empty": "Keine Skills in diesem Verzeichnis verfügbar.",
   "promptInput.skills.error": "Skills konnten nicht geladen werden. Zum Wiederholen schließen und erneut öffnen.",

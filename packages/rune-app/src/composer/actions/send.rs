@@ -244,7 +244,6 @@ pub(crate) fn send_voice_prompt(
         id,
         edit: TextEdit::default(),
         draft: Draft::default(),
-        was_running,
         command: None,
         edited: true,
         stashed: false,
@@ -376,7 +375,6 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 id,
                 edit: s.draft.clone(),
                 draft: s.composer.draft.clone(),
-                was_running: s.phase.running(),
                 command: Some(attempt),
                 edited: s.composer.recall.is_some(),
                 stashed: false,
@@ -436,7 +434,6 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 id,
                 edit: s.draft.clone(),
                 draft: s.composer.draft.clone(),
-                was_running: true,
                 command: Some(slash),
                 edited: s.composer.recall.is_some(),
                 stashed: false,
@@ -483,7 +480,6 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         id: id.clone(),
         edit: s.draft.clone(),
         draft: std::mem::take(&mut s.composer.draft),
-        was_running,
         command: None,
         edited: s.composer.recall.is_some(),
         stashed: false,
@@ -497,6 +493,9 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     renew_editor(s, tx);
     if !queued {
         s.composer.record_optimistic(id.clone());
+        if !was_running {
+            s.composer.optimistic_running = Some(id.clone());
+        }
         if let Some(reader) = &mut s.reader {
             reader.clear_sync_undo();
         }

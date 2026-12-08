@@ -86,11 +86,11 @@ activity/outcome while preserving the acknowledged boundary.
 An unconfirmed Rune prompt keeps its draft and exact attempt ID in the window snapshot
 (`pendingPrompts` on the workspace tab). A live ambiguous send or a restored conversation
 checks the owned native inbox and exact message independently of the transcript reader.
-A matching user input settles the receipt. Rejection requires a complete inbox read and
-the exact native `MessageNotFoundError`, between matching idle session reads at the bound
-placement. A pending proxy mutation defers rejection, including while its response drains
-after a disconnect. Failed reads leave the receipt pending and retry with backoff; the
-client never resends automatically. Rejection retires the receipt and keeps the editable draft.
+A matching user input or a definitive dispatch acknowledgement settles the receipt.
+Missing input stays uncertain: a write may be delayed or its rows may have been reverted.
+Rune retries the read with bounded backoff. Once the source Rune transport can no longer
+issue the send, **Keep as draft** releases the local hold after confirmation. It preserves
+draft text and attachments and performs no native write. Only a new Send submits the draft.
 
 ## Limits
 

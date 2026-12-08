@@ -377,6 +377,13 @@ pub(in crate::workspace::state) struct OutgoingPrompt {
     reader: Option<crate::chat::reader::Reader>,
     outcome: Option<crate::transport::PromptOutcome>,
     awaiting_shell_post: bool,
+    awaiting_user_post: bool,
+}
+
+impl OutgoingPrompt {
+    pub(super) fn may_post(&self, id: &str) -> bool {
+        self.id == id && self.awaiting_user_post && !self.incoming.is_closed()
+    }
 }
 
 pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
@@ -387,10 +394,9 @@ pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
         s.composer.retire_received_shell();
         return;
     }
-    let awaiting_shell_post = s
-        .composer
-        .outgoing_attempt()
-        .is_some_and(|(_, role)| role == "shell");
+    let outgoing = s.composer.outgoing_attempt();
+    let awaiting_shell_post = outgoing.is_some_and(|(_, role)| role == "shell");
+    let awaiting_user_post = outgoing.is_some_and(|(_, role)| role == "user");
     let mut departed_shell = None;
     let attempt = s
         .composer
@@ -409,7 +415,8 @@ pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
             .binding
             .as_ref()
             .is_some_and(|binding| binding.session == session)
-        && ui.outgoing_prompts.len() < crate::workspace::state::MAX_UNCONFIRMED_LOCKS
+        && (awaiting_user_post
+            || ui.outgoing_prompts.len() < crate::workspace::state::MAX_UNCONFIRMED_LOCKS)
         && let Some(incoming) = s.incoming.take()
     {
         departed_shell = awaiting_shell_post.then(|| id.to_owned());
@@ -426,6 +433,7 @@ pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
             reader,
             outcome: None,
             awaiting_shell_post,
+            awaiting_user_post,
         });
     }
     crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
@@ -453,6 +461,9 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
                         confirmed |= s.command_receipts.departed_post_settled(&prompt.id);
                     }
                     prompt.awaiting_shell_post = false;
+                    if std::mem::take(&mut prompt.awaiting_user_post) {
+                        changed = true;
+                    }
                     confirmed |= matches!(outcome, PromptOutcome::Confirmed(_));
                     rejected |= matches!(outcome, PromptOutcome::Rejected);
                 }
@@ -489,7 +500,7 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
                     if matches!(outcome, PromptOutcome::Confirmed(_)) {
                         confirm_unconfirmed_for(s, ui, &saved, &prompt.session, &prompt.id);
                     } else {
-                        reject_unconfirmed_for(s, ui, &saved, &prompt.session, &prompt.id);
+                        reject_unconfirmed_for(s, ui, &saved, &prompt.session, &prompt.id, true);
                     }
                 } else if s.temporary.stashed_for_snapshot().is_some_and(|stashed| {
                     matches!(&stashed.entry.saved, Tab::Workspace(saved) if prompt.scope.matches(saved))
@@ -523,6 +534,7 @@ pub(in crate::workspace::state) fn reject_unconfirmed_for(
     saved: &crate::workspace::state::Workspace,
     session: &str,
     id: &str,
+    failed: bool,
 ) {
     ui.forget_closed_unconfirmed(saved, session, id);
     for (index, entry) in ui.entries.iter_mut().enumerate() {
@@ -547,21 +559,29 @@ pub(in crate::workspace::state) fn reject_unconfirmed_for(
         }
         if current.active_session_id.as_deref() == Some(session) {
             if index == ui.active {
-                s.composer.reject_unconfirmed(id);
+                s.composer.rollback_optimistic_running(&mut s.phase, id);
+                s.composer.reject_unconfirmed(id, failed);
             } else if let Some(cache) = &mut entry.cache {
-                cache.reject_unconfirmed(id);
+                cache.reject_unconfirmed(id, failed);
             }
         }
     }
-    for workspace in &mut ui.closed {
-        if same_backend(workspace, saved)
-            && workspace
-                .view
-                .pending_prompts
-                .get(session)
-                .is_some_and(|prompt| prompt.id == id)
+    for (index, workspace) in ui.closed.iter_mut().enumerate() {
+        if !same_backend(workspace, saved) {
+            continue;
+        }
+        if workspace
+            .view
+            .pending_prompts
+            .get(session)
+            .is_some_and(|prompt| prompt.id == id)
         {
             workspace.view.pending_prompts.remove(session);
+        }
+        if let Some(attempts) = ui.closed_unconfirmed_attempts.get_mut(index)
+            && attempts.get(session).is_some_and(|attempt| attempt == id)
+        {
+            attempts.remove(session);
         }
     }
     let scope = crate::workspace::state::ProjectScope::from_workspace(saved);

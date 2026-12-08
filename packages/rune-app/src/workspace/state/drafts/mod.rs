@@ -45,8 +45,8 @@ pub use probes::{
 };
 pub use receipts::{
     confirm_unconfirmed, finish_saved_command, has_unconfirmed, matches_saved_command,
-    note_unconfirmed, pending_prompt_ids, prompt_receipts_full, reconcile_saved_shells,
-    reject_unconfirmed,
+    note_unconfirmed, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
+    reconcile_saved_shells, reject_unconfirmed,
 };
 pub(super) use receipts::{
     confirm_unconfirmed_for, finish_saved_command_for, note_unconfirmed_for,

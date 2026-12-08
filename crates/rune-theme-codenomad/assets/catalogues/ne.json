@@ -1877,6 +1877,8 @@
   "promptInput.send.ariaLabel": "सन्देश पठाउनुहोस्",
   "promptInput.send.errorFallback": "सन्देश पठाउन असफल भयो",
   "promptInput.send.errorTitle": "पठाउन असफल",
+  "promptInput.send.keepDraft": "मस्यौदाका रूपमा राख्नुहोस्",
+  "promptInput.send.keepDraftWarning": "मूल सन्देश अझै पुग्न सक्छ वा पहिले नै प्रशोधन भएको हुन सक्छ। फेरि पठाउनुअघि कुराकानी जाँच गर्नुहोस्।",
   "promptInput.send.queueAriaLabel": "सन्देश लाममा राख्नुहोस्",
   "promptInput.skills.empty": "यस डाइरेक्टरीमा कुनै सीप उपलब्ध छैन।",
   "promptInput.skills.error": "सीपहरू लोड गर्न सकिएन। पुनः प्रयास गर्न बन्द गरेर खोल्नुहोस्।",

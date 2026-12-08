@@ -1,4 +1,4 @@
-use super::{UnconfirmedPrompt, send::optimistic_phase};
+use super::UnconfirmedPrompt;
 use crate::{
     State,
     composer::{command_receipts::CommandKind, recall},
@@ -153,6 +153,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         reader.clear_sync_undo();
     }
     if let PromptOutcome::Confirmed(confirmed) = outcome {
+        s.composer.mark_prompt_received(attempted);
         s.composer.send_error = false;
         if confirmed != attempted {
             crate::chat::reader::settle_bookmark(s, attempted, Some(&confirmed));
@@ -197,9 +198,8 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         s.composer.draft = send.draft;
         s.composer.restored = true;
     }
-    if s.phase.running() && !send.was_running {
-        s.phase = optimistic_phase(&s.phase, false);
-    }
+    s.composer
+        .rollback_optimistic_running(&mut s.phase, attempted);
 }
 
 fn settle_unconfirmed(s: &mut State, attempted: &str, outcome: PromptOutcome) {
@@ -215,18 +215,39 @@ fn settle_unconfirmed(s: &mut State, attempted: &str, outcome: PromptOutcome) {
             confirm_unconfirmed_id(s, attempted);
         }
         PromptOutcome::Rejected => {
-            s.composer.reject_unconfirmed(attempted);
-            workspace::reject_unconfirmed(s, attempted);
-            if s.composer.is_optimistic(attempted) {
-                s.composer.clear_optimistic(Some(attempted));
-                crate::chat::reader::settle_bookmark(s, attempted, None);
-                s.messages.retain(|row| row.id != attempted);
-                s.transcript_display.note_session_candidates_changed();
-                s.revision += 1;
-            }
-            workspace::capture(s);
+            release_unconfirmed(s, attempted, true);
         }
         _ => {}
+    }
+}
+
+fn release_unconfirmed(s: &mut State, attempted: &str, failed: bool) {
+    s.composer
+        .rollback_optimistic_running(&mut s.phase, attempted);
+    s.composer.reject_unconfirmed(attempted, failed);
+    workspace::reject_unconfirmed(s, attempted, failed);
+    if s.composer.is_optimistic(attempted) {
+        s.composer.clear_optimistic(Some(attempted));
+        crate::chat::reader::settle_bookmark(s, attempted, None);
+        s.messages.retain(|row| row.id != attempted);
+        s.transcript_display.note_session_candidates_changed();
+        s.revision += 1;
+    }
+    workspace::capture(s);
+}
+
+pub(in crate::composer) fn releasable_prompt(s: &State) -> Option<String> {
+    s.composer
+        .unconfirmed_id()
+        .map(str::to_owned)
+        .or_else(|| workspace::pending_prompt_ids(s).into_iter().next())
+        .filter(|id| !workspace::prompt_post_pending(s, id))
+}
+
+pub(in crate::composer) fn keep_unconfirmed_draft(s: &mut State, id: &str, tx: &mut rune::Tx) {
+    if releasable_prompt(s).as_deref() == Some(id) {
+        release_unconfirmed(s, id, false);
+        tx.focus("composer", false);
     }
 }
 

@@ -1877,6 +1877,8 @@
   "promptInput.send.ariaLabel": "Mesaj gönder",
   "promptInput.send.errorFallback": "Mesaj gönderilemedi",
   "promptInput.send.errorTitle": "Gönderme başarısız",
+  "promptInput.send.keepDraft": "Taslak olarak sakla",
+  "promptInput.send.keepDraftWarning": "İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir. Yeniden göndermeden önce konuşmayı kontrol edin.",
   "promptInput.send.queueAriaLabel": "Mesajı kuyruğa ekle",
   "promptInput.skills.empty": "Bu dizinde kullanılabilir beceri yok.",
   "promptInput.skills.error": "Beceriler yüklenemedi. Tekrar denemek için kapatıp yeniden açın.",

@@ -181,6 +181,9 @@ pub enum AgentLane {
 }
 #[derive(Debug)]
 pub enum Event {
+    PromptObserved {
+        id: String,
+    },
     Connected(crate::backend::Backend),
     ProviderUsageWatch(crate::provider_usage::Watch),
     Workspace(WorkspaceEvent),

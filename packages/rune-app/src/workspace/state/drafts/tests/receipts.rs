@@ -241,6 +241,38 @@ fn rejected_restored_prompt_in_hidden_tab_preserves_saved_draft() {
 }
 
 #[test]
+fn hidden_sibling_prompt_observation_settles_the_owning_tab() {
+    let (mut owner, _out, _input) = restored_prompt();
+    let mut ui = owner.workspace.take().unwrap();
+    let owner_entry = &ui.entries[ui.active];
+    let Tab::Workspace(saved) = &owner_entry.saved else {
+        panic!("expected receipt owner");
+    };
+    let mut observing = saved.clone();
+    observing.occurrence = 2;
+    observing.view.pending_prompts.clear();
+    observing.drafts.clear();
+    let mut sibling = crate::workspace::state::entry("observer".into(), Tab::Workspace(observing));
+    sibling.binding = owner_entry.binding.clone();
+    let mut hidden = crate::init();
+    let (out, incoming) = codenomad_client::bounded(1);
+    hidden.incoming = Some(incoming);
+    sibling.cache = Some(crate::workspace::state::Cache::take(&mut hidden));
+    ui.entries.push(sibling);
+    owner.workspace = Some(ui);
+
+    out.try_send(crate::transport::Event::PromptObserved {
+        id: "msg_pending".into(),
+    })
+    .unwrap();
+    crate::workspace::poll(&mut owner, 0.0, &mut rune::Tx::default());
+
+    assert!(owner.composer.unconfirmed_id().is_none());
+    assert!(crate::composer::can_send(&owner));
+    assert_eq!(owner.draft.text, "submitted");
+}
+
+#[test]
 fn settled_receipt_does_not_remove_other_archived_drafts_on_reload() {
     let mut snapshot = store_snapshot_with_pending_prompt();
     let Tab::Workspace(owner) = &mut snapshot.tabs[1] else {
@@ -253,7 +285,7 @@ fn settled_receipt_does_not_remove_other_archived_drafts_on_reload() {
     let mut ui = Ui::new();
     ui.hydrate(snapshot);
     let mut s = crate::init();
-    reject_unconfirmed_for(&mut s, &mut ui, &owner, "ses_pending", "msg_pending");
+    reject_unconfirmed_for(&mut s, &mut ui, &owner, "ses_pending", "msg_pending", true);
     let mut reloaded = Ui::new();
     reloaded.hydrate(
         crate::workspace::decode(&crate::workspace::encode(&ui.snapshot()).unwrap()).unwrap(),
@@ -299,6 +331,9 @@ fn same_session_rebind_keeps_the_old_receipt_channel() {
     rt.state.draft = rune::edit::TextEdit::new(draft);
     assert!(!rt.state.composer.pending());
     assert_eq!(rt.state.composer.unconfirmed_id(), Some(id.as_str()));
+    assert!(crate::workspace::prompt_post_pending(&rt.state, &id));
+    rt.frame(0.0);
+    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
     out.try_send(Event::PromptAcknowledged {
         attempted: id,
         outcome: PromptOutcome::Rejected,

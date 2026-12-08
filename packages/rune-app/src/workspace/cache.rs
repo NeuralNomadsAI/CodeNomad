@@ -93,6 +93,10 @@ impl Cache {
         self.composer.pending()
     }
 
+    pub(super) fn may_post(&self, id: &str) -> bool {
+        self.composer.outgoing_attempt() == Some((id, "user"))
+    }
+
     pub(super) fn unconfirmed_id(&self) -> Option<&str> {
         self.composer.unconfirmed_id()
     }
@@ -132,8 +136,10 @@ impl Cache {
         self.composer.reject_restored_command(&self.draft, id);
     }
 
-    pub(super) fn reject_unconfirmed(&mut self, attempt_id: &str) {
-        self.composer.reject_unconfirmed(attempt_id);
+    pub(super) fn reject_unconfirmed(&mut self, attempt_id: &str, failed: bool) {
+        self.composer
+            .rollback_optimistic_running(&mut self.phase, attempt_id);
+        self.composer.reject_unconfirmed(attempt_id, failed);
     }
 
     pub(super) fn add_unique_inline_usage(

@@ -181,6 +181,24 @@ pub fn pending_prompt_ids(s: &State) -> Vec<String> {
         .collect()
 }
 
+pub fn prompt_post_pending(s: &State, id: &str) -> bool {
+    s.composer.outgoing_attempt() == Some((id, "user"))
+        || s.workspace.as_ref().is_some_and(|ui| {
+            ui.outgoing_prompts.iter().any(|prompt| prompt.may_post(id))
+                || ui
+                    .entries
+                    .iter()
+                    .any(|entry| entry.cache.as_ref().is_some_and(|cache| cache.may_post(id)))
+        })
+        || s.temporary.stashed_for_snapshot().is_some_and(|stashed| {
+            stashed
+                .entry
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.may_post(id))
+        })
+}
+
 pub fn prompt_receipts_full(s: &State) -> bool {
     let Some(ui) = s.workspace.as_ref() else {
         return false;
@@ -559,7 +577,7 @@ pub(in crate::workspace::state) fn confirm_unconfirmed_for(
     }
 }
 
-fn settle_active_prompt(s: &mut State, attempt_id: &str, accepted: bool) {
+fn settle_active_prompt(s: &mut State, attempt_id: &str, rejection: Option<bool>) {
     let Some(mut ui) = s.workspace.take() else {
         return;
     };
@@ -572,19 +590,19 @@ fn settle_active_prompt(s: &mut State, attempt_id: &str, accepted: bool) {
         owns.then(|| (saved.clone(), key.to_owned()))
     });
     if let Some((saved, key)) = target {
-        if accepted {
-            confirm_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
+        if let Some(failed) = rejection {
+            super::capture::reject_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id, failed);
         } else {
-            super::capture::reject_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
+            confirm_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
         }
     }
     s.workspace = Some(ui);
 }
 
 pub fn confirm_unconfirmed(s: &mut State, attempt_id: &str) {
-    settle_active_prompt(s, attempt_id, true);
+    settle_active_prompt(s, attempt_id, None);
 }
 
-pub fn reject_unconfirmed(s: &mut State, attempt_id: &str) {
-    settle_active_prompt(s, attempt_id, false);
+pub fn reject_unconfirmed(s: &mut State, attempt_id: &str, failed: bool) {
+    settle_active_prompt(s, attempt_id, Some(failed));
 }

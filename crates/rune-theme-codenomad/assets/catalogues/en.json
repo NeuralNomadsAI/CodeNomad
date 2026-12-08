@@ -1877,6 +1877,8 @@
   "promptInput.send.ariaLabel": "Send message",
   "promptInput.send.errorFallback": "Failed to send message",
   "promptInput.send.errorTitle": "Send failed",
+  "promptInput.send.keepDraft": "Keep as draft",
+  "promptInput.send.keepDraftWarning": "The original message may still arrive or may have run. Check the conversation before sending again.",
   "promptInput.send.queueAriaLabel": "Queue message",
   "promptInput.skills.empty": "No skills available in this directory.",
   "promptInput.skills.error": "Unable to load skills. Close and reopen to retry.",

@@ -1,86 +1,58 @@
-//! Exact prompt settlement, independent of the scrolling transcript and active-session list.
+//! Positive prompt evidence, independent of the scrolling transcript.
 use crate::{
     Receiver, Sender, Wake,
     backend::{Backend, read_json_limited},
     history::valid_id,
-    runtime::{self, Instant},
-    transport::{Event, PromptOutcome, publish},
+    runtime,
+    transport::{Event, publish},
 };
-use serde_json::Value;
 use std::time::Duration;
 
 const READ_DEADLINE: Duration = Duration::from_secs(15);
-// A backend without the mutation marker can finish a detached proxy write for 60 seconds.
-const DETACHED_WRITE_DRAIN: Duration = Duration::from_secs(60);
+// A legal prompt may hold 20 MiB of files before base64 encoding, plus text and metadata.
+const MESSAGE_WIRE_LIMIT: usize = 2 * crate::prompt::MAX_BODY_BYTES;
 
-fn idle_session(backend: &Backend, session: &Value) -> bool {
-    let time = &session["time"];
-    let location = &session["location"];
-    session["id"] == backend.session
-        && location.get("workspaceID").is_none()
-        && backend.session_directory.as_deref().is_none_or(|bound| {
-            location["directory"]
-                .as_str()
-                .is_some_and(|seen| crate::server_path::same(bound, seen))
-        })
-        && match (time["busy"].as_u64(), time["idle"].as_u64()) {
-            (Some(busy), Some(idle)) => idle >= busy,
-            (None, _) => time["busy"].is_null() && time["created"].as_u64().is_some(),
-            _ => false,
+async fn observe(backend: &Backend, id: &str) -> bool {
+    let inbox = async {
+        if backend
+            .session_inbox()
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|items| items.iter().any(|item| item.id == id))
+        {
+            return true;
         }
-}
-
-async fn observe(backend: &Backend, id: &str, drained: bool) -> Option<PromptOutcome> {
-    let settled = |(session, pending): &(Value, Option<bool>)| {
-        idle_session(backend, session) && !pending.unwrap_or(!drained)
+        std::future::pending().await
     };
-    let before = backend.read_activity_session(true).await.ok();
-    let inbox = backend.session_inbox().await.ok().flatten();
-    if inbox
-        .as_ref()
-        .is_some_and(|items| items.iter().any(|item| item.id == id))
-    {
-        return Some(PromptOutcome::Confirmed(id.into()));
-    }
-
-    // Read the inbox first: an item delivered between these reads can still be found in history.
-    let response = backend
-        .client
-        .get(format!(
-            "{}workspaces/{}/instance/api/session/{}/message/{id}",
-            backend.base, backend.workspace, backend.session,
-        ))
-        .send()
+    let message = async {
+        let evidence = async {
+            let response = backend
+                .client
+                .get(format!(
+                    "{}workspaces/{}/instance/api/session/{}/message/{id}",
+                    backend.base, backend.workspace, backend.session,
+                ))
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?;
+            read_json_limited(response, MESSAGE_WIRE_LIMIT).await.ok()
+        }
+        .await;
+        if evidence.as_ref().is_some_and(|body| {
+            let row = body.get("data").unwrap_or(body);
+            row["type"] == "user" && row["id"] == id
+        }) {
+            return true;
+        }
+        std::future::pending().await
+    };
+    // Both reads can confirm independently. Absence can also mean pre-dispatch or a committed revert.
+    runtime::timeout(READ_DEADLINE, futures_lite::future::or(inbox, message))
         .await
-        .ok()?;
-    let status = response.status();
-    let body = read_json_limited(response, crate::history::MAX_BYTES)
-        .await
-        .ok()?;
-    let row = body.get("data").unwrap_or(&body);
-    if status.is_success() && row["type"] == "user" && row["id"] == id {
-        return Some(PromptOutcome::Confirmed(id.into()));
-    }
-    if status.as_u16() != 404
-        || row["_tag"] != "MessageNotFoundError"
-        || row["sessionID"] != backend.session
-        || row["messageID"] != id
-        || inbox.is_none()
-    {
-        return None;
-    }
-    let (before, _) = before.filter(settled)?;
-    let (after, _) = backend
-        .read_activity_session(true)
-        .await
-        .ok()
-        .filter(settled)?;
-    // A turn or placement change between the reads invalidates the combined absence proof.
-    (before["time"] == after["time"]
-        && before["location"] == after["location"]
-        && before["projectID"] == after["projectID"]
-        && before["revert"] == after["revert"])
-        .then_some(PromptOutcome::Rejected)
+        .unwrap_or(false)
 }
 
 pub(super) fn watch(
@@ -97,31 +69,16 @@ pub(super) fn watch(
     let (backend, out, wake, cancel) = (backend.clone(), out.clone(), wake.clone(), cancel.clone());
     runtime::spawn(async move {
         let check = async {
-            let started = Instant::now();
             let mut delay = Duration::from_secs(1);
-            while !attempts.is_empty() {
+            for _ in 0..4 {
                 let mut unresolved = Vec::new();
                 for id in attempts {
                     if backend.client.server_identity_mismatch() {
                         return;
                     }
                     let fence = backend.history_fence();
-                    let drained = started.elapsed() >= DETACHED_WRITE_DRAIN;
-                    if fence.is_current()
-                        && let Some(Some(outcome)) =
-                            runtime::timeout(READ_DEADLINE, observe(&backend, &id, drained)).await
-                        && fence.is_current()
-                    {
-                        if !publish(
-                            &out,
-                            &wake,
-                            Event::PromptAcknowledged {
-                                attempted: id,
-                                outcome,
-                            },
-                        )
-                        .await
-                        {
+                    if fence.is_current() && observe(&backend, &id).await && fence.is_current() {
+                        if !publish(&out, &wake, Event::PromptObserved { id }).await {
                             return;
                         }
                     } else {
@@ -129,10 +86,11 @@ pub(super) fn watch(
                     }
                 }
                 attempts = unresolved;
-                if !attempts.is_empty() {
-                    runtime::sleep(delay).await;
-                    delay = (delay * 2).min(Duration::from_secs(8));
+                if attempts.is_empty() {
+                    break;
                 }
+                runtime::sleep(delay).await;
+                delay *= 2;
             }
         };
         let _ = runtime::until_closed(

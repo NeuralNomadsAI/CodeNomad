@@ -8,6 +8,51 @@ use crate::{
 use rune::{Env, Runtime, edit::TextEdit};
 
 #[test]
+fn keeping_an_unconfirmed_draft_rolls_back_only_optimistic_streaming() {
+    for native_running in [false, true] {
+        let (sender, receiver) = codenomad_client::bounded(1);
+        let (out, incoming) = codenomad_client::bounded(4);
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.commands = Some(sender);
+        s.incoming = Some(incoming);
+        s.draft = TextEdit::new("keep this");
+        let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| send(s, tx, false));
+        let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+            panic!("expected prompt");
+        };
+        let id = prompt.id.unwrap();
+        acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
+        if native_running {
+            out.try_send(crate::transport::Event::ObservedRunning {
+                running: true,
+                version: 1,
+            })
+            .unwrap();
+            crate::chat::events::poll_chat(&mut rt.state, 8);
+        }
+        assert!(rt.state.phase == Phase::Streaming);
+        rt.frame(0.0);
+        for key in ["composer-keep-unconfirmed-draft", "file-decision-confirm"] {
+            let (x, y) = rt.find(key).expect(key);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+        }
+        assert!(if native_running {
+            rt.state.phase == Phase::Streaming
+        } else {
+            rt.state.phase == Phase::Ready
+        });
+        assert!(rt.state.composer.unconfirmed_id().is_none());
+        assert_eq!(rt.state.draft.text, "keep this");
+        assert!(can_send(&rt.state));
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
 fn missing_receipt_cannot_replay_and_only_original_native_id_releases_it() {
     let (sender, receiver) = codenomad_client::bounded(1);
     let mut s = crate::init();

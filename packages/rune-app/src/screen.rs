@@ -92,6 +92,7 @@ impl State {
         self.composer.agent_search = TextEdit::new("");
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
+        self.composer.keep_draft_confirm = None;
         if let Some(a) = self.agent.as_mut() {
             a.picker = false;
         }

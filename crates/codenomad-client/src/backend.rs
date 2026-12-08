@@ -799,10 +799,7 @@ impl Backend {
         }
         Ok(crate::prompt::Acknowledgement { id: id.into() })
     }
-    pub(crate) async fn read_activity_session(
-        &self,
-        check_placement: bool,
-    ) -> Result<(Value, Option<bool>)> {
+    async fn read_activity_session(&self, check_placement: bool) -> Result<Value> {
         let mut request = self.client.get(format!(
             "{}workspaces/{}/instance/api/session/{}",
             self.base, self.workspace, self.session
@@ -819,11 +816,7 @@ impl Backend {
             return Err("session activity unavailable".into());
         }
         let mut state = read_json(response.error_for_status()?).await?;
-        let pending = state["mutationPending"].as_bool();
-        Ok((
-            state.get_mut("data").map(Value::take).unwrap_or(state),
-            pending,
-        ))
+        Ok(state.get_mut("data").map(Value::take).unwrap_or(state))
     }
 
     fn apply_running(page: &mut Page, native: &Value) {
@@ -833,7 +826,7 @@ impl Backend {
     }
 
     pub(crate) async fn read_running(&self, page: &mut Page) -> Result<()> {
-        Self::apply_running(page, &self.read_activity_session(false).await?.0);
+        Self::apply_running(page, &self.read_activity_session(false).await?);
         Ok(())
     }
     pub async fn restore(&self, first: Option<&str>) -> Result<Page> {
@@ -951,7 +944,7 @@ impl Backend {
     }
 
     async fn check_cold_placement(&self) -> Result<Value> {
-        let (native, _) = self.read_activity_session(true).await?;
+        let native = self.read_activity_session(true).await?;
         let location = &native["location"];
         if native["id"] != self.session
             || location.get("workspaceID").is_some()
