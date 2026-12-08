@@ -37,6 +37,8 @@ See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings)
 - **Missions (`packages/rune-app/src/settings/missions/`)**: resolves the active qualified project's selected catalog Location before its opened root folder (`catalog.rs`, `defaults.rs`, `depth.rs`, `library.rs`, `pickers.rs`).
 - **Configuration files (`packages/rune-app/src/settings/config_files.rs`, `config_files/syntax.rs`)**: selects only IDs present in the server catalogue and preserves dirty-discard confirmation.
 - **Stats (`packages/rune-app/src/settings/stats.rs`, `stats/{dates,view}.rs`)**: queries the mounted project backend with its raw workspace ID, cancels owned reads on attachment change or hidden Web document, and revalidates on return.
+  `npm run test:native:service-usage -- <isolated-cli>` checks service-wide totals with
+  independent projects, a linked checkout and an independent clone. See the [Rust fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures).
 - **Info, Updates, Support and Bug Report (`packages/rune-app/src/settings/info.rs`, `info/diagnostics.rs`, `crates/codenomad-client/src/settings/info.rs`)**:
   - Update feeds support `stable`, `preview`, and `alpha` (`platform/updater.rs`).
   - **Support CodeNomad** opens `helpUrl(locale, "sponsor")` externally; funding channels live only on the help site (`docs/help/funding.json`), never in app code.
