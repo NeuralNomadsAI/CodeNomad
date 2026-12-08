@@ -19,40 +19,37 @@ La inspección descarga/revalida el paquete seleccionado; no ejecuta el código 
 
 La instalación no necesita reiniciar OpenCode y nunca concede activación automáticamente.
 
-## Paquetes Rune y migración desde HTML {#rune}
+## Paquetes Rune {#rune}
 
-Las extensiones de panel se ejecutan de forma nativa como paquetes JavaScript/TypeScript (`manifest.json` e `init.js`/`init.ts`/`init.jsx`/`init.tsx`, además de módulos opcionales) en las aplicaciones de escritorio y móvil. Los ZIP locales funcionan sin el catálogo en línea: elige **Instalar desde ZIP…**, revisa los permisos, confirma que confías en el paquete y elige **Instalar desactivada**. Puedes instalar una extensión Rune desde un navegador y activarla en la aplicación de escritorio o móvil.
-
-Si este perfil de servidor conserva una extensión HTML (`panel.html`) con un equivalente Rune en el catálogo, elige **Instalar la versión Rune…** para revisarlo. Si no hay equivalente, se muestra **Sin versión Rune**. Las extensiones HTML existentes, sus ajustes y sus notas permanecen intactos.
+Instala un paquete Rune del catálogo en línea o de un ZIP de confianza en **Personalizar panel derecho**, tanto en el navegador como en una aplicación nativa. Las pestañas de extensiones, incluida **Design**, solo funcionan en aplicaciones nativas.
 
 ## Activar y comprender el ámbito {#activate-scope}
 
-1. Vuelve a la fila del complemento sobre la sección **Extensiones** en **Personalizar panel derecho**. Los complementos instalados desactivados permanecen en esa lista.
+1. En la aplicación nativa, busca la fila del complemento encima de **Extensiones** en **Personalizar panel derecho**. Los complementos instalados y desactivados siguen ahí.
 2. Marca su casilla para activarlo. Desmarca esa misma casilla para desactivarlo.
 
 La activación abarca todos los proyectos de la configuración, no una carpeta. En una conexión remota afecta al almacén de extensiones instaladas del servidor, no solo al dispositivo desde el que miras.
 
-Los datos de extensiones se guardan junto a la configuración de CodeNomad seleccionada (`panel-scripts.json`, además de `panel-extensions/` para datos migrados). Los perfiles de datos de escritorio separados **no** aíslan las extensiones cuando usan el mismo directorio de configuración. Consulta [Ventanas y datos de escritorio](desktop.md) para la distinción.
+Los paquetes de extensiones y su activación se guardan en `panel-scripts.json`, en el directorio de datos del servidor conectado. Los clientes que comparten ese directorio comparten la activación de extensiones. Consulta [Ventanas y datos de escritorio](desktop.md#data-profiles).
 
-**Restablecer** en personalización solo restaura la disposición integrada y no activa, desactiva ni desinstala extensiones.
+En la personalización, **Restablecer** restaura el diseño integrado y conserva la instalación y la activación de las extensiones.
 
 ## Reemplazar o eliminar {#replace-remove}
 
 1. Usa **Cambiar versión…** o inspecciona otro ZIP con el mismo ID para reemplazar un paquete instalado.
-2. Revisa el resumen y los permisos nuevos, confirma la confianza e instálalo desactivado.
+2. Revisa la nueva huella y los permisos, confirma la confianza e instala el paquete modificado.
 3. Reactívalo mediante la casilla normal solo después de decidir confiar en el reemplazo.
 4. Para desinstalar, usa **Eliminar…** y **Confirmar eliminación** tras revisar el objetivo.
 
-Cada reemplazo revoca la activación en todos los proyectos, incluso si la lista de permisos no cambia, y borra los ajustes guardados propios del panel. No hay actualizaciones silenciosas de extensiones, salvo una: un panel incluido en una integración de OpenCode activa sigue las actualizaciones de esa integración cuando la nueva versión es más reciente, viene de la misma integración, autor y repositorio, y no pide ningún permiso nuevo; a diferencia de un reemplazo manual, conserva su activación (activa o no). Eliminar borra el paquete, sus ajustes de activación y sus ajustes de panel guardados, no sesiones de OpenCode ni archivos del proyecto. Para recuperarte de código no deseado, desactívalo primero; reinstala solo un paquete verificado de confianza.
+El reemplazo manual por un paquete con bytes distintos lo desactiva en todos los proyectos y conserva sus ajustes de panel. Reinstalar bytes idénticos deja intacto el registro, incluida la activación. Un panel distribuido con una integración activa de OpenCode sigue sus actualizaciones si la versión es más nueva, procede de la misma integración, autor y repositorio y no pide permisos nuevos; mantiene la activación y los ajustes. Al quitarlo se borran el paquete, la activación y los ajustes. Si el código no es deseado, desactívalo primero y reinstala solo un paquete verificado y de confianza.
 
 ## Contexto, consentimiento de recursos y límites del aislamiento {#permissions-sandbox}
 
+Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisión enumera cada permiso adicional solicitado. Al activar se conceden juntos los permisos declarados; un reemplazo manual exige otra revisión. **Design** usa la API 1 con permisos adicionales de imágenes, editor, agente y ajustes del panel.
+
 | Contrato | Qué permite la activación |
 | --- | --- |
-| API 1 / `session.context` | Identificador de sesión actual (o ninguno), idioma y apariencia de la interfaz. Sin texto de transcripción ni acceso al sistema de archivos. |
-| API 2 / `session.assets.read` más contexto | Permiso revisado explícitamente para enumerar metadatos acotados de imágenes/adjuntos de resultados de herramientas de la sesión actual y leer bytes incrustados compatibles. No es acceso general a transcripciones, archivos o URL. |
-| API 3 / `repository.workItems.read` más contexto | Permiso revisado explícitamente para listar páginas limitadas de issues y pull requests del repositorio del proyecto en GitHub, GitLab o Gitea/Forgejo, y abrir uno en el navegador. No es acceso a archivos, credenciales ni a la red en general. |
-| API 4 / contexto más uno o varios de los permisos siguientes | La revisión muestra una frase por permiso declarado; la activación los concede todos juntos y un reemplazo los revoca todos. |
+| `session.context` | Identificador de la sesión actual, si existe, idioma de la interfaz y aspecto. |
 | `session.images.read` | Leer las imágenes devueltas por la herramienta read en la conversación mostrada, con el estado de generación y el linaje cuando puedan verificarse. |
 | `session.images.prompts` (requiere `session.images.read`) | Leer el prompt y el modelo de cada imagen generada en la conversación Design del proyecto. |
 | `composer.prefill` | Añadir texto al editor de mensajes de la conversación mostrada. Nunca envía un mensaje. |
@@ -69,7 +66,9 @@ Las extensiones de panel Rune activas pueden sacarse del panel derecho con **Sep
 
 El acceso a recursos sigue al anfitrión/sesión montado actualmente, no a una sesión elegida por el autor. Cambiar de sesión, desconectar o revocar el consentimiento invalida el acceso anterior.
 
-Una extensión con `session.images.prompts` puede leer los prompts escritos por ti o por el agente para imágenes en una conversación Design, y podría transmitirlos pese al aislamiento, así que concédelo solo a autores a quienes se los confiarías. El texto añadido por `composer.prefill` permanece en el editor de mensajes hasta que lo edites o selecciones **Enviar mensaje**; nunca empieza con un comando, nunca termina con una mención `@` abierta y cita las rutas de imágenes como texto sin formato. Deshacer con Ctrl+Z (Cmd+Z en macOS) en el editor de mensajes no lo elimina. Los ajustes de panel guardados pertenecen a este perfil de CodeNomad, como máximo 4 KiB por extensión; desactivar una extensión los conserva. Las notas guardadas con `panel.notes` también pertenecen a este perfil, archivadas por proyecto: los worktrees de un mismo repositorio las comparten, y también sus clones cuyo remoto apunta al mismo repositorio alojado. Desactivar o reemplazar la extensión las conserva, quitarla las elimina. Como la memoria del agente, las notas necesitan Git para identificar su proyecto.
+Una extensión con `session.images.prompts` puede leer los prompts escritos por ti o por el agente para imágenes en una conversación Design, y podría transmitirlos pese al aislamiento, así que concédelo solo a autores a quienes se los confiarías. El texto añadido por `composer.prefill` permanece en el editor de mensajes hasta que lo edites o selecciones **Enviar mensaje**; nunca empieza con un comando, nunca termina con una mención `@` abierta y cita las rutas de imágenes como texto sin formato. El texto prerrellenado permanece en el cuadro de mensaje al pulsar Ctrl+Z (Cmd+Z en macOS).
+
+Los ajustes de panel (hasta 4 KiB por extensión) y `panel.notes` se guardan en el directorio de datos del servidor conectado. Las notas se archivan por proyecto: los worktrees y clones que apuntan al mismo repositorio Git alojado las comparten. Desactivar o reemplazar la extensión conserva los ajustes y las notas; quitarla los borra. Las notas necesitan Git para identificar su proyecto.
 
 Los elementos provienen del remoto `upstream` de la carpeta del proyecto o, si no existe, de `origin`. CodeNomad los lee con la CLI de GitHub, GitLab o Gitea en la que ya iniciaste sesión (`gh`, `glab`, `tea`), o de forma anónima en repositorios públicos, y no guarda ningún token; la extensión solo ve el nombre del repositorio y los elementos. La lectura anónima cubre github.com, gitlab.com, codeberg.org y gitea.com; una forja autoalojada solo se lee mediante su CLI con sesión iniciada en ella. Abrir un elemento pide a CodeNomad que abra su página en la misma forja en tu navegador, como máximo una vez por segundo; la extensión no puede abrir otras direcciones.
 
@@ -84,7 +83,7 @@ El aislamiento no es aislamiento de proceso/CPU ni una promesa de que el código
 La extensión **Design** es una mesa de luz para las imágenes que creas con el agente Design de CodeNomad en la **conversación Design** de un proyecto. Muestra las imágenes, prepara solicitudes en el cuadro de mensaje y deja cada generación a los mensajes que tú envías.
 
 1. Conecta un proveedor que ofrezca un modelo de imagen. La generación de imágenes está activada salvo que se haya desactivado en **Configuración → Proveedores → Imágenes** ([Generación y almacenamiento de imágenes](providers.md#images)).
-2. En **Personalizar panel derecho → Extensiones**, instala **Design** desde el catálogo ([Revisar e instalar desactivada](#install)) después de revisar sus permisos ([Contexto, consentimiento de recursos y límites del aislamiento](#permissions-sandbox)) y marca su casilla ([Activar y comprender el ámbito](#activate-scope)).
+2. En la aplicación nativa, abre **Personalizar panel derecho → Extensiones**. Revisa e [instala **Design**](#install), luego [marca su casilla](#activate-scope).
 3. Abre el panel **Design** y elige **Abrir la conversación Design**.
 
 Mientras la extensión está activada, CodeNomad añade a OpenCode su agente Design y sus habilidades de imagen. Tu propio agente `design` y tus propias habilidades `design-*` siempre tienen prioridad; cuando aportas tu propio agente `design`, el panel muestra **Se usa tu propio agente Design.**

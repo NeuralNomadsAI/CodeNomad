@@ -19,40 +19,37 @@ Inspection downloads/revalidates the selected package; author code is not execut
 
 Installation needs no OpenCode restart and never grants activation automatically.
 
-## Rune packages and HTML migration {#rune}
+## Rune packages {#rune}
 
-Panel extensions run natively as JavaScript/TypeScript packages (`manifest.json` and `init.js`/`init.ts`/`init.jsx`/`init.tsx`, plus optional companion modules) in the desktop and mobile apps. Local ZIPs work without the online catalogue: choose **Install from ZIP…**, review permissions, acknowledge trust and choose **Install disabled**. You can install a Rune extension from a browser and activate it in the desktop or mobile app.
-
-If this server profile holds an HTML (`panel.html`) extension and a Rune counterpart is listed in the catalogue, choose **Install Rune version…** and review it. **No Rune version** appears when the catalogue has no counterpart. Existing HTML extensions, saved settings and notes stay untouched.
+Install a Rune package from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app. Extension tabs, including **Design**, run only in native apps.
 
 ## Activate and understand the scope {#activate-scope}
 
-1. Return to the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
+1. In a native app, find the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
 2. Select its checkbox to activate it. Clear that same checkbox to disable it.
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
 
-Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`, plus `panel-extensions/` for migrated data). Separate desktop data profiles do **not** isolate extensions when those profiles use the same configuration directory. See [Desktop windows and data](desktop.md) for the distinction.
+Extension packages and activation are stored in `panel-scripts.json` in the connected backend’s data directory. Clients sharing that directory share extension activation. See [Desktop windows and data](desktop.md#data-profiles).
 
-**Reset** in customization only restores built-in layout and does not enable, disable or uninstall extensions.
+**Reset** in customization restores the built-in layout and preserves extension installation and activation.
 
 ## Replace or remove {#replace-remove}
 
 1. Use **Change version…** or inspect another ZIP with the same ID to replace an installed package.
-2. Review the new digest and permissions, acknowledge trust, then install it disabled.
+2. Review the new digest and permissions, acknowledge trust, then install the changed package.
 3. Reactivate through the normal checkbox only after deciding to trust the replacement.
 4. To uninstall, use **Remove…** and **Confirm removal** after reviewing the target.
 
-Every replacement revokes activation across all projects, even if the permission list is unchanged, and clears the panel's own saved settings. There are no silent extension updates, except one: a panel shipped by an active OpenCode integration follows that integration's updates when the new version is newer, comes from the same integration, author and repository, and asks for no new permission; unlike a manual replacement, it keeps its activation (on or off). Removal deletes the package, its activation settings and its saved panel settings, not OpenCode sessions or project files. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
+A manual replacement with different bytes disables the package across all projects and keeps its saved panel settings. Reinstalling identical bytes leaves the installed record unchanged, including activation. A panel shipped by an active OpenCode integration follows that integration’s updates when the version is newer, comes from the same integration, author and repository, and asks for no new permission; it keeps its activation and saved settings. Removal deletes the package, its activation settings and its saved panel settings. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
 
 ## Context, asset consent and sandbox limits {#permissions-sandbox}
 
+Rune packages use `apiVersion: 1` and declare `session.context`. The review lists each additional permission the package requests. Activation grants the declared permissions together; manual replacement requires a new review. **Design** uses API 1 with additional image, composer, agent and panel settings permissions.
+
 | Contract | What activation permits |
 | --- | --- |
-| API 1 / `session.context` | Current session identifier (or none), interface language and appearance. No transcript text or filesystem access. |
-| API 2 / `session.assets.read` plus context | Explicitly reviewed permission to list bounded current-session tool-result image/attachment metadata and read supported embedded bytes. It is not general transcript, file or URL access. |
-| API 3 / `repository.workItems.read` plus context | Explicitly reviewed permission to list bounded pages of the project repository's issues and pull requests on GitHub, GitLab or Gitea/Forgejo, and to open one of them in the browser. It is not file, credential or general network access. |
-| API 4 / context plus one or more of the permissions below | The review lists one sentence per declared permission; activation grants all of them together, and a replacement revokes them all. |
+| `session.context` | Current session identifier (or none), interface language and appearance. |
 | `session.images.read` | Read the images returned by the read tool in the displayed conversation, with generation status and lineage when they can be verified. |
 | `session.images.prompts` (needs `session.images.read`) | Read the prompt and model of each image generated in the project's Design conversation. |
 | `composer.prefill` | Add text to the message box of the displayed conversation. It never sends a message. |
@@ -69,7 +66,9 @@ Active Rune panel extensions can be moved out of the right panel with **Detach t
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 
-An extension with `session.images.prompts` can read the prompts you or the agent wrote for images in an Design conversation, and could pass them on despite the sandbox, so grant it only to authors you trust with them. Text added by `composer.prefill` stays in the message box until you edit it or select **Send message**; it never starts with a command, never ends with an open `@` mention, and cites image paths as plain text. Undoing with Ctrl+Z (Cmd+Z on macOS) in the message box does not remove it. Saved panel settings belong to this CodeNomad profile, at most 4 KiB per extension; disabling an extension keeps them. Notes kept with `panel.notes` also belong to this profile, filed by project: the worktrees of one repository share them, and so do its clones whose remote is the same hosted repository. Disabling or replacing the extension keeps them, removing it deletes them. Like agent memory, notes need Git to identify their project.
+An extension with `session.images.prompts` can read the prompts you or the agent wrote for images in a Design conversation, and could pass them on despite the sandbox, so grant it only to authors you trust with them. Text added by `composer.prefill` stays in the message box until you edit it or select **Send message**; it never starts with a command, never ends with an open `@` mention, and cites image paths as plain text. Prefilled text stays in the message box through Ctrl+Z (Cmd+Z on macOS).
+
+Panel settings (up to 4 KiB per extension) and `panel.notes` are saved in the connected backend’s data directory. Notes are filed by project: worktrees and clones with the same hosted Git repository share them. Disabling or replacing the extension keeps settings and notes; removing it deletes them. Notes need Git to identify their project.
 
 Work items come from the project folder's `upstream` remote, else `origin`. CodeNomad reads them with the GitHub, GitLab or Gitea CLI you already signed in to (`gh`, `glab`, `tea`), or anonymously for public repositories, and stores no token; the extension sees only the repository name and the items. Anonymous reads cover github.com, gitlab.com, codeberg.org and gitea.com; a self-hosted forge is read only through its CLI signed in to it. Opening an item asks CodeNomad to open that item's page on the same forge in your browser, at most once a second; the extension cannot open other addresses.
 
@@ -84,7 +83,7 @@ The sandbox is not process/CPU isolation or a promise that approved code is harm
 The **Design** extension is a light table for the images you create with CodeNomad's Design agent in a project's **Design conversation**. It shows the images, prepares requests in the message box and leaves every generation to the messages you send.
 
 1. Connect a provider that offers an image model. Image generation is on unless it was turned off in **Settings → Providers → Images** ([Image generation and storage](providers.md#images)).
-2. In **Customize right panel → Extensions**, install **Design** from the catalogue ([Review and install disabled](#install)) after reviewing its permissions ([Context, asset consent and sandbox limits](#permissions-sandbox)), then select its checkbox ([Activate and understand the scope](#activate-scope)).
+2. In a native app, open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
 3. Open the **Design** panel and choose **Open the Design conversation**.
 
 While the extension is enabled, CodeNomad adds its Design agent and image skills to OpenCode. Your own `design` agent and your own `design-*` skills always take precedence; when you supply your own `design` agent, the panel shows **Your own Design agent is used.**

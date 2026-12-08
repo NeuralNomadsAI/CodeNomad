@@ -42,11 +42,11 @@ Responde en el panel de interrupciones, que se abre al seleccionar la misión o 
 
 El coordinador tiene instrucciones de publicar un informe de situación tras su plan inicial, tras cada tarea que cierra, cada vez que empieza a esperarte y antes de su informe final; consulta [Informes de situación y solicitudes de actualización](missions.md#briefings).
 
-El informe final indica lo entregado, lo que queda y lo que requiere tu decisión. Una misión única solo termina como completada: cuando nada puede avanzar sin ti, el coordinador te pregunta y espera en lugar de fallar, y solo tú detienes una misión. Una pasada programada también puede terminar como fallida.
+El informe final indica el resultado, lo pendiente y las decisiones que necesitas tomar. Para una misión única marca su finalización; si tu respuesta es necesaria, el coordinador pregunta y espera. Una ejecución programada también puede fallar. Consulta los [controles de misión](missions.md#controls-recovery).
 
 ### Lo que CodeNomad comprueba en cada misión {#common-checks}
 
-- Cada tarea solicita el agente y el modelo elegidos para su rol al crear la misión, salvo que el coordinador indique otro del catálogo del proyecto.
+- Cada tarea solicita el agente y el modelo elegidos para su rol al crear la misión, salvo que el coordinador indique otro del catálogo del proyecto. Para las dos ejecuciones de comparación, el modelo y el nivel de **Razonamiento** elegidos son fijos.
 
 ## Misión flexible {#custom}
 
@@ -147,7 +147,7 @@ Los responsables nunca te preguntan; devuelven informes y preguntas listas al co
 
 Nunca escribe tu respuesta por sí mismo ni presenta su propia decisión como tuya. Dónde lees el resultado depende de **Sesiones de tareas**:
 
-- Con **Subagentes nativos**, cada pregunta del formulario resuelve una sola decisión y termina con la etiqueta de esa decisión, por ejemplo `[decision choose-seam 3fa9c21b]`. El resultado de la tarea de decisión lleva la etiqueta **Decisión del coordinador**, con su justificación y las indicaciones para revertirla que el coordinador haya dado, o **Tu respuesta**; [Preguntas y decisiones](missions.md#questions) describe ambas etiquetas.
+- Con **Subagentes nativos**, cada pregunta del formulario resuelve una decisión y termina con su etiqueta, por ejemplo `[decision choose-seam 3fa9c21b]`. Selecciona la tarea de decisión para leer su resultado y **Resumen**. Consulta [Preguntas y decisiones](missions.md#questions).
 - Con **Sesiones independientes**, el coordinador registra cada resultado en las **Notas**, indicando si decidió él o tú.
 
 ### Lo que CodeNomad comprueba {#wayfinder-checks}
@@ -162,7 +162,7 @@ Obtienes un mapa: el destino, decisiones registradas con quién las tomó, halla
 
 - Exploración planifica; no construye el destino. Usa otro guion, o la misión de seguimiento preparada, para implementar.
 - Responde en el panel de interrupciones que se abre desde la fila roja, no en el chat: solo una respuesta dada en el panel de interrupciones cuenta como tuya.
-- Con **Subagentes nativos**, lee los resultados con la etiqueta **Decisión del coordinador**; con **Sesiones independientes**, lee los resultados en las **Notas**. Para cambiar una decisión, escribe al coordinador desde **Abrir conversación**.
+- Con **Subagentes nativos**, lee **Resumen** o **Nota del coordinador** de la tarea de decisión; con **Sesiones independientes**, lee los resultados en **Notas**. Para cambiar una decisión, escribe al coordinador desde **Abrir conversación**.
 - Un destino formulado de forma vaga deja la mayor parte del mapa en la niebla.
 
 ## Entrega de producto {#delivery}

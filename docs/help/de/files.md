@@ -28,13 +28,13 @@ Workspace-Dateien mit `.html` oder `.htm` öffnen sich als gerenderte Vorschau. 
 1. Öffnen Sie eine Textdatei im Arbeitsbereich mit ihrer Augenaktion.
 2. Wählen Sie für Markdown **Quellcode anzeigen** zum Bearbeiten oder **Markdown-Vorschau** zum Lesen der Darstellung.
 3. Bearbeiten Sie und wählen Sie **Speichern** oder drücken Sie **Ctrl/Cmd+S**, während der Editor fokussiert ist. Ändern oder löschen Sie **Datei speichern** unter [Tastenkürzel](shortcuts.md).
+4. Wurde die Datei extern geändert, prüfen Sie die Überschreibbestätigung; wählen Sie **Abbrechen**, um den Entwurf ohne Überschreiben dieser Änderung zu behalten.
 
 Wenn die Desktop-App ein Wiederherstellungsfenster für Entwürfe öffnet, sichern Sie die aufgeführten Änderungen vor dem Schließen mit **Kopieren**.
-4. Wurde die Datei extern geändert, prüfen Sie die Überschreibbestätigung; wählen Sie **Abbrechen**, um den Entwurf ohne Überschreiben dieser Änderung zu behalten.
 
 Speichern schreibt die tatsächliche Datei im durchsuchten Checkout einschließlich eines verknüpften Worktrees; es sendet keinen Prompt und staged/committet die Änderung nicht. Der Konfliktdialog lautet **Die Datei wurde vom Agenten geändert. Die Änderungen des Agenten überschreiben?**; behandeln Sie Änderungen jedes externen Schreibers mit derselben Sorgfalt. Beim Speichern wird die Dateiversion vor dem Ersetzen geprüft; wird dabei eine Änderung erkannt, wird das Speichern abgelehnt und Ihr Entwurf bleibt erhalten, sodass Sie **Aktualisieren** oder erneut **Speichern** können.
 
-Wenn **Vorherigen Zustand wiederherstellen** aktiviert ist, öffnen Sie nach einem Neustart dieselbe Datei im selben Projekt und Worktree, um Ihren Entwurf wiederherzustellen. Hat sich die Datei auf dem Datenträger geändert, behält CodeNomad den Entwurf und weist auf den Konflikt hin. Das Original ändert sich nur beim ausdrücklichen Speichern. Jedes Desktop-Profil behält bis zu 32 Entwürfe mit insgesamt höchstens 256 KiB. Bleibt das Fenster offen, weil ein Entwurf nicht gesichert werden konnte, speichern oder kopieren Sie Ihre Änderungen vor dem Verwerfen. **Aktualisieren** fragt nach, bevor ein Entwurf verworfen wird.
+Wenn **Vorherigen Zustand wiederherstellen** aktiviert ist, öffnen Sie nach einem Neustart dieselbe Datei im selben Projekt und Worktree, um Ihren Entwurf wiederherzustellen. Hat sich die Datei auf dem Datenträger geändert, behält CodeNomad den Entwurf und weist auf den Konflikt hin. Das Original ändert sich nur beim ausdrücklichen Speichern. Jedes Desktop-Fenster behält bis zu 32 Dateientwürfe mit insgesamt höchstens 256 KiB. Bleibt das Fenster offen, weil ein Entwurf nicht gesichert werden konnte, speichern oder kopieren Sie Ihre Änderungen vor dem Verwerfen. **Aktualisieren** fragt nach, bevor ein Entwurf verworfen wird.
 
 Das Schließen der Leseansicht über die abschließende Schließen-Schaltfläche führt zur Unterhaltung zurück; das Eingabefeld bleibt darunter verfügbar. Wird die Seitenleiste mit **Rechte Seitenleiste** ausgeblendet oder ist das Fenster zu schmal für sie, bleibt die Leseansicht mit der frei gewordenen Breite geöffnet; erneutes Einblenden lässt sie unverändert. Ein Sitzungs-/Worktree-Wechsel leert die ausgewählte Leseansicht und garantiert kein Speichern ihres Entwurfs. Eine Browser-Vorschau ersetzt die Leseansicht; eine Datei zu öffnen setzt diese Ansicht auf Chat-Modus zurück.
 
@@ -85,7 +85,7 @@ Jeder Worktree behält seinen eigenen Entwurf für die Commit-Nachricht. Beim Ve
 2. Verwenden Sie **Geladene Commits filtern…** für die geladene Menge oder **Ältere Commits laden** für eine weitere Seite.
 3. Öffnen Sie eine geänderte Datei mit ihrer Augenaktion.
 
-Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit (oder einer leeren Basis beim Stamm-Commit). Er wechselt weder HEAD noch verschiebt er Sitzungen. Geladene Commits zu filtern ist keine serverweite Git-Log-Suche. Aktualisieren Sie nach neuen Commits, um vom aktuellen Verlauf auszugehen; vorhandene Seitennavigation behält ihren anfänglichen Verlaufsschnappschuss.
+Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit oder einer leeren Basis beim Wurzel-Commit. HEAD und Sitzungszuordnung bleiben erhalten. Der Filter durchsucht die bereits geladenen Commits. Aktualisieren Sie nach neuen Commits, um vom aktuellen Verlauf auszugehen; bestehende Seiten behalten ihren Ausgangspunkt.
 
 ## Leerraum und Zeilenenden {#whitespace-line-endings}
 
@@ -95,9 +95,9 @@ Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit (oder eine
 
 Die Einstellung ist standardmäßig aktiviert. Sie blendet hauptsächlich passende nicht gestagte Änderungen verfolgter Textdateien aus der Änderungsliste, Zählung, Auswahl, Sammel-Staging und Ziehaktionen aus. Ausgeblendete Dateien bleiben ungestagt. Gestagte Dateien bleiben sichtbar, ebenso nicht verfolgte, hinzugefügte/gelöschte/umbenannte und binäre Dateien.
 
-Gits Listenerkennung kann inneren Leerraum, reine CRLF-Änderungen und hinzugefügte/entfernte abschließende Zeilenumbrüche ignorieren. Der Leerraumvergleich in der Diff-Leseansicht ist enger: Einrückung und abschließende Leerzeichen/Tabulatoren, nicht sämtlicher innerer Leerraum. Stagen und Committen arbeiten unabhängig von der Anzeigeeinstellung immer mit dem exakten Inhalt.
+Gits Listenerkennung kann innere Leerzeichen, reine CRLF-Änderungen und hinzugefügte oder entfernte abschließende Zeilenumbrüche ignorieren. Bei aktiviertem **Reine Leerraumänderungen ausblenden** ignoriert der Diff-Betrachter Einrückungen und nachgestellte Leerzeichen oder Tabs. Ist die Option aus, vergleicht Rune die ungekürzten Zeilen: Wird ein nachgestelltes Leerzeichen durch einen Tab ersetzt, markiert Rune die Zeile als geändert. Staging und Commit verwenden unabhängig von der Anzeige den tatsächlichen Inhalt.
 
-Unterschiede bei Zeilenenden und Byte-Order-Mark können statt hervorgehobener Zeilen einen sachlichen Hinweis erzeugen. Das Deaktivieren der Einstellung kann den Editor nicht dazu bringen, jede Zeilenende-/BOM-Änderung oder jeden gleich langen Austausch abschließenden Leerraums darzustellen. Ein optisch leerer Diff beweist keine identischen Bytes.
+Der Diff-Betrachter normalisiert Zeilenenden und entfernt vor dem Zeilenvergleich eine anfängliche Byte-Reihenfolge-Markierung, unabhängig von der Leerzeicheneinstellung. Haben sich nur diese Bytes geändert, zeigt Rune einen Hinweis statt hervorgehobener Zeilen. Prüfen Sie die Dateibytes, wenn es auf die genauen Unterschiede ankommt.
 
 ## Git initialisieren {#initialize-git}
 

@@ -35,12 +35,12 @@ With multiple saved credentials on a supported integration, **Auto-select accoun
 
 Only a full current account triggers switching; merely having a fuller alternative does not. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console and Claude may use an unknown-quota candidate unless a recent native quota failure marks it exhausted.
 
-This is **not in-flight failover**. It neither retries failed requests nor replays prompts, commands or mutations. It does not rotate environment connections, arbitrary providers, pay-as-you-go balances or external Claude Code logins.
+Automatic selection applies before dispatch and only to the eligible saved credentials above. After a failure, check the session's state before resending a prompt, command or other action.
 
 ## Model visibility, favorites and Thinking {#models}
 
 1. Choose **Manage models** beside a model provider.
-2. Search by name/ID and change visibility; **Show all** and **Hide all** affect that provider's selector list. Drag across the checkboxes to change several models at once.
+2. Search by name or ID and toggle each model with its checkbox. **Show all** and **Hide all** change visibility for the provider's entire selector list.
 3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
 4. Use **Thinking** in the composer for variants the selected model exposes.
 
@@ -84,7 +84,7 @@ For an expired OpenCode Go key, create a replacement in [OpenCode Console](https
 
 Supply a current Cursor access token through the variables below. Enterprise reads require permission to read that team's dashboard data; the [Admin API](https://cursor.com/docs/account/teams/admin-api) uses a separate administrative key. Update an expired token and restart the backend with the updated environment.
 
-Set these in the environment of the **CodeNomad backend process** before launching it. Changing the session **Environment Variables** editor does not update a running backend's `process.env` for these readers. Restart the backend under the intended environment when changing them; do not restart the shared OpenCode service just for a usage-reader variable.
+Set these in the environment of the **CodeNomad backend process** before launching it. Restart the CodeNomad backend to pick up changes.
 
 | Usage integration | Environment variable |
 | --- | --- |

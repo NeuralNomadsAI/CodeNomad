@@ -1,11 +1,11 @@
 # Paramètres et disposition
 
-Les Préférences utilisent le serveur du projet sélectionné pour ses réglages, fournisseurs et statistiques. **Mémoire** et **Ranger** utilisent ce serveur en connexion locale ou directe. Ces fonctions sont indisponibles pour les projets accessibles via le relais de serveurs enregistrés. Si le serveur est indisponible, les commandes du projet restent inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages Images et Recherche web suivent le serveur du projet, y compris ses valeurs globales.
+La fenêtre de bureau **Paramètres** utilise le serveur du projet sélectionné pour ses paramètres, ses fournisseurs et ses statistiques. **Mémoire** et **Ranger** utilisent ce serveur en connexion locale ou directe. Ces fonctions sont indisponibles via le relais de serveurs enregistrés. Un serveur indisponible rend les commandes du projet inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages des images et de la recherche web suivent le serveur du projet et ses valeurs globales.
 
 ## Ouvrir les paramètres et identifier leur portée {#open-settings}
 
-1. Ouvrez **Paramètres** avec l’engrenage **Ouvrir les paramètres** de la barre d’onglets. Des raccourcis comme **Gérer les fournisseurs** dans le sélecteur de modèle, l’engrenage du panneau Missions ou l’engrenage **Paramètres** de l’historique des notifications ouvrent directement la section correspondante.
-2. Sélectionnez une section. Les fenêtres de bureau locales ouvrent ou focalisent une unique fenêtre native Preferences ; les vues navigateur, mobile et distantes utilisent l’écran de paramètres intégré.
+1. Utilisez l’engrenage **Ouvrir les paramètres** dans la barre d’onglets. L’application de bureau ouvre une fenêtre native, même depuis un projet distant enregistré. Les applications web et mobiles affichent les paramètres dans la vue principale.
+2. Sélectionnez une section. **Gérer les fournisseurs** dans le sélecteur de modèles et l’engrenage de l’historique des notifications ouvrent directement leurs sections. L’engrenage du panneau des missions ouvre **Paramètres** ; sélectionnez ensuite **Missions**.
 3. Vérifiez la portée du réglage et toute action **Enregistrer** avant de quitter.
 
 La plupart des choix s’appliquent immédiatement, y compris les préférences de Missions, qui enregistrent chaque changement au fur et à mesure. Les réglages des API vocales, les couleurs de palette personnalisées et les fichiers de configuration gardent un bouton **Enregistrer**. Cliquez, appuyez sur Entrée ou touchez le **i** à côté du titre d’un réglage pour une courte explication, et recommencez pour la fermer. Quand le réglage a sa propre section d’aide, le **i** ouvre cette section dans la langue de l’interface, dans le navigateur système ou un onglet séparé. **Paramètres → Info** contient aussi la carte **Soutenir CodeNomad** : **Parrainer ou contribuer** ouvre la page [Soutenir CodeNomad](sponsor.md).
@@ -14,7 +14,7 @@ La plupart des choix s’appliquent immédiatement, y compris les préférences 
 | --- | --- |
 | Configuration CodeNomad | Préférences d’interface partagées et commandes signalées par **Paramètre serveur**, dont l’API vocale, les SideCars, le Contrôle à distance et les variables d’environnement. |
 | Moteurs vocaux | Le [moteur de dictée](voice.md#desktop-dictation) vaut pour tous les projets sur cet appareil. Le [moteur de conversation](voice.md#conversation) est choisi pour le profil de bureau ou pour le profil du navigateur et le serveur connecté. |
-| Disposition de fenêtre/d’onglet de projet | Panneaux ouverts, onglets sélectionnés, état du lecteur et brouillons/disposition restaurables. Ce n’est pas de la configuration OpenCode. |
+| Disposition de fenêtre/d’onglet de projet | État d’affichage de CodeNomad : volets ouverts, onglets sélectionnés, état du lecteur, brouillons et disposition restaurables. |
 | Paramètres OpenCode Global/Projet | Changements de plugins/configuration natifs à la portée affichée. Les commandes Projet nécessitent un projet/une Location actif. |
 | Profil de données de bureau | Fenêtres natives, état de restauration et stockage navigateur, indépendamment du fichier de configuration et du service OpenCode partagé. Voir [Fenêtres de bureau et données](desktop.md). |
 
@@ -38,7 +38,7 @@ Si les couleurs deviennent difficiles à lire, choisissez **Contraste → Activ�
 
 ## Garder l’ordinateur éveillé {#keep-computer-awake}
 
-Dans **Paramètres → Général**, **Garder l’ordinateur éveillé tant que CodeNomad tourne** est désactivé par défaut. Activez cette option pour empêcher la mise en veille tant qu’une fenêtre locale CodeNomad est ouverte (même minimisée), même sans session au travail ; l’écran peut toujours s’éteindre. Lorsque cette option est désactivée, CodeNomad garde l’ordinateur éveillé uniquement pendant qu’une session travaille. Cette option apparaît uniquement dans les fenêtres locales de l’application de bureau et dans Preferences ; elle est masquée dans les vues navigateur et distantes.
+Dans l’application de bureau locale, **Paramètres → Général → Garder l’ordinateur éveillé tant que CodeNomad tourne** est désactivé par défaut. Sous Windows, activez-le pour empêcher la veille tant qu’une fenêtre locale reste ouverte, même réduite. Lorsqu’il est désactivé, un travail actif empêche encore la veille. Dans les deux cas, l’écran peut s’éteindre. Sous macOS et Linux, le réglage enregistre l’état souhaité ; la veille suit les réglages du système.
 
 ## Permissions autonomes des nouvelles conversations {#new-conversation-permissions}
 
@@ -46,14 +46,12 @@ Dans **Paramètres → Général**, **Permissions autonomes des nouvelles conver
 
 ## Mémoire persistante de l’agent {#agent-memory}
 
-Vous pouvez consulter et modifier la mémoire du serveur connecté et utiliser **Ranger**. Pour les navigateurs appairés et les PWA installées qui utilisent le Contrôle à distance ou HTTPS direct, `ui.settings.multiBackend` doit valoir `true` dans le fichier `config.yaml` de l’hôte.
+Consultez et modifiez la mémoire en connexion locale ou directe. Les navigateurs appairés et les PWA installées qui utilisent le Contrôle à distance ou HTTPS direct nécessitent `ui.settings.multiBackend: true` dans le fichier `config.yaml` de l’hôte.
 
-CodeNomad tente de retirer les instructions mémoire périmées de la session ; si ce nettoyage échoue aussi, les instructions précédentes peuvent rester jusqu’à une actualisation réussie.
-
-Ouvrez **Préférences → Général → Mémoire** (ou **Paramètres → Général** dans un navigateur). La mémoire est désactivée par défaut. Activez-la pour que l’agent conserve les faits et préférences utiles entre les conversations. L’interrupteur s’applique à la configuration CodeNomad connectée ; sa désactivation conserve les entrées et leur historique. Tant qu'elle est désactivée, les agents ne reçoivent aucun outil de mémoire ; le changement s'applique aux conversations en cours en quelques secondes, sans redémarrage.
+Dans **Paramètres → Général**, ouvrez **Mémoire**. La mémoire est désactivée par défaut. Activez-la pour que l’agent garde des faits et préférences utiles entre les conversations. Le choix s’applique à la configuration CodeNomad connectée ; désactiver la mémoire conserve les entrées et leur historique. Lorsqu’elle est désactivée, les agents ne peuvent pas utiliser l’outil de mémoire. Le changement s’applique en quelques secondes, sans redémarrage. À la prochaine invite, CodeNomad tente de retirer les instructions de mémoire déjà attachées à la conversation. Si ce nettoyage échoue, elles peuvent rester attachées.
 
 - **À propos de vous** : jusqu’à 60 entrées partagées entre les projets de cette configuration.
-- **Projet** : jusqu’à 200 entrées. Cette interface utilise le projet sélectionné dans les Préférences, ou le projet actif de la fenêtre principale dans les réglages intégrés. Le serveur identifie le dépôt par son adresse Git distante normalisée, avec repli sur son chemin local ; les worktrees partagent cette mémoire. Ouvrez un projet pour sélectionner cette portée.
+- **Projet** : jusqu’à 200 entrées. Le périmètre suit le projet sélectionné dans la fenêtre de bureau **Paramètres**, ou le projet actif de la fenêtre principale dans les paramètres intégrés. Le serveur identifie le dépôt par son adresse Git distante normalisée ou, à défaut, son chemin local. Les worktrees partagent la mémoire. Ouvrez un projet pour choisir ce périmètre.
 
 1. Sélectionnez une portée, dépliez son nombre d'entrées (par exemple **7/200**) puis sélectionnez une entrée. **Nouveau** et **Modifié** signalent les changements depuis le dernier affichage des entrées de cette portée dans cette vue navigateur ou bureau ; la ligne du compteur repliée les reprend, et ils restent visibles pendant la visite en cours.
 2. Modifiez **Titre**, **Type** (**Fait**, **Préférence** ou **Référence**) et **Texte**, puis **Enregistrer**. Le titre accepte 60 caractères et le texte 2 000. **Annuler** rétablit le contenu enregistré de l’entrée. Si elle a été modifiée ailleurs, utilisez **Recharger** et vérifiez avant d’enregistrer à nouveau.
@@ -62,7 +60,7 @@ Ouvrez **Préférences → Général → Mémoire** (ou **Paramètres → Géné
 
 **À vérifier** signale des consignes suspectées de contourner les protections ou de divulguer des identifiants. Ces entrées restent modifiables ici, comptent dans le plafond et sont écartées des titres et lectures de l’agent. Les vérifications ont lieu à chaque lecture ; corrigez le contenu et enregistrez, ou utilisez **Oublier**.
 
-**Ranger** demande confirmation, puis ouvre une nouvelle conversation dans le projet affiché dans les Préférences pour vérifier et fusionner la portée sélectionnée. L’agent conserve les entrées invérifiables et les références externes et rend compte des changements. Il faut un projet ouvert et une mémoire activée, lisible, inscriptible, avec au moins une entrée non signalée.
+**Ranger** demande confirmation, puis ouvre une nouvelle conversation dans le projet affiché dans **Paramètres** pour vérifier et fusionner le périmètre sélectionné. Les entrées invérifiables et les références externes sont conservées ; les changements sont signalés. Il faut un projet ouvert et une mémoire active, lisible, inscriptible et contenant au moins une entrée non signalée.
 
 La mémoire est tenue par l’agent. S’il tient déjà une mémoire ailleurs, par exemple `.claude/…/MEMORY.md`, il enregistre une **Référence** vers ce fichier ; les mémoires externes gardent leur propre gestion. Le stockage reste local, sans synchronisation distante. Voir [Fenêtres et données du bureau](desktop.md) pour les limites entre configuration et profils.
 

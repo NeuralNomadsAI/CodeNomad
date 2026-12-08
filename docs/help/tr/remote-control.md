@@ -5,10 +5,12 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 ## Başsız sunucu {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-Yazdırılan bağlantıyı bir cihazda açın. Başka bir tek kullanımlık bağlantı için `./codenomad-rs pair` komutunu çalıştırın.
+`codenomad-rs` `PATH` içindeyse örnekteki gibi kullanın. Arşivi kendiniz açtıysanız, arşiv klasöründe macOS veya Linux’ta `./codenomad-rs`, PowerShell’de `.\codenomad-rs.exe` kullanın.
+
+Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
 
 Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
 
@@ -68,9 +70,9 @@ Yerel sunucu parolası değiştiğinde cihaz eşleştirmeleri korunur. **Uzaktan
 
 ### Yerinizi kaybetmeden yeniden eşleştirin {#re-pair}
 
-1. İstemci **Bu cihazı yeniden eşleştirin** gösterirse bu sayfayı açık bırakın.
-2. Ana bilgisayarda ilk bağlantı için yeni bir bağlantı oluşturun: tünel için **Yeni eşleştirme bağlantısı oluştur** öğesini seçin veya **Doğrudan HTTPS eşleştirme** bölümünde ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** öğesini kullanın. Bağlantıyı aynı istemci tarayıcısında veya profilinde açın. Ayrı bir uzak pencere mevcut depolama alanını yeniden kullanır.
-3. Bekleme sayfasına dönün ve **Bağlantıyı kontrol et** öğesini seçin; sayfa yeniden odak kazandığında da kontrol tekrarlanır.
+1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
+2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçeneğini kullanın. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** altında ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** seçeneğini kullanın.
+3. Bağlantıyı aynı tarayıcı profilinde açıp bekleyen sayfaya dönün. Sayfa yeniden odaklandığında veya görünür olduğunda bağlantıyı otomatik olarak kontrol eder; elle kontrol için **Bağlantıyı kontrol et** seçeneği de kullanılabilir. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin.
 
@@ -82,9 +84,9 @@ Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarla
 | Uzak tarayıcıyı kapatın | Ana bilgisayar arka ucunu durdurmaz veya cihazı iptal etmez. |
 | Uzaktan Kontrolü durdur | Tünel erişimini keser ve başlangıçta otomatik sürdürme tercihini temizler; cihaz kayıtlarını korur. |
 | Arka uç kapatma / son masaüstü penceresi kapatılır ve uygulama sonlandırılır | Uzaktan Kontrol çevrimdışı oluyor. OpenCode'un paylaşılan hizmeti çalışmaya devam edebilir ancak bu kullanıcı arayüzüne durdurulmuş bir arka uç aracılığıyla hizmet veremez. |
-| Uzaktan Kontrol başlatıldıktan sonra başlat | Arka planda yeniden bağlanır; terminalde `serve --remote-control` çalıştırıldığında yeni bir eşleştirme bağlantısı da yazdırılır. Uzaktan Kontrol, daha önce hiç başlatılmadığı kurulumlarda kendiliğinden etkinleşmez. |
+| Uzaktan Denetim açık bırakıldıktan sonra başlatma | Arka planda yeniden bağlanır. Arayüzsüz sunucu için [terminal eşleştirme komutlarını](#headless-server) kullanın. |
 
-Başlangıçta otomatik sürdürme yapılandırma dizini başına tek arka uçla sınırlıdır. Ek tünel kapasitesi için aynı yapılandırmayla birbiriyle yarışan ana bilgisayar süreçleri başlatmayın. Masaüstünden çıktıktan sonra erişilebilir kalması gereken ana bilgisayar için ayrıca yönetilen [bağımsız sunucu](server.md) kurun; Uzaktan Kontrol bağımsız bir daemon değildir.
+Otomatik sürdürme için yapılandırma dizini başına bir sunucu kullanın. Masaüstü uygulaması kapandıktan sonra Uzaktan Denetimi kullanılabilir tutmak için [bağımsız bir sunucu](server.md) çalıştırıp açık bırakın.
 
 ## Mevcut ve mevcut olmayan yüzeyler {#remote-surface}
 
@@ -97,10 +99,10 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Uzaktan Kontrol durumu | Eşleştirilmiş cihazlar kendi tünellerinin veya doğrudan HTTPS adreslerinin durumunu, cihaz listesini ve bekleyen erişim isteklerini görebilir. Uzaktan Kontrolü başlatmak veya durdurmak, eşleştirme bağlantısı oluşturmak ve cihaz erişimini iptal etmek için ana bilgisayara erişim gerekir. |
 | Kayıtlı sunucular ve arka uç aktarımı | Özellik ve ana bilgisayarın yetenekleri izin verdiğinde eşleştirilmiş istemciler ana bilgisayarda kayıtlı sunucuları kullanabilir ve yönetebilir. [Kayıtlı sunuculara](remote-access.md#saved-servers) bakın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
-| SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Tünel üzerinden kullanılamaz. Loopback kullanın veya ana bilgisayarda [SideCar için doğrudan HTTPS erişimini](browser-sidecars.md#register-sidecar) etkinleştirin. |
+| SideCar sayfaları ve WebSocket bağlantıları (`/sidecars/`) | Tünel her ikisini de engeller. Ana makinede **Ayarlar → SideCars** bölümündeki [**SideCars'ı HTTPS üzerinden aç**](browser-sidecars.md#register-sidecar) açılırsa, doğrudan HTTPS ile eşleştirilmiş tarayıcı ikisini de kullanabilir. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
-| Otomasyon köprüsü | Kullanılamaz (`/api/opencode-plugin/`). Native masaüstü yetenekleri tarayıcı yeteneğine dönüşmez. |
+| Otomasyon köprüsü | `/api/opencode-plugin/` için ana makinenin geri döngü dinleyicisini kullanın. |
 | WebSocket yükseltmeleri | Web önizlemelerinde ve eşleştirilmiş cihazlarda [canlı sesli konuşmalarda](voice.md#conversation) kullanılabilir. |
 
 ## Aktarma ve gizlilik {#relay-privacy}
@@ -113,4 +115,4 @@ TLS, CodeNomad arka ucunda sonlanır. Röle şifreli metni iletir ve uygulama i�
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Bir yönetici, bir bilgisayardaki tüm kullanıcılar için Uzaktan Kontrol'ü kapatabilir: `CODENOMAD_REMOTE_CONTROL=disabled` ortam değişkenini sistem genelinde ayarlayın ve CodeNomad'ı yeniden başlatın. Arka uç hiçbir zaman tünel bağlamaz, **Uzaktan Kontrolü başlat** ve eşleştirme bağlantılarını reddeder ve açılışta yeniden bağlanmaz; ayarlarda **Yönetici tarafından devre dışı** görünür. Daha önce eşleştirilmiş cihazlar bağlanamaz ve iptal edebilmeniz için listede kalır. Ayarlanmamış veya boş değer ilke uygulamaz; yalnızca boşluk dahil başka herhangi bir değer arka ucun başlamasını engeller.
+Tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Bu, tüneli kapatır ve hem tünel hem doğrudan HTTPS üzerinden eşleştirmeyi ve eşleştirilmiş cihaz erişimini devre dışı bırakır. Ayarlarda **Yönetici tarafından devre dışı** görünür. Önceden eşleştirilen cihazlar, erişimlerinin iptal edilebilmesi için listede kalır. Değer ayarlanmamışsa veya boşsa ilke uygulanmaz. Boş olmayan değerin başındaki ve sonundaki boşluklar atılır; sunucu değeri büyük/küçük harfe bakmadan `disabled` ile karşılaştırır. Yalnızca boşluk içeren değerler dahil, eşleşmeyen değerler sunucunun başlamasını engeller.

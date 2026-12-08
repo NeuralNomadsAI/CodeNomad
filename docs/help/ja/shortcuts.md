@@ -24,12 +24,12 @@
 | 操作 | 既定値 |
 | --- | --- |
 | コマンドパレットを開く | `Mod+Shift+P` |
-| 新しいインスタンス／空のタブを開く | `Mod+N` |
+| **新しいインスタンス**（プロジェクトタブ）／ **フォルダーを参照**（準備完了の空のタブ） | `Mod+N` |
 | アプリタブを閉じる | `Mod+W` |
 | 前／次のアプリタブ | `Mod+[` / `Mod+]` |
 | アプリタブ 1〜9 | `Mod+1` から `Mod+9` |
 | インスタンス名を変更（タブのコンテキスト） | `F2` |
-| 新しいセッション | `Ctrl+Alt+N`（Windows）または `Mod+Shift+N`（Linux、macOS） |
+| 新しいセッション | `Ctrl+Alt+N`（Windows のデスクトップアプリ）、`Mod+Shift+N`（ブラウザーとその他のデスクトップビルド） |
 | セッションを閉じる | `Mod+Shift+W` |
 | 前／次のセッション | `Mod+Shift+[` / `Mod+Shift+]` |
 | セッションタブ 1〜9 | `Mod+Shift+1` から `Mod+Shift+9` |
@@ -54,14 +54,14 @@ Enter で送信しない設定の場合、**入力を送信** の既定は `Mod+
 
 ## ネイティブキーとプラットフォームの割り込み {#native-keys}
 
-ネイティブキーは固定で、レンダラーの割り当てを変更・無効化しても有効です。Windows ではネイティブの **新規ウィンドウ** が `Ctrl+Shift+N` を使うため、**新しいセッション** の既定値は `Ctrl+Alt+N` です。`Mod+W` は **アプリタブを閉じる** に割り当てられたままで、ネイティブの **ウィンドウを閉じる** は Linux で `Ctrl+Alt+W`、macOS で `Cmd+Option+W` です。単独の `F6` と `Shift+F6` は常に領域間のフォーカス移動に予約されています。
+ネイティブキーは固定されており、インターフェースの割り当てを変更または無効化しても有効です。Windows のデスクトップアプリでは **新規ウィンドウ** が `Ctrl+Shift+N` を使うため、**新しいセッション** の既定値は `Ctrl+Alt+N` です。Windows のブラウザーでは **新しいセッション** の既定値は `Ctrl+Shift+N` です。`Mod+W` は **アプリタブを閉じる** に割り当てられ、**ウィンドウを閉じる** は Linux で `Ctrl+Alt+W`、macOS で `Cmd+Option+W` を使います。`F6` と `Shift+F6` だけの入力は常に領域間のフォーカス移動に予約されています。
 
 | ネイティブ操作 | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | 新規ウィンドウ | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | ウィンドウを閉じる | メニュー／ウィンドウを閉じる | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | しまう | ウィンドウ操作 | ウィンドウ操作 | `Cmd+M` |
-| 再読み込み / 強制再読み込み | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **更新** / **強制更新** (Windows); **再読み込み** / **強制再読み込み** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | 実際のサイズ / 拡大・縮小 | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | フルスクリーン | `F11` | `F11` | `Ctrl+Cmd+F` |
 | 開発者ツール | `Ctrl+Alt+I` | — | — |

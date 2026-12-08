@@ -11,7 +11,7 @@ Access to CodeNomad can execute work on the backend host through OpenCode. Treat
 | `--generate-token` | Enables local, one-time bootstrap; the printed token lasts 60 seconds. It is not a reusable API token or a Remote Control link. |
 | Device pairing | Required from other devices, via direct HTTPS or [Remote Control](remote-control.md). |
 
-The default username is `codenomad`. A stored auth file retains its username; changing only `--username` does not rename that stored identity. Without a configured password, bootstrap mode or explicitly skipped authentication, the server refuses startup.
+The default username is `codenomad`. A stored auth file retains its username. Standalone startup requires a password, bootstrap mode, `--remote-control`, or explicitly skipped local authentication. With passwordless `serve --remote-control`, pair a device to use the tunnel. To administer the host through the loopback UI, also request `--generate-token` and use the token there.
 
 Prefer a protected environment/service secret over embedding a password in command arguments or shell history. Anyone who can inspect your process environment or configuration directory may still be able to compromise the deployment.
 
@@ -21,7 +21,7 @@ Prefer a protected environment/service secret over embedding a password in comma
 2. On the backend machine, open `/auth/token` at the printed **Local Connection URL**, and submit the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Do not share that output.
 3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password (this machine only)**.
 4. Choose **Set password**, fill **New password** and **Confirm password** with at least eight characters, then choose **Save password**.
-5. On the next launch, omit `--generate-token` and use the saved password on the host's loopback connection.
+5. On the next launch, omit `--generate-token` and use the saved password on the loopback HTTP listener. For remote HTTPS, configure [trusted TLS and device pairing](remote-access.md).
 
 Bootstrap is accepted only from the host's own loopback listener, not from a LAN client or Remote Control ingress. Keep the default loopback binding for setup. An expired or consumed token requires a fresh bootstrap start. If a persistent password already exists, the bootstrap session lets you choose **Change password** instead.
 
@@ -29,22 +29,22 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 ## Browser sessions and revocation {#sessions}
 
-When the desktop app launched the local server without a password, the app renews an expired session in place. Drafts stay open and failed actions are not replayed. Signing out or revoking the session prevents renewal.
+When the desktop app launched the local server without a password, it can renew an expired managed session in place. Drafts stay open. Check the outcome of an action before retrying it.
 
-Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name). Cookies are `HttpOnly`, `SameSite=Lax` and scoped to `/`. The cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
+Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name) with `HttpOnly`, `SameSite=Lax` and `Path=/`. The separate paired-device cookie also has `Secure`. The local cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 
-Logout revokes the current local session. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
+Deliberately signing out revokes the current local session. For a managed desktop session, it also revokes the app's right to renew it automatically. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 
-Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Password changes, Remote Control management, desktop-window proxy tools and SideCars are managed on the loopback host. The host's **Open SideCars over HTTPS** setting opens SideCars to paired direct HTTPS browsers; enable it only if those users may use your SideCar services. [Connect reverse proxies to the HTTPS listener](remote-access.md#upgrading) to keep those same pairing and origin checks. Forwarding headers confer no authority. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
+Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Use host loopback for password changes, Remote Control management and desktop-window proxy tools. SideCar pages and WebSockets also use loopback by default. **Open SideCars over HTTPS** in **Settings → SideCars** on the host grants paired direct HTTPS browsers access to both; enable it only if those users may use your SideCar services. The tunnel blocks SideCar pages and WebSockets. [Connect reverse proxies to the HTTPS listener](remote-access.md#upgrading) to keep the pairing and origin checks. A proxy that reaches the loopback HTTP listener has host privileges and needs its own access controls. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 
 For suspected compromise:
 
 1. Restrict network exposure and set a new password on the host, or change your runtime secret and restart.
 2. Restart the backend to invalidate its existing local sessions.
 3. Under **Remote Control → Paired devices**, **Revoke** unknown devices separately. Stop Remote Control if you need to cut off its entire access path immediately.
-4. Review affected files, provider accounts and native OpenCode activity. Stopping access is not a rollback of work already admitted.
+4. Review affected files, provider accounts and native OpenCode activity. Check for changes from work admitted before access was cut off.
 
-See [Remote Control](remote-control.md) for its distinct 30-day inactivity expiry and five-minute pairing links. A password change is not device revocation, and stopping a tunnel is not device deletion.
+See [Remote Control](remote-control.md) for its distinct 30-day inactivity expiry and five-minute pairing links. The paired-device list remains after a password change or tunnel stop.
 
 ## Protect transport and listener exposure {#transport}
 

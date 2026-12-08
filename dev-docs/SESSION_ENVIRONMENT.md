@@ -1,107 +1,35 @@
 # Profile environment at send time
 
-The profile's `server.environmentVariables` apply on each conversation's next
-send through CodeNomad (prompt, command or shell), including resumed conversations and later-prompted forks: the
-server awaits `session.environment({ sessionID, variables })` before forwarding.
+The Rust backend applies `server.environmentVariables` before a conversation's next prompt, custom command or session shell request. `packages/server-rs/src/opencode/proxy/mutation.rs` validates ownership and worktree admission, sends a complete `PUT /api/session/{sessionID}/environment` with `{ variables }`, then rechecks its authority before forwarding the input on the same connection. A failed snapshot or native write refuses the input with `session_environment_failed`; logs carry a fixed diagnostic and omit values and request bodies.
 
-## Implementation
+The client treats `session_environment_failed` with `X-CodeNomad-Before-Dispatch: 1` as a definite rejection. Rune restores the draft when the composer can accept it without overwriting newer edits (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/composer/actions/reconcile.rs`).
 
-- Both writes use the connection acquired after ownership and worktree-fence
-  admission; a stale connection or disconnected request prevents forwarding.
-- Ordinary session mutations first use `server/mission-schedule-input-guard.ts`:
-  a carrier conversation (reserved `ses_cn_schedule_` or `ses_cn_goal_` ID, carrier marker,
-  model or title) and reserved carrier metadata block ordinary sends, compaction, forks,
-  imports and session edits. The reserved namespaces hold when mutable native markers
-  have been removed.
-  Imports validate metadata throughout nested sources; supplied create/import
-  IDs retain their existing native Location. The proxy revalidates that Location
-  before environment or other native writes. Family moves, worktree evacuation and temporary discard
-  check their resolved session targets before their first destructive effect.
-- `WorkspaceManager.getSessionEnvironment` reads current settings for each send.
-- Bundled Missions also applies this snapshot before its assignment prompts and
-  report synthetics, through the authenticated desktop bridge's narrow mission
-  admission handler. It revalidates the durable contract, native ownership,
-  connection and worktree fence before writing, so plugin-originated inputs get
-  the same profile environment. See [MISSIONS.md](MISSIONS.md).
-- `workspaces/session-environment.ts` builds the **complete** snapshot required by
-  the native replacement API. On the host this is the backend process environment
-  plus profile overrides, merging keys case-insensitively on Windows.
-- With WSL, an asynchronous, bounded `wsl.exe --distribution <distro> --exec env -0`
-  reads the execution environment for each send, so the distro keeps its own
-  PATH/HOME. Configured paths must be meaningful inside the selected distro.
-- Clearing an override restores the execution host's inherited value (or removes
-  the key when absent there).
-- Internal server authentication and OpenCode storage ownership variables are
-  omitted. A failed or unsupported environment call fails the send with a
-  localized error (never stale values or a retry); existing UI send-failure
-  handling restores the draft.
-
-## Scope
-
-This controls the targeted conversation's **local shell commands**. Providers,
-MCP/LSP servers, independent PTYs, location-only shells and the daemon's own
-temporary files keep the daemon's process environment. Allowed variables are
-also passed when CodeNomad starts a stopped service.
-
-The environment belongs to the native session; other clients can replace it. A
-send while a session is already working can affect its subsequent command
-launches; running processes keep their existing environment. Queued prompts run
-with the session environment current when they execute.
-
-OpenCode-created child sessions get the profile environment only when CodeNomad
-sends to them; never claim automatic subagent inheritance.
-Environment and prompt are two separate native requests, so another client can
-replace the environment between them.
+The ordinary session mutation guard (`packages/server-rs/src/opencode/proxy/guards.rs`) classifies a session as a carrier if any one of these matches: an ID starting `ses_cn_schedule_`, the presence of `metadata["codenomad.schedule-carrier"]`, model provider ID `codenomad-missions-local` or the title `Mission schedule carrier`. It checks both the initial and freshly read records. Family moves check every member before moving that family; temporary discard checks all affected sessions before deletion. Worktree evacuation checks and moves one family at a time. If a later family contains a carrier, evacuation aborts and attempts to roll back earlier moves after rechecking checkout and session ownership (`packages/server-rs/src/worktrees/linked/placement.rs`, `packages/server-rs/src/worktrees/linked/remove.rs`, `packages/server-rs/src/temporary_workspaces/handlers.rs`). Ordinary input and writes reject the reserved metadata keys `schedule`, `automation` and `codenomad.schedule-carrier`. The workspace mutation gate excludes `POST /api/experimental/session/import` entirely.
 
 ## Fresh profile reads at admission
 
-`SettingsService.readEnvironmentForAdmission(signal)` reads only the profile's
-resolved `ConfigLocation.configYamlPath`. `WorkspaceManager.getSessionEnvironment`
-uses this read before calling the execution-host snapshot builder; ordinary settings
-reads, UI caches, persistence and daemon startup use their own paths.
+`packages/server-rs/src/opencode/session_environment.rs` opens the resolved configuration file anew for each send. The path can name a custom `.yaml` or `.yml` file (`packages/server-rs/src/settings/document.rs`). The reader rejects a document containing the top-level `preferences` key before looking for the server owner. A genuinely absent file or an accepted document with no server owner or environment map supplies empty overrides; the process environment supplies the base. Clearing an override restores its inherited value, when present. On Windows, the reader matches names using ASCII case folding.
 
-Each admission opens and reads the canonical file anew; never fall back to cached
-settings, `state.yaml`, JSON settings files, backups, another profile or browser
-storage. An absent canonical file has the normal empty-profile override default;
-removing an override (or the file) rebuilds from the authority process environment.
-A missing server/environment owner in a valid object document also means no overrides. Profile/host ownership remains
-the caller's responsibility.
+The per-send filter omits names beginning with `CNRS_` and exactly these other names, using ASCII case-insensitive checks for both inherited variables and overrides: `OPENCODE_PASSWORD`, `OPENCODE_SERVER_PASSWORD`, `CODENOMAD_SERVER_PASSWORD`, `CODENOMAD_AUTOMATION_BRIDGE_TOKEN`, `CODENOMAD_BOOTSTRAP_TOKEN`, `OPENCODE_DB`, `XDG_STATE_HOME` and `OPENCODE_CONFIG_CONTENT`. Other valid names, including `OPENCODE_CONFIG_DIR`, pass through in production snapshots.
 
-Reads are limited to 1 MiB, including growth after stat, and a 2-second I/O admission
-deadline. Nonregular files, unreadable files, malformed UTF-8/YAML, duplicate keys,
-parser warnings, excessive alias expansion, invalid document/owner/environment
-shapes and invalid environment entries reject with
-`PROFILE_ENVIRONMENT_UNAVAILABLE`, as do empty/null documents. Only startup migration
-converts a `preferences` layout; the admission reader never migrates or writes it.
-Cancellation rejects without carrying the caller's abort reason. A late I/O
-completion closes its descriptor but cannot admit a native send. Parsing is
-synchronous and bounded by the file/alias quotas; the deadline applies to I/O only.
+[Isolated native fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) use a restricted inherited environment. They skip profile overrides outside the fixture allowlist or named in `server.secureEnvVars` (`packages/server-rs/src/opencode/session_environment.rs`, `packages/server-rs/src/bench/fixture_env.rs`).
 
-The reader never logs and replaces underlying parser/I/O errors with a fixed
-message, without paths, values or error causes. Failed reads return no snapshot,
-so callers cannot apply `session.environment` or send prompt/synthetic input.
-Native authority, connection and ownership fences apply around the awaits.
+The two-second admission deadline covers waiting for the single reader permit and its result. A blocking read that has started can outlive the deadline and hold the permit until it finishes; the timed-out send is refused and its late result is discarded. The reader enforces a 1 MiB file limit and a separate YAML expansion budget. Invalid UTF-8, duplicate keys, invalid shapes or environment entries, unreadable files and nonregular files fail closed. Values must be strings. Never fall back to cached settings, a different file or another profile.
 
-Its regressions use isolated temporary files:
+## Scope
 
-```text
-node --import tsx --test packages/server/src/settings/admission-environment.test.ts packages/server/src/settings/service.test.ts packages/server/src/workspaces/session-environment.test.ts
-npm run typecheck --workspace @neuralnomads/codenomad
-```
+When OpenCode launches a local Shell, it looks up the current snapshot by session ID; a Shell without a session ID or without a stored snapshot uses OpenCode's process environment ([OpenCode 2.4.2 `shell.ts`](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/shell.ts#L966-L973)). A queued prompt therefore uses the environment current at shell launch; a later send to the same session can replace it before that launch. Running processes retain their environment. Other clients can replace the snapshot between CodeNomad's separate environment and input requests. CodeNomad updates a child conversation when it sends to that child. Providers, MCP/LSP and independent terminals continue to use their execution process's environment.
+
+CodeNomad passes allowed daemon-start overrides to `opencode service start` (`packages/server-rs/src/opencode/launch.rs`, `packages/server-rs/src/opencode/daemon.rs`). OpenCode overlays values saved by `opencode service set env` on that inherited environment when spawning the daemon, keeping inherited `XDG_STATE_HOME` rather than applying a saved value ([OpenCode 2.4.5 service config](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/cli/src/services/service-config.ts#L135-L156), [process spawn](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/client/src/service-contender.ts#L19-L29)).
+
+Bundled Missions inputs through the authenticated bridge have their own authority checks and environment write (`packages/server-rs/src/missions/bridge.rs`, `sync_environment`). That path reads the server owner, excludes the authenticated daemon password value, and refuses WSL rather than applying a host snapshot to a different execution host. See [Missions](MISSIONS.md).
 
 ## Validation
 
-Run the real native regression against an explicitly selected CLI:
+Server regressions live in `packages/server-rs/src/opencode/session_environment.rs` and `packages/server-rs/src/opencode/proxy/shell_proxy_tests/`. Use isolated files, sessions and processes for environment qualification.
 
-```text
-npm run test:native:session-environment -- <isolated-cli>
-```
-
-The [Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures) drives actual native
-shells in two conversations and checks inherited PATH and temporary directory,
-next-send profile updates, removal, and an unchanged daemon PID. On Windows it
-also checks Git Bash when installed beside the fixture Git.
+`npm run test:native:session-environment -- <isolated-cli>` drives native shells in two sessions and checks inherited values, next-send overrides and removal, and an unchanged daemon PID. On Windows it also checks Git Bash when available beside the fixture Git. See [workspace and session fixtures](NATIVE_FIXTURES.md#workspace-and-session-fixtures).
 
 ## Agent conventions
 
-- Profile environment variables are applied server-side before each native session prompt, custom command or session shell request, after ownership and worktree-mutation admission. Build a complete execution-host snapshot with `workspaces/session-environment.ts`; never send the profile environment through the browser or skip the per-send write using a cache. Reads and settings edits must never mutate native sessions. Keep native environment failures fail-closed and redact SDK request bodies.
+- Keep the environment write server-side, after ownership admission and before dispatch. Reads and settings edits leave native sessions untouched. Keep snapshot and write failures fail-closed and redact values.

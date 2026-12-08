@@ -1,6 +1,6 @@
 # CodeNomad
 
-The AI coding cockpit for OpenCode: a native desktop, WebAssembly browser and Android workspace backed by `codenomad-rs` for developers who run many agents across projects, long conversations and Git worktrees.
+The AI coding cockpit for OpenCode: a desktop, browser and mobile workspace backed by `codenomad-rs` for developers who run many agents across projects, long conversations and Git worktrees.
 
 [Download CodeNomad](download.md)
 
@@ -8,11 +8,11 @@ The AI coding cockpit for OpenCode: a native desktop, WebAssembly browser and An
 
 ## Hand long work to Missions {#missions}
 
-Describe the work once. The mission's coordinator plans it as a task tree, delegates bounded tasks to native OpenCode conversations and reports results with their evidence. Run once, at chosen times or intervals, or after a verified project change; creation saves a paused Mission for your explicit start. Playbooks cover debugging, product delivery and comparing two models with a blind judge. See [Missions](missions.md).
+Describe the work once. The mission's coordinator plans it as a task tree, delegates bounded tasks to native OpenCode conversations and reports results with their evidence. Run once, at chosen times or intervals, or after a verified project change. A new Mission is paused by default; enable **Start automatically** to start it after creation. See [Missions](missions.md) and [Playbooks](playbooks.md).
 
 ## Keep working from your phone {#phone-access}
 
-Remote Control pairs a phone, tablet or another computer with your running CodeNomad backend through a one-use link or QR code, without opening an inbound network port. From the phone you can follow conversations and answer questions and permissions; projects, credentials and agent execution stay on the host. See [Remote Control](remote-control.md) and [Mobile and PWA](mobile.md).
+Remote Control pairs a phone, tablet or another computer with your running CodeNomad backend through a one-use link or QR code, without opening an inbound network port. From the phone you can follow conversations and answer questions and permissions; projects, credentials and agent execution stay on the host. See [Remote Control](remote-control.md) and [Mobile access](mobile.md).
 
 ## Find your way through long histories {#large-histories}
 
@@ -28,7 +28,7 @@ CodeNomad connects your workspace to one shared OpenCode background service. Ses
 
 The public help site works without CodeNomad, its backend or a login. **Help → CodeNomad Help** on desktop and **Open help** in the command palette open it separately in the current UI language. Language changes do not translate stored conversations.
 
-**Settings** opens the native **Preferences** window in a local desktop client; browser and remote clients use embedded settings. Paths such as **Settings → Providers** identify the same settings section in either surface.
+The desktop app opens a native **Settings** window, including from saved remote projects. Browser and mobile apps show settings inside the main view. Paths such as **Settings → Providers** identify the same section in either view.
 
 For a standalone browser workspace on a prepared host, the [server guide](server.md) explains running `codenomad-rs` and its authentication/TLS requirements:
 
@@ -41,13 +41,13 @@ codenomad-rs serve --generate-token
 | Capability | Local desktop | Direct browser (WASM) | Android app & Remote Control |
 | --- | --- | --- | --- |
 | Projects, conversations, files and history | Backend's folders and native sessions | Connected server's folders and sessions | Host's authorized workspace surfaces (Android uses the system file picker for attachments and saved files) |
-| Preferences and desktop windows | Native Preferences and multiple desktop windows | Embedded settings in the browser | Embedded settings; host-only desktop controls unavailable |
+| Settings and windows | Native Settings and multiple desktop windows | Embedded settings | Embedded settings on mobile and web; native Settings in the desktop app |
 | Session browser preview | Native WebView (WebView2, WKWebView, WebKitGTK) on Windows, macOS and Linux | Iframe where available | Android WebView in the Android app; iframe in a browser while the host allows web previews |
 | Native desktop/browser automation | Owned local windows and previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
 | Authentication | Local bootstrap or password session | Password on host loopback; [direct HTTPS pairing](remote-control.md#direct-https) from another device | [Pair by link or QR code](mobile.md#connect) via Remote Control or direct HTTPS |
-| Installation and updates | Native app with signed in-app updates | Served by `codenomad-rs`; browser PWA optional over trusted HTTPS | Signed Android `arm64` APK with in-app **Install and restart** updates, or mobile browser/PWA |
+| Installation and updates | Native app with signed in-app updates | Web app served by `codenomad-rs` | Android `arm64` APK with in-app updates, sideloaded iPhone/iPad app, or mobile browser |
 
-For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile/PWA](mobile.md). Connecting from another device does not turn that device's filesystem into the server workspace.
+For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile access](mobile.md). Project paths resolve on the connected host.
 
 ## Know what owns the state {#state-and-scope}
 

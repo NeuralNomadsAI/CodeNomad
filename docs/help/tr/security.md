@@ -11,7 +11,7 @@ CodeNomad erişimi, OpenCode aracılığıyla arka uç ana bilgisayarında iş y
 | `--generate-token` | Yerel, tek kullanımlık ilk kurulumu etkinleştirir; yazdırılan belirteç 60 saniye geçerlidir. Yeniden kullanılabilir API belirteci veya Uzaktan Kontrol bağlantısı değildir. |
 | Cihaz eşleştirme | Diğer cihazlar için zorunlu; doğrudan HTTPS veya [Uzaktan Kontrol](remote-control.md) üzerinden. |
 
-Varsayılan kullanıcı adı `codenomad`'dir. Saklanan bir kimlik doğrulama dosyası, kullanıcı adını korur; yalnızca `--username`'yi değiştirmek, saklanan kimliği yeniden adlandırmaz. Yapılandırılmış bir parola, önyükleme modu veya açıkça atlanan kimlik doğrulaması olmadan sunucu başlatmayı reddeder.
+Varsayılan kullanıcı adı `codenomad`’dır. Kimlik doğrulama dosyası kayıtlı adı korur. Bağımsız sunucu parola, ilk kurulum belirteci, `--remote-control` veya yerel kimlik doğrulamayı açıkça atlamayı gerektirir. Parolasız `serve --remote-control` ile tünele erişmek için cihazı eşleştirin. Döngü üzerinden yönetim için `--generate-token` da ekleyin.
 
 Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine korumalı bir ortam/hizmet sırrını tercih edin. İşlem ortamınızı veya yapılandırma dizininizi denetleyebilen herhangi biri yine de dağıtımın güvenliğini tehlikeye atabilir.
 
@@ -21,7 +21,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 2. Arka uç makinesinde yazdırılan **Local Connection URL** adresinde `/auth/token` yolunu açıp `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri gönderin. Bu çıktıyı paylaşmayın.
 3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi (yalnızca bu bilgisayarda)** öğesini açın.
 4. **Şifre belirle** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarına en az sekiz karakter girip **Şifreyi kaydet** eylemini seçin.
-5. Sonraki açılışta `--generate-token` kullanmayın; kayıtlı parolayı ana makinenin geri döngü bağlantısında kullanın.
+5. Sonraki başlatmada `--generate-token` olmadan döngüsel HTTP üzerinden parolayı kullanın. Uzak HTTPS için [TLS ve eşleştirmeyi](remote-access.md) ayarlayın.
 
 İlk kurulum yalnızca ana bilgisayarın kendi loopback dinleyicisinden kabul edilir; LAN istemcisinden veya Uzaktan Kontrol girişinden kabul edilmez. Kurulumda varsayılan loopback bağlamasını koruyun. Süresi dolmuş veya kullanılmış belirteç için yeni ilk kurulum başlatılmalıdır. Kalıcı parola zaten varsa ilk kurulum oturumu bunun yerine **Şifreyi değiştir** eylemini seçmenizi sağlar.
 
@@ -29,22 +29,22 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 ## Tarayıcı oturumları ve iptali {#sessions}
 
-Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa uygulama, süresi dolan oturumu pencereyi kapatmadan yeniler. Taslaklar korunur ve başarısız işlemler tekrarlanmaz. Çıkış yapmak veya oturumu iptal etmek yenilemeyi engeller.
+Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa, süresi dolan yönetilen oturumu bulunduğu yerde yenileyebilir. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin.
 
-Doğrudan giriş, arka uç belleğinde opak bir oturum ve `codenomad_session` çerezi (veya yapılandırılan adla çerez) oluşturur. Çerezler `HttpOnly`, `SameSite=Lax` özelliklerine sahiptir, `/` kapsamındadır ve HTTPS üzerinden verildiğinde `Secure` olarak işaretlenir. Çerez, tarayıcı yeniden başlatılsa da yedi gün saklanır; arka ucun yeniden başlatılması bellekteki oturumları geçersiz kılar. Başarısız değişiklik işlemlerini yeniden göndermek yerine istendiğinde aynı sayfada yeniden kimlik doğrulayın.
+Yerel oturum açma, sunucu belleğinde opak bir oturum ve `HttpOnly`, `SameSite=Lax` ve `Path=/` içeren bir `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Ayrı eşleştirilmiş cihaz çerezi ayrıca `Secure` içerir. Yerel çerez, tarayıcı yeniden başlatılsa da yedi gün geçerlidir; sunucuyu yeniden başlatmak bellekteki oturumları geçersiz kılar. İstendiğinde başarısız değişiklikleri yeniden göndermek yerine aynı yerde yeniden oturum açın.
 
-Çıkış, mevcut yerel oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm yerel oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
+Bilinçli olarak oturumu kapatmak mevcut yerel oturumu iptal eder. Masaüstü uygulamasının yönettiği bir oturumda, uygulamanın otomatik yenileme hakkı da iptal edilir. Ana makinede parola başarıyla değiştirilirse geçerli oturum dahil kullanıcının tüm yerel oturumları iptal edilir; yeniden oturum açın. Oturumların süresi, kimliği doğrulanmış istek olmadan 24 saat sonra veya oluşturulduklarından yedi gün sonra dolar. Bu sınırları ayarlamak için sunucuyu başlatmadan önce `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değerlerini pozitif tam sayı saniye olarak belirtin. Eşleştirilmiş cihazların erişimi ayrı olarak iptal edilir.
 
-Doğrudan HTTPS, [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) gerektirir. Tarayıcıdan yapılan değişiklikler için eşleşen HTTPS `Origin` başlığı gerekir. Parola değişikliği, Uzaktan Kontrol yönetimi, ayrı pencere proxy araçları ve SideCars, ana bilgisayarın loopback bağlantısından yönetilir. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, SideCars'ı doğrudan HTTPS ile eşleştirilmiş tarayıcılara açar; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabilecekse etkinleştirin. Aynı eşleştirme ve kaynak denetimlerinin uygulanması için [ters proxy’leri HTTPS dinleyicisine bağlayın](remote-access.md#upgrading). İletme başlıkları yetki vermez. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
+Doğrudan HTTPS için [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https), tarayıcıdan yazma işlemleri için de eşleşen HTTPS `Origin` değeri gerekir. Parola değişiklikleri, Uzaktan Kontrol yönetimi ve masaüstü pencere vekilleri için ana makinenin geri döngü adresini kullanın. SideCar sayfaları ve WebSocket bağlantıları da varsayılan olarak geri döngüyü kullanır. Ana makinede **Ayarlar → SideCars** bölümündeki **SideCars'ı HTTPS üzerinden aç**, doğrudan HTTPS ile eşleştirilmiş tarayıcılara ikisi için de erişim verir; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabiliyorsa açın. Tünel SideCar sayfalarını ve WebSocket bağlantılarını engeller. Eşleştirme ve kaynak denetimlerini korumak için [ters vekilleri HTTPS dinleyicisine bağlayın](remote-access.md#upgrading). Geri döngü HTTP dinleyicisine ulaşan bir vekil ana makine yetkilerine sahiptir ve kendi erişim denetimlerine ihtiyaç duyar. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için [Uzak sunucu kaydetme](remote-access.md#saved-servers) bölümüne bakın.
 
 Yetkisiz erişimden şüpheleniyorsanız:
 
 1. Ağ erişimini kısıtlayın ve ana bilgisayarda yeni bir parola belirleyin veya çalışma zamanı sırrınızı değiştirin ve yeniden başlatın.
 2. Mevcut yerel oturumlarını geçersiz kılmak için arka ucu yeniden başlatın.
 3. **Uzaktan Kontrol → Eşleştirilmiş cihazlar** altında tanımadığınız cihazları ayrı ayrı **İptal et** eylemiyle iptal edin. Erişim yolunun tamamını hemen kesmeniz gerekiyorsa Uzaktan Kontrolü durdurun.
-4. Etkilenen dosyaları, sağlayıcı hesaplarını ve OpenCode etkinliğini inceleyin. Erişimi durdurmak kabul edilmiş işleri geri almaz.
+4. Etkilenen dosyaları, sağlayıcı hesaplarını ve OpenCode etkinliğini inceleyin. Erişim kesilmeden önce kabul edilmiş işlemlerin yaptığı değişiklikleri kontrol edin.
 
-30 günlük etkinlik dışı kalma süresi ve beş dakikalık eşleştirme bağlantıları için [Uzaktan Kontrol](remote-control.md)'ye bakın. Parola değişikliği cihazın iptali değildir ve bir tünelin durdurulması cihazın silinmesi değildir.
+30 günlük etkinlik dışı kalma süresi ve beş dakikalık eşleştirme bağlantıları için [Uzaktan Denetim](remote-control.md) bölümüne bakın. Parola değiştiğinde veya tünel durduğunda eşleştirilmiş cihaz listesi korunur.
 
 ## Aktarımı ve dinleyicinin maruz kalmasını koruyun {#transport}
 
