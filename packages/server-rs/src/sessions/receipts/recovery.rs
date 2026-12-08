@@ -1,5 +1,12 @@
 //! Reconnect snapshots inspect only already-loaded native Locations.
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -15,6 +22,7 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct Recovery {
     wake: tokio::sync::Notify,
+    generation: AtomicU64,
     active: Lock<Option<Arc<Scan>>>,
 }
 
@@ -26,6 +34,11 @@ struct Scan {
 
 impl Recovery {
     pub(crate) fn schedule(&self) {
+        self.wake.notify_one();
+    }
+
+    pub(crate) fn rescan(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
         self.wake.notify_one();
     }
 
@@ -42,10 +55,19 @@ impl Recovery {
 
     pub(crate) async fn run(self: Arc<Self>, app: Shared, endpoint: Arc<Endpoint>, cancel: CancellationToken) {
         let mut seen = HashSet::new();
+        let mut applied_generation = self.generation.load(Ordering::Acquire);
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = self.wake.notified() => {}
+            let current_generation = self.generation.load(Ordering::Acquire);
+            if current_generation == applied_generation {
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = self.wake.notified() => {}
+                }
+            }
+            let scan_generation = self.generation.load(Ordering::Acquire);
+            if scan_generation != applied_generation {
+                seen.clear();
+                applied_generation = scan_generation;
             }
             let mut workspaces = app.inner.lock().unwrap().workspaces.clone();
             seen.retain(|id| workspaces.iter().any(|w| w.id == *id));
@@ -53,16 +75,20 @@ impl Recovery {
             if !workspaces.is_empty() {
                 let scan = Arc::new(Scan::default());
                 *self.active.lock().unwrap() = Some(scan.clone());
+                let mut completed = HashSet::new();
                 let result = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => None,
                     _ = scan.stopped.cancelled() => Some(()),
-                    _ = scan.snapshot(&app, &endpoint, workspaces, &mut seen) => Some(())
+                    _ = scan.snapshot(&app, &endpoint, workspaces, &mut completed) => Some(())
                 };
                 scan.stopped.cancel();
                 *self.active.lock().unwrap() = None;
                 if result.is_none() {
                     return;
+                }
+                if self.generation.load(Ordering::Acquire) == scan_generation {
+                    seen.extend(completed);
                 }
             }
         }
@@ -226,7 +252,7 @@ impl Scan {
                     {
                         let (app, endpoint, location) = (app.clone(), endpoint.clone(), location.to_owned());
                         let (workspace, inventory) = (workspace.clone(), inventory.clone());
-                        move |previous| {
+                        move |previous, _enriched| {
                             super::invalidate_fallbacks(&app, &endpoint, &session, source.as_deref(), previous);
                             publish_recovered(
                                 &app,

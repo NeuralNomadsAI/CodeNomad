@@ -300,9 +300,12 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                     }
                     event["data"]["daemon"] = json!(daemon);
                 }
-                if kind.starts_with("worktree.") || kind == "server.connected" {
+                if kind.starts_with("worktree.") {
                     // Match TS `instance-events.ts:170-173` & `manager.ts:506-511`: any worktree
                     // event invalidates every workspace's cached worktree inventory.
+                    crate::worktrees::linked::invalidate(&app);
+                    lanes.receipts.rescan();
+                } else if kind == "server.connected" {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
                 }

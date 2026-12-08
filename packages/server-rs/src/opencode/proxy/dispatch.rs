@@ -384,7 +384,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             }
             if response.status().is_success() {
                 if let Some(receipt) = receipt {
-                    if let Err(error) = receipt.confirm(&app, &workspace).await {
+                    let location =
+                        actual.as_ref().and_then(|s| s["location"]["directory"].as_str()).unwrap_or(&directory);
+                    if let Err(error) = receipt.confirm(&app, &endpoint, &workspace, location).await {
                         eprintln!("Permission confirmed; receipt persistence failed: {}", error.0);
                     }
                 }

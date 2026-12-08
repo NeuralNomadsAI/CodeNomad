@@ -2,6 +2,8 @@
 mod locks;
 mod observers;
 mod recovery;
+#[cfg(test)]
+mod tests;
 use axum::{
     Json,
     extract::{Path, Query, State, rejection::QueryRejection},
@@ -149,12 +151,35 @@ fn persist(file: &FsPath, record: &Record) -> Result<(), Error> {
         .map_err(|_| error(Status::SERVICE_UNAVAILABLE, "Permission receipt unavailable"))?;
     crate::storage::write(file, &json!(record))
 }
+fn merge_snapshot(existing: &mut Snapshot, incoming: Snapshot) -> bool {
+    let mut changed = false;
+    if existing.action.is_none() && incoming.action.is_some() {
+        existing.action = incoming.action;
+        changed = true;
+    }
+    if existing.request_message.is_none() && incoming.request_message.is_some() {
+        existing.request_message = incoming.request_message;
+        changed = true;
+    }
+    if existing.source.is_none() && incoming.source.is_some() {
+        existing.source = incoming.source;
+        changed = true;
+    }
+    if existing.resources.is_empty() && !incoming.resources.is_empty() {
+        existing.resources = incoming.resources;
+        changed = true;
+    }
+    changed
+}
+fn incomplete_snapshot(request: &Snapshot) -> bool {
+    request.action.is_none() || request.source.is_none()
+}
 async fn capture(
     app: &App,
     scope: &str,
     request: Snapshot,
     current: impl FnOnce() -> bool + Send + 'static,
-    reanchored: impl FnOnce(Vec<Workspace>) + Send + 'static,
+    reanchored: impl FnOnce(Vec<Workspace>, bool) + Send + 'static,
 ) -> Result<(), Error> {
     let file = dir(app, scope, &request.session_id).join(format!("{}.json", hash(&request.request_id)));
     locks::receipt(file, move |file| {
@@ -166,24 +191,31 @@ async fn capture(
                 persist(file, &Record { request, receipt: None })?;
                 Ok(())
             }
-            // A native settlement can persist before its already-read snapshot.
-            Some(mut entry)
-                if entry.request.action.is_none()
-                    && request.action.is_some()
-                    && entry.receipt.as_ref().is_some_and(|receipt| receipt.origin == "native") =>
-            {
-                entry.request = request;
-                entry.receipt.as_mut().unwrap().request = entry.request.clone();
-                persist(file, &entry)?;
-                reanchored(observers::take(file));
+            // Enrich an incomplete pending snapshot before settlement.
+            Some(mut entry) if entry.receipt.is_none() => {
+                if merge_snapshot(&mut entry.request, request) {
+                    persist(file, &entry)?;
+                }
                 Ok(())
             }
-            Some(entry)
-                if entry.request.source.as_ref().is_some_and(|source| {
-                    request.source.as_ref().is_some_and(|request| request.message_id == source.message_id)
-                }) && entry.receipt.as_ref().is_some_and(|receipt| receipt.origin == "native") =>
+            // A native settlement or compact denial can persist before the full snapshot arrives.
+            Some(mut entry)
+                if entry
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|receipt| matches!(receipt.origin.as_str(), "native" | "codenomad")) =>
             {
-                reanchored(Vec::new());
+                let origin_is_native = entry.receipt.as_ref().is_some_and(|receipt| receipt.origin == "native");
+                let same_message = entry.request.source.as_ref().is_some_and(|source| {
+                    request.source.as_ref().is_some_and(|incoming| incoming.message_id == source.message_id)
+                });
+                if merge_snapshot(&mut entry.request, request) {
+                    entry.receipt.as_mut().unwrap().request = entry.request.clone();
+                    persist(file, &entry)?;
+                    reanchored(observers::take(file), true);
+                } else if origin_is_native && same_message {
+                    reanchored(Vec::new(), false);
+                }
                 Ok(())
             }
             Some(_) => Ok(()),
@@ -214,12 +246,20 @@ pub async fn observe(
             let (dispatch, pinned) = (app.clone(), endpoint.clone());
             let session = request.session_id.clone();
             let message = request.source.as_ref().map(|source| source.message_id.clone());
+            let recipients = recipients.to_vec();
             capture(
                 app,
                 &scope,
                 request,
                 move || owner.native.current(&endpoint),
-                move |previous| {
+                move |mut previous, enriched| {
+                    if enriched {
+                        for workspace in recipients {
+                            if !previous.iter().any(|w| w.id == workspace.id) {
+                                previous.push(workspace);
+                            }
+                        }
+                    }
                     invalidate_fallbacks(&dispatch, &pinned, &session, message.as_deref(), previous);
                 },
             )
@@ -275,7 +315,7 @@ pub async fn observe(
                 });
                 persist(file, &saved)?;
             }
-            if saved.request.action.is_none() {
+            if incomplete_snapshot(&saved.request) {
                 observers::remember(file, observed);
             }
             Ok(saved.request.source)
@@ -349,7 +389,14 @@ pub async fn prepare(
 }
 impl Prepared {
     /// Upgrade only the same native decision; a removed snapshot stays removed.
-    pub async fn confirm(self, app: &App, workspace: &Workspace) -> Result<(), Error> {
+    pub async fn confirm(
+        self,
+        app: &App,
+        endpoint: &std::sync::Arc<Endpoint>,
+        workspace: &Workspace,
+        location: &str,
+    ) -> Result<(), Error> {
+        let file = self.file.clone();
         let saved = locks::receipt(self.file, move |file| {
             let Some(mut saved) = read(file)? else { return Ok(None) };
             if saved.receipt.as_ref().is_some_and(|r| r.origin != "native" || r.decision != self.decision) {
@@ -372,9 +419,28 @@ impl Prepared {
         })
         .await?;
         let Some(saved) = saved else { return Ok(()) };
+        let mut notified = Vec::new();
         if crate::sessions::permission_mode::workspace_current(app, workspace) {
+            notified.push(workspace.clone());
+        }
+        if app.native.current(endpoint) {
+            let open = app.inner.lock().unwrap().workspaces.clone();
+            for peer in open {
+                if peer.id == workspace.id || !crate::sessions::permission_mode::workspace_current(app, &peer) {
+                    continue;
+                }
+                let proof = crate::worktrees::ownership::LoadedOwnership::cached(app, &peer, endpoint);
+                if proof.owns(app, &peer, location) && proof.valid(app) {
+                    notified.push(peer);
+                }
+            }
+        }
+        if incomplete_snapshot(&saved) && !notified.is_empty() {
+            observers::remember(&file, notified.clone());
+        }
+        for target in notified {
             let mut change =
-                json!({"type":"permission.receiptsChanged","instanceId":workspace.id,"sessionId":saved.session_id});
+                json!({"type":"permission.receiptsChanged","instanceId":target.id,"sessionId":saved.session_id});
             if let Some(source) = &saved.source {
                 change["messageId"] = json!(source.message_id);
             }
@@ -398,6 +464,52 @@ fn reply(status: Status, data: Value) -> Response {
 fn route_error(status: Status, text: &str) -> Response {
     reply(status, json!({"statusCode":status.as_u16(),"error":status.canonical_reason(),"message":text}))
 }
+#[cfg(test)]
+static LAST_SCAN_THREAD: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
+
+fn scan_receipts_page(
+    folder: &FsPath,
+    session: &str,
+    message_id: Option<&str>,
+    cursor: Option<&str>,
+    limit: usize,
+) -> Result<(Vec<Receipt>, Option<String>), Error> {
+    #[cfg(test)]
+    {
+        *LAST_SCAN_THREAD.lock().unwrap() = Some(std::thread::current().id());
+    }
+    let failed = || error(Status::INTERNAL_SERVER_ERROR, "Permission receipt unavailable");
+    let mut names = match fs::read_dir(folder) {
+        Ok(read) => read
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| RECORD_FILE.is_match(n) && cursor.is_none_or(|c| n.as_str() > c))
+            .collect::<Vec<_>>(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err(failed()),
+    };
+    names.sort_unstable();
+    let mut receipts = Vec::new();
+    let mut scanned = 0;
+    for name in &names {
+        scanned += 1;
+        let record = read(&folder.join(name)).map_err(|_| failed())?;
+        if let Some(receipt) = record.and_then(|record| record.receipt) {
+            if receipt.request.session_id != session {
+                return Err(failed());
+            }
+            if receipt.request.source.as_ref().map(|s| s.message_id.as_str()) == message_id {
+                receipts.push(receipt);
+            }
+        }
+        if receipts.len() >= limit || scanned >= 500 {
+            break;
+        }
+    }
+    let next = (scanned < names.len()).then(|| names[scanned - 1].clone());
+    Ok((receipts, next))
+}
+
 pub async fn list(
     State(app): State<Shared>,
     Path((workspace, session)): Path<(String, String)>,
@@ -442,35 +554,15 @@ pub async fn list(
         return route_error(Status::SERVICE_UNAVAILABLE, "Receipt scope unavailable");
     };
     let folder = dir(&app, &scope, &session);
-    let mut names = match fs::read_dir(&folder) {
-        Ok(read) => read
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| RECORD_FILE.is_match(n) && input.cursor.as_ref().is_none_or(|cursor| n > cursor))
-            .collect::<Vec<_>>(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(_) => return route_error(Status::INTERNAL_SERVER_ERROR, "Permission receipt unavailable"),
+    let (scan_session, scan_message, scan_cursor, scan_limit) =
+        (session.clone(), input.message_id.clone(), input.cursor.clone(), usize::from(input.limit.unwrap_or(100)));
+    let Ok(Ok((receipts, next))) = tokio::task::spawn_blocking(move || {
+        scan_receipts_page(&folder, &scan_session, scan_message.as_deref(), scan_cursor.as_deref(), scan_limit)
+    })
+    .await
+    else {
+        return route_error(Status::INTERNAL_SERVER_ERROR, "Permission receipt unavailable");
     };
-    names.sort_unstable();
-    let mut receipts = Vec::new();
-    let mut scanned = 0;
-    for name in &names {
-        scanned += 1;
-        let Ok(record) = read(&folder.join(name)) else {
-            return route_error(Status::INTERNAL_SERVER_ERROR, "Permission receipt unavailable");
-        };
-        if let Some(receipt) = record.and_then(|record| record.receipt) {
-            if receipt.request.session_id != session {
-                return route_error(Status::INTERNAL_SERVER_ERROR, "Permission receipt unavailable");
-            }
-            if receipt.request.source.as_ref().map(|s| &s.message_id) == input.message_id.as_ref() {
-                receipts.push(receipt);
-            }
-        }
-        if receipts.len() >= usize::from(input.limit.unwrap_or(100)) || scanned >= 500 {
-            break;
-        }
-    }
     let live = || {
         app.native.current(&endpoint)
             && super::permission_mode::workspace_current(&app, &open)
@@ -487,8 +579,8 @@ pub async fn list(
         return route_error(Status::CONFLICT, "Workspace changed");
     }
     let mut response = json!({"receipts":receipts});
-    if scanned < names.len() {
-        response["next"] = json!(names[scanned - 1]);
+    if let Some(next) = next {
+        response["next"] = json!(next);
     }
     reply(Status::OK, response)
 }
