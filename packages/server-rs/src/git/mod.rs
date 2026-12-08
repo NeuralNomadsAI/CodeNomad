@@ -817,6 +817,37 @@ async fn commit_inner(
 pub struct Init {
     directory: String,
 }
+struct GitInitReservation(String);
+
+impl Drop for GitInitReservation {
+    fn drop(&mut self) {
+        let mut active = GIT_INIT_ACTIVE.lock().unwrap();
+        if let Some(pos) = active.iter().position(|entry| entry == &self.0) {
+            active.remove(pos);
+        }
+    }
+}
+
+static GIT_INIT_ACTIVE: LazyLock<std::sync::Mutex<Vec<String>>> = LazyLock::new(Default::default);
+
+fn git_init_paths_overlap(left: &str, right: &str) -> bool {
+    let contains = |root: &str, target: &str| {
+        target == root
+            || (target.starts_with(root) && (root.ends_with('/') || target.as_bytes().get(root.len()) == Some(&b'/')))
+    };
+    contains(left, right) || contains(right, left)
+}
+
+fn reserve_git_init(path: &Path) -> Result<GitInitReservation, Error> {
+    let key = crate::worktrees::fence::normalize(&crate::worktrees::fence::identity(path));
+    let mut active = GIT_INIT_ACTIVE.lock().unwrap();
+    if active.iter().any(|existing| git_init_paths_overlap(existing, &key)) {
+        return Err(coded(Status::CONFLICT, "Git initialization is already in progress", "git_init_in_progress"));
+    }
+    active.push(key.clone());
+    Ok(GitInitReservation(key))
+}
+
 pub async fn init(
     State(app): State<Shared>,
     Route(id): Route<String>,
@@ -825,21 +856,31 @@ pub async fn init(
     let w = app.workspace(&id)?;
     let mismatch =
         || coded(Status::CONFLICT, "Only the opened folder can be initialized", "git_init_directory_mismatch");
-    files::directory(&w, Some(&body.directory)).map_err(|_| mismatch())?;
-    let identity = files::host_identity(&w.path).map_err(|_| mismatch())?;
-    let _admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(&w.path)])?;
     let exists = || coded(Status::CONFLICT, "Folder already belongs to a Git repository", "git_init_repository_exists");
+    let fail = || coded(Status::BAD_GATEWAY, "Git initialization failed", "git_init_failed");
+    let requested = body.directory;
+    let w_for_check = w.clone();
+    let identity = tokio::task::spawn_blocking(move || {
+        files::directory(&w_for_check, Some(&requested)).map_err(|_| ())?;
+        files::host_identity(&w_for_check.path).map_err(|_| ())
+    })
+    .await
+    .map_err(|_| mismatch())?
+    .map_err(|_| mismatch())?;
+    let _admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(&w.path)])?;
+    let _init_guard = reserve_git_init(&w.path)?;
     match worktrees::root_only(&w).await? {
         None => return Err(exists()),
         Some(false) => return Err(missing_git()),
         Some(true) => {}
     }
-    let native = w.location["directory"].as_str().ok_or_else(mismatch)?;
-    let fail = || coded(Status::BAD_GATEWAY, "Git initialization failed", "git_init_failed");
+    let native = w.location["directory"].as_str().ok_or_else(mismatch)?.to_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let endpoint = app.native.acquire(deadline).await.map_err(|_| fail())?;
     let current = app
         .native
-        .get("/api/location")
-        .query(&[("location[directory]", native)])
+        .request_at(&endpoint, reqwest::Method::GET, "/api/location")
+        .query(&[("location[directory]", native.as_str())])
         .timeout(Duration::from_secs(5))
         .send()
         .await
@@ -849,31 +890,55 @@ pub async fn init(
         .json::<Value>()
         .await
         .map_err(|_| fail())?;
-    let target = current["project"]["directory"].as_str().ok_or_else(mismatch)?;
-    files::directory(&w, Some(target)).map_err(|_| mismatch())?;
-    if files::host_identity(&w.path).ok().as_ref() != Some(&identity) {
+    let target = current["project"]["directory"].as_str().ok_or_else(mismatch)?.to_owned();
+    let w_for_recheck = w.clone();
+    let expected_identity = identity.clone();
+    tokio::task::spawn_blocking(move || {
+        files::directory(&w_for_recheck, Some(&target)).map_err(|_| ())?;
+        if files::host_identity(&w_for_recheck.path).ok().as_ref() != Some(&expected_identity) {
+            return Err(());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| mismatch())?
+    .map_err(|_| mismatch())?;
+    if !crate::sessions::permission_mode::workspace_current(&app, &w) || !app.native.current(&endpoint) {
         return Err(mismatch());
     }
-    let _invalidate = worktrees::linked::blocking_invalidation(&app);
-    let response = app
-        .native
-        .request(reqwest::Method::POST, app.native.url().join("/api/vcs/init").unwrap())
-        .query(&[("location[directory]", native), ("provider", "git")])
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|_| fail())?;
-    match response.status().as_u16() {
-        200..=299 => {
-            worktrees::linked::invalidate_blocking(&app);
-            notify(&app, &w.path, &w.path, &w.path);
-            worktrees::linked::emit_worktrees_changed(&app, w.id);
-            Ok(Json(json!({"ok":true})))
-        }
-        409 => Err(exists()),
-        501 => Err(coded(Status::NOT_IMPLEMENTED, "Git initialization is unsupported", "git_init_unsupported")),
-        _ => Err(fail()),
+    match worktrees::root_only(&w).await? {
+        None => return Err(exists()),
+        Some(false) => return Err(missing_git()),
+        Some(true) => {}
     }
+    // Run the mutating native `vcs.init` and post-init cache invalidation/notifications inside a
+    // detached task so a client disconnect mid-init cannot leave stale `NonGit` cache entries.
+    tokio::spawn(async move {
+        let _admitted = _admitted;
+        let _init_guard = _init_guard;
+        let invalidate = worktrees::linked::blocking_invalidation(&app);
+        let response = app
+            .native
+            .request_at(&endpoint, reqwest::Method::POST, "/api/vcs/init")
+            .query(&[("location[directory]", native.as_str()), ("provider", "git")])
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|_| fail())?;
+        match response.status().as_u16() {
+            200..=299 => {
+                worktrees::linked::invalidate_blocking(&app);
+                invalidate.disarm();
+                worktrees::linked::emit_git_init_changed(&app, &w.path);
+                Ok(Json(json!({"ok":true})))
+            }
+            409 => Err(exists()),
+            501 => Err(coded(Status::NOT_IMPLEMENTED, "Git initialization is unsupported", "git_init_unsupported")),
+            _ => Err(fail()),
+        }
+    })
+    .await
+    .map_err(|_| fail())?
 }
 
 /// Both sides of one file diff: base64 images, else text unless either side holds a NUL.
@@ -1137,6 +1202,82 @@ mod tests {
             "git::command must keep GIT_TERMINAL_PROMPT=0"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reserve_git_init_blocks_overlapping_ancestor_and_descendant_paths() {
+        let dir = crate::shared::test_dir("git-init-overlap");
+        let parent = dir.join("parent");
+        let child = parent.join("child");
+        let sibling = dir.join("sibling");
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+
+        let guard = reserve_git_init(&parent).expect("first reservation succeeds");
+        assert!(reserve_git_init(&parent).is_err(), "duplicate reservation must fail");
+        assert!(reserve_git_init(&child).is_err(), "descendant reservation must fail while parent initializes");
+        let sibling_guard = reserve_git_init(&sibling).expect("disjoint sibling must be allowed");
+        drop(guard);
+        let child_guard = reserve_git_init(&child).expect("child allowed after parent finishes");
+        assert!(reserve_git_init(&parent).is_err(), "ancestor reservation must fail while child initializes");
+        drop(child_guard);
+        drop(sibling_guard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn git_init_notifies_sibling_and_nested_workspaces() {
+        let _serial = test_git_serial().await;
+        let dir = crate::shared::test_dir("git-init-notify");
+        let root = dir.join("project");
+        let nested = root.join("sub");
+        let outside = dir.join("other");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let (app, _id, _guard) = build_git_fixture("git-init-notify", &root).await;
+        let root_canon = dunce::canonicalize(&root).unwrap();
+        let nested_canon = dunce::canonicalize(&nested).unwrap();
+        let outside_canon = dunce::canonicalize(&outside).unwrap();
+        let sibling_id = Uuid::new_v4();
+        let nested_id = Uuid::new_v4();
+        let outside_id = Uuid::new_v4();
+        {
+            let mut store = app.inner.lock().unwrap();
+            let base = store.workspaces[0].clone();
+            let mut sib = base.clone();
+            sib.id = sibling_id;
+            let mut sub = base.clone();
+            sub.id = nested_id;
+            sub.path = nested_canon.clone();
+            sub.location = json!({"directory": nested_canon});
+            let mut ext = base;
+            ext.id = outside_id;
+            ext.path = outside_canon.clone();
+            ext.location = json!({"directory": outside_canon});
+            store.workspaces.push(sib);
+            store.workspaces.push(sub);
+            store.workspaces.push(ext);
+        }
+        let stream = app.events.subscribe();
+        worktrees::linked::emit_git_init_changed(&app, &root_canon);
+        let mut worktree_events = std::collections::HashSet::new();
+        let mut file_events = std::collections::HashSet::new();
+        while let crate::events::Next::Frame(frame) = app.events.pop(&stream) {
+            let event: Value = serde_json::from_str(&frame).unwrap();
+            if let Some(wid) = event["workspaceId"].as_str() {
+                if event["type"] == "workspace.worktreesChanged" {
+                    worktree_events.insert(wid.to_owned());
+                } else if event["type"] == "workspace.filesChanged" {
+                    file_events.insert(wid.to_owned());
+                }
+            }
+        }
+        assert!(worktree_events.contains(&sibling_id.to_string()));
+        assert!(worktree_events.contains(&nested_id.to_string()));
+        assert!(!worktree_events.contains(&outside_id.to_string()));
+        assert!(file_events.contains(&sibling_id.to_string()));
+        assert!(file_events.contains(&nested_id.to_string()));
+        assert!(!file_events.contains(&outside_id.to_string()));
     }
 
     async fn build_git_fixture(label: &str, repo_dir: &Path) -> (Shared, String, FixtureGuard) {

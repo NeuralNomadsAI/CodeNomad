@@ -454,6 +454,18 @@ pub(crate) fn emit_worktrees_changed(app: &App, workspace_id: Uuid) {
     }
 }
 
+/// Emit `workspace.worktreesChanged` and `workspace.filesChanged` for every live workspace whose
+/// opened path is at or beneath `root` (e.g. sibling tabs or nested folders after `git init`).
+pub(crate) fn emit_git_init_changed(app: &App, root: &std::path::Path) {
+    let workspaces = app.inner.lock().unwrap();
+    for item in &workspaces.workspaces {
+        if item.path.starts_with(root) {
+            app.emit(json!({"type":"workspace.filesChanged","workspaceId":item.id,"changes":[{"directory":item.path,"path":"."}]}));
+            app.emit(json!({"type":"workspace.worktreesChanged","workspaceId":item.id}));
+        }
+    }
+}
+
 pub(crate) fn emit_git_changed(
     app: &App,
     opened: &std::path::Path,

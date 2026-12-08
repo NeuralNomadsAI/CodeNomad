@@ -433,6 +433,11 @@ impl Native {
     pub fn request(&self, method: Method, url: Url) -> RequestBuilder {
         self.client.request(method, url).basic_auth("opencode", Some(self.password()))
     }
+    pub fn request_at(&self, endpoint: &Endpoint, method: Method, path: &str) -> RequestBuilder {
+        self.client
+            .request(method, endpoint.url.join(path).expect("static native path"))
+            .basic_auth("opencode", Some(&endpoint.password))
+    }
     pub fn get(&self, path: &str) -> RequestBuilder {
         self.request(Method::GET, self.url().join(path).expect("static native path"))
     }
