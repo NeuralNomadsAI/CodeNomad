@@ -48,7 +48,7 @@ If an owned worktree or conversation placement cannot be verified, open its phys
 For environment overrides, use **Advanced → Environment Variables**.
 
 1. Open **Settings → OpenCode** and check the **OpenCode version** card (installed version and running service status), then the selected executable under **OpenCode Binary**.
-2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.4.2**; recommended/qualified version: **2.4.5**.
+2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.4.2**; recommended/qualified version: **2.4.6**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
 
 **Restart OpenCode service** is available under **Troubleshooting** and requires confirmation. It interrupts active work in every connected client and retains session history. Configuration reload keeps the process running, rebuilds loaded Locations and cancels pending questions and permissions. Plan to interrupt work before using either control.

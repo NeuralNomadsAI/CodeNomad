@@ -619,6 +619,7 @@
   "instanceShell.automations.status.active": "सक्रिय",
   "instanceShell.automations.status.done": "सम्पन्न",
   "instanceShell.automations.status.paused": "रोकिएको",
+  "instanceShell.automations.status.running": "चलिरहेको",
   "instanceShell.automations.tooltip.lastRun": "पछिल्लो: {date}",
   "instanceShell.automations.tooltip.nextRun": "अर्को: {date}",
   "instanceShell.automations.trigger.at": "{value} मा",

@@ -48,7 +48,7 @@ Si no puede verificarse un worktree propio o la ubicación de una conversación,
 Para ajustar las variables de entorno, usa **Avanzado → Variables de entorno**.
 
 1. Abre **Configuración → OpenCode**. Comprueba la versión instalada y el estado del servicio en **Versión de OpenCode** y el ejecutable seleccionado en **Binario de OpenCode**.
-2. Usa la acción compatible de instalación/actualización si falta el entorno requerido. Mínimo actual: **2.4.2**; versión recomendada/verificada: **2.4.5**.
+2. Usa la acción compatible de instalación/actualización si falta el entorno requerido. Mínimo actual: **2.4.2**; versión recomendada/verificada: **2.4.6**.
 3. Si la CLI instalada difiere del servicio en ejecución, decide explícitamente si reiniciar el servicio compartido.
 
 **Reiniciar servicio OpenCode**, en **Solución de problemas**, requiere confirmación. Interrumpe el trabajo de todos los clientes conectados y conserva el historial de las sesiones. Recargar la configuración mantiene el proceso, reconstruye las ubicaciones cargadas y cancela las preguntas y permisos pendientes. Planifica una interrupción del trabajo antes de usar cualquiera de estas acciones.
