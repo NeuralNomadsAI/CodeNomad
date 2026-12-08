@@ -130,23 +130,31 @@ async fn root_at(
                     128 * 1024,
                     timeout,
                 )
-                .await;
-                (res, started.elapsed())
+                .await?;
+                Ok::<_, Error>((res, started.elapsed()))
             };
             let checkout_fut = async {
                 let started = std::time::Instant::now();
-                let res = checkout(&w.path).await;
-                (res, started.elapsed())
+                let res = checkout(&w.path).await?;
+                Ok::<_, Error>((res, started.elapsed()))
             };
-            let ((here_res, loc_elapsed), (local_res, chk_elapsed)) =
-                tokio::join!(Box::pin(location_fut), Box::pin(checkout_fut));
-            if let Some(p) = phases.as_deref_mut() {
-                p.leave();
-                p.record(Phase::Location, loc_elapsed);
-                p.record(Phase::RootProof, chk_elapsed);
-                p.enter(Phase::RootProof);
+            match tokio::try_join!(Box::pin(location_fut), Box::pin(checkout_fut)) {
+                Ok(((here, loc_elapsed), (local, chk_elapsed))) => {
+                    if let Some(p) = phases.as_deref_mut() {
+                        p.clear_active();
+                        p.record(Phase::Location, loc_elapsed);
+                        p.record(Phase::RootProof, chk_elapsed);
+                        p.enter(Phase::RootProof);
+                    }
+                    (here, local)
+                }
+                Err(err) => {
+                    if let Some(p) = phases.as_deref_mut() {
+                        p.leave();
+                    }
+                    return Err(err);
+                }
             }
-            (here_res?, local_res?)
         }
     };
     let project =
@@ -284,44 +292,102 @@ async fn catalogue_in_at_timed(
                 if left.is_zero() { Err(native_error()) } else { Ok(left) }
             };
             let (Root { project, local, main }, config) = match prechecked_local {
-                Some(pre_local) => {
-                    let (cfg_root, cfg_common, cfg_admin) =
-                        (pre_local.root.clone(), pre_local.common.clone(), pre_local.admin.clone());
-                    let root_and_refresh = async {
-                        let root =
-                            root_at(app, w, scoped, endpoint, remaining_budget()?, Some(pre_local), Some(&mut *phases))
-                                .await?;
-                        if read == CatalogueRead::Refresh {
-                            phases.enter(Phase::NativeRefresh);
-                            let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
-                            catalogue_native(
-                                app,
-                                w,
-                                endpoint,
-                                Method::POST,
-                                "/api/worktree/refresh",
-                                &[],
-                                Some(json!({"projectID": root.project.as_str()})),
-                                16384,
-                                refresh_budget,
-                            )
-                            .await?;
-                        }
-                        phases.leave();
-                        Ok::<_, Error>(root)
-                    };
-                    let config_fut = async {
+                Some(pre_local) if !scoped || pre_local.root.starts_with(&app.scope) => {
+                    let cfg_root = pre_local.root.clone();
+                    let mut root_fut = Box::pin(root_at(
+                        app,
+                        w,
+                        scoped,
+                        endpoint,
+                        remaining_budget()?,
+                        Some(pre_local),
+                        Some(&mut *phases),
+                    ));
+                    let mut config_fut = Box::pin(async {
                         let started = std::time::Instant::now();
-                        let res = scan::EffectiveConfig::read(&cfg_root, &cfg_common, &cfg_admin).await;
-                        (res, started.elapsed())
+                        let cfg = scan::effective_config(&cfg_root).await?;
+                        Ok::<_, Error>((cfg, started.elapsed()))
+                    });
+                    enum First {
+                        Root(Result<Root, Error>),
+                        Config(Result<(String, Duration), Error>),
+                    }
+                    let first = tokio::select! {
+                        res = &mut root_fut => First::Root(res),
+                        res = &mut config_fut => First::Config(res),
                     };
-                    let (root_res, (config_res, config_elapsed)) =
-                        tokio::join!(Box::pin(root_and_refresh), Box::pin(config_fut));
-                    phases.record(Phase::ConfigBefore, config_elapsed);
-                    (root_res?, config_res?)
+                    match first {
+                        First::Root(root_res) => {
+                            drop(root_fut);
+                            let root = root_res?;
+                            phases.leave();
+                            if read == CatalogueRead::Refresh {
+                                let refresh_fut = async {
+                                    phases.enter(Phase::NativeRefresh);
+                                    let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
+                                    let res = catalogue_native(
+                                        app,
+                                        w,
+                                        endpoint,
+                                        Method::POST,
+                                        "/api/worktree/refresh",
+                                        &[],
+                                        Some(json!({"projectID": root.project.as_str()})),
+                                        16384,
+                                        refresh_budget,
+                                    )
+                                    .await;
+                                    phases.leave();
+                                    res
+                                };
+                                let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), &mut config_fut)?;
+                                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                                (root, cfg)
+                            } else {
+                                phases.enter(Phase::ConfigBefore);
+                                match config_fut.await {
+                                    Ok((cfg, cfg_elapsed)) => {
+                                        phases.clear_active();
+                                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                                        (root, cfg)
+                                    }
+                                    Err(err) => {
+                                        phases.leave();
+                                        return Err(err);
+                                    }
+                                }
+                            }
+                        }
+                        First::Config(cfg_res) => {
+                            let (cfg, cfg_elapsed) = cfg_res?;
+                            let root = root_fut.await?;
+                            phases.leave();
+                            phases.record(Phase::ConfigBefore, cfg_elapsed);
+                            if read == CatalogueRead::Refresh {
+                                phases.enter(Phase::NativeRefresh);
+                                let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
+                                catalogue_native(
+                                    app,
+                                    w,
+                                    endpoint,
+                                    Method::POST,
+                                    "/api/worktree/refresh",
+                                    &[],
+                                    Some(json!({"projectID": root.project.as_str()})),
+                                    16384,
+                                    refresh_budget,
+                                )
+                                .await?;
+                                phases.leave();
+                            }
+                            (root, cfg)
+                        }
+                    }
                 }
-                None => {
-                    let root = root_at(app, w, scoped, endpoint, remaining_budget()?, None, Some(&mut *phases)).await?;
+                prechecked => {
+                    let root =
+                        root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked, Some(&mut *phases)).await?;
+                    phases.leave();
                     let config = if read == CatalogueRead::Refresh {
                         let refresh_fut = async {
                             phases.enter(Phase::NativeRefresh);
@@ -343,24 +409,22 @@ async fn catalogue_in_at_timed(
                         };
                         let config_fut = async {
                             let started = std::time::Instant::now();
-                            let res =
-                                scan::EffectiveConfig::read(&root.local.root, &root.local.common, &root.local.admin)
-                                    .await;
-                            (res, started.elapsed())
+                            let cfg = scan::effective_config(&root.local.root).await?;
+                            Ok::<_, Error>((cfg, started.elapsed()))
                         };
-                        let (refresh_res, (config_res, config_elapsed)) =
-                            tokio::join!(Box::pin(refresh_fut), Box::pin(config_fut));
-                        phases.record(Phase::ConfigBefore, config_elapsed);
-                        refresh_res?;
-                        config_res?
+                        let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        cfg
                     } else {
                         phases.enter(Phase::ConfigBefore);
-                        scan::EffectiveConfig::read(&root.local.root, &root.local.common, &root.local.admin).await?
+                        let cfg = scan::effective_config(&root.local.root).await?;
+                        phases.leave();
+                        cfg
                     };
                     (root, config)
                 }
             };
-            let verifier = config.verifier();
+            let verifier = scan::root_verifier(&config);
             phases.verifier = verifier.label();
             let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
             let project = project.as_str();
@@ -569,23 +633,40 @@ async fn catalogue_in_at_timed(
             // The filesystem path still depends on shared, global and included Git
             // configuration. Recheck it and the individual layout stamps before publication.
             phases.enter(Phase::ConfigAfter);
-            if !config.unchanged(&local.root).await? {
-                return Err(config_changed_error());
-            }
-            phases.enter(Phase::FinalLive);
-            let layouts: Vec<Physical> = std::iter::once(local)
+            let layouts: Vec<Physical> = std::iter::once(local.clone())
                 .chain(std::iter::once(main.clone()))
                 .chain(checked.iter().map(|t| t.layout.clone()))
                 .collect();
-            scan::bounded(layouts, |layout| async move {
-                if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
-                    Ok(())
-                } else {
-                    Err(config_changed_error())
+            let config_after_fut = async {
+                let started = std::time::Instant::now();
+                if scan::effective_config(&local.root).await? != config {
+                    return Err(config_changed_error());
                 }
-            })
-            .await?;
-            phases.leave();
+                Ok::<_, Error>(started.elapsed())
+            };
+            let final_live_fut = async {
+                let started = std::time::Instant::now();
+                scan::bounded(layouts, |layout| async move {
+                    if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
+                        Ok(())
+                    } else {
+                        Err(config_changed_error())
+                    }
+                })
+                .await?;
+                Ok::<_, Error>(started.elapsed())
+            };
+            match tokio::try_join!(Box::pin(config_after_fut), Box::pin(final_live_fut)) {
+                Ok((cfg_elapsed, live_elapsed)) => {
+                    phases.clear_active();
+                    phases.record(Phase::ConfigAfter, cfg_elapsed);
+                    phases.record(Phase::FinalLive, live_elapsed);
+                }
+                Err(err) => {
+                    phases.leave();
+                    return Err(err);
+                }
+            }
             checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
             Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
         }),

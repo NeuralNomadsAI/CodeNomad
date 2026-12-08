@@ -272,19 +272,20 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 pub async fn run(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
-    run_on_slot(&SLOTS, dir, args, max, || {}).await
+    run_on_slot(&SLOTS, "run", dir, args, max, || {}).await
 }
 
 pub(crate) async fn run_probe(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
-    run_on_slot(&PROBE_SLOTS, dir, args, max, || {}).await
+    run_on_slot(&PROBE_SLOTS, "run_probe", dir, args, max, || {}).await
 }
 
 async fn run_probe_after_slot(dir: &Path, args: &[&str], max: usize, admitted: impl FnOnce()) -> Result<Output, Error> {
-    run_on_slot(&PROBE_SLOTS, dir, args, max, admitted).await
+    run_on_slot(&PROBE_SLOTS, "run_probe", dir, args, max, admitted).await
 }
 
 async fn run_on_slot(
     slots: &Semaphore,
+    kind: &str,
     dir: &Path,
     args: &[&str],
     max: usize,
@@ -307,7 +308,7 @@ async fn run_on_slot(
         Ok(child) => child,
         Err(e) => {
             let exec = exec_timer.finish();
-            log_git_debug("run", args, slot_wait, exec, "spawn_err");
+            log_git_debug(kind, args, slot_wait, exec, "spawn_err");
             return Err(if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") });
         }
     };
@@ -323,16 +324,16 @@ async fn run_on_slot(
     let (bytes, err, status) = match outcome {
         Ok(Ok(tuple)) => tuple,
         Ok(Err(_)) => {
-            log_git_debug("run", args, slot_wait, exec, "io_err");
+            log_git_debug(kind, args, slot_wait, exec, "io_err");
             return Err(bad("Git output unavailable or too large"));
         }
         Err(_) => {
-            log_git_debug("run", args, slot_wait, exec, "timeout");
+            log_git_debug(kind, args, slot_wait, exec, "timeout");
             return Err(bad("Git operation timed out"));
         }
     };
     let code = status.code().unwrap_or(-1);
-    log_git_debug("run", args, slot_wait, exec, &format!("exit_{code}"));
+    log_git_debug(kind, args, slot_wait, exec, &format!("exit_{code}"));
     Ok(Output { code, bytes, err })
 }
 pub async fn run_with_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], max: usize) -> Result<Output, Error> {

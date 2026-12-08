@@ -68,7 +68,7 @@ fn file_identity_stamp(path: &Path) -> Option<String> {
     }
 }
 
-pub(super) fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
+fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
     crate::bench::checked_fixture_path(path).ok()?;
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some(Some(ConfigStamp {
@@ -444,7 +444,7 @@ pub(super) fn physical_checkout(
     })
 }
 
-/// Single `git::run` root probe (`SLOTS` + 15 s) that simultaneously classifies
+/// Single `git::run_probe` root probe (`PROBE_SLOTS` + 15 s) that simultaneously classifies
 /// non-Git / missing-Git workspaces and captures the root `Physical` checkout so
 /// `catalogue` / `repo_target` / `worktrees::list` never spawn `rev-parse` twice.
 pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootCheckout, Error> {

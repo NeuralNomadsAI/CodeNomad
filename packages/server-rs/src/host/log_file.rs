@@ -316,7 +316,8 @@ pub fn init(launch: &super::Launch) {
             "DANGEROUS: internal authentication is disabled (--dangerously-skip-auth / CODENOMAD_SKIP_AUTH).",
         );
     }
-    ACTIVE_LEVEL.store(launch.log_level as u8, Ordering::Relaxed);
+    let active_level = if logger.file.is_some() { launch.log_level as u8 } else { u8::MAX };
+    ACTIVE_LEVEL.store(active_level, Ordering::Relaxed);
     *GLOBAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(logger);
 }
 
@@ -339,6 +340,9 @@ pub fn log(level: Level, component: &str, message: &str) {
     }
     if let Some(file) = logger.file.as_mut() {
         file.write_raw(&line);
+        if file.failed {
+            ACTIVE_LEVEL.store(u8::MAX, Ordering::Relaxed);
+        }
     }
 }
 

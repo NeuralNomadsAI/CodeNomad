@@ -125,6 +125,10 @@ impl ScanPhases {
         }
     }
 
+    pub(super) fn clear_active(&mut self) {
+        self.active = None;
+    }
+
     pub(super) fn finish(&mut self, outcome: &'static str) {
         let stopped_in = self.active.map(|(phase, _)| phase.name());
         self.leave();
