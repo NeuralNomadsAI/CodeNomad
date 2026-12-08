@@ -784,7 +784,6 @@
   "instanceShell.rightPanel.title": "स्थिति प्यानल (Status Panel)",
   "instanceShell.rightPanel.toast.saveError": "फाइल बचत गर्न असफल भयो",
   "instanceShell.rightPanel.toast.saveSuccess": "फाइल सफलतापूर्वक बचत भयो",
-  "instanceShell.tabCloseFailed": "परियोजनाको जडान बन्द गर्न सकिएन।",
   "instanceShell.worktree.create": "+ Worktree सिर्जना गर्नुहोस्",
   "instanceShell.worktree.create.action": "Worktree सिर्जना गरी प्रयोग गर्नुहोस्",
   "instanceShell.worktree.create.description": "यस सत्रको चेकआउटबाट नाम भएको Git शाखा सिर्जना गरी सत्र परिवारलाई नयाँ worktree मा सार्छ। कमिट नगरिएका परिवर्तनहरू मूल चेकआउटमै रहन्छन्।",

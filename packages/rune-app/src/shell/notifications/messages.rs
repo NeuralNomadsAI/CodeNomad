@@ -413,71 +413,8 @@ pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
     );
 }
 
-pub(super) struct ProjectRelease {
-    backend: Backend,
-    workspace: String,
-    result: codenomad_client::Receiver<bool>,
-}
-
-pub(crate) fn release_project(s: &mut State, backend: Backend, workspace: String) {
-    let pending = &mut s.notifications.project_releases;
-    if pending.iter().any(|release| {
-        release.workspace == workspace && release.backend.client.same_connection(&backend.client)
-    }) {
-        return;
-    }
-    if pending.len() >= RETAINED {
-        project_release_failed(s, backend, workspace);
-        return;
-    }
-    let (send, result) = codenomad_client::bounded(1);
-    pending.push(ProjectRelease {
-        backend: backend.clone(),
-        workspace: workspace.clone(),
-        result,
-    });
-    let wake = s.wake.clone();
-    crate::platform::spawn(async move {
-        let _ = send.try_send(backend.release_project(&workspace).await.is_ok());
-        wake();
-    });
-}
-
-fn project_release_failed(s: &mut State, backend: Backend, workspace: String) {
-    use crate::{settings::notification_routing::Route, strings::t};
-    publish_with_action(
-        s,
-        t("window.title.main"),
-        t("instanceShell.tabCloseFailed"),
-        Variant::Error,
-        None,
-        Some(RecordAction::RetryProjectRelease { backend, workspace }),
-        Route {
-            screen: true,
-            history: true,
-            system: false,
-        },
-        false,
-        BubbleOptions::Default,
-    );
-}
-
 pub(super) fn poll(s: &mut State) {
     poll_app_update(s);
-    let mut failed = Vec::new();
-    s.notifications
-        .project_releases
-        .retain(|release| match release.result.try_recv() {
-            Ok(true) => false,
-            Ok(false) | Err(codenomad_client::TryRecvError::Closed) => {
-                failed.push((release.backend.clone(), release.workspace.clone()));
-                false
-            }
-            Err(codenomad_client::TryRecvError::Empty) => true,
-        });
-    for (backend, workspace) in failed {
-        project_release_failed(s, backend, workspace);
-    }
     for message in std::mem::take(&mut s.notifications.messages) {
         if message
             .target

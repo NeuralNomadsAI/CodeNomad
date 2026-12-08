@@ -46,8 +46,6 @@ Con la restauración al iniciar activada, cada pestaña restante recupera sus pr
 
 Al duplicar una pestaña del navegador, se abren conexiones de proyecto propias. Solo se puede reutilizar una conexión que siga abierta al reanudar la misma pestaña después de que el navegador la haya descartado.
 
-Si el servidor no puede cerrar la conexión del proyecto, selecciona **Reintentar** en la notificación.
-
 ## Restaurar pestañas remotas {#restore-remote-tabs}
 
 Al recargar, las pestañas remotas conservan su orden, selección y borradores. Si el servidor no está disponible, elige **Reintentar** cuando vuelva. Para volver a vincular el dispositivo, pega un enlace nuevo en **Nuevo enlace de emparejamiento** y elige **Conectar**. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que el servidor ya no está guardado.

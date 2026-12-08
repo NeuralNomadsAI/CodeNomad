@@ -784,7 +784,6 @@
   "instanceShell.rightPanel.title": "לוח סטטוס",
   "instanceShell.rightPanel.toast.saveError": "כשלון בשמירת הקובץ",
   "instanceShell.rightPanel.toast.saveSuccess": "הקובץ נשמר בהצלחה",
-  "instanceShell.tabCloseFailed": "לא היה אפשר לסגור את חיבור הפרויקט.",
   "instanceShell.worktree.create": "+ צור worktree",
   "instanceShell.worktree.create.action": "יצירה ושימוש ב-worktree",
   "instanceShell.worktree.create.description": "יוצר ענף Git בעל שם מה-checkout של השיחה ומעביר את משפחת השיחות ל-worktree החדש. שינויים שלא בוצע להם commit נשארים ב-checkout המקורי.",

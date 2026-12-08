@@ -784,7 +784,6 @@
   "instanceShell.rightPanel.title": "Panel de estado",
   "instanceShell.rightPanel.toast.saveError": "Error al guardar el archivo",
   "instanceShell.rightPanel.toast.saveSuccess": "Archivo guardado exitosamente",
-  "instanceShell.tabCloseFailed": "No se pudo cerrar la conexión del proyecto.",
   "instanceShell.worktree.create": "+ Crear worktree",
   "instanceShell.worktree.create.action": "Crear y usar worktree",
   "instanceShell.worktree.create.description": "Crea una rama Git con nombre desde el checkout de esta sesión y mueve su familia al nuevo worktree. Los cambios sin commit permanecen en el checkout original.",

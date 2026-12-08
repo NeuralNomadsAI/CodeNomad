@@ -47,8 +47,6 @@ Başlangıç geri yüklemesi etkinken kalan her sekme kendi panel tercihlerini, 
 
 Bir tarayıcı sekmesini çoğaltmak, o sekmeye ait ayrı proje bağlantıları açar. Açık kalan bir bağlantı yalnızca tarayıcının bellekten çıkardığı aynı sekme yeniden açıldığında kullanılabilir.
 
-Sunucu proje bağlantısını kapatamazsa bildirimde **Yeniden dene**'yi seçin.
-
 ## Uzak sekmeleri geri yükleme {#restore-remote-tabs}
 
 Yeniden yüklediğinizde uzak sekmelerin sırası, seçimi ve taslakları korunur. Sunucu erişilemiyorsa geri geldiğinde **Yeniden dene** seçeneğini kullanın. Yeniden eşleştirmek için **Yeni eşleştirme bağlantısı** alanına yeni bir bağlantı yapıştırıp **Bağlan** seçeneğini kullanın. Diğer sunucular kullanılabilir durumda kalır. **Sunucu bulunamadı**, kayıtlı sunucunun bulunamadığını belirtir.

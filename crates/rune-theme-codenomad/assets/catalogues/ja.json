@@ -784,7 +784,6 @@
   "instanceShell.rightPanel.title": "ステータスパネル",
   "instanceShell.rightPanel.toast.saveError": "ファイルの保存に失敗しました",
   "instanceShell.rightPanel.toast.saveSuccess": "ファイルを保存しました",
-  "instanceShell.tabCloseFailed": "プロジェクトへの接続を解除できませんでした。",
   "instanceShell.worktree.create": "+ worktree を作成",
   "instanceShell.worktree.create.action": "worktree を作成して使用",
   "instanceShell.worktree.create.description": "このセッションのチェックアウトから名前付き Git ブランチを作成し、セッションファミリーを新しい worktree に移動します。未コミットの変更は元のチェックアウトに残ります。",

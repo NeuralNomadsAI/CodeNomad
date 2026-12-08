@@ -784,7 +784,6 @@
   "instanceShell.rightPanel.title": "Панель состояния",
   "instanceShell.rightPanel.toast.saveError": "Не удалось сохранить файл",
   "instanceShell.rightPanel.toast.saveSuccess": "Файл успешно сохранён",
-  "instanceShell.tabCloseFailed": "Не удалось закрыть подключение проекта.",
   "instanceShell.worktree.create": "+ Создать worktree",
   "instanceShell.worktree.create.action": "Создать и использовать worktree",
   "instanceShell.worktree.create.description": "Создаёт именованную ветку Git из рабочей копии этой сессии и переносит семейство сессий в новый worktree. Незакоммиченные изменения остаются в исходной рабочей копии.",

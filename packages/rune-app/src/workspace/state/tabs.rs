@@ -2,6 +2,7 @@ use super::{
     Cache, State, Tab, TextEdit, Tx, Ui, Workspace, busy, capture, capture_files_mode, entry,
     same_project,
 };
+use crate::platform;
 
 pub(super) fn stash(s: &mut State) {
     // History browsing is temporary; inactive tabs retain only their fresh draft.
@@ -1132,7 +1133,9 @@ fn detach_entry(
     ui.changed();
     if let Some((backend, project)) = release_target {
         crate::shell::blank_cleanup::abort_for_project(s, &project.id);
-        crate::shell::notifications::release_project(s, backend, project.id);
+        platform::spawn(async move {
+            let _ = backend.release_project(&project.id).await;
+        });
     }
     if let Some(attempt_id) = propagate_to_active
         && s.composer.unconfirmed_state().is_none()

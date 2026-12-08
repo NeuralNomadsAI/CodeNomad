@@ -46,8 +46,6 @@ Lorsque la restauration au démarrage est activée, chaque onglet restant retrou
 
 Un onglet dupliqué ouvre ses propres connexions de projet. Une connexion encore ouverte ne peut être réutilisée que si le navigateur a déchargé puis repris le même onglet.
 
-Si le serveur ne peut pas fermer la connexion du projet, choisissez **Réessayer** dans la notification.
-
 ## Restaurer les onglets distants {#restore-remote-tabs}
 
 Les onglets distants conservent leur ordre, leur sélection et leurs brouillons au rechargement. Si le serveur est indisponible, choisissez **Réessayer** lorsqu’il revient. Pour refaire l’appairage, collez un lien récent dans **Nouveau lien d’appairage** puis choisissez **Se connecter**. Les autres serveurs restent utilisables. **Serveur introuvable** indique que le serveur n’est plus enregistré.

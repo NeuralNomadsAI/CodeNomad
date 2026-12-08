@@ -36,12 +36,8 @@ enum BubbleDeadline {
     Persistent,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RecordAction {
-    RetryProjectRelease {
-        backend: crate::backend::Backend,
-        workspace: String,
-    },
     OpenUpdate {
         url: String,
     },
@@ -675,17 +671,6 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
             .retain(|(record, _)| record.id != id);
     }
     let url = match action {
-        RecordAction::RetryProjectRelease { backend, workspace } => {
-            if let Some(id) = id {
-                s.notifications
-                    .in_app
-                    .history
-                    .retain(|(record, _)| record.id != id);
-                s.notifications.sync_badge();
-            }
-            super::messages::release_project(s, backend.clone(), workspace.clone());
-            return;
-        }
         RecordAction::OpenUpdate { url } => {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -732,7 +717,6 @@ fn release_action(
     id: u64,
 ) -> theme::HistoryAction<'static, State> {
     let label = match action {
-        RecordAction::RetryProjectRelease { .. } => t("loadingScreen.remoteUnavailable.retry"),
         RecordAction::OpenUpdate { .. } => {
             if cfg!(target_arch = "wasm32") {
                 t("releases.devUpdateAvailable.action")
@@ -752,60 +736,6 @@ fn release_action(
         label,
         invoke: Box::new(move |s, tx| invoke_update(s, Some(id), &action, tx)),
     }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn failed_tab_close_offers_retry_of_the_original_project_connection() {
-    crate::platform::block_on(async {
-        let http = crate::files::test_http::Http::new().await;
-        let (wake, ready) = codenomad_client::bounded(8);
-        let mut s = crate::init();
-        s.wake = std::sync::Arc::new(move || {
-            let _ = wake.try_send(());
-        });
-        let project = crate::catalog::Project {
-            id: "owned".into(),
-            path: "/repo".into(),
-            temporary: false,
-        };
-        let mut launcher = crate::launcher::Launcher::fixture();
-        launcher.connection = Some(http.backend.clone());
-        crate::launcher::set_project(&mut launcher, Some(project.clone()));
-        s.screen = crate::Screen::Launcher(Box::new(launcher));
-        let mut ui = crate::workspace::Ui::new();
-        ui.fixture_ready();
-        s.workspace = Some(ui);
-        crate::workspace::opened(&mut s, &project);
-        let key = s.workspace.as_ref().unwrap().active_key().to_owned();
-        let mut rt = rune::Runtime::new(
-            s,
-            |_, _| rune::el(),
-            (800.0, 600.0),
-            rune::Env::new(false, 1.0),
-        );
-        rt.update(|s, tx| crate::workspace::close_ordinary(s, &key, tx));
-        assert_ne!(rt.state.workspace.as_ref().unwrap().active_key(), key);
-        let req = http.accept().await;
-        assert!(req.header.starts_with("DELETE /api/workspaces/owned HTTP/"));
-        req.reply(503, serde_json::Value::Null).await;
-        let (id, action) = crate::files::test_http::wait(async {
-            loop {
-                ready.recv().await.unwrap();
-                super::messages::poll(&mut rt.state);
-                if let Some((record, _)) = rt.state.notifications.in_app.history.back()
-                    && let Some(action) = &record.action
-                {
-                    break (record.id, action.clone());
-                }
-            }
-        })
-        .await;
-        rt.update(|s, tx| invoke_update(s, Some(id), &action, tx));
-        let req = http.accept().await;
-        assert!(req.header.starts_with("DELETE /api/workspaces/owned HTTP/"));
-        req.reply(204, serde_json::Value::Null).await;
-    });
 }
 
 fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delete: bool) -> El {
