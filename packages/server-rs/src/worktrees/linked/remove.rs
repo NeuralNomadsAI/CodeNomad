@@ -1,5 +1,6 @@
 use super::placement::{
-    directory, family, inactive, member_owner, move_members, native_move, sessions, sessions_at, within,
+    directory, family, inactive, member_owner, move_members, native_move, no_unexpected_descendants, sessions,
+    sessions_at, within,
 };
 use super::{
     Catalogue, DeleteError, Tree, announce, blocking_invalidation, catalogue, conflict, delete_worktree_at, git,
@@ -242,10 +243,8 @@ pub(super) async fn remove_owned(
         return Err(conflict("Worktree is open in another workspace"));
     }
     let fresh = catalogue(&app, &w, false).await?;
-    if fresh.get(&slug).ok() != Some(target)
-        || fresh.get("root").ok().is_none_or(|r| {
-            r.registered() != root.registered() || r.path != root.path || r.service != root.service || r.nested_missing
-        })
+    if !fresh.get(&slug).is_ok_and(|r| r.same_destination(target) && r.removable && !r.locked)
+        || !fresh.get("root").is_ok_and(|r| r.same_destination(root) && !r.nested_missing)
     {
         return Err(conflict("Worktree changed before deletion"));
     }
@@ -259,13 +258,22 @@ pub(super) async fn remove_owned(
     }
     no_blockers(&app, target, &cat, true).await?;
     let mut moved = Vec::new();
+    let mut moved_owners = Vec::new();
     let mut final_endpoint = None;
     let mut delete_uncertain = false;
     let removal = async {
         for members in &families {
             principal.live()?;
+            let owners = members
+                .iter()
+                .map(|member| {
+                    member_owner(&cat, Some(target), directory(member)?)
+                        .ok_or_else(|| conflict("Session worktree is not owned"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let _ = move_members(&app, &w, &cat, Some(target), members, root, false, &principal, &mut None).await?;
             moved.extend(members.iter());
+            moved_owners.extend(owners);
         }
         let final_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         let endpoint = app.native.acquire(final_deadline).await.map_err(|_| native_error())?;
@@ -280,7 +288,7 @@ pub(super) async fn remove_owned(
         )
         .await
         .map_err(|_| native_error())??;
-        if now.get(&slug).ok() != Some(target) {
+        if !now.get(&slug).is_ok_and(|r| r.same_destination(target) && r.removable && !r.locked) {
             return Err(conflict("Worktree changed before deletion"));
         }
         if !force {
@@ -309,14 +317,24 @@ pub(super) async fn remove_owned(
             if delete_uncertain {
                 return Err(conflict("Deletion unconfirmed; sessions remain at the main checkout"));
             }
+            let session_keys =
+                moved.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
+            let _placing =
+                fence::try_block(&session_keys).ok_or_else(|| conflict("A session request is in progress"))?;
+            let _family_placement_guards: Vec<_> = moved
+                .iter()
+                .filter_map(|row| row_id(row).ok())
+                .map(|sid| app.begin_session_placement_mutation(Some(sid)))
+                .collect();
             let verified = catalogue(&app, &w, false)
                 .await
                 .map_err(|_| conflict("Deletion unconfirmed; sessions remain at the main checkout"))?;
-            if verified.get(&slug).ok() != Some(target) {
+            if !verified.get(&slug).is_ok_and(|r| r.same_destination(target)) {
                 return Err(conflict("Checkout changed; sessions remain at the safe destination"));
             }
+            inactive(&app, &moved).await?;
             let mut allowed_from = HashSet::from([root.service.as_str()]);
-            for member in moved {
+            for (member, original_owner) in moved.iter().zip(&moved_owners) {
                 let id = row_id(member)?;
                 let original = directory(member)?;
                 let session = crate::opencode::session_record(&app, id).await?;
@@ -324,15 +342,18 @@ pub(super) async fn remove_owned(
                 if current_dir == original {
                     continue;
                 }
+                let verified_owner = member_owner(&verified, verified.get(&slug).ok(), original);
                 if session["projectID"] != cat.project
+                    || verified.project != cat.project
                     || !allowed_from.contains(current_dir)
-                    || member_owner(&verified, verified.get(&slug).ok(), original)
-                        != member_owner(&cat, Some(target), original)
-                    || member_owner(&verified, verified.get(&slug).ok(), original).is_none()
+                    || !verified_owner.is_some_and(|current| original_owner.same_destination(current))
                 {
                     return Err(conflict("Evacuation rollback requires manual reconciliation"));
                 }
-                inactive(&app, std::slice::from_ref(&session)).await?;
+                inactive(&app, &moved).await?;
+                if !no_unexpected_descendants(&app, &cat.project, &moved, current_dir).await? {
+                    return Err(conflict("Evacuation rollback requires manual reconciliation"));
+                }
                 native_move(&app, id, original).await?;
                 allowed_from.insert(original);
                 if directory(&crate::opencode::session_record(&app, id).await?)? != original {

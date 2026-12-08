@@ -274,3 +274,7 @@ mod linked_move_tests;
 #[cfg(test)]
 #[path = "mutation_race.rs"]
 mod mutation_race;
+
+#[cfg(test)]
+#[path = "linked/rollback_and_race_tests.rs"]
+mod rollback_and_race_tests;
