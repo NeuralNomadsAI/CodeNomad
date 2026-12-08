@@ -75,6 +75,8 @@ Las cabeceras de secciones contraídas siguen aceptando archivos arrastrados. Co
 
 Revisa los archivos preparados antes de confirmar, sobre todo cuando agentes u otro cliente también escriban allí.
 
+Cada árbol de trabajo conserva su propio borrador del mensaje de commit. Al descartar cambios preparados, la confirmación incluye los cambios sin preparar afectados aunque el filtro de espacios los oculte.
+
 ## Leer el historial de commits {#commit-history}
 
 1. Elige **Commits** y selecciona uno para leer su mensaje y los archivos cambiados.

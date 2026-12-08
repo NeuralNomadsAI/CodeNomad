@@ -26,7 +26,8 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/worktrees/{slug}/git-stage/literal", post(stage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage", post(unstage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage/literal", post(unstage))
-        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::discard))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::legacy_discard))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard/confirmed", post(discard::confirmed_discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit", post(commit))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend/{head}", post(commit_amend))
         .route("/api/workspaces/{id}/git-init", post(init))
@@ -499,7 +500,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
         let mut validated = Vec::with_capacity(items.len());
         let mut dir_candidates = Vec::new();
         for p in items {
-            let p = files::relative(&p, false)?;
+            let p = files::git_relative(&p)?;
             crate::files::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
                 // A link is staged as a link (Git's own rule); folders are refused unless tracked as a gitlink (160000).
@@ -606,6 +607,35 @@ async fn commit_inner(
             || app.workspace(&id).is_err()
         {
             return Err(conflict("Worktree changed"));
+        }
+        if w.path != tree.registered() {
+            let prefix = w.path.strip_prefix(tree.registered()).map_err(|_| conflict("Worktree changed"))?;
+            let staged = run(
+                &w.path,
+                &[
+                    "diff",
+                    "--cached",
+                    "--no-relative",
+                    "--no-renames",
+                    "--name-only",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                ],
+                TWO_MIB,
+            )
+            .await?
+            .ok()?;
+            if staged
+                .bytes
+                .split(|byte| *byte == 0)
+                .filter(|path| !path.is_empty())
+                .any(|path| std::str::from_utf8(path).ok().is_none_or(|path| !Path::new(path).starts_with(prefix)))
+            {
+                return Err(conflict(
+                    "Staged changes are outside the opened folder. Open the checkout root to review and commit them.",
+                ));
+            }
         }
         if let Some(head) = amend_head {
             amend::amend(&w.path, &app.data, &head, &message).await?;
@@ -1005,6 +1035,80 @@ mod tests {
             temporary: None,
         });
         (app, id.to_string(), guard)
+    }
+
+    #[tokio::test]
+    async fn nested_workspace_status_previews_and_actions_address_the_same_file() {
+        let _serial = test_git_serial().await;
+        let dir = crate::shared::test_dir("git-nested-paths");
+        let repo = dir.join("repo");
+        let opened = repo.join("pkg");
+        let primary = opened.join("item.txt");
+        let duplicate = opened.join("pkg/item.txt");
+        std::fs::create_dir_all(duplicate.parent().unwrap()).unwrap();
+        raw_git(&repo, &["init", "-q"]);
+        raw_git(&repo, &["config", "user.name", "test"]);
+        raw_git(&repo, &["config", "user.email", "test@example.com"]);
+        raw_git(&repo, &["config", "core.autocrlf", "false"]);
+        std::fs::write(&primary, "primary\n").unwrap();
+        std::fs::write(&duplicate, "duplicate\n").unwrap();
+        std::fs::write(repo.join("outside.txt"), "outside\n").unwrap();
+        raw_git(&repo, &["add", "."]);
+        raw_git(&repo, &["commit", "-qm", "initial"]);
+        let head = String::from_utf8(raw_git(&repo, &["rev-parse", "HEAD"])).unwrap();
+        let (app, id, _guard) = build_git_fixture("nested", &repo).await;
+        {
+            let mut inner = app.inner.lock().unwrap();
+            let w = &mut inner.workspaces[0];
+            w.path = dunce::canonicalize(&opened).unwrap();
+            w.location = json!({"directory": w.path});
+        }
+        std::fs::write(&primary, "edited primary\n").unwrap();
+        std::fs::write(&duplicate, "edited duplicate\n").unwrap();
+        std::fs::write(repo.join("outside.txt"), "edited outside\n").unwrap();
+        let route = || Route((id.clone(), "root".into()));
+        raw_git(&repo, &["add", "outside.txt"]);
+        let refusal =
+            commit(State(app.clone()), route(), Json(Commit { message: "invisible stage".into() })).await.unwrap_err();
+        assert_eq!(refusal.0, Status::CONFLICT);
+        assert_eq!(raw_git(&repo, &["rev-parse", "HEAD"]), head.as_bytes());
+        raw_git(&repo, &["restore", "--staged", "--", "outside.txt"]);
+        let (_, status) = response_json(
+            status_read::status_with_limits(app.clone(), id.clone(), "root".into(), false, TWO_MIB, 10).await.unwrap(),
+        )
+        .await;
+        let paths: Vec<_> = status.as_array().unwrap().iter().map(|row| row["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["item.txt", "pkg/item.txt"]);
+        let _ = stage(State(app.clone()), route(), Json(Paths { paths: vec![paths[0].into()] })).await.unwrap();
+        assert_eq!(raw_git(&repo, &["diff", "--cached", "--name-only"]), b"pkg/item.txt\n");
+        let diff = status_read::diff(
+            State(app.clone()),
+            route(),
+            axum::extract::Query(serde_json::from_value(json!({"path": paths[0], "scope": "staged"})).unwrap()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(diff["before"], "primary\n");
+        assert_eq!(diff["after"], "edited primary\n");
+        let _ = discard::discard(
+            State(app.clone()),
+            route(),
+            Json(discard::Discard { paths: vec![paths[0].into()], staged: true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(primary).unwrap(), "primary\n");
+        assert_eq!(std::fs::read_to_string(duplicate).unwrap(), "edited duplicate\n");
+        let preview = history::commit_details(
+            State(app),
+            Route((id, "root".into(), head.trim().into())),
+            axum::extract::Query(serde_json::from_value(json!({"path": "pkg/item.txt"})).unwrap()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(preview["after"], "primary\n");
     }
 
     #[tokio::test]

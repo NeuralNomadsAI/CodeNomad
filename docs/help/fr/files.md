@@ -75,6 +75,8 @@ Les en-têtes de sections repliées restent des cibles de dépôt. Replier les s
 
 Vérifiez les fichiers indexés avant de valider, surtout si des agents ou un autre client y écrivent aussi.
 
+Chaque arbre de travail garde son propre brouillon de message de commit. La confirmation d’annulation des modifications indexées indique aussi les modifications non indexées concernées, même si le filtre d’espaces les masque.
+
 ## Lire l’historique des commits {#commit-history}
 
 1. Choisissez **Commits** et sélectionnez un commit pour lire son message et ses fichiers modifiés.

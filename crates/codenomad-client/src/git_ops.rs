@@ -81,6 +81,7 @@ impl Backend {
         directory: &str,
         paths: &[String],
         include_staged: bool,
+        also_unstaged: &[String],
     ) -> Result<()> {
         if paths.is_empty() || paths.len() > MAX_PATHS {
             return Err(GitError::InvalidRequest.into());
@@ -88,12 +89,14 @@ impl Backend {
         for path in paths {
             exact_path(path, directory)?;
         }
-        let route = self.git_ops_tree_route(slug, "git-discard")?;
-        let value = read_mutation(
-            self.client
-                .post(route)
-                .json(&json!({"paths": paths, "staged": include_staged})),
-        )
+        let mut route = self.git_ops_tree_route(slug, "git-discard")?;
+        route
+            .path_segments_mut()
+            .map_err(|_| GitError::InvalidRequest)?
+            .push("confirmed");
+        let value = read_mutation(self.client.post(route).json(
+            &json!({"paths": paths, "staged": include_staged, "alsoUnstaged": also_unstaged}),
+        ))
         .await?;
         if value["ok"] != true {
             return Err(GitError::UnconfirmedMutation.into());
@@ -223,6 +226,7 @@ mod tests {
             "/repo",
             &["src/a.rs".into(), " file.txt".into()],
             true,
+            &[],
         ))
         .unwrap();
         let expected = "b".repeat(40);
@@ -234,11 +238,11 @@ mod tests {
         let reqs = seen.lock().unwrap();
         assert_eq!(
             reqs[0].0,
-            "POST /api/workspaces/ws_1/worktrees/root/git-discard HTTP/1.1"
+            "POST /api/workspaces/ws_1/worktrees/root/git-discard/confirmed HTTP/1.1"
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[0].1).unwrap(),
-            json!({"paths": ["src/a.rs", " file.txt"], "staged": true})
+            json!({"paths": ["src/a.rs", " file.txt"], "staged": true, "alsoUnstaged":[]})
         );
         assert_eq!(
             reqs[1].0,
@@ -251,6 +255,6 @@ mod tests {
             json!({"message": "amend msg"})
         );
         let too_many: Vec<String> = (0..=MAX_PATHS).map(|i| format!("f{i}.txt")).collect();
-        assert!(block_on(backend.git_discard("root", "/repo", &too_many, false)).is_err());
+        assert!(block_on(backend.git_discard("root", "/repo", &too_many, false, &[])).is_err());
     }
 }

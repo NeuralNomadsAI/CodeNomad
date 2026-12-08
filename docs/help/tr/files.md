@@ -75,6 +75,8 @@ Daraltılmış bölüm başlıkları sürükle-bırak hedefi olmaya devam eder. 
 
 Özellikle ajanlar veya başka istemci de aynı yere yazıyorsa commit öncesinde stage edilmiş dosyaları inceleyin.
 
+Her çalışma ağacı kendi commit mesajı taslağını saklar. Hazırlanmış değişiklikleri geri alırken onay, boşluk filtresi gizlese bile etkilenen hazırlanmamış değişiklikleri de kapsar.
+
 ## Commit geçmişini okuyun {#commit-history}
 
 1. **Commitler** bölümünü seçip mesajını ve değişen dosyalarını okumak için bir commit seçin.

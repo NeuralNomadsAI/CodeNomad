@@ -75,6 +75,8 @@ Eingeklappte Abschnittsköpfe bleiben Ablageziele. Einklappen oder Moduswechsel 
 
 Prüfen Sie gestagte Dateien vor dem Commit, besonders wenn Agenten oder andere Clients dort ebenfalls schreiben.
 
+Jeder Worktree behält seinen eigenen Entwurf für die Commit-Nachricht. Beim Verwerfen vorgemerkter Änderungen nennt die Bestätigung auch betroffene nicht vorgemerkte Änderungen, die der Leerzeichenfilter ausblendet.
+
 ## Commit-Verlauf lesen {#commit-history}
 
 1. Wählen Sie **Commits** und einen Commit, um dessen Nachricht und geänderte Dateien zu lesen.
