@@ -59,7 +59,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 如需使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为用逗号分隔的精确 HTTPS 来源（协议、主机名和非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。不要包含路径、凭据或通配符。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直接 HTTPS 配对](remote-control.md#direct-https)。
 
-例如，反向代理与服务器在同一主机上时：
+以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

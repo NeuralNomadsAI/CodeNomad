@@ -292,9 +292,13 @@ async fn admit_inner(
         .get::<tls::ProxyAliases>()
         .filter(|aliases| aliases.origins.contains(&channel.origin))
         .cloned();
+    let backend_ui_route =
+        preview_control(&path, req.method()) || crate::previews::backend::remote_route(&path, req.method());
+    // Of the admitted backend UI routes, only /api/backends/ and saved-server connect validate this header.
+    let relay_proof_route = backend_ui_route && (path.starts_with("/api/backends/") || path.ends_with("/connect"));
     if proxy.is_some() {
         let headers = req.headers_mut();
-        strip_authority_headers(headers, false);
+        strip_authority_headers(headers, relay_proof_route);
         let forwarded: Vec<_> =
             headers.keys().filter(|name| name.as_str().starts_with("x-forwarded-")).cloned().collect();
         for name in forwarded {
@@ -448,8 +452,7 @@ async fn admit_inner(
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), supplied);
     }
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
-    let preview_ui =
-        multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
+    let preview_ui = multi_backend && backend_ui_route;
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
     let catalog_ok = in_catalog(&method, &path);
@@ -566,9 +569,8 @@ async fn admit_inner(
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
-    if proxy.is_none() {
-        strip_authority_headers(req.headers_mut(), preview_ui);
-    }
+    let keep_backend_proof = preview_ui && (proxy.is_none() || relay_proof_route && !paired_server);
+    strip_authority_headers(req.headers_mut(), keep_backend_proof);
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });

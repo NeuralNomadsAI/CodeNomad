@@ -59,7 +59,7 @@ El administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 Para un alias DNS o un proxy inverso, define `CODENOMAD_ALLOWED_ORIGINS` como una lista de orígenes HTTPS exactos separados por comas (esquema, nombre de host y puerto si no es el predeterminado), por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Omite rutas, credenciales y comodines. Tras reiniciar, selecciona el origen que usará el dispositivo en **Dirección HTTPS** y [empareja por HTTPS directo](remote-control.md#direct-https).
 
-Ejemplo con un proxy en el mismo anfitrión:
+Para usar este ejemplo con un proxy en el mismo anfitrión, el servidor debe tener ya una contraseña. Si el perfil es nuevo, completa primero la [configuración inicial en el anfitrión](security.md#bootstrap).
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

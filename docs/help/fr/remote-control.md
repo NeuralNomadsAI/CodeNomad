@@ -42,6 +42,8 @@ Seul un appareil appairé sur la même connexion peut approuver la demande : uti
 
 Les appareils peuvent s’appairer directement sur une adresse HTTPS hors boucle locale annoncée par le serveur, y compris via [les alias DNS et proxys inverses configurés](remote-access.md#upgrading), même si le tunnel est arrêté. Avant l’appairage, [configurez un TLS de confiance](remote-access.md#tls) pour l’adresse qu’utilisera l’appareil.
 
+Pour conserver plusieurs appairages dans un même profil de navigateur, utilisez des noms d’hôte différents. Les cookies sont partagés entre les ports d’un même nom d’hôte : un appairage sur un autre port remplace donc le cookie d’appairage précédent de ce navigateur.
+
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse couverte par le certificat dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
 3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.

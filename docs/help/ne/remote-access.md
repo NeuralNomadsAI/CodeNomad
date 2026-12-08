@@ -59,7 +59,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 DNS उपनाम वा रिभर्स प्रोक्सीका लागि `CODENOMAD_ALLOWED_ORIGINS` मा ठ्याक्कै मिल्ने HTTPS ओरिजिनहरू अल्पविरामले छुट्याएर राख्नुहोस् (स्किम, होस्टको नाम र पूर्वनिर्धारितभन्दा फरक पोर्ट), जस्तै `https://code.example.test,https://vpn.example.test:8443`। पथ, लगइन विवरण र वाइल्डकार्ड नराख्नुहोस्। सर्भर पुनः सुरु गरेपछि **HTTPS ठेगाना** मा उपकरणले प्रयोग गर्ने ओरिजिन छानेर [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)।
 
-एउटै होस्टमा प्रोक्सी भएको उदाहरण:
+एउटै होस्टमा प्रोक्सी चलाउने यो उदाहरण प्रयोग गर्नुअघि सर्भरको पासवर्ड सेट भएको सुनिश्चित गर्नुहोस्। नयाँ प्रोफाइल हो भने पहिले [होस्टमा पहिलो पटकको सेटअप](security.md#bootstrap) पूरा गर्नुहोस्।
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

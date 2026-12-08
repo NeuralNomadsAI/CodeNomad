@@ -59,7 +59,7 @@ Die Administration kann die Listen-Adresse systemweit über `CODENOMAD_LOCKED_HO
 
 Legen Sie für einen DNS-Alias oder Reverse-Proxy unter `CODENOMAD_ALLOWED_ORIGINS` eine kommagetrennte Liste exakter HTTPS-Ursprünge fest (Schema, Hostname und vom Standard abweichender Port), etwa `https://code.example.test,https://vpn.example.test:8443`. Lassen Sie Pfade, Zugangsdaten und Platzhalter weg. Wählen Sie nach dem Neustart den vom Gerät verwendeten Ursprung unter **HTTPS-Adresse** und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https).
 
-Beispiel für einen Proxy auf demselben Host:
+Für dieses Beispiel mit einem Proxy auf demselben Host muss bereits ein Serverpasswort eingerichtet sein. Richten Sie ein neues Profil zuerst [beim ersten Start auf dem Host](security.md#bootstrap) ein.
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

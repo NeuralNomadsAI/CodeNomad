@@ -59,7 +59,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
 
-For example, with a proxy on the same host:
+Before running this example with a proxy on the same host, make sure the server has a password. For a fresh profile, complete [first-launch setup on the host](security.md#bootstrap) first.
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

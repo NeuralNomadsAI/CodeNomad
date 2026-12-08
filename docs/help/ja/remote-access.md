@@ -59,7 +59,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 DNS エイリアスやリバースプロキシを使う場合は、`CODENOMAD_ALLOWED_ORIGINS` に正確な HTTPS オリジン（スキーム、ホスト名、既定以外のポート）をカンマ区切りで指定します。例: `https://code.example.test,https://vpn.example.test:8443`。パス、認証情報、ワイルドカードは含めません。再起動後、**HTTPS アドレス** でデバイスが使用するオリジンを選び、[直接 HTTPS でペアリング](remote-control.md#direct-https)します。
 
-プロキシが同じホスト上にある場合の例:
+同じホスト上でプロキシを動かすこの例を試すには、サーバーパスワードを設定済みであることを確認してください。新しいプロファイルでは、先に[ホストで初回セットアップ](security.md#bootstrap)を行ってください。
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

@@ -59,7 +59,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 לכינוי DNS או למתווך הפוך, הגדירו ב־`CODENOMAD_ALLOWED_ORIGINS` רשימה מופרדת בפסיקים של מקורות HTTPS מדויקים (סכמה, שם מארח ופורט שאינו ברירת המחדל), למשל `https://code.example.test,https://vpn.example.test:8443`. השמיטו נתיבים, פרטי כניסה ותווים כלליים. לאחר ההפעלה מחדש, בחרו את המקור שישמש את המכשיר בשדה **כתובת HTTPS** ו[צמדו דרך HTTPS ישיר](remote-control.md#direct-https).
 
-לדוגמה, עם מתווך באותו מארח:
+לפני הפעלת הדוגמה עם מתווך באותו מארח, ודאו שכבר הוגדרה סיסמת שרת. בפרופיל חדש, השלימו קודם את [הגדרת ההפעלה הראשונה במארח](security.md#bootstrap).
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1

@@ -59,7 +59,7 @@ Yönetici makine genelinde `CODENOMAD_LOCKED_HOST` ayarlayıp CodeNomad’i yeni
 
 DNS takma adı veya ters proxy için `CODENOMAD_ALLOWED_ORIGINS` değişkenine virgülle ayrılmış tam HTTPS kaynaklarını yazın (şema, ana makine adı ve varsayılan dışında bir bağlantı noktası), örneğin `https://code.example.test,https://vpn.example.test:8443`. Yol, kimlik bilgisi veya joker karakter kullanmayın. Yeniden başlattıktan sonra cihazın kullanacağı kaynağı **HTTPS adresi** alanında seçip [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
-Aynı ana bilgisayarda çalışan bir proxy örneği:
+Aynı ana bilgisayarda çalışan bir proxy için bu örneği uygulamadan önce sunucuda parola ayarlandığından emin olun. Yeni bir profil kullanıyorsanız önce [ana bilgisayardaki ilk kurulum](security.md#bootstrap) adımlarını tamamlayın.
 
 ```sh
 CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
