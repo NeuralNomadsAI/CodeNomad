@@ -34,7 +34,8 @@ fn classify_status(status: u16, pre_dispatch: bool, native: bool) -> Result<(), 
 
 impl Backend {
     pub async fn prompt_shell(&self, id: &str, command: &str) -> Result<(), ShellError> {
-        if !crate::history::valid_id(&self.workspace)
+        if self.client.server_identity_mismatch()
+            || !crate::history::valid_id(&self.workspace)
             || !crate::history::valid_id(&self.session)
             || !crate::history::valid_id(id)
             || command.trim().is_empty()
@@ -54,7 +55,10 @@ impl Backend {
                 .timeout(crate::http::REQUEST_TIMEOUT)
                 .json(&body);
             if let Some(directory) = &self.session_directory {
-                request = request.query(&[("directory", directory.as_str())]);
+                request = request.query(&[("directory", directory.as_str())]).header(
+                    "x-codenomad-session-directory",
+                    crate::backend::percent_encode_header(directory),
+                );
             }
             let response = request.send().await.map_err(|error| {
                 if error.is_builder() {
@@ -104,7 +108,11 @@ mod tests {
     }
 
     async fn spawn_server(
-        handler: impl Fn(String, String) -> (u16, Vec<(&'static str, &'static str)>, String)
+        handler: impl Fn(
+            String,
+            Option<String>,
+            String,
+        ) -> (u16, Vec<(&'static str, &'static str)>, String)
         + Send
         + Sync
         + 'static,
@@ -152,8 +160,13 @@ mod tests {
                         .nth(1)
                         .unwrap_or_default()
                         .to_owned();
+                    let session_dir = head.lines().find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("x-codenomad-session-directory")
+                            .then(|| v.trim().to_owned())
+                    });
                     let body = String::from_utf8_lossy(&buf[head_end..]).into_owned();
-                    let (status, extra_headers, resp_body) = handler(target, body);
+                    let (status, extra_headers, resp_body) = handler(target, session_dir, body);
                     let mut extra = String::new();
                     for (k, v) in extra_headers {
                         extra.push_str(&format!("{k}: {v}\r\n"));
@@ -173,15 +186,17 @@ mod tests {
     #[test]
     fn posts_session_shell_with_directory_and_classifies_outcomes() {
         run(async {
-            let captured = Arc::new(Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+            let captured = Arc::new(Mutex::new(
+                Vec::<(String, Option<String>, serde_json::Value)>::new(),
+            ));
             let seen = captured.clone();
             let code = Arc::new(std::sync::atomic::AtomicU16::new(204));
             let pre_dispatch = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let status_code = code.clone();
             let marked = pre_dispatch.clone();
-            let (base, server) = spawn_server(move |path, body| {
+            let (base, server) = spawn_server(move |path, session_dir, body| {
                 let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
-                seen.lock().unwrap().push((path, parsed));
+                seen.lock().unwrap().push((path, session_dir, parsed));
                 let headers = if marked.load(std::sync::atomic::Ordering::SeqCst) {
                     vec![("x-codenomad-before-dispatch", "1")]
                 } else {
@@ -217,7 +232,7 @@ mod tests {
             );
             assert!(captured.lock().unwrap().is_empty());
 
-            // 204 success with directory query and exact JSON payload including attempt id.
+            // 204 success with directory query, percent-encoded session directory header, and exact JSON payload.
             assert_eq!(backend.prompt_shell("msg_1", "git status").await, Ok(()));
             {
                 let requests = captured.lock().unwrap();
@@ -227,10 +242,28 @@ mod tests {
                     "/workspaces/ws-1/instance/api/session/ses_1/shell?directory=%2Frepo%2Fwt"
                 );
                 assert_eq!(
-                    requests[0].1,
+                    requests[0].1.as_deref(),
+                    Some("%2Frepo%2Fwt"),
+                    "native prompt_shell must send percent-encoded x-codenomad-session-directory"
+                );
+                assert_eq!(
+                    requests[0].2,
                     json!({ "id": "msg_1", "command": "git status" })
                 );
             }
+
+            // Paths with spaces and non-ASCII characters are percent-encoded in the directory header.
+            backend.session_directory = Some("/repo/my wt/café".into());
+            assert_eq!(backend.prompt_shell("msg_2", "pwd").await, Ok(()));
+            {
+                let requests = captured.lock().unwrap();
+                assert_eq!(requests.len(), 2);
+                assert_eq!(
+                    requests[1].1.as_deref(),
+                    Some("%2Frepo%2Fmy%20wt%2Fcaf%C3%A9")
+                );
+            }
+            backend.session_directory = Some("/repo/wt".into());
 
             // Unexpected 200 (e.g. login page) must NOT confirm a 204-only shell endpoint.
             code.store(200, std::sync::atomic::Ordering::SeqCst);
@@ -624,7 +657,7 @@ mod tests {
             let code = Arc::new(std::sync::atomic::AtomicU16::new(401));
             let active_header = header.clone();
             let status_code = code.clone();
-            let (base, server) = spawn_server(move |_path, _body| {
+            let (base, server) = spawn_server(move |_path, _headers, _body| {
                 let headers = active_header.lock().unwrap().into_iter().collect();
                 (
                     status_code.load(std::sync::atomic::Ordering::SeqCst),
