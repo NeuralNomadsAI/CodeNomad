@@ -523,12 +523,12 @@ async fn lookup_owned_tree_proof(
     if registered_first && !inventory::is_discovery_inventory_warm(app, w.id) {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        if let Ok(hit) = crate::automation::diagnostics::suppress(inventory::http_read_with_local(
+        if let Ok(hit) = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read_with_local(
             app,
             w,
             inventory::ReadMode::Registered,
             prechecked_local,
-        ))
+        )))
         .await
             && authority.current(app)
             && let inventory::HttpSnapshot::Git(cat) = hit.snapshot
@@ -556,10 +556,13 @@ async fn lookup_owned_tree_proof(
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        let hit =
-            crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
-                .await
-                .map_err(|_| ())?;
+        let hit = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read(
+            app,
+            w,
+            inventory::ReadMode::Validated,
+        )))
+        .await
+        .map_err(|_| ())?;
         if !authority.current(app) {
             continue;
         }
@@ -607,7 +610,7 @@ async fn lookup_owned_tree_proof(
             } else {
                 inventory::ReadMode::Fresh
             };
-            let fresh = crate::automation::diagnostics::suppress(inventory::http_read(app, w, retry_mode))
+            let fresh = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read(app, w, retry_mode)))
                 .await
                 .map_err(|_| ())?;
             if !retry_authority.current(app) {

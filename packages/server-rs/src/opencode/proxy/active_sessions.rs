@@ -469,11 +469,15 @@ pub(super) async fn handle_active_sessions(
     //    move into this workspace mid-scan cannot be silently omitted or skipped past a cursor.
     let scan_placement_rev = app.session_placement_snapshot();
     let mut foreign_rev = scan_placement_rev;
-    let remaining = filter_deadline.saturating_duration_since(tokio::time::Instant::now());
-    let fallback_reserve = ACTIVE_SCOPED_FALLBACK_RESERVE.min(remaining / 4);
-    let scan_deadline = filter_deadline - fallback_reserve;
-    // Let buffered lookups classify a point timeout before cutting off the scan itself.
-    let filter_points = proof_budget.capped(scan_deadline - fallback_reserve / 8);
+    let (scan_deadline, filter_points) = if active_paginated {
+        (filter_deadline, proof_budget.capped(total_deadline))
+    } else {
+        let remaining = filter_deadline.saturating_duration_since(tokio::time::Instant::now());
+        let fallback_reserve = ACTIVE_SCOPED_FALLBACK_RESERVE.min(remaining / 4);
+        let scan_deadline = filter_deadline - fallback_reserve;
+        // Let buffered lookups classify a point timeout before cutting off the scan itself.
+        (scan_deadline, proof_budget.capped(scan_deadline - fallback_reserve / 8))
+    };
     let placement_points = proof_budget.capped(placement_deadline);
     let mut page_deadline = scan_deadline;
     let mut page_budget_armed = false;
@@ -492,7 +496,7 @@ pub(super) async fn handle_active_sessions(
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
             _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
             _ = ws_closed() => return Err(not_found()),
-            res = paged::batch_place(&app, &workspace, &endpoint, &ids, scan_deadline, deadlines.page_budget, warm) => res,
+            res = Box::pin(paged::batch_place(&app, &workspace, &endpoint, &ids, scan_deadline, deadlines.page_budget, warm)) => res,
         }
     } else {
         paged::BatchPlacement::default()

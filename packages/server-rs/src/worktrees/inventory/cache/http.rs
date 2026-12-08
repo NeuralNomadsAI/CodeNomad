@@ -64,7 +64,8 @@ async fn run_http_scan(
     let started = Instant::now();
     let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
     let root_observation = next_observation();
-    let probed = if let Some(local) = prechecked_local {
+    let mut probed = None;
+    if let Some(local) = prechecked_local {
         let local_check = Arc::clone(local);
         let opened = w.path.clone();
         let still_live = tokio::time::timeout_at(deadline, inventory_read(move || local_check.live_for(&opened)))
@@ -73,18 +74,15 @@ async fn run_http_scan(
             .and_then(Result::ok)
             .unwrap_or(false);
         if still_live {
-            Ok(RootCheckout::Git(Ok(Box::new((**local).clone()))))
-        } else {
-            match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
-                Ok(res) => res,
-                Err(_) => return Err((crate::opencode::upstream_error(), None)),
-            }
+            probed = Some(Ok(RootCheckout::Git(Ok(Box::new((**local).clone())))));
         }
-    } else {
-        match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
+    }
+    let probed = match probed {
+        Some(res) => res,
+        None => match tokio::time::timeout_at(deadline, Box::pin(probe_root_checkout(w))).await {
             Ok(res) => res,
             Err(_) => return Err((crate::opencode::upstream_error(), None)),
-        }
+        },
     };
     let out = match probed {
         Err(err) => Err((err, None)),
