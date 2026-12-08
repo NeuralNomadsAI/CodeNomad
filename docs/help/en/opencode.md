@@ -48,6 +48,8 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 
 Selecting a saved remote **Server** lets you manage its OpenCode runtime, updates, shared service and **Launch at startup**. To select the executable, open CodeNomad on that server host and use its **OpenCode Binary** card. Log level and logs are also host-local.
 
+CodeNomad passes the saved log level when it starts the shared OpenCode service. A log level saved by OpenCode itself takes precedence.
+
 | Action | Scope and effect |
 | --- | --- |
 | Update CLI | Changes the supported installed executable; does not implicitly restart the running daemon. |
@@ -74,7 +76,7 @@ Allowed variables are also passed when starting a stopped service; connecting to
 2. Check the displayed path, edit, then choose **Save**.
 3. Use **Reload** to reread the file; this is not **Reload OpenCode configuration**.
 
-This editor exposes only its listed global `opencode.json` and `opencode.jsonc` files under the **CodeNomad server user's** `.config/opencode` directory. It is not an arbitrary-file editor, a Project-config selector or a guarantee that a WSL/custom-discovery daemon reads that file. Use the displayed path to verify the target; use the daemon's own tooling for other roots.
+Config Files opens `opencode.json` and `opencode.jsonc` in the global directory reported by the connected OpenCode daemon. Use the displayed path to verify the target.
 
 Saving writes the file as text; it does not validate the entire native configuration or restart/reload OpenCode. Coordinate edits with other clients: this surface does not offer an external-change merge. Keep a copy before replacing substantial configuration. Switching files or reloading a dirty draft asks whether to discard it.
 

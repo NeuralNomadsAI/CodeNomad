@@ -48,6 +48,16 @@ pub struct Activation {
     coalesced: AtomicU64,
 }
 
+impl Activation {
+    pub(crate) fn guard_idle(&self) -> Result<impl Drop + '_, crate::Error> {
+        let slot = self.active.lock().unwrap();
+        if slot.is_some() {
+            return Err(crate::error(Status::CONFLICT, "OpenCode is changing its configuration source"));
+        }
+        Ok(slot)
+    }
+}
+
 #[cfg(test)]
 impl Activation {
     pub(crate) fn coalesced_count(&self) -> u64 {
