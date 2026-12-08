@@ -187,46 +187,22 @@ pub fn filter_select<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut trigger_kit = kit(dark).clone();
-    trigger_kit.c.bg_base = t.color("surface-control");
-    trigger_kit.c.text_base = t.color("text-secondary");
-    trigger_kit.c.icon_muted = t.color("text-muted");
-    trigger_kit.ty.ui_compact = t.text(TextRole::Small);
-
-    let trigger = rune_kit::Select::new(id, labels)
-        .current(current)
-        .label(aria_label)
-        .appearance(rune_kit::SelectAppearance::Field)
-        .width(selector_w)
-        .open(open)
-        .step_closed(true)
-        .on_toggle(toggle)
-        .on_choose(choose.clone())
-        .trigger(&trigger_kit)
-        .h(33.0)
-        .has_popup(rune::HasPopup::Listbox)
-        .controls(format!("{id}-content"));
-
-    if open {
-        let mut menu_kit = kit(dark).clone();
-        menu_kit.c.layer_01 = t.color("surface-overlay");
-        menu_kit.c.text_base = t.color("text-primary");
-        menu_kit.ty.ui_compact = t.text(TextRole::Body);
-        let _ = rune_kit::Select::new(id, labels)
-            .current(current)
-            .label(aria_label)
-            .appearance(rune_kit::SelectAppearance::Field)
-            .width(selector_w)
-            .menu_width(menu_w)
-            .open(true)
-            .on_close(close)
-            .on_choose(choose)
-            .build(&menu_kit, overlays);
-    }
-
-    trigger
+    crate::disclosure::field_select(
+        id,
+        labels,
+        current,
+        aria_label,
+        selector_w,
+        Some(33.0),
+        menu_w,
+        "text-secondary",
+        open,
+        false,
+        toggle,
+        close,
+        choose,
+        overlays,
+    )
 }
 
 /// Computes `(trigger_width, menu_width)` for two side-by-side filter selects (Sort + Worktree).

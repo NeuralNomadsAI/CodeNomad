@@ -981,7 +981,8 @@ finished tasks newest first. `taskMarksThrough` pins the upper bound for
 acknowledging a Mission's child tasks, including unloaded rows. Rune marks a
 completed task read on selection or via its checkmark. The Mission chevron
 offers **Mark as read** when it observes an unseen completed child and
-acknowledges child tasks through the observed watermark.
+acknowledges child tasks through the observed watermark. The chevron keeps
+showing live descendant activity, which is announced with the Mission title.
 
 The backend validates the persisted `phase: "context"` row's digest, identity
 and damage flags before observing, then returns `phase: "observed"` with

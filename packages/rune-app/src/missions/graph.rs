@@ -131,7 +131,7 @@ pub(super) fn classify_node_state(
     )
 }
 
-pub(super) fn classify_task_status(
+fn classify_task_status(
     status: TaskStatus,
     replaced: bool,
     observed_activity: Option<ActorState>,

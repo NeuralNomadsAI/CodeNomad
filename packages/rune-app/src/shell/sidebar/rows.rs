@@ -14,7 +14,32 @@ use rune_theme_codenomad::{
         notices::sidebar::{self as theme, RowActionTone, SessionRowSlots},
     },
 };
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
+
+fn known_session_tree<'a>(s: &'a State, root: &str) -> impl Iterator<Item = String> + 'a {
+    let catalogue = s
+        .screen
+        .launcher()
+        .and_then(|l| l.connection.as_ref().zip(l.project.as_ref()));
+    let mut pending = vec![root.to_owned()];
+    let mut visited = HashSet::new();
+    std::iter::from_fn(move || {
+        while let Some(id) = pending.pop() {
+            if visited.insert(id.clone()) {
+                if let Some((backend, project)) = catalogue {
+                    pending.extend(
+                        backend
+                            .session_children(project, &id)
+                            .into_iter()
+                            .map(|child| child.id),
+                    );
+                }
+                return Some(id);
+            }
+        }
+        None
+    })
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn session_list_items(
@@ -155,18 +180,21 @@ pub(super) fn session_list_items(
                         )
                     )
                 };
-                let thread =
-                    || std::iter::once(&id).chain(entry.descendants.iter().map(|(id, _)| id));
-                let mark_read = thread().any(|id| can_clear(s, id)).then(|| {
-                    let ids = thread().cloned().collect::<Vec<_>>();
-                    Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
-                        for id in &ids {
-                            if can_clear(s, id) && workspace::clear_session_badge(s, id) {
-                                tx.instant();
+                let mark_read = known_session_tree(s, &id)
+                    .any(|id| can_clear(s, &id))
+                    .then(|| {
+                        let root = id.clone();
+                        Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
+                            let ids: Vec<_> = known_session_tree(s, &root)
+                                .filter(|id| can_clear(s, id))
+                                .collect();
+                            for id in ids {
+                                if workspace::clear_session_badge(s, &id) {
+                                    tx.instant();
+                                }
                             }
-                        }
-                    })) as Rc<dyn Fn(&mut State, &mut Tx)>
-                });
+                        })) as Rc<dyn Fn(&mut State, &mut Tx)>
+                    });
                 let expand_id = id.clone();
                 Some(theme::row_expander(
                     &format!("session-expand-{id}"),

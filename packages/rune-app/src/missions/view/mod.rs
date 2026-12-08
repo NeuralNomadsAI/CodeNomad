@@ -21,7 +21,10 @@ use rune_theme_codenomad::{
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
-    shell,
+    shell::{
+        self,
+        notices::sidebar::{self, SessionBadgeKind},
+    },
 };
 use std::{any::Any, rc::Rc};
 
@@ -105,6 +108,31 @@ pub(crate) fn panel_body<S: 'static>(
             } else {
                 "missionsPanel.row.expand"
             });
+            let activity = ui.child_activity(item);
+            let aria = catalogue::format(
+                locale(),
+                "missionsPanel.row.expanderAriaLabel",
+                &[("action", chevron_label), ("title", name)],
+            );
+            let activity_label = match activity {
+                Some(SessionBadgeKind::Permission) => {
+                    Some(t("missionsPanel.row.childActivity.input"))
+                }
+                Some(SessionBadgeKind::Working) => {
+                    Some(t("missionsPanel.row.childActivity.working"))
+                }
+                Some(SessionBadgeKind::Idle) => Some(t("missionsPanel.row.childActivity.unread")),
+                _ => None,
+            };
+            let aria = if let Some(activity) = activity_label {
+                catalogue::format(
+                    locale(),
+                    "sessionList.expand.withChildActivity",
+                    &[("action", &aria), ("activity", activity)],
+                )
+            } else {
+                aria
+            };
             let key = format!("mission-row-expand-{}", item.id);
             let on_mark = ui.unseen_children_through(item).map(|through| {
                 let scoped = scoped.clone();
@@ -116,13 +144,13 @@ pub(crate) fn panel_body<S: 'static>(
                     }
                 }) as Rc<dyn Fn(&mut S, &mut Tx)>
             });
-            shell::notices::sidebar::row_expander(
+            sidebar::row_expander(
                 &key,
                 expanded,
-                ui.child_activity(item),
+                activity,
+                &aria,
                 chevron_label,
-                chevron_label,
-                Some(shell::notices::sidebar::MarkTreeRead {
+                Some(sidebar::MarkTreeRead {
                     label: t("sessionList.expand.markRead"),
                     action: on_mark,
                 }),

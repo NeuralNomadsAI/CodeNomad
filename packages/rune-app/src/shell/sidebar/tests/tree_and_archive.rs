@@ -7,19 +7,24 @@ fn parent_chevron_marks_unread_descendants_without_clearing_active_work() {
     let mut state = ready_project_state();
     let project = state.screen.launcher().unwrap().project.clone().unwrap();
     let backend = test_backend(&project.id, "session");
+    let child = |id: &str, parent: &str| codenomad_client::http::ChildSession {
+        id: id.into(),
+        title: id.into(),
+        parent_id: parent.into(),
+        updated: 1,
+    };
     backend.replace_session_children(
         &project,
         [
-            ("unread", "session"),
-            ("archived", "session"),
-            ("working", "unread"),
+            child("unread", "session"),
+            child("archived", "session"),
+            child("working", "unread"),
+            child("level-2", "unread"),
         ]
-        .map(|(id, parent)| codenomad_client::http::ChildSession {
-            id: id.into(),
-            title: id.into(),
-            parent_id: parent.into(),
-            updated: 1,
-        }),
+        .into_iter()
+        .chain(
+            (3..=10).map(|depth| child(&format!("level-{depth}"), &format!("level-{}", depth - 1))),
+        ),
     );
     backend
         .client
@@ -38,13 +43,23 @@ fn parent_chevron_marks_unread_descendants_without_clearing_active_work() {
             Some("unread"),
             workspace::SessionRowStatus::Working,
         ),
+        (
+            "level-9",
+            Some("level-8"),
+            workspace::SessionRowStatus::Idle,
+        ),
+        (
+            "level-10",
+            Some("level-9"),
+            workspace::SessionRowStatus::NeedsInput,
+        ),
     ] {
         workspace::fixture_session_marker(&mut state, id, parent, status);
     }
 
     let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(true, 1.0));
     settle(&mut rt);
-    for id in ["session", "unread", "archived"] {
+    for id in ["session", "unread", "archived", "level-9"] {
         assert_eq!(
             workspace::session_badge_state(&rt.state, id),
             Some(workspace::SessionRowStatus::Idle),
@@ -57,12 +72,16 @@ fn parent_chevron_marks_unread_descendants_without_clearing_active_work() {
     assert!(rt.popup_menu().is_some());
     rt.resolve_popup(Some("mark-read")).unwrap();
     settle(&mut rt);
-    assert_eq!(workspace::session_badge_state(&rt.state, "session"), None);
-    assert_eq!(workspace::session_badge_state(&rt.state, "unread"), None);
-    assert_eq!(workspace::session_badge_state(&rt.state, "archived"), None);
+    for id in ["session", "unread", "archived", "level-9"] {
+        assert_eq!(workspace::session_badge_state(&rt.state, id), None, "{id}");
+    }
     assert_eq!(
         workspace::session_badge_state(&rt.state, "working"),
         Some(workspace::SessionRowStatus::Working),
+    );
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "level-10"),
+        Some(workspace::SessionRowStatus::NeedsInput),
     );
     assert!(rt.find("session-unread").is_none());
 }
