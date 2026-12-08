@@ -46,7 +46,7 @@ For CodeNomad 2.0, choose a published `v2.0.0-dev-*` Preview from [Releases](htt
 | Android | `CodeNomad-Rune-android-arm64-<version>.apk` | arm64 | Android 8.0 (API 26) or later; remote client connecting to a running `codenomad-rs` backend (Preview and Alpha builds publish `-debug.apk` when all Android signing secrets are unset) |
 | iOS | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | arm64 | iOS 16 or later; unsigned package for sideloading, when included in the release |
 
-Supported desktop installations built with the embedded signing public key update in place from signed `latest-rune.json` manifests (see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune)).
+Supported desktop installations update in place and verify update artifacts with an embedded public key (see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune)).
 
 On Linux, install your distribution's GTK 3 and WebKitGTK 4.1 runtime libraries before launching. The AppImage links to them at startup, even for sessions without a web preview. Use the filename you downloaded in place of the sample:
 
@@ -68,7 +68,7 @@ Run `codenomad-rs` on your development machine and connect from a browser, mobil
 
 In the examples, replace `/path/to/codenomad-rs` with the full path to your binary. On Windows PowerShell, use `& "C:\path\to\codenomad-rs.exe"` in its place.
 
-**Headless Remote Control:** Start the server without a password or an inbound port:
+**Headless Remote Control:** Use a server build that includes `serve --remote-control` and `pair`. For 2.0 Previews, choose [`v2.0.0-dev-20261207-3d6c77a8`](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261207-3d6c77a8) or later. Start the server without a password or an inbound port:
 
 ```bash
 "/path/to/codenomad-rs" serve --remote-control
