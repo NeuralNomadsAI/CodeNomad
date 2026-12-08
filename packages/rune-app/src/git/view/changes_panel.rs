@@ -278,7 +278,7 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
             ui.request_discard(&discard_id, tx.focused());
         }
     });
-    let compact = theme::compact_file_actions(width, &id.path);
+    let compact = theme::compact_file_actions(width, &id.path, Some((plus, minus)));
     let mut actions = theme::file_row_actions(
         reveal_row_actions_at_rest(s) || active || ui.open_menu.as_ref() == Some(&id),
     )

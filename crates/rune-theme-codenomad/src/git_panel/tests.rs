@@ -711,3 +711,102 @@ fn diff_body_hides_file_header_heading_and_sticky_overlay() {
         "headerless diff_body must not mount a sticky overlay on scroll"
     );
 }
+
+#[test]
+fn compact_file_actions_uses_shaped_width_across_scripts_counts_and_zoom() {
+    assert!(!compact_file_actions(260.0, "src/lib.rs", Some((1, 0))));
+    assert!(!compact_file_actions(
+        360.0,
+        "src/styles/panels/git-history.css",
+        Some((34, 0))
+    ));
+    assert!(compact_file_actions(
+        260.0,
+        "src/components/git-panel.tsx",
+        Some((4, 2))
+    ));
+
+    let narrow_budget = file_row_budget("iiiiiiiiiiii.rs", Some((1, 0)));
+    let wide_budget = file_row_budget("WWWWWWWWWWWW.rs", Some((1, 0)));
+    assert!(
+        wide_budget > narrow_budget + 20.0,
+        "shaped advance must distinguish proportional widths: narrow={narrow_budget}, wide={wide_budget}"
+    );
+    let mid = (narrow_budget + wide_budget) * 0.5;
+    assert!(!compact_file_actions(mid, "iiiiiiiiiiii.rs", Some((1, 0))));
+    assert!(compact_file_actions(mid, "WWWWWWWWWWWW.rs", Some((1, 0))));
+
+    let small_counts = file_row_budget("src/lib.rs", Some((1, 0)));
+    let large_counts = file_row_budget("src/lib.rs", Some((12345, 6789)));
+    assert!(
+        large_counts > small_counts + 20.0,
+        "large diff counts must widen required row budget: small={small_counts}, large={large_counts}"
+    );
+
+    let german = "src/Einstellungen/Wiederherstellungsoptionen.rs";
+    let russian = "src/Настройки/Конфигурация.rs";
+    let japanese = "src/設定/ファイル管理.rs";
+    let hebrew = "src/הגדרות/מערכת.rs";
+    for path in [german, russian, japanese, hebrew] {
+        let budget = file_row_budget(path, Some((4, 2)));
+        assert!(
+            compact_file_actions(budget - 2.0, path, Some((4, 2))),
+            "expected compact overflow below budget ({budget}) for {path}"
+        );
+        assert!(
+            !compact_file_actions(budget + 1.0, path, Some((4, 2))),
+            "expected inline actions above budget ({budget}) for {path}"
+        );
+    }
+
+    // Verify rendered geometry matches file_row_budget under UI zoom and 2x HiDPI scale.
+    let budget = file_row_budget(german, Some((4, 2)));
+    let zoom = 1.5;
+    let mut rt = rune::Runtime::new(
+        (german.to_owned(), budget, zoom),
+        |(path, width, zoom), cx| {
+            cx.zoom(*zoom);
+            crate::layout::render_with_dark(cx, true, |_| {
+                let actions = file_row_actions(true)
+                    .child(overflow_trigger("Preview"))
+                    .child(overflow_trigger("Stage"))
+                    .child(overflow_trigger("More"));
+                let item = file_item(
+                    path.clone(),
+                    "M".into(),
+                    false,
+                    Some((4, 2)),
+                    path.clone(),
+                    false,
+                    false,
+                    false,
+                    |_: &mut (String, f32, f32), _, _| {},
+                );
+                col()
+                    .w(*width)
+                    .child(file_row(false).child(item).child(actions))
+            })
+        },
+        ((budget * zoom).ceil(), 120.0),
+        rune::Env::new(true, 2.0),
+    );
+    rt.frame(0.0);
+    let path_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.text.as_deref() == Some(german))
+        .expect("rendered German path");
+    let expected = rune::text::measure_with(
+        german,
+        &[],
+        tokens(true).text(TextRole::Small),
+        None,
+        rune::text::RichLayoutOptions::new().direction(rune::Direction::Ltr),
+    )
+    .0;
+    assert!(
+        path_el.rect[2] + 0.5 >= expected,
+        "at file_row_budget ({budget}) under zoom={zoom}, path rect ({}) must fit shaped width ({expected})",
+        path_el.rect[2]
+    );
+}
