@@ -105,7 +105,7 @@ function isNonBlankText(value: unknown): boolean {
 function isBoundaryPart(item: unknown): boolean {
   if (!item || typeof item !== "object") return false
   const part = item as Record<string, unknown>
-  if (part.type === "text") return isNonBlankText(part.text)
+  if (part.type === "text") return !part.synthetic && !part.ignored && isNonBlankText(part.text)
   if (part.type === "file") return typeof part.name === "string" && part.name.length > 0
   return false
 }
@@ -142,7 +142,7 @@ function computePriorTurnUsage(
     ? db.prepare(
       `SELECT type,data,
         EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (
-          (p.type='text' AND length(trim(coalesce(json_extract(p.data,'$.text'),''),char(32,9,10,13)))>0)
+          (p.type='text' AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 AND coalesce(json_extract(p.data,'$.ignored'),0)=0 AND length(trim(coalesce(json_extract(p.data,'$.text'),''),char(32,9,10,13)))>0)
           OR (p.type='file' AND json_type(p.data,'$.name')='text' AND length(json_extract(p.data,'$.name'))>0)
         )) AS split_boundary,
         EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id) AS has_split_parts,
@@ -295,6 +295,7 @@ export async function readNavigationWindow(
     let rows: Array<Record<string, unknown>>
     let filteredHasOlder: boolean | undefined
     let filteredHasNewer: boolean | undefined
+    const boundarySeqs = new Set<number>()
     if (!activeFilter) {
       rows = target.kind === "around"
         ? [...select("AND seq < ?", [sequence!], false, 80).reverse(), ...select("AND seq >= ?", [sequence!], true, 120)]
@@ -359,9 +360,11 @@ export async function readNavigationWindow(
         filteredHasOlder = res.hasMore
         filteredHasNewer = false
         if (rows.length === 0) {
-          // Keep one anchor row when a non-empty session consists solely of hidden rows so the UI
-          // does not misclassify it as a brand-new empty session.
-          rows = select("", [], false, 1)
+          // Keep one non-painted boundary shell when the tail (or whole session) consists solely
+          // of hidden rows so the UI neither treats it as empty nor paints hidden content.
+          const anchorRow = res.hasMore && res.lastRow ? [res.lastRow] : select("", [], false, 1)
+          rows = anchorRow
+          if (rows[0]) boundarySeqs.add(Number(rows[0].seq))
         }
       } else if (target.kind === "oldest") {
         const res = await scanFiltered(undefined, false, true, PAGE_SIZE)
@@ -369,7 +372,9 @@ export async function readNavigationWindow(
         filteredHasOlder = false
         filteredHasNewer = res.hasMore
         if (rows.length === 0) {
-          rows = select("", [], true, 1)
+          const anchorRow = res.hasMore && res.lastRow ? [res.lastRow] : select("", [], true, 1)
+          rows = anchorRow
+          if (rows[0]) boundarySeqs.add(Number(rows[0].seq))
         }
       } else if (target.kind === "around") {
         const prev = await scanFiltered(sequence!, false, false, 80)
@@ -380,14 +385,26 @@ export async function readNavigationWindow(
       } else if (target.kind === "before") {
         const prev = await scanFiltered(sequence!, false, false, 184)
         const next = await scanFiltered(sequence!, true, true, 16, sequence!)
-        const prevRows = prev.rows.length > 0 ? prev.rows : prev.hasMore && prev.lastRow ? [prev.lastRow] : []
+        const prevRows = prev.rows.length > 0
+          ? prev.rows
+          : prev.hasMore && prev.lastRow
+            ? (boundarySeqs.add(Number(prev.lastRow.seq)), [prev.lastRow])
+            : []
+        const anchorRow = next.rows.find(row => Number(row.seq) === sequence!)
+        if (anchorRow && Number(anchorRow.keep) !== 1) boundarySeqs.add(sequence!)
         rows = [...prevRows.reverse(), ...next.rows]
         filteredHasOlder = prev.hasMore
         filteredHasNewer = next.hasMore
       } else {
         const prev = await scanFiltered(sequence!, true, false, 16, sequence!)
         const next = await scanFiltered(sequence!, false, true, 184)
-        const nextRows = next.rows.length > 0 ? next.rows : next.hasMore && next.lastRow ? [next.lastRow] : []
+        const nextRows = next.rows.length > 0
+          ? next.rows
+          : next.hasMore && next.lastRow
+            ? (boundarySeqs.add(Number(next.lastRow.seq)), [next.lastRow])
+            : []
+        const anchorRow = prev.rows.find(row => Number(row.seq) === sequence!)
+        if (anchorRow && Number(anchorRow.keep) !== 1) boundarySeqs.add(sequence!)
         rows = [...prev.rows.reverse(), ...nextRows]
         filteredHasOlder = prev.hasMore
         filteredHasNewer = next.hasMore
@@ -406,9 +423,10 @@ export async function readNavigationWindow(
       const take = (candidates: typeof rows) => {
         const kept = []
         for (const row of candidates) {
-          // Under active filtering, assistant rows are stripped before measuring windowBytes below;
-          // only user rows consume raw USER_WINDOW_INPUT pre-budget here.
-          const bytes = activeFilter && row.type === "assistant" ? 0 : Number(row.bytes)
+          // Under active filtering, assistant rows and boundary shells are stripped before
+          // measuring windowBytes below; only user rows consume raw USER_WINDOW_INPUT here.
+          const bytes = (activeFilter && row.type === "assistant") || boundarySeqs.has(Number(row.seq))
+            ? 0 : Number(row.bytes)
           if (bytes > budget) break
           budget -= bytes
           kept.push(row)
@@ -421,13 +439,17 @@ export async function readNavigationWindow(
       else if (target.kind === "oldest") kept = take(rows)
       else if (cut < 0) return { status: "blocked", reason: "conflict" }
       else if (target.kind === "before") {
+        const anchorKept = take([rows[cut]!])
+        if (!anchorKept.length) return { status: "blocked", reason: "unsupported_storage" }
         const earlier = take(rows.slice(0, cut).reverse())
-        kept = [...earlier.reverse(), ...take(rows.slice(cut))]
         if (cut > 0 && !earlier.length) return { status: "blocked", reason: "unsupported_storage" }
+        kept = [...earlier.reverse(), ...anchorKept, ...take(rows.slice(cut + 1))]
       } else if (target.kind === "after") {
+        const anchorKept = take([rows[cut]!])
+        if (!anchorKept.length) return { status: "blocked", reason: "unsupported_storage" }
         const later = take(rows.slice(cut + 1))
-        kept = [...take(rows.slice(0, cut + 1).reverse()).reverse(), ...later]
         if (cut + 1 < rows.length && !later.length) return { status: "blocked", reason: "unsupported_storage" }
+        kept = [...take(rows.slice(0, cut).reverse()).reverse(), ...anchorKept, ...later]
       } else {
         const later = take(rows.slice(cut))
         if (!later.length) return { status: "blocked", reason: "unsupported_storage" }
@@ -440,16 +462,34 @@ export async function readNavigationWindow(
       }
       rows = kept
     }
-    const ordinary = referenceFiles ? rows.filter(row => row.type !== "user") : rows
+    const ordinary = referenceFiles
+      ? rows.filter(row => row.type !== "user" && !boundarySeqs.has(Number(row.seq)))
+      : rows.filter(row => !boundarySeqs.has(Number(row.seq)))
     if (ordinary.some(row => Number(row.bytes) > MESSAGE_BYTES)
       || (!activeFilter && ordinary.reduce((n, row) => n + Number(row.bytes), 0) > WINDOW_BYTES)) {
       return { status: "blocked", reason: "unsupported_storage" }
     }
     const messages: Array<Record<string, unknown>> = []
     const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
+    const readBoundaryTime = db.prepare(
+      "SELECT json_extract(data,'$.time.created') AS created, json_extract(data,'$.time.completed') AS completed FROM session_message WHERE session_id=? AND id=?",
+    )
     const projectRow = (row: Record<string, unknown>):
       | { status: "ok"; message: Record<string, unknown>; bytes: number }
       | { status: "blocked"; reason: "conflict" | "unsupported_storage" } => {
+      if (boundarySeqs.has(Number(row.seq))) {
+        const meta = readBoundaryTime.get(scope.sessionID!, String(row.id)) as { created?: unknown; completed?: unknown } | undefined
+        if (!meta) return { status: "blocked", reason: "conflict" }
+        const created = typeof meta.created === "number" && Number.isFinite(meta.created) ? meta.created : 0
+        const completed = typeof meta.completed === "number" && Number.isFinite(meta.completed) ? meta.completed : created
+        const message: Record<string, unknown> = {
+          id: String(row.id),
+          type: "assistant",
+          time: { created, completed },
+          content: [],
+        }
+        return { status: "ok", message, bytes: Buffer.byteLength(JSON.stringify(message)) }
+      }
       let data: Record<string, unknown>
       let minimumBytes = 0
       if (referenceFiles && row.type === "user") {
@@ -486,25 +526,42 @@ export async function readNavigationWindow(
         if (messages.length % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
       }
     } else if (rows.length > 0) {
-      // Under active filtering, assistant rows are skipped by the raw USER_WINDOW_INPUT pass;
-      // trim the projected window outward from the target/endpoint to fit WINDOW_BYTES instead
-      // of failing with unsupported_storage when 200 filtered rows exceed 24 MiB.
-      const windowBudget = WINDOW_BYTES - 128 * 1024
-      const projectedByIdx = new Map<number, Record<string, unknown>>()
+      // Reserve only the exact worst-case JSON envelope wrapper around `messages`.
+      const maxIdLen = rows.reduce((max, row) => Math.max(max, Buffer.byteLength(String(row.id))), 0)
+      const envelopeReserve = Buffer.byteLength(JSON.stringify({
+        output: {
+          status: "window",
+          messages: [],
+          older: { kind: "before", messageID: "x".repeat(maxIdLen) },
+          newer: { kind: "after", messageID: "x".repeat(maxIdLen) },
+          resume: target,
+          latest: false,
+          ...(referenceFiles ? { userFiles: USER_FILES_REFERENCE } : {}),
+        },
+      }))
+      const windowBudget = WINDOW_BYTES - envelopeReserve
+      const projectedByIdx = new Map<number, { base: Record<string, unknown>; baseBytes: number; message: Record<string, unknown>; bytes: number }>()
       let projectedCount = 0
       const tryInclude = async (idx: number): Promise<"included" | "full" | { status: "blocked"; reason: "conflict" | "unsupported_storage" }> => {
         signal.throwIfAborted()
         const projected = projectRow(rows[idx]!)
         if (projected.status !== "ok") return projected
-        if (windowBytes + projected.bytes > windowBudget) return "full"
-        windowBytes += projected.bytes
-        projectedByIdx.set(idx, projected.message)
+        const addBytes = projected.bytes + (projectedCount > 0 ? 1 : 0)
+        if (windowBytes + addBytes > windowBudget) return "full"
+        windowBytes += addBytes
+        projectedByIdx.set(idx, {
+          base: projected.message,
+          baseBytes: projected.bytes,
+          message: projected.message,
+          bytes: projected.bytes,
+        })
         projectedCount++
         if (projectedCount % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
         return "included"
       }
       let lo = 0
       let hi = -1
+      let cut = -1
       if (target.kind === "latest") {
         lo = rows.length
         hi = rows.length - 1
@@ -526,7 +583,7 @@ export async function readNavigationWindow(
         }
         if (hi < lo) return { status: "blocked", reason: "unsupported_storage" }
       } else {
-        const cut = sequence === undefined ? -1 : rows.findIndex(row => Number(row.seq) === sequence)
+        cut = sequence === undefined ? -1 : rows.findIndex(row => Number(row.seq) === sequence)
         if (cut < 0) return { status: "blocked", reason: "conflict" }
         const anchorOutcome = await tryInclude(cut)
         if (typeof anchorOutcome === "object") return anchorOutcome
@@ -570,27 +627,78 @@ export async function readNavigationWindow(
           if (err2) return err2
         }
       }
+      // Trim one removable outer row away from the anchor/endpoint when priorTurnUsage
+      // pushes total bytes slightly above windowBudget.
+      const removeEdge = (side: "lo" | "hi") => {
+        const dropIdx = side === "lo" ? lo : hi
+        const dropped = projectedByIdx.get(dropIdx)!
+        windowBytes -= dropped.bytes + (lo < hi ? 1 : 0)
+        if (side === "lo") lo++
+        else hi--
+      }
+      const trimOneForBudget = (): "lo" | "hi" | null => {
+        if (target.kind === "latest") {
+          if (lo < hi) { removeEdge("lo"); return "lo" }
+        } else if (target.kind === "oldest") {
+          if (hi > lo) { removeEdge("hi"); return "hi" }
+        } else if (target.kind === "before") {
+          if (hi > cut) { removeEdge("hi"); return "hi" }
+          if (lo < cut - 1) { removeEdge("lo"); return "lo" }
+        } else if (target.kind === "after") {
+          if (lo < cut) { removeEdge("lo"); return "lo" }
+          if (hi > cut + 1) { removeEdge("hi"); return "hi" }
+        } else {
+          if (lo < cut) { removeEdge("lo"); return "lo" }
+          if (hi > cut) { removeEdge("hi"); return "hi" }
+        }
+        return null
+      }
+      const attachPriorUsage = (): { status: "blocked"; reason: "unsupported_storage" } | null => {
+        while (true) {
+          let trimmedLo = false
+          let prevVisibleSeq: number | undefined
+          for (let idx = lo; idx <= hi; idx++) {
+            const row = rows[idx]!
+            const rowSeq = Number(row.seq)
+            if (boundarySeqs.has(rowSeq)) continue
+            const entry = projectedByIdx.get(idx)!
+            if (row.type === "assistant" && (prevVisibleSeq === undefined || rowSeq > prevVisibleSeq + 1)) {
+              const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevVisibleSeq, rowSeq)
+              if (priorTurnUsage) {
+                const withUsage = { ...entry.base, priorTurnUsage }
+                const updatedBytes = Math.max(entry.baseBytes, Buffer.byteLength(JSON.stringify(withUsage)))
+                if (updatedBytes > MESSAGE_BYTES) {
+                  return { status: "blocked", reason: "unsupported_storage" }
+                }
+                const delta = updatedBytes - entry.bytes
+                if (delta !== 0) {
+                  while (windowBytes + delta > windowBudget) {
+                    const side = trimOneForBudget()
+                    if (!side) return { status: "blocked", reason: "unsupported_storage" }
+                    if (side === "lo") trimmedLo = true
+                  }
+                  if (idx < lo || idx > hi) {
+                    if (trimmedLo) break
+                    continue
+                  }
+                  windowBytes += delta
+                  entry.bytes = updatedBytes
+                }
+                entry.message = withUsage
+              }
+            }
+            prevVisibleSeq = rowSeq
+          }
+          if (!trimmedLo) return null
+        }
+      }
+      const usageErr = attachPriorUsage()
+      if (usageErr) return usageErr
       if (lo > 0) filteredHasOlder = true
       if (hi < rows.length - 1) filteredHasNewer = true
       rows = rows.slice(lo, hi + 1)
       for (let idx = 0; idx < rows.length; idx++) {
-        const row = rows[idx]!
-        let message = projectedByIdx.get(lo + idx)!
-        if (row.type === "assistant") {
-          const rowSeq = Number(row.seq)
-          const prevSeq = idx > 0 ? Number(rows[idx - 1]!.seq) : undefined
-          if (prevSeq === undefined || rowSeq > prevSeq + 1) {
-            const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevSeq, rowSeq)
-            if (priorTurnUsage) {
-              const extraBytes = Buffer.byteLength(JSON.stringify(priorTurnUsage)) + 24
-              if (windowBytes + extraBytes <= WINDOW_BYTES) {
-                windowBytes += extraBytes
-                message = { ...message, priorTurnUsage }
-              }
-            }
-          }
-        }
-        messages.push(message)
+        messages.push(projectedByIdx.get(lo + idx)!.message)
       }
     }
     const first = rows[0], last = rows.at(-1)

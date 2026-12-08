@@ -308,66 +308,150 @@ test("outline previews do not split UTF-16 surrogate pairs at the 4096-unit boun
   }
 })
 
-test("filtered pagination advances past >16384 consecutive hidden rows without repeating cursors", async t => {
+test("filtered pagination advances across >32768 hidden rows with unpainted boundary shells, priorTurnUsage, and all-hidden head/tail", async t => {
   const f = fixture(t)
-  f.db.exec("DELETE FROM session_message")
-  const hiddenData = JSON.stringify({
-    time: { created: 1, completed: 2 },
-    content: [{ type: "tool", id: "c", name: "read", state: { status: "completed", input: {}, content: [], metadata: {} }, time: { created: 1, completed: 2 } }],
+  f.db.exec("DELETE FROM session_message; CREATE INDEX idx_msg_seq ON session_message(session_id, seq)")
+  const hiddenSyntheticAssistant = JSON.stringify({
+    time: { created: 10, completed: 20 },
+    tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+    cost: 0.01,
+    content: [
+      { type: "text", text: "synthetic secret", synthetic: true, time: { created: 10, completed: 12 } },
+      { type: "text", text: "ignored secret", ignored: true, time: { created: 12, completed: 14 } },
+      { type: "tool", id: "c", name: "read", state: { status: "completed", input: {}, content: [], metadata: {} }, time: { created: 14, completed: 20 } },
+    ],
+  })
+  const hiddenSystem = JSON.stringify({
+    time: { created: 11 },
+    text: "hidden system banner",
   })
   const visibleData = (text: string) => JSON.stringify({
-    time: { created: 1, completed: 2 },
-    content: [{ type: "text", text, time: { created: 1, completed: 2 } }],
+    time: { created: 30, completed: 40 },
+    content: [{ type: "text", text, time: { created: 30, completed: 40 } }],
   })
-  const insert = f.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  const insert = f.db.prepare("INSERT INTO session_message VALUES(?, 's', ?, ?, 1, 1, ?)")
   f.db.exec("BEGIN")
-  insert.run("old-visible", 1, visibleData("Old visible"))
-  for (let seq = 2; seq <= 16501; seq++) {
-    insert.run(`h-${seq}`, seq, hiddenData)
+  // All-hidden head: seq 1..16400 (system + synthetic assistant)
+  for (let seq = 1; seq <= 16400; seq++) {
+    insert.run(`head-${seq}`, seq % 2 === 0 ? "system" : "assistant", seq, seq % 2 === 0 ? hiddenSystem : hiddenSyntheticAssistant)
   }
-  insert.run("new-visible", 16502, visibleData("New visible"))
+  insert.run("old-visible", "assistant", 16401, visibleData("Old visible"))
+  // Multi-hop >32,768 hidden gap: seq 16402..49301 (32,900 hidden rows)
+  for (let seq = 16402; seq <= 49301; seq++) {
+    const isSystem = seq === 32785 || seq === 49169
+    insert.run(`mid-${seq}`, isSystem ? "system" : "assistant", seq, isSystem ? hiddenSystem : hiddenSyntheticAssistant)
+  }
+  insert.run("new-visible", "assistant", 49302, visibleData("New visible"))
+  // All-hidden tail: seq 49303..65702 (16,400 hidden rows)
+  for (let seq = 49303; seq <= 65702; seq++) {
+    insert.run(`tail-${seq}`, seq % 2 === 0 ? "system" : "assistant", seq, seq % 2 === 0 ? hiddenSystem : hiddenSyntheticAssistant)
+  }
   f.db.exec("COMMIT")
 
-  const filter = { hideAllTools: true }
-  // Paging before new-visible across 16,500 hidden rows must advance the older cursor past new-visible
-  // while keeping overlap with new-visible, and a second page must reach old-visible.
-  const page1 = await readNavigationWindow(f.db, f.scope, { kind: "before", messageID: "new-visible" }, signal(), false, filter)
-  assert.equal(page1.status, "window")
-  if (page1.status === "window") {
-    assert.ok(page1.messages.some(m => m.id === "new-visible"))
-    assert.ok(page1.older && "messageID" in page1.older && page1.older.messageID !== "new-visible", "older cursor must advance past the requested anchor")
-    const page2 = await readNavigationWindow(f.db, f.scope, page1.older, signal(), false, filter)
-    assert.equal(page2.status, "window")
-    if (page2.status === "window") {
-      assert.ok(page2.messages.some(m => m.id === page1.messages[0].id), "second page must overlap previous first row")
-      assert.ok(page2.messages.some(m => m.id === "old-visible"), "second page must reach old-visible")
-      assert.equal(page2.older, null)
-    }
+  const assertUnpaintedShell = (msg: any) => {
+    assert.equal(msg.type, "assistant")
+    assert.deepEqual(msg.content, [])
+    assert.equal("text" in msg, false)
+    assert.equal("summary" in msg, false)
+    assert.equal("command" in msg, false)
   }
 
-  // Symmetrically, paging after old-visible across 16,500 hidden rows must advance and reach new-visible.
-  const fwd1 = await readNavigationWindow(f.db, f.scope, { kind: "after", messageID: "old-visible" }, signal(), false, filter)
-  assert.equal(fwd1.status, "window")
-  if (fwd1.status === "window") {
-    assert.ok(fwd1.messages.some(m => m.id === "old-visible"))
-    assert.ok(fwd1.newer && "messageID" in fwd1.newer && fwd1.newer.messageID !== "old-visible", "newer cursor must advance past the requested anchor")
-    const fwd2 = await readNavigationWindow(f.db, f.scope, fwd1.newer, signal(), false, filter)
-    assert.equal(fwd2.status, "window")
-    if (fwd2.status === "window") {
-      assert.ok(fwd2.messages.some(m => m.id === fwd1.messages.at(-1)!.id), "second forward page must overlap previous last row")
-      assert.ok(fwd2.messages.some(m => m.id === "new-visible"), "second forward page must reach new-visible")
-      assert.equal(fwd2.newer, null)
+  const filter = { hideAllTools: true, hideSystem: true }
+
+  // 1. All-hidden tail: latest returns unpainted boundary shell, then hops reach new-visible, old-visible, and older: null.
+  let cur = await readNavigationWindow(f.db, f.scope, { kind: "latest" }, signal(), false, filter)
+  assert.equal(cur.status, "window")
+  if (cur.status !== "window") return
+  assert.equal(cur.newer, null)
+  assert.equal(cur.latest, true)
+  assert.equal(cur.messages.length, 1)
+  assertUnpaintedShell(cur.messages[0])
+  assert.ok(cur.older && "messageID" in cur.older)
+
+  const seenVisibleBack: string[] = []
+  let hops = 0
+  while (cur.status === "window" && cur.older) {
+    hops++
+    assert.ok(hops <= 10, `too many backward hops: ${hops}`)
+    const prevFirstId = cur.messages[0].id
+    const reqCursor = cur.older
+    const next = await readNavigationWindow(f.db, f.scope, reqCursor, signal(), false, filter)
+    assert.equal(next.status, "window")
+    if (next.status !== "window") return
+    assert.ok(next.messages.some(m => m.id === prevFirstId), "backward hop must preserve overlap with previous first row")
+    assert.notDeepEqual(next.older, reqCursor, "backward hop must advance older cursor")
+    for (const msg of next.messages as any[]) {
+      if (msg.id === "new-visible" || msg.id === "old-visible") {
+        if (!seenVisibleBack.includes(msg.id)) seenVisibleBack.push(msg.id)
+        if (msg.id === "new-visible") {
+          assert.ok(msg.priorTurnUsage && msg.priorTurnUsage.tokens.input > 0, "new-visible must retain priorTurnUsage across hidden boundary")
+        }
+      } else {
+        assertUnpaintedShell(msg)
+      }
+    }
+    cur = next
+  }
+  assert.equal(cur.status === "window" ? cur.older : "bad", null)
+  assert.deepEqual(seenVisibleBack, ["new-visible", "old-visible"])
+
+  // 2. All-hidden head: oldest returns unpainted boundary shell, then forward hops reach old-visible, new-visible, and newer: null.
+  let fwd = await readNavigationWindow(f.db, f.scope, { kind: "oldest" }, signal(), false, filter)
+  assert.equal(fwd.status, "window")
+  if (fwd.status !== "window") return
+  assert.equal(fwd.older, null)
+  assert.equal(fwd.messages.length, 1)
+  assertUnpaintedShell(fwd.messages[0])
+  assert.ok(fwd.newer && "messageID" in fwd.newer)
+
+  const seenVisibleFwd: string[] = []
+  let fwdHops = 0
+  while (fwd.status === "window" && fwd.newer) {
+    fwdHops++
+    assert.ok(fwdHops <= 10, `too many forward hops: ${fwdHops}`)
+    const prevLastId = fwd.messages.at(-1)!.id
+    const reqCursor = fwd.newer
+    const next = await readNavigationWindow(f.db, f.scope, reqCursor, signal(), false, filter)
+    assert.equal(next.status, "window")
+    if (next.status !== "window") return
+    assert.ok(next.messages.some(m => m.id === prevLastId), "forward hop must preserve overlap with previous last row")
+    assert.notDeepEqual(next.newer, reqCursor, "forward hop must advance newer cursor")
+    for (const msg of next.messages as any[]) {
+      if (msg.id === "old-visible" || msg.id === "new-visible") {
+        if (!seenVisibleFwd.includes(msg.id)) seenVisibleFwd.push(msg.id)
+      } else {
+        assertUnpaintedShell(msg)
+      }
+    }
+    fwd = next
+  }
+  assert.equal(fwd.status === "window" ? fwd.newer : "bad", null)
+  assert.deepEqual(seenVisibleFwd, ["old-visible", "new-visible"])
+
+  // 3. Session with only hidden rows ends cleanly at older: null and newer: null with an unpainted shell.
+  const onlyHidden = fixture(t)
+  onlyHidden.db.exec("DELETE FROM session_message")
+  onlyHidden.db.prepare("INSERT INTO session_message VALUES('sys-1', 's', 'system', 1, 1, 1, ?)").run(hiddenSystem)
+  onlyHidden.db.prepare("INSERT INTO session_message VALUES('syn-2', 's', 'assistant', 2, 1, 1, ?)").run(hiddenSyntheticAssistant)
+  for (const kind of ["latest", "oldest"] as const) {
+    const res = await readNavigationWindow(onlyHidden.db, onlyHidden.scope, { kind }, signal(), false, filter)
+    assert.equal(res.status, "window")
+    if (res.status === "window") {
+      assert.equal(res.messages.length, 1)
+      assertUnpaintedShell(res.messages[0])
+      assert.equal(res.older, null)
+      assert.equal(res.newer, null)
     }
   }
 })
 
-test("filtered window trims assistant rows to the 24 MiB window budget instead of blocking", async t => {
+test("filtered window trims to the exact 24 MiB budget across latest/before/after/around/oldest with and without referenceFiles", async t => {
   const f = fixture(t)
   f.db.exec("DELETE FROM session_message")
-  const chunk = "x".repeat(1024 * 1024)
+  const chunk = "x".repeat(2 * 1024 * 1024)
   const insert = f.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
   f.db.exec("BEGIN")
-  for (let seq = 1; seq <= 30; seq++) {
+  for (let seq = 1; seq <= 24; seq++) {
     insert.run(`big-${seq}`, seq, JSON.stringify({
       time: { created: seq, completed: seq + 1 },
       content: [{ type: "text", text: chunk, time: { created: seq, completed: seq + 1 } }],
@@ -376,12 +460,142 @@ test("filtered window trims assistant rows to the 24 MiB window budget instead o
   f.db.exec("COMMIT")
 
   const filter = { hideAllTools: true }
-  const latest = await readNavigationWindow(f.db, f.scope, { kind: "latest" }, signal(), true, filter)
-  assert.equal(latest.status, "window")
-  if (latest.status === "window") {
-    assert.ok(latest.messages.length > 0 && latest.messages.length < 30)
-    assert.equal(latest.messages.at(-1)!.id, "big-30")
-    assert.ok(latest.older, "trimmed latest filtered window must expose an older cursor")
-    assert.equal(latest.newer, null)
+  const expectedIds = Array.from({ length: 24 }, (_, i) => `big-${i + 1}`)
+
+  for (const referenceFiles of [false, true]) {
+    // Full backward walk from latest -> oldest without skips or out-of-order rows.
+    const seenBack = new Set<string>()
+    let page = await readNavigationWindow(f.db, f.scope, { kind: "latest" }, signal(), referenceFiles, filter)
+    assert.equal(page.status, "window")
+    if (page.status !== "window") return
+    assert.equal(page.newer, null)
+    assert.equal(page.messages.at(-1)!.id, "big-24")
+    assert.ok(page.messages.length < 24 && page.older)
+    page.messages.forEach(m => seenBack.add(m.id))
+    let steps = 0
+    while (page.older) {
+      steps++
+      assert.ok(steps <= 10)
+      const prevFirst = page.messages[0].id
+      const next = await readNavigationWindow(f.db, f.scope, page.older, signal(), referenceFiles, filter)
+      assert.equal(next.status, "window")
+      if (next.status !== "window") return
+      assert.ok(next.messages.some(m => m.id === prevFirst), "before page must keep overlap")
+      assert.ok(Buffer.byteLength(JSON.stringify({ output: next })) <= 24 * 1024 * 1024)
+      next.messages.forEach(m => seenBack.add(m.id))
+      page = next
+    }
+    assert.deepEqual([...seenBack].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4))), expectedIds)
+
+    // Full forward walk from oldest -> latest without skips.
+    const seenFwd = new Set<string>()
+    let fpage = await readNavigationWindow(f.db, f.scope, { kind: "oldest" }, signal(), referenceFiles, filter)
+    assert.equal(fpage.status, "window")
+    if (fpage.status !== "window") return
+    assert.equal(fpage.older, null)
+    assert.equal(fpage.messages[0].id, "big-1")
+    assert.ok(fpage.messages.length < 24 && fpage.newer)
+    fpage.messages.forEach(m => seenFwd.add(m.id))
+    let fsteps = 0
+    while (fpage.newer) {
+      fsteps++
+      assert.ok(fsteps <= 10)
+      const prevLast = fpage.messages.at(-1)!.id
+      const next = await readNavigationWindow(f.db, f.scope, fpage.newer, signal(), referenceFiles, filter)
+      assert.equal(next.status, "window")
+      if (next.status !== "window") return
+      assert.ok(next.messages.some(m => m.id === prevLast), "after page must keep overlap")
+      assert.ok(Buffer.byteLength(JSON.stringify({ output: next })) <= 24 * 1024 * 1024)
+      next.messages.forEach(m => seenFwd.add(m.id))
+      fpage = next
+    }
+    assert.deepEqual([...seenFwd].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4))), expectedIds)
+
+    // Around target in the middle fits budget and exposes both older and newer cursors.
+    const around = await readNavigationWindow(f.db, f.scope, { kind: "around", messageID: "big-10" }, signal(), referenceFiles, filter)
+    assert.equal(around.status, "window")
+    if (around.status === "window") {
+      assert.ok(around.messages.some(m => m.id === "big-10"))
+      assert.ok(around.older && around.newer)
+      assert.ok(Buffer.byteLength(JSON.stringify({ output: around })) <= 24 * 1024 * 1024)
+    }
+  }
+})
+
+test("filtered window enforces 16 MiB per-message and exact 24 MiB window bounds with priorTurnUsage", async t => {
+  const filter = { hideAllTools: true }
+  const hiddenStep = JSON.stringify({
+    time: { created: 1, completed: 2 },
+    tokens: { input: 500, output: 100, reasoning: 0, cache: { read: 10, write: 5 } },
+    cost: 0.05,
+    content: [{ type: "tool", id: "t1", name: "read", state: { status: "completed", input: {}, content: [], metadata: {} }, time: { created: 1, completed: 2 } }],
+  })
+
+  // 1. A message within 16 MiB that exceeds 16 MiB once priorTurnUsage is attached must block instead of emitting >16 MiB.
+  const f16 = fixture(t)
+  f16.db.exec("DELETE FROM session_message")
+  const ins16 = f16.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  ins16.run("h1", 1, hiddenStep)
+  const near16Shell = JSON.stringify({
+    time: { created: 3, completed: 4 },
+    content: [{ type: "text", text: "", time: { created: 3, completed: 4 } }],
+  })
+  const pad16 = 16 * 1024 * 1024 - Buffer.byteLength(near16Shell) - 60
+  ins16.run("a16", 2, JSON.stringify({
+    time: { created: 3, completed: 4 },
+    content: [{ type: "text", text: "z".repeat(pad16), time: { created: 3, completed: 4 } }],
+  }))
+  const res16 = await readNavigationWindow(f16.db, f16.scope, { kind: "latest" }, signal(), false, filter)
+  assert.deepEqual(res16, { status: "blocked", reason: "unsupported_storage" })
+
+  // 2. Two messages totaling just under 24 MiB (23.98 MiB, well above a 128 KiB reserve) still fit together without artificial trimming.
+  const f24 = fixture(t)
+  f24.db.exec("DELETE FROM session_message")
+  const ins24 = f24.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  const half = Math.floor((24 * 1024 * 1024 - 16 * 1024) / 2)
+  ins24.run("m1", 1, JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "text", text: "a".repeat(half), time: { created: 1, completed: 2 } }],
+  }))
+  ins24.run("m2", 2, JSON.stringify({
+    time: { created: 3, completed: 4 },
+    content: [{ type: "text", text: "b".repeat(half), time: { created: 3, completed: 4 } }],
+  }))
+  const res24 = await readNavigationWindow(f24.db, f24.scope, { kind: "latest" }, signal(), false, filter)
+  assert.equal(res24.status, "window")
+  if (res24.status === "window") {
+    assert.deepEqual(res24.messages.map(m => m.id), ["m1", "m2"])
+    assert.equal(res24.older, null)
+    assert.ok(Buffer.byteLength(JSON.stringify({ output: res24 })) <= 24 * 1024 * 1024)
+  }
+
+  // 3. When attaching priorTurnUsage pushes total bytes past 24 MiB, trim an outer row instead of dropping usage or exceeding 24 MiB.
+  const fTrim = fixture(t)
+  fTrim.db.exec("DELETE FROM session_message")
+  const insTrim = fTrim.db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, 1, 1, ?)")
+  const emptyRowBytes = Buffer.byteLength(JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "text", text: "", time: { created: 1, completed: 2 } }],
+    id: "t1",
+    type: "assistant",
+  }))
+  // Leave only ~60 bytes of slack below envelope-adjusted 24 MiB so t1+t2 fit before priorTurnUsage (~105 bytes) and trim t1 after.
+  const baseHalf = Math.floor((24 * 1024 * 1024 - 240 - 2 * emptyRowBytes) / 2)
+  insTrim.run("t1", 1, JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "text", text: "a".repeat(baseHalf), time: { created: 1, completed: 2 } }],
+  }))
+  insTrim.run("th", 2, hiddenStep)
+  insTrim.run("t2", 3, JSON.stringify({
+    time: { created: 3, completed: 4 },
+    content: [{ type: "text", text: "b".repeat(baseHalf), time: { created: 3, completed: 4 } }],
+  }))
+  const resTrim = await readNavigationWindow(fTrim.db, fTrim.scope, { kind: "latest" }, signal(), false, filter)
+  assert.equal(resTrim.status, "window")
+  if (resTrim.status === "window") {
+    assert.deepEqual(resTrim.messages.map(m => m.id), ["t2"])
+    assert.ok((resTrim.messages[0] as any).priorTurnUsage, "priorTurnUsage must be preserved after trimming outer row")
+    assert.ok(resTrim.older)
+    assert.ok(Buffer.byteLength(JSON.stringify({ output: resTrim })) <= 24 * 1024 * 1024)
   }
 })
