@@ -693,3 +693,55 @@ async fn active_sessions_recheck_batched_placements_and_point_read_unlisted_ids(
     assert_eq!(point_reads.load(Ordering::SeqCst), 3);
     task.abort();
 }
+
+#[tokio::test]
+async fn active_sessions_keep_rows_beyond_a_blocked_lookup_without_skipping_it() {
+    use axum::{Json, Router, body::Body, extract::Request, response::IntoResponse, routing::any};
+
+    let h = Harness::new("active-blocked-lookup", false, false).await;
+    let root = h.fixture.root.clone();
+    let router = Router::new().fallback(any(move |req: Request<Body>| {
+        let root = root.clone();
+        async move {
+            match req.uri().path() {
+                "/api/session/active" => Json(json!({"data":{
+                    "ses_blocked":{"type":"running"},
+                    "ses_verified":{"type":"running"}
+                }}))
+                .into_response(),
+                "/api/session/ses_blocked" => std::future::pending().await,
+                "/api/session/ses_verified" => {
+                    Json(json!({"data":{"id":"ses_verified","location":{"directory":root}}})).into_response()
+                }
+                _ => Status::NOT_IMPLEMENTED.into_response(),
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    crate::opencode::proxy::active_sessions::set_test_budgets(
+        h.ws.id,
+        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+            total: Duration::from_secs(2),
+            publication_reserve: Duration::from_secs(1),
+            final_proof_reserve: Duration::from_millis(650),
+            page: Duration::from_secs(1),
+        }),
+    );
+
+    let mut req = Request::builder()
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let result = crate::opencode::proxy::relay(State(h.app.clone()), req).await;
+    crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
+    let res = result.unwrap();
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["data"], json!({"ses_verified":{"type":"running"}}));
+    assert_eq!(body["incomplete"], json!(true));
+    assert!(body.get("nextCursor").is_none());
+    task.abort();
+}

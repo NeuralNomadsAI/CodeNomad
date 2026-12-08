@@ -31,9 +31,10 @@ const ACTIVE_TOTAL_BUDGET: Duration = Duration::from_secs(38);
 /// Tail reserve inside `ACTIVE_TOTAL_BUDGET` dedicated to placement recheck and final proof guards.
 const ACTIVE_PUBLICATION_RESERVE: Duration = Duration::from_secs(5);
 /// Sub-reserve inside `ACTIVE_PUBLICATION_RESERVE` for the final physical proof pass.
-const ACTIVE_FINAL_PROOF_RESERVE: Duration = Duration::from_secs(1);
+const ACTIVE_FINAL_PROOF_RESERVE: Duration = Duration::from_secs(3);
 const PAGINATED_PAGE_BUDGET: Duration = Duration::from_secs(10);
 const ACTIVE_PAGE_LIMIT: usize = 64;
+const ACTIVE_BATCH_MIN: usize = 16;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveBudgets {
@@ -227,7 +228,7 @@ async fn recent_placements(
     deadline: tokio::time::Instant,
 ) -> HashMap<String, String> {
     let read = async {
-        if count < 16 {
+        if count < ACTIVE_BATCH_MIN {
             return None;
         }
         let reply = app
@@ -526,12 +527,13 @@ pub(super) async fn handle_active_sessions(
     let mut page_budget_armed = false;
     let total_ids = ids.len();
     let mut checked_count = 0usize;
+    let mut checked = vec![false; total_ids];
+    let mut prefix = 0;
     let directory_proofs = ActiveDirectoryProofs::default();
     let mut owned_proofs: HashMap<String, crate::worktrees::OwnedProof> = HashMap::new();
     let mut foreign_ids: Vec<String> = Vec::new();
     let mut failed_lookup_ids: Vec<String> = Vec::new();
     let mut cursor_sid: Option<String> = None;
-    let mut last_checked: Option<String> = None;
     {
         let placements = if active_paginated {
             tokio::select! {
@@ -544,7 +546,7 @@ pub(super) async fn handle_active_sessions(
         } else {
             HashMap::new()
         };
-        let mut checks = stream::iter(ids.into_iter().map(|sid| {
+        let mut checks = stream::iter(ids.iter().cloned().enumerate().map(|(index, sid)| {
             let app = &app;
             let workspace = &workspace;
             let endpoint = &endpoint;
@@ -565,10 +567,10 @@ pub(super) async fn handle_active_sessions(
                     Err(err) if err.0 == Status::NOT_FOUND => ActiveOutcome::Foreign,
                     Err(_) => ActiveOutcome::LookupFailed,
                 };
-                (sid, outcome)
+                (index, sid, outcome)
             }
         }))
-        .buffered(8);
+        .buffer_unordered(8);
         let mut ws_closed_fut = Box::pin(ws_closed());
         loop {
             tokio::select! {
@@ -577,26 +579,29 @@ pub(super) async fn handle_active_sessions(
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = &mut ws_closed_fut => return Err(not_found()),
                 step = tokio::time::timeout_at(page_deadline, checks.next()) => match step {
-                    Ok(Some((sid, outcome))) => {
+                    Ok(Some((index, sid, outcome))) => {
                         checked_count += 1;
+                        checked[index] = true;
+                        while checked.get(prefix) == Some(&true) {
+                            prefix += 1;
+                        }
                         if active_paginated
                             && !page_budget_armed
-                            && checked_count >= 1
-                            && crate::worktrees::is_inventory_warm(&app, &workspace)
+                            && ((total_ids >= ACTIVE_BATCH_MIN && matches!(&outcome, ActiveOutcome::Owned(_)))
+                                || crate::worktrees::is_inventory_warm(&app, &workspace))
                         {
                             page_budget_armed = true;
                             page_deadline = filter_deadline.min(tokio::time::Instant::now() + deadlines.page_budget);
                         }
-                        last_checked = Some(sid.clone());
                         match outcome {
                             ActiveOutcome::Owned(proof) => {
-                                owned_proofs.insert(sid.clone(), proof);
+                                owned_proofs.insert(sid, proof);
                             }
                             ActiveOutcome::Foreign => {
-                                foreign_ids.push(sid.clone());
+                                foreign_ids.push(sid);
                             }
                             ActiveOutcome::LookupFailed => {
-                                failed_lookup_ids.push(sid.clone());
+                                failed_lookup_ids.push(sid);
                             }
                             ActiveOutcome::Uncertain => {
                                 had_unresolved = true;
@@ -606,14 +611,17 @@ pub(super) async fn handle_active_sessions(
                             && owned_proofs.len() >= ACTIVE_PAGE_LIMIT
                             && checked_count < total_ids
                         {
-                            cursor_sid = Some(sid);
+                            // A later row can be useful now, but the cursor must stop
+                            // before any unchecked ID. Later pages can repeat that row.
+                            cursor_sid = prefix.checked_sub(1).map(|index| ids[index].clone());
+                            had_unresolved |= cursor_sid.is_none();
                             break;
                         }
                     }
                     Ok(None) => break,
                     Err(_) => {
-                        if active_paginated && let Some(last) = last_checked.clone() {
-                            cursor_sid = Some(last);
+                        if active_paginated && prefix > 0 {
+                            cursor_sid = Some(ids[prefix - 1].clone());
                         } else {
                             had_unresolved = true;
                         }
@@ -966,12 +974,17 @@ pub(super) async fn handle_active_sessions(
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = ws_closed() => return Err(not_found()),
                     confirmed = async {
+                        let confirmation_deadline = if active_paginated {
+                            total_deadline.min(tokio::time::Instant::now() + ACTIVE_FINAL_PROOF_RESERVE)
+                        } else {
+                            total_deadline
+                        };
                         let forward_deadline = if active_paginated && surviving_targets.len() > 1 {
                             let now = tokio::time::Instant::now();
                             // Leave time to reverse-confirm the good rows even if a point read hangs.
-                            now + total_deadline.saturating_duration_since(now) / 2
+                            now + confirmation_deadline.saturating_duration_since(now) / 2
                         } else {
-                            total_deadline
+                            confirmation_deadline
                         };
                         let forward = confirm_placement_batch(
                             &app, &endpoint, active_paginated, forward_deadline, surviving_targets.clone(),
@@ -981,7 +994,7 @@ pub(super) async fn handle_active_sessions(
                         }
                         let reverse =
                             surviving_targets.into_iter().rev().filter(|(sid, _)| forward.contains(sid)).collect();
-                        confirm_placement_batch(&app, &endpoint, active_paginated, total_deadline, reverse).await
+                        confirm_placement_batch(&app, &endpoint, active_paginated, confirmation_deadline, reverse).await
                     } => confirmed,
                 };
                 if guard.is_tripped() {
@@ -1196,6 +1209,9 @@ pub(super) async fn handle_active_sessions(
             let proof_and_placement_watch = async {
                 const STALLED_RECHECK_INTERVAL: Duration = Duration::from_millis(50);
                 loop {
+                    // The initial body is freshly verified. Only a write still alive
+                    // after this interval needs another round of native point reads.
+                    tokio::time::sleep(STALLED_RECHECK_INTERVAL).await;
                     let proofs_check = final_proofs.clone();
                     let app_check = abort_app.clone();
                     let all_live =
@@ -1226,7 +1242,6 @@ pub(super) async fn handle_active_sessions(
                             return;
                         }
                     }
-                    tokio::time::sleep(STALLED_RECHECK_INTERVAL).await;
                 }
             };
             tokio::select! {
