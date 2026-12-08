@@ -101,6 +101,7 @@ pub(crate) struct Reader {
     resume_latest: bool,
     awaiting_anchor: bool,
     offline_send: bool,
+    reconnect_sync_pending: bool,
     pending_scroll: bool,
     gap: bool,
     parked: bool,
@@ -189,6 +190,7 @@ impl Reader {
                 resume_latest: false,
                 awaiting_anchor: false,
                 offline_send: false,
+                reconnect_sync_pending: false,
                 pending_scroll: false,
                 gap: false,
                 parked: false,
@@ -261,6 +263,10 @@ impl Reader {
 
     pub(crate) fn has_visible_window(&self) -> bool {
         self.installed && !self.hidden && !self.resume_pending
+    }
+
+    pub(crate) fn reconnect_sync_pending(&self) -> bool {
+        self.reconnect_sync_pending
     }
 
     pub(crate) fn needs_latest(&self) -> bool {

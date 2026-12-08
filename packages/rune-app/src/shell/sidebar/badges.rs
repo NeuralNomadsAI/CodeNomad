@@ -78,7 +78,7 @@ pub(super) fn row_badge_info(
     if active_chat && s.phase.reconnecting() {
         return Some((
             SessionBadgeKind::Retrying,
-            std::borrow::Cow::Borrowed(labels.status_retrying),
+            std::borrow::Cow::Borrowed(labels.status_reconnecting),
             None,
             false,
         ));

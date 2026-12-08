@@ -46,6 +46,7 @@
     "test:native:session-environment": "node scripts/test-session-environment-native.mjs",
     "test:native:session-goal": "node scripts/test-session-goal-native.mjs",
     "test:native:session-permission-mode": "node scripts/test-session-permission-mode-native.mjs",
+    "test:native:session-retry": "node scripts/test-session-retry-native.mjs",
     "test:native:subagent-nesting": "node scripts/test-subagent-nesting-native.mjs",
     "test:native:temporary-workspaces": "node scripts/test-temporary-workspaces-native.mjs",
     "test:native:usage-settings": "node scripts/test-usage-settings-native.mjs",
