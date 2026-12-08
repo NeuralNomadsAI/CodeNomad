@@ -1,13 +1,13 @@
 //! Session-scoped control admission beside the ordinary workspace relay.
 use crate::{
     App, Error,
-    opencode::{Endpoint, read_json, upstream_error},
+    opencode::{Endpoint, proof_read::ProofReadBudget, read_json, upstream_error},
 };
 use axum::{
     Json,
     http::{Method, StatusCode as Status},
 };
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer},
@@ -18,9 +18,11 @@ use std::{
     fmt,
     io::{self, BufReader, Read},
     marker::PhantomData,
-    time::Duration,
 };
-use tokio_util::io::{StreamReader, SyncIoBridge};
+use tokio_util::{
+    io::{StreamReader, SyncIoBridge},
+    sync::CancellationToken,
+};
 
 mod denial;
 // This module follows the client workspace's rustfmt settings.
@@ -123,7 +125,10 @@ async fn read_control_json<T: DeserializeOwned + Send + 'static>(
     response: reqwest::Response,
     limit: u64,
 ) -> Result<T, Error> {
-    let response = StreamReader::new(Box::pin(response.bytes_stream().map_err(io::Error::other)));
+    let cancel = CancellationToken::new();
+    let _cancel_on_drop = cancel.clone().drop_guard();
+    let stream = response.bytes_stream().map_err(io::Error::other).take_until(cancel.cancelled_owned());
+    let response = StreamReader::new(Box::pin(stream));
     let mut body = BufReader::new(SyncIoBridge::new(response).take(limit + 1));
     tokio::task::spawn_blocking(move || {
         let output = serde_json::from_reader(&mut body).map_err(|_| upstream_error())?;
@@ -179,7 +184,10 @@ fn permission_missing(request: &str) -> Error {
 }
 
 async fn read_denial(response: reqwest::Response, request: &str, session: &str) -> Result<Value, Error> {
-    let response = StreamReader::new(Box::pin(response.bytes_stream().map_err(io::Error::other)));
+    let cancel = CancellationToken::new();
+    let _cancel_on_drop = cancel.clone().drop_guard();
+    let stream = response.bytes_stream().map_err(io::Error::other).take_until(cancel.cancelled_owned());
+    let response = StreamReader::new(Box::pin(stream));
     let body = BufReader::new(SyncIoBridge::new(response).take(PERMISSION_QUEUE_BYTES));
     let row = tokio::task::spawn_blocking(move || denial::decode(body))
         .await
@@ -399,6 +407,7 @@ impl Control<'_> {
         session: &str,
         expected_diff: Option<&str>,
         compact_rejection: bool,
+        budget: &ProofReadBudget,
     ) -> Result<Option<Value>, Error> {
         let (kind, request) = match self {
             Self::Interrupt => return Ok(None),
@@ -410,15 +419,22 @@ impl Control<'_> {
             .map_err(|_| upstream_error())?
             .clear()
             .extend(["api", "session", session, kind, request]);
-        let response = app
-            .native
-            .client
-            .get(url)
-            .basic_auth("opencode", Some(&endpoint.password))
-            .timeout(Duration::from_secs(5))
-            .send()
+        budget
+            .get(&app.native, endpoint, url, |response| async move {
+                Ok(self.pending_response(response, request, session, expected_diff, compact_rejection).await)
+            })
             .await
-            .map_err(|_| upstream_error())?;
+            .map_err(|_| upstream_error())?
+    }
+
+    async fn pending_response(
+        self,
+        response: reqwest::Response,
+        request: &str,
+        session: &str,
+        expected_diff: Option<&str>,
+        compact_rejection: bool,
+    ) -> Result<Option<Value>, Error> {
         let status = response.status();
         if matches!(self, Self::Permission(_)) {
             if compact_rejection && status.is_success() {

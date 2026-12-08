@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
+// Leave transport headroom beyond the server's 20 s action deadline.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -41,7 +44,7 @@ impl Backend {
         let response = self
             .client
             .get(self.permission_mode_url()?)
-            .timeout(Duration::from_secs(12))
+            .timeout(REQUEST_TIMEOUT)
             .send()
             .await?
             .error_for_status()?;
@@ -59,7 +62,7 @@ impl Backend {
             .client
             .put(url)
             .json(&json!({ "mode": mode }))
-            .timeout(Duration::from_secs(12))
+            .timeout(REQUEST_TIMEOUT)
             .send()
             .await
         else {

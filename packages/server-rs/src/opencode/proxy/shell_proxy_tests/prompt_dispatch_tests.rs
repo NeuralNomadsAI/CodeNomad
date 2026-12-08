@@ -93,7 +93,12 @@ async fn scoped_instructions_and_busy_follow_ups_use_the_same_owned_directory() 
 }
 
 #[tokio::test]
-async fn connect_error_after_prompt_dispatch_gate_is_unmarked() {
+async fn dropping_the_response_after_receiving_a_prompt_does_not_replay_it() {
+    use std::{
+        io,
+        sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("prompt-dispatch-connect-error").await;
     let path = "/api/session/ses_shell_owned/prompt";
@@ -103,14 +108,94 @@ async fn connect_error_after_prompt_dispatch_gate_is_unmarked() {
     else {
         panic!("prompt preflight did not reach dispatch");
     };
-    // Keep the preflight daemon live but fail the input's connection at the send boundary.
-    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = socket.local_addr().unwrap();
-    drop(socket);
-    ctx.upstream = reqwest::Client::builder().no_proxy().build().unwrap().post(format!("http://{address}{path}"));
+    // Keep the preflight daemon live. This upstream consumes the entire POST and closes before
+    // acknowledging it, including on any connection opened for a replay.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let posts = Arc::new(AtomicUsize::new(0));
+    let counted = posts.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let counted = counted.clone();
+            let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                let counted = counted.clone();
+                async move {
+                    assert_eq!(request.method(), Method::POST);
+                    assert_eq!(request.uri().path(), path);
+                    let body = axum::body::to_bytes(axum::body::Body::new(request.into_body()), 4096).await.unwrap();
+                    assert_eq!(&body[..], br#"{"text":"hello"}"#);
+                    counted.fetch_add(1, Relaxed);
+                    Err::<axum::response::Response, _>(io::Error::other("drop prompt acknowledgement"))
+                }
+            });
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(hyper_util::rt::TokioIo::new(socket), service)
+                .await;
+        }
+    });
+    ctx.upstream = h.app.native.client.post(format!("http://{address}{path}")).body(r#"{"text":"hello"}"#);
     let response = Box::pin(dispatch::dispatch_upstream(*ctx)).await.into_response();
     assert_eq!(response.status(), Status::BAD_GATEWAY);
     assert!(!response.headers().contains_key("x-codenomad-before-dispatch"));
+    assert_eq!(posts.load(Relaxed), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn disconnect_cancels_permission_mode_put_before_patch() {
+    use axum::{Extension, Router, extract::Request, routing::any};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use tokio_util::sync::CancellationToken;
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("permission-mode-put-disconnect").await;
+    let session = "ses_shell_owned";
+    let locked_read = Arc::new(tokio::sync::Notify::new());
+    let cancelled = CancellationToken::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let router = Router::new().fallback(any({
+        let native = h.native.clone();
+        let locked_read = locked_read.clone();
+        let cancelled = cancelled.clone();
+        let reads = Arc::new(AtomicUsize::new(0));
+        move |request: Request| {
+            let (native, locked_read, cancelled, reads) =
+                (native.clone(), locked_read.clone(), cancelled.clone(), reads.clone());
+            async move {
+                if request.uri().path() == "/api/session/ses_shell_owned" {
+                    assert_eq!(request.method(), Method::GET);
+                    // Family lookup and two fresh checks precede the read under the rules lock.
+                    if reads.fetch_add(1, Relaxed) == 3 {
+                        let _cancel_on_drop = cancelled.drop_guard();
+                        locked_read.notify_one();
+                        return std::future::pending().await;
+                    }
+                }
+                super::fake_native(State(native), request).await
+            }
+        }
+    }));
+    let native = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let downstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/api/workspaces/{}/sessions/{session}/permission-mode",
+        downstream.local_addr().unwrap(),
+        h.ws_id
+    );
+    let relay = crate::sessions::routes(CancellationToken::new())
+        .layer(Extension(crate::auth::Principal(CancellationToken::new())))
+        .with_state(h.app.clone());
+    let server = tokio::spawn(async move { axum::serve(downstream, relay).await.unwrap() });
+    let caller = tokio::spawn(h.app.native.client.put(url).json(&json!({"mode":"supervised"})).send());
+    tokio::time::timeout(Duration::from_secs(15), locked_read.notified()).await.unwrap();
+    caller.abort();
+    tokio::time::timeout(Duration::from_secs(2), cancelled.cancelled()).await.unwrap();
+    let input = json!({"permissions":[]});
+    let lock = crate::sessions::permission_mode::lock_patch(session, &input);
+    let _guard = tokio::time::timeout(Duration::from_secs(2), lock).await.unwrap().unwrap();
+    server.abort();
+    native.abort();
 }
 
 #[tokio::test]

@@ -420,7 +420,7 @@ pub(super) async fn prepare_relay(
     }
     if send_input {
         if command && let Some(Value::Object(input)) = &input {
-            input_authority.extend(Box::pin(prompt::validate(&app, &workspace, input)).await?);
+            input_authority.extend(recheck.prompt_proof(Box::pin(prompt::validate(&app, &workspace, input))).await?);
         }
         match Box::pin(recheck.verify()).await {
             Ok(_) => {}

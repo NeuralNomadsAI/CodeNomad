@@ -239,10 +239,14 @@ struct Target<'a> {
     session: &'a Value,
     authority: &'a (dyn Fn() -> bool + Sync),
     budget: &'a ProofReadBudget,
+    dispatched: Option<&'a tokio_util::sync::CancellationToken>,
 }
 
 impl Target<'_> {
     fn check(&self) -> Result<(), Error> {
+        if tokio::time::Instant::now() >= self.budget.deadline {
+            return Err(unavailable());
+        }
         if current(self.app, self.endpoint) && (self.authority)() { Ok(()) } else { Err(conflict()) }
     }
 
@@ -275,16 +279,22 @@ impl Target<'_> {
         self.check()?;
         let mut url = self.endpoint.url.clone();
         url.path_segments_mut().map_err(|_| unavailable())?.clear().extend(["api", "session", id]);
-        let response = self
+        let remaining = self.budget.deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(unavailable());
+        }
+        let patch = self
             .app
             .native
             .client
             .request(Method::PATCH, url)
             .basic_auth("opencode", Some(&self.endpoint.password))
             .json(&json!({"permissions":updated}))
-            .timeout(Duration::from_secs(10))
-            .send()
-            .await;
+            .timeout(Duration::from_secs(10).min(remaining));
+        if let Some(dispatched) = self.dispatched {
+            dispatched.cancel();
+        }
+        let response = patch.send().await;
         // A lost response may still have updated the array. Never repeat the
         // write from this request; exact readback is the only success proof.
         if self.read().await? == updated {
@@ -321,7 +331,7 @@ pub(crate) async fn refresh_before_send_with_budget(
     }
     let lock = session_lock(session["id"].as_str().ok_or_else(unavailable)?);
     let _lock = tokio::time::timeout_at(budget.deadline, lock).await.map_err(|_| unavailable())?;
-    let target = Target { app, endpoint, session, authority: &authority, budget };
+    let target = Target { app, endpoint, session, authority: &authority, budget, dispatched: None };
     let key = key(session)?;
     let prior = saved(&app.settings, &key)?;
     let blocks = Blocks::read(prior.as_ref())?;

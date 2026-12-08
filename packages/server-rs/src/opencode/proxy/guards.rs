@@ -263,7 +263,7 @@ pub(crate) async fn verify_ordinary_session_at(
     .await
 }
 
-pub(super) async fn verify_ordinary_session_before(
+pub(crate) async fn verify_ordinary_session_before(
     app: &App,
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
     id: &str,

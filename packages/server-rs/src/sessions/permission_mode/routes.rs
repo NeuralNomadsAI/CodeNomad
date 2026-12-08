@@ -15,8 +15,9 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 use tokio::time::{Instant, timeout_at};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,7 +42,11 @@ pub(crate) async fn handle(
     Extension(p): Extension<Principal>,
     request: Request,
 ) -> Response {
-    let result = run(&app, &wid, &id, &p, request).await;
+    let result = tokio::select! {
+        biased;
+        _ = p.0.cancelled() => Err(crate::auth::unauthorized()),
+        result = run(&app, &wid, &id, &p, request) => result,
+    };
     let mut response = result.into_response();
     response.headers_mut().insert(CACHE_CONTROL, "no-store".parse().unwrap());
     response
@@ -60,11 +65,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
     };
     let workspace = app.workspace(wid)?;
     let endpoint = app.native.endpoint().ok_or_else(super::unavailable)?;
-    let budget = if write.is_some() {
-        ProofReadBudget::ending_at(Instant::now() + Duration::from_secs(10))
-    } else {
-        ProofReadBudget::new()
-    };
+    let budget = ProofReadBudget::new();
     let deadline = budget.deadline;
     p.live()?;
     let foreign = || error(Status::FORBIDDEN, "Conversation does not belong to workspace");
@@ -116,12 +117,16 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
             cleanup_guards.push(app.session_cleanup.enter_mutation(sid).ok_or_else(family)?);
         }
         let permit = fence::enter(&checkouts).ok_or_else(family)?;
-        timeout_at(
-            deadline,
-            opencode::proxy::verify_mutation(app, &session_id, directory(root).ok_or_else(foreign)?, root),
+        opencode::proxy::verify_ordinary_session_before(
+            app,
+            &endpoint,
+            &session_id,
+            directory(root).ok_or_else(foreign)?,
+            None,
+            root,
+            &budget,
         )
-        .await
-        .map_err(|_| super::unavailable())??;
+        .await?;
         for session in &chain {
             let id = session["id"].as_str().ok_or_else(family)?;
             let fresh = opencode::session_record_before(app, &endpoint, id, &budget).await?;
@@ -131,12 +136,8 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                 return Err(family());
             }
         }
-        let lock = tokio::select! {
-            biased;
-            _ = p.0.cancelled() => return Err(crate::auth::unauthorized()),
-            lock = timeout_at(deadline, session_lock(&session_id)) => lock.map_err(|_| super::unavailable())?,
-        };
-        let disconnected = tokio_util::sync::CancellationToken::new();
+        let lock = timeout_at(deadline, session_lock(&session_id)).await.map_err(|_| super::unavailable())?;
+        let disconnected = CancellationToken::new();
         let _disconnect_guard = disconnected.clone().drop_guard();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let app_task = app.clone();
@@ -145,8 +146,9 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
         let p_task = Principal(p.0.clone());
         tokio::spawn(async move {
             let (_lock, _permit, _cleanup_guards) = (lock, permit, cleanup_guards);
+            let dispatched = CancellationToken::new();
             let authority = || {
-                !disconnected.is_cancelled()
+                (!disconnected.is_cancelled() || dispatched.is_cancelled())
                     && Instant::now() < deadline
                     && p_task.live().is_ok()
                     && current(&app_task, &endpoint_task)
@@ -159,14 +161,24 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                 session: &root_owned,
                 authority: &authority,
                 budget: &budget,
+                dispatched: Some(&dispatched),
             };
-            let _ = tx.send(mode_locked(&target, Some(write)).await);
+            let write = mode_locked(&target, Some(write));
+            tokio::pin!(write);
+            // Cancel upstream reads and release admission on disconnect until PATCH dispatch.
+            tokio::select! {
+                biased;
+                _ = disconnected.cancelled() => {
+                    if dispatched.is_cancelled() {
+                        let _ = write.await;
+                    }
+                }
+                result = &mut write => {
+                    let _ = tx.send(result);
+                }
+            }
         });
-        tokio::select! {
-            biased;
-            _ = p.0.cancelled() => return Err(crate::auth::unauthorized()),
-            outcome = rx => outcome.map_err(|_| super::unavailable())??,
-        }
+        rx.await.map_err(|_| super::unavailable())??
     } else {
         let authority = || {
             Instant::now() < deadline
@@ -175,7 +187,14 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                 && workspace_current(app, &workspace)
                 && paths.iter().all(|(path, identity)| files::host_identity(path).as_ref().ok() == Some(identity))
         };
-        let target = Target { app, endpoint: &endpoint, session: root, authority: &authority, budget: &budget };
+        let target = Target {
+            app,
+            endpoint: &endpoint,
+            session: root,
+            authority: &authority,
+            budget: &budget,
+            dispatched: None,
+        };
         timeout_at(deadline, mode(&target, None)).await.map_err(|_| super::unavailable())??
     };
     Ok(Json(if id == session_id { json!({"mode":mode}) } else { json!({"mode":mode,"rootSessionID":session_id}) }))

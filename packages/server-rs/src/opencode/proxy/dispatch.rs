@@ -187,6 +187,13 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             if guard_memory_mutation && !crate::previews::backend::explicitly_enabled(&app) {
                 return Ok(crate::unavailable());
             }
+            if dispatched_mutation && session.is_some() && tokio::time::Instant::now() >= proof_budget.deadline {
+                return if send_input {
+                    Ok(super::before_dispatch_error(pre_dispatch_unavailable()))
+                } else {
+                    Err(upstream_error())
+                };
+            }
             if !gate.try_dispatch() {
                 return Ok(crate::auth::unauthorized_before_dispatch());
             }

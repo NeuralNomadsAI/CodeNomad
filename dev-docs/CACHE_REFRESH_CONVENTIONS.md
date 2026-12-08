@@ -134,8 +134,9 @@ older activity read (`packages/rune-app/src/launcher/sessions.rs`,
   queue pressure. Hold a secondary permit through body reading and validation.
 - Preserve ownership fences at the authoritative read or write. Reuse an
   existing lane and invalidation mechanism before adding a cache or timer.
-- Share one 20-second deadline and one transient GET retry across the native
-  proofs for a permission receipt page or send admission, including the final
-  ownership check. Active-session placement proofs share their existing route
-  deadline and one retry. A dispatched write settles on its original request
+- Share one 20-second deadline and one transient GET retry across session
+  pre-dispatch proofs, permission mode, and a permission receipt page. Include
+  lock waits and final ownership checks. Active-session point reads share one
+  retry and use their phase deadlines, reserving filter time for the scoped
+  list. A dispatched write settles on its original request
   (`packages/server-rs/src/opencode/proof_read.rs`).

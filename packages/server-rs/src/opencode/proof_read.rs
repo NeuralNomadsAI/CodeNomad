@@ -2,7 +2,10 @@ use std::{
     error::Error as _,
     future::Future,
     io,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -18,7 +21,7 @@ const READ_BUDGET: Duration = Duration::from_secs(20);
 pub(crate) struct ProofReadBudget {
     pub(crate) deadline: Instant,
     first_attempt: Option<Duration>,
-    retry_available: AtomicBool,
+    retry_available: Arc<AtomicBool>,
 }
 
 impl ProofReadBudget {
@@ -27,11 +30,23 @@ impl ProofReadBudget {
     }
 
     pub(crate) fn ending_at(deadline: Instant) -> Self {
-        Self { deadline, first_attempt: Some(FIRST_ATTEMPT), retry_available: AtomicBool::new(true) }
+        Self { deadline, first_attempt: Some(FIRST_ATTEMPT), retry_available: Arc::new(AtomicBool::new(true)) }
     }
 
     pub(super) fn single(timeout: Duration) -> Self {
-        Self { deadline: Instant::now() + timeout, first_attempt: None, retry_available: AtomicBool::new(false) }
+        Self {
+            deadline: Instant::now() + timeout,
+            first_attempt: None,
+            retry_available: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub(super) fn capped(&self, deadline: Instant) -> Self {
+        Self {
+            deadline: deadline.min(self.deadline),
+            first_attempt: self.first_attempt,
+            retry_available: self.retry_available.clone(),
+        }
     }
 
     pub(crate) async fn get<T, F: Future<Output = Result<T, ReadFailure>>>(
