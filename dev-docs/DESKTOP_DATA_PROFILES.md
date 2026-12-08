@@ -61,7 +61,7 @@ Writes to `choices.json` take `profile-selection/choices.lock` (exclusive create
 
 Preferences → General's startup card (**Restore previous state**, `packages/rune-app/src/settings/data_profiles.rs` over `packages/rune-app/src/platform/data_profiles.rs`) shows a folded line naming the open profile on local desktop. Unfolded, it lists the open profile first, then other discovered profiles sorted by last use, with size, creation date and last use:
 
-- Size walks are read-only, never follow symlinks or junctions, and cap at `MAX_SCOPE_ENTRIES = 512` scopes per root, `MAX_SIZE_ENTRIES = 20_000` entries and `MAX_SIZE_DEPTH = 32` per profile (marking `size_complete = false` when capped).
+- Discovery inspects up to `MAX_SCOPE_ENTRIES = 512` entries per scope container before filtering by directory type and scope name. Size walks are read-only and skip symlinks and junctions. Each walk has its own `MAX_SIZE_ENTRIES = 20_000` entry and `MAX_SIZE_DEPTH = 32` depth limits. A capped walk marks `size_complete = false`; the discovery cap can omit profiles but leaves that flag unchanged.
 - A radio chooses the profile the next launch opens (`choose_next_launch`) among selectable profiles of the current configuration. **New profile** validates the `CODENOMAD_PROFILE` grammar and saves it to `choices.json` (creating its plain `scopes/<scope>` folder inside the lock so the remembered check retains it).
 - While the remembered next-launch profile differs from the open profile, **Restart in <name>** requests a relaunch (`relaunch` / `finish_relaunch`). When `CODENOMAD_PROFILE`, its alias or a debug build (`cfg!(debug_assertions)`) pins the launch, selection controls are disabled while deletion of idle other profiles remains available.
 
