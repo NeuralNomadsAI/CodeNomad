@@ -105,6 +105,8 @@ impl BackgroundShellsPanel {
             self.confirm_remove_id = None;
             self.output_dialog = None;
             self.dirty = true;
+            // Another conversation of the folder may have started a shell meanwhile.
+            self.start_watch();
         } else {
             self.bind(backend);
         }
@@ -148,7 +150,7 @@ impl BackgroundShellsPanel {
             self.backend = Some(backend.clone());
             self.directory = backend.session_directory.clone();
             self.dirty = true;
-            self.watch_idle = true;
+            self.start_watch();
         }
     }
 
@@ -163,7 +165,11 @@ impl BackgroundShellsPanel {
             self.online = online;
             self.dirty = true;
             // Reconnecting checks once for shells that kept running, panel shown or not.
-            self.watch_idle = online;
+            if online {
+                self.start_watch();
+            } else {
+                self.watch_idle = false;
+            }
             if !online {
                 self.read = None;
                 self.loading = false;
@@ -205,10 +211,26 @@ impl BackgroundShellsPanel {
                 .any(|shell| shell.status == "running")
     }
 
+    /// Whether an inventory read can run at all: a supported server and a selected conversation.
+    fn can_watch(&self) -> bool {
+        self.supported()
+            && self
+                .backend
+                .as_ref()
+                .is_some_and(|backend| !backend.session.trim().is_empty())
+    }
+
+    /// Starts a hidden check with a fresh failure budget.
+    fn start_watch(&mut self) {
+        self.watch_idle = true;
+        self.failures = 0;
+    }
+
     /// Wake-lock work: a running shell, or the pending check after a conversation went idle,
     /// so the lock passes from the conversation to its shell without a gap.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn keeps_awake(&self) -> bool {
-        self.has_running() || (self.online && self.watch_idle)
+        self.has_running() || (self.online && self.watch_idle && self.can_watch())
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
@@ -346,7 +368,11 @@ impl BackgroundShellsPanel {
 
         if self.was_running && !running && self.backend.is_some() {
             self.dirty = true;
-            self.watch_idle = true;
+            self.start_watch();
+        }
+        // No read can run (no conversation, unsupported server): nothing to wait for.
+        if self.watch_idle && !self.can_watch() {
+            self.watch_idle = false;
         }
         self.was_running = running;
 
@@ -389,6 +415,8 @@ impl BackgroundShellsPanel {
                 BackgroundShellsListOutcome::Unsupported => {
                     self.unsupported = true;
                     self.failed = false;
+                    self.watch_idle = false;
+                    self.next_refresh_at = None;
                     self.workspace_items.clear();
                     self.items.clear();
                     self.confirm_remove_id = None;

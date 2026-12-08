@@ -289,17 +289,8 @@ pub fn shell_output_dialog<S: 'static>(
                 .key("shell-output-truncated"),
         );
     }
-    if let Some(err) = error_notice {
-        body = body.child(
-            text(err)
-                .text_role(TextRole::Small)
-                .color(t.color("status-error-fg"))
-                .role("alert")
-                .wrap()
-                .key("shell-output-error"),
-        );
-    }
-    // A read error keeps the output read so far, and with it the reading position.
+    // A read error keeps the output read so far, and with it the reading position; the alert
+    // follows the output so a window following its end shows it.
     if loading_notice.is_none() && (error_notice.is_none() || !output_text.is_empty()) {
         let code_body = ansi::code(output_text, true);
         body = body.child(
@@ -312,6 +303,16 @@ pub fn shell_output_dialog<S: 'static>(
                 .border_layout()
                 .pad(Space::Md)
                 .child(code_body),
+        );
+    }
+    if let Some(err) = error_notice {
+        body = body.child(
+            text(err)
+                .text_role(TextRole::Small)
+                .color(t.color("status-error-fg"))
+                .role("alert")
+                .wrap()
+                .key("shell-output-error"),
         );
     }
 

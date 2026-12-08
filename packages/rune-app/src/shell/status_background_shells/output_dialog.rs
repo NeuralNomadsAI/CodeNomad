@@ -137,7 +137,8 @@ impl OutputDialogState {
                     if !self.is_running() && chunk.cursor > self.cursor && chunk.cursor < chunk.size
                     {
                         self.dirty = true;
-                    } else if chunk.cursor >= chunk.size {
+                    } else if !self.dirty {
+                        // Done, unless the shell ended while this read was in flight.
                         self.draining = false;
                     }
                     self.cursor = chunk.cursor;
