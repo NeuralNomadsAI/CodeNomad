@@ -2073,3 +2073,143 @@ fn same_checkout_session_switch_skips_redundant_integrations_read_when_none_conf
         http.quiet().await;
     });
 }
+
+#[test]
+fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = init_folded();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.plugins.expanded = true;
+        s.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut s, 1.0));
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| {
+            s.status_services.plugins.snapshot.is_some()
+        });
+
+        // 1. Toggle Project ON -> PATCH returns reloadPending=true with expectedRevision=None (as real server-rs does).
+        s.status_services.plugins.toggle_activation(
+            "acme-plugin".into(),
+            Scope::Project,
+            true,
+            false,
+            &s.wake,
+        );
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("PATCH /api/workspaces/owned/plugin-controls")
+        );
+        req.reply(
+            200,
+            json!({
+                "snapshot": sample_controls_snapshot("/repo", true, false, None),
+                "changed": true,
+                "reloadPending": true
+            }),
+        )
+        .await;
+        poll_until(&mut s, 1.0, |s| {
+            !s.status_services.plugins.write_active && s.status_services.plugins.reading()
+        });
+
+        // 2. Immediate passive GET arrives before OpenCode reloads -> returns 200 with pre-reload state and expectedRevision=None.
+        //    Must NOT mark panel failed, must NOT flap toggle back to Default, and must NOT lock subsequent toggles.
+        http.accept()
+            .await
+            .reply(200, sample_controls_snapshot("/repo", false, false, None))
+            .await;
+        poll_until(&mut s, 1.0, |s| !s.status_services.plugins.reading());
+        assert!(
+            !s.status_services.plugins.failed,
+            "pre-reload 200 GET without expectedRevision must not show Refresh failed"
+        );
+        assert!(
+            !s.status_services.plugins.mutations_locked(),
+            "confirmed PATCH must not lock subsequent activation toggles while daemon reloads"
+        );
+        assert_eq!(
+            s.status_services
+                .plugins
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .controls[0]
+                .project,
+            ScopeRuleState::Enabled,
+            "pre-reload GET must not flap toggle back to pre-PATCH state"
+        );
+
+        // 3. Delayed retry (after 0.5s) fires GET; once OpenCode reloads, expectedRevision is recovered cleanly.
+        assert!(poll_at(&mut s, 1.6));
+        assert!(s.status_services.plugins.reading());
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", true, false, Some(REV_B)),
+            )
+            .await;
+        poll_until(&mut s, 1.6, |s| !s.status_services.plugins.reading());
+        assert!(!s.status_services.plugins.failed);
+        assert_eq!(
+            s.status_services.plugins.snapshot.as_ref().unwrap().targets[1]
+                .expected_revision
+                .as_deref(),
+            Some(REV_B)
+        );
+        http.quiet().await;
+
+        // 4. Persistent missing expectedRevision (e.g. config containing {env:...}) stops retrying after bounded attempts without error or lock.
+        s.status_services.plugins.toggle_activation(
+            "acme-plugin".into(),
+            Scope::Project,
+            false,
+            false,
+            &s.wake,
+        );
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "snapshot": sample_controls_snapshot("/repo", false, false, None),
+                    "changed": true,
+                    "reloadPending": true
+                }),
+            )
+            .await;
+        poll_until(&mut s, 2.0, |s| {
+            !s.status_services.plugins.write_active && s.status_services.plugins.reading()
+        });
+        let mut clock = 2.0;
+        for _ in 0..5 {
+            http.accept()
+                .await
+                .reply(200, sample_controls_snapshot("/repo", false, false, None))
+                .await;
+            poll_until(&mut s, clock, |s| !s.status_services.plugins.reading());
+            assert!(!s.status_services.plugins.failed);
+            assert!(!s.status_services.plugins.mutations_locked());
+            clock += 0.6;
+            let _ = poll_at(&mut s, clock);
+        }
+        assert!(
+            !s.status_services.plugins.reading(),
+            "must stop passive retries after bounded attempts"
+        );
+        http.quiet().await;
+    });
+}
