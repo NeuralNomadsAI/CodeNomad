@@ -92,7 +92,7 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 ## Folgeprompts steuern, einreihen und bearbeiten {#follow-ups}
 
-Kann CodeNomad das Zurückziehen eines Prompts zur Bearbeitung nicht bestätigen, holen Sie den gesicherten Text über **Prompt bearbeiten** in der Wiederherstellungszeile zurück. Solange der Projekttab offen ist, bleibt die Zeile in der ursprünglichen Unterhaltung verfügbar.
+Ist das Zurückziehen unbestätigt, wählen Sie **Prompt bearbeiten** in der Wiederherstellungszeile, um es erneut zu prüfen. Nach der Bestätigung fügt CodeNomad den Text an Ihren Entwurf an und behält dessen Anhänge. Solange der Projekttab offen ist, bleibt die Zeile in der Unterhaltung verfügbar.
 
 1. Aktivieren Sie unter **Einstellungen → Allgemein** die Option **Gesendete Prompts in die Warteschlange stellen**, um während einer beschäftigten Sitzung gesendete Folgeprompts einzureihen; lassen Sie sie deaktiviert (Standard), um die laufende Aufgabe zu steuern.
 2. Senden Sie während einer beschäftigten Sitzung einen Folgeprompt mit diesem Verhalten. Für das andere Verhalten wählen Sie **Nachricht einreihen** oder **Jetzt einschieben** im Menü **Weitere Aktionen** des Eingabefelds oder verwenden das alternative Sendetastenkürzel (Standard **Alt+Enter** unter Windows und Linux, **Cmd+Shift+Return** unter macOS; siehe [Tastenkürzel](shortcuts.md)).

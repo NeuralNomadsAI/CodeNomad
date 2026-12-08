@@ -39,13 +39,12 @@ struct Entry {
     job: Option<Job>,
     dirty: bool,
     failed: bool,
-    pages: usize,
     retry_more: bool,
 }
 
 struct Job {
     _cancel: Sender<()>,
-    result: Receiver<Option<(ReceiptPage, usize)>>,
+    result: Receiver<Option<ReceiptPage>>,
     more: bool,
 }
 
@@ -167,7 +166,6 @@ impl Receipts {
         } else {
             None
         };
-        let pages = if more { 1 } else { entry.pages.max(1) };
         entry.dirty = false;
         entry.failed = false;
         entry.retry_more = more;
@@ -185,13 +183,18 @@ impl Receipts {
             };
             let Some(result) = crate::platform::reads::cancellable(
                 &cancelled,
-                read_pages(&backend, key.as_deref(), cursor, pages),
+                backend.permission_receipts(key.as_deref(), cursor.as_deref()),
             )
             .await
             else {
                 return;
             };
-            if out.send(result.ok()).await.is_ok() {
+            let page = result.ok().filter(|page| {
+                page.next
+                    .as_ref()
+                    .is_none_or(|next| Some(next) != cursor.as_ref())
+            });
+            if out.send(page).await.is_ok() {
                 wake();
             }
         });
@@ -235,11 +238,10 @@ impl Receipts {
                 if !entry.dirty {
                     let had_banner =
                         !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
-                    if let Some((page, pages)) = result {
+                    if let Some(page) = result {
                         if !more {
                             entry.receipt.clear();
                         }
-                        entry.pages = if more { entry.pages + pages } else { pages };
                         let mut seen: HashSet<_> = entry
                             .receipt
                             .iter()
@@ -274,39 +276,4 @@ impl Receipts {
         }
         changed
     }
-}
-
-async fn read_pages(
-    backend: &Backend,
-    message: Option<&str>,
-    mut cursor: Option<String>,
-    pages: usize,
-) -> crate::history::Result<(ReceiptPage, usize)> {
-    let mut receipts = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    if let Some(cursor) = &cursor {
-        seen.insert(cursor.clone());
-    }
-    for fetched in 1..=pages {
-        let page = backend
-            .permission_receipts(message, cursor.as_deref())
-            .await?;
-        receipts.extend(page.receipts);
-        cursor = page.next;
-        if let Some(next) = &cursor
-            && !seen.insert(next.clone())
-        {
-            return Err("permission receipt cursor repeated".into());
-        }
-        if cursor.is_none() || fetched == pages {
-            return Ok((
-                ReceiptPage {
-                    receipts,
-                    next: cursor,
-                },
-                fetched,
-            ));
-        }
-    }
-    Err("no permission receipt pages requested".into())
 }

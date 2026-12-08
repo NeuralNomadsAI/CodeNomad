@@ -198,13 +198,17 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
         assert_eq!(rt.state.notifications.navigation_ticket(), before + 1);
         let page = http.accept().await;
         assert!(page.header.starts_with(
-            "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "
+            "GET /workspaces/owned/instance/api/session/session/message?limit=1&order=desc "
         ));
         page.reply(
             200,
-            json!({"data":[{"id":"answer","type":"assistant"},{"id":"prompt","type":"user"}]}),
+            json!({"data":[{"id":"answer","type":"assistant"}],"cursor":{"next":"older"}}),
         )
         .await;
+        http.accept()
+            .await
+            .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
+            .await;
         let fork = http.accept().await;
         assert!(
             fork.header
@@ -777,15 +781,21 @@ fn can_fork_after_a_message_on_an_older_transcript_page() {
         activate_inline(&mut rt, "fork-message-prompt");
         assert!(rt.state.transcript_display.messages.pending());
         let page = http.accept().await;
-        assert!(
-            page.header
-                .starts_with("GET /workspaces/owned/instance/api/session/session/message?")
-        );
+        assert!(page.header.starts_with(
+            "GET /workspaces/owned/instance/api/session/session/message?limit=1&order=desc "
+        ));
         page.reply(
             200,
-            json!({"data":[{"id":"answer","type":"assistant"},{"id":"prompt","type":"user"}]}),
+            json!({"data":[{"id":"answer","type":"assistant"}],"cursor":{"next":"older"}}),
         )
         .await;
+        let older = http.accept().await;
+        assert!(older.header.starts_with(
+            "GET /workspaces/owned/instance/api/session/session/message?limit=1&cursor=older "
+        ));
+        older
+            .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
+            .await;
         let fork = http.accept().await;
         assert!(
             fork.header
@@ -813,13 +823,17 @@ fn fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes() {
         let respond = async {
             let page = http.accept().await;
             assert!(page.header.starts_with(
-                "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "
+                "GET /workspaces/owned/instance/api/session/session/message?limit=1&order=desc "
             ));
             page.reply(
                 200,
-                json!({"data":[{"id":"hidden","type":"system"},{"id":"prompt","type":"user"}]}),
+                json!({"data":[{"id":"hidden","type":"system"}],"cursor":{"next":"older"}}),
             )
             .await;
+            http.accept()
+                .await
+                .reply(200, json!({"data":[{"id":"prompt","type":"user"}]}))
+                .await;
             let fork = http.accept().await;
             assert!(
                 fork.header

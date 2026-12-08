@@ -92,7 +92,7 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 ## Steer, Queue and edit follow-ups {#follow-ups}
 
-If CodeNomad cannot confirm that a queued prompt was withdrawn for editing, use **Edit queued prompt** in the recovery row to retrieve the saved text. The recovery row stays with the original conversation while the project tab is open.
+If withdrawal is uncertain, use **Edit queued prompt** in the recovery row to check again. CodeNomad restores the text only once it confirms the prompt was withdrawn. It appends the text to your draft and keeps its attachments. The recovery row stays with the conversation while the project tab is open.
 
 1. In **Settings → General**, turn on **Queue sent prompts** to queue follow-ups sent while the session is busy; leave it off (the default) to steer the running task.
 2. While the session is busy, send a follow-up using that behavior. For the other behavior, choose **Queue message** or **Steer now** in the composer's **More actions** menu, or use the alternate-send shortcut (default **Alt+Enter** on Windows and Linux, **Cmd+Shift+Return** on macOS; see [Shortcuts](shortcuts.md)).

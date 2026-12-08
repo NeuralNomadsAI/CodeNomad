@@ -10,6 +10,7 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
 const BATCH_PRUNE_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_PRUNE_PAGES: usize = 512;
+const MAX_FORK_PAGES: usize = 512;
 const RECORD_LIMIT: usize = 256 * 1024;
 const LIST_LIMIT: usize = 24 * 1024 * 1024;
 
@@ -292,11 +293,18 @@ impl Backend {
             if cancel.is_closed() {
                 return Err("fork selection expired".into());
             }
+            // Only the immediate successor is needed. A single native row per page
+            // keeps unrelated message bodies from sharing the response size budget.
             let mut request = self
                 .client
                 .get(format!("{url}/message"))
                 .timeout(deadline.saturating_duration_since(crate::runtime::Instant::now()))
-                .query(&[("limit", "200")]);
+                .header(
+                    "x-codenomad-user-files",
+                    crate::attachments::USER_FILES_REFERENCE,
+                )
+                .header("x-codenomad-media", "deferred")
+                .query(&[("limit", "1")]);
             request = match &cursor {
                 Some(cursor) => request.query(&[("cursor", cursor)]),
                 None => request.query(&[("order", "desc")]),
@@ -305,7 +313,7 @@ impl Backend {
                 read_json_limited(request.send().await?.error_for_status()?, LIST_LIMIT).await?;
             for row in page["data"]
                 .as_array()
-                .filter(|rows| rows.len() <= 200)
+                .filter(|rows| rows.len() <= 1)
                 .ok_or("invalid fork page")?
             {
                 let id = row["id"]
@@ -366,7 +374,7 @@ impl Backend {
                 .as_str()
                 .filter(|next| !next.is_empty() && next.len() <= 4096)
                 .ok_or("fork target not found")?;
-            if seen.len() >= 64
+            if seen.len() >= MAX_FORK_PAGES - 1
                 || !seen.insert(next.to_owned())
                 || crate::runtime::Instant::now() >= deadline
             {

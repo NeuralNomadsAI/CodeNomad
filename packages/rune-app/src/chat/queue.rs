@@ -10,7 +10,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, Sender, bounded,
-    inbox::{FenceState, InboxDelta, InboxFence, InboxUnavailable, QueuedPrompt},
+    inbox::{FenceState, InboxDelta, InboxFence, InboxUnavailable, QueuedEditStatus, QueuedPrompt},
     prompt::Delivery,
 };
 use rune::{El, Tx};
@@ -32,7 +32,7 @@ pub(crate) struct Queue {
     items: Vec<QueuedPrompt>,
     stale: bool,
     busy: Option<Job>,
-    saved_edits: HashMap<String, String>,
+    saved_edits: HashMap<String, SavedEdit>,
     copied: Option<(String, f64)>,
     error: Option<&'static str>,
     error_item: Option<String>,
@@ -48,19 +48,33 @@ struct Job {
     returned: Receiver<codenomad_client::history::Result<Outcome>>,
     suspended: bool,
     draft_at_start: super::message_actions::DraftSnapshot,
-    edit_text: Option<String>,
+    edit: Option<SavedEdit>,
+}
+
+struct SavedEdit {
+    id: String,
+    text: String,
+    withdrawn: bool,
 }
 
 enum Intent {
     UpdateDelivery { id: String, delivery: Delivery },
-    Edit { id: String },
+    Edit { id: String, withdraw: bool },
     Remove { id: String },
 }
 
 enum Outcome {
-    UpdatedDelivery { id: String, delivery: Delivery },
-    Edited { id: String },
-    Removed { id: String },
+    UpdatedDelivery {
+        id: String,
+        delivery: Delivery,
+    },
+    EditChecked {
+        status: QueuedEditStatus,
+        acknowledged: bool,
+    },
+    Removed {
+        id: String,
+    },
 }
 
 fn same_conversation(a: &Backend, b: &Backend) -> bool {
@@ -107,8 +121,8 @@ impl Queue {
     pub(super) fn clear(&mut self) {
         if let Some(job) = self.busy.take() {
             job.cancel.close();
-            if let Some(text) = job.edit_text {
-                self.saved_edits.insert(job.owner.session, text);
+            if let Some(edit) = job.edit {
+                self.saved_edits.insert(job.owner.session, edit);
             }
         }
         self.items.clear();
@@ -209,7 +223,7 @@ impl Queue {
     }
 
     pub(super) fn has_saved_edit(&self) -> bool {
-        self.saved_edit().is_some()
+        self.recovery().is_some()
     }
 
     pub(crate) fn pending(&self) -> bool {
@@ -221,12 +235,17 @@ impl Queue {
         self.stale
     }
 
-    fn saved_edit(&self) -> Option<&str> {
+    fn recovery(&self) -> Option<&SavedEdit> {
         let session = &self.backend.as_ref()?.session;
-        self.saved_edits.get(session).map(String::as_str)
+        self.saved_edits.get(session)
     }
 
-    fn take_saved_edit(&mut self) -> Option<String> {
+    #[cfg(test)]
+    fn saved_edit(&self) -> Option<&str> {
+        self.recovery().map(|edit| edit.text.as_str())
+    }
+
+    fn take_saved_edit(&mut self) -> Option<SavedEdit> {
         let session = &self.backend.as_ref()?.session;
         self.saved_edits.remove(session)
     }
@@ -234,7 +253,7 @@ impl Queue {
     pub(super) fn recovery_bytes(&self) -> usize {
         self.saved_edits
             .iter()
-            .map(|(session, text)| session.len() + text.len())
+            .map(|(session, edit)| session.len() + edit.id.len() + edit.text.len())
             .sum()
     }
 
@@ -268,7 +287,7 @@ impl Queue {
             returned,
             suspended: false,
             draft_at_start: Default::default(),
-            edit_text: None,
+            edit: None,
         });
     }
 }
@@ -348,7 +367,10 @@ pub(super) fn invoke(s: &mut State, id: &str, action: Action, tx: &mut Tx) {
             delivery,
         },
         Action::Delivery(_) => return,
-        Action::Edit => Intent::Edit { id: id.to_owned() },
+        Action::Edit => Intent::Edit {
+            id: id.to_owned(),
+            withdraw: true,
+        },
         Action::Remove => Intent::Remove { id: id.to_owned() },
     };
     start(s, intent);
@@ -358,13 +380,28 @@ fn start(s: &mut State, intent: Intent) {
     if !available(s) {
         return;
     }
-    let edit_text = if let Intent::Edit { id } = &intent {
-        let Some(item) = pending_row(s, id).filter(|item| item.editable && can_edit(s)) else {
-            return;
-        };
-        Some(item.text.clone())
-    } else {
-        None
+    let edit = match &intent {
+        Intent::Edit { id, withdraw: true } => {
+            let Some(item) = pending_row(s, id).filter(|item| item.editable && can_edit(s)) else {
+                return;
+            };
+            Some(SavedEdit {
+                id: id.clone(),
+                text: item.text.clone(),
+                withdrawn: false,
+            })
+        }
+        Intent::Edit {
+            id,
+            withdraw: false,
+        } => {
+            let queue = &mut s.transcript_display.queue;
+            if !queue.recovery().is_some_and(|edit| edit.id == *id) {
+                return;
+            }
+            queue.take_saved_edit()
+        }
+        _ => None,
     };
     let draft_at_start = super::message_actions::draft_snapshot(&s.draft, &s.composer);
     let owner = &mut s.transcript_display.queue;
@@ -375,7 +412,7 @@ fn start(s: &mut State, intent: Intent) {
     let (done, returned) = bounded(1);
     owner.error = None;
     owner.error_item = Some(match &intent {
-        Intent::UpdateDelivery { id, .. } | Intent::Edit { id } | Intent::Remove { id } => {
+        Intent::UpdateDelivery { id, .. } | Intent::Edit { id, .. } | Intent::Remove { id } => {
             id.clone()
         }
     });
@@ -386,7 +423,7 @@ fn start(s: &mut State, intent: Intent) {
         returned,
         suspended: false,
         draft_at_start,
-        edit_text,
+        edit,
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -399,9 +436,18 @@ fn start(s: &mut State, intent: Intent) {
                     backend.update_queued_prompt_delivery(&id, delivery).await?;
                     Outcome::UpdatedDelivery { id, delivery }
                 }
-                Intent::Edit { id } => {
-                    backend.cancel_queued_prompt(&id).await?;
-                    Outcome::Edited { id }
+                Intent::Edit { id, withdraw } => {
+                    let mut acknowledged = true;
+                    if withdraw && let Err(err) = backend.cancel_queued_prompt(&id).await {
+                        if err.is::<InboxUnavailable>() {
+                            return Err(err);
+                        }
+                        acknowledged = false;
+                    }
+                    Outcome::EditChecked {
+                        status: backend.queued_edit_status(&id).await?,
+                        acknowledged,
+                    }
                 }
                 Intent::Remove { id } => {
                     backend.cancel_queued_prompt(&id).await?;
@@ -415,11 +461,16 @@ fn start(s: &mut State, intent: Intent) {
     });
 }
 
+fn can_restore_draft(s: &State) -> bool {
+    !s.composer.device.busy() && !s.composer.shell_mode && !s.composer.editing_locked()
+}
+
 fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
-    s.composer.exit_shell_mode();
-    s.composer.draft = Default::default();
-    s.composer.attachments_missing = false;
-    s.draft.replace_text(text);
+    if s.draft.text.is_empty() {
+        s.draft.replace_text(text);
+    } else {
+        s.draft.replace_text(&format!("{}\n\n{text}", s.draft.text));
+    }
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     tx.focus("composer", false);
     crate::workspace::capture(s);
@@ -604,60 +655,51 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     s.revision += 1;
                 }
-                Outcome::Edited { id } => {
-                    crate::composer::confirm_unconfirmed_id(s, &id);
-                    let next: Vec<_> = s
-                        .transcript_display
-                        .queue
-                        .items()
-                        .iter()
-                        .filter(|item| item.id != id)
-                        .cloned()
-                        .collect();
-                    let replay_replacement = s
-                        .transcript_display
-                        .reading()
-                        .queue_replay_replacement(s.transcript_display.queue.items(), &next);
-                    s.transcript_display.queue.items = next;
-                    s.transcript_display
-                        .reading_mut()
-                        .note_queue_layout_change(replay_replacement);
+                Outcome::EditChecked {
+                    status,
+                    acknowledged,
+                } => {
                     s.revision += 1;
-                    // Text typed while the prompt was being withdrawn stays; the prompt waits
-                    // in the recovery slot instead.
-                    if let Some(text) = job.edit_text {
-                        if !job_suspended
-                            && draft_unchanged
-                            && !s.screen.is_launcher()
-                            && !s.composer.device.busy()
-                        {
-                            restore_draft(s, &text, tx);
-                        } else {
+                    let Some(mut edit) = job.edit else {
+                        return true;
+                    };
+                    let delivered = s
+                        .messages
+                        .iter()
+                        .any(|row| row.id == edit.id && !s.composer.is_optimistic(&row.id));
+                    if status == QueuedEditStatus::Queued && !delivered {
+                        if !acknowledged {
                             s.transcript_display
                                 .queue
                                 .saved_edits
-                                .insert(job.owner.session, text);
+                                .insert(job.owner.session, edit);
                         }
+                        return true;
+                    }
+                    remove_row(s, &edit.id);
+                    if delivered || status == QueuedEditStatus::Delivered {
+                        if !delivered && !job_suspended {
+                            super::reader::refresh_after_message_action(s);
+                        }
+                        return true;
+                    }
+                    if acknowledged
+                        && !job_suspended
+                        && draft_unchanged
+                        && !s.screen.is_launcher()
+                        && can_restore_draft(s)
+                    {
+                        restore_draft(s, &edit.text, tx);
+                    } else {
+                        edit.withdrawn = true;
+                        s.transcript_display
+                            .queue
+                            .saved_edits
+                            .insert(job.owner.session, edit);
                     }
                 }
                 Outcome::Removed { id } => {
-                    crate::composer::confirm_unconfirmed_id(s, &id);
-                    let next: Vec<_> = s
-                        .transcript_display
-                        .queue
-                        .items()
-                        .iter()
-                        .filter(|item| item.id != id)
-                        .cloned()
-                        .collect();
-                    let replay_replacement = s
-                        .transcript_display
-                        .reading()
-                        .queue_replay_replacement(s.transcript_display.queue.items(), &next);
-                    s.transcript_display.queue.items = next;
-                    s.transcript_display
-                        .reading_mut()
-                        .note_queue_layout_change(replay_replacement);
+                    remove_row(s, &id);
                     s.revision += 1;
                 }
             }
@@ -667,13 +709,33 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         Some(Err(_)) | None => {
             // The server may have withdrawn the prompt before losing the response.
-            if let Some(text) = job.edit_text {
-                queue.saved_edits.insert(job.owner.session, text);
+            if let Some(edit) = job.edit {
+                queue.saved_edits.insert(job.owner.session, edit);
             }
             mutation_failed(s, "promptQueue.error.message", tx);
         }
     }
     true
+}
+
+fn remove_row(s: &mut State, id: &str) {
+    crate::composer::confirm_unconfirmed_id(s, id);
+    let next: Vec<_> = s
+        .transcript_display
+        .queue
+        .items()
+        .iter()
+        .filter(|item| item.id != id)
+        .cloned()
+        .collect();
+    let replay_replacement = s
+        .transcript_display
+        .reading()
+        .queue_replay_replacement(s.transcript_display.queue.items(), &next);
+    s.transcript_display.queue.items = next;
+    s.transcript_display
+        .reading_mut()
+        .note_queue_layout_change(replay_replacement);
 }
 
 fn mutation_failed(s: &mut State, key: &'static str, tx: &mut Tx) {
@@ -770,26 +832,38 @@ pub(super) fn focused_action_owner(key: &str) -> Option<&str> {
 }
 
 pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
-    let copy_text = s.transcript_display.queue.saved_edit()?.to_owned();
+    let edit = s.transcript_display.queue.recovery()?;
+    let copy_text = edit.withdrawn.then(|| edit.text.clone());
     Some(
         layout::action_row()
             .key("queued-edit-recovery")
             .child(
                 layout::button_tx(
                     t("promptQueue.actions.edit"),
-                    s.composer.device.busy(),
+                    !can_restore_draft(s) || (!edit.withdrawn && !available(s)),
                     screen::action_tx(&s.input_scope, |s, tx| {
-                        if s.composer.device.busy() {
+                        if !can_restore_draft(s) {
                             return;
                         }
-                        if let Some(text) = s.transcript_display.queue.take_saved_edit() {
-                            restore_draft(s, &text, tx);
+                        let Some(edit) = s.transcript_display.queue.recovery() else {
+                            return;
+                        };
+                        if !edit.withdrawn {
+                            start(
+                                s,
+                                Intent::Edit {
+                                    id: edit.id.clone(),
+                                    withdraw: false,
+                                },
+                            );
+                        } else if let Some(edit) = s.transcript_display.queue.take_saved_edit() {
+                            restore_draft(s, &edit.text, tx);
                         }
                     }),
                 )
                 .key("queued-edit-restore"),
             )
-            .child(
+            .children(copy_text.map(|copy_text| {
                 layout::button_tx(
                     t("messageItem.actions.copy"),
                     false,
@@ -797,8 +871,8 @@ pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
                         tx.copy(copy_text.clone());
                     }),
                 )
-                .key("queued-edit-copy"),
-            )
+                .key("queued-edit-copy")
+            }))
             .child(
                 layout::button(
                     t("promptQueue.actions.cancelEdit"),

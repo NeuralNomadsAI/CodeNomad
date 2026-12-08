@@ -92,7 +92,7 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 ## Orienter, mettre en file et modifier les suivis {#follow-ups}
 
-Si CodeNomad ne peut pas confirmer le retrait d’un prompt pour modification, utilisez **Modifier le prompt en attente** dans la ligne de récupération pour retrouver le texte enregistré. Cette ligne reste disponible dans la conversation d’origine tant que l’onglet du projet est ouvert.
+Si le retrait est incertain, utilisez **Modifier le prompt en attente** dans la ligne de récupération pour le vérifier à nouveau. Une fois le retrait confirmé, CodeNomad ajoute le texte à votre brouillon et conserve ses pièces jointes. La ligne reste disponible dans la conversation tant que l’onglet du projet est ouvert.
 
 1. Dans **Paramètres → Général**, activez **Mettre les prompts envoyés en file d’attente** pour mettre en file les suivis envoyés pendant que la session travaille ; laissez-le désactivé (par défaut) pour orienter la tâche en cours.
 2. Pendant que la session travaille, envoyez un suivi avec ce comportement. Pour l’autre comportement, choisissez **Mettre le message en file d'attente** ou **Injecter maintenant** dans le menu **Plus d'actions** de la zone de saisie, ou utilisez le raccourci d’envoi alternatif (par défaut **Alt+Enter** sous Windows et Linux, **Cmd+Shift+Return** sous macOS ; voir [Raccourcis](shortcuts.md)).

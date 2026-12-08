@@ -105,13 +105,7 @@ pub(super) fn handle_observed_running(s: &mut State, running: bool, version: u64
         reader.observed_running(running, version, s.phase.running());
     }
     if let Phase::StreamDisconnected { running: prev } = &mut s.phase {
-        if running
-            || s.reader
-                .as_ref()
-                .is_none_or(chat::reader::Reader::independent_status)
-        {
-            *prev = running;
-        }
+        *prev = running;
     } else if !s.phase.reconnecting()
         && s.phase != Phase::Failed
         && (running

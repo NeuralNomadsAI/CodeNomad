@@ -92,7 +92,7 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 ## Takipleri yönlendirin, sıraya koyun ve düzenleyin {#follow-ups}
 
-CodeNomad düzenlenecek promptun kuyruktan çekildiğini doğrulayamazsa, kayıtlı metni geri almak için kurtarma satırındaki **Kuyruktaki promptu düzenle** seçeneğini kullanın. Proje sekmesi açık kaldığı sürece kurtarma satırı özgün konuşmada kullanılabilir.
+Promptun kuyruktan çekildiği doğrulanmadıysa kurtarma satırındaki **Kuyruktaki promptu düzenle** ile tekrar kontrol edin. Doğrulamanın ardından CodeNomad metni taslağın sonuna ekler ve ekleri korur. Proje sekmesi açık kaldığı sürece kurtarma satırı konuşmada kullanılabilir.
 
 1. **Ayarlar → Genel** bölümünde, oturum meşgulken gönderilen takipleri kuyruğa almak için **Gönderilen istemleri kuyruğa al** seçeneğini açın; çalışan görevi yönlendirmek için kapalı bırakın (varsayılan).
 2. Oturum meşgulken bu davranışı kullanarak bir takip gönderin. Diğer davranış için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Mesajı kuyruğa ekle** veya **Şimdi yönlendir** öğesini seçin ya da alternatif gönderme kısayolunu kullanın (Windows ve Linux'ta varsayılan **Alt+Enter**, macOS'ta **Cmd+Shift+Return**; bkz. [Kısayollar](shortcuts.md)).

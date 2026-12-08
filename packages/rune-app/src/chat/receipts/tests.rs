@@ -73,7 +73,7 @@ fn session_receipts_keep_loading_as_long_as_the_server_has_a_cursor() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
+fn hidden_tab_parks_receipt_reads_and_reconnect_refreshes_only_the_first_page() {
     use codenomad_client::transport::{Event, WorkspaceEvent};
     use std::time::Duration;
     use tokio::{
@@ -138,7 +138,6 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
             .unwrap();
             let entry = &s.transcript_display.receipts.entries[&None];
             assert_eq!(entry.receipt.len(), count);
-            assert_eq!(entry.pages, count);
         }
 
         crate::chat::events::poll_chat(&mut s, 8);
@@ -173,6 +172,20 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
             s.transcript_display.receipts.entries[&None].receipt.len(),
             2
         );
+        settle(&mut s, 1).await;
+        assert_eq!(
+            s.transcript_display.receipts.entries[&None].next.as_deref(),
+            Some("page-c")
+        );
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "reconnection must not follow the new cursor automatically"
+        );
+        s.transcript_display
+            .receipts
+            .start(&None, true, &s.reads, &s.wake);
         serve(&listener, Some("page-c"), Some("page-d")).await;
         settle(&mut s, 2).await;
         assert_eq!(

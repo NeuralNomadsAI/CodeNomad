@@ -93,6 +93,22 @@ fn stop_session_still_dispatches_after_live_updates_disconnect() {
         stop.try_recv().is_err(),
         "only one interrupt may be in flight"
     );
+
+    let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
+    reader.install(true);
+    rt.update(|s, _| {
+        s.agent.as_mut().unwrap().stopping = false;
+        s.reader = Some(reader);
+    });
+    events
+        .try_send(crate::transport::Event::ObservedRunning {
+            running: false,
+            version: 1,
+        })
+        .unwrap();
+    rt.frame(0.0);
+    click(&mut rt, "composer-stop");
+    assert!(stop.try_recv().is_err(), "fresh idle disables Stop");
 }
 
 #[test]
