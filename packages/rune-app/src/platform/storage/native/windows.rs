@@ -216,7 +216,7 @@ pub(crate) fn quit_signal(profile: &Path) -> Result<File> {
     Files::lock_file(&profile.join(QUIT_LOCK))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn preferences_exit_guard(profile: &Path, quit: bool) -> Result<File> {
     let guard = Files::lock_file(&profile.join("windows-preferences.lock"))?;
     if quit {

@@ -978,6 +978,48 @@ mod tests {
                                 if *actual == id && shortcut.as_deref() == chord && label == translated
                         )), "{language}: {id}");
                     }
+                    let (file_id, file_key, file_chord) = if desktop == Desktop::Mac {
+                        (
+                            "titlebar-menu-close",
+                            "window.menu.native.closeWindow",
+                            Some("⌥⌘W"),
+                        )
+                    } else {
+                        ("titlebar-menu-quit", "window.menu.native.quit", None)
+                    };
+                    let file_label = catalogue::message(language, file_key).unwrap();
+                    assert!(
+                        entries(&state, Menu::File, desktop)
+                            .iter()
+                            .any(|entry| matches!(
+                                entry,
+                                TitlebarMenuEntry::Item { id, enabled: true, shortcut, label, .. }
+                                    if *id == file_id
+                                        && shortcut.as_deref() == file_chord
+                                        && label == file_label
+                            )),
+                        "{language}: File menu expected {file_id}"
+                    );
+                    let (devtools_enabled, devtools_chord) = if desktop == Desktop::Mac {
+                        (false, None)
+                    } else {
+                        (true, Some("Ctrl+Alt+I"))
+                    };
+                    let devtools_label =
+                        catalogue::message(language, "window.menu.native.devTools").unwrap();
+                    assert!(
+                        entries(&state, Menu::View, desktop)
+                            .iter()
+                            .any(|entry| matches!(
+                                entry,
+                                TitlebarMenuEntry::Item { id, enabled, shortcut, label, .. }
+                                    if *id == "titlebar-menu-devtools"
+                                        && *enabled == devtools_enabled
+                                        && shortcut.as_deref() == devtools_chord
+                                        && label == devtools_label
+                            )),
+                        "{language}: View menu Developer Tools state mismatch"
+                    );
                 });
             }
         }

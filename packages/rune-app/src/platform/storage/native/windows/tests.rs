@@ -1,7 +1,7 @@
 use super::*;
 use crate::platform::{block_on, storage::Store};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn profile_quit_requires_other_preferences_to_close_and_blocks_new_ones() {
     let profile = Profile::new();

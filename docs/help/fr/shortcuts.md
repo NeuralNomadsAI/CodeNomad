@@ -64,7 +64,7 @@ Les touches natives sont fixes et restent actives après modification ou désact
 | **Actualiser** / **Forcer l’actualisation** (Windows); **Recharger** / **Forcer le rechargement** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Taille réelle / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Plein écran | `F11` | `F11` | `Ctrl+Cmd+F` |
-| Outils de développement | `Ctrl+Alt+I` | — | `Ctrl+Alt+I` |
+| Outils de développement | `Ctrl+Alt+I` | `Ctrl+Alt+I` | — |
 
 Dans un onglet ordinaire de navigateur web, les raccourcis réservés par le navigateur (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` et `Mod+V`) restent au navigateur sauf si vous les réaffectez dans **Paramètres → Raccourcis clavier** ou exécutez CodeNomad dans une fenêtre d’application installée ; dans la zone de saisie web, les touches imprimables seules ou avec Alt restent dédiées à la saisie de texte. Si une affectation n’atteint jamais CodeNomad, choisissez une autre combinaison plutôt que de désactiver la sécurité ou de changer les touches globales du système.
 

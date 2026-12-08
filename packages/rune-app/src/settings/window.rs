@@ -182,7 +182,7 @@ pub(super) fn launch_preferences(
     request: Rc<view::CloseRequest>,
     editor: Option<memory::editor::Editor>,
 ) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if request.preferences_guard.borrow().is_none() {
         let Ok(guard) = crate::platform::window_restore::guard_preferences() else {
             return;
@@ -245,15 +245,14 @@ pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::
         view::MainExit::Close => tx.close_window(),
         #[cfg(any(windows, target_os = "linux"))]
         view::MainExit::Quit => {
-            #[cfg(windows)]
-            if !crate::platform::window_restore::guard_profile_quit() {
+            if crate::platform::window_restore::guard_profile_quit() {
+                tx.quit();
+            } else {
                 crate::platform::preferences_save_warning(
                     super::app_locale(_s),
                     view::quit_blocked,
                 );
-                return;
             }
-            tx.quit();
         }
     }
 }

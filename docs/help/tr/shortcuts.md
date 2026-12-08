@@ -64,7 +64,7 @@ Arayüz kısayollarını değiştirseniz veya devre dışı bıraksanız da yere
 | **Yenile** / **Yenilemeye zorla** (Windows); **Yeniden yükle** / **Zorla yeniden yükle** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Gerçek boyut / Yakınlaştırma | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Tam ekran | `F11` | `F11` | `Ctrl+Cmd+F` |
-| Geliştirici araçları | `Ctrl+Alt+I` | — | `Ctrl+Alt+I` |
+| Geliştirici araçları | `Ctrl+Alt+I` | `Ctrl+Alt+I` | — |
 
 Normal bir web tarayıcısı sekmesinde, tarayıcının ayırdığı varsayılan kısayollar (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` ve `Mod+V`), **Ayarlar → Klavye kısayolları** üzerinden yeniden atanmadıkça veya yüklü bir uygulama penceresinde çalıştırılmadıkça tarayıcıda kalır; web ileti düzenleyicisinde yalın veya yalnızca Alt tuşlu yazdırılabilir tuşlar metin girişinde kalır. Tuş birleşimi CodeNomad'e hiç ulaşmıyorsa güvenliği kapatmak veya işletim sistemi genelindeki tuşları değiştirmek yerine başka birleşim seçin.
 
