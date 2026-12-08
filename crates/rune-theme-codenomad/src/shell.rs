@@ -341,7 +341,7 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
             rune::Direction::Ltr
         })
         .fill(t.color("surface-shade-strong"));
-    if cfg!(target_os = "windows") {
+    if cfg!(any(target_os = "windows", target_os = "linux")) {
         let logo = crate::empty_state::brand_logo_icon(16.0).key("titlebar-app-logo");
         bar = bar.leading(
             row()

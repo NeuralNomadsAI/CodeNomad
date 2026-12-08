@@ -232,7 +232,7 @@ pub(crate) fn close_request(
     rune_theme_codenomad::shell::CloseResponse::Close
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn request_quit(s: &mut State, tx: &mut rune::Tx) {
     if !defer_main_exit(s, view::MainExit::Quit) {
         finish_main_exit(s, view::MainExit::Quit, tx);
@@ -243,16 +243,17 @@ pub(crate) fn request_quit(s: &mut State, tx: &mut rune::Tx) {
 pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::Tx) {
     match exit {
         view::MainExit::Close => tx.close_window(),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         view::MainExit::Quit => {
-            if crate::platform::window_restore::guard_profile_quit() {
-                tx.quit();
-            } else {
+            #[cfg(windows)]
+            if !crate::platform::window_restore::guard_profile_quit() {
                 crate::platform::preferences_save_warning(
                     super::app_locale(_s),
                     view::quit_blocked,
                 );
+                return;
             }
+            tx.quit();
         }
     }
 }
@@ -266,7 +267,7 @@ fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
             || request.palette_reopen.borrow().is_some();
         let must_close = match exit {
             view::MainExit::Close => request.guard_close.get(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             view::MainExit::Quit => true,
         };
         if (alive && must_close) || has_reopen {

@@ -37,7 +37,7 @@ impl Action {
         Some(match (desktop, self) {
             (Desktop::Windows, Self::Close | Self::Minimize)
             | (Desktop::Linux, Self::Minimize)
-            | (Desktop::Linux | Desktop::Mac, Self::DevTools) => return None,
+            | (Desktop::Mac, Self::DevTools) => return None,
             (_, Self::Undo) => primary('z'),
             (Desktop::Mac, Self::Redo) => primary('z').with(Shift),
             (_, Self::Redo) => primary('y'),
@@ -159,6 +159,11 @@ fn keyboard_routes_match_each_targets_displayed_chords() {
             Action::NewWindow,
             press(Key::Command('n'), shifted)
         ));
+        if desktop == Desktop::Linux {
+            assert!(matches(Action::DevTools, press(Key::Command('i'), alt)));
+        } else {
+            assert!(Action::DevTools.chord(desktop).is_none());
+        }
     }
 }
 
@@ -186,7 +191,7 @@ pub(super) fn dispatch(desktop: Desktop, s: &mut State, event: &KeyEvent, tx: &m
             Action::Minimize => minimize(s, tx),
             Action::Reload => reload_view(s, false, tx),
             Action::ForceReload => reload_view(s, true, tx),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Action::DevTools => super::devtools::toggle(s, tx),
             Action::FullScreen => toggle_full_screen(tx),
             _ => {}

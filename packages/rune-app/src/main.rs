@@ -654,7 +654,7 @@ fn run_app() {
         },
         |s, tx| {
             s.notifications.clear_badge();
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             s.titlebar_menu.close_devtools();
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             s.preview.native_browser_hold.close();

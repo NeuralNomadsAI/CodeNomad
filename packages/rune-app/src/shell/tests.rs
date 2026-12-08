@@ -829,7 +829,7 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         rt.state.ui_zoom
     );
 
-    if !cfg!(target_os = "windows") {
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
         return;
     }
 
@@ -838,7 +838,7 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some("titlebar-app-logo"))
-        .expect("BA12 titlebar-app-logo must be mounted on Windows")
+        .expect("BA12 titlebar-app-logo must be mounted on Windows and Linux")
         .rect;
     let file_rect = rt
         .elements()

@@ -14,14 +14,14 @@ use std::rc::Rc;
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod accelerators;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod devtools;
 #[cfg(target_os = "macos")]
 mod native_macos;
 
 #[derive(Default)]
 pub(crate) struct MenuState {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     devtools: Option<devtools::Window>,
     #[cfg(target_os = "macos")]
     native: native_macos::NativeMenus,
@@ -57,7 +57,7 @@ impl EditTarget {
 }
 
 impl MenuState {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn close_devtools(&mut self) {
         if let Some((window, _)) = self.devtools.take() {
             window.close();
@@ -569,12 +569,12 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                 },
                 TitlebarMenuEntry::Separator,
                 menu_item(
-                    if desktop == Desktop::Windows {
+                    if desktop != Desktop::Mac {
                         "titlebar-menu-quit"
                     } else {
                         "titlebar-menu-close"
                     },
-                    t(if desktop == Desktop::Windows {
+                    t(if desktop != Desktop::Mac {
                         "window.menu.native.quit"
                     } else {
                         "window.menu.native.closeWindow"
@@ -587,8 +587,8 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                         None
                     },
                     move |s, tx| {
-                        if desktop == Desktop::Windows {
-                            #[cfg(windows)]
+                        if desktop != Desktop::Mac {
+                            #[cfg(any(windows, target_os = "linux"))]
                             if !rune_theme_codenomad::automation::refuse_native_activation(
                                 "Automation cannot quit CodeNomad from its menu",
                             ) {
@@ -731,13 +731,13 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                 menu_item(
                     "titlebar-menu-devtools",
                     t("window.menu.native.devTools"),
-                    desktop == Desktop::Windows,
+                    desktop != Desktop::Mac,
                     None,
                     hint(Action::DevTools),
                     |s, tx| {
-                        #[cfg(windows)]
+                        #[cfg(any(windows, target_os = "linux"))]
                         devtools::toggle(s, tx);
-                        #[cfg(not(windows))]
+                        #[cfg(not(any(windows, target_os = "linux")))]
                         let _ = (s, tx);
                     },
                 ),

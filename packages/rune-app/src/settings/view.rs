@@ -110,7 +110,7 @@ pub(super) struct CloseRequest {
 #[derive(Clone, Copy)]
 pub(super) enum MainExit {
     Close,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Quit,
 }
 
