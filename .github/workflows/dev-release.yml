@@ -51,9 +51,12 @@ jobs:
             exit 1
           fi
 
-          DATE=$(date -u +%Y%m%d)
+          # The commit's UTC time keeps a fixed width so GitHub lists same-day previews in dev order,
+          # and stays the same for every run of one SHA so an unpublished draft is still reused.
+          COMMITTED=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${DEV_SHA}" | jq -r '.commit.committer.date')
+          STAMP=$(date -u -d "$COMMITTED" +%Y%m%d-%H%M%S) || { echo "Failed to read the commit date of ${DEV_SHA}" >&2; exit 1; }
           SHA8="${DEV_SHA::8}"
-          VERSION_SUFFIX="-dev-${DATE}-${SHA8}"
+          VERSION_SUFFIX="-dev-${STAMP}-${SHA8}"
           BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${DEV_SHA}" \
             | jq -r '.content' | base64 -d | jq -r '.version')
           if [ -z "$BASE_VERSION" ] || [ "$BASE_VERSION" = "null" ]; then

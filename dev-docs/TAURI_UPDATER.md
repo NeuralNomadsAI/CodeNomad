@@ -4,8 +4,9 @@
 
 `.github/workflows/release.yml` (on `main`) publishes stable `vX.Y.Z` releases via
 `.github/workflows/reusable-release.yml` and `.github/workflows/reusable-rune-release.yml`.
-`.github/workflows/dev-release.yml` publishes `vX.Y.Z-dev-YYYYMMDD-SHA8` prereleases
-from `dev` through the same pipeline. The workflow runs nightly at 01:00 UTC
+`.github/workflows/dev-release.yml` publishes `vX.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8` prereleases
+from `dev` through the same pipeline; the stamp is the commit's UTC committer time, so
+same-day previews sort in `dev` order on the Releases page. The workflow runs nightly at 01:00 UTC
 and proceeds only when the current `dev` SHA differs from the last successful
 `dev-release` run on `dev`, or when there is no prior successful run. Manual
 dispatch bypasses the SHA check. If a release is already published at that tag,
