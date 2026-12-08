@@ -78,6 +78,12 @@ async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u
     Ok(bytes)
 }
 
+#[derive(Default)]
+struct OwnershipCache {
+    session_dirs: HashMap<String, Option<String>>,
+    owned_dirs: HashMap<String, bool>,
+}
+
 /// Mirrors TS `ownedShellDirectory` (`opencode/background-shells.ts:17-23`):
 /// when `metadata.sessionID` is present, session `location.directory` is authoritative
 /// (a tool's `cwd` may be `/tmp` or another workspace); otherwise direct API shells use `cwd`.
@@ -87,22 +93,37 @@ async fn owned_shell_directory(
     endpoint: &Arc<Endpoint>,
     principal: &crate::auth::Principal,
     shell: &Value,
+    mut cache: Option<&mut OwnershipCache>,
 ) -> Result<Option<String>, Error> {
     let directory = match shell["metadata"]["sessionID"].as_str() {
         Some(session_id) => {
             if !valid_id(session_id) {
                 return Ok(None);
             }
-            let session = tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
-                res = session_record_at(app, endpoint, session_id) => res?,
+            let cached = cache.as_deref().and_then(|c| c.session_dirs.get(session_id).cloned());
+            let dir = match cached {
+                Some(dir) => dir,
+                None => {
+                    let session = tokio::select! {
+                        biased;
+                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                        res = session_record_at(app, endpoint, session_id) => res?,
+                    };
+                    let dir = match session["location"]["directory"].as_str() {
+                        Some(dir) if !dir.trim().is_empty() && !dir.contains('\0') => Some(dir.to_owned()),
+                        _ => None,
+                    };
+                    if let Some(c) = cache.as_deref_mut() {
+                        c.session_dirs.insert(session_id.to_owned(), dir.clone());
+                    }
+                    dir
+                }
             };
-            match session["location"]["directory"].as_str() {
-                Some(dir) if !dir.trim().is_empty() && !dir.contains('\0') => dir.to_owned(),
-                _ => return Ok(None),
+            match dir {
+                Some(dir) => dir,
+                None => return Ok(None),
             }
         }
         None => match shell["cwd"].as_str() {
@@ -110,12 +131,21 @@ async fn owned_shell_directory(
             _ => return Ok(None),
         },
     };
-    let owned = tokio::select! {
-        biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-        _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
-        res = crate::worktrees::owns(app, workspace, &directory) => res,
+    let owned = match cache.as_deref().and_then(|c| c.owned_dirs.get(&directory).copied()) {
+        Some(owned) => owned,
+        None => {
+            let owned = tokio::select! {
+                biased;
+                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                res = crate::worktrees::owns(app, workspace, &directory) => res,
+            };
+            if let Some(c) = cache.as_deref_mut() {
+                c.owned_dirs.insert(directory.clone(), owned);
+            }
+            owned
+        }
     };
     Ok(owned.then_some(directory))
 }
@@ -250,6 +280,7 @@ pub(crate) async fn workspace_inventory(
         Err(_) => return no_store_error(Status::BAD_GATEWAY, "Background shell inventory is unavailable"),
     };
     let mut kept = Vec::new();
+    let mut cache = OwnershipCache::default();
     for mut shell in shells {
         let Some(shell_id) = shell["id"].as_str() else {
             continue;
@@ -267,7 +298,7 @@ pub(crate) async fn workspace_inventory(
                 meta.insert("sessionID".into(), json!(sid));
             }
         }
-        match owned_shell_directory(&app, &workspace, &endpoint, &principal, &shell).await {
+        match owned_shell_directory(&app, &workspace, &endpoint, &principal, &shell, Some(&mut cache)).await {
             Ok(Some(_)) => kept.push(shell),
             Ok(None) => {}
             Err((Status::UNAUTHORIZED, _)) => return no_store(crate::auth::unauthorized().into_response()),
@@ -360,20 +391,37 @@ pub(super) async fn handle(
             return Err(upstream_error());
         };
         let mut kept = Vec::with_capacity(items.len());
+        let mut owned_dirs = HashMap::new();
         for item in std::mem::take(items) {
             let cwd_ok = match item["cwd"].as_str() {
-                Some(cwd) if !cwd.trim().is_empty() && !cwd.contains('\0') => tokio::select! {
-                    biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-                    _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                    _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
-                    res = crate::worktrees::owns(app, workspace, cwd) => res,
-                },
+                Some(cwd) if !cwd.trim().is_empty() && !cwd.contains('\0') => {
+                    if let Some(&owned) = owned_dirs.get(cwd) {
+                        owned
+                    } else {
+                        let owned = tokio::select! {
+                            biased;
+                            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                            _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                            _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                            res = crate::worktrees::owns(app, workspace, cwd) => res,
+                        };
+                        owned_dirs.insert(cwd.to_owned(), owned);
+                        owned
+                    }
+                }
                 _ => false,
             };
             if cwd_ok {
                 kept.push(item);
             }
+        }
+        principal.live()?;
+        if !app.native.current(endpoint) {
+            return Err(upstream_error());
+        }
+        if !app.inner.lock().unwrap().workspaces.iter().any(|cur| cur.id == workspace.id && cur.path == workspace.path)
+        {
+            return Err(not_found());
         }
         *items = kept;
         return Ok((Status::OK, Json(value)).into_response());
@@ -407,7 +455,7 @@ pub(super) async fn handle(
     }
     let shell_record = read_json(inspect, 512 * 1024).await.map_err(|_| upstream_error())?;
     let shell_data = if shell_record["data"].is_object() { &shell_record["data"] } else { &shell_record };
-    let owner_dir = owned_shell_directory(app, workspace, endpoint, principal, shell_data)
+    let owner_dir = owned_shell_directory(app, workspace, endpoint, principal, shell_data, None)
         .await?
         .ok_or_else(|| error(Status::FORBIDDEN, "Shell does not belong to workspace"))?;
 
