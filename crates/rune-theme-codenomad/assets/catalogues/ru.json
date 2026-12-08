@@ -2073,6 +2073,7 @@
   "remoteControl.devices.revoke": "Отозвать",
   "remoteControl.devices.title": "Сопряжённые устройства",
   "remoteControl.devices.tunnel": "Удалённое управление",
+  "remoteControl.devices.viaInvitation": "по приглашению {name}",
   "remoteControl.direct.newLink": "Создать ссылку сопряжения HTTPS",
   "remoteControl.direct.origin": "HTTPS-адрес",
   "remoteControl.direct.title": "Прямое сопряжение по HTTPS",
