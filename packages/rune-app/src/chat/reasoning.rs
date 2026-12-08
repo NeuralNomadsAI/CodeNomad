@@ -189,12 +189,15 @@ pub(crate) fn run_anchor(
     for (index, part) in message.parts.iter().enumerate() {
         match part {
             Part::Reasoning(part) if part.visible() => {
-                let ordinal = *current.get_or_insert_with(|| {
-                    let ordinal = next;
-                    next += 1;
+                let split_by_native = part.run_ordinal.is_some()
+                    && current.is_some_and(|prev| Some(prev) != part.run_ordinal);
+                if current.is_none() || split_by_native {
+                    let ordinal = part.run_ordinal.unwrap_or(next);
+                    next = ordinal + 1;
+                    current = Some(ordinal);
                     emitted = false;
-                    ordinal
-                });
+                }
+                let ordinal = current.unwrap();
                 if ordinal == run && !omitted.contains(&index) {
                     let resumed = emitted && index >= omitted.end && !omitted.is_empty();
                     if (!emitted || resumed) && continuation == resumed {
@@ -203,7 +206,7 @@ pub(crate) fn run_anchor(
                     emitted = true;
                 }
             }
-            Part::Reasoning(_) => {}
+            Part::Reasoning(_) | Part::PriorUsage(_) => {}
             Part::Text(text) if text.text.trim().is_empty() => {}
             _ => current = None,
         }
