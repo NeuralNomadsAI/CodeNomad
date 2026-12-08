@@ -282,3 +282,28 @@ test("filtered windows and priorTurnUsage match identically across inline, mixed
     }
   }
 })
+
+test("outline previews do not split UTF-16 surrogate pairs at the 4096-unit bound", async t => {
+  const f = fixture(t)
+  // Place a surrogate pair (U+1F600, 2 UTF-16 units) straddling offset 4096 in both prose and tool excerpts.
+  const prose = "a".repeat(4095) + "\u{1F600}tail"
+  const toolPrefix = "**read**\n\n"
+  const toolOut = "b".repeat(4095 - toolPrefix.length) + "\u{1F600}tail"
+  f.db.prepare("UPDATE session_message SET data=? WHERE id='m'").run(JSON.stringify({
+    time: { created: 1, completed: 9 },
+    content: [
+      { type: "text", text: prose, time: { created: 1, completed: 2 } },
+      { type: "tool", id: "call_1", name: "read", state: { status: "completed", input: {}, output: toolOut }, time: { created: 3, completed: 4 } },
+    ],
+  }))
+  const previews = await readOutlinePreviews(f.db, f.scope, ["m"], signal())
+  assert.equal(previews.status, "previews")
+  if (previews.status === "previews") {
+    assert.equal(previews.entries.length, 1)
+    assert.doesNotMatch(previews.entries[0].text, /[\uD800-\uDBFF]$/)
+    assert.doesNotMatch(previews.entries[0].tools, /[\uD800-\uDBFF]$/)
+    assert.equal(previews.entries[0].text.length, 4095)
+    assert.equal(previews.entries[0].tools.length, 4095)
+    assert.doesNotMatch(JSON.stringify(previews), /\\u[dD][89abAB][0-9a-fA-F]{2}/)
+  }
+})
