@@ -579,3 +579,54 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
 
     task.abort();
 }
+#[tokio::test]
+async fn active_sessions_keep_verified_rows_when_other_placements_change() {
+    use axum::{Json, Router, body::Body, extract::Request, response::IntoResponse, routing::any};
+
+    let h = Harness::new("active-partial-placement", false, false).await;
+    let root = h.fixture.root.clone();
+    let app = h.app.clone();
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let router = Router::new().fallback(any(move |req: Request<Body>| {
+        let root = root.clone();
+        let app = app.clone();
+        let reads = reads.clone();
+        async move {
+            let path = req.uri().path();
+            if path == "/api/session/active" {
+                return Json(json!({"data": {
+                    "ses_moved": {"type": "running"},
+                    "ses_revoked": {"type": "running"},
+                    "ses_stable": {"type": "running"}
+                }}))
+                .into_response();
+            }
+            let sid = path.rsplit('/').next().unwrap();
+            let mut directory = root;
+            match sid {
+                "ses_moved" if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) != 0 => {
+                    directory.push("elsewhere");
+                }
+                "ses_revoked" => app.note_session_placement_change(Some(sid)),
+                _ => {}
+            }
+            Json(json!({"data": {"id": sid, "location": {"directory": directory}}})).into_response()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut req = Request::builder()
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let res = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+    assert_eq!(res.status(), Status::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["data"], json!({"ses_stable": {"type": "running"}}));
+    assert_eq!(body["incomplete"], json!(true));
+    task.abort();
+}

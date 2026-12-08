@@ -3,7 +3,7 @@ mod families;
 mod inventory;
 
 use crate::catalog::Sessions;
-use codenomad_client::{Receiver, bounded, stream::CatalogueChanges};
+use codenomad_client::{Receiver, TryRecvError, bounded, stream::CatalogueChanges};
 use rune::Tx;
 use std::{
     collections::{HashMap, HashSet},
@@ -163,6 +163,7 @@ async fn verify_uncertain_linked(
 #[derive(Default)]
 pub(super) struct Refresh {
     due: Option<f64>,
+    retry_delay: f64,
     pub(super) urgent: bool,
     reset_cursor: bool,
     pub(super) request: Option<(u64, u64, Receiver<Option<RefreshResult>>)>,
@@ -176,7 +177,17 @@ impl Refresh {
     pub(super) fn schedule_urgent(&mut self, now: f64) {
         self.urgent = true;
         self.reset_cursor = true;
-        self.schedule(now);
+        self.due = Some(now + 0.1);
+        self.retry_delay = 0.0;
+    }
+
+    fn finish(&mut self, now: f64, complete: bool) {
+        if complete {
+            self.retry_delay = 0.0;
+        } else {
+            self.retry_delay = (self.retry_delay * 2.0).clamp(2.0, 30.0);
+            self.due = Some(now + self.retry_delay);
+        }
     }
 
     pub(super) fn pause(&mut self, now: f64) {
@@ -184,6 +195,22 @@ impl Refresh {
             self.schedule(now);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn failed_catalogue_reads_back_off_under_continuous_invalidation() {
+    let mut refresh = Refresh::default();
+    refresh.schedule(1.0);
+    refresh.finish(1.5, false);
+    refresh.schedule(2.0);
+    assert_eq!(refresh.due, Some(3.5));
+    refresh.finish(4.0, false);
+    assert_eq!(refresh.due, Some(8.0));
+    refresh.schedule_urgent(5.0);
+    assert_eq!(refresh.due, Some(5.1));
+    refresh.finish(6.0, false);
+    assert_eq!(refresh.due, Some(8.0));
 }
 
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
@@ -256,12 +283,20 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let mut changed = false;
     let mut fresh_present: Option<(super::ProjectScope, PresenceProofs)> = None;
-    if let Some((req_conn_gen, result)) = refresh
-        .request
-        .as_ref()
-        .and_then(|(_, conn_gen, rx)| rx.try_recv().ok().map(|res| (*conn_gen, res)))
+    if let Some((req_conn_gen, result)) =
+        refresh
+            .request
+            .as_ref()
+            .and_then(|(_, conn_gen, rx)| match rx.try_recv() {
+                Ok(result) => Some((*conn_gen, result)),
+                Err(TryRecvError::Closed) => Some((*conn_gen, None)),
+                Err(TryRecvError::Empty) => None,
+            })
     {
         refresh.request = None;
+        let complete = result
+            .as_ref()
+            .is_some_and(|(_, authoritative, ..)| *authoritative);
         if refresh.due.is_none() {
             refresh.urgent = false;
             if let Some((page, authoritative, includes_linked, proofs, children)) = result {
@@ -306,6 +341,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 changed = true;
             }
         }
+        refresh.finish(now, complete);
     }
     if let (None, Some(due), Some(backend), Some(project)) =
         (&refresh.request, refresh.due, &l.connection, &l.project)

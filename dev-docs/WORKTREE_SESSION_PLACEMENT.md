@@ -51,6 +51,10 @@ Implementation:
   checkout, common Git directory and current filesystem identity through a bounded
   point read. Sibling checkout enumeration belongs to the worktree inventory and
   placement controls, which retain their bounded response reads.
+- The paginated active-session read shares positive checkout proofs within one
+  request and confirms each session's native placement behind the publication
+  guard. A changed or unverifiable session is omitted and the page is marked
+  incomplete. Only a complete traversal can reconcile absent activity.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git
