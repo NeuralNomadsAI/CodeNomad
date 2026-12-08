@@ -622,6 +622,7 @@ export async function setupMissionsBusiness(context: MissionsPluginContext,
     // a native move, so a paused candidate's whole chain is re-read: every session
     // must still link to its parent and share the actor's admitted project and Location.
     const parents = new Map<string, string | null>()
+    const pausedContexts = new Map<string, { instruction: string; current(): void }>()
     const parentOf = async (sessionID: string, signal: AbortSignal) => {
       let parent = parents.get(sessionID)
       if (parent === undefined) {
@@ -680,13 +681,28 @@ export async function setupMissionsBusiness(context: MissionsPluginContext,
       // result that arrives while the native request still awaits this hook.
       try {
         const result = await Promise.race([read(), expired])
-        if (!active || !result) return
+        if (!active) return
+        if (!result) {
+          const cached = pausedContexts.get(sessionID)
+          if (cached) {
+            cached.current()
+            event.system.push({ type: "text", text: cached.instruction })
+          }
+          return
+        }
+        pausedContexts.delete(sessionID)
         if (!result.available) {
           for (const name of ["inspect", ...COORDINATOR_TOOLS, "report", "prepare", "program", "settings", "control", "configure", "delete"]) delete event.tools[`mission_${name}`]
           return
         }
         const { selected, mission, paused } = result
         selected.current()
+        const pausedID = paused ?? (mission?.paused ? mission.missionID : undefined)
+        if (pausedID) {
+          if (pausedContexts.size >= MAX_PAUSE_ANCESTRY_CACHE) pausedContexts.delete(pausedContexts.keys().next().value!)
+          pausedContexts.set(sessionID, { current: () => selected.current(),
+            instruction: missionPausedInstruction(pausedID, !!paused || selected.readSessionID !== sessionID) })
+        }
         if (!schedule) delete event.tools.mission_program
         if (!settings) delete event.tools.mission_settings
         if (!projectControl) for (const name of ["control", "configure", "delete"]) delete event.tools[`mission_${name}`]

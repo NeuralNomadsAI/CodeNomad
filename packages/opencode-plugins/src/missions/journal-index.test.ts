@@ -25,10 +25,15 @@ test("expired context reads leave the journal untouched once the append lane cle
   const hints = f.journal.readHints(() => assert.fail("Expired context must skip index work"), abort.signal)
   const range = f.journal.missionProjection("msn_expired", abort.signal)
   abort.abort()
-  release()
-  await active
-  await assert.rejects(hints, { name: "AbortError" })
-  await assert.rejects(range, { name: "AbortError" })
+  const refused = Promise.all([assert.rejects(hints, { name: "AbortError" }), assert.rejects(range, { name: "AbortError" })])
+  try {
+    assert.equal(await Promise.race([refused.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))]),
+      true, "cancellation settles queued reads before the append holder releases")
+  } finally {
+    release()
+    await active
+    await refused
+  }
   assert.equal(f.fullScans(), 0)
 })
 

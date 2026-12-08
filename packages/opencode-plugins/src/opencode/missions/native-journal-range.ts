@@ -39,8 +39,8 @@ export interface NativeJournalRange {
   readOrdered(missionID: string, visit: (batch: readonly MissionEvent[], related: ReadonlyMap<string, MissionEvent>,
     reports: ReadonlyMap<string, MissionEvent>) => void, prepare?: (observed: NativeJournalRangeObservation,
     created: Extract<MissionEvent, { type: "mission.created" }> | undefined) => boolean,
-    cachedDigest?: string, advance?: (event: MissionEvent) => boolean): Promise<NativeJournalRangeObservation>
-  listRanges(): Promise<{ missionIDs: string[]; stray: number }>
+     cachedDigest?: string, advance?: (event: MissionEvent) => boolean, signal?: AbortSignal): Promise<NativeJournalRangeObservation>
+   listRanges(signal?: AbortSignal): Promise<{ missionIDs: string[]; stray: number }>
   /** Point observation for lost-ack recovery; no new mutation is authorized by this read. */
   readEvent(missionID: string, eventID: string): Promise<MissionEvent | undefined>
   readDisplay?(missionID: string, pick?: (value: string) => string | undefined, slot?: "tasks" | "pins"):

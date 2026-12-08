@@ -10,7 +10,9 @@
 | Tool execution | absent | present | present | absent |
 | Fresh receiving HTTP RPC | present | present | present | present |
 
-`nativeInvocation.capture` preserves and joins the originating graph. Acquire the
+`nativeInvocation.capture` preserves and joins the originating graph. Expired
+advisory context reads release the request; their service-owned database runners
+cancel and drain their own transactions. Acquire the
 scheduled passage runtime in a fresh receiving HTTP RPC when called from context
 or tool execution. The public Session/KV prefilter selects the exact pending
 family; the internal bridge accepts only fixed business-control methods and ENV

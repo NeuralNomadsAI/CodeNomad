@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import Ajv from "ajv"
+import { Context, Effect } from "effect"
 
 import { parseDelegateInput, parseInspectInput, parseReportInput, parseReviseInput, setupMissionsPlugin, setupMissionsBusiness } from "./missions-plugin"
 import { buildAssignmentPrompt } from "../missions/recipes"
@@ -10,6 +11,9 @@ import type { MissionInputTransport, NativeMissionSession } from "../missions/co
 import { resolveMissionCreationDefaults } from "../missions/profile-defaults"
 import { NativeMissionDocumentStore, type MissionDocumentStorage } from "../missions/mission-document-store"
 import { canonicalAuthority } from "../missions/authority-protocol"
+import { MissionJournal } from "../missions/journal"
+import { nativeInvocation } from "./missions/native-invocation"
+import { invokedJournalRange } from "./missions/ordinary-journal-range"
 
 test("validates the compact mission tool contracts", () => {
   for (const template of ["custom", "debug", "wayfinder", "delivery", "compare"] as const) {
@@ -116,39 +120,66 @@ test("project controls preserve each actual native caller and return the origina
   assert.equal(calls.length, before + 1)
 })
 
-test("a stalled Mission context read releases the turn and cannot edit the expired request", async t => {
+test("the captured native context hook releases a stalled journal read and keeps a known pause", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] })
-  let release!: (value: unknown) => void
-  const pending = new Promise(resolve => { release = resolve })
-  let started!: (signal: AbortSignal) => void
-  const reading = new Promise<AbortSignal>(resolve => { started = resolve })
+  const invocation = nativeInvocation()
+  const location = { directory: "/repo", project: { id: "project", directory: "/repo", canonical: "/repo" } }
+  const range = invokedJournalRange({ location } as never, invocation)
+  const journal = new MissionJournal({ range, scan: async () => ({ entries: [] }),
+    get: async () => undefined, set: async () => assert.fail("context must never write the journal") }, "project", "/repo")
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  let started!: () => void
+  const reading = new Promise<void>(resolve => { started = resolve })
+  let aborted = false, cleanedUp = false
+  const database = { db: {
+    $client: Object.assign(() => {}, { unsafe: () => ({ withoutTransform: Effect.promise(signal => {
+      signal.addEventListener("abort", () => { aborted = true }, { once: true })
+      started()
+      return held.then(() => [])
+    }).pipe(Effect.ensuring(Effect.promise(() => held.then(() => { cleanedUp = true })))) }) }),
+    transaction: (use: () => Effect.Effect<unknown>) => use(),
+  } }
   const registration = { dispose: async () => {} }
-  const event = { sessionID: "ses_coordinator", system: [] as unknown[], tools: { mission_delegate: {} } }
-  let hook!: (input: typeof event) => Promise<void>
+  const draft = () => ({ sessionID: "ses_coordinator", system: [] as Array<{ type: string; text: string }>, tools: { mission_delegate: {} } })
+  let hook!: (input: ReturnType<typeof draft>) => Promise<void>
+  let state: "paused" | "stalled" | "running" = "paused"
   const dispose = await setupMissionsBusiness({
     tool: { transform: async () => registration },
     session: { hook: async (_name: string, callback: typeof hook) => { hook = callback; return registration } },
   } as never, async sessionID => ({
-    control: { contextFor: (_sessionID: string, signal: AbortSignal) => {
-      started(signal)
-      return pending
+    control: { contextFor: async (_sessionID: string, signal: AbortSignal) => {
+      if (state === "stalled") await journal.readHints(() => undefined, signal)
+      return { instruction: state, coordinator: true, missionID: "msn_held", paused: state === "paused" }
     } } as never,
     readSessionID: sessionID, current() {}, beforeTool: async () => {},
   }))
-  const running = hook(event)
-  const signal = await reading
+  const captured = (event: ReturnType<typeof draft>) => Effect.runPromise(invocation.capture(Effect.tryPromise(() => hook(event)))
+    .pipe(Effect.provideService(Context.Service<never, unknown>("@opencode/storage/Database"), database)))
+  await captured(draft())
+  state = "stalled"
+  const event = draft()
+  const running = captured(event)
+  await reading
   try {
     t.mock.timers.tick(2_000)
     const settled = await Promise.race([running.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))])
     assert.equal(settled, true, "the native request proceeds while the context read is still outstanding")
-    assert.equal(signal.aborted, true)
-    await dispose()
+    assert.equal(aborted, true)
+    assert.equal(cleanedUp, false)
+    assert.match(event.system[0]?.text ?? "", /msn_held.*paused/i)
   } finally {
-    release({ instruction: "Expired instruction", coordinator: true, missionID: "msn_held", paused: false })
+    release()
     await running
   }
-  assert.deepEqual(event.system, [])
-  assert.deepEqual(event.tools, { mission_delegate: {} })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(cleanedUp, true)
+  assert.equal(event.system.length, 1, "late database settlement cannot edit the earlier draft")
+  state = "running"
+  const fresh = draft()
+  await captured(fresh)
+  assert.deepEqual(fresh.system, [{ type: "text", text: "running" }])
+  await dispose()
 })
 
 test("registers project tools, typed snapshot RPC, and role context", async () => {

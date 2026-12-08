@@ -108,7 +108,9 @@ await withCodenomadRs({
       if (eventError) throw eventError
       return sessions.every(session => nativeTerminal.has(session.id))
     }, "every turn settles in OpenCode", 45_000, signal)
-    const succeeded = sessions.filter(session => nativeTerminal.get(session.id) === "session.execution.succeeded").length
+    await until(() => sessions.every(session => terminal.has(session.id)), "all terminal events reach the Rust relay", 45_000, signal)
+    const succeeded = sessions.filter(session => nativeTerminal.get(session.id) === "session.execution.succeeded" &&
+      terminal.get(session.id) === "session.execution.succeeded").length
     console.log(JSON.stringify({ projects: projects.length, simultaneous: providerStarted.size,
       succeeded, relayedTerminals: terminal.size, retries, nativeRetries,
       providerAdmitMs: Math.round(Math.max(...providerStarted.values()) - started) }))

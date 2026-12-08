@@ -114,13 +114,10 @@ export class MissionJournal {
     if (this.storage.isolated) return Promise.reject(new Error("Isolated mission journals are not indexed"))
     if (!this.index) { this.index = new MissionJournalIndex(); this.index.attach(this.projectToken) }
     const index = this.index
-    return runMissionExclusive(`append:${this.projectToken}`, () => {
-      signal?.throwIfAborted()
-      return index.read({
-        scan: visit => this.scanRanges(visit),
-        range: missionID => this.projectRange(missionID),
-      }, read)
-    })
+    return runMissionExclusive(`append:${this.projectToken}`, () => index.read({
+      scan: visit => this.scanRanges(visit, signal),
+      range: missionID => this.projectRange(missionID, signal),
+    }, read), signal)
   }
 
   /** Initial panel discovery boundary, ordered against every finish and surviving purge.
@@ -166,11 +163,10 @@ export class MissionJournal {
   /** Business state without the historical event collection. */
   async missionProjection(missionID: string, signal?: AbortSignal): Promise<Omit<MissionView, "events">> {
     return runMissionExclusive(`append:${this.projectToken}`, async () => {
-      signal?.throwIfAborted()
-      const { view } = await this.projectRange(missionID)
+      const { view } = await this.projectRange(missionID, signal)
       signal?.throwIfAborted()
       return structuredClone(view)
-    })
+    }, signal)
   }
 
   /** Only projected output leaves the lane. The projector may point-read a
@@ -214,12 +210,14 @@ export class MissionJournal {
     })
   }
 
-  private async projectRange(missionID: string): Promise<MissionIndexRange> {
-    if (!this.storage.range || !isSafeKey(missionID)) return this.range(missionID, await this.observeMission(missionID))
+  private async projectRange(missionID: string, signal?: AbortSignal): Promise<MissionIndexRange> {
+    signal?.throwIfAborted()
+    if (!this.storage.range || !isSafeKey(missionID)) return this.range(missionID, await this.observeMission(missionID, signal))
     const cached = this.rangeViews.get(missionID)
     this.rangeViews.delete(missionID)
     this.rangeViewBytes -= cached?.bytes ?? 0
-    const result = await foldJournalRange(this.storage.range, missionID, cached)
+    const result = await foldJournalRange(this.storage.range, missionID, cached, signal)
+    signal?.throwIfAborted()
     if (result.unchanged && cached) {
       this.cacheRange(missionID, cached)
       return cached.range
@@ -232,7 +230,7 @@ export class MissionJournal {
       if (await this.readRecord(missionID).catch(() => undefined)) return this.range(missionID, {
         events: [], discardedEvents: malformed, unreadable: [], purged: [],
       })
-      return this.range(missionID, await this.observeMission(missionID))
+      return this.range(missionID, await this.observeMission(missionID, signal))
     }
     const previous = result.advanced ? cached?.range : undefined
     if (result.advanced && !previous) throw new Error("Missing previous Mission journal projection")
@@ -273,12 +271,15 @@ export class MissionJournal {
     return { view: { ...view, missionID, ...(mission ? { mission } : {}), events }, uncertain: unreadable.length > 0 }
   }
 
-  private async observeMission(missionID: string): Promise<Observation> {
+  private async observeMission(missionID: string, signal?: AbortSignal): Promise<Observation> {
+    signal?.throwIfAborted()
     // No unsafe ID owns a range: entries there never parse as events.
     if (!isSafeKey(missionID)) return { events: [], discardedEvents: 0, purged: [], unreadable: [] }
     if (!this.storage.range) return this.observe(`${this.prefix()}/${missionID}/`)
     const events: MissionEvent[] = []
-    const { discardedEvents } = await this.storage.range.readOrdered(missionID, batch => { events.push(...batch) })
+    const { discardedEvents } = await this.storage.range.readOrdered(missionID, batch => { events.push(...batch) },
+      undefined, undefined, undefined, signal)
+    signal?.throwIfAborted()
     return this.resolve(events, discardedEvents)
   }
 
@@ -329,10 +330,12 @@ export class MissionJournal {
   /** The index build: one key-ordered scan of the project, resolved and reduced
    * one mission range at a time like `observeMission`, under the same read bound.
    * Returns the entries outside every range. */
-  private async scanRanges(visit: (range: MissionIndexRange) => void): Promise<number> {
+  private async scanRanges(visit: (range: MissionIndexRange) => void, signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted()
     if (this.storage.range) {
-      const { missionIDs, stray } = await this.storage.range.listRanges()
-      for (const missionID of missionIDs) visit(await this.projectRange(missionID))
+      const { missionIDs, stray } = await this.storage.range.listRanges(signal)
+      signal?.throwIfAborted()
+      for (const missionID of missionIDs) visit(await this.projectRange(missionID, signal))
       return stray
     }
     const prefix = this.prefix(), bound = this.rangeBound()
@@ -341,6 +344,7 @@ export class MissionJournal {
     let after: string | undefined
     do {
       const page = await this.storage.scan({ prefix, after, limit: PAGE_SIZE })
+      signal?.throwIfAborted()
       for (const entry of page.entries) {
         const missionID = bound(entry.key)
         if (!missionID) { stray++; continue }

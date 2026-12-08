@@ -23,9 +23,10 @@ alone records the declared task's business readout. Explicit independent actors
 retain correlated report notifications and native queue delivery.
 
 Mission context at a model request has a two-second advisory read budget, including
-journal contention and ancestry checks. An expired read leaves the request draft
-alone and skips queued journal reads that have yet to start. Tool calls still
-check their own authority.
+journal contention and ancestry checks. Expiry cancels queued reads and lets the
+turn proceed while a service-owned database read unwinds. When the latest
+successful context is paused, expiry applies that pause instruction. A fresh
+observation supersedes it, and tool calls check their own authority.
 
 Model-facing mutation results stay compact (`missions/tool-result.ts`): the
 disposition, current revision, run state, frontier and the affected tasks

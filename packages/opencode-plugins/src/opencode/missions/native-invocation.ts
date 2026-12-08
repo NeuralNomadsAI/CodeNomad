@@ -36,22 +36,33 @@ export function nativeInvocation(timeoutMs = NATIVE_HUMAN_ANSWER_TIMEOUT_MS) {
       return Effect.promise(() => drained.then(() => undefined))
     })
   })
-  const check = <A>(use: (run: Runner) => Promise<A>): Promise<A> => {
+  const check = <A>(use: (run: Runner) => Promise<A>, advisoryDatabaseRead?: AbortSignal): Promise<A> => {
     const invocation = local.getStore()
     if (!invocation?.active) return Promise.reject(new Error("Native Mission invocation unavailable"))
-    const cancel = new AbortController(), signal = AbortSignal.any([invocation.signal, cancel.signal])
+    const cancel = new AbortController()
+    const signal = AbortSignal.any([invocation.signal, cancel.signal, ...(advisoryDatabaseRead ? [advisoryDatabaseRead] : [])])
     const pending = new Set<Promise<unknown>>()
     const run: Runner = effect => {
       if (!invocation.active) return Promise.reject(new Error("Native Mission invocation unavailable"))
       if (signal.aborted) return Promise.reject(signal.reason)
-      return track(invocation.pending, track(pending, invocation.run(effect, signal)))
+      return track(pending, invocation.run(effect, signal))
     }
     const timer = setTimeout(() => cancel.abort(new Error("Native Mission invocation timed out")), timeoutMs)
     const done = (async () => {
       try { return await run(Effect.tryPromise({ try: () => use(run), catch: error => error })) }
       finally { clearTimeout(timer); cancel.abort(); await Promise.allSettled(pending) }
     })()
-    return track(invocation.pending, done)
+    track(invocation.pending, done)
+    if (advisoryDatabaseRead) {
+      // Only service-owned database reads may outlive capture. Their own
+      // runner still drains the transaction even when the turn stops waiting.
+      const abandon = () => invocation.pending.delete(done)
+      const cleanup = () => advisoryDatabaseRead.removeEventListener("abort", abandon)
+      advisoryDatabaseRead.addEventListener("abort", abandon, { once: true })
+      if (advisoryDatabaseRead.aborted) abandon()
+      void done.then(cleanup, cleanup)
+    }
+    return done
   }
   return { capture, check, active: () => local.getStore()?.active === true }
 }

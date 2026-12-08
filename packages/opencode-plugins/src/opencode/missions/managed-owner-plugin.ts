@@ -9,8 +9,7 @@ import { nativeInvocation } from "./native-invocation"
 import { acquireNativeMissionDocumentStore } from "./native-mission-document-storage"
 import type { MissionDocumentAccess } from "../../missions/mission-document-one-time"
 import { useNativeMissionDocuments } from "./native-mission-document-access"
-import { optionalOrdinaryJournalRange } from "./ordinary-journal-range"
-import type { NativeJournalRange } from "./native-journal-range"
+import { invokedJournalRange, optionalOrdinaryJournalRange } from "./ordinary-journal-range"
 import { registerNativeCoordinatorGoalRuntime } from "./native-coordinator-goal"
 
 /** The native request graph answers what a one-time Mission's document needs of this service. */
@@ -37,20 +36,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]) {
     // range uses only the activation's database service and owned scope.
     const invocation = nativeInvocation()
     const setupRange = yield* optionalOrdinaryJournalRange(ctx, run)
-    const readRange = <A>(use: (range: NativeJournalRange) => Promise<A>): Promise<A> => {
-      return invocation.check(async run => {
-        const range = await run(optionalOrdinaryJournalRange(ctx, run))
-        if (!range) throw new Error("Native Mission journal database unavailable")
-        return use(range)
-      })
-    }
-    const journalRange: NativeJournalRange = {
-      listRanges: () => readRange(range => range.listRanges()),
-      readOrdered: (...args) => readRange(range => range.readOrdered(...args)),
-      readEvent: (...args) => readRange(range => range.readEvent(...args)),
-      readDisplay: (...args) => readRange(range => range.readDisplay!(...args)),
-      saveDisplay: (...args) => readRange(range => range.saveDisplay!(...args)),
-    }
+    const journalRange = invokedJournalRange(ctx, invocation)
     // On a cold daemon the setup graph can lack the database even though the
     // request graph has it. Background work keeps its setup-owned capability.
     const currentJournalRange = () => invocation.active() ? journalRange : setupRange

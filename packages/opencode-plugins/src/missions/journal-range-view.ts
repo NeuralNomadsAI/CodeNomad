@@ -23,7 +23,8 @@ export interface CachedJournalFold {
   reportSources: ReadonlyMap<string, string>
 }
 
-export async function foldJournalRange(range: NativeJournalRange, missionID: string, cached?: CachedJournalFold) {
+export async function foldJournalRange(range: NativeJournalRange, missionID: string, cached?: CachedJournalFold,
+  signal?: AbortSignal) {
   let fold: ReturnType<typeof createOrderedMissionFold> | undefined
   let related: ReadonlyMap<string, MissionEvent>, reports: ReadonlyMap<string, MissionEvent>
   const references: MissionEvent[] = [], cleanupEvents: MissionEvent[] = []
@@ -75,7 +76,7 @@ export async function foldJournalRange(range: NativeJournalRange, missionID: str
         if (source.objective) objectives.set(change.revision, source.objective)
       } })
     return true
-  }, cached?.digest, event => advanced = cached?.advance(event) ?? false)
+  }, cached?.digest, event => advanced = cached?.advance(event) ?? false, signal)
   if (advanced && cached) return { observation, unchanged: false as const, advanced: true as const, ...cached.project() }
   if (!fold) return { observation, unchanged: true as const }
   const project = fold.project
