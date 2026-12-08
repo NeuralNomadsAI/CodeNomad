@@ -333,7 +333,6 @@ impl Routes {
         let data = &event["data"];
         let located = native_location(&event["location"])
             .or_else(|| if kind == "session.created" { native_location(&data["location"]) } else { None });
-        let has_event_location = located.is_some();
         let pty = pty_id(kind, data);
         let shell = shell_id(kind, data);
         let form = form_id(kind, data);
@@ -345,6 +344,8 @@ impl Routes {
             return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
         }
         let caches = &mut guard.1;
+        // A locationless move or deletion can still use the placement from before the event.
+        let session_location = located.is_none().then(|| session.and_then(|sid| caches.sessions.get(sid))).flatten();
         if let Some(sid) = session
             && matches!(kind, "session.moved" | "session.deleted")
         {
@@ -361,15 +362,11 @@ impl Routes {
             .or_else(|| shell.and_then(|id| caches.shell.get(id)))
             .or_else(|| shell_info_location(kind, data))
             .or_else(|| form.and_then(|id| caches.form.get(id)).map(|form| form.location))
-            .or_else(|| {
-                session
-                    .filter(|_| !matches!(kind, "session.moved" | "session.deleted"))
-                    .and_then(|sid| caches.sessions.get(sid))
-            });
+            .or(session_location);
         if let Some(loc) = &resolved {
             if let Some(sid) = session
                 && !matches!(kind, "session.moved" | "session.deleted")
-                && (form.is_none() || has_event_location)
+                && !kind.starts_with("form.")
                 && caches.sessions.entries.get(sid) != Some(loc)
             {
                 caches.sessions.insert(sid, loc.clone());

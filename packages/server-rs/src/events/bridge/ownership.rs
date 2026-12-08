@@ -21,8 +21,25 @@ use crate::{
 
 const PROOF_TTL: Duration = Duration::from_secs(2);
 const MAX_LOCATIONS: usize = 1024;
-const PATH_RECHECK_LIMIT: usize = 128;
+const PATH_CHECK_LIMIT: usize = 128;
 type Revision = (u64, u64);
+
+fn proof_is_fresh(settled: Instant) -> bool {
+    settled.elapsed() < PROOF_TTL
+}
+
+async fn check_path<T: Send + 'static>(
+    permits: &Arc<Semaphore>,
+    check: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let permit = permits.clone().try_acquire_owned().ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        check()
+    })
+    .await
+    .ok()
+}
 
 #[derive(Clone)]
 pub(super) enum Placement {
@@ -52,18 +69,20 @@ impl EventPath {
 pub(super) struct InboxProof {
     path: Arc<EventPath>,
     proof: DirectoryProof,
+    settled: Instant,
 }
 
 impl InboxProof {
     pub(super) async fn live(self: Arc<Self>, placements: &Placements, app: &Shared, dir: Arc<str>) -> bool {
         let scope = app.scope.clone();
-        placements
-            .recheck(move || {
-                EventPath::resolve(&scope, &dir).is_ok_and(|path| path.as_ref() == Some(&*self.path))
-                    && self.proof.live(&self.path.physical)
-            })
-            .await
-            .unwrap_or(false)
+        let settled = self.settled;
+        check_path(&placements.path_checks, move || {
+            EventPath::resolve(&scope, &dir).is_ok_and(|path| path.as_ref() == Some(&*self.path))
+                && self.proof.live(&self.path.physical)
+        })
+        .await
+        .unwrap_or(false)
+            && proof_is_fresh(settled)
     }
 }
 
@@ -94,7 +113,7 @@ impl Entry {
 
     fn fresh(&self) -> bool {
         match self.read.borrow().as_ref() {
-            Some((settled, _)) => settled.elapsed() < PROOF_TTL,
+            Some((settled, _)) => proof_is_fresh(*settled),
             None => !self.task.is_finished(),
         }
     }
@@ -108,24 +127,31 @@ impl Drop for Entry {
 
 pub(super) struct Placements {
     entries: Lock<HashMap<Key, Entry>>,
-    rechecks: Arc<Semaphore>,
+    path_checks: Arc<Semaphore>,
 }
 
 impl Default for Placements {
     fn default() -> Self {
-        Self { entries: Lock::default(), rechecks: Arc::new(Semaphore::new(PATH_RECHECK_LIMIT)) }
+        Self { entries: Lock::default(), path_checks: Arc::new(Semaphore::new(PATH_CHECK_LIMIT)) }
     }
 }
 
 impl Placements {
-    async fn recheck<T: Send + 'static>(&self, check: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-        let permit = self.rechecks.clone().try_acquire_owned().ok()?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            check()
+    async fn recheck(
+        &self,
+        scope: PathBuf,
+        directory: Arc<str>,
+        path: Option<Arc<EventPath>>,
+        settled: Instant,
+    ) -> Option<bool> {
+        match check_path(&self.path_checks, move || {
+            EventPath::resolve(&scope, &directory).map(|resolved| resolved.as_ref() == path.as_deref())
         })
         .await
-        .ok()
+        {
+            Some(Ok(same)) if proof_is_fresh(settled) => Some(same),
+            _ => None,
+        }
     }
 
     pub(super) fn clear(&self) {
@@ -163,8 +189,9 @@ impl Placements {
                 if entries.len() < MAX_LOCATIONS || entries.contains_key(&key) {
                     let (app, workspace, endpoint, dir) =
                         (app.clone(), workspace.clone(), endpoint.clone(), directory.clone());
+                    let path_checks = self.path_checks.clone();
                     let entry = Entry::start(generation, revision, async move {
-                        lookup(&app, &workspace, &endpoint, dir, inbox).await
+                        lookup(&path_checks, &app, &workspace, &endpoint, dir, inbox).await
                     });
                     let read = entry.read.clone();
                     entries.insert(key.clone(), entry);
@@ -174,29 +201,26 @@ impl Placements {
                 }
             }
         };
-        let placement = match read.as_mut() {
+        let (settled, placement) = match read.as_mut() {
             Some(read) => read
                 .wait_for(Option::is_some)
                 .await
                 .ok()
-                .and_then(|result| result.as_ref().map(|(_, placement)| placement.clone()))
-                .unwrap_or(Placement::Unavailable),
-            None => lookup(app, workspace, endpoint, directory.clone(), inbox).await,
+                .and_then(|result| result.as_ref().cloned())
+                .unwrap_or_else(|| (Instant::now(), Placement::Unavailable)),
+            None => {
+                let placement = lookup(&self.path_checks, app, workspace, endpoint, directory.clone(), inbox).await;
+                (Instant::now(), placement)
+            }
         };
         let path = match &placement {
             Placement::Owned(path) => Some(path.clone()),
             Placement::NotOwned(path) => path.clone(),
-            _ => return placement,
+            _ => return if proof_is_fresh(settled) { placement } else { Placement::Unavailable },
         };
-        let scope = app.scope.clone();
-        match self
-            .recheck(move || {
-                EventPath::resolve(&scope, &directory).map(|resolved| resolved.as_ref() == path.as_deref())
-            })
-            .await
-        {
-            Some(Ok(true)) => placement,
-            Some(Ok(false)) => {
+        match self.recheck(app.scope.clone(), directory, path, settled).await {
+            Some(true) => placement,
+            Some(false) => {
                 let mut entries = self.entries.lock().unwrap();
                 if let Some(read) = read
                     && entries.get(&key).is_some_and(|entry| entry.read.same_channel(&read))
@@ -205,12 +229,13 @@ impl Placements {
                 }
                 Placement::Unavailable
             }
-            _ => Placement::Unavailable,
+            None => Placement::Unavailable,
         }
     }
 }
 
 async fn lookup(
+    path_checks: &Arc<Semaphore>,
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
@@ -218,9 +243,9 @@ async fn lookup(
     inbox: bool,
 ) -> Placement {
     let scope = app.scope.clone();
-    let path = match tokio::task::spawn_blocking(move || EventPath::resolve(&scope, &directory)).await {
-        Ok(Ok(Some(path))) => Arc::new(path),
-        Ok(Ok(None)) => return Placement::NotOwned(None),
+    let path = match check_path(path_checks, move || EventPath::resolve(&scope, &directory)).await {
+        Some(Ok(Some(path))) => Arc::new(path),
+        Some(Ok(None)) => return Placement::NotOwned(None),
         _ => return Placement::Unavailable,
     };
     if inbox {
@@ -271,7 +296,7 @@ async fn inbox_placement(
         }
     }
     match proof {
-        Some(proof) => Placement::Inbox(Arc::new(InboxProof { path, proof })),
+        Some(proof) => Placement::Inbox(Arc::new(InboxProof { path, proof, settled: Instant::now() })),
         None => Placement::NotOwned(Some(path)),
     }
 }
@@ -398,15 +423,32 @@ mod tests {
         let inbox = placements.get(&app, &workspace, &endpoint, location.clone(), true, 1, (0, 0)).await;
         let Placement::Inbox(proof) = inbox else { panic!("expected an inbox proof") };
         assert!(matches!(get().await, Placement::Owned(_)));
-        let slots = placements.rechecks.try_acquire_many(PATH_RECHECK_LIMIT as u32).unwrap();
+        let slots = placements.path_checks.try_acquire_many(PATH_CHECK_LIMIT as u32).unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             assert!(matches!(get().await, Placement::Unavailable));
             assert!(!proof.live(&placements, &app, location.clone()).await);
+            assert!(matches!(
+                lookup(&placements.path_checks, &app, &workspace, &endpoint, location.clone(), false).await,
+                Placement::Unavailable
+            ));
         })
         .await
         .expect("a saturated pool must refuse both rechecks");
         drop(slots);
         assert!(matches!(get().await, Placement::Owned(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_path_recheck_cannot_extend_the_proof_lifetime() {
+        let dir = crate::shared::test_dir("bridge-recheck-age");
+        let location = Arc::<str>::from(dir.to_str().unwrap());
+        let path = EventPath::resolve(&dir, &location).unwrap().map(Arc::new);
+        assert!(path.is_some());
+        let placements = Placements::default();
+        assert_eq!(placements.recheck(dir.clone(), location.clone(), path.clone(), Instant::now()).await, Some(true));
+        // Model a proof claimed before expiry whose unchanged path finishes validation afterwards.
+        assert_eq!(placements.recheck(dir.clone(), location, path, Instant::now() - PROOF_TTL).await, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

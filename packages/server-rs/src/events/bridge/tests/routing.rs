@@ -125,6 +125,27 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
     assert_eq!(gone_calls.load(Relaxed), 1, "404 must not retry");
     assert!(drain_hub(&app, &sub).is_empty(), "404 must not pulse resync");
 
+    // A native deletion without a known placement reconciles scope instead of relaying the ID.
+    route(
+        &app,
+        &routes,
+        &lanes,
+        "session:ses_gone".into(),
+        Arc::new(json!({"type": "session.deleted", "data": {"sessionID": "ses_gone"}})),
+        Arc::clone(&endpoint),
+        (Instant::now(), 3),
+        generation,
+        app_gen,
+        Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 }),
+    )
+    .await;
+    let frames = drain_hub(&app, &sub);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["status"], "error");
+    assert_eq!(frames[1]["status"], "connected");
+    assert_eq!(gone_calls.load(Relaxed), 2);
+    let generation = routes.reset_locations();
+
     // 3. Persistent 500 retries once then pulses resync (error -> connected) for the workspace.
     let lease = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
     route(
@@ -152,6 +173,70 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
 
     let _ = routes.reset_locations();
     http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn locationless_move_reaches_the_old_workspace_after_resync() {
+    let _serial = crate::git::test_git_serial().await;
+    let dir = crate::shared::test_dir("bridge-move-after-resync");
+    let source = dir.join("source");
+    let dest = dir.join("dest");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    let (app, old) = build_bridge_test_app(&dir, &source, "127.0.0.1:1".parse().unwrap());
+    let new = crate::Workspace {
+        id: uuid::Uuid::new_v4(),
+        path: dest.clone(),
+        location: json!({"directory": dest}),
+        ..old.clone()
+    };
+    app.inner.lock().unwrap().workspaces.push(new.clone());
+    let endpoint = app.native.endpoint().unwrap();
+    let routes = Arc::new(Routes::default());
+    let lanes = Arc::new(Lanes::default());
+    let generation = routes.reset_locations();
+    let sub = app.events.subscribe();
+    routes.learn(
+        generation,
+        "ses_move",
+        super::super::routes::CachedLocation::Directory(source.to_str().unwrap().into()),
+    );
+    routes.held.lock().unwrap().remember("ses_move", old.id);
+    routes.request_routing_resync(&app, old.id, 1);
+    assert!(!routes.held.lock().unwrap().has("ses_move", old.id));
+    drain_hub(&app, &sub);
+
+    route(
+        &app,
+        &routes,
+        &lanes,
+        "session:ses_move".into(),
+        Arc::new(json!({"type":"session.moved","data":{"sessionID":"ses_move","location":{"directory":dest}}})),
+        endpoint,
+        (Instant::now(), 1),
+        generation,
+        1,
+        Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 }),
+    )
+    .await;
+    let got = tokio::time::timeout(Duration::from_secs(8), async {
+        let mut got = std::collections::HashSet::new();
+        loop {
+            for frame in drain_hub(&app, &sub) {
+                if frame["event"]["type"] == "session.moved" {
+                    got.insert(frame["instanceId"].as_str().unwrap().to_owned());
+                }
+            }
+            if got.len() >= 2 {
+                return got;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("both the old and new workspaces receive the move");
+    assert_eq!(got, std::collections::HashSet::from([old.id.to_string(), new.id.to_string()]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

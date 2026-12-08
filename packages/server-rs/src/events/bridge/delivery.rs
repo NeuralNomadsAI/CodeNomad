@@ -103,7 +103,7 @@ pub(super) async fn route(
     {
         match resolve_session_location(app, &endpoint, session).await {
             SessionLocationLookup::Found(loc) => {
-                if kind != "session.deleted" {
+                if kind != "session.deleted" && !kind.starts_with("form.") {
                     routes.learn(generation, session, loc.clone());
                 }
                 if let Some(fid) = form {
@@ -134,11 +134,11 @@ pub(super) async fn route(
     let eligible = is_moved
         || (!foreign_workspace
             && event["location"].get("workspaceID").is_none()
-            && (directory.is_some() || is_global(kind) || kind == "session.deleted"));
+            && (directory.is_some() || is_global(kind)));
     let foreign_held_resync =
         !eligible && session_id.is_some() && (foreign_workspace || event["location"].get("workspaceID").is_some());
     if !eligible && !foreign_held_resync {
-        if unresolved_session
+        if (unresolved_session || kind == "session.deleted")
             && let Some(sid) = session_id.as_deref()
             && app.native.current(&endpoint)
         {
@@ -280,7 +280,7 @@ pub(super) async fn deliver(
         }
     } else if !foreign_workspace
         && event["location"].get("workspaceID").is_none()
-        && (directory.is_some() || is_global(kind) || kind == "session.deleted")
+        && (directory.is_some() || is_global(kind))
     {
         loop {
             if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {

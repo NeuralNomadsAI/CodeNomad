@@ -233,11 +233,31 @@ fn locationless_form_replies_do_not_restore_a_stale_session_directory() {
     routes.learn_form(generation, "form.created", "frm_move", "ses_move", old.clone());
     routes.learn_form(generation, "form.created", "frm_other", "ses_other", old.clone());
     routes.location(generation, "session.moved", session, &json!({"data":{"location":{"directory":"/new"}}}));
-    assert_eq!(routes.location(generation, "form.replied", session, &reply("frm_move")), Some(new));
+    assert_eq!(routes.location(generation, "form.replied", session, &reply("frm_move")), Some(new.clone()));
+    assert_eq!(
+        routes.location(
+            generation,
+            "form.cancelled",
+            session,
+            &json!({"location":{"directory":"/old"},"data":{"id":"frm_late","sessionID":"ses_move"}}),
+        ),
+        Some(old.clone())
+    );
+    assert_eq!(routes.location(generation, "session.text.delta", session, &json!({})), Some(new));
     assert_eq!(
         routes.location(generation, "form.replied", Some("ses_other"), &json!({"data":{"id":"frm_other"}})),
         Some(old)
     );
+}
+
+#[test]
+fn locationless_deletion_uses_then_retires_known_placement() {
+    let routes = Routes::default();
+    let generation = routes.reset_locations();
+    let location = CachedLocation::Directory("/owned".into());
+    routes.learn(generation, "ses_deleted", location.clone());
+    assert_eq!(routes.location(generation, "session.deleted", Some("ses_deleted"), &json!({})), Some(location));
+    assert_eq!(routes.location(generation, "session.text.delta", Some("ses_deleted"), &json!({})), None);
 }
 
 #[test]
