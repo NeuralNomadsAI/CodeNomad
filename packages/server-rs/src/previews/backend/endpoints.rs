@@ -43,11 +43,13 @@ pub(super) fn endpoint_error(status: Status, code: &str) -> Response {
 
 /// A failed `server-pair` exchange: only the registry's refusal of the code (401) reads as an
 /// invalid or expired link; other upstream failures (proxy, Host, outage) report the server.
-fn pairing_failure(status: Status) -> &'static str {
-    match status {
-        Status::UNAUTHORIZED => "pairing_expired",
-        Status::NOT_FOUND | Status::METHOD_NOT_ALLOWED | Status::SERVICE_UNAVAILABLE => "pairing_unavailable",
-        Status::TOO_MANY_REQUESTS => "pairing_rate_limited",
+fn pairing_failure(status: Status, code: Option<&str>) -> &'static str {
+    match (status, code) {
+        (Status::UNAUTHORIZED, _) => "pairing_expired",
+        (Status::NOT_FOUND | Status::METHOD_NOT_ALLOWED | Status::SERVICE_UNAVAILABLE, _) => "pairing_unavailable",
+        (Status::TOO_MANY_REQUESTS, _) => "pairing_rate_limited",
+        (Status::CONFLICT, Some("approval_full")) => "approval_full",
+        (Status::CONFLICT, Some("invitation_full")) => "invitation_full",
         _ => "invalid_server",
     }
 }
@@ -55,11 +57,16 @@ fn pairing_failure(status: Status) -> &'static str {
 #[cfg(test)]
 #[test]
 fn pairing_failures_keep_invalid_link_for_a_refused_code_only() {
-    assert_eq!(pairing_failure(Status::UNAUTHORIZED), "pairing_expired");
-    assert_eq!(pairing_failure(Status::SERVICE_UNAVAILABLE), "pairing_unavailable");
-    assert_eq!(pairing_failure(Status::TOO_MANY_REQUESTS), "pairing_rate_limited");
-    for status in [Status::FORBIDDEN, Status::MISDIRECTED_REQUEST, Status::BAD_GATEWAY, Status::BAD_REQUEST] {
-        assert_eq!(pairing_failure(status), "invalid_server", "{status}");
+    assert_eq!(pairing_failure(Status::UNAUTHORIZED, None), "pairing_expired");
+    assert_eq!(pairing_failure(Status::SERVICE_UNAVAILABLE, None), "pairing_unavailable");
+    assert_eq!(pairing_failure(Status::TOO_MANY_REQUESTS, None), "pairing_rate_limited");
+    for code in ["approval_full", "invitation_full"] {
+        assert_eq!(pairing_failure(Status::CONFLICT, Some(code)), code);
+    }
+    for status in
+        [Status::FORBIDDEN, Status::MISDIRECTED_REQUEST, Status::BAD_GATEWAY, Status::BAD_REQUEST, Status::CONFLICT]
+    {
+        assert_eq!(pairing_failure(status, None), "invalid_server", "{status}");
     }
 }
 
@@ -524,7 +531,14 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     Err(error) => return Some(ssh_failure(transport_failure(error))),
                 };
                 if !response.status().is_success() {
-                    return Some(endpoint_error(Status::CONFLICT, pairing_failure(response.status())));
+                    let status = response.status();
+                    let body = if status == Status::CONFLICT {
+                        crate::opencode::read_json(response, 4096).await.ok()
+                    } else {
+                        None
+                    };
+                    let code = pairing_failure(status, body.as_ref().and_then(|body| body["code"].as_str()));
+                    return Some(endpoint_error(Status::CONFLICT, code));
                 }
                 let receipt = crate::opencode::read_json(response, 16 * 1024).await.ok()?;
                 settle_reused_connection().await;

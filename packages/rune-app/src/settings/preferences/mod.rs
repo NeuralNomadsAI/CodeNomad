@@ -35,6 +35,7 @@ use std::sync::{Arc, atomic::AtomicU64};
 #[derive(Default)]
 pub(super) struct Preferences {
     pub(super) backend: Option<Backend>,
+    pub(super) device_approval: super::remote::approval::Approval,
     pub(super) provider_target: Option<super::providers::Target>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) open_section: Option<super::responsive::Section>,
