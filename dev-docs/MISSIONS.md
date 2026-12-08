@@ -102,11 +102,13 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
 - `mission.inspect({ start })` attaches the calling root as coordinator of a
   prepared Mission. `mission.prepare` creates a separate one-time Mission with
   a new coordinator from any owned project conversation, including a descendant.
-  Preparation records the actual author session and walks its ancestry to
-  find the nearest proven source Mission. A fork uses its own membership and
-  native ancestry; preparation ignores copied Mission markers. Both tools
-  accept objective, optional single-line title (1–60 characters), verbatim
-  notes, playbook, profiles,
+  Preparation records the actual author session. At each step of the ancestry
+  walk, the plugin and Rust prefer active membership, then the native
+  `codenomad.mission` marker on a non-fork, then historical membership.
+  The marker can supply the source Mission ID even after its map is purged.
+  The walk continues to the parent only if none applies. A fork uses its own
+  membership and native ancestry. Both tools accept objective, optional
+  single-line title (1–60 characters), verbatim notes, playbook, profiles,
   task mode and the one-time `coordinatorGoal` choice. `coordinatorGoal`
   defaults to `false` in both tools and in Rune's creation form. `missionID`
   selects an existing Mission and is exclusive with `start`. For repeating or
@@ -757,10 +759,10 @@ family sessions and interrupts deepest first, with up to three descendant
 interruption passes. The 50-second deadline gates new descendant-list reads
 and interruption workers; in-flight work can run past it. Native HTTP
 requests have their own 60-second timeout. Bounded rechecks around root
-interruption and a short settle loop catch new descendants and drain late
-deliveries. A full interruption needs a complete, quiet
-verification and successful applicable cancellations; `descendants.complete`
-carries that evidence with counts and up to 64 interrupted descendant IDs.
+interruption and a finite settle loop catch new descendants and drain late
+deliveries. `descendants.complete: true` records a complete, quiet observation
+and successful applicable cancellations, with counts and up to 64 interrupted
+descendant IDs. A later native delivery or external input can wake a conversation.
 The 32-descendant display reader is a different bound. Rust can acknowledge a
 target with `descendants.complete: false`. Its receipt removes the target from
 pending; retrying the original lifecycle request acts only on targets still
@@ -808,9 +810,11 @@ comes from the profile preference. A false option retains conversations.
 target through the read-only `cleanupTarget` RPC. Rust checks the managed root's
 identity, placement and lack of children, refreshes ownership, then rereads the
 same target and repeats the child and root checks before sending OpenCode
-`DELETE /api/session/{sid}`. Coordinators, reused/shared/moved roots and roots
-with children are preserved. A retained membership event from any other Mission protects a
-shared root, regardless of that Mission's status. Document compaction and
+`DELETE /api/session/{sid}`. A managed specialist root created by the Mission
+stays eligible after reuse by another task in that same Mission. Coordinators,
+roots borrowed from elsewhere, moved roots and roots with children are preserved.
+A retained membership event from any other Mission protects a shared root,
+regardless of that Mission's status. Document compaction and
 per-root removals have separate receipts.
 The [unified document](../packages/opencode-plugins/src/missions/mission-document-deletion.ts)
 records stopped desired state and the exact deletion request, revision and
@@ -1053,8 +1057,10 @@ rules. Deleting programming leaves its current Mission available for normal
 one-time deletion.
 
 The Automation's fixed Code Mode program calls `codenomad.mission_calendar_run`
-from its carrier. The [tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-tool.ts)
-checks the carrier marker and the run message ID `msg_<automationID>_<run>`.
+from its carrier. The carrier has the `codenomad.mission-calendar` marker and
+grants `execute` and `codenomad_mission_calendar_run` for unattended execution.
+The [tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-tool.ts)
+checks that marker and the run message ID `msg_<automationID>_<run>`.
 It reaches its own OpenCode process through the current authenticated registration.
 When the runner creates a launch, it uses request ID `calendar_<automationID>_<run>`.
 The shared slot key is `codenomad-missions/calendar-v1/<projectToken>/<calendar>`;
