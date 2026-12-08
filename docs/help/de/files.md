@@ -71,6 +71,8 @@ Vorschaulesevorgänge sind begrenzt; große/nicht unterstützte Inhalte sind geg
 
 Wählen Sie **Ersetzen**, um den daneben angezeigten Commit zu ändern. Ändert sich HEAD, aktualisiert CodeNomad den Worktree und behält den Nachrichtenentwurf. Prüfen Sie den neuen HEAD, bevor Sie erneut **Ersetzen** wählen.
 
+Liegen gestagte Änderungen außerhalb des geöffneten Ordners, wird **Commit erstellen** abgelehnt. Öffnen Sie das Wurzelverzeichnis des Worktrees, um die Änderungen zu prüfen und zu committen.
+
 Eingeklappte Abschnittsköpfe bleiben Ablageziele. Einklappen oder Moduswechsel bewahren deren Zustand und den Commit-Nachrichtenentwurf. Ein langer Abschnitt zeigt seine ersten 200 Dateien, dann eine Zeile wie **480 Dateien nicht angezeigt** mit **200 weitere anzeigen**, um die nächsten an Ort und Stelle einzublenden; die Abschnittszähler bleiben vollständige Summen, und die aktuelle, in der Vorschau geöffnete und ausgewählte Dateien bleiben angezeigt. Umschalt-Klick-Bereiche umfassen nur angezeigte Zeilen, sodass eine Sammelaktion nie eine Datei einschließt, die Sie nicht sehen. Stagen/Unstagen ändert den Index im durchsuchten Worktree; Committen erfasst ausschließlich gestagte Inhalte. Unstagen verwirft die Änderung im Worktree nicht.
 
 Prüfen Sie gestagte Dateien vor dem Commit, besonders wenn Agenten oder andere Clients dort ebenfalls schreiben.

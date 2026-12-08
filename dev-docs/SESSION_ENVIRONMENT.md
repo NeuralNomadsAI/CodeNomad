@@ -94,14 +94,13 @@ npm run typecheck --workspace @neuralnomads/codenomad
 Run the real native regression against an explicitly selected CLI:
 
 ```text
-node scripts/test-session-environment-native.mjs <absolute-opencode-executable>
+npm run test:native:session-environment -- <isolated-cli>
 ```
 
-The fixture uses isolated service configuration, state, database and port with the real
-WorkspaceManager, proxy and native shells. It checks two conversations, settings
-changes/removal, read-only behavior and an unchanged daemon PID. Windows also exercises
-Git Bash at its standard installation path. Never call a provider, touch an existing
-conversation or stop a shared service in this fixture.
+The [Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures) drives actual native
+shells in two conversations and checks inherited PATH and temporary directory,
+next-send profile updates, removal, and an unchanged daemon PID. On Windows it
+also checks Git Bash when installed beside the fixture Git.
 
 ## Agent conventions
 

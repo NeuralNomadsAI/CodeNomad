@@ -43,8 +43,7 @@ fn decode_nul_prefix(mut bytes: Vec<u8>, truncated: bool) -> Result<PrefixText, 
             None => bytes.clear(),
         }
     }
-    let text =
-        String::from_utf8(bytes).map_err(|_| bad("Git returned a filename that cannot be represented as UTF-8"))?;
+    let text = super::path_text(bytes)?;
     Ok(PrefixText { text, truncated })
 }
 fn entry<'a>(

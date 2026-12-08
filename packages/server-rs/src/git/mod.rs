@@ -9,6 +9,7 @@ mod history;
 #[cfg(test)]
 mod p95_tests;
 mod repository_source;
+mod scoped_commit;
 mod status_read;
 mod user_command;
 pub(crate) mod work_items;
@@ -45,6 +46,9 @@ use std::{io, path::Path, process::Stdio, sync::LazyLock, time::Duration};
 use tokio::{process::Command, sync::Semaphore};
 
 const TWO_MIB: usize = 2 * 1024 * 1024;
+fn path_text(bytes: Vec<u8>) -> Result<String, Error> {
+    String::from_utf8(bytes).map_err(|_| bad("Git returned a filename that cannot be represented as UTF-8"))
+}
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 #[cfg(test)]
 pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
@@ -162,6 +166,10 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_LITERAL_PATHSPECS", "1");
+    #[cfg(test)]
+    if std::env::var_os("CNRS_TEST_DUBIOUS_CHECKOUT_ROOT").is_some_and(|root| dir.starts_with(root)) {
+        cmd.env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+    }
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     cmd
@@ -608,43 +616,22 @@ async fn commit_inner(
         {
             return Err(conflict("Worktree changed"));
         }
-        if w.path != tree.registered() {
+        let published = if w.path != tree.registered() {
             let prefix = w.path.strip_prefix(tree.registered()).map_err(|_| conflict("Worktree changed"))?;
-            let staged = run(
-                &w.path,
-                &[
-                    "diff",
-                    "--cached",
-                    "--no-relative",
-                    "--no-renames",
-                    "--name-only",
-                    "-z",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                ],
-                TWO_MIB,
-            )
-            .await?
-            .ok()?;
-            if staged
-                .bytes
-                .split(|byte| *byte == 0)
-                .filter(|path| !path.is_empty())
-                .any(|path| std::str::from_utf8(path).ok().is_none_or(|path| !Path::new(path).starts_with(prefix)))
-            {
-                return Err(conflict(
-                    "Staged changes are outside the opened folder. Open the checkout root to review and commit them.",
-                ));
-            }
-        }
-        if let Some(head) = amend_head {
+            let expected = amend_head.as_deref();
+            Some(scoped_commit::commit(&w.path, prefix, &app.data, &message, expected.is_some(), expected).await?)
+        } else if let Some(head) = amend_head {
             amend::amend(&w.path, &app.data, &head, &message).await?;
+            None
         } else {
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
-        }
+            None
+        };
         notify(&app, &w, tree.registered());
         let mut ack = json!({"ok":true});
-        if let Ok(head) = user_command::run(&w.path, &["rev-parse", "HEAD"]).await
+        if let Some(head) = published {
+            ack["commitSha"] = json!(head);
+        } else if let Ok(head) = user_command::run(&w.path, &["rev-parse", "HEAD"]).await
             && head.code == 0
             && sha(head.text().trim())
         {

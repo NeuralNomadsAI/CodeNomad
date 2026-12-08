@@ -260,14 +260,13 @@ impl Ui {
                 Some((false, git_message(&error, ErrorContext::Init)))
             }
             (Mutation::Commit { .. }, Err(error)) => {
+                if head_conflict(&error) {
+                    self.dirty(&[Lane::Worktrees]);
+                }
                 Some((false, git_message(&error, ErrorContext::Commit)))
             }
             (Mutation::CommitAmend { .. }, Err(error)) => {
-                if error
-                    .downcast_ref::<Refusal>()
-                    .and_then(|refusal| refusal.code.as_deref())
-                    == Some("git_head_changed")
-                {
+                if head_conflict(&error) {
                     self.dirty(&[Lane::Worktrees]);
                     self.changes.amend = false;
                     self.changes.amend_prefilled = None;
@@ -323,7 +322,17 @@ enum ErrorContext {
     Init,
 }
 
+fn head_conflict(error: &Error) -> bool {
+    error
+        .downcast_ref::<Refusal>()
+        .and_then(|refusal| refusal.code.as_deref())
+        == Some("git_head_changed")
+}
+
 fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
+    if head_conflict(error) {
+        return GitMessage::Key("gitPanel.error.worktreeChanged");
+    }
     let fallback = match context {
         ErrorContext::Commit | ErrorContext::Amend => "instanceShell.gitChanges.commit.error",
         ErrorContext::Read
@@ -354,9 +363,6 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
     }
 
     if let Some(refusal) = error.downcast_ref::<Refusal>() {
-        if refusal.code.as_deref() == Some("git_head_changed") {
-            return GitMessage::Key("gitPanel.error.worktreeChanged");
-        }
         if refusal.code.as_deref() == Some("git_required") {
             return GitMessage::Key("filesPanel.gitInit.gitRequired");
         }

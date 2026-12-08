@@ -2825,6 +2825,7 @@
   "settings.servers.remove.tabs.many": "fermer {count} onglets ouverts",
   "settings.servers.remove.tabs.one": "fermer {count} onglet ouvert",
   "settings.servers.remove.tabs.other": "fermer {count} onglets ouverts",
+  "settings.servers.saveConflict": "Les serveurs enregistrés ont changé. Réessayez d’enregistrer.",
   "settings.speech.apiKey.clearAction": "Effacer la clé enregistrée",
   "settings.speech.apiKey.clearPending": "La clé API enregistrée sera supprimée lors de l'enregistrement.",
   "settings.speech.apiKey.storedNote": "Laissez le champ vide pour conserver la clé enregistrée.",

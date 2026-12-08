@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import {createWriteStream} from 'node:fs'
 import {writeFile} from 'node:fs/promises'
+import path from 'node:path'
+import {pipeline} from 'node:stream/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fixtureChildPid,spawnFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createAttestedFetch,createStreamRedactor,fixtureTarget,redactSecrets,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
@@ -70,6 +73,19 @@ export async function until(check,label,ms=20000,signal){
   throw Error(`Timed out: ${label}`)
 }
 
+// Keep the full, separate child streams in the private profile for post-shutdown audits.
+export function captureFixtureOutput(child,root,name){
+  const files=['stdout','stderr'].map(stream=>path.join(root,`${name}.${stream}.log`))
+  const done=Promise.allSettled([child.stdout,child.stderr].map((stream,index)=>
+    pipeline(stream,createWriteStream(files[index],{flags:'wx',mode:0o600}))
+  )).then(results=>{
+    const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason)
+    if(errors.length)throw new AggregateError(errors,'Capturing fixture output failed')
+  })
+  void done.catch(()=>{})
+  return {files,done}
+}
+
 export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=[],gate=false,fixtureRoot}){
   assert(env,'An explicit fixture environment is required')
   assert(!cleaningSignals,'Fixture shutting down')
@@ -118,7 +134,7 @@ export function launchFixture(binary,args,{cwd,env,shutdown,graceMs=3000,redact=
 export const rustOrigin=stdout=>stdout.match(/^(http:\/\/127\.0\.0\.1:\d+)\r?\n/m)?.[1]
 
 export function launchRustFixture(binary,args,options){
-  const launch=prepareRustFixtureLaunch(args,options.env)
+  const launch=prepareRustFixtureLaunch(args,options.env,options)
   return launchFixture(binary,launch.args,{...options,env:launch.env})
 }
 
@@ -144,11 +160,12 @@ export async function signInFixture(origin,password,targetPid){
     const cookieValue=pair.slice(eq+1).trim()
     const cookieHeader=`${cookieName}=${cookieValue}`
     const state={cookies:[{name:cookieName,value:cookieValue,domain:'127.0.0.1',path:'/',expires:-1,httpOnly:true,secure:false,sameSite:'Lax'}],origins:[]}
-    const fetch=(pathname,init={})=>{
+    const fetch=(pathname,{authenticated=true,...init}={})=>{
       const url=fixtureTarget(pathname,origin)
       assert(url,'Expected a path on the owned CodeNomad origin')
       const headers=new Headers(init.headers)
-      headers.set('cookie',cookieHeader)
+      if(authenticated)headers.set('cookie',cookieHeader)
+      else headers.delete('cookie')
       return attested(url,{...init,headers,redirect:'error',signal:init.signal??AbortSignal.timeout(15000)})
     }
     const call=async(method,pathname,options={})=>{

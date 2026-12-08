@@ -318,6 +318,14 @@ async fn discard_inner(
             verify_live()?;
             for path in &restore_from_head_both {
                 require_directory_parents(&w.path, path)?;
+                if !tracked_index.contains(path)
+                    && !matches!(
+                        std::fs::symlink_metadata(w.path.join(path)),
+                        Err(err) if err.kind() == io::ErrorKind::NotFound
+                    )
+                {
+                    return Err(conflict("Cannot discard a staged deletion: a worktree entry exists at that path"));
+                }
             }
             let cmd = user_command::literal_command(
                 &w.path,

@@ -5,8 +5,10 @@ import {Agent as HttpAgent,createServer,request as httpRequest} from 'node:http'
 import {createRequire} from 'node:module'
 import net,{isIP} from 'node:net'
 import path from 'node:path'
+import {pipeline} from 'node:stream'
 import tls from 'node:tls'
 import {fixtureEndpoint} from './native-fixture-proof.mjs'
+import {startFixtureSocketAttestation} from './native-fixture-windows-attestation.mjs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {
   attestPeerWithRetry,
@@ -658,7 +660,11 @@ export function createAttestedHttpAgent(port,pid,verifyOwnerOrOptions=verifyLoop
     const onClose=()=>finish(Error('Socket closed during peer attestation'))
     const entry={fail:err=>finish(err)}
     pending.add(entry)
-    verifyOwner(port,pid).then(()=>{
+    // Concurrent dials can share the listener scan; each socket still proves its peer and incarnation.
+    const listener=verifyOwner===verifyLoopbackListenerOwner
+      ?verifyLoopbackListenerOwner(port,pid,undefined,{coalesce:true})
+      :verifyOwner(port,pid)
+    listener.then(()=>{
       if(closed||settled){finish(Error('Attested HTTP agent is closed'));return}
       socket=net.createConnection({host:'127.0.0.1',port})
       socket.once('error',onError)
@@ -774,16 +780,26 @@ export async function createAttestedTcpRelay(port,pid,optionsOrVerifyOwner,verif
 
 export async function createAttestedRelay(targetOrigin,pid,options){
   const opts=typeof options==='function'?{onRequest:options}:(options??{})
-  const {onRequest,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false}=opts
+  const {onRequest,beforeEventChunk,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false,socketAttestation}=opts
   const base=new URL(targetOrigin)
   assert(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.port,'Expected a loopback HTTP target for attested relay')
-  const agent=createAttestedHttpAgent(Number(base.port),pid)
+  const ownedAttestation=socketAttestation?undefined:startFixtureSocketAttestation()
+  const attestation=socketAttestation??ownedAttestation
+  const agent=createAttestedHttpAgent(Number(base.port),pid,attestation)
   let relayPort=0,closePromise=null
   const relayCookieMap=new Map()
-  const clientGate=createClientPidGate(()=>relayPort)
+  const clientGate=createClientPidGate(()=>relayPort,attestation?.verifyPeer,{probeIdentity:attestation?.probeIdentity})
   const server=(requireClientAttestation ? fixtureEndpoint : createServer)(async(req,res)=>{
     const url=relayTarget(req,res,base.origin)
     if(!url)return
+    const trace=process.env.CN_MISSION_STOP_TRACE==="1" && requireClientAttestation
+    const started=Date.now()
+    let phase="client attestation"
+    let authorized,dialed
+    if(trace)res.once('close',()=>{
+      if(url.pathname==='/api/event')return
+      console.error(`relay at ${Date.now()} ${req.method} ${url.pathname}${url.pathname==='/api/session'?url.search:''} ${Date.now()-started}ms ${res.writableFinished?res.statusCode:`closed during ${phase}`} client=${authorized-started}ms dial=${dialed-started}ms`)
+    })
     if(requireClientAttestation){
       req.pause()
       const ok=await clientGate.verify(req.socket)
@@ -800,9 +816,13 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       res.end('Attested relay token required')
       return
     }
+    if(trace)authorized=Date.now()
+    let inspectResponse
     if(onRequest){
+      phase="fixture interception"
       try{
-        if(await onRequest(req,res,url)===false||res.destroyed||req.socket.destroyed)return
+        inspectResponse=await onRequest(req,res,url)
+        if(inspectResponse===false||res.destroyed||req.socket.destroyed)return
       }catch{res.destroy();return}
     }
     const headers={...req.headers,host:url.host}
@@ -811,6 +831,7 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       headers.cookie=substitutePlaceholderCookies(headers.cookie,relayCookieMap)
     }
     const handleResponse=response=>{
+      phase="upstream body"
       if(response.statusCode>=300&&response.statusCode<400){
         response.destroy()
         if(!res.headersSent)res.writeHead(502)
@@ -821,9 +842,34 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       if(isolateSessionCookie&&outHeaders['set-cookie']){
         outHeaders['set-cookie']=maskSetCookieHeaders(outHeaders['set-cookie'],relayCookieMap)
       }
+      if(typeof inspectResponse==='function'){
+        // Inspect before forwarding headers: a caller may discard an error body.
+        void (async()=>{
+          const chunks=[]
+          let bytes=0
+          for await(const chunk of response){
+            bytes+=chunk.length
+            assert(bytes<=16*1024,'Fixture response exceeds inspection limit')
+            chunks.push(chunk)
+          }
+          const body=Buffer.concat(chunks)
+          await inspectResponse(response.statusCode,body)
+          res.writeHead(response.statusCode,outHeaders).end(body)
+        })().catch(()=>res.destroy())
+        return
+      }
       res.writeHead(response.statusCode,outHeaders)
       response.on('close',()=>{if(!response.complete)res.destroy()})
       response.on('error',()=>res.destroy())
+      if(beforeEventChunk&&url.pathname==='/api/event'&&outHeaders['content-type']?.startsWith('text/event-stream')){
+        pipeline(response,async function*(chunks){
+          for await(const chunk of chunks){
+            await beforeEventChunk()
+            yield chunk
+          }
+        },res,()=>{})
+        return
+      }
       response.pipe(res)
     }
     if(substitutePassword&&req.method==='POST'&&url.pathname==='/api/auth/login'){
@@ -848,14 +894,26 @@ export async function createAttestedRelay(targetOrigin,pid,options){
         return
       }
     }
+    phase="upstream attestation"
     const upstream=httpRequest(url,{agent,method:req.method,headers},handleResponse)
-    upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()})
+    if(trace)upstream.once('socket',()=>{phase="upstream response";dialed=Date.now()})
+    upstream.on('error',error=>{
+      if(trace&&!res.destroyed)console.error(`relay at ${Date.now()} ${req.method} ${url.pathname} ${phase}: ${error.message}`)
+      if(!res.headersSent)res.writeHead(502);res.end()
+    })
     req.on('aborted',()=>upstream.destroy())
     res.on('close',()=>upstream.destroy())
     if(req.readableEnded)upstream.end()
     else req.pipe(upstream)
   })
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  try{
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  }catch(error){
+    clientGate.close()
+    agent.destroy()
+    await ownedAttestation?.close()
+    throw error
+  }
   relayPort=server.address().port
   return {
     origin:`http://127.0.0.1:${relayPort}`,
@@ -865,10 +923,11 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       clientGate.close()
       agent.destroy()
       server.closeAllConnections()
-      closePromise=new Promise((resolve,reject)=>server.close(err=>{
+      const serverClosed=new Promise((resolve,reject)=>server.close(err=>{
         if(err&&err.code!=='ERR_SERVER_NOT_RUNNING')reject(err)
         else resolve()
       }))
+      closePromise=serverClosed.finally(()=>ownedAttestation?.close())
       return closePromise
     },
   }

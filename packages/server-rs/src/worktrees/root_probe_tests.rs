@@ -161,6 +161,10 @@ impl Harness {
                 git_fixture(&root, &["worktree", "add", "--quiet", "--detach", checkout.to_str().unwrap()]).await;
             }
         }
+        Self::attach(dir, root, linked).await
+    }
+
+    async fn attach(dir: TempDir, root: PathBuf, linked: Option<PathBuf>) -> Self {
         let session_dir = linked.clone().unwrap_or_else(|| root.clone());
         let trace = Arc::new(Mutex::new(Vec::new()));
         let fixture = Arc::new(Fixture {
@@ -239,6 +243,51 @@ impl Harness {
     fn native_calls(&self, needle: &str) -> usize {
         self.trace.lock().unwrap().iter().filter(|line| line.as_str() == needle).count()
     }
+}
+
+pub(super) async fn assert_warm_git_fallback(
+    scope: &Path,
+    opened: &Path,
+    inside: &Path,
+    linked: &Path,
+    git_available: bool,
+    expected_event_ownership: EventOwnership,
+) {
+    let h = Harness::attach(TempDir(scope.to_path_buf()), opened.to_path_buf(), Some(linked.to_path_buf())).await;
+    let response = list(State(h.app.clone()), Path(h.id.to_string()), Ok(Query(Input { fresh: None }))).await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    let mut root = json!({"slug": "root", "kind": "root", "directory": opened, "serviceDirectory": opened});
+    let expected = if git_available {
+        json!({"isGitRepo": false, "worktrees": [root]})
+    } else {
+        root["directoryOnly"] = json!(true);
+        json!({"gitAvailable": false, "worktrees": [root]})
+    };
+    assert_eq!(body, expected, "display uses the root fallback");
+    assert!(is_inventory_warm(&h.app, &h.ws));
+
+    let (opened, inside, linked) = (opened.to_str().unwrap(), inside.to_str().unwrap(), linked.to_str().unwrap());
+    let resolve = |directory, strict| ownership::resolve_checked(&h.app, &h.ws, directory, strict);
+    assert!(resolve(opened, true).await.unwrap().is_some(), "the exact opened root remains owned");
+    if git_available {
+        assert!(
+            resolve(inside, false).await.unwrap().is_some(),
+            "the display fallback keeps descendant browsing usable"
+        );
+        assert!(resolve(linked, false).await.unwrap().is_none());
+    } else {
+        assert!(resolve(linked, false).await.is_err(), "directory-only fallback refuses linked checkout requests");
+    }
+    assert!(resolve(inside, true).await.is_err(), "strict ownership must distrust the warm fallback");
+    assert!(resolve(linked, true).await.is_err());
+    let endpoint = h.app.native.endpoint().unwrap();
+    assert_eq!(
+        event_ownership(&h.app, &h.ws, &endpoint, linked).await,
+        expected_event_ownership,
+        "the warm display fallback must not confer linked checkout ownership for events"
+    );
 }
 
 #[tokio::test]
@@ -389,6 +438,13 @@ async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     assert_eq!(res, Some(true), "non-Git folder must be recognized as directory-only");
     assert_eq!(non_git.git_runs("root-only"), 1, "non-Git root_only must run through git::run semaphore");
     assert_eq!(non_git.rev_parse_runs("root-only"), 1);
+
+    let child = non_git.ws.path.join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(non_git.ws.path.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let resolve = |strict| ownership::resolve_checked(&non_git.app, &non_git.ws, child.to_str().unwrap(), strict);
+    assert!(resolve(false).await.unwrap().is_some(), "Git with a stray HEAD still permits non-Git browsing");
+    assert!(resolve(true).await.is_err(), "a stray HEAD prevents strict proof that the folder is non-Git");
 
     // Broken gitfile ("fatal: not a git repository: ..."): display list falls back to isGitRepo=false
     // (TS native-worktree-fallback.test.ts), while authority checks fail closed (503) and strict

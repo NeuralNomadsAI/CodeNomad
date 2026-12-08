@@ -71,6 +71,8 @@ Las lecturas de vista previa están acotadas; el contenido grande/no compatible 
 
 Elige **Reemplazar** para modificar el commit que aparece al lado. Si HEAD cambia, CodeNomad actualiza el árbol de trabajo y conserva el borrador del mensaje. Revisa el nuevo HEAD antes de volver a elegir **Reemplazar**.
 
+Si hay cambios preparados fuera de la carpeta abierta, **Commit** se rechaza. Abre la raíz del árbol de trabajo para revisarlos y hacer el commit.
+
 Las cabeceras de secciones contraídas siguen aceptando archivos arrastrados. Contraer secciones o cambiar de modo conserva su estado y el borrador del mensaje de commit. Una sección larga muestra sus primeros 200 archivos y después una línea como **480 archivos no mostrados** con **Mostrar 200 más** para revelar los siguientes en su lugar; los recuentos de sección siguen siendo los totales completos, y los archivos actual, en vista previa y seleccionados permanecen visibles. Los rangos con Mayús+clic solo cubren las filas mostradas, de modo que una acción masiva nunca incluye un archivo que no puedes ver. Preparar/retirar de preparación cambia el índice en el worktree explorado; confirmar registra solo el contenido preparado. Retirar del área preparada no descarta la edición del worktree.
 
 Revisa los archivos preparados antes de confirmar, sobre todo cuando agentes u otro cliente también escriban allí.
