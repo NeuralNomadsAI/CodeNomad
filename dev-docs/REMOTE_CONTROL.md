@@ -78,7 +78,7 @@ Rune Settings → Servers and the launcher use the host's `/api/remote-servers/`
 
 On both HTTPS channels, `/api/meta` sets `serversUsable`, `serversManageable` and `secretEntryAllowed` to true only for a paired browser with `multiBackend` enabled. Rune reads these flags for its server controls (`packages/server-rs/src/meta.rs`, `packages/rune-app/src/settings/host_support.rs`).
 
-Rune applies changed fields to the authoritative saved profile and verifies the original destination before a retarget or pairing. It sends `X-CodeNomad-Server-Profiles-Revision`; the server rejects an outdated revision with HTTP 409. Removal commits the profile change before calling Forget, so a refused write preserves the saved profile and connection (`packages/rune-app/src/settings/servers.rs`, `crates/codenomad-client/src/settings/servers.rs`, `packages/server-rs/src/settings/mod.rs`).
+Rune applies changed fields to the authoritative saved profile and verifies the original destination before a retarget or pairing. It sends `X-CodeNomad-Server-Profiles-Revision` only if the authoritative read returned it. The server checks the revision only when supplied and returns HTTP 409 on a mismatch. Removal commits the profile change before calling Forget, so a refused write preserves the saved profile and connection (`packages/rune-app/src/settings/servers.rs`, `crates/codenomad-client/src/settings/servers.rs`, `packages/server-rs/src/settings/mod.rs`).
 
 Connect takes the destination from the saved profile. When the caller supplies `expected`, the host compares its normalized `baseUrl`, `skipTlsVerify` and optional `ssh.host` to that destination. A mismatch returns HTTP 404 `unknown_server` before sending credentials (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
