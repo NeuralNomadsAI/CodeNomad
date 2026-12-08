@@ -123,8 +123,10 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   using a short label derived from the objective if no title is supplied.
 - Rune's [creation form](../packages/rune-app/src/missions/one_time_view/) accepts
   saved configurations, requested profiles, delegation and launch criteria.
-  One-time creation may freeze followed conversation IDs; first Play captures
-  their bounded stable prefixes. A moved or unreadable source blocks admission.
+  The one-time **Followed conversations** picker and the HTTP Create route
+  accept up to 32 conversation IDs, while `mission.prepare` accepts up to 64.
+  First Play captures their bounded stable prefixes. A moved or unreadable
+  source blocks admission.
 - One-time Missions default to explicit Play. For Rune one-time creation and
   `mission.prepare`, automatic first Play requires the user's choice and a fresh
   creation acknowledgement. Dispatching `mission.prepare` requires a positive
@@ -154,8 +156,10 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   For `mission.prepare` reuse the original tool `requestID` and inputs, including
   `watchedConversationIDs` and automatic-start choice. The plugin binds it to the
   author and any originating Mission. It retains up to 128 uncertain preference
-  reservations per project for 24 hours; an existing creation or tombstone still
-  governs replay after expiry. `inspect.start` uses its native invocation identity
+  reservations per project. Retries keep the original timestamp, and expiry
+  occurs only when the clock reaches 24 hours after that timestamp, even after
+  a rollback. An existing creation or tombstone still governs replay after
+  expiry. `inspect.start` uses its native invocation identity
   and the original creation metadata.
 
 The backend holds up to 128 creation outcomes. Terminal entries are evictable;
@@ -395,8 +399,9 @@ validates the runtime's integer schema, follows the highest-priority effective
 edit. If `opencode.json` and `opencode.jsonc` coexist in one configuration
 layer, a depth edit returns HTTP 409. An override adds a marked General
 nesting allowance where the winning agent rules can carry it. This project allowance can override General's
-subagent restrictions from other configuration files. OpenCode still blocks
-nesting at depth 1. Inherit removes marked, unchanged allowances and can
+subagent restrictions from other configuration files. OpenCode admits no
+subagents at depth 0 even when General's permission allows them; depth 1
+still blocks nesting. Inherit removes marked, unchanged allowances and can
 repair a redundant empty project block. When the winning legacy General block
 cannot accept the nesting rule, Rust saves the depth and returns
 `project.nestingSkipped`; Rune shows its
@@ -1120,8 +1125,10 @@ criteria and profiles as the draft source.
   finds multiple recorded active memberships, it chooses the marked active
   Mission if present, otherwise the earliest by `createdAt`, then ID.
 - [`journal.ts`](../packages/opencode-plugins/src/missions/journal.ts) caps
-  distinct actor IDs and terminal targets at 2,000. The generic scanner caps
-  each Mission at 2,000 events, counting pending receipt reservations.
+  distinct actor IDs and terminal targets at 2,000. The generic scanner counts
+  stored keys, including malformed entries, with a 2,000-key limit per Mission
+  range and one shared 2,000-key bucket outside all Mission ranges. Write
+  capacity counts both stored keys and pending receipt reservations.
   Ordinary writes reserve capacity for one Stop and its receipts, followed by
   deletion and its cleanup receipts, including document compaction when needed.
   Stop preserves deletion's share. Both operations still fit at the ordinary
