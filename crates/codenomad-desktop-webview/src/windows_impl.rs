@@ -273,10 +273,8 @@ impl PlatformWebView {
                 .inner
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
-            if state.disposed
-                || state.kind != ViewKind::WebPreview
-                || (!op.is_cleanup() && state.last_visible != Some(true))
-            {
+            // CDP targets the retained guest even while its controller is hidden.
+            if state.disposed || state.kind != ViewKind::WebPreview {
                 return Err(WebViewError::RuntimeInitFailed);
             }
             state
@@ -293,11 +291,7 @@ impl PlatformWebView {
                 .inner
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
-            if state.disposed
-                || state.kind != ViewKind::WebPreview
-                || state.last_visible != Some(true)
-                || state.webview.is_none()
-            {
+            if state.disposed || state.kind != ViewKind::WebPreview || state.webview.is_none() {
                 return Err(WebViewError::RuntimeInitFailed);
             }
             state.diagnostics.clone()
@@ -326,10 +320,7 @@ impl PlatformWebView {
                 .inner
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
-            if state.disposed
-                || state.last_visible != Some(true)
-                || state.kind != ViewKind::WebPreview
-            {
+            if state.disposed || state.kind != ViewKind::WebPreview {
                 return Err(WebViewError::RuntimeInitFailed);
             }
             state
