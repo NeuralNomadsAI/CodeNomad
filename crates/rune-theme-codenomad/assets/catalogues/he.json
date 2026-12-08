@@ -2825,6 +2825,7 @@
   "settings.servers.remove.recents.two": "להסיר {count} כרטיסיות אחרונות",
   "settings.servers.remove.tabs.one": "לסגור לשונית פתוחה אחת ({count})",
   "settings.servers.remove.tabs.other": "לסגור {count} לשוניות פתוחות",
+  "settings.servers.saveConflict": "רשימת השרתים השמורים השתנתה. יש לנסות לשמור שוב.",
   "settings.servers.remove.tabs.two": "לסגור {count} לשוניות פתוחות",
   "settings.speech.apiKey.clearAction": "נקה מפתח שמור",
   "settings.speech.apiKey.clearPending": "מפתח ה-API השמור יוסר בעת השמירה.",

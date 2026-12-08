@@ -3,16 +3,16 @@ mod programming;
 use super::Panel;
 use crate::platform;
 use codenomad_client::{
-    Receiver, Wake,
+    Receiver, Sender, Wake,
     backend::Backend,
     bounded,
     missions::{
-        CalendarAction, ControlReceipt, LifecycleAction, LifecycleOutcome, LifecycleRequest,
-        LifecycleTarget, MapHeader, RunState, Status,
+        CalendarAction, ControlReceipt, CreatedMission, DeleteMissionOutcome, LifecycleAction,
+        LifecycleOutcome, LifecycleRequest, LifecycleTarget, MapHeader, RunState, Status,
     },
 };
 use programming::{Programming, Step};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 const CAPACITY: usize = 64;
 
@@ -30,20 +30,30 @@ pub(crate) struct MissionKey {
     id: String,
 }
 
+impl MissionKey {
+    fn for_backend(backend: &Backend, mission: &str) -> Option<Self> {
+        Some(Self {
+            server: backend.client.server_identity()?.into(),
+            id: mission.into(),
+        })
+    }
+}
+
 impl Source {
     pub(super) fn mission_key(&self) -> &MissionKey {
         &self.mission
     }
 
     pub fn new(occurrence: &str, backend: &Backend, header: &MapHeader) -> Option<Self> {
+        Self::for_target(occurrence, backend, header.lifecycle_target())
+    }
+
+    fn for_target(occurrence: &str, backend: &Backend, target: LifecycleTarget) -> Option<Self> {
         Some(Self {
             occurrence: occurrence.into(),
             workspace: backend.workspace.clone(),
-            mission: MissionKey {
-                server: backend.client.server_identity()?.into(),
-                id: header.root.id.clone(),
-            },
-            target: header.lifecycle_target(),
+            mission: MissionKey::for_backend(backend, &target.mission)?,
+            target,
         })
     }
 }
@@ -59,6 +69,14 @@ pub(crate) enum Gesture {
 }
 
 impl Panel {
+    pub(crate) fn with_lifecycle(mut self, owner: &Lifecycle, occurrence: &str) -> Self {
+        self.one_time.lifecycle = Some(LifecycleUpdates {
+            occurrence: occurrence.into(),
+            out: owner.updates_out.clone(),
+        });
+        self
+    }
+
     pub(crate) fn control_source(&self, occurrence: &str) -> Option<(Source, &MapHeader)> {
         let header = &self.detail.snapshot.as_ref()?.header;
         let source = Source::new(occurrence, &self.backend, header)?;
@@ -215,18 +233,95 @@ impl Panel {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Lifecycle {
     intents: HashMap<MissionKey, Intent>,
     current: Option<Source>,
     pub confirmation: Option<(Source, u64)>,
-    feedback: Option<(MissionKey, LifecycleTarget, &'static str)>,
+    feedback: VecDeque<(MissionKey, LifecycleTarget, &'static str)>,
+    updates_out: Sender<LifecycleUpdate>,
+    updates_in: Receiver<LifecycleUpdate>,
+    deletion_settled: bool,
+}
+
+impl Default for Lifecycle {
+    fn default() -> Self {
+        let (updates_out, updates_in) = bounded(CAPACITY);
+        Self {
+            intents: HashMap::new(),
+            current: None,
+            confirmation: None,
+            feedback: VecDeque::new(),
+            updates_out,
+            updates_in,
+            deletion_settled: false,
+        }
+    }
+}
+
+enum LifecycleUpdate {
+    AutomaticPlay(Source, Intent),
+    Deleted(MissionKey),
+}
+
+#[derive(Clone)]
+pub(super) struct LifecycleUpdates {
+    occurrence: String,
+    out: Sender<LifecycleUpdate>,
+}
+
+impl LifecycleUpdates {
+    pub(super) async fn start(&self, backend: &Backend, wake: &Wake, created: &CreatedMission) {
+        let Some(source) = created
+            .lifecycle_target
+            .clone()
+            .filter(|_| created.fresh)
+            .and_then(|target| Source::for_target(&self.occurrence, backend, target))
+        else {
+            return;
+        };
+        let Ok(request) = LifecycleRequest::new(LifecycleAction::Start, created.revision, false)
+        else {
+            return;
+        };
+        let mut intent = Intent::new(&source, request, None);
+        intent.launch(backend.clone(), wake.clone());
+        // The creation task owns the send. The window receives its flight even
+        // when the submitting panel has been suspended or dropped.
+        if self
+            .out
+            .send(LifecycleUpdate::AutomaticPlay(source, intent))
+            .await
+            .is_ok()
+        {
+            wake();
+        }
+    }
+
+    pub(super) async fn deleted(
+        &self,
+        backend: &Backend,
+        wake: &Wake,
+        id: &str,
+        outcome: &DeleteMissionOutcome,
+    ) {
+        if matches!(
+            outcome,
+            DeleteMissionOutcome::Deleted
+                | DeleteMissionOutcome::PendingCleanup
+                | DeleteMissionOutcome::Missing
+        ) && let Some(key) = MissionKey::for_backend(backend, id)
+            && self.out.send(LifecycleUpdate::Deleted(key)).await.is_ok()
+        {
+            wake();
+        }
+    }
 }
 
 struct Intent {
     target: LifecycleTarget,
     request: LifecycleRequest,
     predecessor: Option<LifecycleRequest>,
+    automatic_play: bool,
     flight: Option<Receiver<(Step, Option<Programming>, LifecycleOutcome)>>,
     checking: Option<(bool, u64)>,
     checked: Option<u64>,
@@ -245,6 +340,7 @@ impl Intent {
             target: source.target.clone(),
             request,
             predecessor,
+            automatic_play: false,
             flight: None,
             checking: None,
             checked: None,
@@ -252,6 +348,24 @@ impl Intent {
             programming: None,
             step: Step::Mission,
         }
+    }
+
+    fn launch(&mut self, backend: Backend, wake: Wake) {
+        let (out, inbox) = bounded(1);
+        self.flight = Some(inbox);
+        if self.step != Step::CheckStalePause {
+            self.checked = None;
+        }
+        let target = self.target.clone();
+        let request = self.request.clone();
+        let programming = self.programming.clone();
+        let step = self.step;
+        platform::spawn(async move {
+            let result = programming::run(&backend, &target, &request, programming, step).await;
+            if out.send(result).await.is_ok() {
+                wake();
+            }
+        });
     }
 }
 
@@ -487,12 +601,13 @@ impl Lifecycle {
     }
 
     pub fn feedback(&self, source: &Source) -> Option<&'static str> {
-        let (key, target, label) = self.feedback.as_ref()?;
-        (key == &source.mission && target == &source.target).then_some(*label)
+        self.feedback.iter().find_map(|(key, target, label)| {
+            (key == &source.mission && target == &source.target).then_some(*label)
+        })
     }
 
     fn set_feedback(&mut self, source: &Source, label: &'static str) {
-        self.feedback = Some((source.mission.clone(), source.target.clone(), label));
+        remember_feedback(&mut self.feedback, &source.mission, &source.target, label);
     }
 
     pub fn start(
@@ -538,24 +653,38 @@ impl Lifecycle {
         {
             return;
         }
-        let target = source.target.clone();
-        let (out, inbox) = bounded(1);
-        intent.flight = Some(inbox);
-        if intent.step != Step::CheckStalePause {
-            intent.checked = None;
-        }
-        let programming = intent.programming.clone();
-        let step = intent.step;
-        self.feedback = None;
-        platform::spawn(async move {
-            let result = programming::run(&backend, &target, &request, programming, step).await;
-            if out.send(result).await.is_ok() {
-                wake();
-            }
-        });
+        self.feedback.retain(|(key, _, _)| key != &source.mission);
+        intent.launch(backend, wake);
     }
 
     pub fn poll(&mut self) -> Vec<(MissionKey, LifecycleTarget, LifecycleOutcome)> {
+        while let Ok(update) = self.updates_in.try_recv() {
+            match update {
+                LifecycleUpdate::AutomaticPlay(source, mut intent) => {
+                    intent.automatic_play = true;
+                    self.intents.entry(source.mission).or_insert(intent);
+                }
+                LifecycleUpdate::Deleted(key) => {
+                    self.intents.remove(&key);
+                    self.feedback.retain(|(mission, _, _)| mission != &key);
+                    if self
+                        .current
+                        .as_ref()
+                        .is_some_and(|source| source.mission == key)
+                    {
+                        self.current = None;
+                    }
+                    if self
+                        .confirmation
+                        .as_ref()
+                        .is_some_and(|(source, _)| source.mission == key)
+                    {
+                        self.confirmation = None;
+                    }
+                    self.deletion_settled = true;
+                }
+            }
+        }
         let mut finished = Vec::new();
         self.intents.retain(|source, intent| {
             let Some((step, programming, outcome)) = intent
@@ -570,6 +699,9 @@ impl Lifecycle {
             intent.step = step;
             intent.programming = programming;
             if let LifecycleOutcome::Acknowledged(revision) = outcome {
+                if intent.automatic_play {
+                    return false;
+                }
                 intent.acknowledged = Some(revision);
             }
             if outcome == LifecycleOutcome::Rejected {
@@ -578,12 +710,29 @@ impl Lifecycle {
                     LifecycleAction::Pause => "missions.control.run.rejected.pause",
                     LifecycleAction::Stop => "missions.control.run.rejected.stop",
                 };
-                self.feedback = Some((source.clone(), intent.target.clone(), key));
+                remember_feedback(&mut self.feedback, source, &intent.target, key);
             }
             outcome != LifecycleOutcome::Rejected
         });
         finished
     }
+
+    pub(crate) fn take_deletion_settled(&mut self) -> bool {
+        std::mem::take(&mut self.deletion_settled)
+    }
+}
+
+fn remember_feedback(
+    feedback: &mut VecDeque<(MissionKey, LifecycleTarget, &'static str)>,
+    mission: &MissionKey,
+    target: &LifecycleTarget,
+    label: &'static str,
+) {
+    feedback.retain(|(key, _, _)| key != mission);
+    if feedback.len() == CAPACITY {
+        feedback.pop_front();
+    }
+    feedback.push_back((mission.clone(), target.clone(), label));
 }
 
 fn durable(header: &MapHeader) -> Option<LifecycleRequest> {

@@ -525,7 +525,7 @@ pub(super) fn poll_missions(
     tx: &mut rune::Tx,
 ) -> (bool, Vec<crate::backend::Backend>) {
     let finished = ui.mission_lifecycle.poll();
-    let mut changed = !finished.is_empty();
+    let mut changed = ui.mission_lifecycle.take_deletion_settled() || !finished.is_empty();
     let mut auth_expired = Vec::new();
     let mut selection_changed = false;
     let mounted = crate::shell::right_panel_visible(s);
@@ -649,7 +649,8 @@ pub(super) fn poll_missions(
                 existing.rebind(backend);
             } else {
                 let mut panel =
-                    missions::Panel::new(backend, None, s.reads.clone(), s.wake.clone());
+                    missions::Panel::new(backend, None, s.reads.clone(), s.wake.clone())
+                        .with_lifecycle(&ui.mission_lifecycle, &entry.key);
                 panel.selected.clone_from(&saved.view.selected_mission);
                 #[cfg(not(test))]
                 panel.seed_solid_task_seen_scope(match saved.backend_id.as_deref() {

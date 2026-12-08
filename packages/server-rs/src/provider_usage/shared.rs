@@ -234,19 +234,16 @@ impl Http {
         let client = || Client::builder().no_proxy().timeout(Duration::from_secs(15)).user_agent("node");
         let strict = client().redirect(Policy::none()).build()?;
         let plain = client()
-            .redirect(if fixture.is_some() {
-                Policy::none()
-            } else {
-                Policy::custom(|attempt| {
-                    if attempt.previous().len() < 20
-                        && attempt.previous().first().is_some_and(|url| url.origin() == attempt.url().origin())
-                    {
-                        attempt.follow()
-                    } else {
-                        attempt.stop()
-                    }
-                })
-            })
+            // Fixture targets start on the recorder's loopback origin and stay there.
+            .redirect(Policy::custom(|attempt| {
+                if attempt.previous().len() < 20
+                    && attempt.previous().first().is_some_and(|url| url.origin() == attempt.url().origin())
+                {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
             .build()?;
         Ok(Self { plain, strict, fixture })
     }

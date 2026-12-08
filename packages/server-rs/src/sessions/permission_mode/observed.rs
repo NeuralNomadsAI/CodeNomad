@@ -310,4 +310,7 @@ async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sy
         }
     }
     refresh(&app, &endpoint, &row, live).await;
+    if kind == "session.forked" && crate::bench::fixture_route_tracing() {
+        crate::bench::route_trace(format_args!("permission fork refresh complete {id}"));
+    }
 }

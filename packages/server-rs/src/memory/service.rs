@@ -11,7 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 /// The memory repository lives under the settings base, like the reference's.
 pub fn store(app: &App) -> Store {
-    Store::new(&app.settings.location.base)
+    let events = app.events.clone();
+    Store::new(&app.settings.location.base).with_commit_notifier(move || invalidate(&events))
 }
 fn preference() -> MemoryError {
     fail(Code::Unreadable, "Memory preference is unavailable")
@@ -26,8 +27,8 @@ pub fn enabled(app: &App) -> Result<bool> {
 }
 
 /// `MemoryService.invalidate`: a hint only, without content or identities.
-pub fn invalidate(app: &App) {
-    app.emit(json!({"type":"memory.changed"}));
+fn invalidate(events: &crate::events::Hub) {
+    events.publish(json!({"type":"memory.changed"}));
 }
 
 /// `withSettingsLock` + `setEnabled`: config writes share the repository lock.
@@ -42,7 +43,7 @@ pub async fn set_enabled(app: &App, value: bool, cancel: Option<&CancellationTok
         // The owner merge starts from the document on disk, preserving external fields.
         crate::settings::patch_owner(app, crate::settings::Kind::Config, "server", json!({"memoryEnabled": value}))
             .map_err(|_| preference())?;
-        invalidate(app);
+        invalidate(&app.events);
         enabled(app)
     })();
     guard.release().await?;
@@ -268,6 +269,7 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
     let decide_t = t.clone();
     let decide_ns = ns.clone();
     let decide_cancel = cancel.cloned();
+    let decide_store = s.clone();
     let result = s
         .mutate(&ns, cancel, move |entries| async move {
             revalidate_target(&decide_app, &decide_op, &decide_t, agent, mutation, &decide_ns, decide_cancel.as_ref())
@@ -278,8 +280,10 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
                 _ => (None, None),
             };
             let existing = id.as_ref().and_then(|id| entries.iter().find(|e| &e.id == id)).cloned();
-            if id.is_some() && existing.as_ref().is_none_or(|e| Some(model::revision(e)) != revision) {
-                return Err(fail(Code::Conflict, "Memory changed; read it again before retrying"));
+            let stale = id.is_some() && existing.as_ref().is_none_or(|e| Some(model::revision(e)) != revision);
+            let conflict = || fail(Code::Conflict, "Memory changed; read it again before retrying");
+            if stale && (existing.is_none() || matches!(decide_op, Operation::Delete { .. })) {
+                return Err(conflict());
             }
             if agent && existing.as_ref().is_some_and(rules::flagged) {
                 return Err(fail(Code::Conflict, "Memory entry requires human review"));
@@ -294,8 +298,15 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
                 Ok(entry) => {
                     let result =
                         json!({"id": entry.id, "revision": model::revision(&entry), "flagged": rules::flagged(&entry)});
-                    Ok(Mutation::Save(entry, result))
+                    if entries.contains(&entry) && decide_store.is_committed(&decide_ns, &entry).await? {
+                        Ok(Mutation::Unchanged(result))
+                    } else if stale {
+                        Err(conflict())
+                    } else {
+                        Ok(Mutation::Save(entry, result))
+                    }
                 }
+                Err(_) if stale => Err(conflict()),
                 Err(e) if agent && e.code == Code::Full => Err(MemoryError {
                     code: Code::Full,
                     message: "Memory is full. Merge or delete entries before retrying.",
@@ -305,8 +316,11 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
             }
         })
         .await?;
-    invalidate(app);
-    revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
+    // Saves acknowledge the Git result admitted by the locked ownership check.
+    if matches!(op, Operation::Delete { .. }) {
+        revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
+    }
+    check(cancel)?;
     Ok(result)
 }
 

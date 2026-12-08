@@ -2828,6 +2828,7 @@
   "settings.servers.remove.tabs.many": "закрыв {count} открытых вкладок",
   "settings.servers.remove.tabs.one": "закрыв {count} открытую вкладку",
   "settings.servers.remove.tabs.other": "закрыв {count} открытой вкладки",
+  "settings.servers.saveConflict": "Сохранённые серверы изменились. Попробуйте сохранить ещё раз.",
   "settings.speech.apiKey.clearAction": "Удалить сохранённый ключ",
   "settings.speech.apiKey.clearPending": "Сохранённый API-ключ будет удалён после сохранения.",
   "settings.speech.apiKey.storedNote": "Оставьте поле пустым, чтобы сохранить ключ.",

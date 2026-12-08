@@ -4,7 +4,76 @@ use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
+fn session_receipts_keep_loading_as_long_as_the_server_has_a_cursor() {
+    use crate::files::test_http::Http;
+    use std::time::Duration;
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_fixture".into();
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.transcript_display.receipts.bind(backend);
+
+        assert!(!Receipts::poll(&mut s, true));
+        for page in 0..10 {
+            if page != 0 {
+                let expected = format!("page-{page}");
+                assert_eq!(
+                    s.transcript_display.receipts.entries[&None].next.as_deref(),
+                    Some(expected.as_str()),
+                );
+                s.transcript_display
+                    .receipts
+                    .start(&None, true, &s.reads, &s.wake);
+            }
+            let request = http.accept().await;
+            if page != 0 {
+                assert!(request.header.contains(&format!("cursor=page-{page}")));
+            }
+            let indexes = match page {
+                8 => 128..128, // A bounded scan may find no receipts for this scope.
+                9 => 128..129,
+                _ => page * 16..(page + 1) * 16,
+            };
+            let receipts = indexes
+                .map(|index| {
+                    json!({
+                        "requestId": format!("receipt-{index}"), "sessionId": "ses_fixture",
+                        "decision": "once", "origin": "native", "resources": [],
+                    })
+                })
+                .collect::<Vec<_>>();
+            request
+                .reply(
+                    200,
+                    json!({
+                        "receipts": receipts,
+                        "next": (page < 9).then(|| format!("page-{}", page + 1)),
+                    }),
+                )
+                .await;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while s.transcript_display.receipts.entries[&None].job.is_some() {
+                    Receipts::poll(&mut s, true);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+
+        let entry = &s.transcript_display.receipts.entries[&None];
+        assert_eq!(entry.receipt.len(), 129);
+        assert_eq!(entry.receipt.last().unwrap().request_id, "receipt-128");
+        assert_eq!(entry.next, None);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn hidden_tab_parks_receipt_reads_and_reconnect_refreshes_only_the_first_page() {
     use codenomad_client::transport::{Event, WorkspaceEvent};
     use std::time::Duration;
     use tokio::{
@@ -69,7 +138,6 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
             .unwrap();
             let entry = &s.transcript_display.receipts.entries[&None];
             assert_eq!(entry.receipt.len(), count);
-            assert_eq!(entry.pages, count);
         }
 
         crate::chat::events::poll_chat(&mut s, 8);
@@ -104,6 +172,20 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
             s.transcript_display.receipts.entries[&None].receipt.len(),
             2
         );
+        settle(&mut s, 1).await;
+        assert_eq!(
+            s.transcript_display.receipts.entries[&None].next.as_deref(),
+            Some("page-c")
+        );
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "reconnection must not follow the new cursor automatically"
+        );
+        s.transcript_display
+            .receipts
+            .start(&None, true, &s.reads, &s.wake);
         serve(&listener, Some("page-c"), Some("page-d")).await;
         settle(&mut s, 2).await;
         assert_eq!(
