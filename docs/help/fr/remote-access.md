@@ -18,7 +18,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
-3. Dans **Adresses accessibles**, repérez l’adresse HTTPS qu’utilisera l’autre appareil, par exemple une adresse du réseau local ou de Tailscale. Rune vérifie le certificat généré à partir du lien ou du QR code d’appairage. Le navigateur affiche un avertissement tant qu’un [TLS de confiance](#tls) n’est pas configuré pour cette adresse.
+3. Utilisez une adresse LAN ou Tailscale dans **Adresses accessibles**, ou [configurez un alias DNS](#upgrading). Pour une adresse directe avec certificat généré, Rune vérifie le certificat à partir du lien d’appairage ou du code QR. Les navigateurs et les alias configurés utilisent un [TLS de confiance](#tls).
 4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
 5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 
@@ -35,7 +35,7 @@ Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `loc
 | Autonome, les deux écoutes | `127.0.0.1` quel que soit `--host` | `--host` |
 | Backend de bureau natif | Son écoute HTTP reste sur `127.0.0.1`, y compris son écoute interne à l’hôte | `--host` quand HTTPS est activé |
 
-Une adresse LAN précise n’accepte pas nécessairement les connexions de boucle locale. `0.0.0.0` désigne toutes les interfaces IPv4 ; `::` est l’écoute générique double pile. Utilisez une adresse réellement accessible dans un navigateur, pas une adresse générique. Les identifiants de zone IPv6 ne sont pas pris en charge dans `--host`.
+Une adresse d’écoute HTTPS explicite doit être une adresse de bouclage, une IPv4 privée ou une IPv6 locale unique. Le serveur refuse les adresses publiques explicites. `0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute sur toutes les interfaces IPv6 et accepte IPv4 seulement si la configuration double pile réussit. Utilisez une adresse accessible dans le navigateur. Les identifiants de zone IPv6 ne sont pas pris en charge dans `--host`.
 
 Pour un serveur HTTPS autonome, configurez la [connexion locale](security.md#bootstrap) pour créer des liens d’appairage sur l’hôte. Pour un certificat généré, remplacez `192.0.2.10` par l’adresse annoncée qu’utilisera le client :
 
@@ -53,11 +53,11 @@ Ne supposez pas le port 9898 ou 9899 : les ports omis peuvent changer s’ils so
 
 ## Politique de l’administrateur {#administrator-policy}
 
-L’administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST` au niveau du système, puis redémarrer CodeNomad. Elle l’emporte sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**. Utilisez une adresse intranet pour l’appairage direct ou `127.0.0.1` pour limiter l’écoute directe à cet ordinateur. `CODENOMAD_REMOTE_CONTROL=disabled` bloque le tunnel et l’appairage.
+Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST` au niveau de la machine, suivi d’un redémarrage. Cette variable prime sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d'autres IP**. Utilisez une adresse intranet pour l’appairage HTTPS direct ou `127.0.0.1` pour l’accès local. `CODENOMAD_REMOTE_CONTROL=disabled` coupe le tunnel, bloque les nouveaux appairages et refuse les identifiants déjà appairés, y compris en HTTPS direct. Voir la [politique d’administration](remote-control.md#administrator-policy).
 
-## Origines autorisées {#upgrading}
+## Adresses HTTPS acceptées {#upgrading}
 
-Pour un alias DNS ou un proxy inverse, définissez `CODENOMAD_ALLOWED_ORIGINS` avec une liste d’origines HTTPS exactes séparées par des virgules (schéma, nom d’hôte et port s’il diffère du port par défaut), par exemple `https://code.example.test,https://vpn.example.test:8443`. Omettez les chemins, les identifiants et les caractères génériques. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil et [appairez en HTTPS direct](remote-control.md#direct-https).
+Pour un alias DNS ou un proxy inverse, définissez dans `CODENOMAD_ALLOWED_ORIGINS` des origines exactes séparées par des virgules, par exemple `https://code.example.test,https://vpn.example.test:8443`. Indiquez le schéma, l’hôte et le port s’il diffère du port par défaut ; omettez les chemins, identifiants et caractères génériques. Le serveur retire les blancs aux extrémités, ignore les entrées vides et refuse de démarrer si une entrée est invalide. Seules les entrées HTTPS étendent les origines acceptées en accès direct ; elles peuvent aussi servir d’adresses d’appairage si leur hôte n’est ni de bouclage ni non spécifié. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil et [appairez en HTTPS direct](remote-control.md#direct-https).
 
 Pour cet exemple avec un proxy sur le même hôte, le serveur doit déjà avoir un mot de passe. Avec un nouveau profil, effectuez d’abord la [configuration au premier démarrage sur l’hôte](security.md#bootstrap).
 
@@ -69,7 +69,7 @@ Le proxy doit présenter aux clients un certificat de confiance pour `code.examp
 
 Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
 
-Utilisez une connexion en boucle locale pour les opérations réservées à l’hôte : contenu SideCar (`/sidecars/`) et WebSockets, gestion du Contrôle à distance (`/api/remote-control/`), pont des plugins (`/api/opencode-plugin/`), proxys distants (`/api/remote-proxy/`), changement de mot de passe et initialisation par jeton. Le réglage **Ouvrir les SideCars en HTTPS** de l’hôte ouvre leur contenu et leurs WebSockets aux [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les origines de proxy configurées.
+Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), le pont des plugins (`/api/opencode-plugin/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https), y compris sur les alias configurés. Le tunnel bloque les deux.
 
 Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux et aux appareils appairés. Les aperçus web (`/previews/`) exigent un jeton de capacité valide et le réglage **Aperçus web** sur l’hôte. Pour gérer les serveurs, voir [Enregistrer un serveur distant](#saved-servers).
 
@@ -77,9 +77,9 @@ Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux e
 
 ### Fournir son propre certificat {#custom-certificates}
 
-1. Obtenez un certificat dont les noms alternatifs du sujet (SAN) couvrent le nom d’hôte ou l’IP réellement utilisés par les clients.
-2. Fournissez à la fois `--tls-key <path>` et `--tls-cert <path>` comme fichiers PEM. Ajoutez `--tls-ca <path>` si votre déploiement nécessite une chaîne/un ensemble d’AC.
-3. Redémarrez CodeNomad et vérifiez le certificat et l’adresse HTTPS affichée depuis l’appareil client.
+1. Utilisez un certificat dont les noms alternatifs du sujet (SAN) couvrent l’adresse ouverte par le navigateur : l’IP annoncée ou le nom d’hôte d’un [alias HTTPS configuré](#upgrading). Pour une IP de réseau local privé, utilisez l’[autorité locale générée](#generated-certificates) ou une autre autorité à laquelle le navigateur fait confiance.
+2. Fournissez `--tls-key <path>` et `--tls-cert <path>` sous forme de fichiers PEM. Ajoutez `--tls-ca <path>` si une chaîne de certification est nécessaire. Si un proxy inverse termine le TLS du navigateur, placez le certificat destiné au navigateur sur le proxy et configurez séparément le certificat du serveur pour la connexion HTTPS du proxy.
+3. Redémarrez CodeNomad, sélectionnez l’**Adresse HTTPS** correspondante pour l’appairage, puis ouvrez le lien dans un navigateur qui fait confiance au certificat de cette adresse.
 
 Les fichiers de certificat personnalisés sont lus au démarrage et jamais réécrits par CodeNomad. Vous gérez leur renouvellement et le redémarrage nécessaire au chargement des fichiers renouvelés. `--tlsSANs` configure les certificats générés ; il ne peut pas ajouter des noms à un certificat fourni. Protégez les clés privées et ne faites confiance qu’aux certificats dont vous avez vérifié l’identité d’hôte.
 
@@ -94,13 +94,15 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 | `tls/server-cert.pem` | Certificat serveur. |
 | `tls/server-key.pem` | Clé privée serveur ; ne jamais distribuer. |
 
-1. Ajoutez chaque nom DNS ou IP utilisé par les clients à la variable `CLI_TLS_SANS` (liste séparée par des virgules) dans l’environnement qui lance CodeNomad, ou passez `--tlsSANs "host.example.test,192.0.2.10"` au serveur autonome. L’écoute sur toutes les interfaces n’ajoute pas les adresses LAN annoncées au certificat.
+1. Avant de lancer CodeNomad, ajoutez les noms DNS ou IP utilisés pour joindre le serveur en TLS dans `CLI_TLS_SANS`, séparés par des virgules. Pour un serveur autonome, vous pouvez aussi passer `--tlsSANs "host.example.test,192.0.2.10"`. En cas d’écoute générique, incluez explicitement l’IP annoncée du LAN si les clients l’utilisent.
 2. Redémarrez le backend pour générer/revérifier le certificat.
 3. Vérifiez l’hôte/l’AC par un canal de confiance, puis importez **uniquement le certificat d’AC** dans chaque magasin de confiance client/navigateur voulu. Sinon, utilisez un certificat reconnu publiquement.
 
-Le certificat serveur généré dure 30 jours. Le démarrage le renouvelle à moins de trois jours de l’expiration, si des SAN requis manquent, s’il échoue aux contrôles ou si son fichier de clé privée manque. L’AC générée dure 365 jours et est remplacée lorsqu’elle expire, échoue aux contrôles ou que son fichier de clé privée manque ; cela réémet aussi le certificat serveur. Les clients doivent faire confiance à l’AC de remplacement. Aucun renouvellement continu n’a lieu dans le processus : prévoyez un redémarrage délibéré avant expiration pour les déploiements de longue durée.
+Pour appairer un navigateur, utilisez l’IP annoncée ou l’alias HTTPS configuré et vérifiez que le navigateur fait confiance au certificat qu’il reçoit. Pour un certificat généré sur une adresse directe du LAN ou de Tailscale, [appairez Rune à l’aide du lien ou du code QR](remote-control.md#direct-https) ; Rune vérifie le certificat avec l’empreinte du lien. Les alias configurés et les certificats fournis utilisent la vérification TLS standard.
 
-Si un client signale un avertissement de certificat, arrêtez-vous et vérifiez le nom d’hôte, les SAN, le magasin de confiance et l’expiration. Ne désactivez pas la vérification et ne faites pas du contournement des avertissements votre procédure de déploiement. Un HTTPS de confiance est aussi requis pour des fonctions de navigateur distant telles que [l’installation PWA et l’accès au microphone](mobile.md).
+Le certificat serveur généré dure 30 jours et est renouvelé au démarrage dans les trois jours avant expiration, si des SAN manquent, si les vérifications échouent ou si la clé manque. L’autorité dure 365 jours. Le serveur la remplace au démarrage si elle expire, si elle échoue aux vérifications ou si sa clé manque, et recrée alors le certificat serveur. Les navigateurs doivent faire confiance à la nouvelle autorité. Planifiez un redémarrage avant l’expiration.
+
+En cas d’alerte de certificat, vérifiez le nom d’hôte, les SAN, le magasin de confiance et l’expiration. Utilisez un HTTPS de confiance pour l’accès distant et le [microphone](mobile.md#secure-context).
 
 ## Enregistrer un serveur distant {#saved-servers}
 
@@ -122,6 +124,6 @@ Les projets locaux et distants partagent la même fenêtre. **Onglets récents**
 
 Dans **Paramètres → Serveurs**, **Ouvrir** sélectionne le serveur dans **Parcourir** et réutilise un onglet vide s’il y en a un.
 
-### `--connect-server` {#connect-server}
+### Se reconnecter à un serveur enregistré {#connect-server}
 
-`--connect-server <name-or-url>` ouvre une fenêtre distante séparée, quelle que soit la valeur de `multiBackend`. Utilisez un nom ou un identifiant enregistré, ou une URL HTTP(S). Une nouvelle URL est enregistrée sous son nom d’hôte. L’URL de lancement ne peut contenir ni nom d’utilisateur, ni mot de passe, ni code d’appairage. Voir le [tableau des arguments de lancement](desktop.md#desktop-cli) pour la syntaxe et le démarrage en fenêtre distante seule.
+Si l’appairage a expiré, collez un nouveau lien pour la même adresse dans le formulaire de connexion du serveur ou du projet.

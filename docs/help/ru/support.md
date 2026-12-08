@@ -8,7 +8,7 @@
 2. Выберите **Сообщить об ошибке** для открытия формы задачи GitHub.
 3. Проверьте предзаполненную информацию версии/клиента. Добавьте минимальное воспроизведение, ожидаемое поведение и фактический результат, затем отправьте через GitHub.
 
-Действие заполняет версии CodeNomad и OpenCode (включая работающую службу OpenCode, если её версия отличается от установленной), вашу операционную систему, тип клиента (с user agent браузера в веб-браузере) и операционную систему сервера. Оно не заполняет адреса слушателей, пути рабочего пространства, учётные данные или текст разговоров. Открытие формы не отправляет задачу.
+Действие заполняет версии CodeNomad и OpenCode (в том числе работающей службы, если она отличается), ОС и среду выполнения клиента, контекст окна, источник интерфейса, ОС и архитектуру сервера. В браузере также указывается user agent. Проверьте черновик перед отправкой на GitHub.
 
 Если нужна дополнительная диагностика, **Скопировать в буфер обмена** или **Скачать .txt** создаёт отдельный отчёт. Более полный отчёт может содержать локальные пути и сетевые адреса: проверьте и очистите перед прикреплением. Снимок экрана или фрагмент лога тоже может содержать секреты, даже если автоматический отчёт исключает секреты аутентификации.
 
@@ -29,16 +29,17 @@
 
 ## Сборка из исходников {#build-from-source}
 
-Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и версию Node.js, закреплённую в `.node-version` (для сценариев сборки бандлов и справки). На настольных хостах x86_64 и в Linux установите `nasm` для ассемблера AVIF; в Linux также требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
+В Windows установите Visual Studio Build Tools с инструментарием C++ MSVC. В macOS установите инструменты командной строки Xcode (`xcode-select --install`). Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и версию Node.js, закреплённую в `.node-version` (для сценариев сборки бандлов и справки). На настольных хостах x86_64 и в Linux установите `nasm` для ассемблера AVIF; в Linux также требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-Для браузерного бандла WebAssembly добавьте цель `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), установите версию `wasm-bindgen-cli`, закреплённую в `Cargo.lock`, выполните сборку с `--profile wasm-dist` и упакуйте результат командой `node scripts/rune/bundle-web.mjs`. Для Android добавьте `aarch64-linux-android`, настройте Android SDK/NDK, соберите библиотечный пример `android` с `--features android` и соберите APK с помощью `node scripts/rune/bundle-android.mjs`.
+Для упаковки следуйте полным командам BUILD.md для [WebAssembly](../../../BUILD.md#web--webassembly-bundle) или [Android APK](../../../BUILD.md#android-apk-arm64). Укажите абсолютный `CARGO_TARGET_DIR`; веб-скрипту нужен `--wasm`, а Android-скрипту — `--lib` и `--abi`.
 
 Нативная упаковка требует соответствующих целевых инструментов; предпочитайте сборку на целевой ОС.
 
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | Пакет / крейт | Ответственность |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Нативный настольный, WebAssembly- и Android-клиент: рабочее пространство, элементы управления и платформенные адаптеры. |
+| `packages/rune-app` (`codenomad-rune-app`) | Клиенты для компьютера, WebAssembly, Android и iOS, элементы управления и адаптеры. |
 | `packages/server-rs` (`codenomad-rs`) | Rust-сервер: управление рабочими пространствами/API/Git, подключение OpenCode, аутентификация, удалённое управление, события и речь. |
 | `crates/rune-theme-codenomad` | Токены темы, общие UI-компоненты, отображение Markdown/формул и каталоги локализации на десяти языках. |
 | `crates/codenomad-*` | Клиентский протокол (`codenomad-client`), среда скриптов PsychoScript (`codenomad-panel-script`), настольные веб-представления, хост-процесс, средство обновления, установщики и уведомления. |

@@ -5,14 +5,14 @@ Les aperçus iframe et les SideCars refusent les connexions aux adresses et port
 ## Ouvrir un navigateur de session {#session-browser}
 
 1. Dans la barre d’outils d’une conversation, choisissez **Ouvrir l'aperçu web**.
-2. Saisissez une **URL de l'aperçu** `http://` ou `https://` sans identifiants, puis choisissez **Ouvrir l'aperçu**. Utilisez la barre d’outils pour naviguer, actualiser et aller en arrière/en avant.
-3. Utilisez le bouton de fermeture de l’aperçu pour revenir au chat. Rouvrez-le dans le même onglet et la même conversation pour poursuivre.
+2. Dans la barre d’outils de l’aperçu, saisissez une adresse `http://` ou `https://` sans identifiants dans **URL de l'aperçu**, puis choisissez **Aller** ou appuyez sur Entrée. Utilisez **Retour**, **Suivant** et **Actualiser** dans la barre d’outils.
+3. Choisissez **Fermer l'aperçu** pour revenir à la conversation. Rouvrez l’aperçu dans le même onglet et la même conversation pour charger l’URL enregistrée.
 
 Les service workers restent désactivés dans les aperçus distants.
 
-Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l'ouvre dans l'aperçu web de cette session, sur tout client où les aperçus sont disponibles. Via Remote Control lorsque l'hôte garde les aperçus web désactivés, ou sur un client où les aperçus sont autrement indisponibles, ces liens conservent leur comportement normal dans le navigateur. Ctrl+clic (⌘-clic sur macOS) ou clic milieu ouvre le lien dans votre navigateur à la place.
+Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l’ouvre dans le navigateur système, où l’adresse désigne votre appareil. Pour l’afficher sur le serveur du projet, choisissez **Ouvrir l'aperçu web** et saisissez-y l’URL.
 
-L’aperçu natif conserve sa page lorsque vous revenez au chat ou que vous le déplacez dans la même fenêtre.
+Enregistrez tout travail sur la page, y compris les saisies de formulaire non envoyées, avant de fermer l’aperçu. La fermeture met fin à la page en cours ; déplacer un aperçu ancré avec **L’ouvrir ici** la maintient ouverte.
 
 Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l’aperçu pour détacher l’aperçu de la session dans une fenêtre flottante tout en gardant le chat visible dans la fenêtre principale. Choisissez à nouveau **Fenêtre flottante** ou le bouton d’aperçu dans l’en-tête de la conversation pour le rattacher ; fermer la fenêtre flottante ferme l’aperçu. Les agents peuvent utiliser l’aperçu même si la fenêtre flottante est réduite. **Mode commentaire** et le sélecteur **Taille du viewport** restent disponibles lorsque l’aperçu est rattaché.
 
@@ -20,11 +20,11 @@ Chaque onglet enregistre son choix chat/aperçu ; la session enregistre l’URL,
 
 L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter termine la page active. À la réouverture, l’adresse et l’historique reviennent, sans le travail non enregistré. Gardez les adresses internes privées.
 
-Les commandes d’aperçu s’affichent lorsque l’hôte et le serveur du projet distant confirment que les aperçus sont disponibles.
+**Ouvrir l'aperçu web** reste visible dans une conversation active. L’accès aux aperçus distants dépend de la politique de l’hôte.
 
 Sur ordinateur, les aperçus distants se comportent comme les aperçus locaux : menus contextuels, presse-papiers, glisser de liens et téléchargements fonctionnent, ainsi que l’impression et les dialogues de page sous Windows et Linux. Une adresse interne copiée depuis un lien ou imprimée avec une page ne s’ouvre que sur cet ordinateur, tant que l’aperçu est ouvert. Caméra, micro, position et notifications restent refusés. Enregistrez le travail de la page avant de fermer.
 
-Pour le Contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Désactiver l’interrupteur arrête les aperçus et leurs WebSockets ; le rechargement masque **Ouvrir l'aperçu web**. Se déconnecter ou révoquer un appareil appairé arrête ses aperçus et leurs WebSockets.
+Pour le contrôle à distance, **Aperçus web** est activé par défaut dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. Le désactiver bloque l’accès et met fin aux aperçus actifs et à leurs WebSockets. Le bouton **Ouvrir l'aperçu web** reste visible. Se déconnecter d’un navigateur appairé efface son cookie d’appareil et révoque l’accès aux aperçus pour cet appareil. Vous pouvez aussi couper l’accès de l’appareil avec [**Révoquer** sur l’hôte](remote-control.md#paired-devices).
 
 ## Connexions partagées et limites d’automatisation {#signins-automation}
 
@@ -34,11 +34,11 @@ Si le redémarrage est annulé, listez les fenêtres ouvertes avec `codenomad.in
 
 Les aperçus natifs partagent cookies, connexions et stockage de site entre projets/sessions dans le même moteur de bureau et périmètre profil/configuration, séparément du moteur de rendu de confiance CodeNomad. Se déconnecter d’un site dans un aperçu affecte les autres qui utilisent ce stockage. Documents, formulaires, stockage de session, historiques de navigation et rattachements d’automatisation appartiennent à chaque session.
 
-Chaque fenêtre de bureau peut contenir au plus un aperçu natif par session. Si un onglet dupliqué affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer dans la même fenêtre. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire permet de rouvrir l’aperçu ailleurs.
+Chaque fenêtre de bureau accepte au plus un aperçu natif par session. Si un onglet en double affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour retrouver l’aperçu ou **L’ouvrir ici** pour le déplacer vers cet onglet. Un aperçu ancré conserve la page en cours sans la recharger. Pour un aperçu flottant, l’ancienne vue se ferme et un nouvel aperçu ancré s’ouvre à l’adresse enregistrée. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire met fin à la page en cours et libère l’aperçu pour un autre onglet.
 
 Si plusieurs fenêtres ont un aperçu de la même session, l’automatisation privilégie d’abord une page disponible, puis un aperçu actif, puis la fenêtre qu’elle a utilisée en dernier.
 
-Tant que le projet est connecté dans l’application de bureau, ses agents peuvent ouvrir l’aperçu de leur session, y naviguer et en prendre un instantané avec les outils de navigateur d’OpenCode (2.4 ou ultérieur). L’aperçu conserve la même page quand vous changez de projet ou de conversation. Sous Windows, la saisie et la capture PNG fonctionnent aussi en arrière-plan ; si WebView2 refuse une opération sur un aperçu masqué, affichez l’aperçu et inspectez la page avant de réessayer. Dans un aperçu local, `localhost` désigne cet ordinateur, même si OpenCode tourne dans WSL.
+Tant que le projet est connecté dans l’application de bureau, ses agents peuvent ouvrir l’aperçu de leur session, y naviguer et en prendre un instantané avec les outils de navigateur d’OpenCode (2.4.2 ou ultérieur). L’aperçu conserve la même page quand vous changez de projet ou de conversation. Sous Windows, la saisie et la capture PNG fonctionnent aussi en arrière-plan ; si WebView2 refuse une opération sur un aperçu masqué, affichez l’aperçu et inspectez la page avant de réessayer. Dans un aperçu local, `localhost` désigne cet ordinateur, même si OpenCode tourne dans WSL. L’aperçu d’un projet distant enregistré passe par le serveur de ce projet : `localhost` y désigne le serveur distant.
 
 L’agent prend un instantané avant d’agir sur l’aperçu ou de le capturer. Si l’aperçu change, la commande s’arrête au lieu de viser un autre aperçu.
 
@@ -47,32 +47,30 @@ Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aper�
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
 | Bureau Windows | Aperçu intégré WebView2 ; téléchargements, dialogues et impression | Ouverture, navigation, instantané, saisie native, capture PNG et envoi de fichiers via un champ. JavaScript (`browser.evaluate`) est disponible dans les aperçus directs. | Émulation d’identité Android/Chromium, tactile et densité de pixels |
-| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation, instantané et sélection par script. Pas d’entrée native à la souris ou au clavier, de capture PNG, d’envoi de fichiers ni d’évaluation JavaScript. | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
+| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux, fenêtre X11 requise) ; téléchargements ; dialogues et impression sous Linux | Ouverture, navigation, instantané et sélection par script. Pas d’entrée native à la souris ou au clavier, de capture PNG, d’envoi de fichiers ni d’évaluation JavaScript. | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
 | Application Android | Aperçu intégré Android WebView | Aucune cible locale de bureau | S’adapte à la zone d’aperçu disponible |
 | Navigateur web / vue distante | Iframe de repli | Aucune cible locale de bureau | Dimensions seules |
 
 Activez le **Mode commentaire** dans la barre d’outils de l’aperçu (disponible dans les aperçus de bureau et web), sélectionnez un élément sur la page, saisissez votre note, puis choisissez **Ajouter le commentaire** pour l’insérer dans le brouillon de la conversation. Pour les sites bloquant l’iframe dans une vue navigateur, ouvrez-les dans un navigateur externe.
 
-Les liens et scripts qui ouvrent une nouvelle fenêtre l’ouvrent dans le navigateur du système. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans votre dossier de téléchargements, sans écraser de fichier ni s’ouvrir automatiquement. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Sous Windows et Linux, les aperçus gèrent les dialogues de page `alert`, `confirm` et `prompt` ainsi que l’impression.
+Les nouvelles fenêtres autorisées par l’aperçu s’ouvrent dans le navigateur système. Sous Windows, l’ouverture exige une action de l’utilisateur. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Sur ordinateur, les téléchargements vont dans le dossier de téléchargements, conservent les fichiers existants et s’ouvrent manuellement. Sur Android, les aperçus distants bloquent les téléchargements ; un aperçu sans restriction confie les URL admissibles au système. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Sous Windows et Linux, les aperçus gèrent les dialogues de page `alert`, `confirm` et `prompt` ainsi que l’impression.
 
 Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeNomad qui l’héberge.
 
 ## Choisir parmi six modèles de zone d’affichage {#templates}
 
 1. Ouvrez le déclencheur compact **Taille du viewport** dans la barre d’outils de l’aperçu (affiché sous la forme d’une icône d’appareil et d’un chevron).
-2. Sélectionnez un préréglage dans la liste au pointeur ou avec les flèches et Entrée (`Escape` ferme la liste et rend le focus au déclencheur). Utilisez directement les préréglages portrait et paysage ; aucune commande de rotation séparée.
+2. Sélectionnez un préréglage au pointeur ou avec les flèches et Entrée (`Escape` ferme la liste et rend le focus au sélecteur). Choisissez le préréglage portrait ou paysage selon l’orientation voulue.
 3. Sur les aperçus de bureau, attendez-vous à un rechargement lors de l’entrée, du changement ou de la sortie de l’émulation mobile.
 
-| Modèle | Zone d’affichage CSS |
-| --- | --- |
-| Zone adaptative | Espace d’aperçu disponible |
-| Zone de bureau | 1440 × 900 |
-| Zone de tablette | 768 × 1024 |
-| Tablette paysage | 1024 × 768 |
-| Zone mobile | 390 × 844 |
-| Mobile paysage | 844 × 390 |
+- **Viewport responsive** utilise l’espace d’aperçu disponible.
+- **Viewport bureau (1440 x 900)**
+- **Viewport tablette (768 x 1024)**
+- **Tablette paysage (1024 x 768)**
+- **Viewport mobile (390 x 844)**
+- **Mobile paysage (844 x 390)**
 
-Sur Windows, les préréglages mobiles définissent identité Android/Chromium, orientation, tactile et densité de pixels (DPR 2,75) sur l’aperçu détenu uniquement, avec rechargement à l’entrée, au changement ou à la sortie de l’émulation mobile. Sur macOS et Linux, les préréglages mobiles appliquent une identité mobile WebKit et ajustent les viewports CSS indépendamment du zoom de l’application, avec rechargement à l’entrée ou à la sortie de l’émulation mobile ; les limites natives de densité et de saisie s’appliquent. Dans l’iframe de repli d’un navigateur web, les préréglages redimensionnent uniquement les dimensions. Ces profils servent de références de disposition ; claviers téléphoniques, barres système et réglages de texte mobile restent hors périmètre. Enregistrez le travail de page avant de changer de préréglage, car un rechargement peut perdre l’état non envoyé.
+Sous Windows, les préréglages mobiles appliquent à l’aperçu son identité Android/Chromium, l’orientation, le tactile et une densité DPR de 2,75. Sous macOS et Linux, ils appliquent l’identité mobile WebKit et ajustent la zone CSS indépendamment du zoom de l’application, avec les limites natives de densité et de saisie. Sur les trois systèmes, la page se recharge à l’activation, au changement ou à la désactivation de l’émulation mobile. Dans l’iframe du navigateur, seules les dimensions changent. Ces préréglages donnent des repères de mise en page, indépendamment du clavier, des barres système et des réglages de texte du mobile. Enregistrez le travail dans la page avant de changer de préréglage.
 
 ## Enregistrer un SideCar {#register-sidecar}
 
@@ -86,19 +84,19 @@ Un SideCar en cours d’exécution reste dans **Onglets récents** après la fer
 | Choix | Effet exact |
 | --- | --- |
 | HTTPS (défaut du formulaire) | CodeNomad se connecte à l’amont via `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad se connecte à l’amont via `http://127.0.0.1:<port>`. Cela ne change pas le TLS de la connexion publique CodeNomad. |
+| HTTP | CodeNomad joint le service sur `http://127.0.0.1:<port>`. La connexion publique de CodeNomad conserve son propre réglage TLS. |
 | Retirer le préfixe (défaut) | `/sidecars/<id>/path` est transmis à l’amont comme `/path`. |
 | Conserver le préfixe | `/sidecars/<id>/path` est transmis à l’amont inchangé. Configurez le chemin de base du service pour correspondre. |
 
 L’enregistrement est une configuration serveur partagée par ses clients ; il n’installe ni ne démarre le service. Le port est sur l’hôte du backend, pas votre portable ou téléphone. Retirer l’enregistrement n’arrête pas le processus lancé séparément. Fermer son onglet ne l’arrête pas non plus.
 
-Si le service est inaccessible, vérifiez le processus et le port sur le backend. Si HTML charge mais pas les ressources/WebSockets, vérifiez le chemin de base et le mode de préfixe. Recréez un enregistrement erroné avec les paramètres voulus ; n’exposez pas l’amont publiquement pour contourner une erreur de proxy. Les applications SideCar peuvent exposer un terminal ou des fichiers avec l’autorité du compte serveur ; faites confiance à leurs utilisateurs et configuration.
+Si le service est inaccessible, vérifiez le processus et le port sur le serveur. Si le HTML se charge mais que les ressources ou les WebSockets échouent, vérifiez le chemin de base de l’outil et le mode de préfixe. Dans **Paramètres → SideCars**, choisissez **Modifier** sur la ligne du SideCar existant pour corriger son enregistrement. Laissez le service en amont à l’écoute sur le bouclage. Les applications SideCar peuvent exposer un terminal ou des fichiers avec les droits du compte serveur ; assurez-vous de pouvoir faire confiance à leurs utilisateurs et à leur configuration.
 
 Un SideCar est une extension de confiance de CodeNomad, pas un aperçu en bac à sable : sa page s’exécute avec l’origine même de CodeNomad, si bien que ses scripts peuvent utiliser CodeNomad avec votre accès connecté. N’enregistrez que des services dont vous jugez le code fiable. CodeNomad ne transmet pas ses propres cookies de connexion au service, tandis que les cookies propres au service sont conservés.
 
-Par défaut, le contenu SideCar (`/sidecars/`) et ses WebSockets exigent une connexion en boucle locale sur l’hôte. Pour les ouvrir depuis d’autres appareils, activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte et utilisez un [navigateur appairé en HTTPS direct](remote-control.md#direct-https). L’enregistrement via `/api/sidecars` est accessible aux appareils appairés et aux clients LAN directs authentifiés. Le contenu des aperçus actifs (`/previews/`) est accessible directement depuis le LAN avec un jeton de capacité valide ; les aperçus web du [Contrôle à distance](remote-control.md#remote-surface) restent accessibles avec leur jeton de capacité lorsqu’ils sont activés.
+Par défaut, les pages SideCar (`/sidecars/`) et leurs WebSockets passent par le bouclage de l’hôte. Pour les ouvrir depuis un autre appareil, activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte et utilisez un [navigateur appairé en HTTPS direct](remote-control.md#direct-https). Le [tunnel de contrôle à distance](remote-control.md#remote-surface) bloque ces pages et WebSockets. Les appareils appairés gardent accès à l’API d’enregistrement (`/api/sidecars`). Les aperçus web (`/previews/`) utilisent leurs propres jetons d’accès et restent disponibles tant qu’ils sont activés.
 
-Quand vous parcourez un serveur enregistré dans un onglet vide, **Parcourir** liste ses SideCars et actualise automatiquement leur état. Vous pouvez ouvrir un SideCar dès qu’il est en cours d’exécution. Il s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Son onglet n'est pas restauré après un redémarrage.
+Quand vous parcourez un serveur enregistré dans un onglet vide, **Parcourir** liste ses SideCars et actualise automatiquement leur état. Vous pouvez ouvrir un SideCar dès qu’il est en cours d’exécution. Il s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Rouvrez le SideCar depuis **Parcourir** après le redémarrage.
 
 ## Recette OpenVSCode Server {#openvscode}
 

@@ -18,7 +18,7 @@
 
 1. 在主机打开**设置 → 远程访问**，展开**直接访问（局域网，高级）**。
 2. 在**监听模式**下开启**允许其他 IP 连接**并选择**确认**，然后关闭该配置的所有窗口，再重新打开 CodeNomad。
-3. 在 **可访问地址** 下确认另一台设备将使用的 HTTPS 地址，例如局域网或 Tailscale 地址。Rune 通过配对链接或二维码验证生成的证书。如果没有为该地址[配置受信任的 TLS](#tls)，浏览器会显示证书警告。
+3. 使用 **可访问地址** 中的局域网或 Tailscale 地址，或[配置 DNS 别名](#upgrading)。对于使用生成证书的直连地址，Rune 会通过配对链接或二维码验证证书。浏览器和已配置的别名使用[受信任的 TLS](#tls)。
 4. 在 **远程控制** → **HTTPS 直接配对** 中，从 **HTTPS 地址** 选择该地址，然后选择 **创建 HTTPS 配对链接**。在 **连接其他设备** 下扫描配对二维码，或在另一台设备上打开一次性链接。隧道可以保持停止。
 5. 通过同一已配对浏览器重连时，打开原 HTTPS 地址。在 **可访问地址** 下，**显示二维码** 可显示地址供扫描，其中不含配对码。
 
@@ -35,7 +35,7 @@
 | 独立，双监听器 | `127.0.0.1`，不受 `--host` 影响 | `--host` |
 | 原生桌面后端 | HTTP 监听器始终在 `127.0.0.1`，包括宿主内部监听器 | 启用 HTTPS 时为 `--host` |
 
-具体局域网地址不一定接受回环连接。`0.0.0.0` 表示所有 IPv4 接口；`::` 是双栈通配监听器。浏览器中使用实际可达地址，不要使用通配地址。`--host` 不支持 IPv6 区域标识符。
+显式指定的 HTTPS 绑定地址必须是回环地址、私有 IPv4 或唯一本地 IPv6 地址。服务器拒绝显式指定的公网地址。`0.0.0.0` 监听所有 IPv4 接口；`::` 监听所有 IPv6 接口，仅在双栈设置成功时才接受 IPv4。请在浏览器中使用可访问的地址。`--host` 不支持 IPv6 区域标识符。
 
 对于独立 HTTPS 服务器，先设置[本机登录](security.md#bootstrap)，以便在主机上创建链接。如果使用生成的证书，请将 `192.0.2.10` 替换为客户端将使用的服务器公布地址：
 
@@ -53,11 +53,11 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 管理员策略 {#administrator-policy}
 
-管理员可在整个系统范围内设置 `CODENOMAD_LOCKED_HOST`，重启 CodeNomad 后固定监听地址。它优先于 `--host`、`CLI_HOST` 和 **允许其他 IP 连接**。使用内网地址可在网络中直接配对设备，使用 `127.0.0.1` 可将直接监听限制在本机。`CODENOMAD_REMOTE_CONTROL=disabled` 会禁用隧道和设备配对。
+管理员可在系统范围设置 `CODENOMAD_LOCKED_HOST` 并重启 CodeNomad，以固定监听地址。它优先于 `--host`、`CLI_HOST` 和 **允许其他 IP 连接**。使用内部网络地址进行直接 HTTPS 配对，或使用 `127.0.0.1` 仅限本地访问。`CODENOMAD_REMOTE_CONTROL=disabled` 会关闭隧道，阻止新配对和已有设备凭据，也适用于直接 HTTPS。参阅[管理员策略](remote-control.md#administrator-policy)。
 
-## 允许的来源 {#upgrading}
+## 接受的 HTTPS 地址 {#upgrading}
 
-如需使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为用逗号分隔的精确 HTTPS 来源（协议、主机名和非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。不要包含路径、凭据或通配符。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
 
 以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
 
@@ -69,7 +69,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
 
-仅限主机的操作需要回环连接：SideCar 内容（`/sidecars/`）及 WebSocket、远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程代理（`/api/remote-proxy/`）、密码更改和令牌初始化。主机的**通过 HTTPS 打开 SideCars**设置会向[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)开放 SideCar 内容及 WebSocket，已配置的代理来源也适用。
+远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程窗口代理（`/api/remote-proxy/`）、更改密码和令牌初始化均使用主机回环连接。SideCar 页面（`/sidecars/`）和 WebSocket 默认也使用回环连接。若要在[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)中使用两者（含已配置的别名），请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**。隧道会阻止两者。
 
 `/api/sidecars` 注册 API 可供本地客户端和已配对设备使用。访问网页预览内容（`/previews/`）需要有效的能力令牌，且主机已开启**网页预览**。有关服务器管理，请参阅[保存远程服务器](#saved-servers)。
 
@@ -77,9 +77,9 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 ### 提供自己的证书 {#custom-certificates}
 
-1. 获取证书，其主体备用名称（SAN）须覆盖客户端实际使用的主机名或 IP。
-2. 同时提供 PEM 格式的 `--tls-key <path>` 和 `--tls-cert <path>`。部署需要 CA 链/证书包时，添加 `--tls-ca <path>`。
-3. 重启 CodeNomad，从客户端设备验证证书及打印的 HTTPS 地址。
+1. 请使用主题备用名称（SAN）覆盖浏览器所打开地址的证书：公布的 IP，或[已配置 HTTPS 别名](#upgrading)的主机名。对于私有局域网 IP，请使用[生成的本地 CA](#generated-certificates)，或浏览器信任的其他 CA。
+2. 同时提供 PEM 格式的 `--tls-key <path>` 和 `--tls-cert <path>`。如需证书链，请加上 `--tls-ca <path>`。如果反向代理终止浏览器的 TLS 连接，请将浏览器看到的证书部署在代理上，并为代理到后端的 HTTPS 连接单独配置后端证书。
+3. 重启 CodeNomad，选择用于配对的 **HTTPS 地址**，然后在信任该地址证书的浏览器中打开链接。
 
 自定义证书文件在启动时读取，CodeNomad 绝不重写。续期及加载续期文件所需重启由你负责。`--tlsSANs` 配置生成的证书，无法为提供的证书添加名称。保护私钥，只信任已验证主机身份的证书。
 
@@ -94,13 +94,15 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 | `tls/server-cert.pem` | 服务器证书。 |
 | `tls/server-key.pem` | 服务器私钥；绝不分发。 |
 
-1. 在启动 CodeNomad 的环境中，将客户端使用的 DNS 名称或 IP 以逗号分隔填入 `CLI_TLS_SANS`，或向独立服务器传入 `--tlsSANs "host.example.test,192.0.2.10"`。通配地址监听不会将服务器公布的局域网地址加入证书。
+1. 启动 CodeNomad 前，请将通过 TLS 访问后端时使用的 DNS 名称或 IP 地址，以逗号分隔加入 `CLI_TLS_SANS`；也可向独立服务器传入 `--tlsSANs "host.example.test,192.0.2.10"`。若使用通配监听器且客户端将使用公布的局域网 IP，请显式加入该 IP。
 2. 重启后端以生成/重新检查证书。
 3. 通过可信渠道验证主机/CA，然后向每个目标客户端/浏览器信任库导入**仅 CA 证书**。也可使用公开受信任的证书。
 
-生成的服务器证书有效 30 天。启动时会在距离过期三天内、缺少必需 SAN、证书检查失败或私钥文件缺失时续期。生成的 CA 有效 365 天，会在过期、证书检查失败或私钥文件缺失时替换；替换也会重新签发服务器证书。客户端必须信任替换 CA。进程内不会持续续期：长期运行部署请在过期前安排明确重启。
+配对浏览器时，请使用公布的 IP 或已配置的 HTTPS 别名，并确保浏览器信任收到的证书。对于使用生成证书的直连局域网或 Tailscale 地址，请[通过链接或二维码配对 Rune](remote-control.md#direct-https)；Rune 会使用链接中的指纹验证证书。已配置的别名和自行提供的证书使用标准 TLS 信任验证。
 
-客户端报告证书警告时，请停止并检查主机名、SAN、信任库和有效期。不要禁用验证，也不要将点击绕过警告作为部署流程。远程浏览器功能，如 [PWA 安装和麦克风访问](mobile.md)，也要求可信 HTTPS。
+生成的服务器证书有效期为 30 天。启动时若距离到期不足三天、缺少所需 SAN、验证失败或私钥缺失，则会续订证书。CA 有效期为 365 天；若过期、验证失败或缺少私钥，启动时会替换 CA 并重新签发服务器证书。浏览器必须信任替换后的 CA。请安排在到期前重启。
+
+出现证书警告时，请检查主机名、SAN、信任存储和有效期。远程浏览器访问及[麦克风访问](mobile.md#secure-context)请使用受信任的 HTTPS。
 
 ## 保存远程服务器 {#saved-servers}
 
@@ -122,6 +124,6 @@ CodeNomad 主机需要安装 OpenSSH，且目标端必须已运行 CodeNomad。�
 
 在 **设置 → 服务器** 中，**打开** 会在 **浏览** 中选中服务器。如果已有空白标签页，就复用其中一个。
 
-### `--connect-server` {#connect-server}
+### 重新连接已保存的服务器 {#connect-server}
 
-`--connect-server <name-or-url>` 会打开独立的远程窗口，不受 `multiBackend` 设置影响。可使用已保存的名称、ID 或 HTTP(S) URL。新 URL 以主机名保存。启动 URL 不能包含用户名、密码或配对码。语法及仅打开远程窗口的方式请参阅[桌面启动参数表](desktop.md#desktop-cli)。
+若配对过期，请将同一地址的新链接粘贴到服务器或项目行的连接表单。

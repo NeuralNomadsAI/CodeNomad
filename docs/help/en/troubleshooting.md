@@ -4,7 +4,7 @@
 
 ### macOS quarantine {#macos-quarantine}
 
-CodeNomad's macOS releases are not notarized by Apple, so macOS can block the first launch of a downloaded copy, even one you verified from the official repository: it can report **"CodeNomad" Not Opened** (Apple could not verify that it is free of malware), or that the application is damaged.
+macOS can block the first launch of a downloaded build under quarantine, for example when it lacks Apple notarization. Verify the archive against the official release before allowing it to run.
 
 1. Check the download's origin and the installed app path.
 2. If the app is installed at `/Applications/CodeNomad Rune.app`, remove its quarantine attribute:
@@ -25,13 +25,13 @@ If the AppImage cannot mount because FUSE is unavailable, use extraction-and-run
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-The desktop app (`codenomad-rune`) renders its interface on the GPU with `wgpu` (Vulkan/OpenGL). If the window fails to open or renders blank on a Linux host without working Vulkan drivers, install Vulkan/Mesa drivers (`libvulkan1`, `mesa-vulkan-drivers`) or force a fallback backend when launching from a terminal:
+If the Linux window fails to open or renders blank, check the graphics drivers. On Debian or Ubuntu, install the Vulkan loader and Mesa drivers (`libvulkan1`, `mesa-vulkan-drivers`) as appropriate for the host. To diagnose GPU startup on Linux, launch with Rune's CPU-first override:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-On headless or virtualized systems without hardware GPU acceleration, you can combine OpenGL with Mesa software rendering (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). If the local `codenomad-rs` backend fails to start alongside `codenomad-rune`, run the AppImage from a terminal to read startup errors and verify that the binary matches your system's architecture and glibc version.
+This keeps eligible opaque windows on the CPU renderer until a frame needs a GPU-only feature. Transparent windows can still use the GPU. If the local `codenomad-rs` backend fails to start, launch the AppImage from a terminal to read startup errors and check that the binary matches the host's architecture and glibc version.
 
 ## Git and workspace availability {#git-and-workspaces}
 
@@ -45,13 +45,13 @@ If an owned worktree or conversation placement cannot be verified, open its phys
 
 ## OpenCode runtime and WSL {#opencode-runtime}
 
-In a launch-error dialog, choose **Open OpenCode Settings** to check the executable and version; for environment overrides, switch to **Advanced → Environment Variables**.
+For environment overrides, use **Advanced → Environment Variables**.
 
-1. Open **Preferences → OpenCode** and check the **OpenCode version** card (installed version and running service status), then the selected executable under **OpenCode Binary**.
+1. Open **Settings → OpenCode** and check the **OpenCode version** card (installed version and running service status), then the selected executable under **OpenCode Binary**.
 2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.4.2**; recommended/qualified version: **2.4.5**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
 
-**Restart OpenCode service** is available under **Troubleshooting** and requires confirmation. It interrupts active work in every connected client, but retains session history. Configuration reload is a separate action: it keeps the process but rebuilds loaded Locations and cancels pending questions/permissions. Neither is a harmless refresh.
+**Restart OpenCode service** is available under **Troubleshooting** and requires confirmation. It interrupts active work in every connected client and retains session history. Configuration reload keeps the process running, rebuilds loaded Locations and cancels pending questions and permissions. Plan to interrupt work before using either control.
 
 For a WSL executable, confirm the intended distribution and Windows localhost forwarding. Service lifecycle runs inside Linux; CodeNomad must still reach its loopback endpoint from Windows. Never edit the service registration/database or signal guessed Linux process IDs from Windows.
 
@@ -59,18 +59,17 @@ For a WSL executable, confirm the intended distribution and Windows localhost fo
 
 | Symptom | Safe check and recovery |
 | --- | --- |
-| **Sign in to CodeNomad again** | On the host's loopback connection, keep the page open, enter the server username/password and select **Sign in**. Recovery keeps drafts and does not replay the failed action. |
+| **Sign in to CodeNomad again** | On the loopback HTTP listener, enter the server username/password and choose **Sign in**. On a paired connection, [pair again](remote-control.md#re-pair). Leave the page open to keep drafts. |
 | Server unreachable | Verify the backend is running and use its printed address/actual port. |
-| Certificate name/trust error | Check the actual hostname/IP against certificate SANs and install the intended CA trust or a valid server certificate. Do not disable TLS verification. |
-| Direct connection refused | Check HTTPS binding, firewall and routing. |
+| Certificate name/trust error | In a browser, check the IP or hostname against the certificate’s SANs and trust the issuing CA. In Rune, if a pinned generated certificate changes, pair again with a fresh link. See [Generated local CA](remote-access.md#generated-certificates). |
+| Direct connection refused | Check effective HTTP/HTTPS binding, firewall and routing. |
 
 Runtime passwords must be supplied on every backend start; a password saved through settings persists. See [security](security.md), [TLS/binding rules](remote-access.md) and [server reference](server.md).
 
 ## Remote Control pairing {#pairing}
 
-1. On the host, create a fresh link for the original connection: [Remote Control](remote-control.md#start-and-pair) or [direct HTTPS](remote-control.md#direct-https).
-2. Scan its QR code or open the link on the intended device before it expires.
-3. If the client shows **Pair this device again**, select **Check connection** after pairing.
+1. On the host, create a fresh link for the original connection: [Remote Control](remote-control.md#start-and-pair) or [direct HTTPS](remote-control.md#direct-https). Scan its QR code or open the link on the intended device before it expires.
+2. If the client shows **Pair this device again**, select **Check connection** after pairing.
 
 Pairing links are single-use and short-lived. Revoked or inactivity-expired device credentials require re-pairing. Closing the last desktop window stops its backend and therefore Remote Control; an enabled service resumes at the next application launch. See [Remote Control](remote-control.md) for unavailable host-only surfaces and revocation.
 
@@ -90,8 +89,8 @@ For cancelled or partial cleanup, read its progress/receipts before starting ano
 
 ## Logs and safe diagnostics {#diagnostics}
 
-1. Open **Settings → OpenCode → View OpenCode logs**. This reads the selected execution host’s global `opencode.log`, located with `opencode debug paths log`. It shows at most the last 128 KiB; **Refresh** rereads the file.
-2. In **Preferences → OpenCode**, choose the intended **Default log level** only when more detail is needed. For a standalone `codenomad-rs` backend, capture its terminal or service-manager output (`stdout`/`stderr`); see the [server CLI reference](server.md#cli-reference).
+1. On the host, open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
+2. Open **OpenCode Log Level** in **Settings → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 
 Logging detail can expose paths, output and application data. Redact credentials, pairing links, network addresses, private paths and conversation content before sharing logs/captures. The full diagnostic report includes paths/addresses; the prefilled bug form deliberately excludes them. See [Report a bug](support.md#report-a-bug).
