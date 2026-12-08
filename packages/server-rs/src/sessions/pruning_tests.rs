@@ -62,6 +62,9 @@ struct NativeMock {
     session_title: String,
     session_permissions: Value,
     session_created: u64,
+    location_status: Status,
+    location_override: Option<Value>,
+    linked_project_id: Option<String>,
     last_session_path: Option<String>,
     /// When set, switches `session_dir` on the N-th `GET /api/session/:id` call (1-based).
     move_on_get: Option<(usize, String)>,
@@ -97,6 +100,9 @@ impl NativeMock {
             session_title: "Ordinary".into(),
             session_permissions: json!([]),
             session_created: 1_720_000_000_000,
+            location_status: Status::OK,
+            location_override: None,
+            linked_project_id: None,
             last_session_path: None,
             move_on_get: None,
             on_session_get: None,
@@ -144,11 +150,31 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         return Json(json!([])).into_response();
     }
     if method == Method::GET && path == "/api/location" {
-        let root = mock.lock().unwrap().workspace_root.clone();
+        let (root, linked, status, override_body, linked_project_id) = {
+            let g = mock.lock().unwrap();
+            (
+                g.workspace_root.clone(),
+                g.linked_dir.clone(),
+                g.location_status,
+                g.location_override.clone(),
+                g.linked_project_id.clone(),
+            )
+        };
+        if !status.is_success() {
+            return (status, Json(json!({ "error": "location failed" }))).into_response();
+        }
+        if let Some(body) = override_body {
+            return Json(body).into_response();
+        }
         let dir = if dir_param.is_empty() { root.clone() } else { dir_param };
+        let project_id = if linked.as_deref() == Some(dir.as_str()) {
+            linked_project_id.unwrap_or_else(|| "prj_1".into())
+        } else {
+            "prj_1".into()
+        };
         return Json(json!({
             "directory": dir,
-            "project": { "id": "prj_1", "directory": root, "canonical": root }
+            "project": { "id": project_id, "directory": root, "canonical": root }
         }))
         .into_response();
     }
@@ -1637,11 +1663,8 @@ async fn remote_control_origin_csrf_method_and_local_auth_guards() {
 #[tokio::test]
 async fn images_conversation_open_and_new_confirm_supervised_root_ownership() {
     let h = Harness::new(true).await;
-    fs::write(
-        &h.app.settings.location.config,
-        "ui:\n  settings:\n    newConversationPermissions: supervised\n",
-    )
-    .unwrap();
+    fs::write(&h.app.settings.location.config, "ui:\n  settings:\n    newConversationPermissions: supervised\n")
+        .unwrap();
     let ws = h.app.workspace(&h.workspace_id).unwrap();
     let ep = h.app.native.endpoint().unwrap();
 
@@ -1673,12 +1696,7 @@ async fn images_conversation_open_and_new_confirm_supervised_root_ownership() {
     let (_, stored) = blocks.iter().next().unwrap();
     assert_eq!(stored["target"]["id"], "ses_design_new");
 
-    let mode_res = h
-        .client
-        .get(h.url("/sessions/ses_design_new/permission-mode"))
-        .send()
-        .await
-        .unwrap();
+    let mode_res = h.client.get(h.url("/sessions/ses_design_new/permission-mode")).send().await.unwrap();
     assert_eq!(mode_res.status(), Status::OK);
     assert_eq!(mode_res.json::<Value>().await.unwrap(), json!({ "mode": "supervised" }));
 
@@ -1708,4 +1726,150 @@ async fn images_conversation_open_and_new_confirm_supervised_root_ownership() {
         1,
         "reopening an existing conversation must not add a new ownership record"
     );
+
+    // 3. Failure paths: /api/location failure, non-local workspaceID, mismatched directory, or
+    //    foreign project canonical must fail BEFORE dispatching imagesConversation RPC.
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.calls.clear();
+        g.location_status = Status::INTERNAL_SERVER_ERROR;
+    }
+    assert!(
+        super::panel_method(
+            &h.app,
+            &ws,
+            &ep,
+            None,
+            "imagesConversation",
+            &json!({ "mode": "new", "title": "Design" }),
+            64 * 1024,
+            Duration::from_secs(5),
+        )
+        .await
+        .is_err()
+    );
+    assert!(h.mock.lock().unwrap().calls.is_empty(), "failed /api/location must abort before RPC");
+
+    let ws_str = h.workspace_dir.to_string_lossy().into_owned();
+    let foreign_dir = h.dir.0.join("foreign").to_string_lossy().into_owned();
+    for bad_location in [
+        json!({
+            "directory": ws_str,
+            "workspaceID": "ws_remote",
+            "project": { "id": "prj_1", "directory": ws_str, "canonical": ws_str }
+        }),
+        json!({
+            "directory": foreign_dir,
+            "project": { "id": "prj_1", "directory": ws_str, "canonical": ws_str }
+        }),
+        json!({
+            "directory": ws_str,
+            "project": { "id": "prj_foreign", "directory": foreign_dir, "canonical": foreign_dir }
+        }),
+    ] {
+        {
+            let mut g = h.mock.lock().unwrap();
+            g.calls.clear();
+            g.location_status = Status::OK;
+            g.location_override = Some(bad_location);
+        }
+        assert!(
+            super::panel_method(
+                &h.app,
+                &ws,
+                &ep,
+                None,
+                "imagesConversation",
+                &json!({ "mode": "new", "title": "Design" }),
+                64 * 1024,
+                Duration::from_secs(5),
+            )
+            .await
+            .is_err()
+        );
+        assert!(h.mock.lock().unwrap().calls.is_empty(), "rejected /api/location must abort before RPC");
+    }
+    h.mock.lock().unwrap().location_override = None;
+
+    // 4. Linked Git worktree: mismatched project id fails before RPC; matching project confirms
+    //    Supervised root ownership at the linked worktree directory.
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&h.workspace_dir).status().unwrap().success());
+    assert!(
+        Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@e",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ])
+            .current_dir(&h.workspace_dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let linked_raw = h.dir.0.join("linked-images-wt");
+    assert!(
+        Command::new("git")
+            .args(["worktree", "add", "-q", "-b", "images-wt", linked_raw.to_str().unwrap()])
+            .current_dir(&h.workspace_dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let linked_dir = dunce::canonicalize(&linked_raw).unwrap();
+    let linked_str = linked_dir.to_string_lossy().into_owned();
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.calls.clear();
+        g.linked_dir = Some(linked_str.clone());
+        g.session_dir = linked_str.clone();
+        g.linked_project_id = Some("prj_other".into());
+        g.rpc_output = Some(json!({ "status": "found", "sessionID": "ses_design_linked", "created": true }));
+    }
+    assert!(
+        super::panel_method(
+            &h.app,
+            &ws,
+            &ep,
+            Some("ses_linked_ctx"),
+            "imagesConversation",
+            &json!({ "mode": "new", "title": "Design" }),
+            64 * 1024,
+            Duration::from_secs(5),
+        )
+        .await
+        .is_err()
+    );
+    assert!(h.mock.lock().unwrap().calls.is_empty(), "mismatched linked worktree project must abort before RPC");
+
+    h.mock.lock().unwrap().linked_project_id = None;
+    let linked_created = super::panel_method(
+        &h.app,
+        &ws,
+        &ep,
+        Some("ses_linked_ctx"),
+        "imagesConversation",
+        &json!({ "mode": "new", "title": "Design" }),
+        64 * 1024,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(linked_created["sessionID"], "ses_design_linked");
+    let blocks = h.app.settings.private_state_owner("sessionPermissionBlocks").unwrap();
+    assert_eq!(blocks.len(), 2, "linked worktree Supervised Images root must record ownership");
+    assert!(
+        blocks.values().any(|v| v["target"]["id"] == "ses_design_linked" && v["target"]["directory"] == linked_str),
+        "ownership record must pin linked worktree directory"
+    );
+    let linked_mode = h.client.get(h.url("/sessions/ses_design_linked/permission-mode")).send().await.unwrap();
+    assert_eq!(linked_mode.status(), Status::OK);
+    assert_eq!(linked_mode.json::<Value>().await.unwrap(), json!({ "mode": "supervised" }));
 }
