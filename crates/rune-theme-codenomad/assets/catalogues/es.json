@@ -2824,6 +2824,7 @@
   "settings.servers.remove.tabs.many": "cerrar {count} pestañas abiertas",
   "settings.servers.remove.tabs.one": "cerrar {count} pestaña abierta",
   "settings.servers.remove.tabs.other": "cerrar {count} pestañas abiertas",
+  "settings.servers.saveConflict": "Los servidores guardados han cambiado. Vuelve a intentar guardar.",
   "settings.speech.apiKey.clearAction": "Borrar clave guardada",
   "settings.speech.apiKey.clearPending": "La clave API guardada se eliminará al guardar.",
   "settings.speech.apiKey.storedNote": "Deja el campo vacío para conservar la clave guardada.",

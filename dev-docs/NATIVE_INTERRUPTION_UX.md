@@ -104,11 +104,11 @@ unanchored receipts. Message copy, search and speech use native message bodies
 and parts, separate from the annotations
 (`packages/rune-app/src/chat/reading/anchor.rs`,
 `packages/rune-app/src/chat/receipts/tests.rs`). Receipt-change events dirty the
-affected cached pages and reconnect dirties all receipt pages. A completion
-overtaken by invalidation is discarded; an on-screen entry rereads when its
-in-flight read settles.
-The client uses the shared background lane and retains up to 128 receipts
-across at most eight pages per entry.
+affected scopes and reconnect dirties all receipt scopes. A completion
+overtaken by invalidation is discarded. Automatic refresh starts each
+mounted scope at its first page, using the shared background lane.
+**Load more decisions** follows the server cursor one bounded,
+ownership-checked page at a time, including through empty pages.
 Other Forms are presented through the request dock.
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and settlements
@@ -202,6 +202,12 @@ fixed RPC helper supplies the Supervised rules when configured
 (`packages/server-rs/src/sessions/pruning.rs`). Forks keep native copied rules.
 The ownership, projection and event code is in
 `packages/server-rs/src/sessions/permission_mode/`.
+
+The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) cover
+permission routes, child and fork copies, and native events
+(`test:native:session-permission-mode`), and receipt recovery at initial
+attach, after a native SSE reconnect and after backend restart
+(`test:native:permission-receipts`).
 
 ## Agent conventions
 

@@ -117,6 +117,7 @@ jobs:
         run: |
           node --test scripts/native-fixture-guards.test.mjs
           node --test scripts/native-fixture-environment.test.mjs
+          if [[ "$RUNNER_OS" == Windows ]]; then node --test scripts/native-fixture-windows-attestation.test.mjs; fi
           node --test packages/rune-app/fixtures/*.test.mjs
       - name: Build shared client, state and views for WebAssembly
         id: build_wasm

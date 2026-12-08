@@ -320,6 +320,7 @@ node --import tsx --test 'packages/opencode-plugins/src/opencode/session-pruning
 cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml sessions::pruning
 npm run build:pruning --workspace @codenomad/opencode-plugins
 node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
+npm run test:native:pruning-location-ready -- <isolated-cli>
 ```
 
 The separate native test creates its own DB/config/home and supplies a local

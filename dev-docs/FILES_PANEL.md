@@ -56,6 +56,10 @@ Before fetching sessions, the client checks that the root's native Location
 matches its service directory (or the host directory if no service directory
 is supplied) and has a valid project ID (`crates/codenomad-client/src/git.rs`).
 Reconcile after settlement rather than replaying initialization.
+The [isolated Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures),
+`npm run test:native:git-init -- <isolated-cli>`, checks exact-folder
+initialization, session continuity and unborn-repository inventory, status
+and history.
 
 ## Central reader
 

@@ -132,3 +132,8 @@ release retains the folder; open temporary tabs restore with their temporary
 mark. Registry events clear kept marks across windows
 (`packages/rune-app/src/shell/temporary/`,
 `packages/rune-app/src/workspace/state/temporary.rs`).
+
+The [isolated Rust fixtures](NATIVE_FIXTURES.md#rust-server-fixtures) check
+directory-only authority and exact-root prompts (`test:native:git-degraded`)
+and temporary folder Keep/Discard with native conversation families
+(`test:native:temporary-workspaces`).

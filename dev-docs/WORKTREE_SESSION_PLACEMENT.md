@@ -46,6 +46,9 @@ The [isolated Rust fixture](NATIVE_FIXTURES.md#rust-server-fixtures),
 `npm run test:native:opencode-location -- <absolute-private-cli>`, covers
 native project identity, family placement, evacuation rollback, selected
 HEAD, nested workspaces, create/remove and held discovery.
+`test:native:worktree-management` covers creation, inventory and relay
+isolation; `test:native:worktree-families` covers child-initiated placement
+and rollback after evacuation.
 
 ## Shared model, explicit user choice
 

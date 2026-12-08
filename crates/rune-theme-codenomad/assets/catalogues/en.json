@@ -2822,6 +2822,7 @@
   "settings.servers.remove.recents.other": "removing {count} recent tabs",
   "settings.servers.remove.tabs.one": "closing {count} open tab",
   "settings.servers.remove.tabs.other": "closing {count} open tabs",
+  "settings.servers.saveConflict": "Saved servers changed. Try saving again.",
   "settings.speech.apiKey.clearAction": "Clear saved key",
   "settings.speech.apiKey.clearPending": "The saved API key will be removed when you save.",
   "settings.speech.apiKey.storedNote": "Leave blank to keep the saved key.",
