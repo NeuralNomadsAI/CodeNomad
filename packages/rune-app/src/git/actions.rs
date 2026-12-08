@@ -54,6 +54,10 @@ impl Ui {
         self.head_commit_id().is_some()
     }
 
+    pub(super) fn amend_target(&self) -> Option<(&str, Option<&str>)> {
+        Some((self.head_commit_id()?, self.tree()?.branch.as_deref()))
+    }
+
     pub(super) fn can_amend(&self) -> bool {
         self.can_change_index() && self.has_head_commit()
     }
@@ -329,17 +333,19 @@ impl Ui {
             && !self.changes.draft.text.trim().is_empty()
     }
 
-    pub(super) fn commit(&mut self, displayed_amend_head: Option<&str>) {
-        let current_amend_head = self.changes.amend.then(|| self.head_commit_id()).flatten();
-        if displayed_amend_head != current_amend_head {
+    pub(super) fn commit(&mut self, displayed_amend: Option<(&str, Option<&str>)>) {
+        let current_amend = self.changes.amend.then(|| self.amend_target()).flatten();
+        if displayed_amend != current_amend {
             return;
         }
         if self.can_commit() {
             let draft = self.changes.draft.text.clone();
             let message = draft.trim().to_owned();
-            if let Some(head) = displayed_amend_head {
+            if let Some((head, branch)) = displayed_amend {
                 self.mutation(Mutation::CommitAmend {
                     head: head.to_owned(),
+                    reference: branch
+                        .map_or_else(|| "HEAD".into(), |branch| format!("refs/heads/{branch}")),
                     message,
                     draft,
                 });

@@ -69,7 +69,7 @@ Preview reads are bounded; large/unsupported content may be unavailable rather t
 2. Use **Stage file** / **Unstage file**, select several rows for the corresponding selected-files action, or drag rows between the sections.
 3. Enter a message at the top of **Staged Changes**, then choose **Commit**.
 
-Use **Replace** to amend the commit shown next to it. If HEAD changes, CodeNomad refreshes the checkout and keeps your commit-message draft. Review the new HEAD before choosing **Replace** again.
+Use **Replace** to amend the commit and branch shown next to it. **Replace** skips Git commit hooks. If HEAD changes, CodeNomad refreshes the checkout and keeps your commit-message draft. Review the refreshed target before choosing **Replace** again.
 
 If staged changes lie outside the opened folder, **Commit** is refused. Open the checkout root to review and commit them.
 

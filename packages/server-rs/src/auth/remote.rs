@@ -29,7 +29,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),
     ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search|/content)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
     ("PUT",r"^/api/workspaces/[^/]+/files/content$"),
-    ("POST",r"^/api/workspaces/[^/]+/(?:git-init|worktrees/[^/]+/git-(?:stage|unstage|discard|commit|commit-amend/(?:[a-f0-9]{40}|[a-f0-9]{64})))$"),
+    ("POST",r"^/api/workspaces/[^/]+/(?:git-init|worktrees/[^/]+/git-(?:(?:stage|unstage)(?:/literal)?|discard(?:/confirmed)?|commit|commit-amend/(?:[a-f0-9]{40}|[a-f0-9]{64})))$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:worktrees|sessions/[^/]+/worktree)$"),
     ("DELETE",r"^/api/workspaces/[^/]+/worktrees/[^/]+$"),
     // `instance/api` delegates route and ownership enforcement to `opencode::proxy::relay`.

@@ -578,6 +578,11 @@ async fn head_exists(path: &Path) -> Result<bool, Error> {
 pub struct Commit {
     message: String,
 }
+#[derive(Deserialize)]
+pub struct Amend {
+    message: String,
+    reference: String,
+}
 pub async fn commit(
     State(app): State<Shared>,
     Route((id, slug)): Route<(String, String)>,
@@ -588,19 +593,19 @@ pub async fn commit(
 pub async fn commit_amend(
     State(app): State<Shared>,
     Route((id, slug, head)): Route<(String, String, String)>,
-    Json(body): Json<Commit>,
+    Json(body): Json<Amend>,
 ) -> Result<Json<Value>, Error> {
     if !sha(&head) {
         return Err(bad("Invalid commit ID"));
     }
-    commit_inner(app, id, slug, body.message, Some(head)).await
+    commit_inner(app, id, slug, body.message, Some((head, body.reference))).await
 }
 async fn commit_inner(
     app: Shared,
     id: String,
     slug: String,
     raw_message: String,
-    amend_head: Option<String>,
+    amend_head: Option<(String, String)>,
 ) -> Result<Json<Value>, Error> {
     let message = raw_message.trim();
     if message.is_empty() || message.len() > 16384 || message.contains('\0') {
@@ -628,9 +633,9 @@ async fn commit_inner(
         } else {
             None
         };
-        let expected = amend_head.as_deref();
+        let expected = amend_head.as_ref().map(|(head, reference)| (head.as_str(), reference.as_str()));
         let published = if prefix.is_some() || expected.is_some() {
-            Some(scoped_commit::commit(&w.path, prefix, &app.data, &message, expected.is_some(), expected).await?)
+            Some(scoped_commit::commit(&w.path, prefix, &app.data, &message, expected).await?)
         } else {
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
             None

@@ -109,6 +109,7 @@ impl Backend {
         &self,
         slug: &str,
         head: &str,
+        reference: &str,
         message: &str,
     ) -> Result<Option<String>> {
         let message = message.trim();
@@ -124,8 +125,12 @@ impl Backend {
             .path_segments_mut()
             .map_err(|_| GitError::InvalidRequest)?
             .push(head);
-        let value =
-            read_mutation(self.client.post(route).json(&json!({"message": message}))).await?;
+        let value = read_mutation(
+            self.client
+                .post(route)
+                .json(&json!({"message": message, "reference": reference})),
+        )
+        .await?;
         if value["ok"] != true {
             return Err(GitError::UnconfirmedMutation.into());
         }
@@ -231,7 +236,8 @@ mod tests {
         .unwrap();
         let expected = "b".repeat(40);
         let amended_sha =
-            block_on(backend.git_commit_amend("root", &expected, "amend msg")).unwrap();
+            block_on(backend.git_commit_amend("root", &expected, "refs/heads/main", "amend msg"))
+                .unwrap();
         handle.join().unwrap();
 
         assert_eq!(amended_sha.as_deref(), Some("a".repeat(40).as_str()));
@@ -252,7 +258,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[1].1).unwrap(),
-            json!({"message": "amend msg"})
+            json!({"message": "amend msg", "reference": "refs/heads/main"})
         );
         let too_many: Vec<String> = (0..=MAX_PATHS).map(|i| format!("f{i}.txt")).collect();
         assert!(block_on(backend.git_discard("root", "/repo", &too_many, false, &[])).is_err());

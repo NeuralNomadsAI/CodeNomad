@@ -337,7 +337,9 @@ fn amend_refuses_an_activation_from_a_stale_head_render() {
     ui.changes.amend = true;
     ui.changes.draft = TextEdit::new("replacement");
     assert!(ui.can_commit());
-    ui.commit(Some(&displayed));
+    ui.commit(Some((&displayed, Some("main"))));
+    assert!(ui.requests.mutation.is_none());
+    ui.commit(Some((&"b".repeat(40), Some("other"))));
     assert!(ui.requests.mutation.is_none());
     assert_eq!(ui.changes.draft.text, "replacement");
 }
@@ -388,7 +390,10 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
             "expected POST git-commit-amend, got {}",
             req.header
         );
-        assert_eq!(req.body, serde_json::json!({"message": "reworded commit"}));
+        assert_eq!(
+            req.body,
+            serde_json::json!({"message": "reworded commit", "reference": "refs/heads/main"})
+        );
         req.reply(404, serde_json::json!({"error": "Not Found"}))
             .await;
         wait(wake_rx.recv()).await.unwrap();
@@ -409,16 +414,47 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
         });
         settle(&mut rt);
 
-        // 200 OK: resets amend flag, clears draft, marks Worktrees + Changes + History dirty.
         click(&mut rt, "git-commit");
         let req = http.accept().await;
         assert!(
             req.header
                 .contains(&format!("/git-commit-amend/{head} HTTP/"))
         );
+        req.reply(409, serde_json::json!({"code":"git_head_changed"}))
+            .await;
+        wait(wake_rx.recv()).await.unwrap();
+        let refreshed_head = "b".repeat(40);
+        rt.update(|s, _| {
+            let owner = s.git.owner.as_mut().unwrap();
+            assert!(owner.poll_results());
+            assert!(owner.changes.amend);
+            assert_eq!(owner.changes.draft.text, "reworded commit");
+            let mut worktrees = owner.inventory.clone().unwrap();
+            worktrees.trees[0].branch = Some("new-branch".into());
+            worktrees.trees[0].head = Some(refreshed_head.clone());
+            owner.requests.slot_mut(Lane::Worktrees).dirty = false;
+            owner.accept(Lane::Worktrees, Value::Worktrees(worktrees));
+            owner.requests.slot_mut(Lane::Changes).dirty = false;
+            owner.accept(
+                Lane::Changes,
+                Value::Changes(vec![], None, owner.index_revision),
+            );
+        });
+        settle(&mut rt);
+        assert!(rt.find("git-commit-amend").is_some());
+        click(&mut rt, "git-commit");
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .contains(&format!("/git-commit-amend/{refreshed_head} HTTP/"))
+        );
+        assert_eq!(
+            req.body,
+            serde_json::json!({"message": "reworded commit", "reference": "refs/heads/new-branch"})
+        );
         req.reply(
             200,
-            serde_json::json!({"ok": true, "commitSha": "b".repeat(40)}),
+            serde_json::json!({"ok": true, "commitSha": "c".repeat(40)}),
         )
         .await;
         wait(wake_rx.recv()).await.unwrap();

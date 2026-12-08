@@ -27,12 +27,13 @@ For a subfolder commit, the server checks one index tree against HEAD with
 submodule changes included, then publishes that exact tree with an expected-old
 ref update. Worktree changes after the snapshot stay out of the commit.
 
-A commit waits for the user's Git hooks and signing. If they fail, the staged
-changes remain available for another attempt.
-Amend sends the displayed HEAD to `git-commit-amend/:head`. Git creates a
-replacement commit from the captured index tree and the original's parents,
-then publishes it with an expected-old ref update. A mismatch refreshes the
-checkout and keeps the commit-message draft.
+An ordinary commit waits for Git hooks and signing. A failure keeps staged changes
+available for another attempt.
+Replace sends the displayed commit hash and branch ref (or detached HEAD) to
+`git-commit-amend/:head`. It skips commit hooks and builds from the captured index
+tree and the raw commit's parents. A shallow boundary is refused. The expected-old
+ref update targets the checked ref. A conflict refreshes the checkout and keeps the
+draft and Replace active, even with an empty index.
 Changes previews show a symbolic link's target text regardless of filename extension.
 
 The Rust server stages a save beside the resolved target and replaces the name

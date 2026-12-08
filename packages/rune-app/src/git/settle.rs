@@ -268,7 +268,6 @@ impl Ui {
             (Mutation::CommitAmend { .. }, Err(error)) => {
                 if head_conflict(&error) {
                     self.dirty(&[Lane::Worktrees]);
-                    self.changes.amend = false;
                     self.changes.amend_prefilled = None;
                 }
                 Some((false, git_message(&error, ErrorContext::Amend)))

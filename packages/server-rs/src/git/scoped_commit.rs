@@ -36,7 +36,7 @@ pub(super) async fn head(dir: &Path, reference: &str) -> Result<Option<String>, 
 }
 
 pub(super) async fn checked_tree(dir: &Path, prefix: &Path, base: &str, amend: bool) -> Result<String, Error> {
-    let tree = object(user_command::run(dir, &["write-tree"]).await?)?;
+    let tree = snapshot(dir, amend).await?;
     let changed = run(
         dir,
         &[
@@ -69,12 +69,20 @@ pub(super) async fn checked_tree(dir: &Path, prefix: &Path, base: &str, amend: b
     Ok(tree)
 }
 
+async fn snapshot(dir: &Path, amend: bool) -> Result<String, Error> {
+    let args = ["write-tree"];
+    let command = if amend { user_command::literal_command(dir, &args) } else { user_command::command(dir, &args) };
+    object(user_command::execute(command).await?)
+}
+
 pub(super) async fn publish(dir: &Path, target: &str, old: &str, new: &str, amend: bool) -> Result<(), Error> {
     if reference(dir).await? != target {
         return Err(head_changed());
     }
     let message = if amend { "commit (amend)" } else { "commit" };
-    let result = user_command::run(dir, &["update-ref", "--no-deref", "-m", message, target, new, old]).await?;
+    let args = ["update-ref", "--no-deref", "-m", message, target, new, old];
+    let command = if amend { user_command::literal_command(dir, &args) } else { user_command::command(dir, &args) };
+    let result = user_command::execute(command).await?;
     if result.code != 0
         && head(dir, target)
             .await?
@@ -104,15 +112,15 @@ pub(super) async fn commit(
     prefix: Option<&Path>,
     data: &Path,
     message: &str,
-    amend: bool,
-    expected_head: Option<&str>,
+    expected: Option<(&str, &str)>,
 ) -> Result<String, Error> {
     let target = reference(dir).await?;
     let previous = head(dir, &target).await?;
+    let amend = expected.is_some();
     if amend && previous.is_none() {
         return Err(bad("Cannot amend without an existing commit"));
     }
-    if expected_head.is_some_and(|expected| previous.as_deref() != Some(expected)) {
+    if expected.is_some_and(|(head, reference)| target != reference || previous.as_deref() != Some(head)) {
         return Err(head_changed());
     }
     let operation = user_command::run(
@@ -153,7 +161,65 @@ pub(super) async fn commit(
             .await?,
         )?,
     };
-    // Run pre-commit and message hooks before snapshotting: they can edit the index.
+    let bytes = if amend { format!("{message}\n").into_bytes() } else { hooked_message(dir, data, message).await? };
+    let tree = if let Some(prefix) = prefix {
+        checked_tree(dir, prefix, &base, amend).await?
+    } else {
+        snapshot(dir, amend).await?
+    };
+    let signing = user_command::run(dir, &["config", "--type=bool", "--get", "commit.gpgSign"]).await?;
+    let sign = if signing.code == 1 { false } else { signing.ok()?.text().trim() == "true" };
+    let mut args = vec!["commit-tree", &tree, "-F", "-"];
+    if sign {
+        args.push("-S");
+    }
+    let original =
+        if amend { run(dir, &["cat-file", "commit", &base], TWO_MIB).await?.ok()?.bytes } else { Vec::new() };
+    let headers = original.split(|byte| *byte == b'\n').take_while(|line| !line.is_empty());
+    let parents = if amend {
+        headers
+            .clone()
+            .filter_map(|line| line.strip_prefix(b"parent "))
+            .map(std::str::from_utf8)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| bad("Invalid Git parent ID"))?
+    } else {
+        previous.as_deref().into_iter().collect()
+    };
+    if amend && !parents.is_empty() {
+        let visible = run(dir, &["rev-list", "--max-count=1", "--parents", &base, "--"], TWO_MIB).await?.ok()?.text();
+        if visible.split_ascii_whitespace().nth(1).is_none() {
+            return Err(conflict("Cannot replace a shallow boundary commit. Fetch more history first."));
+        }
+    }
+    for parent in parents {
+        if !sha(parent) {
+            return Err(bad("Invalid Git parent ID"));
+        }
+        args.extend(["-p", parent]);
+    }
+    let mut command = user_command::command(dir, &args);
+    if amend {
+        let author = headers
+            .clone()
+            .find_map(|line| line.strip_prefix(b"author "))
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .ok_or_else(|| bad("Invalid Git author"))?;
+        let (identity, date) = author.rsplit_once("> ").ok_or_else(|| bad("Invalid Git author"))?;
+        let (name, email) = identity.rsplit_once(" <").ok_or_else(|| bad("Invalid Git author"))?;
+        command.env("GIT_AUTHOR_NAME", name).env("GIT_AUTHOR_EMAIL", email).env("GIT_AUTHOR_DATE", date);
+    }
+    let new = object(user_command::execute_with_stdin(command, bytes).await?)?;
+    let old = previous.unwrap_or_else(|| "0".repeat(new.len()));
+    publish(dir, &target, &old, &new, amend).await?;
+    if !amend {
+        let _ = hook(dir, "post-commit", &[]).await;
+    }
+    Ok(new)
+}
+
+async fn hooked_message(dir: &Path, data: &Path, message: &str) -> Result<Vec<u8>, Error> {
+    // Ordinary commits retain their hooks; they may edit the index before the snapshot.
     hook(dir, "pre-commit", &[]).await?;
     let path = MessageFile(data.join(format!("git-commit-message-{}", uuid::Uuid::new_v4())));
     writeln!(std::fs::File::create_new(&path.0).map_err(|_| bad("Cannot prepare the commit message"))?, "{message}")
@@ -168,49 +234,5 @@ pub(super) async fn commit(
     if bytes.len() > 16385 || bytes.contains(&0) || bytes.iter().all(u8::is_ascii_whitespace) {
         return Err(bad("Invalid commit message"));
     }
-    let tree = if let Some(prefix) = prefix {
-        checked_tree(dir, prefix, &base, amend).await?
-    } else {
-        object(user_command::run(dir, &["write-tree"]).await?)?
-    };
-    let signing = user_command::run(dir, &["config", "--type=bool", "--get", "commit.gpgSign"]).await?;
-    let sign = if signing.code == 1 { false } else { signing.ok()?.text().trim() == "true" };
-    let mut args = vec!["commit-tree", &tree, "-F", "-"];
-    if sign {
-        args.push("-S");
-    }
-    let metadata = if amend {
-        user_command::run(dir, &["show", "-s", "--no-show-signature", "--format=%P%x00%an%x00%ae%x00%aI", &base, "--"])
-            .await?
-            .ok()?
-            .text()
-    } else {
-        String::new()
-    };
-    let mut metadata = metadata.trim_end_matches(['\r', '\n']).split('\0');
-    let parents = if amend { metadata.next().unwrap_or_default() } else { previous.as_deref().unwrap_or_default() };
-    for parent in parents.split_ascii_whitespace() {
-        if !sha(parent) {
-            return Err(bad("Invalid Git parent ID"));
-        }
-        args.extend(["-p", parent]);
-    }
-    let mut command = user_command::command(dir, &args);
-    if amend {
-        for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"] {
-            command.env(key, metadata.next().ok_or_else(|| bad("Invalid Git author"))?);
-        }
-    }
-    let new = object(user_command::execute_with_stdin(command, bytes).await?)?;
-    let old = previous.unwrap_or_else(|| "0".repeat(new.len()));
-    publish(dir, &target, &old, &new, amend).await?;
-    let _ = hook(dir, "post-commit", &[]).await;
-    if amend && std::fs::write(&path.0, format!("{old} {new}\n")).is_ok() {
-        let _ = user_command::run(
-            dir,
-            &["hook", "run", "--ignore-missing", &format!("--to-stdin={file}"), "post-rewrite", "--", "amend"],
-        )
-        .await;
-    }
-    Ok(new)
+    Ok(bytes)
 }

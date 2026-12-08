@@ -145,12 +145,13 @@ fn commit_box(s: &State, ui: &Ui) -> El {
         }
     }
     if ui.changes.section(Section::Staged).count() > 0 || ui.changes.amend {
-        let amend_label = match ui.head_commit_id() {
-            Some(head) => {
+        let amend_label = match ui.amend_target() {
+            Some((head, branch)) => {
                 let short: String = head.chars().take(7).collect();
                 format!(
-                    "{} · {}",
+                    "{} · {} · {}",
                     t("missions.models.replace"),
+                    branch.unwrap_or_else(|| t("gitPanel.detached")),
                     catalogue::format(
                         locale(),
                         "instanceServiceStatus.plugins.sources.commit",
@@ -179,19 +180,25 @@ fn commit_box(s: &State, ui: &Ui) -> El {
     } else {
         "instanceShell.gitChanges.commit.submit"
     });
-    let displayed_amend_head = ui
+    let displayed_amend = ui
         .changes
         .amend
-        .then(|| ui.head_commit_id())
+        .then(|| ui.amend_target())
         .flatten()
-        .map(str::to_owned);
+        .map(|(head, branch)| (head.to_owned(), branch.map(str::to_owned)));
     group.child(theme::commit_input(
         &ui.changes.draft,
         label,
         edit(s, |ui| &mut ui.changes.draft),
         submit_label,
         !ui.can_commit(),
-        handler(s, move |ui, _| ui.commit(displayed_amend_head.as_deref())),
+        handler(s, move |ui, _| {
+            ui.commit(
+                displayed_amend
+                    .as_ref()
+                    .map(|(head, branch)| (head.as_str(), branch.as_deref())),
+            )
+        }),
     ))
 }
 
