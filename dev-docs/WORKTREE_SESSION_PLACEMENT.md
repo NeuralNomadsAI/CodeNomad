@@ -140,13 +140,14 @@ ownership probe stays an error. For catalogue projection, Rune uses the
 opened folder and exact host or service worktree paths to find family roots.
 An explicitly selected session can also establish its family's root.
 Served or selected children retain their ancestor chain in the projected
-family. A partial page keeps known worktree rows. When worktree inventory
-fails, Rune keeps known linked rows even if the fallback directory listing
-is complete. A passive refresh clears the separate linked rows when a
-complete, authoritative listing covers linked conversations, or when worktree
-inventory succeeds without extra checkouts and a complete fallback listing
-pairs with fresh worktree inventory proving an uncertain linked checkout
-absent, bracketed by two `LocationUnavailable` reads
+family. Rune inventories non-Git folders by directory. A partial page keeps
+known worktree rows. When worktree inventory fails, Rune keeps known linked
+rows even if the fallback directory listing is complete. A passive refresh
+clears the separate linked rows when a complete, authoritative listing covers
+linked conversations. For a Git repository whose native project ID is `null`
+or `"global"`, a complete fallback directory listing also clears linked rows
+when fresh worktree inventory confirms an uncertain linked checkout is absent
+between two `LocationUnavailable` reads
 (`packages/rune-app/src/workspace/state/catalogue.rs`,
 `packages/rune-app/src/launcher/sessions.rs`). An authoritative departure
 clears the affected conversation's display projection and preserves drafts.

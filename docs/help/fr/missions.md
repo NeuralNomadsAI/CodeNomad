@@ -105,7 +105,7 @@ Les événements en tête peuvent lancer un passage à chaque nouvelle occurrenc
 
 ### Compteurs et historique {#scheduling-limits}
 
-Dans **Session du coordinateur**, le choix par défaut est **Nouvelle session**. Une mission programmée réutilise la même conversation à chaque lancement. Choisissez **Session existante** pour utiliser une conversation racine éligible de ce projet, y compris dans une autre copie de travail de ce même projet ; la mission utilise la Location de cette conversation. Chaque lancement applique le profil du coordinateur et conserve la transcription et les permissions. Les commandes de la mission affectent aussi le travail déjà en cours dans cette conversation.
+Dans **Session du coordinateur**, le choix par défaut est **Nouvelle session**. Une mission programmée réutilise la même conversation à chaque lancement. Choisissez **Session existante** pour sélectionner une conversation racine éligible dans la copie de travail ouverte ; la mission utilise la Location de cette conversation. Chaque lancement applique le profil du coordinateur et conserve la transcription et les permissions. Les commandes de la mission affectent aussi le travail déjà en cours dans cette conversation.
 
 Vous pouvez demander à un agent de préparer la programmation dans sa conversation racine actuelle. Les passages attendent que la conversation soit au repos.
 
