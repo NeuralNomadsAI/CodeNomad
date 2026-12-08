@@ -229,6 +229,11 @@ pub(crate) fn now_epoch_ms() -> u64 {
     }
 }
 
+fn path_index_key(path: &str) -> Option<(bool, String)> {
+    codenomad_client::server_path_comparison_key(path)
+        .map(|key| (path.starts_with('/'), key.into_owned()))
+}
+
 pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     let Some(l) = s.screen.launcher() else {
         return Vec::new();
@@ -240,45 +245,88 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     };
     let workspace_recents = crate::workspace::workspace_recent_folders(s);
 
-    let mut entries: Vec<RecentEntry> = Vec::new();
-    let resolve_name = |path: &str, ws_name: Option<&str>, saved_name: Option<&str>| {
-        let local = l
-            .custom_names
-            .iter()
-            .find(|(p, _)| same_server_path(p, path))
-            .map(|(_, name)| name.as_str());
-        let explicit = local
-            .or(ws_name)
-            .or(saved_name)
-            .map(str::trim)
-            .filter(|n| !n.is_empty());
-        if let Some(name) = explicit {
-            return name.to_owned();
+    let removed_keys: std::collections::HashSet<(bool, String)> = l
+        .removed_recents
+        .iter()
+        .filter_map(|p| path_index_key(p))
+        .collect();
+    let mut custom_names_by_key: std::collections::HashMap<(bool, String), &str> =
+        std::collections::HashMap::with_capacity(l.custom_names.len());
+    for (p, name) in &l.custom_names {
+        if let Some(key) = path_index_key(p) {
+            custom_names_by_key.entry(key).or_insert(name.as_str());
         }
-        project_display_name(path, None)
-    };
+    }
+    let mut live_projects_by_key: std::collections::HashMap<(bool, String), (&str, bool)> =
+        std::collections::HashMap::with_capacity(l.projects.len());
+    for p in &l.projects {
+        if let Some(key) = path_index_key(&p.path) {
+            live_projects_by_key
+                .entry(key)
+                .and_modify(|(_, temp)| *temp |= p.temporary)
+                .or_insert((p.id.as_str(), p.temporary));
+        }
+    }
+    let mut ws_by_key: std::collections::HashMap<(bool, String), (Option<&str>, Option<&str>, bool)> =
+        std::collections::HashMap::with_capacity(workspace_recents.len());
+    for (folder, name, temporary, open_tab_key) in &workspace_recents {
+        if let Some(key) = path_index_key(folder) {
+            ws_by_key
+                .entry(key)
+                .and_modify(|(existing_name, existing_tab, existing_temp)| {
+                    if existing_name.is_none() {
+                        *existing_name = name.as_deref();
+                    }
+                    if existing_tab.is_none() {
+                        *existing_tab = open_tab_key.as_deref();
+                    }
+                    *existing_temp |= *temporary;
+                })
+                .or_insert((name.as_deref(), open_tab_key.as_deref(), *temporary));
+        }
+    }
+
+    let mut entries: Vec<RecentEntry> = Vec::with_capacity(settings_recents.len());
+    let mut entry_index: std::collections::HashMap<(bool, String), usize> =
+        std::collections::HashMap::with_capacity(settings_recents.len());
+    let resolve_name =
+        |key: Option<&(bool, String)>, path: &str, ws_name: Option<&str>, saved_name: Option<&str>| {
+            let local = key.and_then(|k| custom_names_by_key.get(k).copied());
+            let explicit = local
+                .or(ws_name)
+                .or(saved_name)
+                .map(str::trim)
+                .filter(|n| !n.is_empty());
+            if let Some(name) = explicit {
+                return name.to_owned();
+            }
+            project_display_name(path, None)
+        };
 
     let mut upsert = |path: &str,
+                      key: Option<(bool, String)>,
                       ws_name: Option<&str>,
                       saved_name: Option<&str>,
                       open_tab_key: Option<String>,
                       project_id: Option<String>,
                       last_accessed: Option<u64>| {
         if path.trim().is_empty()
-            || l.removed_recents
-                .iter()
-                .any(|removed| same_server_path(removed, path))
+            || key
+                .as_ref()
+                .is_some_and(|k| removed_keys.contains(k))
         {
             return;
         }
         let has_live_project = project_id.is_some()
-            || l.projects
-                .iter()
-                .any(|project| same_server_path(&project.path, path));
-        if let Some(existing) = entries
-            .iter_mut()
-            .find(|entry| same_server_path(&entry.path, path))
-        {
+            || key
+                .as_ref()
+                .is_some_and(|k| live_projects_by_key.contains_key(k));
+        let existing_idx = key
+            .as_ref()
+            .and_then(|k| entry_index.get(k).copied())
+            .or_else(|| entries.iter().position(|e| same_server_path(&e.path, path)));
+        if let Some(idx) = existing_idx {
+            let existing = &mut entries[idx];
             if existing.open_tab_key.is_none() {
                 existing.open_tab_key = open_tab_key;
             }
@@ -290,39 +338,55 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             }
             existing.open_elsewhere = existing.open_tab_key.is_none() && has_live_project;
             if ws_name.is_some() || saved_name.is_some() {
-                existing.display_name = resolve_name(&existing.path, ws_name, saved_name);
+                existing.display_name =
+                    resolve_name(key.as_ref(), &existing.path, ws_name, saved_name);
             }
             return;
         }
         let open_elsewhere = open_tab_key.is_none() && has_live_project;
+        let idx = entries.len();
         entries.push(RecentEntry {
             path: path.to_owned(),
-            display_name: resolve_name(path, ws_name, saved_name),
+            display_name: resolve_name(key.as_ref(), path, ws_name, saved_name),
             display_path: display_path(path),
             open_tab_key,
             open_elsewhere,
             project_id,
             last_accessed,
         });
+        if let Some(k) = key {
+            entry_index.insert(k, idx);
+        }
     };
 
     // 1. Server-persisted recent folders (authoritative order, timestamps, and projectName).
     for (path, last_accessed, saved_name) in &settings_recents {
-        let open_tab = crate::workspace::open_tab_for_folder(s, path);
-        let ws_match = workspace_recents
-            .iter()
-            .find(|(f, _, _, _)| same_server_path(f, path));
-        let ws_name = ws_match.and_then(|(_, name, _, _)| name.as_deref());
-        let project = l.projects.iter().find(|p| same_server_path(&p.path, path));
-        if crate::workspace::temporary_recent_folder(s, path) {
+        let key = path_index_key(path);
+        let ws_match = key.as_ref().and_then(|k| ws_by_key.get(k).copied());
+        let live_match = key.as_ref().and_then(|k| live_projects_by_key.get(k).copied());
+        if ws_match.is_some_and(|(_, _, temp)| temp)
+            || live_match.is_some_and(|(_, temp)| temp)
+            || (key.is_none() && crate::workspace::temporary_recent_folder(s, path))
+        {
             continue;
         }
+        let open_tab = ws_match
+            .and_then(|(_, tab, _)| tab.map(str::to_owned))
+            .or_else(|| {
+                if key.is_none() {
+                    crate::workspace::open_tab_for_folder(s, path)
+                } else {
+                    None
+                }
+            });
+        let ws_name = ws_match.and_then(|(name, _, _)| name);
         upsert(
             path,
+            key,
             ws_name,
             saved_name.as_deref(),
             open_tab,
-            project.map(|p| p.id.clone()),
+            live_match.map(|(id, _)| id.to_owned()),
             *last_accessed,
         );
     }
@@ -330,20 +394,24 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     // 2. Open and recently closed workspace tabs in this window.
     //    Server instances opened elsewhere only mark matching saved recents.
     for (folder, name, temporary, open_tab_key) in &workspace_recents {
-        if *temporary || crate::workspace::temporary_recent_folder(s, folder) {
+        let key = path_index_key(folder);
+        let live_match = key.as_ref().and_then(|k| live_projects_by_key.get(k).copied());
+        if *temporary
+            || key
+                .as_ref()
+                .and_then(|k| ws_by_key.get(k))
+                .is_some_and(|(_, _, temp)| *temp)
+            || live_match.is_some_and(|(_, temp)| temp)
+        {
             continue;
         }
-        let project_id = l
-            .projects
-            .iter()
-            .find(|p| same_server_path(&p.path, folder))
-            .map(|p| p.id.clone());
         upsert(
             folder,
+            key,
             name.as_deref(),
             None,
             open_tab_key.clone(),
-            project_id,
+            live_match.map(|(id, _)| id.to_owned()),
             None,
         );
     }

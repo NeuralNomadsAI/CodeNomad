@@ -3,7 +3,8 @@ use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
     new_tab, open_tab_for_folder, remove_closed_recent, rename_folder, rename_tab, select,
-    select_index, select_relative, tab_folder, tab_rename_seed, temporary_recent_folder,
+    select_index, select_relative, tab_folder, tab_rename_seed, local_temporary_recent_folder,
+    temporary_recent_folder,
     workspace_recent_folders,
 };
 pub(crate) use tabs::{
@@ -511,8 +512,22 @@ impl Ui {
                 let Tab::Workspace(saved) = &entry.saved else {
                     return None;
                 };
-                (!saved.temporary && !entry.project.as_ref().is_some_and(|p| p.temporary))
-                    .then_some((index, saved))
+                let is_primary_host =
+                    matches!(saved.backend_id.as_deref(), None | Some("external" | "web"))
+                        && entry.selected_server.is_none();
+                (is_primary_host
+                    && !saved.temporary
+                    && !entry.project.as_ref().is_some_and(|p| p.temporary))
+                .then_some((index, saved))
+            })
+    }
+    pub(crate) fn open_host_sidecars(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match &entry.saved {
+                Tab::SideCar(id) if entry.remote_sidecar.is_none() => Some((index, id.as_str())),
+                _ => None,
             })
     }
     #[cfg(test)]

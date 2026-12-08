@@ -841,10 +841,28 @@ pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool,
 
 pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
     let (backend_id, server_id) = current_backend_scope(s);
+    temporary_recent_folder_in_scope(s, folder, backend_id.as_deref(), server_id.as_deref(), false)
+}
+
+pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
+    temporary_recent_folder_in_scope(s, folder, None, None, true)
+}
+
+fn temporary_recent_folder_in_scope(
+    s: &State,
+    folder: &str,
+    backend_id: Option<&str>,
+    server_id: Option<&str>,
+    host_only: bool,
+) -> bool {
     let matches = |w: &Workspace| {
-        w.backend_id == backend_id
-            && (backend_id.is_none() || w.server_id == server_id)
-            && super::same_folder(&w.folder, folder)
+        let same_backend = if host_only {
+            matches!(w.backend_id.as_deref(), None | Some("external" | "web"))
+        } else {
+            w.backend_id.as_deref() == backend_id
+                && (backend_id.is_none() || w.server_id.as_deref() == server_id)
+        };
+        same_backend && super::same_folder(&w.folder, folder)
     };
     s.workspace.as_ref().is_some_and(|ui| {
         ui.entries.iter().any(|e| {
@@ -852,7 +870,12 @@ pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
                 && (w.temporary || e.project.as_ref().is_some_and(|p| p.temporary)))
         }) || ui.closed.iter().any(|w| w.temporary && matches(w))
     }) || s.screen.launcher().is_some_and(|l| {
-        l.projects
+        let projects = if host_only {
+            crate::launcher::saved_server::host_projects(l)
+        } else {
+            l.projects.as_slice()
+        };
+        projects
             .iter()
             .any(|p| p.temporary && super::same_folder(&p.path, folder))
     })

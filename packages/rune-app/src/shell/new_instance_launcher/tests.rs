@@ -509,3 +509,110 @@ fn failed_open_restores_focus_and_auth_or_reconnect_dismisses_menu() {
     settle(&mut rt);
     assert!(!is_open(&rt.state));
 }
+
+#[test]
+fn saved_server_tabs_and_projects_do_not_leak_into_local_new_instance_launcher() {
+    let mut rt = workspace_runtime(false);
+    rt.update(|s, _| {
+        let mut ui = workspace::Ui::new();
+        ui.fixture_hydrate(workspace::Snapshot {
+            revision: 1,
+            saved_at: 1,
+            panel_widths: Default::default(),
+            file_wrap: None,
+            tabs: vec![
+                workspace::Tab::Workspace(workspace::Workspace {
+                    backend_id: None,
+                    server_id: None,
+                    folder: "/repos/alpha".into(),
+                    project_name: None,
+                    temporary: false,
+                    occurrence: 1,
+                    workspace_id: None,
+                    active_session_id: None,
+                    drafts: Default::default(),
+                    attachment_drafts: Default::default(),
+                    attachment_parts: Default::default(),
+                    view: Default::default(),
+                }),
+                workspace::Tab::Workspace(workspace::Workspace {
+                    backend_id: Some("srv-1".into()),
+                    server_id: Some("id-srv-1".into()),
+                    folder: "/srv/remote-only".into(),
+                    project_name: None,
+                    temporary: false,
+                    occurrence: 1,
+                    workspace_id: None,
+                    active_session_id: None,
+                    drafts: Default::default(),
+                    attachment_drafts: Default::default(),
+                    attachment_parts: Default::default(),
+                    view: Default::default(),
+                }),
+                workspace::Tab::Workspace(workspace::Workspace {
+                    backend_id: Some("srv-1".into()),
+                    server_id: Some("id-srv-1".into()),
+                    folder: "/repos/gamma".into(),
+                    project_name: None,
+                    temporary: false,
+                    occurrence: 1,
+                    workspace_id: None,
+                    active_session_id: None,
+                    drafts: Default::default(),
+                    attachment_drafts: Default::default(),
+                    attachment_parts: Default::default(),
+                    view: Default::default(),
+                }),
+            ],
+            active: Some(0),
+        });
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            // Simulate browsing a saved server whose live projects happen to include "/repos/gamma"
+            // while the local host has no live project for "/repos/gamma".
+            l.projects = vec![];
+            let profile = codenomad_client::settings::servers::RemoteServerProfile {
+                id: "srv-1".into(),
+                name: "Remote".into(),
+                base_url: "http://127.0.0.1:9999".into(),
+                skip_tls_verify: false,
+                tls_pin: None,
+                ssh: None,
+                extra: Default::default(),
+            };
+            let remote_backend = Backend::unauthenticated("http://127.0.0.1:9999").unwrap();
+            crate::launcher::saved_server::activate(
+                l,
+                Some(crate::launcher::saved_server::Selection::fixture_connected(
+                    profile,
+                    remote_backend,
+                    "id-srv-1".into(),
+                )),
+            );
+            l.projects = vec![Project {
+                id: "remote-gamma".into(),
+                path: "/repos/gamma".into(),
+                temporary: false,
+            }];
+        }
+    });
+
+    let entries = all_entries(&rt.state);
+    assert!(
+        entries.iter().all(|e| e.path != "/srv/remote-only"),
+        "saved-server tab must not appear as a local entry in New Instance launcher"
+    );
+    let gamma = entries
+        .iter()
+        .find(|e| e.path == "/repos/gamma")
+        .expect("local recent /repos/gamma should still appear");
+    assert_eq!(
+        gamma.open_tab_index, None,
+        "saved-server tab at same path must not claim Open badge for local recent"
+    );
+    assert!(
+        !gamma.open_elsewhere,
+        "saved-server live project must not mark local recent as Open elsewhere"
+    );
+}

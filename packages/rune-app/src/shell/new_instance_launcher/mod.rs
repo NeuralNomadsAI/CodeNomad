@@ -7,7 +7,7 @@ use crate::{
     launcher::recent,
     settings,
     shell::{Panels, directory_browser, shortcuts, temporary},
-    workspace::{self, Tab},
+    workspace,
 };
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use std::{collections::HashSet, rc::Rc};
@@ -248,11 +248,13 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
         }
     }
     let launcher = s.screen.launcher();
+    let local_launcher = launcher.filter(|l| l.saved_server.is_none());
+    let host_projects = launcher.map_or(&[][..], crate::launcher::saved_server::host_projects);
     for (folder, last_accessed, saved_name) in recent_rows {
         if folder.trim().is_empty() {
             continue;
         }
-        if launcher.is_some_and(|l| {
+        if local_launcher.is_some_and(|l| {
             l.removed_recents
                 .iter()
                 .any(|removed| codenomad_client::same_server_path(removed, &folder))
@@ -260,11 +262,11 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             continue;
         }
         let key = directory_browser::normalize_folder_key(&folder);
-        if crate::workspace::temporary_recent_folder(s, &folder) {
+        if crate::workspace::local_temporary_recent_folder(s, &folder) {
             continue;
         }
         if seen.insert(key) {
-            let custom_name = launcher.and_then(|l| {
+            let custom_name = local_launcher.and_then(|l| {
                 l.custom_names
                     .iter()
                     .find(|(p, _)| codenomad_client::same_server_path(p, &folder))
@@ -276,11 +278,9 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| codenomad_client::server_path_basename(&folder))
                 .to_owned();
-            let open_elsewhere = launcher.is_some_and(|l| {
-                l.projects
-                    .iter()
-                    .any(|project| codenomad_client::same_server_path(&project.path, &folder))
-            });
+            let open_elsewhere = host_projects
+                .iter()
+                .any(|project| codenomad_client::same_server_path(&project.path, &folder));
             entries.push(RecentEntry {
                 kind: RecentKind::Local,
                 key: format!("local:{folder}"),
@@ -294,20 +294,10 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
         }
     }
     if settings::can_pick_sidecar(s) {
-        let open_sidecars: Vec<(usize, String)> = s
+        let open_sidecars: Vec<(usize, &str)> = s
             .workspace
             .as_ref()
-            .map(|ui| {
-                ui.snapshot()
-                    .tabs
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(index, tab)| match tab {
-                        Tab::SideCar(id) => Some((index, id)),
-                        _ => None,
-                    })
-                    .collect()
-            })
+            .map(|ui| ui.open_host_sidecars().collect())
             .unwrap_or_default();
         for sidecar in settings::sidecars_snapshot(s) {
             if !sidecar.status.is_running() {
@@ -315,7 +305,7 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             }
             let open_tab_index = open_sidecars
                 .iter()
-                .find(|(_, id)| *id == sidecar.id)
+                .find(|(_, id)| *id == sidecar.id.as_str())
                 .map(|(index, _)| *index);
             entries.push(RecentEntry {
                 kind: RecentKind::SideCar,
@@ -371,7 +361,17 @@ pub(super) fn select_entry(s: &mut State, entry_key: &str, tx: &mut Tx) {
     s.shell.new_instance_launcher.dismiss();
     match entry.kind {
         RecentKind::Local => {
-            if !directory_browser::open_workspace_folder(s, &entry.path, tx)
+            if s.screen
+                .launcher()
+                .is_some_and(|l| l.saved_server.is_some() && l.project.is_none())
+            {
+                crate::launcher::saved_server::back(s, tx);
+            }
+            let still_remote_blank = s
+                .screen
+                .launcher()
+                .is_some_and(|l| l.saved_server.is_some() && l.project.is_none());
+            if (still_remote_blank || !directory_browser::open_workspace_folder(s, &entry.path, tx))
                 && let Some(target) = return_focus
             {
                 tx.return_focus(target, tx.focus_visible());

@@ -62,6 +62,16 @@ pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
     }
 }
 
+pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .map_or(&[], |connection| connection.projects.as_slice())
+    } else {
+        l.projects.as_slice()
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rebind_home_server(
     l: &mut Launcher,
