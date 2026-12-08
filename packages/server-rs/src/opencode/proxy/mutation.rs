@@ -171,6 +171,14 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     let revert_stage = session.is_some() && route.ends_with("/revert/stage") && head.method == Method::POST;
     let background =
         route.starts_with("/api/session/") && route.ends_with("/background") && head.method == Method::POST;
+    let compact = session.is_some()
+        && route.starts_with("/api/session/")
+        && route.ends_with("/compact")
+        && head.method == Method::POST;
+    let wait = session.is_some()
+        && route.starts_with("/api/experimental/session/")
+        && route.ends_with("/wait")
+        && head.method == Method::POST;
     let account_mutation = is_account_mutation(route, &head.method);
     let location_mutation = is_workspace_location_mutation(route, &head.method);
     let scoped_mutation = account_mutation || location_mutation;
@@ -298,7 +306,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 &["before"]
             } else if revert_stage {
                 &["messageID", "partID"]
-            } else if background || head.method == Method::DELETE {
+            } else if compact {
+                &["id", "delivery"]
+            } else if background || wait || head.method == Method::DELETE {
                 &[]
             } else if session_patch {
                 &["permissions", "title", "archived"]
@@ -333,6 +343,18 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                     return Err(error(Status::BAD_REQUEST, "Invalid session archived flag"));
                 }
             }
+            if compact {
+                if let Some(id) = data.get("id")
+                    && !id.as_str().is_some_and(|s| !s.trim().is_empty())
+                {
+                    return Err(error(Status::BAD_REQUEST, "Invalid compact id"));
+                }
+                if let Some(delivery) = data.get("delivery")
+                    && !matches!(delivery.as_str(), Some("steer" | "queue"))
+                {
+                    return Err(error(Status::BAD_REQUEST, "Invalid compact delivery"));
+                }
+            }
             if inbox_patch
                 && let Some(delivery) = data.get("delivery")
                 && !matches!(delivery.as_str(), Some("steer" | "queue"))
@@ -353,7 +375,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                     data.insert("permissions".into(), block.clone());
                 }
             }
-            if head.method != Method::DELETE && !((background || inbox_patch) && body_empty) {
+            if head.method != Method::DELETE && !((background || wait || inbox_patch) && body_empty) {
                 input = Some(Value::Object(data));
             }
         }
