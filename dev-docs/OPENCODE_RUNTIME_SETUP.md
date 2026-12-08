@@ -52,15 +52,16 @@ The Rust daemon lifecycle requires a host CLI and rejects WSL executables before
 
 Preferences → OpenCode → **Launch at startup** owns one OS artifact per account. `GET /api/opencode/login-start` reports `on`, `off` or `unavailable`; `POST` takes `{ enabled }` from a live human principal. `packages/server-rs/src/opencode/login_start.rs` serializes reads and writes, resolves the selected command to `serve --service` and refreshes an enabled artifact after executable selection or a successful update. Updating the artifact leaves a running daemon in place.
 
-- **Windows** (`login_start_windows.rs`): the current user's least-privilege `CodeNomad-OpenCode-Login` task runs a hidden launcher from `%LOCALAPPDATA%\CodeNomadOpenCodeLogin`. The launcher starts the selected executable, or `wsl.exe --distribution … --exec …` for an explicit WSL binary. The task's exact description marks ownership.
+- **Windows** (`login_start_windows.rs`): the current user's least-privilege `CodeNomad-OpenCode-Login` task runs a hidden launcher from `%LOCALAPPDATA%\CodeNomadOpenCodeLogin`. The Rust server build compiles and embeds the GUI launcher (`packages/server-rs/build.rs`); the task records the command and arguments for the selected executable, or `wsl.exe --distribution … --exec …` for an explicit WSL binary. The task's exact description marks ownership.
 - **macOS** (`login_start_posix.rs`): `~/Library/LaunchAgents/org.codenomad.opencode-login.plist` specifies `RunAtLoad` and `KeepAlive` for crashes. Changes take effect at login.
 - **Linux** (`login_start_posix.rs`): `~/.config/systemd/user/codenomad-opencode-login.service` is enabled for `default.target` with `Restart=on-abnormal` and `RestartPreventExitStatus=SIGKILL`. The user manager must be available; WSL is excluded. Enable and disable leave the current process untouched.
 
-The POSIX artifact carries only the backend's `PATH` as an environment override. Keep the executable's selected stable path and preserve foreign artifacts.
+The POSIX artifact carries only the backend's `PATH` as an environment override. Profile environment overrides stay out of the login-start artifacts on both Windows and POSIX. Keep the executable's selected stable path and preserve foreign artifacts.
 
 ## Validation and release gates
 
 - Server admission/lifecycle and installation: `packages/server-rs/src/opencode/daemon_tests.rs`, `service_tests.rs`, `install/tests.rs`, and the tests in the login-start and logs modules.
+- [Native runtime fixtures](NATIVE_FIXTURES.md#opencode-runtime) cover installation, legacy replacement, live upgrade, explicit reload and relay lifecycle. Explicit reload in an isolated fixture uses its attested OpenCode connection. [Native login-start fixtures](NATIVE_FIXTURES.md#login-start) cover Windows, WSL and systemd.
 - Rune controls: `packages/rune-app/src/settings/preferences/tests/opencode.rs` and `packages/rune-app/src/settings/opencode/remote_tests.rs`.
 - Stored OpenCode history: `scripts/test-opencode-history-migration.mjs` copies a synthetic database and WAL into isolated fixture storage, verifies native migration and preserves the shared daemon. Follow the fixture's declared CLI arguments.
 

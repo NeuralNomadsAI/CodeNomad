@@ -8,6 +8,8 @@ The minimum covers background subagent results, native image generation in Code 
 
 Native regressions live under `scripts/`, including `test-codemode-jobs-native.mjs`, `test-session-images-native.mjs`, `test-opencode-browser-attach-native.mjs`, `test-output-limit-native.mjs` and `test-promise-tool-failure-native.mjs`. Review the fixture's declared arguments before use. Preserve strict schemas and bounds in `packages/opencode-plugins/src/` and each Rust broker.
 
+The [native event-relay fixture](NATIVE_FIXTURES.md#opencode-runtime) checks per-recipient FIFO during a held worktree lookup and verifies that a separate native subscriber and daemon survive CodeNomad server shutdown.
+
 ## Background shell inventory
 
 `GET /api/workspaces/:id/background-shells?directory=…` intersects native `GET /api/experimental/job?kind=shell&status=running` shell IDs with the selected Location's `shell.list`, then verifies shell/session ownership. Each inventory read has a ten-second timeout. The authenticated requests are connection-fenced; missing or invalid inventory is a load failure. Output and removal use the native Shell proxy. See `packages/server-rs/src/opencode/proxy/shells.rs` and `packages/rune-app/src/shell/status_background_shells/`.
@@ -52,7 +54,7 @@ The broker requires exact, distinct coverage of the admitted directories. A nati
 
 ### Fixed pruning broker admission
 
-Pruning, history, navigation and media brokers (`packages/server-rs/src/sessions/`) prepare the exact caller-authorized native Location before using a fixed RPC. History placement's five-second readiness budget covers both catalogue activation and the proof challenge (`packages/server-rs/src/sessions/history/placement.rs`). Keep the captured connection, workspace and placement fences through readiness, revalidate ownership immediately before dispatch and fence publication after I/O. Extension media also checks the exact package grant (`packages/server-rs/src/extensions/scripts.rs`). Use the original request budget through preparation and dispatch.
+Pruning, history, navigation and media brokers (`packages/server-rs/src/sessions/`) prepare the exact caller-authorized native Location before using a fixed RPC. History placement's five-second readiness budget covers both catalogue activation and the proof challenge (`packages/server-rs/src/sessions/history/placement.rs`). Keep the captured connection, workspace and placement fences through readiness, revalidate ownership immediately before dispatch and fence publication after I/O. Extension media also checks the exact package grant (`packages/server-rs/src/extensions/scripts.rs`). After a recognized `rpc.unavailable` on the first panel image lookup, the broker can wait for pruning readiness at the verified Location and recheck placement and the package grant before retrying (`packages/server-rs/src/sessions/pruning.rs`). Use the original request budget through preparation and dispatch.
 
 ## Agent conventions
 
