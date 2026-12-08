@@ -164,7 +164,11 @@ fn apply_feed(state: &mut State, changed: &Notify, feed: &'static str) {
 }
 
 pub(crate) async fn run(app: Shared, shutdown: CancellationToken) {
-    let url = crate::bench::releases_fixture().unwrap_or_else(|| Url::parse("https://api.github.com/").unwrap());
+    let url = match crate::bench::releases_fixture() {
+        Some(url) => url,
+        None if crate::bench::isolated_opencode() => return,
+        None => Url::parse("https://api.github.com/").unwrap(),
+    };
     let repo = std::env::var("CODENOMAD_GITHUB_REPO").unwrap_or_else(|_| REPO.into());
     run_with_base(app, shutdown, url, repo).await;
 }
