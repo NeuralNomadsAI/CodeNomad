@@ -78,12 +78,13 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
                 (Method::GET, "/api/worktree") => {
                     if current_mode == 2 {
                         // Cold inventory near the shared filter deadline.
-                        tokio::time::sleep(Duration::from_millis(160)).await;
+                        tokio::time::sleep(Duration::from_millis(220)).await;
                     }
                     Json(json!([{"directory": root}, {"directory": linked_a}, {"directory": linked_b}])).into_response()
                 }
                 (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
                 (Method::GET, "/api/session") => {
+                    // Mode 2: linked-worktree active row forces checkout proof after delayed activity headers.
                     // Mode 3: healthy workspace with foreign broken lookups (same projectID outside
                     // owned checkouts + native workspaceID exclusion).
                     // Mode 4: workspace with an owned broken lookup (`ses_own_broken` in project list).
@@ -93,6 +94,9 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
                         json!({"id": "ses_foreign_same_proj", "projectID": "project_root_probe", "location": {"directory": foreign_dir}}),
                         json!({"id": "ses_foreign_ws", "projectID": "project_root_probe", "location": {"directory": root, "workspaceID": "ws_remote"}}),
                     ];
+                    if current_mode == 2 {
+                        rows.push(json!({"id": "ses_02", "projectID": "project_root_probe", "location": {"directory": linked_a}}));
+                    }
                     if current_mode == 4 {
                         rows.push(json!({"id": "ses_own_broken", "projectID": "project_root_probe", "location": {"directory": root}}));
                     }
