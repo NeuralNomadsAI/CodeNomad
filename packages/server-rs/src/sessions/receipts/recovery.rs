@@ -154,6 +154,9 @@ impl Scan {
         while let Some((id, covered)) = projects.next().await {
             if covered {
                 seen.insert(id);
+                if crate::bench::fixture_route_tracing() {
+                    crate::bench::route_trace(format_args!("permission receipt recovery complete {id}"));
+                }
             } else {
                 eprintln!("Permission receipt recovery incomplete");
             }
