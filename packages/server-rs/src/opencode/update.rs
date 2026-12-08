@@ -234,18 +234,50 @@ pub(crate) async fn read_current_version(binary: &str) -> Result<String, String>
 pub(crate) async fn status_value(app: &Shared, force: bool) -> Value {
     let plan = install::plan::plan(force).await;
     let user = install::plan::user_prefix();
-    let (binary, source, default_selection) = selected_binary(app).await;
-    let probe = parse_version(&run(&binary, &["--version"]).await);
-    let quoted = cfg!(windows) && binary.contains(['"', '\r', '\n']);
-    let current = (probe.valid && !quoted).then(|| {
-        probe.version.clone().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).unwrap_or("unknown".into())
-    });
-    let (missing, invalid) = if current.is_some() { (false, false) } else { (probe.missing, !probe.missing) };
-    let prefix = plan.prefix.as_ref().or(user.as_ref());
-    let latest = match prefix {
-        Some(prefix) => install::latest(prefix).await.ok(),
-        None => None,
-    };
+    let prefix = plan.prefix.as_ref().or(user.as_ref()).map(|p| install::layout::Prefix { root: p.root.clone() });
+    status_value_with(app, plan, || async move {
+        match prefix.as_ref() {
+            Some(prefix) => install::latest(prefix).await.ok(),
+            None => None,
+        }
+    })
+    .await
+}
+
+async fn status_value_with<F, Fut>(app: &Shared, plan: install::plan::Plan, fetch_latest: F) -> Value
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    let (latest, (binary, source, default_selection, current, missing, invalid, discovery)) =
+        tokio::join!(fetch_latest(), async {
+            let (binary, source, default_selection) = selected_binary(app).await;
+            let probe = parse_version(&run(&binary, &["--version"]).await);
+            let quoted = cfg!(windows) && binary.contains(['"', '\r', '\n']);
+            let current = (probe.valid && !quoted).then(|| {
+                probe
+                    .version
+                    .clone()
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("unknown".into())
+            });
+            let (missing, invalid) = if current.is_some() { (false, false) } else { (probe.missing, !probe.missing) };
+            let discovery = if !missing && !invalid {
+                let deadline = Instant::now() + daemon::TIMEOUT;
+                match app.native.discover(&binary, deadline).await {
+                    Err(_) => Some(Err(())),
+                    Ok(None) => Some(Ok(None)),
+                    Ok(Some(endpoint)) => {
+                        let inspection = admission::inspect(&app.native.client, &endpoint).await;
+                        Some(Ok(Some((endpoint, inspection))))
+                    }
+                }
+            } else {
+                None
+            };
+            (binary, source, default_selection, current, missing, invalid, discovery)
+        });
     let state = if invalid {
         "error"
     } else if missing {
@@ -286,25 +318,24 @@ pub(crate) async fn status_value(app: &Shared, force: bool) -> Value {
     if latest.is_none() {
         status["checkError"] = json!("update_check_failed");
     }
-    if !missing && !invalid {
-        let deadline = Instant::now() + daemon::TIMEOUT;
-        match app.native.discover(&binary, deadline).await {
-            Err(_) => {
+    if let Some(discovery) = discovery {
+        match discovery {
+            Err(()) => {
                 (status["serviceState"], status["serviceError"]) = (json!("error"), json!("service_check_failed"))
             }
-            Ok(endpoint) => {
-                let daemon_version = endpoint.as_ref().map(|e| e.version.clone());
-                let older = endpoint.as_ref().is_some_and(|e| {
+            Ok(endpoint_and_inspection) => {
+                let daemon_version = endpoint_and_inspection.as_ref().map(|(e, _)| e.version.clone());
+                let older = endpoint_and_inspection.as_ref().is_some_and(|(e, _)| {
                     current.as_deref().is_some_and(|c| {
                         comparable(c) && comparable(&e.version) && compare(c, &e.version) == Ordering::Greater
                     })
                 });
-                if let Some(endpoint) = &endpoint {
+                if let Some((endpoint, _)) = &endpoint_and_inspection {
                     status["daemonVersion"] = json!(endpoint.version);
                 }
                 status["serviceState"] = json!("stopped");
-                if let Some(endpoint) = endpoint {
-                    match admission::inspect(&app.native.client, &endpoint).await {
+                if let Some((_, inspection)) = endpoint_and_inspection {
+                    match inspection {
                         Ok(capabilities) => {
                             status["serviceState"] = json!(if older { "restart_available" } else { "ready" });
                             status["state"] = json!("ready");
@@ -388,5 +419,115 @@ mod tests {
         assert!(!service_help("opencode service\n\nCommands:\n  start\n  status\n", ""));
         assert!(!service_help("Commands:\n  start\n  status\n  get\n", ""));
         assert!(service_help("", "\x1b[1mopencode2 service\x1b[0m\r\nSUBCOMMANDS\r\n start\r\n status\r\n get\r\n"));
+    }
+
+    #[tokio::test]
+    async fn status_overlaps_registry_fetch_with_local_probe_and_discovery() {
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = crate::shared::test_dir("update-status-overlap");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = {
+            #[cfg(windows)]
+            {
+                let path = dir.join("opencode-overlap.cmd");
+                std::fs::write(&path, "@echo off\r\necho 2.4.2\r\n").unwrap();
+                path
+            }
+            #[cfg(not(windows))]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = dir.join("opencode-overlap");
+                std::fs::write(&path, "#!/bin/sh\necho 2.4.2\n").unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                path
+            }
+        };
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let daemon_barrier = barrier.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let daemon = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = socket.read(&mut buf).await;
+                let _ = tokio::time::timeout(Duration::from_millis(800), daemon_barrier.wait()).await;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let body = json!({"version": "2.4.2", "pid": 42, "urls": []}).to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        assert!(
+            settings
+                .patch(
+                    crate::settings::Kind::Config,
+                    "server",
+                    &json!({"opencodeBinary": cli.to_string_lossy()}),
+                )
+                .is_ok()
+        );
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            true,
+            settings,
+            json!({}),
+            crate::opencode::Native::test_connection(addr),
+            cli.clone(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+
+        let overlapped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let overlapped_flag = overlapped.clone();
+        let started = Instant::now();
+        let status = status_value_with(&app, install::plan::Plan::default(), || async move {
+            if tokio::time::timeout(Duration::from_millis(800), barrier.wait()).await.is_ok() {
+                overlapped_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            Some("2.5.0".into())
+        })
+        .await;
+        let elapsed = started.elapsed();
+        eprintln!("status_overlaps_registry_fetch elapsed={}ms overlapped={}", elapsed.as_millis(), overlapped.load(std::sync::atomic::Ordering::SeqCst));
+
+        daemon.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(status["currentVersion"], "2.4.2");
+        assert_eq!(status["latestVersion"], "2.5.0");
+        assert_eq!(status["daemonVersion"], "2.4.2");
+        assert_eq!(status["serviceState"], "ready");
+        assert!(
+            overlapped.load(std::sync::atomic::Ordering::SeqCst),
+            "registry fetch and daemon discovery must overlap concurrently (elapsed={}ms)",
+            elapsed.as_millis()
+        );
     }
 }
