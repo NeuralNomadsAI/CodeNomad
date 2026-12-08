@@ -14,7 +14,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 
@@ -22,8 +22,6 @@ use std::{
 mod tests;
 mod view;
 pub(super) use view::{for_message, session};
-
-const MAX_PAGES: usize = 8;
 
 #[derive(Default)]
 pub(crate) struct Receipts {
@@ -159,7 +157,7 @@ impl Receipts {
             return;
         };
         let cursor = if more {
-            if entry.dirty || entry.pages >= MAX_PAGES {
+            if entry.dirty {
                 return;
             }
             let Some(next) = entry.next.clone() else {
@@ -242,17 +240,17 @@ impl Receipts {
                             entry.receipt.clear();
                         }
                         entry.pages = if more { entry.pages + pages } else { pages };
-                        for row in page.receipts {
-                            if !entry
-                                .receipt
-                                .iter()
-                                .any(|prior| prior.request_id == row.request_id)
-                                && entry.receipt.len() < 128
-                            {
-                                entry.receipt.push(row);
-                            }
-                        }
-                        entry.next = (entry.pages < MAX_PAGES).then_some(page.next).flatten();
+                        let mut seen: HashSet<_> = entry
+                            .receipt
+                            .iter()
+                            .map(|row| row.request_id.clone())
+                            .collect();
+                        entry.receipt.extend(
+                            page.receipts
+                                .into_iter()
+                                .filter(|row| seen.insert(row.request_id.clone())),
+                        );
+                        entry.next = page.next;
                     } else {
                         entry.failed = true;
                     }
