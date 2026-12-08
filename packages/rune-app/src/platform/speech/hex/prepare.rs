@@ -366,8 +366,50 @@ fn write_verified_receipt(path: &Path, spec: ArtifactSpec) -> Result<String, Hex
     Ok(stamp_str)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunError {
+    Cancelled,
+    Prepare(HexPrepareError),
+}
+
+impl From<HexPrepareError> for RunError {
+    fn from(err: HexPrepareError) -> Self {
+        Self::Prepare(err)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VerifyOutcome {
+    Match,
+    Mismatch,
+    Cancelled,
+}
+
 fn is_cancelled(cancel: &Receiver<()>) -> bool {
     super::super::is_shutting_down() || cancel.is_closed() || !cancel.is_empty()
+}
+
+/// Cooperatively hashes `path` on a blocking thread, polling `cancel` every chunk and awaiting
+/// the blocking task to completion so the file handle is always closed before returning.
+async fn verify_file_cancellable(
+    path: PathBuf,
+    spec: ArtifactSpec,
+    cancel: &Receiver<()>,
+) -> VerifyOutcome {
+    let cancel = cancel.clone();
+    tokio::task::spawn_blocking(
+        move || match codenomad_client::speech::sha256_file_hex_cancellable(
+            &path,
+            spec.bytes,
+            || is_cancelled(&cancel),
+        ) {
+            Ok(digest) if digest == spec.sha256 => VerifyOutcome::Match,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => VerifyOutcome::Cancelled,
+            _ => VerifyOutcome::Mismatch,
+        },
+    )
+    .await
+    .unwrap_or(VerifyOutcome::Mismatch)
 }
 
 async fn download_artifact(
@@ -380,7 +422,7 @@ async fn download_artifact(
     cancel: &Receiver<()>,
     events: &Sender<HexPrepareEvent>,
     wake: &Wake,
-) -> Result<(), HexPrepareError> {
+) -> Result<(), RunError> {
     let initial = reqwest::Url::parse(spec.url).map_err(|_| HexPrepareError::Failed)?;
     let initial_host = initial
         .host_str()
@@ -390,10 +432,10 @@ async fn download_artifact(
     let mut response = None;
     for _ in 0..=4 {
         if is_cancelled(cancel) {
-            return Err(HexPrepareError::Failed);
+            return Err(RunError::Cancelled);
         }
         if !allowed_artifact_url(&url, &initial_host) {
-            return Err(HexPrepareError::Failed);
+            return Err(RunError::Prepare(HexPrepareError::Failed));
         }
         let mut req = client
             .get(url.clone())
@@ -402,7 +444,7 @@ async fn download_artifact(
             req = req.header(reqwest::header::RANGE, format!("bytes={offset}-"));
         }
         let Some(res) = super::super::cancellable_or_shutdown(cancel, req.send()).await else {
-            return Err(HexPrepareError::Failed);
+            return Err(RunError::Cancelled);
         };
         let resp = res.map_err(|_| HexPrepareError::Failed)?;
         if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
@@ -411,7 +453,7 @@ async fn download_artifact(
                 .get(reqwest::header::LOCATION)
                 .and_then(|v| v.to_str().ok())
             else {
-                return Err(HexPrepareError::Failed);
+                return Err(RunError::Prepare(HexPrepareError::Failed));
             };
             url = url.join(loc).map_err(|_| HexPrepareError::Failed)?;
             continue;
@@ -429,10 +471,10 @@ async fn download_artifact(
                 .and_then(|v| v.to_str().ok())
                 == Some(format!("bytes {offset}-{}/{}", spec.bytes - 1, spec.bytes).as_str());
         if !range_ok {
-            return Err(HexPrepareError::PlanChanged);
+            return Err(RunError::Prepare(HexPrepareError::PlanChanged));
         }
     } else if resp.status() != reqwest::StatusCode::OK {
-        return Err(HexPrepareError::Failed);
+        return Err(RunError::Prepare(HexPrepareError::Failed));
     }
     if let Some(len) = resp
         .headers()
@@ -440,7 +482,7 @@ async fn download_artifact(
         .and_then(|v| v.to_str().ok())
         && len != expected.to_string()
     {
-        return Err(HexPrepareError::Failed);
+        return Err(RunError::Prepare(HexPrepareError::Failed));
     }
 
     let mut file = {
@@ -460,19 +502,23 @@ async fn download_artifact(
         opts.open(partial).map_err(|_| HexPrepareError::Failed)?
     };
     if file.metadata().map(|m| m.len()).unwrap_or(u64::MAX) != offset {
-        return Err(HexPrepareError::PlanChanged);
+        return Err(RunError::Prepare(HexPrepareError::PlanChanged));
     }
 
     let mut resp = resp;
     let mut received = 0u64;
     let mut last_notified = 0u64;
-    while let Some(next_chunk) = super::super::cancellable_or_shutdown(cancel, resp.chunk()).await {
+    loop {
+        let Some(next_chunk) = super::super::cancellable_or_shutdown(cancel, resp.chunk()).await
+        else {
+            return Err(RunError::Cancelled);
+        };
         let Some(chunk) = next_chunk.map_err(|_| HexPrepareError::Failed)? else {
             break;
         };
         let chunk_len = chunk.len() as u64;
         if received.saturating_add(chunk_len) > expected {
-            return Err(HexPrepareError::Failed);
+            return Err(RunError::Prepare(HexPrepareError::Failed));
         }
         file.write_all(&chunk)
             .map_err(|_| HexPrepareError::Failed)?;
@@ -487,13 +533,82 @@ async fn download_artifact(
         }
     }
     if is_cancelled(cancel) {
-        return Err(HexPrepareError::Failed);
+        return Err(RunError::Cancelled);
     }
     if received != expected {
-        return Err(HexPrepareError::Failed);
+        return Err(RunError::Prepare(HexPrepareError::Failed));
     }
     file.sync_all().map_err(|_| HexPrepareError::Failed)?;
     Ok(())
+}
+
+/// Pre-pass before emitting any `Downloading` event: verifies any exact-size existing files
+/// on disk (sealing valid ones, removing corrupt ones), discards invalid full-size `.part`
+/// files, and returns the exact remaining download byte total.
+async fn prepare_existing_parts(
+    parts: &mut [PartInspection],
+    engine_dir: &Path,
+    cancel: &Receiver<()>,
+    events: &Sender<HexPrepareEvent>,
+    wake: &Wake,
+    mut stop_service: impl FnMut(),
+) -> Result<u64, RunError> {
+    let mut stopped = false;
+    let mut ensure_stopped = || {
+        if !stopped {
+            stop_service();
+            stopped = true;
+        }
+    };
+    for part in parts.iter_mut() {
+        if is_cancelled(cancel) {
+            return Err(RunError::Cancelled);
+        }
+        if part.ready {
+            part.download_bytes = 0;
+            continue;
+        }
+        let already_present = file_stamp(&part.path)
+            .ok()
+            .is_some_and(|m| m.len() == part.spec.bytes);
+        if already_present {
+            let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Verifying));
+            wake();
+            match verify_file_cancellable(part.path.clone(), part.spec, cancel).await {
+                VerifyOutcome::Match => {
+                    seal_part(part, engine_dir)?;
+                    part.ready = true;
+                    part.download_bytes = 0;
+                    continue;
+                }
+                VerifyOutcome::Cancelled => return Err(RunError::Cancelled),
+                VerifyOutcome::Mismatch => {
+                    ensure_stopped();
+                    let _ = fs::remove_file(&part.path);
+                }
+            }
+        }
+        if part.offset >= part.spec.bytes {
+            let _ = fs::remove_file(&part.partial);
+            part.offset = 0;
+        }
+        part.download_bytes = part.spec.bytes.saturating_sub(part.offset);
+    }
+    Ok(parts
+        .iter()
+        .filter(|p| !p.ready)
+        .map(|p| p.download_bytes)
+        .sum())
+}
+
+fn publish_downloaded_part(
+    part: &PartInspection,
+    engine_dir: &Path,
+    stop_service: impl FnOnce(),
+) -> Result<(), HexPrepareError> {
+    stop_service();
+    fs::rename(&part.partial, &part.path).map_err(|_| HexPrepareError::Failed)?;
+    seal_part(part, engine_dir)
 }
 
 pub async fn prepare(
@@ -512,18 +627,25 @@ pub async fn prepare(
     }
 
     let outcome = run_prepare(&root, &expected_plan_id, &cancel, &events, &wake).await;
-    if is_cancelled(&cancel) {
-        let _ = events.send(HexPrepareEvent::Cancelled).await;
-        wake();
-        return;
-    }
     match outcome {
+        Ok(()) if is_cancelled(&cancel) => {
+            let _ = events.send(HexPrepareEvent::Cancelled).await;
+            wake();
+        }
         Ok(()) => {
             super::super::invalidate_dictation_route_cache(Some(wake.clone()));
             let _ = events.send(HexPrepareEvent::Prepared).await;
             wake();
         }
-        Err(err) => {
+        Err(RunError::Cancelled) => {
+            let _ = events.send(HexPrepareEvent::Cancelled).await;
+            wake();
+        }
+        Err(RunError::Prepare(_)) if is_cancelled(&cancel) => {
+            let _ = events.send(HexPrepareEvent::Cancelled).await;
+            wake();
+        }
+        Err(RunError::Prepare(err)) => {
             let _ = events.send(HexPrepareEvent::Error(err)).await;
             wake();
         }
@@ -536,23 +658,27 @@ async fn run_prepare(
     cancel: &Receiver<()>,
     events: &Sender<HexPrepareEvent>,
     wake: &Wake,
-) -> Result<(), HexPrepareError> {
+) -> Result<(), RunError> {
     let _lock = acquire_cache_lock(root)?;
-    let (version_dir, engine_dir, engine_spec, parts) =
+    let (version_dir, engine_dir, engine_spec, mut parts) =
         inspect_parts(root).ok_or(HexPrepareError::Failed)?;
     let current_id = plan_id_for_parts(&parts);
     if current_id != expected_plan_id {
-        return Err(HexPrepareError::PlanChanged);
+        return Err(RunError::Prepare(HexPrepareError::PlanChanged));
     }
-    super::stop_service();
     fs::create_dir_all(&engine_dir).map_err(|_| HexPrepareError::Failed)?;
     fs::create_dir_all(version_dir.join("models")).map_err(|_| HexPrepareError::Failed)?;
 
-    let mut total_bytes: u64 = parts
-        .iter()
-        .filter(|p| !p.ready)
-        .map(|p| p.download_bytes)
-        .sum();
+    let total_bytes = prepare_existing_parts(
+        &mut parts,
+        &engine_dir,
+        cancel,
+        events,
+        wake,
+        super::stop_service,
+    )
+    .await?;
+
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -561,49 +687,12 @@ async fn run_prepare(
     let mut downloaded = 0u64;
     for part in &parts {
         if is_cancelled(cancel) {
-            return Err(HexPrepareError::Failed);
+            return Err(RunError::Cancelled);
         }
         if part.ready {
             continue;
         }
-        // If complete file already sits on disk, verify SHA-256 directly without re-downloading.
-        let already_present = file_stamp(&part.path)
-            .ok()
-            .is_some_and(|m| m.len() == part.spec.bytes);
-        let mut redownload_corrupt = false;
-        if already_present {
-            let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Verifying));
-            wake();
-            let path_clone = part.path.clone();
-            let spec = part.spec;
-            let Some(verified) = super::super::cancellable_or_shutdown(
-                cancel,
-                tokio::task::spawn_blocking(move || {
-                    codenomad_client::speech::sha256_file_hex(&path_clone, spec.bytes)
-                        .is_ok_and(|d| d == spec.sha256)
-                }),
-            )
-            .await
-            else {
-                return Err(HexPrepareError::Failed);
-            };
-            if verified.unwrap_or(false) {
-                seal_part(part, &engine_dir)?;
-                continue;
-            }
-            let _ = fs::remove_file(&part.path);
-            redownload_corrupt = true;
-        }
-
-        let offset = if part.offset < part.spec.bytes {
-            part.offset
-        } else {
-            let _ = fs::remove_file(&part.partial);
-            0
-        };
-        if redownload_corrupt && part.download_bytes == 0 {
-            total_bytes = total_bytes.saturating_add(part.spec.bytes.saturating_sub(offset));
-        }
+        let offset = part.offset;
         let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Downloading {
             downloaded_bytes: downloaded,
             total_bytes,
@@ -622,7 +711,7 @@ async fn run_prepare(
         )
         .await
         {
-            if err == HexPrepareError::PlanChanged && offset > 0 {
+            if err == RunError::Prepare(HexPrepareError::PlanChanged) && offset > 0 {
                 let _ = fs::remove_file(&part.partial);
             }
             return Err(err);
@@ -631,28 +720,18 @@ async fn run_prepare(
 
         let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Verifying));
         wake();
-        let partial_clone = part.partial.clone();
-        let spec = part.spec;
-        let Some(verified) = super::super::cancellable_or_shutdown(
-            cancel,
-            tokio::task::spawn_blocking(move || {
-                codenomad_client::speech::sha256_file_hex(&partial_clone, spec.bytes)
-                    .is_ok_and(|d| d == spec.sha256)
-            }),
-        )
-        .await
-        else {
-            return Err(HexPrepareError::Failed);
-        };
-        if !verified.unwrap_or(false) {
-            let _ = fs::remove_file(&part.partial);
-            return Err(HexPrepareError::PlanChanged);
+        match verify_file_cancellable(part.partial.clone(), part.spec, cancel).await {
+            VerifyOutcome::Match => {}
+            VerifyOutcome::Cancelled => return Err(RunError::Cancelled),
+            VerifyOutcome::Mismatch => {
+                let _ = fs::remove_file(&part.partial);
+                return Err(RunError::Prepare(HexPrepareError::PlanChanged));
+            }
         }
         if is_cancelled(cancel) {
-            return Err(HexPrepareError::Failed);
+            return Err(RunError::Cancelled);
         }
-        fs::rename(&part.partial, &part.path).map_err(|_| HexPrepareError::Failed)?;
-        seal_part(part, &engine_dir)?;
+        publish_downloaded_part(part, &engine_dir, super::stop_service)?;
     }
 
     let _ = events.try_send(HexPrepareEvent::Phase(HexPreparePhase::Verifying));
@@ -692,7 +771,7 @@ async fn run_prepare(
         .map_err(|_| HexPrepareError::Failed)?;
 
     if discover_installation(root).is_none() {
-        return Err(HexPrepareError::Failed);
+        return Err(RunError::Prepare(HexPrepareError::Failed));
     }
     Ok(())
 }
@@ -854,5 +933,281 @@ mod tests {
         assert!(is_cancelled(&rx));
         drop(tx);
         assert!(is_cancelled(&rx));
+    }
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rune-hex-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn test_part(
+        component: HexComponent,
+        spec: ArtifactSpec,
+        path: PathBuf,
+        offset: u64,
+        download_bytes: u64,
+    ) -> PartInspection {
+        PartInspection {
+            component,
+            spec,
+            partial: partial_path(&path),
+            path,
+            ready: false,
+            stamp: None,
+            file_stamp: None,
+            retained_stamp: None,
+            offset,
+            download_bytes,
+        }
+    }
+
+    #[test]
+    fn cancel_during_verification_emits_cancelled_and_closes_file_handle() {
+        let dir = temp_test_dir("cancel-verify");
+
+        // 1. Mid-read cancellation closes the file handle before returning so immediate
+        // remove + recreate (Windows Resume) succeeds.
+        let mid_read_path = dir.join("chunked.bin");
+        let mid_read_bytes = vec![0x5Au8; 640 * 1024];
+        fs::write(&mid_read_path, &mid_read_bytes).unwrap();
+        let mut checks = 0usize;
+        let err = codenomad_client::speech::sha256_file_hex_cancellable(
+            &mid_read_path,
+            mid_read_bytes.len() as u64,
+            || {
+                checks += 1;
+                checks >= 3
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(checks, 3);
+        fs::remove_file(&mid_read_path).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&mid_read_path)
+            .unwrap();
+
+        // 2. End-to-end prepare() cancelled upon entering Verifying emits Cancelled (not Error),
+        // releases the cache lock, and leaves the verified file removable/recreatable immediately.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        if current_platform_tag().is_some() {
+            let root = dir.join("cache");
+            let models_dir = root.join(format!("hex-{HEX_VERSION}")).join("models");
+            fs::create_dir_all(&models_dir).unwrap();
+            let vad_path = models_dir.join(SILERO_VAD.filename);
+            fs::write(&vad_path, vec![0xABu8; SILERO_VAD.bytes as usize]).unwrap();
+
+            let HexCapabilitiesState::NeedsPreparation(plan) = inspect_capabilities(&root) else {
+                panic!("expected NeedsPreparation");
+            };
+            let (cancel_tx, cancel_rx) = codenomad_client::bounded(1);
+            let (events_tx, events_rx) = codenomad_client::bounded(16);
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<HexPrepareEvent>::new()));
+            let wake_seen = seen.clone();
+            let wake_rx = events_rx.clone();
+            let wake_cancel = cancel_tx.clone();
+            let wake: Wake = std::sync::Arc::new(move || {
+                while let Ok(ev) = wake_rx.try_recv() {
+                    if matches!(ev, HexPrepareEvent::Phase(HexPreparePhase::Verifying)) {
+                        let _ = wake_cancel.try_send(());
+                    }
+                    wake_seen.lock().unwrap().push(ev);
+                }
+            });
+
+            rt.block_on(prepare(root.clone(), plan.id, cancel_rx, events_tx, wake));
+            while let Ok(ev) = events_rx.try_recv() {
+                seen.lock().unwrap().push(ev);
+            }
+            let events = seen.lock().unwrap().clone();
+            assert!(
+                events.contains(&HexPrepareEvent::Phase(HexPreparePhase::Verifying)),
+                "expected Verifying phase, got {events:?}"
+            );
+            assert_eq!(
+                events.last().copied(),
+                Some(HexPrepareEvent::Cancelled),
+                "expected terminal Cancelled event, got {events:?}"
+            );
+            // File handle closed and cache lock released immediately after prepare() returns.
+            fs::remove_file(&vad_path).unwrap();
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&vad_path)
+                .unwrap();
+            assert!(acquire_cache_lock(&root).is_ok());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prepare_existing_parts_computes_total_bytes_for_corrupt_artifact_and_full_size_partial() {
+        let dir = temp_test_dir("prepass-totals");
+        let engine_dir = dir.join("engine");
+        fs::create_dir_all(&engine_dir).unwrap();
+
+        let corrupt_bytes = vec![0x11u8; 4096];
+        let full_partial_bytes = vec![0x22u8; 8192];
+        let valid_bytes = vec![0x33u8; 2048];
+        let valid_hash: &'static str = Box::leak(sha256_bytes_hex(&valid_bytes).into_boxed_str());
+
+        let corrupt_spec = ArtifactSpec {
+            filename: "corrupt.bin",
+            bytes: corrupt_bytes.len() as u64,
+            sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+            url: "https://anoma.ly/corrupt.bin",
+        };
+        let full_partial_spec = ArtifactSpec {
+            filename: "full-partial.bin",
+            bytes: full_partial_bytes.len() as u64,
+            sha256: "1111111111111111111111111111111111111111111111111111111111111111",
+            url: "https://anoma.ly/full-partial.bin",
+        };
+        let valid_spec = ArtifactSpec {
+            filename: "valid.bin",
+            bytes: valid_bytes.len() as u64,
+            sha256: valid_hash,
+            url: "https://anoma.ly/valid.bin",
+        };
+
+        let corrupt_path = dir.join(corrupt_spec.filename);
+        fs::write(&corrupt_path, &corrupt_bytes).unwrap();
+
+        let full_partial_path = dir.join(full_partial_spec.filename);
+        fs::write(partial_path(&full_partial_path), &full_partial_bytes).unwrap();
+
+        let valid_path = dir.join(valid_spec.filename);
+        fs::write(&valid_path, &valid_bytes).unwrap();
+
+        // Both the corrupt exact-size file and the full-size `.part` start with download_bytes = 0.
+        let mut parts = vec![
+            test_part(
+                HexComponent::Model,
+                corrupt_spec,
+                corrupt_path.clone(),
+                0,
+                0,
+            ),
+            test_part(
+                HexComponent::Vad,
+                full_partial_spec,
+                full_partial_path.clone(),
+                full_partial_spec.bytes,
+                0,
+            ),
+            test_part(HexComponent::Vad, valid_spec, valid_path.clone(), 0, 0),
+        ];
+
+        let (_cancel_tx, cancel_rx) = codenomad_client::bounded(1);
+        let (events_tx, events_rx) = codenomad_client::bounded(16);
+        let wake: Wake = std::sync::Arc::new(|| {});
+        let mut stop_calls = 0usize;
+        let mut corrupt_existed_on_stop = false;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let total = rt
+            .block_on(prepare_existing_parts(
+                &mut parts,
+                &engine_dir,
+                &cancel_rx,
+                &events_tx,
+                &wake,
+                || {
+                    stop_calls += 1;
+                    corrupt_existed_on_stop = corrupt_path.exists();
+                },
+            ))
+            .unwrap();
+
+        assert_eq!(total, corrupt_spec.bytes + full_partial_spec.bytes);
+        assert_eq!(stop_calls, 1);
+        assert!(
+            corrupt_existed_on_stop,
+            "stop_service must run before removing the corrupt artifact"
+        );
+        assert!(!corrupt_path.exists());
+        assert_eq!(parts[0].download_bytes, corrupt_spec.bytes);
+        assert!(!partial_path(&full_partial_path).exists());
+        assert_eq!(parts[1].offset, 0);
+        assert_eq!(parts[1].download_bytes, full_partial_spec.bytes);
+        assert!(parts[2].ready);
+        assert_eq!(parts[2].download_bytes, 0);
+        assert!(receipt_matches(&valid_path, valid_spec).is_some());
+
+        let mut emitted = Vec::new();
+        while let Ok(ev) = events_rx.try_recv() {
+            emitted.push(ev);
+        }
+        assert!(
+            !emitted.iter().any(|ev| matches!(
+                ev,
+                HexPrepareEvent::Phase(HexPreparePhase::Downloading { .. })
+            )),
+            "pre-pass must not emit Downloading events, got {emitted:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_downloaded_part_stops_service_before_renaming_partial() {
+        let dir = temp_test_dir("publish-order");
+        let engine_dir = dir.join("engine");
+        fs::create_dir_all(&engine_dir).unwrap();
+
+        let old_bytes = b"old-artifact-payload";
+        let new_bytes = b"new-verified-artifact-payload";
+        let new_hash: &'static str = Box::leak(sha256_bytes_hex(new_bytes).into_boxed_str());
+        let spec = ArtifactSpec {
+            filename: "artifact.gguf",
+            bytes: new_bytes.len() as u64,
+            sha256: new_hash,
+            url: "https://anoma.ly/artifact.gguf",
+        };
+        let path = dir.join(spec.filename);
+        let partial = partial_path(&path);
+        fs::write(&path, old_bytes).unwrap();
+        fs::write(&partial, new_bytes).unwrap();
+
+        let part = test_part(HexComponent::Vad, spec, path.clone(), 0, spec.bytes);
+        let mut stopped_before_rename = false;
+        publish_downloaded_part(&part, &engine_dir, || {
+            assert!(
+                partial.exists(),
+                "partial must still exist when stop_service runs"
+            );
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                old_bytes,
+                "existing artifact must not be replaced before stop_service runs"
+            );
+            stopped_before_rename = true;
+        })
+        .unwrap();
+
+        assert!(stopped_before_rename);
+        assert!(!partial.exists());
+        assert_eq!(fs::read(&path).unwrap(), new_bytes);
+        assert!(receipt_matches(&path, spec).is_some());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
