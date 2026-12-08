@@ -103,8 +103,10 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   prepared Mission. `mission.prepare` creates a separate one-time Mission with
   a new coordinator from any owned project conversation, including a descendant.
   Preparation records the actual author session and walks its ancestry to
-  find the nearest proven source Mission. Both tools accept objective, optional
-  single-line title (1–60 characters), verbatim notes, playbook, profiles,
+  find the nearest proven source Mission. A fork uses its own membership and
+  native ancestry; preparation ignores copied Mission markers. Both tools
+  accept objective, optional single-line title (1–60 characters), verbatim
+  notes, playbook, profiles,
   task mode and the one-time `coordinatorGoal` choice. `coordinatorGoal`
   defaults to `false` in both tools and in Rune's creation form. `missionID`
   selects an existing Mission and is exclusive with `start`. For repeating or
@@ -136,7 +138,12 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   or `uncertain` result with `phase: "start"` can include an already-created
   Mission in `target.mission`.
   Reuse the original preparation request to observe that Mission and its
-  first-Play outcome. For a new Rune calendar, **Start automatically** saves the
+  first-Play outcome. Rune's **Start automatically** submits Play from the
+  creation task and hands the request to the window's lifecycle controller,
+  even if the submitting panel closes or the user switches tabs. The controller
+  shows a refusal or keeps the exact unconfirmed Play for status readback.
+  Rune creation receipt recovery selects the Mission and leaves Play explicit.
+  For a new Rune calendar, **Start automatically** saves the
   programming enabled when checked or paused when unchecked; the enabled calendar
   launches according to its criteria.
 - A definite rejection keeps Rune's creation draft usable. After dispatch, the
@@ -274,7 +281,9 @@ Rust verifies the signature and fresh caller scope on that callback.
 `control` offers Play/Resume, graceful Pause, immediate Interrupt, terminal Stop,
 coordinator or report recovery, and `request-update` for a briefing. That
 action takes an optional `language` (default `en`). Rust sends one steer input
-with a message ID derived from the Mission and request ID. `configure` edits
+with a message ID derived from the Mission and request ID. For new requests,
+the ID `auto` and prefix `auto:` are reserved for milestones. Saved receipts
+remain readable by their original IDs. `configure` edits
 objective and notes. If `mission.delete` omits `deleteManagedSessions`, Rust
 first reads the original receipt and uses its option when present. Otherwise it reads the
 owning profile's `missionDeleteSessions` preference, defaulting to false when
@@ -776,7 +785,10 @@ acknowledges the nudge. The native input ID is derived from Mission,
 revision and target, and the prompt asks for existing evidence. An agent
 recovery under a new `requestID` reuses a saved non-refused receipt for the
 same Mission, revision, recovery action and task key instead of sending another
-nudge. Report recovery on the bridge targets an admitted independent root. An
+nudge. On readback, a pending agent recovery receipt without admission evidence
+becomes refused if a healthy snapshot still shows the Mission failed at the
+requested revision. The read sends nothing and releases later controls.
+Report recovery on the bridge targets an admitted independent root. An
 applicable global request, active descendant or running Shell with unknown
 owner blocks a nudge.
 Recovery shares the display reader's 32-descendant limit. If inventory
@@ -821,6 +833,8 @@ After a definite stale-revision refusal, Rune resends at a known newer revision
 with a new request ID if the title is unchanged. If the Mission was renamed,
 Rune shows the new title and requires confirmation again. Cleanup of an already
 saved deletion uses its original identity.
+Confirmed deletion clears the window's lifecycle intent even when the
+submitting panel has closed.
 
 ### On-demand project briefing
 
@@ -1065,11 +1079,16 @@ slot's coordinator field as it was. For replacements, the runner tries the
 configured coordinator, then the coordinator saved in the slot if present,
 then a new root. If all choices fail, the saved current launch stays in place.
 On successful creation, the runner saves the successor in the slot before
-attempting to delete the previous map with conversations retained. Its deletion
-retry list holds at most eight previous Mission IDs, so older failed deletions
+checking retirement candidates, newest first. Retirement reads get up to five
+seconds each within a shared ten-second budget. A positively active predecessor
+keeps the replacement prepared or its Start pending and returns `waiting`.
+Unreadable or failed cleanup stays queued; if a deletion fails, a reread can
+still establish that the predecessor reopened. Later terminal observations
+update the history entry by Mission ID. Retirement preserves conversations.
+The retry list holds at most eight previous Mission IDs, so older failures
 can fall out when newer ones are added. Each Automation writes returned
-outcomes, including `unread`, to `state.last`. The calendar view uses the parseable result with the newest
-`lastRunAt` across all its rules. An uncaught runner failure throws a fixed
+outcomes, including `unread`, to `state.last`. The calendar view uses the
+parseable result with the newest `lastRunAt` across all its rules. An uncaught runner failure throws a fixed
 `mission-calendar-*` error before the `state.last` assignment.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
@@ -1148,6 +1167,8 @@ criteria and profiles as the draft source.
 
 Use private fixtures:
 
+- See [Missions fixtures](NATIVE_FIXTURES.md#missions) for the Rust-backed
+  native tool, document, lifecycle, trajectory, and journal checks.
 - `cargo test --manifest-path packages/server-rs/Cargo.toml missions::` covers
   the Rust route, bridge, observation and calendar contracts.
 - `cargo test -p codenomad-rune-app missions::` exercises Rune's bounded reads,

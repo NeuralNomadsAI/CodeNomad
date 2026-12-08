@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 पूर्वनिर्धारित रूपमा, `codenomad-rs` ले बाइनरी छेउको `public/` (वा macOS `.app` बन्डलभित्र `Contents/Resources/public`) बाट WebAssembly UI बन्डल serve गर्छ। अर्को UI बन्डल डाइरेक्टरी देखाउन `--ui-dir <path>` पास गर्नुहोस्।
 
-1. होस्टको ब्राउजरमा छापिएको **Remote Connection URL** (वा **Local Connection URL**) खोल्नुहोस्। छापिएको `CODENOMAD_BOOTSTRAP_TOKEN` प्रयोग गरी [local bootstrap](security.md) पूरा गर्नुहोस्, त्यसपछि स्थायी सर्भर पासवर्ड बचत गर्नुहोस्।
+1. होस्टको ब्राउजरमा छापिएको **Local Connection URL** खोल्नुहोस्। छापिएको `CODENOMAD_BOOTSTRAP_TOKEN` प्रयोग गरी [local bootstrap](security.md) पूरा गर्नुहोस्, त्यसपछि स्थायी सर्भर पासवर्ड बचत गर्नुहोस्।
 2. पछिका start मा `--generate-token` नदिनुहोस्; वा हरेक start मा `CODENOMAD_SERVER_PASSWORD` दिनुहोस्।
 3. स्थापित बाइनरीका विकल्प हेर्न `codenomad-rs --help` प्रयोग गर्नुहोस्।
 
@@ -39,7 +39,7 @@ startup ले **Local Connection URL** र **Remote Connection URL** छाप�
 
 HTTPS ले **9898** र HTTP ले **9899** प्राथमिकता दिन्छ। port override नहुँदा व्यस्त preferred port OS-assigned port मा फर्कन्छ। स्पष्ट nonzero port fallback हुँदैन; `0` ले OS-assigned माग्छ। port 0 देखि 65535 सम्म integer हुन्छन्।
 
-listener exposure, certificate, VPN/SSH र reverse proxy का लागि [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्। inbound port बिनाको पहुँचका लागि [Remote Control](remote-control.md) प्रयोग गर्नुहोस्।
+लिस्नर, प्रमाणपत्र र अर्को उपकरणसँग जोडा बनाउन [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्। आगमन पोर्ट नखोली पहुँचका लागि [रिमोट कन्ट्रोल](remote-control.md) प्रयोग गर्नुहोस्।
 
 ## सार्वजनिक CLI सन्दर्भ {#cli-reference}
 
@@ -76,7 +76,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | टर्मिनलमा एक पटक प्रयोग हुने निमन्त्रणा लिंक र QR कोड छाप्छ। पूर्वनिर्धारित अवधि ७ दिन, दायरा १–३० दिन हो। |
 | `pair --invites` | `CLI_CONFIG` | निमन्त्रणाको नाम, सिर्जना र म्याद सकिने मिति, प्रयोगको स्थिति र अन्तिम प्रयोग देखाउँछ। |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | निमन्त्रणा रद्द गर्छ। त्यसबाट pair भएको उपकरणको पहुँच पनि हटाउन `--with-devices` थप्नुहोस्। |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; direct-listener authentication अक्षम। खतरनाक: [सुरक्षा](security.md) हेर्नुहोस्। Remote Control लाई अझै device pairing चाहिन्छ। |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; लुपब्याक साइन इन छोड्छ। प्रत्यक्ष HTTPS र रिमोट कन्ट्रोलका लागि उपकरणको जोडा आवश्यक नै हुन्छ। [सुरक्षा](security.md) हेर्नुहोस्। |
 | `--ui-dir <path>` | `CLI_UI_DIR` | बाइनरी छेउको `public/` (वा macOS `.app` बन्डलमा `Contents/Resources/public`); स्पष्ट ओभरराइडले त्यो WebAssembly UI बन्डल serve गर्छ। |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |

@@ -148,6 +148,10 @@ metadata includes configuration and time generations and the first-Play
 input digest. Journal-only one-time maps continue through their journal controls
 with the same stored representation.
 
+`npm run test:mission-document-native -- <absolute-isolated-cli>` checks
+prepared document storage and first Play through authenticated Rust routes.
+See [Missions fixtures](NATIVE_FIXTURES.md#missions) for setup.
+
 Ordinary calendar Save normalizes the configuration and checks Automation
 support before preparing a Mission. When replacing rules, it creates the new
 Automations before deleting the previous ones.

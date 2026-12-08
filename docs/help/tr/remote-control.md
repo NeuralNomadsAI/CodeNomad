@@ -33,15 +33,15 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel engellendiğinde ama arka uca güvenilir HTTPS ile ulaşılabildiğinde, örneğin gerçek sertifikalı bir ters proxy üzerinden, cihazlar bu adreste eşleştirilebilir. Uygun adresler bu arka ucun kendi HTTPS adresleri ve `CODENOMAD_ALLOWED_ORIGINS` içindeki HTTPS origin adresleridir (bkz. [İzin verilen kaynaklar](remote-access.md#upgrading)); geri döngü adları ve düz HTTP asla eşleştirmez. Uzaktan Kontrolün başlatılması gerekmez.
+Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. Önce bu adres için ana bilgisayarda ve istemcide [güvenilir TLS ayarlayın](remote-access.md#tls).
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
-2. **Doğrudan HTTPS eşleştirme** altında, birden fazlaysa **HTTPS adresi** seçin, ardından **HTTPS eşleştirme bağlantısı oluştur** öğesini seçin.
-3. Bağlantıyı, tünel bağlantısında olduğu gibi cihazda açın. Bağlantıya başka bir sayfadan tıklayabilirsiniz.
+2. **Doğrudan HTTPS eşleştirme** altında, sertifikanın kapsadığı adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
+3. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
 
-Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır. Ters proxy güvenilir TLS'yi sonlandırmalı, özgün `Host` ve `Origin` başlıklarını iletmeli ve arka uca geri döngü veya korumalı bir ağ üzerinden ulaşmalıdır.
+Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır.
 
-Böyle bir cihaz yalnızca HTTPS adresi üzerinden bağlanır, asla tünel üzerinden bağlanmaz; **Eşleştirilmiş cihazlar** bu adresi adının altında gösterir. Uzaktan Kontrolü durdurmak bağlantıyı iptal etmez ve bu cihazların bağlantısını kesmez; **İptal et**, 30 gün kullanılmama, 32 cihaz sınırı veya adresin yapılandırmadan kaldırılması erişimlerini sonlandırır. Bu adreste iptal edilmiş veya süresi dolmuş bir cihaz kimlik bilgisi sunan tarayıcı sunucu parolasına geri dönemez: yeniden eşleştirin veya parolayla oturum açmak için site verilerini temizleyin.
+Böyle bir cihaz yalnızca HTTPS adresi üzerinden bağlanır, asla tünel üzerinden bağlanmaz; **Eşleştirilmiş cihazlar** bu adresi adının altında gösterir. Uzaktan Kontrolü durdurmak bağlantıyı iptal etmez ve bu cihazların bağlantısını kesmez; **İptal et**, 30 gün kullanılmama, 32 cihaz sınırı veya adresin yapılandırmadan kaldırılması erişimlerini sonlandırır. Doğrudan HTTPS, eşleştirilmiş bir cihaz gerektirir. Cihazın kimlik bilgisi sona ererse, iptal edilirse veya site verileriyle birlikte silinirse yeni bir bağlantıyla tekrar eşleştirin.
 
 SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özelliklere](#remote-surface) bakın. Eşleştirme, ana bilgisayardaki bir proxy üzerinden bile loopback ayrıcalığı vermez.
 
@@ -55,7 +55,7 @@ SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özellikl
 
 Site verilerini temizlemek, tarayıcı profillerini değiştirmek veya özel taramayı kullanmak yeniden eşleştirme gerektirebilir.
 
-Doğrudan erişim parolasını değiştirmek cihazları **iptal etmez**. **Uzaktan Kontrolü durdur** tünelin bağlantısını keser ancak eşleştirilmiş cihaz listesini korur; yetkiyi kaldırmak için **İptal et** eylemini kullanın.
+Yerel sunucu parolası değiştiğinde cihaz eşleştirmeleri korunur. **Uzaktan Kontrolü durdur** tüneli kapatır ancak cihaz listesini korur. Erişimi kaldırmak için **İptal et** seçeneğini kullanın.
 
 ### Yerinizi kaybetmeden yeniden eşleştirin {#re-pair}
 
@@ -63,7 +63,7 @@ Doğrudan erişim parolasını değiştirmek cihazları **iptal etmez**. **Uzakt
 2. Ana bilgisayarda ilk bağlantı için yeni bir bağlantı oluşturun: tünel için **Yeni eşleştirme bağlantısı oluştur** öğesini seçin veya **Doğrudan HTTPS eşleştirme** bölümünde ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** öğesini kullanın. Bağlantıyı aynı istemci tarayıcısında veya profilinde açın. Ayrı bir uzak pencere mevcut depolama alanını yeniden kullanır.
 3. Bekleme sayfasına dönün ve **Bağlantıyı kontrol et** öğesini seçin; sayfa yeniden odak kazandığında da kontrol tekrarlanır.
 
-Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin. Doğrudan erişim parolası Uzaktan Kontrol eşleştirmesini kurtaramaz.
+Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin.
 
 ## Kullanılabilirlik ve kullanım ömrü {#lifetime}
 
@@ -84,17 +84,15 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Yüzey | Uzaktan Kontrol üzerinden |
 | --- | --- |
 | Normal kimlik doğrulamalı kullanıcı arayüzü, çalışma alanları, konuşmalar ve SSE | Eşleştirilmiş bir cihazda kullanılabilir. |
-| Parolayla giriş/çıkış, parola değişiklikleri, yerel belirteç önyüklemesi | Mevcut değil; doğrudan kimlik doğrulama devre dışı bırakılsa bile cihaz kimlik bilgileri gereklidir. |
+| Parolayla giriş/çıkış, parola değişiklikleri, yerel belirteç önyüklemesi | Yalnızca ana makinenin geri döngüsünde. Cihazlar eşleştirilerek kimlik doğrular. |
 | Uzaktan Kontrol durumu | Eşleştirilmiş bir cihaz tarafından okunabilir; yönetim mevcut değildir. Başlat/Durdur, eşleştirme oluşturma, cihaz listesi ve iptal etme, ana bilgisayar erişim yolunda kalır. |
-| Kayıtlı sunucular ve arka uç aktarımı | Özellik ve ana bilgisayar yetenekleri izin verdiğinde kimliği doğrulanmış uzak istemciler tüm kayıtlı sunucuları kullanabilir/yönetebilir. Yeni sunucu parolaları/eşleştirme bağlantıları düz LAN HTTP yerine Uzaktan Kontrol veya HTTPS gerektirir. [Kayıtlı sunuculara](remote-access.md#saved-servers) bakın. |
+| Kayıtlı sunucular ve arka uç aktarımı | Eşleştirilmiş istemciler kayıtlı sunucuları kullanabilir ve yönetebilir. Ağ üzerinden başka bir CodeNomad sunucusuna bağlanmak için o sunucunun HTTPS eşleştirme bağlantısını kullanın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
 | SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Tünel üzerinden kullanılamaz. Loopback kullanın veya ana bilgisayarda [SideCar için doğrudan HTTPS erişimini](browser-sidecars.md#register-sidecar) etkinleştirin. |
-| SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve kimliği doğrulanmış doğrudan istemciler için kullanılabilir. |
+| SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |
 | Web önizleme içeriği | [Bir oturum tarayıcısı açın](browser-sidecars.md#session-browser) |
 | Otomasyon köprüsü | Kullanılamaz (`/api/opencode-plugin/`). Native masaüstü yetenekleri tarayıcı yeteneğine dönüşmez. |
 | WebSocket yükseltmeleri | Web önizlemelerinde ve eşleştirilmiş cihazlarda [canlı sesli konuşmalarda](voice.md#conversation) kullanılabilir. |
-
-Ana bilgisayara özel proxy/WebSocket yüzeyleri ve Uzaktan Kontrol yönetimi (`/api/remote-control/`) için ana bilgisayarda loopback bağlantısı kullanın. Doğrudan LAN erişiminde de bu işlemler loopback gerektirir; bkz. [İzin verilen kaynaklar](remote-access.md#upgrading).
 
 ## Aktarma ve gizlilik {#relay-privacy}
 

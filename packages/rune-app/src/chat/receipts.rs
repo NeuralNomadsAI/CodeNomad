@@ -14,7 +14,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 
@@ -22,8 +22,6 @@ use std::{
 mod tests;
 mod view;
 pub(super) use view::{for_message, session};
-
-const MAX_PAGES: usize = 8;
 
 #[derive(Default)]
 pub(crate) struct Receipts {
@@ -41,13 +39,12 @@ struct Entry {
     job: Option<Job>,
     dirty: bool,
     failed: bool,
-    pages: usize,
     retry_more: bool,
 }
 
 struct Job {
     _cancel: Sender<()>,
-    result: Receiver<Option<(ReceiptPage, usize)>>,
+    result: Receiver<Option<ReceiptPage>>,
     more: bool,
 }
 
@@ -159,7 +156,7 @@ impl Receipts {
             return;
         };
         let cursor = if more {
-            if entry.dirty || entry.pages >= MAX_PAGES {
+            if entry.dirty {
                 return;
             }
             let Some(next) = entry.next.clone() else {
@@ -169,7 +166,6 @@ impl Receipts {
         } else {
             None
         };
-        let pages = if more { 1 } else { entry.pages.max(1) };
         entry.dirty = false;
         entry.failed = false;
         entry.retry_more = more;
@@ -187,13 +183,18 @@ impl Receipts {
             };
             let Some(result) = crate::platform::reads::cancellable(
                 &cancelled,
-                read_pages(&backend, key.as_deref(), cursor, pages),
+                backend.permission_receipts(key.as_deref(), cursor.as_deref()),
             )
             .await
             else {
                 return;
             };
-            if out.send(result.ok()).await.is_ok() {
+            let page = result.ok().filter(|page| {
+                page.next
+                    .as_ref()
+                    .is_none_or(|next| Some(next) != cursor.as_ref())
+            });
+            if out.send(page).await.is_ok() {
                 wake();
             }
         });
@@ -237,22 +238,21 @@ impl Receipts {
                 if !entry.dirty {
                     let had_banner =
                         !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
-                    if let Some((page, pages)) = result {
+                    if let Some(page) = result {
                         if !more {
                             entry.receipt.clear();
                         }
-                        entry.pages = if more { entry.pages + pages } else { pages };
-                        for row in page.receipts {
-                            if !entry
-                                .receipt
-                                .iter()
-                                .any(|prior| prior.request_id == row.request_id)
-                                && entry.receipt.len() < 128
-                            {
-                                entry.receipt.push(row);
-                            }
-                        }
-                        entry.next = (entry.pages < MAX_PAGES).then_some(page.next).flatten();
+                        let mut seen: HashSet<_> = entry
+                            .receipt
+                            .iter()
+                            .map(|row| row.request_id.clone())
+                            .collect();
+                        entry.receipt.extend(
+                            page.receipts
+                                .into_iter()
+                                .filter(|row| seen.insert(row.request_id.clone())),
+                        );
+                        entry.next = page.next;
                     } else {
                         entry.failed = true;
                     }
@@ -276,39 +276,4 @@ impl Receipts {
         }
         changed
     }
-}
-
-async fn read_pages(
-    backend: &Backend,
-    message: Option<&str>,
-    mut cursor: Option<String>,
-    pages: usize,
-) -> crate::history::Result<(ReceiptPage, usize)> {
-    let mut receipts = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    if let Some(cursor) = &cursor {
-        seen.insert(cursor.clone());
-    }
-    for fetched in 1..=pages {
-        let page = backend
-            .permission_receipts(message, cursor.as_deref())
-            .await?;
-        receipts.extend(page.receipts);
-        cursor = page.next;
-        if let Some(next) = &cursor
-            && !seen.insert(next.clone())
-        {
-            return Err("permission receipt cursor repeated".into());
-        }
-        if cursor.is_none() || fetched == pages {
-            return Ok((
-                ReceiptPage {
-                    receipts,
-                    next: cursor,
-                },
-                fetched,
-            ));
-        }
-    }
-    Err("no permission receipt pages requested".into())
 }

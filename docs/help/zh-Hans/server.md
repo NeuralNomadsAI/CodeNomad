@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 默认情况下，`codenomad-rs` 从二进制文件旁的 `public/` 目录（或 macOS `.app` 应用包中的 `Contents/Resources/public`）提供 WebAssembly 界面包。传入 `--ui-dir <path>` 可指向其他界面包目录。
 
-1. 在主机的浏览器中打开打印的 **Remote Connection URL**（或 **Local Connection URL**）。使用打印的 `CODENOMAD_BOOTSTRAP_TOKEN` 完成[本地初始化](security.md)，然后保存持久服务器密码。
+1. 在主机的浏览器中打开打印的 **Local Connection URL**。使用打印的 `CODENOMAD_BOOTSTRAP_TOKEN` 完成[本地初始化](security.md)，然后保存持久服务器密码。
 2. 后续启动省略 `--generate-token`；也可在每次启动时提供 `CODENOMAD_SERVER_PASSWORD`。
 3. 使用 `codenomad-rs --help` 查看已安装二进制文件的选项。
 
@@ -39,7 +39,7 @@ codenomad-rs serve --generate-token
 
 HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首选端口被占用会回退到操作系统分配端口。显式非零端口不回退；`0` 请求操作系统分配。端口接受 0 至 65535 的整数。
 
-监听器暴露、证书、VPN/SSH 和反向代理请参阅[直接远程访问](remote-access.md)。无需入站端口的访问请使用[远程控制](remote-control.md)。
+有关监听、证书以及配对其他设备的步骤，请参阅 [直接远程访问](remote-access.md)。若要在不开放入站端口的情况下访问，请使用[远程控制](remote-control.md)。
 
 ## 公共 CLI 参考 {#cli-reference}
 
@@ -76,7 +76,7 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | 在终端打印一次性邀请链接和二维码。默认 7 天，可设为 1–30 天。 |
 | `pair --invites` | `CLI_CONFIG` | 列出邀请名称、创建和到期日期、使用状态及最后使用时间。 |
 | `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | 撤销邀请。添加 `--with-devices` 可同时撤销通过该邀请配对的设备的访问权限。 |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；禁用直接监听器认证。危险：参阅[安全](security.md)。远程控制仍要求设备配对。 |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；跳过回环连接的登录。直接 HTTPS 和远程控制仍要求设备配对。参见[安全](security.md)。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | 二进制文件旁的 `public/`（或 macOS `.app` 应用包中的 `Contents/Resources/public`）；显式覆盖时提供该 WebAssembly 界面包。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |

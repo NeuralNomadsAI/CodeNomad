@@ -62,7 +62,8 @@ Permission decisions have a separate CodeNomad-owned durable receipt: request,
 resources, confirmed decision (`once`, `always`, `reject`), and the supplied reason
 when known. Receipts are read-only transcript annotations. A source message
 anchors the receipt; requests without one remain available as session receipts.
-Reads are bounded and ownership-checked.
+Each page is bounded and ownership-checked. The transcript offers the next page
+for as long as the server returns a continuation cursor.
 
 Native permission events are ephemeral and replies omit the reason. CodeNomad
 therefore captures confirmed replies and observed native settlements separately,
