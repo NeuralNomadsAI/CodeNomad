@@ -12,6 +12,7 @@ use std::{
 use tokio::process::Command;
 
 const BRANCH: &str = "refs/heads/main";
+const OUTPUT_LIMIT: usize = 1024 * 1024;
 /// `git-environment.ts` LOCAL: removed even when the host spells them differently.
 const LOCAL: &str = "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE GIT_NAMESPACE GIT_PREFIX \
@@ -42,7 +43,12 @@ pub fn clean(cmd: &mut Command) {
 }
 
 /// `runGitProcess(directory, args, { env, timeout })` (1 MiB stdout like `execFile`).
-pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result<String, GitError> {
+pub async fn execute(cmd: Command, timeout: Duration) -> std::result::Result<String, GitError> {
+    let stdout = execute_bytes(cmd, timeout, OUTPUT_LIMIT).await?;
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+async fn execute_bytes(mut cmd: Command, timeout: Duration, limit: usize) -> std::result::Result<Vec<u8>, GitError> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
@@ -50,11 +56,10 @@ pub async fn execute(mut cmd: Command, timeout: Duration) -> std::result::Result
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { GitError::Missing } else { GitError::Failed })?;
     let (out, err) = (child.stdout.take().expect("stdout"), child.stderr.take().expect("stderr"));
     let finished = tokio::time::timeout(timeout, async {
-        tokio::try_join!(read_capped(out, 1024 * 1024), read_capped(err, 1024 * 1024), child.wait())
+        tokio::try_join!(read_capped(out, limit), read_capped(err, OUTPUT_LIMIT), child.wait())
     })
     .await;
     let Ok(Ok((stdout, stderr, status))) = finished else { return Err(GitError::Failed) };
-    let stdout = String::from_utf8_lossy(&stdout).into_owned();
     match status.code() {
         Some(0) => Ok(stdout),
         Some(code) => Err(GitError::Exit(code, String::from_utf8_lossy(&stderr).into_owned())),
@@ -98,6 +103,10 @@ pub struct MemoryGit {
 
 impl MemoryGit {
     pub async fn run(&self, args: &[&str], index: Option<&Path>) -> std::result::Result<String, GitError> {
+        execute(self.command(args, index), Duration::from_secs(15)).await
+    }
+
+    fn command(&self, args: &[&str], index: Option<&Path>) -> Command {
         let mut cmd = crate::bench::command("git");
         cmd.arg("-C").arg(&self.directory);
         cmd.arg(format!("--git-dir={}", self.directory.join(".git").display()));
@@ -123,7 +132,7 @@ impl MemoryGit {
         if let Some(index) = index {
             cmd.env("GIT_INDEX_FILE", index);
         }
-        execute(cmd, Duration::from_secs(15)).await
+        cmd
     }
 
     /// `run` with the reference's error translation: a missing Git is `git_required`.
@@ -138,37 +147,71 @@ impl MemoryGit {
         Ok(self.checked(&["symbolic-ref", "HEAD"], None).await?.trim().to_owned())
     }
 
-    pub async fn initialize(&self) -> Result<()> {
-        require_host_git().await?;
-        let git = self.directory.join(".git");
-        match std::fs::symlink_metadata(&git) {
-            Ok(info) if !info.is_dir() || info.file_type().is_symlink() => {
-                return Err(fail(Code::Conflict, "Invalid memory repository"));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(storage()),
+    pub async fn committed_file(&self, relative: &str, max_bytes: usize) -> Result<Option<Vec<u8>>> {
+        if !self.validate_layout()? {
+            return Ok(None);
         }
+        let Some(commit) = self.head().await? else { return Ok(None) };
+        let tree = self.checked(&["ls-tree", "-l", "-z", "--full-tree", &commit, "--", relative], None).await?;
+        let Some((attributes, path)) = tree.strip_suffix('\0').and_then(|row| row.split_once('\t')) else {
+            return Ok(None);
+        };
+        let mut attributes = attributes.split_whitespace();
+        if path != relative
+            || !matches!(attributes.next(), Some("100644" | "100755"))
+            || attributes.next() != Some("blob")
+            || attributes.nth(1).and_then(|size| size.parse::<usize>().ok()).is_none_or(|size| size > max_bytes)
+        {
+            return Ok(None);
+        }
+        self.validate_branch().await?;
+        let cmd = self.command(&["cat-file", "blob", &format!("{commit}:{relative}")], None);
+        match execute_bytes(cmd, Duration::from_secs(15), max_bytes).await {
+            Ok(content) => Ok(Some(content)),
+            Err(e) => Err(failure(e).await),
+        }
+    }
+
+    fn validate_layout(&self) -> Result<bool> {
+        let git = self.directory.join(".git");
+        let present = match std::fs::symlink_metadata(&git) {
+            Ok(info) if info.is_dir() && !info.file_type().is_symlink() => true,
+            Ok(_) => return Err(fail(Code::Conflict, "Invalid memory repository")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(_) => return Err(storage()),
+        };
         match std::fs::symlink_metadata(git.join("commondir")) {
             Ok(_) => return Err(fail(Code::Conflict, "Memory repository must be independent")),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(storage()),
         }
-        super::store::private_dir(&self.directory, true).map_err(|_| storage())?;
-        // Git's idempotent init also completes an initialization interrupted by a crash.
-        self.checked(&["init", "--initial-branch=main", "--template="], None).await?;
+        Ok(present)
+    }
+
+    async fn validate_branch(&self) -> Result<()> {
         if self.symbolic_head().await? != BRANCH {
             return Err(fail(Code::Conflict, "Memory repository branch changed"));
         }
         Ok(())
     }
 
+    pub async fn initialize(&self) -> Result<()> {
+        require_host_git().await?;
+        self.validate_layout()?;
+        super::store::private_dir(&self.directory, true).map_err(|_| storage())?;
+        // Git's idempotent init also completes an initialization interrupted by a crash.
+        self.checked(&["init", "--initial-branch=main", "--template="], None).await?;
+        self.validate_branch().await
+    }
+
     async fn head(&self) -> Result<Option<String>> {
-        match self.run(&["rev-parse", "--verify", "--quiet", BRANCH], None).await {
-            Ok(v) => Ok(Some(v.trim().to_owned())),
-            Err(GitError::Exit(1, _)) => Ok(None),
-            Err(e) => Err(failure(e).await),
-        }
+        let refs =
+            self.checked(&["for-each-ref", "--format=%(refname) %(objecttype) %(objectname)", BRANCH], None).await?;
+        let Some(object) = refs.lines().find_map(|line| line.strip_prefix(BRANCH)?.strip_prefix(' ')) else {
+            return Ok(None);
+        };
+        let commit = object.strip_prefix("commit ").ok_or_else(storage)?;
+        Ok(Some(commit.to_owned()))
     }
 
     /// `commit(relativePath, transactionId)`: a private index, exact bytes, CAS on the branch.

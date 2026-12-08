@@ -2820,6 +2820,7 @@
   "settings.servers.remove.impact": "移除 {name} 将{impact}。",
   "settings.servers.remove.recents.other": "移除 {count} 个最近的标签页",
   "settings.servers.remove.tabs.other": "关闭 {count} 个打开的标签页",
+  "settings.servers.saveConflict": "已保存的服务器有变更。请重新保存。",
   "settings.speech.apiKey.clearAction": "清除已保存的密钥",
   "settings.speech.apiKey.clearPending": "保存后将删除已保存的 API 密钥。",
   "settings.speech.apiKey.storedNote": "留空以保留已保存的密钥。",
