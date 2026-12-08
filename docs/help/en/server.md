@@ -39,7 +39,7 @@ Startup prints **Local Connection URL** and **Remote Connection URL**. In HTTP-o
 
 HTTPS prefers port **9898**. The private HTTP listener uses an OS-assigned port by default and prefers **9899** only when HTTP is explicitly enabled. With no port override, an occupied preferred port falls back to an OS-assigned port. An explicit nonzero port does not fall back; `0` requests an OS-assigned port. Ports accept integers from 0 through 65535.
 
-For listener exposure, certificates, VPN/SSH and reverse proxies, use [Direct remote access](remote-access.md). For access without an inbound port, use [Remote Control](remote-control.md).
+For listener exposure, certificates and pairing on another device, use [Direct remote access](remote-access.md). For access without an inbound port, use [Remote Control](remote-control.md).
 
 ## Public CLI reference {#cli-reference}
 

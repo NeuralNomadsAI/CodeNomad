@@ -48,7 +48,7 @@ Un onglet dupliqué ouvre ses propres connexions de projet. Une connexion encore
 
 ## Restaurer les onglets distants {#restore-remote-tabs}
 
-Au rechargement, si la restauration est activée, les onglets distants retrouvent leur ordre, leur sélection et leurs brouillons. Un serveur indisponible laisse un onglet en attente : choisissez **Réessayer** à son retour, ou **Se connecter** avec son nom d’utilisateur/mot de passe ou un lien dans **Nouveau lien d’appairage**. Les autres serveurs restent utilisables. **Serveur introuvable** signifie que le serveur enregistré est introuvable.
+Les onglets distants conservent leur ordre, leur sélection et leurs brouillons au rechargement. Si le serveur est indisponible, choisissez **Réessayer** lorsqu’il revient. Pour refaire l’appairage, collez un lien récent dans **Nouveau lien d’appairage** puis choisissez **Se connecter**. Les autres serveurs restent utilisables. **Serveur introuvable** indique que le serveur n’est plus enregistré.
 
 **Réessayer** reconnecte le projet sur le serveur enregistré et recrée sa connexion si nécessaire.
 

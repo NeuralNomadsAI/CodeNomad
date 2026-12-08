@@ -39,7 +39,7 @@ Al iniciar se indican **Local Connection URL** y **Remote Connection URL**. En m
 
 HTTPS prefiere el puerto **9898**. El listener HTTP privado usa un puerto asignado por el sistema operativo de forma predeterminada y solo prefiere **9899** si activas HTTP explícitamente. Si el puerto preferido está ocupado y no has indicado otro, el sistema operativo asigna uno. Si indicas un puerto distinto de cero, no se usa otro como alternativa; `0` solicita un puerto asignado por el sistema operativo. Los puertos aceptan enteros de 0 a 65535.
 
-Para exposición de listeners, certificados, VPN/SSH y proxies inversos, usa [Acceso remoto directo](remote-access.md). Para acceso sin puerto entrante, usa [Control remoto](remote-control.md).
+Consulta [Acceso remoto directo](remote-access.md) para configurar la escucha, los certificados y la vinculación de otro dispositivo. Para acceder sin abrir un puerto de entrada, usa el [Control remoto](remote-control.md).
 
 ## Referencia de la CLI pública {#cli-reference}
 

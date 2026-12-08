@@ -39,7 +39,7 @@ Başlangıçta **Local Connection URL** ve **Remote Connection URL** adresleri y
 
 HTTPS için **9898** portu tercih edilir. Özel HTTP dinleyicisi varsayılan olarak işletim sisteminin atadığı bir portu kullanır; yalnızca HTTP açıkça etkinleştirilirse **9899** tercih edilir. Port belirtilmemişse ve tercih edilen port doluysa işletim sistemi başka bir port atar. Açıkça belirtilen sıfır dışındaki port değiştirilmez; `0` port atamasını işletim sistemine bırakır. Geçerli port numaraları 0 ile 65535 arasındaki tam sayılardır.
 
-Dinleyicinin erişimi, sertifikalar, VPN/SSH ve ters proxy'ler için [Doğrudan uzaktan erişim](remote-access.md) kullanın. Gelen bağlantı noktası olmadan erişim için [Uzaktan Kontrol](remote-control.md) kullanın.
+Dinleme, sertifikalar ve başka bir cihazı eşleştirme için [Doğrudan uzaktan erişim](remote-access.md) sayfasına bakın. Gelen bağlantı noktası açmadan erişmek için [Uzaktan Kontrol](remote-control.md) kullanın.
 
 ## Genel CLI referansı {#cli-reference}
 

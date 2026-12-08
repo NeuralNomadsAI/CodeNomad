@@ -39,7 +39,7 @@ Le démarrage affiche **Local Connection URL** et **Remote Connection URL**. En 
 
 HTTPS privilégie le port **9898**. L’écoute HTTP privée utilise par défaut un port attribué par le système et privilégie **9899** uniquement si HTTP est activé explicitement. Sans port imposé, si le port préféré est occupé, le système en attribue un autre. Un port explicite non nul n’a pas de solution de repli ; `0` demande un port attribué par le système. Les ports acceptent les entiers de 0 à 65535.
 
-Pour l’exposition de l’écoute, les certificats, VPN/SSH et les proxys inverses, consultez [Accès distant direct](remote-access.md). Pour un accès sans port entrant, consultez [Contrôle à distance](remote-control.md).
+Consultez [Accès distant direct](remote-access.md) pour l’écoute, les certificats et l’appairage d’un autre appareil. Pour accéder sans port entrant, utilisez le [Contrôle à distance](remote-control.md).
 
 ## Référence CLI publique {#cli-reference}
 

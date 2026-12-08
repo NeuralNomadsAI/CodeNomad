@@ -39,7 +39,7 @@ Beim Start werden **Local Connection URL** und **Remote Connection URL** ausgege
 
 HTTPS bevorzugt Port **9898**. Der private HTTP-Listener verwendet standardmäßig einen vom Betriebssystem zugewiesenen Port und bevorzugt **9899** nur, wenn HTTP ausdrücklich aktiviert ist. Ohne Portvorgabe weist das Betriebssystem einen anderen Port zu, wenn der bevorzugte belegt ist. Ein ausdrücklich angegebener Port ungleich null hat keinen Ersatz; `0` fordert einen vom Betriebssystem zugewiesenen Port an. Zulässig sind Ganzzahlen von 0 bis 65535.
 
-Listenerfreigabe, Zertifikate, VPN/SSH und Reverse-Proxys erläutert [Direkter Fernzugriff](remote-access.md). Für Zugriff ohne eingehenden Port verwenden Sie [Fernsteuerung](remote-control.md).
+Informationen zur Bindung, zu Zertifikaten und zur Gerätekopplung finden Sie unter [Direkter Fernzugriff](remote-access.md). Verwenden Sie für den Zugriff ohne eingehenden Port die [Fernsteuerung](remote-control.md).
 
 ## Öffentliche CLI-Referenz {#cli-reference}
 
