@@ -377,6 +377,23 @@ pub(in crate::workspace::state) struct OutgoingPrompt {
     reader: Option<crate::chat::reader::Reader>,
     outcome: Option<crate::transport::PromptOutcome>,
     awaiting_shell_post: bool,
+    awaiting_user_post: bool,
+    retain_after_post: bool,
+}
+
+pub fn prompt_post_pending(s: &State, id: &str) -> bool {
+    s.composer.pending()
+        || s.workspace.as_ref().is_some_and(|ui| {
+            ui.outgoing_prompts
+                .iter()
+                .any(|prompt| prompt.id == id && prompt.awaiting_user_post)
+                || ui.entries.iter().any(|entry| {
+                    entry
+                        .cache
+                        .as_ref()
+                        .is_some_and(|cache| cache.may_post_prompt(id))
+                })
+        })
 }
 
 pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
@@ -387,10 +404,9 @@ pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
         s.composer.retire_received_shell();
         return;
     }
-    let awaiting_shell_post = s
-        .composer
-        .outgoing_attempt()
-        .is_some_and(|(_, role)| role == "shell");
+    let outgoing = s.composer.outgoing_attempt();
+    let awaiting_shell_post = outgoing.is_some_and(|(_, role)| role == "shell");
+    let awaiting_user_post = outgoing.is_some_and(|(_, role)| role == "user");
     let mut departed_shell = None;
     let attempt = s
         .composer
@@ -409,7 +425,8 @@ pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
             .binding
             .as_ref()
             .is_some_and(|binding| binding.session == session)
-        && ui.outgoing_prompts.len() < crate::workspace::state::MAX_UNCONFIRMED_LOCKS
+        && (awaiting_user_post
+            || ui.outgoing_prompts.len() < crate::workspace::state::MAX_UNCONFIRMED_LOCKS)
         && let Some(incoming) = s.incoming.take()
     {
         departed_shell = awaiting_shell_post.then(|| id.to_owned());
@@ -426,6 +443,9 @@ pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {
             reader,
             outcome: None,
             awaiting_shell_post,
+            awaiting_user_post,
+            retain_after_post: ui.outgoing_prompts.len()
+                < crate::workspace::state::MAX_UNCONFIRMED_LOCKS,
         });
     }
     crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
@@ -453,6 +473,7 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
                         confirmed |= s.command_receipts.departed_post_settled(&prompt.id);
                     }
                     prompt.awaiting_shell_post = false;
+                    changed |= std::mem::take(&mut prompt.awaiting_user_post);
                     confirmed |= matches!(outcome, PromptOutcome::Confirmed(_));
                     rejected |= matches!(outcome, PromptOutcome::Rejected);
                 }
@@ -511,10 +532,24 @@ pub(in crate::workspace::state) fn poll_outgoing_prompts(s: &mut State, ui: &mut
             changed = true;
             return false;
         }
-        !prompt.incoming.is_closed() || !prompt.incoming.is_empty()
+        (prompt.retain_after_post || prompt.awaiting_user_post)
+            && (!prompt.incoming.is_closed() || !prompt.incoming.is_empty())
     });
     ui.outgoing_prompts = pending;
     changed
+}
+
+pub fn release_prompt(s: &mut State, id: &str) {
+    let Some(mut ui) = s.workspace.take() else {
+        return;
+    };
+    if let Tab::Workspace(saved) = &ui.entries[ui.active].saved
+        && let Some(session) = saved.active_session_id.clone()
+    {
+        let saved = saved.clone();
+        finish_unconfirmed_for(s, &mut ui, &saved, &session, id, false);
+    }
+    s.workspace = Some(ui);
 }
 
 pub(super) fn reject_unconfirmed_for(
@@ -523,6 +558,17 @@ pub(super) fn reject_unconfirmed_for(
     saved: &crate::workspace::state::Workspace,
     session: &str,
     id: &str,
+) {
+    finish_unconfirmed_for(s, ui, saved, session, id, true);
+}
+
+fn finish_unconfirmed_for(
+    s: &mut State,
+    ui: &mut Ui,
+    saved: &crate::workspace::state::Workspace,
+    session: &str,
+    id: &str,
+    failed: bool,
 ) {
     ui.forget_closed_unconfirmed(saved, session, id);
     for (index, entry) in ui.entries.iter_mut().enumerate() {
@@ -547,9 +593,9 @@ pub(super) fn reject_unconfirmed_for(
         }
         if current.active_session_id.as_deref() == Some(session) {
             if index == ui.active {
-                s.composer.reject_unconfirmed(id);
+                s.composer.finish_unconfirmed(id, failed);
             } else if let Some(cache) = &mut entry.cache {
-                cache.reject_unconfirmed(id);
+                cache.finish_unconfirmed(id, failed);
             }
         }
     }

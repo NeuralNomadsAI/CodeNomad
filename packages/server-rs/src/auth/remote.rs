@@ -254,8 +254,9 @@ pub async fn admit(
 ) -> Response {
     let no_store_account = is_no_store_account_path(req.uri().path());
     let no_store_integrations = crate::integrations::is_integrations_path(req.uri().path());
+    let no_store_approval = devices::approval::route_path(req.uri().path());
     let mut response = admit_inner(state, req, next).await;
-    if no_store_integrations || (no_store_account && !response.status().is_success()) {
+    if no_store_integrations || no_store_approval || (no_store_account && !response.status().is_success()) {
         response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
@@ -286,6 +287,24 @@ async fn admit_inner(
         return reply(Status::MISDIRECTED_REQUEST, "Misdirected request");
     };
     channel.origin = matched_origin;
+    let proxy = req
+        .extensions()
+        .get::<tls::ProxyAliases>()
+        .filter(|aliases| aliases.origins.contains(&channel.origin))
+        .cloned();
+    let backend_ui_route =
+        preview_control(&path, req.method()) || crate::previews::backend::remote_route(&path, req.method());
+    // Of the admitted backend UI routes, only /api/backends/ and saved-server connect validate this header.
+    let relay_proof_route = backend_ui_route && (path.starts_with("/api/backends/") || path.ends_with("/connect"));
+    if proxy.is_some() {
+        let headers = req.headers_mut();
+        strip_authority_headers(headers, relay_proof_route);
+        let forwarded: Vec<_> =
+            headers.keys().filter(|name| name.as_str().starts_with("x-forwarded-")).cloned().collect();
+        for name in forwarded {
+            headers.remove(name);
+        }
+    }
     req.extensions_mut().insert(channel.clone());
     let h = req.headers();
     let only = |name: axum::http::HeaderName| h.get_all(name).iter().count() <= 1;
@@ -397,6 +416,12 @@ async fn admit_inner(
         }
         return cors(next.run(req).await, supplied);
     }
+    if devices::approval::public(&path, &method) {
+        if !direct || !origin_ok || has_server_header || h.contains_key("x-codenomad-server-pairing") {
+            return cors(reply(Status::FORBIDDEN, "Device access request rejected"), None);
+        }
+        return cors(next.run(req).await, supplied);
+    }
     let Ok((_, token)) = crate::auth::cookies(h, app.auth.cookie_name()) else {
         return cors(reply(Status::BAD_REQUEST, "Invalid cookie"), supplied);
     };
@@ -427,23 +452,34 @@ async fn admit_inner(
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), supplied);
     }
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
-    let preview_ui =
-        multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
+    let preview_ui = multi_backend && backend_ui_route;
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
     let catalog_ok = in_catalog(&method, &path);
-    if (is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui)
+    let device_approval = direct
+        && (!has_server_header || server_authenticated)
+        && !h.contains_key("x-codenomad-server-pairing")
+        && devices::approval::paired(&path, &method);
+    if (is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui && !device_approval)
         || (memory_path && !memory_ui && !server_memory)
     {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
     // paired browsers are filtered by `is_host_only_path` above and reach mounted non-host routes directly.
-    if server && !server_memory && !catalog_ok {
+    if server && !server_memory && !catalog_ok && !device_approval {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
-        let mut response = status(false);
+        let mut response = if devices::approval::can_request(&app, &channel) {
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(json!({"authenticated":false,"pairingRequired":true,"deviceApprovalAvailable":true})),
+            )
+                .into_response()
+        } else {
+            status(false)
+        };
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
@@ -493,13 +529,28 @@ async fn admit_inner(
     };
     let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
     // A paired server reaches live voice only as itself, relaying its own window's session.
-    if paired_server && ((!server_memory && !catalog_ok) || remote_logout || (live_voice_upgrade && !server)) {
+    if (device_approval && server != paired_server)
+        || (paired_server
+            && ((!server_memory && !catalog_ok && !device_approval)
+                || remote_logout
+                || (live_voice_upgrade && !server)))
+    {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if live_voice_upgrade && (!origin_ok || (server && !paired_server)) {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
-    {
+    let active_request = if let Some(proxy) = &proxy {
+        // A pooled socket carries multiple clients. Downstream sees this request's device,
+        // and the per-device principal only cancels work owned by this device.
+        channel.principal = std::sync::Arc::new(std::sync::Mutex::new(Some(id)));
+        if live_voice_upgrade {
+            // Hyper drops the HTTP connection scope when it hands off the upgrade.
+            channel.socket = principal.clone();
+        }
+        req.extensions_mut().insert(channel.clone());
+        Some(proxy.requests.begin())
+    } else {
         let mut socket = channel.principal.lock().unwrap_or_else(|e| e.into_inner());
         if socket.is_some_and(|previous| previous != id) {
             return reply(Status::FORBIDDEN, "Device socket authority changed");
@@ -511,17 +562,15 @@ async fn admit_inner(
                 tokio::select! {_ = principal.cancelled()=>socket.cancel(),_ = socket.cancelled()=>{}}
             });
         }
-    }
+        None
+    };
     if path == "/api/auth/status" {
         let mut response = status(!principal.is_cancelled());
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
-    for name in super::AUTHORITY_HEADERS {
-        if !preview_ui || name != crate::previews::backend::PROOF {
-            req.headers_mut().remove(name);
-        }
-    }
+    let keep_backend_proof = preview_ui && (proxy.is_none() || relay_proof_route && !paired_server);
+    strip_authority_headers(req.headers_mut(), keep_backend_proof);
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
@@ -552,8 +601,19 @@ async fn admit_inner(
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     let (parts, body) = response.into_parts();
-    let body = axum::body::Body::from_stream(body.into_data_stream().take_until(principal.cancelled_owned()));
-    cors(Response::from_parts(parts, body), supplied)
+    let body = body.into_data_stream().take_until(principal.cancelled_owned()).map(move |chunk| {
+        let _active = &active_request;
+        chunk
+    });
+    cors(Response::from_parts(parts, axum::body::Body::from_stream(body)), supplied)
+}
+
+fn strip_authority_headers(headers: &mut HeaderMap, keep_backend_proof: bool) {
+    for name in super::AUTHORITY_HEADERS {
+        if !keep_backend_proof || name != crate::previews::backend::PROOF {
+            headers.remove(name);
+        }
+    }
 }
 
 fn host_matches_origin(origin: &str, host: &str) -> bool {

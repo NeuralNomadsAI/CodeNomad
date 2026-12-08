@@ -27,6 +27,8 @@ Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen
 
 Für den Direktzugriff müssen die gewählte Adresse erreichbar und ihr HTTPS-Zertifikat vertrauenswürdig sein. Wenn Sie Websitedaten löschen oder das Browserprofil wechseln, [koppeln Sie erneut](remote-control.md#re-pair).
 
+Für ein weiteres Gerät kannst du [von einem gekoppelten Gerät aus Zugriff anfragen](remote-control.md#add-device-from-paired-one).
+
 ## PWA installieren {#install-pwa}
 
 1. Öffnen Sie die funktionierende CodeNomad-URL über vertrauenswürdiges HTTPS in einem Browser mit Installationsunterstützung.

@@ -21,6 +21,35 @@ pub fn remote_control() -> String {
     env::var("CODENOMAD_REMOTE_CONTROL").unwrap_or_default()
 }
 
+const INVALID_ALLOWED_ORIGINS: &str = "CODENOMAD_ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins";
+
+pub fn allowed_origins() -> Result<Vec<String>, &'static str> {
+    match env::var("CODENOMAD_ALLOWED_ORIGINS") {
+        Ok(value) => parse_allowed_origins(&value),
+        Err(env::VarError::NotPresent) => Ok(Vec::new()),
+        Err(env::VarError::NotUnicode(_)) => Err(INVALID_ALLOWED_ORIGINS),
+    }
+}
+
+fn parse_allowed_origins(value: &str) -> Result<Vec<String>, &'static str> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(|origin| {
+            if !origin.contains('*')
+                && reqwest::Url::parse(origin).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https") && url.origin().ascii_serialization() == origin
+                })
+            {
+                Ok(origin.to_owned())
+            } else {
+                Err(INVALID_ALLOWED_ORIGINS)
+            }
+        })
+        .collect()
+}
+
 /// Optional self-hosted OpenTunnel API URL; defaults to the hosted relay when unset.
 pub fn remote_control_api() -> Option<String> {
     env::var("CODENOMAD_REMOTE_CONTROL_API").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
@@ -33,7 +62,28 @@ pub fn set_serve() {
     SERVE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 pub fn serve() -> bool {
+    #[cfg(test)]
+    if let Some(serve) = TEST_SERVE.with(std::cell::Cell::get) {
+        return serve;
+    }
     SERVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SERVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_serve_for_test<R>(build: impl FnOnce() -> R) -> R {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SERVE.with(|mode| mode.set(self.0));
+        }
+    }
+    let _restore = Restore(TEST_SERVE.with(|mode| mode.replace(Some(true))));
+    build()
 }
 
 /// Bundled plugins: `1` (the reference set) or a comma list; payload folder and profile root.
@@ -65,4 +115,40 @@ pub fn plugin_assets() -> Option<OsString> {
 }
 pub fn plugin_profile_root() -> Option<OsString> {
     env::var_os("CNRS_PLUGIN_PROFILE_ROOT").filter(|_| !serve())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_allowed_origins;
+
+    #[test]
+    fn allowed_origins_require_canonical_http_origins() {
+        assert_eq!(
+            parse_allowed_origins(
+                " https://internal.vpn.example.com, ,http://ui.example.test:8080,https://[fd00::1]:8443, "
+            )
+            .unwrap(),
+            ["https://internal.vpn.example.com", "http://ui.example.test:8080", "https://[fd00::1]:8443"]
+        );
+        assert!(parse_allowed_origins(" , ").unwrap().is_empty());
+        for value in [
+            "*",
+            "null",
+            "https://",
+            "https://code.test/",
+            "https://code.test/path",
+            "https://code.test?",
+            "https://code.test#fragment",
+            "https://code.test:443",
+            "http://code.test:80",
+            "https://CODE.test",
+            "https://code.test:65536",
+            "https://user:pass@code.test",
+            "https://*.code.test",
+            "file:///test",
+            "https://code.test,invalid",
+        ] {
+            assert!(parse_allowed_origins(value).is_err(), "{value}");
+        }
+    }
 }
