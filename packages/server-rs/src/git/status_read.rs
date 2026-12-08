@@ -78,7 +78,7 @@ fn add_changes(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_
     for (c, p, old) in changes(text) {
         let kind = match c.as_bytes()[0] {
             b'A' => "added",
-            b'M' => "modified",
+            b'M' | b'T' => "modified",
             b'D' => "deleted",
             b'R' => "renamed",
             b'C' => "copied",
@@ -565,6 +565,21 @@ mod tests {
             numstats("3\t1\ta.rs\x004\t0\t\0old.rs\0new.rs\x005\t2\t\0orphan.rs\0").collect::<Vec<_>>(),
             vec![("a.rs", None, (3, 1, false)), ("new.rs", Some("old.rs"), (4, 0, false))]
         );
+    }
+
+    #[test]
+    fn a_staged_type_change_is_a_visible_status_entry() {
+        let empty = pt("", false);
+        let (map, _) = assemble_status(
+            &pt("T\0type.txt\0", false),
+            &empty,
+            &empty,
+            &pt("1\t1\ttype.txt\0", false),
+            &empty,
+            None,
+            16,
+        );
+        assert_eq!(map["type.txt"].staged_status, Some("modified"));
     }
 
     #[test]
