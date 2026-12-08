@@ -150,8 +150,10 @@ impl Search {
         l.search_results.ready && !Self::pending(s, l) && !Self::failed(s, l)
     }
 
+    /// True once all server title matches for the active query scope have been returned
+    /// (including a completed ASCII `title_pass` before an optional full ID-scan pass).
     pub fn exhaustive(s: &State, l: &Launcher) -> bool {
-        Self::confirmed(s, l) && !Self::can_advance(s, l)
+        Self::confirmed(s, l) && l.search_results.next.is_none()
     }
 
     pub fn is_child(&self, id: &str) -> bool {
@@ -195,6 +197,15 @@ impl Search {
 
 #[cfg(test)]
 pub(crate) fn receive_fixture(s: &mut State, rows: Vec<codenomad_client::catalog::Member>) {
+    receive_fixture_with_title_pass(s, rows, false);
+}
+
+#[cfg(test)]
+pub(crate) fn receive_fixture_with_title_pass(
+    s: &mut State,
+    rows: Vec<codenomad_client::catalog::Member>,
+    title_pass: bool,
+) {
     let directory = worktree(s).map(str::to_owned);
     let archived = archive_constraint(s);
     let l = s.screen.launcher_mut().unwrap();
@@ -206,6 +217,7 @@ pub(crate) fn receive_fixture(s: &mut State, rows: Vec<codenomad_client::catalog
     l.search_results = Search {
         scope: Some(scope),
         result: Some((cancel, input, archive_read, false)),
+        title_pass,
         ..Search::default()
     };
     assert!(poll(s));

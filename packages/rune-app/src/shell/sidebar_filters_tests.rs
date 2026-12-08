@@ -575,3 +575,77 @@ fn filtering_without_text_includes_off_page_archived_subsessions() {
     assert_eq!(visible_session_ids(&rt.state), ["off-page-child"]);
     assert!(session_actions::is_selected(&rt.state, "off-page-child"));
 }
+
+#[test]
+fn completed_title_pass_excludes_stale_local_titles_while_preserving_id_and_untitled_matches() {
+    strings::with_locale("fr", || {
+        let (mut s, backend, project) = filter_fixture();
+        backend.client.record_session_meta(
+            &project.id,
+            [("ses_untitled".to_owned(), "D:/repo".to_owned(), 100)],
+        );
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.sessions.push(Session {
+                id: "ses_untitled".into(),
+                title: "   ".into(),
+            });
+            l.search = TextEdit::new("Alpha task");
+        }
+        session_actions::toggle_include_subsessions(&mut s, &mut rune::Tx::default());
+
+        // Before the server responds, local fallback shows the cached title.
+        assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+
+        // An ASCII `title_pass` returns `next: None` while keeping `title_pass: true` so the user
+        // can still advance to an ID scan (`can_advance == true`). A renamed session absent from
+        // the server reply must stop matching its stale local title immediately.
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert!(crate::launcher::search::Search::can_advance(
+            &s,
+            s.screen.launcher().unwrap(),
+        ));
+        assert!(
+            visible_session_ids(&s).is_empty(),
+            "stale local root title must be excluded once server title_pass completes"
+        );
+
+        // Stale local child subsession titles are also excluded once `title_pass` completes.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Revue enfant alpha");
+        assert_eq!(visible_session_ids(&s), ["ses_child_a"]);
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert!(
+            visible_session_ids(&s).is_empty(),
+            "stale local child title must be excluded once server title_pass completes"
+        );
+
+        // Literal session-ID matching stays active after `title_pass` completes.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("ses_al");
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+
+        // Untitled sessions have empty server titles, so localized fallback (`Sans titre`)
+        // remains searchable locally during `title_pass`; once a full scan returns the renamed
+        // session on the server, the server title supersedes the stale local untitled entry.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Sans titre");
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert_eq!(visible_session_ids(&s), ["ses_untitled"]);
+        crate::launcher::search::receive_fixture_with_title_pass(
+            &mut s,
+            vec![codenomad_client::catalog::Member {
+                session: Session {
+                    id: "ses_untitled".into(),
+                    title: "Now titled".into(),
+                },
+                directory: "D:/repo".into(),
+                parent: None,
+                updated: 200,
+                archived: false,
+                interrupted_idle: None,
+            }],
+            false,
+        );
+        assert!(visible_session_ids(&s).is_empty());
+    });
+}
