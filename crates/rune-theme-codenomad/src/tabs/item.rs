@@ -102,8 +102,9 @@ pub fn tab<S: 'static>(
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
 ) -> El {
+    let close_help = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
     tab_with_interaction(
-        locale, tab, selected, first, false, None, None, on_select, on_close,
+        locale, tab, selected, first, close_help, false, None, None, on_select, on_close,
     )
 }
 
@@ -113,6 +114,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
     tab: &ProjectTab<'_>,
     selected: bool,
     first: bool,
+    close_help: &str,
     skip_tab: bool,
     drag: Option<TabDragWiring<S>>,
     on_context: Option<TabContext<S>>,
@@ -323,6 +325,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         let mut close_button =
             close_button(CloseKind::ProjectTab, label, move |s, tx| close(s, &id, tx))
                 .key(close_key)
+                .help(close_help)
                 .tab_index(if skip_tab { -1 } else { 0 });
         if let Some(wiring) = drag.as_ref() {
             close_button = close_button.drawn_rect_into(&wiring.close_rect);

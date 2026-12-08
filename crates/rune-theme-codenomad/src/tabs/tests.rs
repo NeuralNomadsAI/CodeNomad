@@ -575,6 +575,7 @@ fn narrow_phone_tab_bar_keeps_baseline_unbroken_and_actions_cleanly_separated() 
                     }],
                     Some("a"),
                     catalogue::message(s.locale, "instanceTabs.new.title").unwrap(),
+                    catalogue::message(s.locale, "instanceTab.actions.close.ariaLabel").unwrap(),
                     false,
                     None,
                     |_, _, _| {},

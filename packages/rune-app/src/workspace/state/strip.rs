@@ -109,22 +109,28 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         )))
         .chain(crate::shell::remote_control_entry(s, touch, skip_tab));
     let search_visible = crate::timeline::search::available(s);
-    let new_shadowed: &[&str] = if !crate::shell::launcher_replaces_project(s)
+    let close_shadowed: &[&str] = if !crate::shell::launcher_replaces_project(s)
         && s.screen.launcher().is_some_and(|l| l.project.is_some())
     {
         if search_visible {
-            &["session-search", "session-new"]
+            &["session-search", "session-new", "new-instance"]
         } else {
-            &["session-new"]
+            &["session-new", "new-instance"]
         }
     } else {
-        &[]
+        &["new-instance"]
     };
     let new_help = crate::settings::with_shortcut_label_excluding(
         s,
         strings::t("instanceTabs.new.launcherTitle"),
         "new-instance",
-        new_shadowed,
+        &close_shadowed[..close_shadowed.len() - 1],
+    );
+    let active_close_help = crate::settings::with_shortcut_label_excluding(
+        s,
+        strings::t("instanceTab.actions.close.ariaLabel"),
+        "close-instance",
+        close_shadowed,
     );
     let menu_look = rune_theme_codenomad::layout::popup_menu_look();
     let project_ids: Vec<_> = ui
@@ -157,6 +163,7 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         &tabs,
         ui.entries.get(ui.active).map(|e| e.key.as_str()),
         &new_help,
+        &active_close_help,
         skip_tab,
         interaction,
         select,

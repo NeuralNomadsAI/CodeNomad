@@ -43,6 +43,7 @@ pub fn strip<S: 'static>(
         tabs,
         active,
         word("instanceTabs.new.title"),
+        word("instanceTab.actions.close.ariaLabel"),
         false,
         on_select,
         on_close,
@@ -58,6 +59,7 @@ pub fn strip_with_help<S: 'static>(
     tabs: &[ProjectTab<'_>],
     active: Option<&str>,
     new_help: &str,
+    active_close_help: &str,
     skip_tab: bool,
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
@@ -71,6 +73,7 @@ pub fn strip_with_help<S: 'static>(
         tabs,
         active,
         new_help,
+        active_close_help,
         skip_tab,
         None,
         on_select,
@@ -87,6 +90,7 @@ pub fn strip_interactive<S: 'static>(
     tabs: &[ProjectTab<'_>],
     active: Option<&str>,
     new_help: &str,
+    active_close_help: &str,
     skip_tab: bool,
     interaction: StripInteraction<'_, S>,
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
@@ -101,6 +105,7 @@ pub fn strip_interactive<S: 'static>(
         tabs,
         active,
         new_help,
+        active_close_help,
         skip_tab,
         Some(interaction),
         on_select,
@@ -118,6 +123,7 @@ pub(super) fn strip_inner<S: 'static>(
     tabs: &[ProjectTab<'_>],
     active: Option<&str>,
     new_help: &str,
+    active_close_help: &str,
     skip_tab: bool,
     interaction: Option<StripInteraction<'_, S>>,
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
@@ -170,6 +176,7 @@ pub(super) fn strip_inner<S: 'static>(
         raw_select.clone()
     };
     let close = Rc::new(on_close);
+    let close_label = word("instanceTab.actions.close.ariaLabel");
     let strip_height = t.metric("tabActive", "height").px();
     let height = strip_height.max(new_size);
     let rtl = catalogue::direction(locale) == "rtl";
@@ -232,6 +239,11 @@ pub(super) fn strip_inner<S: 'static>(
             descriptor,
             selected,
             i == 0,
+            if selected {
+                active_close_help
+            } else {
+                close_label
+            },
             skip_tab,
             drag_wiring,
             interaction.as_ref().and_then(|ix| {
