@@ -115,7 +115,7 @@ Wenn das System Benachrichtigungsaktionen unterstützt, zeigt ein Klick auf die 
 
 Klicken oder tippen Sie auf das **i** neben einem deaktivierten Schalter, um den Grund anzuzeigen. Der Konfigurationseditor nennt bei JSON-/JSONC-Syntaxfehlern die Zeile; Speichern bleibt möglich.
 
-Für Konfigurationsdateien muss eine Verbindung zu einem laufenden OpenCode-Dienst bestehen. Bei einem Konflikt beim Speichern behält CodeNomad Ihren Entwurf. Kopieren Sie die gewünschten Änderungen, bevor Sie die Datei neu laden. Ältere Server können speichern, ohne auf Änderungen am Datenträger zu prüfen.
+Für Konfigurationsdateien muss eine Verbindung zu einem laufenden OpenCode-Dienst bestehen. Bei einem Konflikt beim Speichern behält CodeNomad Ihren Entwurf. Kopieren Sie die gewünschten Änderungen, bevor Sie die Datei neu laden. Ältere Server können speichern, ohne auf Änderungen am Datenträger zu prüfen. Geht die Antwort eines älteren Servers verloren, kann ein neuerer Client den Speichervorgang nicht bestätigen, da der Server weder den aufgelösten Pfad noch den Inhalts-Hash liefert.
 
 1. Öffnen Sie **Erweitert**.
 2. Aktivieren oder deaktivieren Sie nur die benötigten Optionen; jede Änderung wird über die CodeNomad-Einstellungen gespeichert. Um die Ausführungsumgebung der Sitzung zu ändern, klappen Sie die eingeklappte Gruppe **Umgebungsvariablen** am Ende auf.

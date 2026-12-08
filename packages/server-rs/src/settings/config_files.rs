@@ -15,6 +15,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path as HostPath, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use crate::opencode;
@@ -42,7 +43,12 @@ const FILES: [File; 2] = [
 
 async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode::Endpoint>), Error> {
     let unavailable = || error(Status::SERVICE_UNAVAILABLE, "OpenCode configuration directory is unavailable");
-    let endpoint = app.native.endpoint().filter(|endpoint| app.native.current(endpoint)).ok_or_else(unavailable)?;
+    let endpoint = app
+        .native
+        .attach_running(tokio::time::Instant::now() + Duration::from_secs(10))
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)?;
     let directory = opencode::global_config_directory(app, &endpoint).await.map_err(|_| unavailable())?;
     if !app.native.current(&endpoint)
         || !crate::files::paths::local_absolute(&directory)
@@ -255,7 +261,8 @@ fn save_current<G>(
         io::ErrorKind::NotFound if previous.is_some() => changed(),
         _ => file_error(err),
     })?;
-    Ok(version(&target, Some(contents)))
+    let saved = if previous.is_none() { resolved(&target)? } else { target };
+    Ok(version(&saved, Some(contents)))
 }
 
 #[test]
@@ -298,6 +305,35 @@ fn raw_save_reopens_the_live_file_after_an_external_replacement() {
     write_current(&path, previous.is_some(), b"saved").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"saved");
     assert_eq!(std::fs::read(&detached).unwrap(), previous.unwrap());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn first_save_below_a_symlinked_ancestor_returns_the_live_version() {
+    let directory = crate::shared::test_dir("raw-config-created-alias");
+    let physical = directory.join("real");
+    let link = directory.join("link");
+    std::fs::create_dir(&physical).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&physical, &link).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("cmd")
+            .creation_flags(0x0800_0000)
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&physical)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+    let path = link.join("new").join("opencode.json");
+    let opened = version(&resolved(&path).unwrap(), None);
+    let saved = save_current(&path, Some(&opened), b"{}", || Ok(())).unwrap();
+    assert_eq!(saved, version(&resolved(&path).unwrap(), Some(b"{}")));
+    save_current(&path, Some(&saved), b"[]", || Ok(())).unwrap();
+    assert_eq!(std::fs::read(physical.join("new").join("opencode.json")).unwrap(), b"[]");
     std::fs::remove_dir_all(directory).unwrap();
 }
 

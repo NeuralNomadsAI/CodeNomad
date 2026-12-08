@@ -26,12 +26,15 @@ fn scratch(name: &str) -> PathBuf {
 struct FakeDaemon {
     url: String,
     reloads: Arc<AtomicUsize>,
+    config_directory: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 
 async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> FakeDaemon {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let reloads = Arc::new(AtomicUsize::new(0));
+    let config_directory = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+    let reported_directory = config_directory.clone();
     let reload_counter = reloads.clone();
     let auth =
         format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
@@ -75,6 +78,11 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
                 ("200 OK", json!({"version": version, "pid": pid, "urls": []}).to_string())
             } else if head.starts_with("get /openapi.json ") {
                 ("200 OK", openapi.clone())
+            } else if head.starts_with("get /api/config ") {
+                match reported_directory.lock().unwrap().as_ref() {
+                    Some(directory) => ("200 OK", json!([{"type":"directory","path":directory}]).to_string()),
+                    None => ("404 Not Found", String::new()),
+                }
             } else if head.starts_with("post /api/location/reload ") {
                 reload_counter.fetch_add(1, Ordering::SeqCst);
                 ("200 OK", json!({"ok": true}).to_string())
@@ -88,7 +96,7 @@ async fn spawn_daemon(version: &'static str, pid: u64, with_reload: bool) -> Fak
             let _ = socket.write_all(reply.as_bytes()).await;
         }
     });
-    FakeDaemon { url, reloads }
+    FakeDaemon { url, reloads, config_directory }
 }
 
 fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
@@ -201,6 +209,31 @@ async fn send_json(base: &str, method: Method, uri: &str, body: Option<Value>) -
 }
 
 #[tokio::test]
+async fn config_files_validate_a_running_daemon_without_a_cached_endpoint() {
+    let dir = scratch("cold-config-files");
+    let daemon = spawn_daemon("2.5.0", 111, true).await;
+    let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{}\n", daemon.url)).unwrap();
+    let global = dir.join("config");
+    fs::write(global.join("opencode.json"), r#"{"found":true}"#).unwrap();
+    *daemon.config_directory.lock().unwrap() = Some(global);
+    let (app, router) = test_app(&dir, &cli);
+    let (base, server) = start_server(router).await;
+    assert!(app.native.endpoint().is_none());
+    let (status, body) = send_json(&base, Method::GET, "/api/config-files/opencode-global-config/content", None).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["contents"], r#"{"found":true}"#);
+    let endpoint = app.native.endpoint().unwrap();
+    assert!(app.native.current(&endpoint));
+    assert_eq!(endpoint.pid, 111);
+    assert!(!dir.join("start.log").exists());
+    server.abort();
+    let _ = server.await;
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn config_files_are_unavailable_after_the_daemon_is_retired() {
     let dir = scratch("retired-config-files");
     let daemon = spawn_daemon("2.5.0", 111, true).await;
@@ -212,6 +245,8 @@ async fn config_files_are_unavailable_after_the_daemon_is_retired() {
     let endpoint = app.native.acquire(tokio::time::Instant::now() + opencode::daemon::TIMEOUT).await.unwrap();
     app.native.invalidate(&endpoint);
     assert!(app.native.endpoint().is_some() && !app.native.current(&endpoint));
+    fs::write(dir.join("status.txt"), "stopped\n").unwrap();
+    fs::write(dir.join("config").join("service.json"), r#"{"password":"secret"}"#).unwrap();
     let config_file = dir.join("config").join("opencode.json");
     fs::write(&config_file, r#"{"kept":true}"#).unwrap();
     let url = "/api/config-files/opencode-global-config/content";

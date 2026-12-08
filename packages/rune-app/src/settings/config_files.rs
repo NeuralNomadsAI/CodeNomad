@@ -18,7 +18,7 @@ enum WriteOutcome {
     Saved(String, Option<String>),
     Conflict,
     Refused,
-    Uncertain,
+    Uncertain { conflict: bool },
 }
 
 #[derive(Clone)]
@@ -240,12 +240,16 @@ impl Editor {
                     self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
                 }
-                Ok(WriteOutcome::Uncertain) => {
+                Ok(WriteOutcome::Uncertain { conflict }) => {
                     self.write = None;
                     self.unconfirmed_writes.insert(file_id, payload);
                     self.unconfirmed_baseline = true;
-                    self.saved_notice = false;
-                    self.notice = Some("settings.configFiles.errors.save");
+                    if conflict {
+                        self.show_conflict();
+                    } else {
+                        self.saved_notice = false;
+                        self.notice = Some("settings.configFiles.errors.save");
+                    }
                     changed = true;
                 }
                 Err(_) if inbox.is_closed() => {
@@ -694,7 +698,7 @@ impl Editor {
                         if attested {
                             WriteOutcome::Saved(draft, version)
                         } else {
-                            WriteOutcome::Uncertain
+                            WriteOutcome::Uncertain { conflict: false }
                         }
                     }
                     Err(err) => {
@@ -714,17 +718,17 @@ impl Editor {
                                             || backend.attest_server().await.is_ok())
                                         && still_authorized();
                                     if post_ok && !payload.same_file(&content) {
-                                        WriteOutcome::Conflict
+                                        WriteOutcome::Uncertain { conflict: true }
                                     } else if post_ok && payload.confirmed_by(&content) {
                                         WriteOutcome::Saved(draft, content.version)
                                     } else {
-                                        WriteOutcome::Uncertain
+                                        WriteOutcome::Uncertain { conflict: false }
                                     }
                                 }
-                                Err(_) => WriteOutcome::Uncertain,
+                                Err(_) => WriteOutcome::Uncertain { conflict: false },
                             }
                         } else {
-                            WriteOutcome::Uncertain
+                            WriteOutcome::Uncertain { conflict: false }
                         }
                     }
                 }
@@ -1037,6 +1041,8 @@ mod tests {
             let fail_put_once_srv = fail_put_once.clone();
             let fail_read_once = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let fail_read_once_srv = fail_read_once.clone();
+            let alternate_path = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let alternate_path_srv = alternate_path.clone();
             let swap_on_put_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let swap_on_put_ok_srv = swap_on_put_ok.clone();
             let swap_readback_match = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1056,6 +1062,7 @@ mod tests {
                     let swap_after_read_meta_srv = swap_after_read_meta_srv.clone();
                     let fail_put_once_srv = fail_put_once_srv.clone();
                     let fail_read_once_srv = fail_read_once_srv.clone();
+                    let alternate_path_srv = alternate_path_srv.clone();
                     let swap_on_put_ok_srv = swap_on_put_ok_srv.clone();
                     let swap_readback_match_srv = swap_readback_match_srv.clone();
                     let hold_put_srv = hold_put_srv.clone();
@@ -1156,11 +1163,12 @@ mod tests {
                                         "locale: foreign-b\n".to_owned()
                                     }
                                 };
-                                let resolved_path = if contents == "locale: elsewhere\n" {
-                                    "/other/config.yaml"
-                                } else {
-                                    "/tmp/config.yaml"
-                                };
+                                let resolved_path =
+                                    if alternate_path_srv.swap(false, Ordering::SeqCst) {
+                                        "/other/config.yaml"
+                                    } else {
+                                        "/tmp/config.yaml"
+                                    };
                                 let versioned = !contents.starts_with("locale: legacy");
                                 let content_hash = versioned.then(|| {
                                     codenomad_client::speech::sha256_bytes_hex(contents.as_bytes())
@@ -1608,6 +1616,7 @@ mod tests {
             editor.draft = TextEdit::new("locale: elsewhere\n");
             *saved_payload.lock().unwrap() = Some(editor.draft.text.clone());
             fail_put_once.store(true, Ordering::SeqCst);
+            alternate_path.store(true, Ordering::SeqCst);
             editor.save(&prefs);
             for _ in 0..100 {
                 editor.poll(&prefs, &wake, true);
@@ -1618,6 +1627,17 @@ mod tests {
             }
             assert!(editor.conflict && editor.dirty());
             assert_eq!(editor.draft.text, "locale: elsewhere\n");
+            assert!(editor.has_unconfirmed_write());
+            prefs.authority_handle().fetch_add(1, Ordering::SeqCst);
+            for _ in 0..100 {
+                editor.poll(&prefs, &wake, true);
+                if !editor.reverify && editor.read.is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(!editor.has_unconfirmed_write() && !editor.conflict);
+            assert!(!editor.dirty() && editor.saved_notice);
             *saved_payload.lock().unwrap() = Some("locale: after-drop\n".to_owned());
             editor.reload(0);
             for _ in 0..100 {

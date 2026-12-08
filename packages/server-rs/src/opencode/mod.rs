@@ -369,6 +369,36 @@ impl Native {
             .unwrap_or_default();
         Ok(Some(endpoint))
     }
+
+    /// Validate and attach an already running daemon without starting one.
+    pub(crate) async fn attach_running(&self, deadline: Instant) -> Result<Option<Arc<Endpoint>>, Refusal> {
+        if let Some(endpoint) = self.endpoint().filter(|endpoint| self.current(endpoint)) {
+            return Ok(Some(endpoint));
+        }
+        let generation = self.inner.generation.load(Ordering::SeqCst);
+        let Some(lifecycle) = self.inner.lifecycle.read().unwrap().clone() else { return Ok(None) };
+        let Some(found) = lifecycle.discover(deadline).await.map_err(Refusal::Failed)? else { return Ok(None) };
+        let capabilities = tokio::time::timeout_at(deadline, admission::inspect(&self.client, &found))
+            .await
+            .map_err(|_| Refusal::Failed("Timed out validating the running OpenCode daemon".into()))??;
+        let mut endpoint = self.inner.endpoint.write().unwrap();
+        let mut validated = self.inner.validated.lock().unwrap();
+        if self.inner.generation.load(Ordering::SeqCst) != generation {
+            return Err(Refusal::Failed("OpenCode connection changed during discovery".into()));
+        }
+        if validated.is_some()
+            && let Some(current) = endpoint.as_ref()
+        {
+            return Ok(Some(current.clone()));
+        }
+        let found = Arc::new(found);
+        *endpoint = Some(found.clone());
+        *self.inner.capabilities.write().unwrap() = capabilities;
+        *validated = Some(Instant::now());
+        self.inner.retired.notify_waiters();
+        Ok(Some(found))
+    }
+
     /// The event stream of `endpoint` ended or failed: the next acquisition discovers again
     /// (and starts the daemon when it is gone). Requests keep it until then.
     pub fn invalidate(&self, endpoint: &Arc<Endpoint>) {
