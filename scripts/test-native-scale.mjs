@@ -742,8 +742,11 @@ for (const count of counts) {
       try { await runCase(fixture, report, metrics, attempts, gates) }
       finally {
         if (activeOnly) {
-          const stages = Map.groupBy([...fixture.serverStdout().matchAll(/active-page step=([\w-]+) elapsed-ms=(\d+)/g)], row => row[1])
+          const stdout = fixture.serverStdout()
+          const stages = Map.groupBy([...stdout.matchAll(/active-page step=([\w-]+) elapsed-ms=(\d+)/g)], row => row[1])
           report.activeStages = Object.fromEntries([...stages].map(([stage, rows]) => [stage, distribution(rows.map(row => Number(row[2])))]))
+          report.activeScope = [...stdout.matchAll(/active-scope id=(\d+) step=([\w-]+) elapsed-us=(\d+)/g)]
+            .map(([, request, step, micros]) => ({ request: Number(request), step, micros: Number(micros) }))
         }
         if (report.failures.length) report.serverOutput = fixture.serverOutput().slice(-8000)
       }

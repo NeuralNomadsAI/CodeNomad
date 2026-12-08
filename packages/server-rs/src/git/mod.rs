@@ -180,9 +180,18 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 pub async fn run(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
+    let (queue, execute) = match args.first().copied() {
+        Some("rev-parse") => ("rev-parse-wait", "rev-parse-run"),
+        Some("worktree") => ("worktree-list-wait", "worktree-list-run"),
+        Some("config") => ("git-config-wait", "git-config-run"),
+        _ => ("git-other-wait", "git-other-run"),
+    };
+    let queued = crate::bench::active_scope_stage(queue);
     #[cfg(test)]
     crate::worktrees::fence_test_trace::record("git semaphore", "waiting");
     let _slot = SLOTS.acquire().await.unwrap();
+    drop(queued);
+    let _execute = crate::bench::active_scope_stage(execute);
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("git semaphore");
     let mut child = crate::bench::spawn(&mut command(dir, args))
