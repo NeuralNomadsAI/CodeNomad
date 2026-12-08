@@ -1028,3 +1028,107 @@ fn sse_drop_keeps_in_flight_mutation_lock_and_reconciles() {
         assert!(!rt.state.panel.busy());
     });
 }
+
+fn count_key(node: &Value, key: &str) -> usize {
+    let here = usize::from(node["key"].as_str() == Some(key));
+    let kids: usize = node["children"]
+        .as_array()
+        .map(|children| children.iter().map(|c| count_key(c, key)).sum())
+        .unwrap_or(0);
+    here + kids
+}
+
+#[test]
+fn stale_catalog_surfaces_refresh_error_and_unavailable_uses_distinct_refresh_keys() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let target = Target::fixture(http.backend.clone(), "owned", Some("ses_1"));
+        let mut rt = make_runtime(target);
+        poll_frame(&mut rt, 0.0);
+
+        http.accept()
+            .await
+            .reply(200, session_json("ses_1", "/repo"))
+            .await;
+        let mut stale = sample_catalog("/repo", "ok", 0);
+        stale["catalog"] = json!({ "state": "stale", "fetchedAt": "2026-11-24T10:00:00Z" });
+        http.accept().await.reply(200, stale).await;
+        settle_next(&mut rt, 0.05).await;
+        http.accept()
+            .await
+            .reply(200, json!({ "state": "none" }))
+            .await;
+        settle_next(&mut rt, 0.1).await;
+
+        // Trigger a refresh that fails (500): header status must surface the retry error even when stale.
+        rt.state.panel.refresh();
+        poll_frame(&mut rt, 0.2);
+        http.accept()
+            .await
+            .reply(200, session_json("ses_1", "/repo"))
+            .await;
+        http.accept().await.reply(500, json!({})).await;
+        settle_next(&mut rt, 0.25).await;
+        let retry_text = with_locale("en", || t("integrations.error.retry"));
+        let tree = rt.accessibility_json();
+        assert!(
+            tree_contains(&tree, "name", retry_text),
+            "refresh error must remain visible when catalog is stale: {tree}"
+        );
+
+        // Reload with CatalogState::Unavailable: header and catalog body must not emit duplicate keys.
+        rt.state.panel.refresh();
+        poll_frame(&mut rt, 0.3);
+        http.accept()
+            .await
+            .reply(200, session_json("ses_1", "/repo"))
+            .await;
+        let mut unavailable = sample_catalog("/repo", "ok", 0);
+        unavailable["catalog"] = json!({ "state": "unavailable" });
+        http.accept().await.reply(200, unavailable).await;
+        settle_next(&mut rt, 0.35).await;
+        let tree = rt.accessibility_json();
+        assert_eq!(
+            count_key(&tree, "integrations-panel-refresh"),
+            1,
+            "header must use its distinct integrations-panel-refresh key"
+        );
+        assert_eq!(
+            count_key(&tree, "integrations-refresh"),
+            1,
+            "CatalogState::Unavailable must not emit duplicate integrations-refresh keys"
+        );
+    });
+}
+
+#[test]
+fn catalog_hides_info_tip_when_summary_is_empty() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let target = Target::fixture(http.backend.clone(), "owned", Some("ses_1"));
+        let mut rt = make_runtime(target);
+        poll_frame(&mut rt, 0.0);
+
+        http.accept()
+            .await
+            .reply(200, session_json("ses_1", "/repo"))
+            .await;
+        let mut cat = sample_catalog("/repo", "ok", 0);
+        cat["integrations"][1]["summary"] = json!({});
+        http.accept().await.reply(200, cat).await;
+        settle_next(&mut rt, 0.05).await;
+        http.accept()
+            .await
+            .reply(200, json!({ "state": "none" }))
+            .await;
+        settle_next(&mut rt, 0.1).await;
+
+        let tree = rt.accessibility_json();
+        assert_eq!(
+            count_key(&tree, "integration-info-godot"),
+            0,
+            "empty summary must not render an info tooltip button"
+        );
+        assert_eq!(count_key(&tree, "integration-info-figma"), 1);
+    });
+}
