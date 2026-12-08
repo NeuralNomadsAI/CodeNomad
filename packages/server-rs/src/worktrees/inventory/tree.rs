@@ -77,6 +77,16 @@ impl Tree {
         self.projected_link.as_ref().map_or(&self.layout.root, |link| link.2.root.as_path())
     }
 
+    pub(in crate::worktrees) fn same_destination(&self, other: &Self) -> bool {
+        self.same_physical_checkout(other)
+            && self.service_root == other.service_root
+            && self.service == other.service
+            && self.path == other.path
+            && self.identity == other.identity
+            && self.nested_missing == other.nested_missing
+            && self.projected_link == other.projected_link
+    }
+
     pub(in crate::worktrees) fn media_path_len(&self) -> usize {
         self.projected_link.as_ref().map_or(&self.path, |link| &link.1).as_os_str().len()
     }

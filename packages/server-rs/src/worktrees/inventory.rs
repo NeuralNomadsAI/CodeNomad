@@ -278,107 +278,102 @@ async fn catalogue_in_at(
         let repo_layouts: Arc<Vec<Physical>> =
             Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
         let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
-        let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
-        async move {
-        let service_root = service_root.as_str();
-        let meta = meta.as_str();
-        let projected = if tail.as_os_str().is_empty() { root.clone() } else { root.join(tail) };
-        let (check, tree_path, id, projected_link, nested_missing) = {
-            let root = root.clone();
-            let projected = projected.clone();
-            let scope = app.scope.clone();
-            match inventory_read(
-                move || -> Result<
-                    Option<(Physical, PathBuf, Option<String>, Option<Box<(PathBuf, PathBuf, Physical, String)>>, bool)>,
-                    Error,
-                > {
-                    if !check.live() {
-                        // A layout that vanished mid-scan is omitted; a config change rejects the
-                        // whole scan rather than publishing a partial inventory (TS `git-worktrees.ts:128-135`).
-                        return if git_layout_gone(&root) { Ok(None) } else { Err(config_changed_error()) };
-                    }
-                    let (tree_path, id, projected_link, nested_missing) = match dunce::canonicalize(&projected) {
-                        Ok(real) if real == projected && real.is_dir() => {
-                            match crate::files::directory_identity(&projected) {
-                                Ok(value) => (projected, Some(value), None, false),
-                                Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
-                                Err(_) => return Err(native_error()),
-                            }
+            let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
+            async move {
+                let service_root = service_root.as_str();
+                let meta = meta.as_str();
+                let projected = if tail.as_os_str().is_empty() { root.clone() } else { root.join(tail) };
+                let (check, tree_path, id, projected_link, nested_missing) = {
+                    let root = root.clone();
+                    let projected = projected.clone();
+                    let scope = app.scope.clone();
+                    match inventory_read(move || {
+                        if !check.live() {
+                            // A layout that vanished mid-scan is omitted; a config change rejects the
+                            // whole scan rather than publishing a partial inventory (TS `git-worktrees.ts:128-135`).
+                            return if git_layout_gone(&root) { Ok(None) } else { Err(config_changed_error()) };
                         }
-                        // TS resolves a sibling worktree's symlinked projected subfolder and admits it
-                        // for media/history ownership when its target stays inside a verified worktree
-                        // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
-                        // When its target lies outside verified checkouts or outside `scope`, TS still
-                        // keeps the sibling checkout descriptor in `/worktrees` with
-                        // `nestedFolderMissing: false` (`native-worktrees.ts:159-181`) while ownership
-                        // refuses the foreign target.
-                        Ok(real) if !opened && real.is_dir() => {
-                            if real.starts_with(&scope)
-                                && let Some(target_layout) = repo_layouts
-                                    .iter()
-                                    .filter(|layout| real.starts_with(&layout.root))
-                                    .max_by_key(|layout| layout.root.as_os_str().len())
-                            {
-                                match crate::files::directory_identity(&real) {
-                                    Ok(value) => (
-                                        projected.clone(),
-                                        None,
-                                        Some(Box::new((projected, real, target_layout.clone(), value))),
-                                        false,
-                                    ),
-                                    Err(_) => return Ok(None),
+                        let (tree_path, id, projected_link, nested_missing) = match dunce::canonicalize(&projected) {
+                            Ok(real) if real == projected && real.is_dir() => {
+                                match crate::files::directory_identity(&projected) {
+                                    Ok(value) => (projected, Some(value), None, false),
+                                    Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
+                                    Err(_) => return Err(native_error()),
                                 }
-                            } else {
-                                (projected, None, None, false)
                             }
-                        }
-                        Ok(real) if !opened && (real.is_file() || !root.starts_with(&scope)) => {
-                            (projected, None, None, true)
-                        }
-                        Ok(_) if !opened => return Ok(None),
-                        Ok(_) => return Err(conflict("Projected worktree directory is not physically owned")),
-                        Err(_) => (projected, None, None, true),
-                    };
-                    Ok(Some((check, tree_path, id, projected_link, nested_missing)))
-                },
-            )
-            .await
-            .map_err(|_| native_error())??
-            {
-                Some(tuple) => tuple,
-                None => return Ok(None),
+                            // TS resolves a sibling worktree's symlinked projected subfolder and admits it
+                            // for media/history ownership when its target stays inside a verified worktree
+                            // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
+                            // When its target lies outside verified checkouts or outside `scope`, TS still
+                            // keeps the sibling checkout descriptor in `/worktrees` with
+                            // `nestedFolderMissing: false` (`native-worktrees.ts:159-181`) while ownership
+                            // refuses the foreign target.
+                            Ok(real) if !opened && real.is_dir() => {
+                                if real.starts_with(&scope)
+                                    && let Some(target_layout) = repo_layouts
+                                        .iter()
+                                        .filter(|layout| real.starts_with(&layout.root))
+                                        .max_by_key(|layout| layout.root.as_os_str().len())
+                                {
+                                    match crate::files::directory_identity(&real) {
+                                        Ok(value) => (
+                                            projected.clone(),
+                                            None,
+                                            Some(Box::new((projected, real, target_layout.clone(), value))),
+                                            false,
+                                        ),
+                                        Err(_) => return Ok(None),
+                                    }
+                                } else {
+                                    (projected, None, None, false)
+                                }
+                            }
+                            Ok(real) if !opened && (real.is_file() || !root.starts_with(&scope)) => {
+                                (projected, None, None, true)
+                            }
+                            Ok(_) if !opened => return Ok(None),
+                            Ok(_) => return Err(conflict("Projected worktree directory is not physically owned")),
+                            Err(_) => (projected, None, None, true),
+                        };
+                        Ok(Some((check, tree_path, id, projected_link, nested_missing)))
+                    })
+                    .await
+                    .map_err(|_| native_error())??
+                    {
+                        Some(tuple) => tuple,
+                        None => return Ok(None),
+                    }
+                };
+                let service = if opened {
+                    native_dir.to_string()
+                } else if tail.as_os_str().is_empty() {
+                    service_root.to_string()
+                } else {
+                    Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
+                };
+                let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
+                let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };
+                let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
+                Ok(Some(Tree {
+                    path: tree_path,
+                    service,
+                    slug,
+                    identity: id.clone(),
+                    nested_missing,
+                    service_root: service_root.into(),
+                    removable: !opened && check.admin != check.common,
+                    layout: check,
+                    projected_link,
+                    branch: field("branch refs/heads/"),
+                    head: field("HEAD ").filter(|s| s.bytes().any(|b| b != b'0')),
+                    locked: meta.split('\0').any(|s| s == "locked" || s.starts_with("locked ")),
+                }))
             }
-        };
-        let service = if opened {
-            native_dir.to_string()
-        } else if tail.as_os_str().is_empty() {
-            service_root.to_string()
-        } else {
-            Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
-        };
-        let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
-        let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };
-        let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
-        Ok(Some(Tree {
-            path: tree_path,
-            service,
-            slug,
-            identity: id.clone(),
-            nested_missing,
-            service_root: service_root.into(),
-            removable: !opened && check.admin != check.common,
-            layout: check,
-            projected_link,
-            branch: field("branch refs/heads/"),
-            head: field("HEAD ").filter(|s| s.bytes().any(|b| b != b'0')),
-            locked: meta.split('\0').any(|s| s == "locked" || s.starts_with("locked ")),
-        }))
-        }
-    })
-    .await?
-    .into_iter()
-    .flatten()
-    .collect();
+        })
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
         app.workspace(&w.id.to_string())?;
         if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
             return Err(native_error());

@@ -223,6 +223,7 @@ async fn setup_cascade_fixture(
                     }
                     (Method::GET, "/api/session") => {
                         let url = reqwest::Url::parse(&format!("http://localhost/?{query}")).unwrap();
+                        let project = url.query_pairs().find(|(k, _)| k == "project").map(|(_, v)| v.into_owned());
                         let parent = url.query_pairs().find(|(k, _)| k == "parentID").map(|(_, v)| v.into_owned());
                         if parent.is_none() {
                             h.project_scans.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -234,6 +235,7 @@ async fn setup_cascade_fixture(
                             .lock()
                             .unwrap()
                             .iter()
+                            .filter(|row| project.as_deref().is_none_or(|project| row["projectID"] == project))
                             .filter(|row| parent.as_deref().is_none_or(|parent| row["parentID"] == parent))
                             .cloned()
                             .collect();
@@ -457,18 +459,21 @@ async fn partial_move_reserves_its_rollback_checkout_against_another_family() {
     let _serial = crate::git::test_git_serial().await;
     let (dir, app, ws, harness, http) = setup_cascade_fixture(
         "concurrent-rollback",
-        |a, _, c| {
-            vec![
-                session_row("ses_root", None, a),
-                session_row("ses_child", Some("ses_root"), c),
-                session_row("ses_other", None, c),
-            ]
-        },
+        |a, _, c| vec![session_row("ses_root", None, a), session_row("ses_child", Some("ses_root"), c)],
         Some(("ses_child", 2)),
     )
     .await;
+    let extra = dir.join("fourth");
+    run_git(&harness.root, &["worktree", "add", "-b", "fourth", extra.to_str().unwrap()]).await;
+    let extra = dunce::canonicalize(extra).unwrap();
+    *harness.additional_checkout.lock().unwrap() = Some(extra.clone());
+    harness.sessions.lock().unwrap().extend([
+        session_row("ses_compete_root", None, extra.to_str().unwrap()),
+        session_row("ses_compete_other", None, extra.to_str().unwrap()),
+    ]);
     let catalogue = catalogue(&app, &app.workspace(&ws.to_string()).unwrap(), false).await.unwrap();
     let target = catalogue.trees.iter().find(|t| t.registered() == harness.feature).unwrap().slug.clone();
+    let other = catalogue.trees.iter().find(|t| t.registered() == harness.other).unwrap().slug.clone();
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     harness.hold_move_at.store(2, std::sync::atomic::Ordering::Relaxed);
@@ -476,17 +481,128 @@ async fn partial_move_reserves_its_rollback_checkout_against_another_family() {
     let first = tokio::spawn(place_session(&app, ws, "ses_root", target));
     tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
     assert_eq!(harness.dir_of("ses_root"), harness.feature.to_string_lossy());
-    let other =
-        tokio::time::timeout(Duration::from_secs(30), place_session(&app, ws, "ses_other", "root".into())).await;
+    let compete = tokio::time::timeout(Duration::from_secs(30), async {
+        let to_root = place_session(&app, ws, "ses_compete_root", "root".into()).await;
+        let to_other = place_session(&app, ws, "ses_compete_other", other).await;
+        (to_root, to_other)
+    })
+    .await;
     release.notify_one();
-    assert_eq!(other.unwrap().unwrap_err().0, Status::CONFLICT);
+    let (to_root, to_other) = compete.unwrap();
+    for refusal in [to_root.unwrap_err(), to_other.unwrap_err()] {
+        assert_eq!(refusal.0, Status::CONFLICT);
+        assert_eq!(refusal.1.0["error"], "A session or destination move is in progress");
+    }
     assert_eq!(first.await.unwrap().unwrap_err().0, Status::BAD_GATEWAY);
     assert_eq!(harness.dir_of("ses_root"), harness.root.to_string_lossy());
-    assert_eq!(harness.dir_of("ses_other"), harness.other.to_string_lossy());
+    assert_eq!(harness.dir_of("ses_compete_root"), extra.to_string_lossy());
+    assert_eq!(harness.dir_of("ses_compete_other"), extra.to_string_lossy());
     assert_eq!(
-        place_session(&app, ws, "ses_other", "root".into()).await.unwrap().0["sessionIds"],
-        json!(["ses_other"])
+        place_session(&app, ws, "ses_compete_root", "root".into()).await.unwrap().0["sessionIds"],
+        json!(["ses_compete_root"])
     );
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn projected_link_and_direct_destination_share_the_move_fence() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture("move-projected-fence", |_, _, _| vec![], None).await;
+    let extra = dir.join("fourth");
+    run_git(&harness.root, &["worktree", "add", "-b", "fourth", extra.to_str().unwrap()]).await;
+    let extra = dunce::canonicalize(extra).unwrap();
+    *harness.additional_checkout.lock().unwrap() = Some(extra.clone());
+    let opened = harness.root.join("nested");
+    let direct = harness.other.join("nested");
+    let linked = harness.feature.join("nested");
+    let second_source = extra.join("nested");
+    for path in [&opened, &direct, &second_source] {
+        std::fs::create_dir(path).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&direct, &linked).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        let output = std::process::Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["/c", "mklink", "/J"])
+            .arg(&linked)
+            .arg(&direct)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "mklink /J: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    {
+        let mut inner = app.inner.lock().unwrap();
+        let workspace = inner.workspaces.iter_mut().find(|item| item.id == ws).unwrap();
+        workspace.path = opened.clone();
+        workspace.location["directory"] = json!(opened);
+    }
+    harness.sessions.lock().unwrap().extend([
+        session_row("ses_alias", None, opened.to_str().unwrap()),
+        session_row("ses_direct", None, second_source.to_str().unwrap()),
+    ]);
+    let inventory = catalogue(&app, &app.workspace(&ws.to_string()).unwrap(), false).await.unwrap();
+    let slug = |path| inventory.trees.iter().find(|tree| tree.path == path).unwrap().slug.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *harness.hold_move.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let first = tokio::spawn(place_session(&app, ws, "ses_alias", slug(linked)));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    let second =
+        tokio::time::timeout(Duration::from_secs(30), place_session(&app, ws, "ses_direct", slug(direct))).await;
+    release.notify_one();
+    assert_eq!(second.unwrap().unwrap_err().0, Status::CONFLICT);
+    assert_eq!(first.await.unwrap().unwrap().0["sessionIds"], json!(["ses_alias"]));
+    assert_eq!(*harness.move_calls.lock().unwrap(), vec!["ses_alias"]);
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn local_family_move_ignores_a_child_in_another_project() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "move-with-foreign-child",
+        |main, _, _| {
+            let mut foreign = session_row("ses_foreign", Some("ses_root"), "/other/project");
+            foreign["projectID"] = json!("prj_other");
+            vec![session_row("ses_root", None, main), foreign]
+        },
+        None,
+    )
+    .await;
+    let inventory = catalogue(&app, &app.workspace(&ws.to_string()).unwrap(), false).await.unwrap();
+    let slug = inventory.trees.iter().find(|t| t.registered() == harness.feature).unwrap().slug.clone();
+    let Json(result) = place_session(&app, ws, "ses_root", slug).await.unwrap();
+    assert_eq!(result["sessionIds"], json!(["ses_root"]));
+    assert_eq!(harness.dir_of("ses_foreign"), "/other/project");
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn ordinary_move_accepts_a_commit_at_the_same_destination() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "move-after-external-commit",
+        |main, _, _| vec![session_row("ses_root", None, main)],
+        None,
+    )
+    .await;
+    let inventory = catalogue(&app, &app.workspace(&ws.to_string()).unwrap(), false).await.unwrap();
+    let slug = inventory.trees.iter().find(|t| t.registered() == harness.feature).unwrap().slug.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *harness.hold_children.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let move_task = tokio::spawn(place_session(&app, ws, "ses_root", slug));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    run_git(&harness.feature, &["commit", "--allow-empty", "-m", "Unrelated destination commit"]).await;
+    release.notify_one();
+    assert_eq!(move_task.await.unwrap().unwrap().0["sessionIds"], json!(["ses_root"]));
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

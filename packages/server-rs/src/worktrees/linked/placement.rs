@@ -46,10 +46,12 @@ async fn session_pages(
     let mut cursor = None::<String>;
     let mut seen = HashSet::new();
     let mut cursors = HashSet::new();
+    let mut first = vec![("project", project), ("limit", "100"), ("order", "asc")];
+    if let Some(parent) = parent {
+        first.push(("parentID", parent));
+    }
     // Same bounds as the TS evacuation inventory (10 000 pages, 1 000 000 sessions).
     for _ in 0..10_000 {
-        let scope = parent.map_or(("project", project), |id| ("parentID", id));
-        let first = [scope, ("limit", "100"), ("order", "asc")];
         let next = [("cursor", cursor.as_deref().unwrap_or_default())];
         let query = if cursor.is_some() { &next[..] } else { &first[..] };
         let page =
@@ -184,7 +186,7 @@ pub(super) enum MoveOutcome {
 }
 
 fn destination_key(tree: &Tree) -> String {
-    format!("move-destination\n{}", fence::identity(tree.registered()))
+    format!("move-destination\n{}", fence::identity(tree.target_root()))
 }
 
 /// Recheck the known family's exact edges, including previously childless members.
@@ -255,6 +257,7 @@ pub(super) async fn move_members(
     evacuating: Option<&Tree>,
     members: &[Value],
     target: &Tree,
+    pin_target_revision: bool,
     principal: &crate::auth::Principal,
     dispatch: &mut Option<oneshot::Sender<()>>,
 ) -> Result<MoveOutcome, Error> {
@@ -295,7 +298,10 @@ pub(super) async fn move_members(
             }
             let checked = catalogue(app, w, false).await?;
             if checked.project != cat.project
-                || checked.get(&target.slug).ok() != Some(target)
+                || !checked.get(&target.slug).is_ok_and(|current| {
+                    target.same_destination(current)
+                        && (!pin_target_revision || (target.branch == current.branch && target.head == current.head))
+                })
                 || evacuating.is_none()
                     && members.iter().any(|member| {
                         let Ok(dir) = directory(member) else { return true };
@@ -464,9 +470,10 @@ pub(super) async fn place_owned(
             return Err(conflict("The work item checkout changed"));
         }
         paths.push(fence::identity(target.registered()));
+        paths.push(fence::identity(target.target_root()));
         let _admitted = fence::enter(&paths).ok_or_else(|| conflict("A session worktree is being removed"))?;
         if let MoveOutcome::Moved(root, moved_members) =
-            move_members(&app, &w, &cat, None, &members, target, &principal, &mut dispatch).await?
+            move_members(&app, &w, &cat, None, &members, target, expected.is_some(), &principal, &mut dispatch).await?
         {
             // Placement changes the sessions, not the registered checkouts.
             emit_worktrees_changed(&app, w.id);
