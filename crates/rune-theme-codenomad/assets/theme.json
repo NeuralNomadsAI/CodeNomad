@@ -4,8 +4,8 @@
     "over": "surface-canvas"
   },
   "dangerIcon": {
-    "hover": "#e81123",
-    "pressed": "#bd0e1d",
+    "hover": "#bd0e1d",
+    "pressed": "#e81123",
     "ink": "#ffffff"
   },
   "dark": {
