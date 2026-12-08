@@ -889,6 +889,17 @@ pub async fn session_record_media_raw_at(app: &App, endpoint: &Endpoint, id: &st
     session_record_opaque_at(app, endpoint, id, Duration::from_secs(30), false, 16 * 1024 * 1024).await
 }
 
+enum RecordLookupError {
+    BudgetSpent,
+    Error(Error),
+}
+
+pub(crate) enum SessionLocationError {
+    NotFound,
+    Unattempted,
+    LookupFailed,
+}
+
 async fn session_record_segment_at(
     native: &Native,
     endpoint: &Endpoint,
@@ -898,8 +909,27 @@ async fn session_record_segment_at(
     max_bytes: usize,
     compact: bool,
 ) -> Result<Value, Error> {
+    match session_record_segment_checked(native, endpoint, id, budget, strict_id, max_bytes, compact).await {
+        Ok(record) => Ok(record),
+        Err(RecordLookupError::BudgetSpent) => Err(upstream_error()),
+        Err(RecordLookupError::Error(err)) => Err(err),
+    }
+}
+
+async fn session_record_segment_checked(
+    native: &Native,
+    endpoint: &Endpoint,
+    id: &str,
+    budget: &ProofReadBudget,
+    strict_id: bool,
+    max_bytes: usize,
+    compact: bool,
+) -> Result<Value, RecordLookupError> {
     let mut url = endpoint.url.clone();
-    url.path_segments_mut().map_err(|_| upstream_error())?.clear().extend(["api", "session", id]);
+    url.path_segments_mut()
+        .map_err(|_| RecordLookupError::Error(upstream_error()))?
+        .clear()
+        .extend(["api", "session", id]);
     static SESSION_PARSE_SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
         std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(4)));
     let (status, raw, parse_permit) = budget
@@ -934,22 +964,25 @@ async fn session_record_segment_at(
             Ok((status, proof_read::read_bytes(response, max_bytes).await?, permit))
         })
         .await
-        .map_err(|failure| {
-            bench::route_trace(format_args!("session-record read failed: {failure:?}"));
-            upstream_error()
+        .map_err(|failure| match failure {
+            ReadFailure::BudgetSpent => RecordLookupError::BudgetSpent,
+            failure => {
+                bench::route_trace(format_args!("session-record read failed: {failure:?}"));
+                RecordLookupError::Error(upstream_error())
+            }
         })?;
     if status == Status::NOT_FOUND {
         let declared = serde_json::from_slice::<Value>(&raw).ok();
         declared
             .filter(|d| d["_tag"] == "SessionNotFoundError" && d["sessionID"] == id)
-            .ok_or_else(|| upstream_error())?;
-        return Err((
+            .ok_or_else(|| RecordLookupError::Error(upstream_error()))?;
+        return Err(RecordLookupError::Error((
             Status::NOT_FOUND,
             Json(json!({"_tag":"SessionNotFoundError","sessionID":id,"message":"Session not found"})),
-        ));
+        )));
     }
     if status == Status::BAD_REQUEST {
-        return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
+        return Err(RecordLookupError::Error(error(Status::BAD_REQUEST, "Invalid session ID")));
     }
     let parse = move |bytes: Vec<u8>, id: &str, strict_id: bool| -> Result<Value, ()> {
         if compact {
@@ -977,11 +1010,11 @@ async fn session_record_segment_at(
             }),
         )
         .await
-        .map_err(|_| upstream_error())?
-        .map_err(|_| upstream_error())?
-        .map_err(|_| upstream_error())
+        .map_err(|_| RecordLookupError::Error(upstream_error()))?
+        .map_err(|_| RecordLookupError::Error(upstream_error()))?
+        .map_err(|_| RecordLookupError::Error(upstream_error()))
     } else {
-        parse(raw, id, strict_id).map_err(|_| upstream_error())
+        parse(raw, id, strict_id).map_err(|_| RecordLookupError::Error(upstream_error()))
     }
 }
 
@@ -1003,6 +1036,32 @@ pub(crate) async fn session_location_before(
         return Ok(None);
     }
     record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or_else(|| upstream_error())
+}
+
+/// Like `session_location_before`, distinguishing a read that could not be attempted because
+/// `budget` was already exhausted from a dispatched lookup that failed or timed out.
+pub(crate) async fn session_location_checked(
+    app: &App,
+    endpoint: &Endpoint,
+    id: &str,
+    budget: &ProofReadBudget,
+) -> Result<Option<String>, SessionLocationError> {
+    if !valid_id(id) {
+        return Err(SessionLocationError::LookupFailed);
+    }
+    let record =
+        match session_record_segment_checked(&app.native, endpoint, id, budget, true, 2 * 1024 * 1024, false).await {
+            Ok(record) => record,
+            Err(RecordLookupError::BudgetSpent) => return Err(SessionLocationError::Unattempted),
+            Err(RecordLookupError::Error(err)) if err.0 == Status::NOT_FOUND => {
+                return Err(SessionLocationError::NotFound);
+            }
+            Err(RecordLookupError::Error(_)) => return Err(SessionLocationError::LookupFailed),
+        };
+    if record["location"].get("workspaceID").is_some() {
+        return Ok(None);
+    }
+    record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or(SessionLocationError::LookupFailed)
 }
 
 pub(crate) enum GlobalConfigError {

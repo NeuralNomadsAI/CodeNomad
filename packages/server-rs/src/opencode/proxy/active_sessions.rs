@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::opencode::{
-    Endpoint, proof_read::ProofReadBudget, read_json, session_location_at, session_location_before, upstream_error,
+    Endpoint, SessionLocationError, proof_read::ProofReadBudget, read_json, session_location_at,
+    session_location_before, session_location_checked, upstream_error,
 };
 use crate::{App, Error, Shared, Workspace, error, not_found};
 
@@ -93,6 +94,9 @@ type ProofHook = Arc<dyn Fn(&str) + Send + Sync>;
 #[cfg(test)]
 static TEST_PROOF_HOOK: std::sync::LazyLock<std::sync::Mutex<HashMap<uuid::Uuid, ProofHook>>> =
     std::sync::LazyLock::new(Default::default);
+#[cfg(test)]
+static TEST_AFTER_BATCH_PAST_FILTER_POINTS: std::sync::LazyLock<std::sync::Mutex<HashSet<uuid::Uuid>>> =
+    std::sync::LazyLock::new(Default::default);
 
 #[cfg(test)]
 pub(crate) fn set_test_budgets(workspace_id: uuid::Uuid, override_budgets: Option<ActiveBudgets>) {
@@ -118,6 +122,21 @@ pub(crate) fn set_test_proof_hook(workspace_id: uuid::Uuid, hook: Option<ProofHo
             map.remove(&workspace_id);
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_after_batch_past_filter_points(workspace_id: uuid::Uuid, enabled: bool) {
+    let mut set = TEST_AFTER_BATCH_PAST_FILTER_POINTS.lock().unwrap();
+    if enabled {
+        set.insert(workspace_id);
+    } else {
+        set.remove(&workspace_id);
+    }
+}
+
+#[cfg(test)]
+fn after_batch_past_filter_points(workspace_id: uuid::Uuid) -> bool {
+    TEST_AFTER_BATCH_PAST_FILTER_POINTS.lock().unwrap().contains(&workspace_id)
 }
 
 fn current_budgets(workspace_id: uuid::Uuid) -> ActiveBudgets {
@@ -434,6 +453,7 @@ pub(super) async fn handle_active_sessions(
         Owned(crate::worktrees::OwnedProof),
         Foreign,
         LookupFailed,
+        Unattempted,
         Uncertain,
     }
 
@@ -476,16 +496,26 @@ pub(super) async fn handle_active_sessions(
     let mut cursor_sid: Option<String> = None;
     let mut last_checked: Option<String> = None;
     let batch = if active_paginated && !ids.is_empty() {
+        // Reserve margin before `filter_points.deadline` so an unplaced `ids[0]` (for example a
+        // `projectID: "global"` session) still has time for its point read if `batch_place` stalls.
+        let point_window = filter_points.deadline.saturating_duration_since(tokio::time::Instant::now());
+        let batch_margin = fallback_reserve.min(point_window / 3);
+        let batch_deadline = filter_points.deadline - batch_margin;
         tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
             _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
             _ = ws_closed() => return Err(not_found()),
-            res = Box::pin(paged::batch_place(&app, &workspace, &endpoint, &ids, scan_deadline, deadlines.page_budget)) => res,
+            res = Box::pin(paged::batch_place(&app, &workspace, &endpoint, &ids, batch_deadline, deadlines.page_budget)) => res,
         }
     } else {
         paged::BatchPlacement::default()
     };
+    #[cfg(test)]
+    if active_paginated && after_batch_past_filter_points(workspace.id) {
+        let target = filter_points.deadline + scan_deadline.saturating_duration_since(filter_points.deadline) / 2;
+        tokio::time::sleep_until(target).await;
+    }
     let catalogue_placed = batch.placed_ids();
     if ids.first().is_some_and(|first| batch.resolved(first).is_some())
         && let Some(armed) = batch.armed_deadline()
@@ -514,15 +544,16 @@ pub(super) async fn handle_active_sessions(
                 if initial_page_budget_armed && tokio::time::Instant::now() >= initial_page_deadline {
                     std::future::pending::<()>().await;
                 }
-                let outcome = match session_location_before(app, endpoint, &sid, proof_budget).await {
+                let outcome = match session_location_checked(app, endpoint, &sid, proof_budget).await {
                     Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
                         Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                         Ok(None) => ActiveOutcome::Foreign,
                         Err(()) => ActiveOutcome::Uncertain,
                     },
                     Ok(None) => ActiveOutcome::Foreign,
-                    Err(err) if err.0 == Status::NOT_FOUND => ActiveOutcome::Foreign,
-                    Err(_) => ActiveOutcome::LookupFailed,
+                    Err(SessionLocationError::NotFound) => ActiveOutcome::Foreign,
+                    Err(SessionLocationError::Unattempted) => ActiveOutcome::Unattempted,
+                    Err(SessionLocationError::LookupFailed) => ActiveOutcome::LookupFailed,
                 };
                 (sid, outcome)
             }
@@ -537,6 +568,14 @@ pub(super) async fn handle_active_sessions(
                 _ = &mut ws_closed_fut => return Err(not_found()),
                 step = tokio::time::timeout_at(page_deadline, checks.next()) => match step {
                     Ok(Some((sid, outcome))) => {
+                        if matches!(outcome, ActiveOutcome::Unattempted) {
+                            if active_paginated && let Some(last) = last_checked.clone() {
+                                cursor_sid = Some(last);
+                            } else {
+                                had_unresolved = true;
+                            }
+                            break;
+                        }
                         if active_paginated
                             && matches!(outcome, ActiveOutcome::LookupFailed)
                             && tokio::time::Instant::now() >= filter_points.deadline
@@ -565,7 +604,7 @@ pub(super) async fn handle_active_sessions(
                             ActiveOutcome::LookupFailed => {
                                 failed_lookup_ids.push(sid.clone());
                             }
-                            ActiveOutcome::Uncertain => {
+                            ActiveOutcome::Unattempted | ActiveOutcome::Uncertain => {
                                 had_unresolved = true;
                             }
                         }
@@ -579,8 +618,12 @@ pub(super) async fn handle_active_sessions(
                     }
                     Ok(None) => break,
                     Err(_) => {
-                        if active_paginated && let Some(last) = last_checked.clone() {
-                            cursor_sid = Some(last);
+                        if active_paginated {
+                            if let Some(last) = last_checked.clone() {
+                                cursor_sid = Some(last);
+                            } else {
+                                had_unresolved = true;
+                            }
                         } else {
                             failed_lookup_ids.extend(ids[checked_count..].iter().cloned());
                         }
@@ -604,6 +647,11 @@ pub(super) async fn handle_active_sessions(
             foreign_ids.extend(failed_lookup_ids);
         } else {
             had_unresolved = true;
+            if let Some(min_failed) = failed_lookup_ids.iter().min()
+                && cursor_sid.as_deref().is_some_and(|cursor| min_failed.as_str() <= cursor)
+            {
+                cursor_sid = None;
+            }
         }
     }
 
@@ -657,7 +705,9 @@ pub(super) async fn handle_active_sessions(
                                         owned_proofs.insert(sid, proof);
                                     }
                                     ActiveOutcome::Foreign => {}
-                                    ActiveOutcome::LookupFailed | ActiveOutcome::Uncertain => {
+                                    ActiveOutcome::LookupFailed
+                                    | ActiveOutcome::Unattempted
+                                    | ActiveOutcome::Uncertain => {
                                         unresolved_in_pass = Some(match unresolved_in_pass {
                                             Some(prev) => prev.min(sid),
                                             None => sid,

@@ -79,6 +79,7 @@ async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
     let paged_body: Value = serde_json::from_slice(&paged_body).unwrap();
     assert_eq!(paged_body["paginated"], json!(true));
     assert!(paged_body.get("incomplete").is_none(), "{paged_body}");
+    assert!(paged_body.get("nextCursor").is_none(), "{paged_body}");
     assert!(paged_body["data"].get("ses_linked").is_some(), "{paged_body}");
     assert!(paged_body["data"].get("ses_foreign").is_none(), "{paged_body}");
     server.abort();
