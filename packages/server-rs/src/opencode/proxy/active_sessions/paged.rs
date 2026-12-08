@@ -18,6 +18,7 @@ use crate::{
 };
 
 const CATALOGUE_LIMIT: usize = 100;
+const CATALOGUE_MAX_PAGES: usize = 2;
 
 pub(super) enum BatchOutcome {
     Owned(OwnedProof),
@@ -31,20 +32,28 @@ pub(super) struct BatchPlacement {
     checkouts: HashMap<String, Result<Option<OwnedProof>, ()>>,
     scope: Option<super::ScopeQuery>,
     root_local: Option<Arc<worktrees::Physical>>,
-    pub(super) timed_out: bool,
+    armed_deadline: Option<Instant>,
 }
 
 impl BatchPlacement {
-    pub(super) fn has_placements(&self) -> bool {
-        !self.placements.is_empty()
-    }
-
     pub(super) fn scope(&self) -> Option<&super::ScopeQuery> {
         self.scope.as_ref()
     }
 
     pub(super) fn root_local(&self) -> Option<Arc<worktrees::Physical>> {
         self.root_local.clone()
+    }
+
+    pub(super) fn armed_deadline(&self) -> Option<Instant> {
+        self.armed_deadline
+    }
+
+    pub(super) fn has_placement(&self, sid: &str) -> bool {
+        self.placements.contains_key(sid)
+    }
+
+    pub(super) fn placed_ids(&self) -> HashSet<String> {
+        self.placements.keys().cloned().collect()
     }
 
     pub(super) fn resolved(&self, sid: &str) -> Option<BatchOutcome> {
@@ -92,7 +101,6 @@ pub(super) async fn batch_place(
     let scope_started = Instant::now();
     let Ok((scope, root_local)) = super::scoped_catalogue(app, workspace, endpoint, deadline).await else {
         trace("scope", scope_started);
-        batch.timed_out = Instant::now() >= deadline;
         return batch;
     };
     batch.root_local = root_local;
@@ -102,9 +110,8 @@ pub(super) async fn batch_place(
     let targets: HashSet<_> = ids.iter().map(String::as_str).collect();
     let mut cursors = HashSet::new();
     let mut cursor: Option<String> = None;
-    loop {
+    for _ in 0..CATALOGUE_MAX_PAGES {
         if Instant::now() >= deadline {
-            batch.timed_out = true;
             break;
         }
         let mut req = app.native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
@@ -124,13 +131,8 @@ pub(super) async fn batch_place(
                 trace("catalogue", started);
                 page
             }
-            Ok(None) => {
+            Ok(None) | Err(_) => {
                 trace("catalogue", started);
-                break;
-            }
-            Err(_) => {
-                trace("catalogue", started);
-                batch.timed_out = true;
                 break;
             }
         };
@@ -171,6 +173,7 @@ pub(super) async fn batch_place(
             let mut checks =
                 stream::iter(dirs.into_iter().map(|dir| checkout(app, workspace, dir, root_local.clone())))
                     .buffer_unordered(8);
+            let mut checkout_timed_out = false;
             loop {
                 match timeout_at(deadline, checks.next()).await {
                     Ok(Some((dir, proof))) => {
@@ -178,19 +181,20 @@ pub(super) async fn batch_place(
                     }
                     Ok(None) => break,
                     Err(_) => {
-                        batch.timed_out = true;
+                        checkout_timed_out = true;
                         break;
                     }
                 }
             }
             trace("checkouts", started);
-            if batch.timed_out {
+            if checkout_timed_out {
                 break;
             }
         }
         if !budget_armed && !batch.placements.is_empty() && worktrees::is_inventory_warm(app, workspace) {
             budget_armed = true;
             deadline = filter_deadline.min(Instant::now() + page_budget);
+            batch.armed_deadline = Some(deadline);
         }
         if batch.placements.len() == targets.len() {
             break;
@@ -208,9 +212,9 @@ pub(super) async fn batch_place(
     batch
 }
 
-/// Reads current native session locations for `targets` via one scoped catalogue traversal.
-/// Any ID not returned by the catalogue is omitted from `locations` so callers fall back to per-ID
-/// lookup (`session_location_before` / `session_location_at`).
+/// Reads current native session locations for `targets` via a bounded scoped catalogue traversal
+/// (at most `CATALOGUE_MAX_PAGES` pages). Any ID not returned by the catalogue is omitted from
+/// `locations` so callers fall back to per-ID lookup (`session_location_before` / `session_location_at`).
 pub(super) async fn lookup_locations(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
@@ -226,7 +230,7 @@ pub(super) async fn lookup_locations(
     let Ok(url) = endpoint.url.join("/api/session") else { return out };
     let mut cursors = HashSet::new();
     let mut cursor: Option<String> = None;
-    loop {
+    for _ in 0..CATALOGUE_MAX_PAGES {
         if Instant::now() >= deadline {
             out.timed_out = true;
             break;
@@ -301,42 +305,16 @@ pub(super) async fn lookup_locations(
     out
 }
 
-/// Confirms every `(sid, expected_dir)` in `targets` using one batched scoped catalogue re-read
-/// and falls back to per-ID lookups (preserving `targets` order) for any uncovered IDs.
-pub(super) async fn confirm_placements_batched(
+async fn confirm_per_id(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    scope: Option<&super::ScopeQuery>,
-    targets: &[(String, String)],
-    deadline: Instant,
+    targets: Vec<(String, String)>,
     proof_budget: Option<&ProofReadBudget>,
-    stage: &str,
 ) -> bool {
     if targets.is_empty() {
         return true;
     }
-    let uncovered: Vec<(String, String)> = if let Some(scope) = scope {
-        let target_set: HashSet<&str> = targets.iter().map(|(sid, _)| sid.as_str()).collect();
-        let lookup = lookup_locations(app, endpoint, scope, &target_set, deadline, stage).await;
-        if lookup.timed_out {
-            return false;
-        }
-        let mut missing = Vec::new();
-        for (sid, expected_dir) in targets {
-            match lookup.locations.get(sid) {
-                Some(Some(dir)) if dir == expected_dir => {}
-                Some(_) => return false,
-                None => missing.push((sid.clone(), expected_dir.clone())),
-            }
-        }
-        missing
-    } else {
-        targets.to_vec()
-    };
-    if uncovered.is_empty() {
-        return true;
-    }
-    let mut checks = stream::iter(uncovered.into_iter().map(|(sid, expected_dir)| async move {
+    let mut checks = stream::iter(targets.into_iter().map(|(sid, expected_dir)| async move {
         let res = match proof_budget {
             Some(budget) => session_location_before(app, endpoint, &sid, budget).await,
             None => session_location_at(app, endpoint, &sid).await,
@@ -348,6 +326,70 @@ pub(super) async fn confirm_placements_batched(
         if !ok {
             return false;
         }
+    }
+    true
+}
+
+/// Confirms every `(sid, expected_dir)` in `targets`. IDs placed by the first catalogue pass are
+/// checked with a bounded scoped catalogue re-read (falling back per-ID if absent); all other IDs
+/// go directly to per-ID lookups. When `reverse_order` is true, verification runs in the reverse
+/// order of the forward pass (`direct` per-ID targets reversed, then catalogue batch and reversed
+/// fallback) covering every surviving target.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn confirm_placements_batched(
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    scope: Option<&super::ScopeQuery>,
+    catalogue_placed: &HashSet<String>,
+    targets: &[(String, String)],
+    reverse_order: bool,
+    deadline: Instant,
+    proof_budget: Option<&ProofReadBudget>,
+    stage: &str,
+) -> bool {
+    if targets.is_empty() {
+        return true;
+    }
+    let mut batch_targets = Vec::new();
+    let mut direct_targets = Vec::new();
+    for item in targets {
+        if scope.is_some() && catalogue_placed.contains(&item.0) {
+            batch_targets.push(item.clone());
+        } else {
+            direct_targets.push(item.clone());
+        }
+    }
+    if reverse_order {
+        direct_targets.reverse();
+        if !confirm_per_id(app, endpoint, std::mem::take(&mut direct_targets), proof_budget).await {
+            return false;
+        }
+    }
+    if let Some(scope) = scope
+        && !batch_targets.is_empty()
+    {
+        let target_set: HashSet<&str> = batch_targets.iter().map(|(sid, _)| sid.as_str()).collect();
+        let lookup = lookup_locations(app, endpoint, scope, &target_set, deadline, stage).await;
+        if lookup.timed_out {
+            return false;
+        }
+        let mut missing = Vec::new();
+        for (sid, expected_dir) in &batch_targets {
+            match lookup.locations.get(sid) {
+                Some(Some(dir)) if dir == expected_dir => {}
+                Some(_) => return false,
+                None => missing.push((sid.clone(), expected_dir.clone())),
+            }
+        }
+        if reverse_order {
+            missing.reverse();
+        }
+        if !confirm_per_id(app, endpoint, missing, proof_budget).await {
+            return false;
+        }
+    }
+    if !reverse_order {
+        return confirm_per_id(app, endpoint, direct_targets, proof_budget).await;
     }
     true
 }

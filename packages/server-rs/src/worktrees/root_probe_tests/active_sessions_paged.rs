@@ -153,7 +153,10 @@ async fn active_sessions_paged_deadline_keeps_rows_proved_before_slow_continuati
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let snapshot = tokio::time::timeout(Duration::from_secs(3), page(&h)).await.unwrap();
     assert_eq!(snapshot["data"], json!({"ses_first":{"type":"running"}}));
-    assert_eq!(snapshot["incomplete"], true);
+    assert!(
+        snapshot["nextCursor"].as_str().is_some(),
+        "catalogue timeout after proving ses_first must still issue nextCursor: {snapshot}"
+    );
     crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 }
@@ -272,23 +275,27 @@ async fn active_sessions_paged_recovers_session_updated_mid_scan_via_per_id_fall
                     }
                     (axum::http::Method::GET, "/api/session/active") => Json(json!({
                         "data": {
-                            "ses_in_page": {"type": "running"},
-                            "ses_slipped_desc": {"type": "running"}
+                            "ses_a_in_page": {"type": "running"},
+                            "ses_mid_slipped": {"type": "running"},
+                            "ses_z_in_page": {"type": "running"}
                         }
                     }))
                     .into_response(),
                     (axum::http::Method::GET, "/api/session") => {
-                        // `ses_slipped_desc` was updated mid-scan and jumped ahead of the desc cursor.
+                        // `ses_mid_slipped` (sorted in the middle, not last) updated mid-scan and jumped ahead of desc.
                         Json(json!({
-                            "data": [{"id": "ses_in_page", "projectID": "project_mid_update", "location": {"directory": root}}],
+                            "data": [
+                                {"id": "ses_a_in_page", "projectID": "project_mid_update", "location": {"directory": root}},
+                                {"id": "ses_z_in_page", "projectID": "project_mid_update", "location": {"directory": root}}
+                            ],
                             "cursor": {"next": null}
                         }))
                         .into_response()
                     }
-                    (axum::http::Method::GET, "/api/session/ses_slipped_desc") => {
+                    (axum::http::Method::GET, "/api/session/ses_mid_slipped") => {
                         per_id_calls.fetch_add(1, Ordering::SeqCst);
                         Json(json!({
-                            "data": {"id": "ses_slipped_desc", "projectID": "project_mid_update", "location": {"directory": linked}}
+                            "data": {"id": "ses_mid_slipped", "projectID": "project_mid_update", "location": {"directory": linked}}
                         }))
                         .into_response()
                     }
@@ -304,11 +311,12 @@ async fn active_sessions_paged_recovers_session_updated_mid_scan_via_per_id_fall
     let reply = page(&h).await;
     assert_eq!(reply["paginated"], json!(true));
     assert!(reply.get("incomplete").is_none(), "{reply}");
-    assert!(reply["data"].get("ses_in_page").is_some(), "{reply}");
-    assert!(reply["data"].get("ses_slipped_desc").is_some(), "{reply}");
-    // Step 2 placement, Step 4 recheck, and Step 5c forward confirmation each fall back per-ID
-    // for the mid-scan updated session omitted from the scoped catalogue.
-    assert_eq!(per_id_calls.load(Ordering::SeqCst), 3);
+    assert!(reply["data"].get("ses_a_in_page").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_mid_slipped").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_z_in_page").is_some(), "{reply}");
+    // Step 2 placement, Step 4 recheck, Step 5c forward, and Step 5c reverse each check
+    // the uncovered middle session per-ID without point-reading catalogue-placed sessions.
+    assert_eq!(per_id_calls.load(Ordering::SeqCst), 4);
     server.abort();
 }
 

@@ -229,6 +229,7 @@ pub(crate) async fn scope_root(
                     Some(endpoint),
                     remaining,
                     Some(*local),
+                    None,
                 )),
             )
             .await

@@ -491,23 +491,15 @@ pub(super) async fn handle_active_sessions(
     } else {
         paged::BatchPlacement::default()
     };
+    let catalogue_placed = batch.placed_ids();
+    if let Some(armed) = batch.armed_deadline() {
+        page_budget_armed = true;
+        page_deadline = page_deadline.min(armed);
+    }
+    let initial_page_budget_armed = page_budget_armed;
+    let initial_page_deadline = page_deadline;
     let page_limit = if active_paginated { PAGINATED_PAGE_LIMIT } else { ACTIVE_PAGE_LIMIT };
-    if active_paginated && batch.timed_out && (batch.has_placements() || tokio::time::Instant::now() >= scan_deadline) {
-        had_unresolved = true;
-        for sid in ids {
-            match batch.resolved(&sid) {
-                Some(paged::BatchOutcome::Owned(proof)) => {
-                    owned_proofs.insert(sid, proof);
-                }
-                Some(paged::BatchOutcome::Foreign) => {
-                    foreign_ids.push(sid);
-                }
-                Some(paged::BatchOutcome::Uncertain) | None => {
-                    had_unresolved = true;
-                }
-            }
-        }
-    } else {
+    {
         let batch = &batch;
         let mut checks = stream::iter(ids.iter().cloned().map(|sid| {
             let app = &app;
@@ -522,6 +514,9 @@ pub(super) async fn handle_active_sessions(
                         paged::BatchOutcome::Uncertain => ActiveOutcome::Uncertain,
                     };
                     return (sid, mapped);
+                }
+                if initial_page_budget_armed && tokio::time::Instant::now() >= initial_page_deadline {
+                    std::future::pending::<()>().await;
                 }
                 let outcome = match session_location_before(app, endpoint, &sid, proof_budget).await {
                     Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
@@ -750,20 +745,23 @@ pub(super) async fn handle_active_sessions(
             let mut last_rechecked: Option<String> = None;
             let mut recheck_timed_out = false;
             let batch_recheck = if active_paginated && let Some(scope) = batch.scope() {
-                let target_set: HashSet<&str> = target_sids.iter().map(String::as_str).collect();
-                tokio::select! {
-                    biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-                    _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
-                    _ = ws_closed() => return Err(not_found()),
-                    res = Box::pin(paged::lookup_locations(&app, &endpoint, scope, &target_set, placement_deadline, "recheck")) => res,
+                let target_set: HashSet<&str> =
+                    target_sids.iter().filter(|sid| batch.has_placement(sid)).map(String::as_str).collect();
+                if target_set.is_empty() {
+                    paged::LocationLookup::default()
+                } else {
+                    tokio::select! {
+                        biased;
+                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
+                        _ = ws_closed() => return Err(not_found()),
+                        res = Box::pin(paged::lookup_locations(&app, &endpoint, scope, &target_set, placement_deadline, "recheck")) => res,
+                    }
                 }
             } else {
                 paged::LocationLookup::default()
             };
-            if batch_recheck.timed_out {
-                recheck_timed_out = true;
-            } else {
+            {
                 let batch_locations = &batch_recheck.locations;
                 let root_local = batch.root_local();
                 let mut rechecks = stream::iter(placement_targets.into_iter().map(|(sid, expected_dir)| {
@@ -979,7 +977,9 @@ pub(super) async fn handle_active_sessions(
                                 &app,
                                 &endpoint,
                                 batch.scope(),
+                                &catalogue_placed,
                                 &surviving_targets,
+                                false,
                                 total_deadline,
                                 Some(&proof_budget),
                                 "confirm-fwd",
@@ -988,22 +988,21 @@ pub(super) async fn handle_active_sessions(
                             {
                                 return false;
                             }
-                            if surviving_targets.len() > 1 {
-                                let reverse: Vec<(String, String)> =
-                                    surviving_targets[..surviving_targets.len() - 1].iter().rev().cloned().collect();
-                                if !Box::pin(paged::confirm_placements_batched(
+                            if surviving_targets.len() > 1
+                                && !Box::pin(paged::confirm_placements_batched(
                                     &app,
                                     &endpoint,
                                     batch.scope(),
-                                    &reverse,
+                                    &catalogue_placed,
+                                    &surviving_targets,
+                                    true,
                                     total_deadline,
                                     Some(&proof_budget),
                                     "confirm-rev",
                                 ))
                                 .await
-                                {
-                                    return false;
-                                }
+                            {
+                                return false;
                             }
                             return true;
                         }
@@ -1189,6 +1188,7 @@ pub(super) async fn handle_active_sessions(
         let abort_app = app.clone();
         let abort_endpoint = endpoint.clone();
         let abort_scope = batch.scope().cloned();
+        let abort_catalogue_placed = catalogue_placed;
         let abort_sids = published_sids;
         let abort_guard = publication_guard;
         Box::pin(async move {
@@ -1249,7 +1249,9 @@ pub(super) async fn handle_active_sessions(
                             &abort_app,
                             &abort_endpoint,
                             abort_scope.as_ref(),
+                            &abort_catalogue_placed,
                             &final_placements,
+                            false,
                             tokio::time::Instant::now() + Duration::from_secs(10),
                             None,
                             "cancel-watch",

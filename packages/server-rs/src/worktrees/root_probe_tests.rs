@@ -724,3 +724,4 @@ mod active_sessions;
 mod active_sessions_fences;
 mod active_sessions_guards;
 mod active_sessions_paged;
+mod active_sessions_paged_bounds;
