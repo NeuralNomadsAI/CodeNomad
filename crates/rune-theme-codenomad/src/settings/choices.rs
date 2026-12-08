@@ -46,7 +46,7 @@ pub fn preset_buttons<S: 'static>(
         .lh(subtitle_size * t.number("line-height-normal").px());
     col()
         .key("transcript-presets")
-        .role("group")
+        .role("radiogroup")
         .label(label)
         .full_width()
         .equal_columns(columns.max(1))
@@ -61,7 +61,7 @@ pub fn preset_buttons<S: 'static>(
             let border_color = if active { selected_border } else { border_base };
             let mut card = row()
                 .key(format!("transcript-preset-{index}"))
-                .role("button")
+                .role("radio")
                 .label(option)
                 .checked(active)
                 .disabled(disabled)

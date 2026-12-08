@@ -38,13 +38,12 @@ pub fn row_expander<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let mut btn = crate::icon_button::IconButton::toggle(
+    let mut btn = crate::icon_button::IconButton::disclosure(
         &crate::workspace_tree::icons::CHEVRON_RIGHT,
         label,
         expanded,
     )
     .custom_glyph(crate::disclosure::chevron(expanded, EXPANDER_GLYPH))
-    .toggle_aria(crate::icon_button::ToggleAria::Expanded)
     .key(key)
     .help(title)
     .size(EXPANDER_SIZE)
@@ -118,12 +117,13 @@ pub fn row_action<S: 'static>(
     tone: RowActionTone,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let template = match tone {
-        RowActionTone::Default => crate::icon_button::IconButtonTemplate::Action,
-        RowActionTone::Toggle(active) => crate::icon_button::IconButtonTemplate::Toggle(active),
-        RowActionTone::Danger => crate::icon_button::IconButtonTemplate::Danger,
+    use crate::icon_button::IconButton;
+    let button = match tone {
+        RowActionTone::Default => IconButton::action(icon, label),
+        RowActionTone::Toggle(active) => IconButton::toggle(icon, label, active),
+        RowActionTone::Danger => IconButton::danger(icon, label),
     };
-    crate::icon_button::IconButton::with_template(icon, label, template)
+    button
         .key(key)
         .size(INLINE_ACTION_TARGET)
         .icon_size(INLINE_ACTION_GLYPH)
@@ -322,7 +322,7 @@ pub fn session_row<S: 'static>(
     let press = select.clone();
     let mut select_btn = row()
         .key(row_key)
-        .role("button")
+        .role("treeitem")
         .focusable(true)
         .focus_selected(selected)
         .disabled(disabled)
@@ -482,7 +482,7 @@ pub fn session_row<S: 'static>(
     }
 
     let mut wrapper = row()
-        .role("listitem")
+        .role("group")
         .label(title)
         .w_full()
         .min_w(0.0)

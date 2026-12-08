@@ -275,7 +275,7 @@ pub fn file_item<S: 'static>(
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .gap(t.space(Space::Sm).px())
-        .role("button")
+        .role("option")
         .label(label)
         .help(help)
         .focusable(!disabled)

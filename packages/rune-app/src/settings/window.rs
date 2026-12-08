@@ -23,7 +23,12 @@ pub(crate) fn is_open(s: &State) -> bool {
 pub(crate) fn entries(s: &State, touch: bool, skip_tab: bool) -> impl IntoIterator<Item = El> {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     return [rune_theme_codenomad::tabs::BarAction::Settings
-        .toggle(touch, strings::t("settings.title"), is_open(s), open)
+        .window_action(
+            touch,
+            strings::t("settings.title"),
+            is_open(s),
+            open_from_bar,
+        )
         .tab_index(if skip_tab { -1 } else { 0 })
         .key("open-preferences")];
     #[cfg(any(target_arch = "wasm32", mobile))]
@@ -42,6 +47,21 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
 fn open(s: &mut State) {
     s.shell.leave_project();
     open_window(s, None);
+}
+
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+fn open_from_bar(s: &mut State) {
+    if let Some((window, token, _)) = &s.settings.window
+        && Rc::strong_count(token) > 1
+    {
+        if !rune_theme_codenomad::automation::refuse_native_activation(
+            "Automation cannot activate the separate Preferences window",
+        ) {
+            window.focus();
+        }
+    } else {
+        open(s);
+    }
 }
 
 pub(crate) fn open_preferences(s: &mut State) {

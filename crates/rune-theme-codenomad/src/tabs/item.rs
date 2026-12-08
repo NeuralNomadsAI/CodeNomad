@@ -188,6 +188,7 @@ pub(super) fn tab_with_help<S: 'static>(
         .key(key.clone())
         .label(tab.title)
         .focus_selected(selected)
+        .checked(selected)
         .h_full()
         .padding(0.0)
         .shrink()

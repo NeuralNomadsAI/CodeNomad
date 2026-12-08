@@ -36,7 +36,7 @@ pub fn fold_gutter<S: 'static>(
             let help = label(line + 1, closed);
             let press = press.clone();
             controls.push(
-                crate::icon_button::IconButton::toggle(
+                crate::icon_button::IconButton::disclosure(
                     &crate::workspace_tree::icons::CHEVRON_RIGHT,
                     help,
                     !closed,
@@ -45,7 +45,6 @@ pub fn fold_gutter<S: 'static>(
                     !closed,
                     t.length(Length::Icon).px(),
                 ))
-                .toggle_aria(crate::icon_button::ToggleAria::Expanded)
                 .key(format!("file-fold-{line}"))
                 .size(side)
                 .activate_on_space(false)

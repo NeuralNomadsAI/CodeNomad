@@ -3,7 +3,7 @@
 use crate::{
     Space, composer as theme_composer,
     floating_window::{self, FloatingWindow, WindowDrag},
-    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
+    icon_button::{ButtonIntent, IconButton, IconButtonSurface},
     layout::{self, Layout},
     tokens, window_control,
 };
@@ -225,20 +225,19 @@ fn icon_action<S: 'static>(
             crate::Length::Control
         })
         .px();
-    let mut btn =
-        IconButton::<S>::with_template(glyph, label, IconButtonTemplate::from_active(active))
-            .key(key)
-            .surface(IconButtonSurface::Bordered {
-                fill_role: "surface-control",
-                border_width: 1.0,
-            })
-            .size(size)
-            .icon_size(14.0)
-            .disabled(disabled)
-            .disabled_opacity(t.metric("actionMenuDisabled", "opacity").px())
-            .build()
-            .aria_disabled(disabled)
-            .motion(rune::Spring::NONE);
+    let mut btn = IconButton::<S>::new(glyph, label, ButtonIntent::value_toggle(active))
+        .key(key)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
+        .size(size)
+        .icon_size(14.0)
+        .disabled(disabled)
+        .disabled_opacity(t.metric("actionMenuDisabled", "opacity").px())
+        .build()
+        .aria_disabled(disabled)
+        .motion(rune::Spring::NONE);
     if !disabled {
         let click = press.clone();
         btn = btn

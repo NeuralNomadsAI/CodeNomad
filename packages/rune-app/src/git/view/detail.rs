@@ -1,4 +1,6 @@
-use super::{El, Preview, State, Ui, action, file_count, handler, preview_button, t, theme};
+use super::{
+    El, Layout, Preview, State, Ui, action, file_count, handler, preview_button, t, theme,
+};
 use crate::git::Source;
 
 pub(super) fn view(s: &State, ui: &Ui) -> El {
@@ -30,6 +32,10 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
             .next()
             .unwrap_or_default()
             .to_owned();
+        let mut files = rune::col()
+            .full_width()
+            .role("listbox")
+            .label(t("filesPanel.commits"));
         for file in &details.files {
             let target = Preview {
                 source: Source::Commit {
@@ -61,7 +67,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
                     }
                 }),
             );
-            body = body.child(
+            files = files.child(
                 theme::file_row(selected)
                     .key(format!("git-commit-file-{}", file.path))
                     .child(main)
@@ -77,6 +83,9 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
                             )),
                     ),
             );
+        }
+        if !details.files.is_empty() {
+            body = body.child(files);
         }
     }
     if ui.loading() {

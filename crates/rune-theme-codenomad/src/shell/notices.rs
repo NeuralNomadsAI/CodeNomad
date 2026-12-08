@@ -62,7 +62,6 @@ fn bell_button<S: 'static>(
     } else {
         crate::tabs::bar_action_button(&super::icons::BELL, &name, label, touch, open, invoke)
     }
-    .expanded(open)
     .tab_index(if skip_tab { -1 } else { 0 })
     .key(ANCHOR);
     // Rune resolves `.pin(left, top, right, bottom)` logically inside RTL subtrees, so pinning

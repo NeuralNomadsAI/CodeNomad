@@ -546,8 +546,7 @@ pub fn toggle<S: 'static>(
     open: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&crate::shell::icons::SEARCH, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    crate::icon_button::IconButton::disclosure(&crate::shell::icons::SEARCH, label, open)
         .control_size(rune_kit::ControlSize::Regular)
         .on_press_tx(press)
         .build()

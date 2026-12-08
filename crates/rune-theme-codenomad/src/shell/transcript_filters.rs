@@ -1,7 +1,7 @@
 //! Conversation header "Message content" icon trigger, anchored popover, and filter rows.
 use crate::{
     Length, Space, TextRole,
-    icon_button::{IconButton, ToggleAria},
+    icon_button::IconButton,
     layout::{self, Layout},
     tokens,
 };
@@ -98,8 +98,7 @@ pub fn trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let mut button = IconButton::toggle(&LIST_FILTER, label, open)
-        .toggle_aria(ToggleAria::Expanded)
+    let mut button = IconButton::disclosure(&LIST_FILTER, label, open)
         .control_size(if touch {
             ControlSize::Large
         } else {

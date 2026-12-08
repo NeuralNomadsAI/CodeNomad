@@ -2317,6 +2317,7 @@
   "sessionPreview.owner.otherTab": "预览已在另一个标签页中打开",
   "sessionPreview.owner.transfer": "在此打开",
   "sessionPreview.pinnedUnavailable": "使用固定证书的连接不支持预览。",
+  "sessionPreview.redock": "停靠到对话",
   "sessionPreview.title": "网页预览",
   "sessionRenameDialog.actions.cancel": "取消",
   "sessionRenameDialog.actions.rename": "重命名",

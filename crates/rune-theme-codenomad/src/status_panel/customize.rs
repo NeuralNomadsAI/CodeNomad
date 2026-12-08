@@ -1,7 +1,7 @@
 use super::{COMPACT_ICON_BTN, DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
-    icon_button::{IconButton, ToggleAria},
+    icon_button::IconButton,
     layout::{self, Layout, enter_action},
     tokens,
 };
@@ -16,8 +16,7 @@ pub fn customize_trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    IconButton::toggle(&SETTINGS_2, label, open)
-        .toggle_aria(ToggleAria::Expanded)
+    IconButton::disclosure(&SETTINGS_2, label, open)
         .control_size(if touch {
             ControlSize::Large
         } else {

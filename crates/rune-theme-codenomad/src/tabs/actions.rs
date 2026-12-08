@@ -1,6 +1,6 @@
 use crate::{
     Length, catalogue,
-    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
+    icon_button::{IconButton, IconButtonSurface},
     layout, tokens,
 };
 use rune::{El, Icon, Tx};
@@ -51,7 +51,7 @@ impl BarAction {
         bar_button(self.icon(), label, help, side, move |s, _| invoke(s))
     }
 
-    pub fn toggle<S: 'static>(
+    pub fn window_action<S: 'static>(
         self,
         touch: bool,
         label: &'static str,
@@ -65,11 +65,30 @@ impl BarAction {
             tokens(layout::dark()).length(Length::TouchCompact).px()
         };
         bar_button_state(
-            self.icon(),
-            label,
+            IconButton::action(self.icon(), label).accent_treatment(active),
             help,
             side,
-            IconButtonTemplate::Toggle(active),
+            move |s, _| invoke(s),
+        )
+    }
+
+    pub fn disclosure<S: 'static>(
+        self,
+        touch: bool,
+        label: &'static str,
+        open: bool,
+        invoke: impl Fn(&mut S) + 'static,
+    ) -> El {
+        let help = self.resolved_help(label);
+        let side = if touch {
+            TOUCH_BAR_TARGET
+        } else {
+            tokens(layout::dark()).length(Length::TouchCompact).px()
+        };
+        bar_button_state(
+            IconButton::disclosure(self.icon(), label, open),
+            help,
+            side,
             move |s, _| invoke(s),
         )
     }
@@ -79,7 +98,6 @@ impl BarAction {
         touch: bool,
         label: &str,
         help: &str,
-        active: bool,
         invoke: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> El {
         let side = if touch {
@@ -87,12 +105,7 @@ impl BarAction {
         } else {
             tokens(layout::dark()).length(Length::TouchCompact).px()
         };
-        let template = if active {
-            IconButtonTemplate::Toggle(true)
-        } else {
-            IconButtonTemplate::Action
-        };
-        bar_button_state(self.icon(), label, help, side, template, invoke)
+        bar_button(self.icon(), label, help, side, invoke)
     }
 }
 
@@ -110,11 +123,9 @@ pub(crate) fn bar_action_button<S: 'static>(
         tokens(layout::dark()).length(Length::TouchCompact).px()
     };
     bar_button_state(
-        icon,
-        label,
+        IconButton::disclosure(icon, label, active),
         help,
         side,
-        IconButtonTemplate::Toggle(active),
         invoke,
     )
 }
@@ -133,11 +144,9 @@ pub(crate) fn bar_action_button_compact<S: 'static>(
         tokens(layout::dark()).length(Length::Control).px()
     };
     bar_button_state(
-        icon,
-        label,
+        IconButton::disclosure(icon, label, active),
         help,
         side,
-        IconButtonTemplate::Toggle(active),
         invoke,
     )
 }
@@ -149,19 +158,17 @@ pub(super) fn bar_button<S: 'static>(
     side: f32,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    bar_button_state(icon, label, help, side, IconButtonTemplate::Action, invoke)
+    bar_button_state(IconButton::action(icon, label), help, side, invoke)
 }
 
 fn bar_button_state<S: 'static>(
-    icon: &'static Icon,
-    label: &str,
+    button: IconButton<S>,
     help: &str,
     side: f32,
-    template: IconButtonTemplate,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    IconButton::with_template(icon, label, template)
+    button
         .help(help)
         .size(side)
         .icon_size(t.length(Length::Icon).px())

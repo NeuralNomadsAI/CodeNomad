@@ -220,7 +220,7 @@ fn generation_section<S: 'static>(
             option_keys.push(opt_key.clone());
             let save_rc = state_rc.clone();
             list = list.child(
-                layout::button_tx(&label, false, move |_: &mut S, tx| {
+                layout::option_button_tx(&label, selected, move |_: &mut S, tx| {
                     if selected {
                         save_rc.borrow_mut().generation_picker_open = false;
                     } else {
@@ -230,9 +230,6 @@ fn generation_section<S: 'static>(
                     }
                     tx.focus("images-generation-picker", true);
                 })
-                .role("option")
-                .checked(selected)
-                .focus_selected(selected)
                 .key(opt_key),
             );
         }

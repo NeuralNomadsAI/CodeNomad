@@ -1,7 +1,7 @@
 pub use crate::window_control::CLOSE;
 use crate::{
     Space, field_kit,
-    icon_button::{IconButton as ThemeIconButton, IconButtonSurface, IconButtonTemplate},
+    icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
     tokens,
@@ -43,7 +43,7 @@ pub fn icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
+    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .control_size(ControlSize::Small)
         .surface(IconButtonSurface::Ghost)
         .disabled(disabled)
@@ -58,7 +58,7 @@ pub(crate) fn icon_button_mirrored<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
+    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .control_size(ControlSize::Small)
         .surface(IconButtonSurface::Ghost)
         .mirror_in_rtl(true)
@@ -75,7 +75,7 @@ pub fn toolbar_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
+    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .control_size(ControlSize::Small)
         .surface(IconButtonSurface::Bordered {
             fill_role: "surface-canvas",
@@ -462,13 +462,12 @@ pub fn session_worktree_bar<S: 'static>(
     let toggle_action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        crate::icon_button::IconButton::toggle(
+        crate::icon_button::IconButton::disclosure(
             &crate::workspace_tree::icons::CHEVRON_RIGHT,
             aria_label,
             props.open,
         )
         .custom_glyph(crate::disclosure::selector_chevron(props.open, 12.0))
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
         .key(crate::composer::WORKTREE_TRIGGER)
         .size(h)
         .disabled(props.disabled)
@@ -784,6 +783,7 @@ pub fn file<S: 'static>(
         .build(&kit(dark()))
         .remaining()
         .shrink()
+        .role("option")
         .checked(selected)
 }
 

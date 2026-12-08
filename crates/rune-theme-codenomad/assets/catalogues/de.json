@@ -2317,6 +2317,7 @@
   "sessionPreview.owner.otherTab": "Vorschau in einer anderen Registerkarte geöffnet",
   "sessionPreview.owner.transfer": "Hier öffnen",
   "sessionPreview.pinnedUnavailable": "Vorschau mit fest hinterlegtem Zertifikat nicht verfügbar.",
+  "sessionPreview.redock": "In Unterhaltung andocken",
   "sessionPreview.title": "Web-Vorschau",
   "sessionRenameDialog.actions.cancel": "Abbrechen",
   "sessionRenameDialog.actions.rename": "Umbenennen",

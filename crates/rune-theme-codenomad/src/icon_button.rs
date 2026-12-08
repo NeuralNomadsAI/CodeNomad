@@ -1,13 +1,7 @@
 //! Single procedural icon-button builder for CodeNomad Rune.
 //!
-//! Every icon-only button shares two core rollover templates plus Danger:
-//! - [`IconButtonTemplate::Action`]: muted icon at rest; subtle hover fill + bright `text-primary`
-//!   icon on hover and while pressed.
-//! - [`IconButtonTemplate::Toggle`]: inactive shows subtle hover fill + real `accent-primary`
-//!   icon (`icon_accent`) on hover and press; active rests on the shared accent-tinted fill
-//!   (`icon_toggle_active_fills`) with a bright `text-primary` icon.
-//! - [`IconButtonTemplate::Danger`]: muted icon at rest; subtle neutral hover/press fill + vivid
-//!   `status-error-fg` icon on hover and press.
+//! Commands use neutral rollover ink, destructive commands use danger ink, and stateful
+//! controls use accent ink when inactive and the shared accent fill when active.
 //!
 //! Geometry, surface fill, border, RTL mirroring, disabled state, keyboard activation, and
 //! reveal-on-row-hover isolation are orthogonal options rather than separate templates.
@@ -21,24 +15,73 @@ use rune::{Color, El, Icon, Tx, icon, row};
 use rune_kit::ControlSize;
 use std::rc::Rc;
 
-/// Interaction template governing rest, hover, press, and active icon/fill colors.
+/// The role and state of an interactive control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IconButtonTemplate {
-    /// Default action icon button: muted icon at rest, brightened to `text-primary` on hover/press.
+pub enum ButtonIntent {
     Action,
-    /// Stateful toggle icon button: accent icon on hover/press when inactive; accent-tinted fill +
-    /// bright `text-primary` icon when active.
-    Toggle(bool),
-    /// Destructive icon button (delete/remove): muted icon at rest, danger red on hover/press.
+    Toggle(ToggleKind),
+    Selection(SelectionRole, bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToggleKind {
+    Value(bool),
+    Disclosure(bool),
+    Favorite(bool),
+}
+
+impl ButtonIntent {
+    pub(crate) const fn value_toggle(active: Option<bool>) -> Self {
+        match active {
+            Some(on) => Self::Toggle(ToggleKind::Value(on)),
+            None => Self::Action,
+        }
+    }
+
+    fn apply(self, el: El) -> El {
+        match self {
+            Self::Action => el.role("button"),
+            Self::Toggle(ToggleKind::Value(on) | ToggleKind::Favorite(on)) => {
+                el.role("button").checked(on)
+            }
+            Self::Toggle(ToggleKind::Disclosure(open)) => el.role("button").expanded(open),
+            Self::Selection(role, selected) => role.apply(el, selected),
+        }
+    }
+
+    fn template(self) -> IconButtonTemplate {
+        match self {
+            Self::Action | Self::Toggle(ToggleKind::Favorite(_)) => IconButtonTemplate::Action,
+            Self::Toggle(ToggleKind::Value(on) | ToggleKind::Disclosure(on))
+            | Self::Selection(_, on) => IconButtonTemplate::Accent(on),
+        }
+    }
+}
+
+/// Paint only. The intent owns accessible role and state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IconButtonTemplate {
+    Action,
+    Accent(bool),
     Danger,
 }
 
-impl IconButtonTemplate {
-    /// Convenience mapper for helpers that accept `active: Option<bool>`.
-    pub const fn from_active(active: Option<bool>) -> Self {
-        match active {
-            Some(on) => Self::Toggle(on),
-            None => Self::Action,
+/// Exclusive choices use the item role of their containing group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionRole {
+    Option,
+    Radio,
+    Tab,
+    TreeItem,
+}
+
+impl SelectionRole {
+    pub fn apply(self, el: El, selected: bool) -> El {
+        match self {
+            Self::Option => el.role("option").checked(selected),
+            Self::Radio => el.role("radio").checked(selected),
+            Self::Tab => el.role("tab").checked(selected),
+            Self::TreeItem => el.role("treeitem").focus_selected(selected),
         }
     }
 }
@@ -76,13 +119,6 @@ impl IconButtonSurface {
     }
 }
 
-/// ARIA state emitted for toggle buttons.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToggleAria {
-    Checked,
-    Expanded,
-}
-
 /// Shared procedural builder for icon-only buttons across CodeNomad Rune.
 pub struct IconButton<S: 'static> {
     glyph: &'static Icon,
@@ -91,8 +127,8 @@ pub struct IconButton<S: 'static> {
     help: Option<String>,
     use_label_as_help: bool,
     description: Option<String>,
+    intent: ButtonIntent,
     template: IconButtonTemplate,
-    toggle_aria: ToggleAria,
     surface: IconButtonSurface,
     control_size: Option<ControlSize>,
     dimensions: Option<(f32, f32)>,
@@ -112,23 +148,33 @@ pub struct IconButton<S: 'static> {
 }
 
 impl<S: 'static> IconButton<S> {
-    /// Creates an [`IconButtonTemplate::Action`] icon button.
     pub fn action(glyph: &'static Icon, label: impl Into<String>) -> Self {
-        Self::with_template(glyph, label, IconButtonTemplate::Action)
+        Self::new(glyph, label, ButtonIntent::Action)
     }
 
-    /// Creates an [`IconButtonTemplate::Toggle`] icon button.
-    pub fn toggle(glyph: &'static Icon, label: impl Into<String>, active: bool) -> Self {
-        Self::with_template(glyph, label, IconButtonTemplate::Toggle(active))
+    pub fn toggle(glyph: &'static Icon, label: impl Into<String>, on: bool) -> Self {
+        Self::new(glyph, label, ButtonIntent::Toggle(ToggleKind::Value(on)))
     }
 
-    /// Creates an [`IconButtonTemplate::Danger`] icon button.
+    pub fn disclosure(glyph: &'static Icon, label: impl Into<String>, open: bool) -> Self {
+        Self::new(
+            glyph,
+            label,
+            ButtonIntent::Toggle(ToggleKind::Disclosure(open)),
+        )
+    }
+
     pub fn danger(glyph: &'static Icon, label: impl Into<String>) -> Self {
         Self::with_template(glyph, label, IconButtonTemplate::Danger)
     }
 
-    /// Creates an icon button with an explicit template.
-    pub fn with_template(
+    pub fn new(glyph: &'static Icon, label: impl Into<String>, intent: ButtonIntent) -> Self {
+        let mut button = Self::with_template(glyph, label, intent.template());
+        button.intent = intent;
+        button
+    }
+
+    pub(crate) fn with_template(
         glyph: &'static Icon,
         label: impl Into<String>,
         template: IconButtonTemplate,
@@ -140,8 +186,8 @@ impl<S: 'static> IconButton<S> {
             help: None,
             use_label_as_help: true,
             description: None,
+            intent: ButtonIntent::Action,
             template,
-            toggle_aria: ToggleAria::Checked,
             surface: IconButtonSurface::Ghost,
             control_size: Some(ControlSize::Small),
             dimensions: None,
@@ -220,8 +266,14 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn toggle_aria(mut self, aria: ToggleAria) -> Self {
-        self.toggle_aria = aria;
+    /// Marks a related surface visually (for example an already-open window).
+    pub(crate) fn accent_treatment(mut self, active: bool) -> Self {
+        self.template = IconButtonTemplate::Accent(active);
+        self
+    }
+
+    pub(crate) fn neutral_treatment(mut self) -> Self {
+        self.template = IconButtonTemplate::Action;
         self
     }
 
@@ -329,7 +381,7 @@ impl<S: 'static> IconButton<S> {
         let icon_size = self.icon_size.unwrap_or(default_icon);
         let radius = self.radius.unwrap_or(default_radius);
         let active_toggle =
-            matches!(self.template, IconButtonTemplate::Toggle(true)) && !self.disabled;
+            matches!(self.template, IconButtonTemplate::Accent(true)) && !self.disabled;
 
         let (rest_fill, hover_fill, press_fill, rest_ink, lit_ink) = if active_toggle {
             let (active_bg, active_hover) = t.icon_toggle_active_fills();
@@ -350,7 +402,7 @@ impl<S: 'static> IconButton<S> {
                     k.c.icon_muted,
                     k.c.icon_base,
                 ),
-                IconButtonTemplate::Toggle(_) => (
+                IconButtonTemplate::Accent(_) => (
                     rest_fill,
                     k.c.hover,
                     k.c.pressed,
@@ -395,8 +447,9 @@ impl<S: 'static> IconButton<S> {
             glyph_el = glyph_el.group_color(lit_ink);
         }
 
-        let mut btn = row()
-            .role("button")
+        let mut btn = self
+            .intent
+            .apply(row())
             .size(width, height)
             .center()
             .radius(radius)
@@ -418,12 +471,6 @@ impl<S: 'static> IconButton<S> {
         }
         if let Some(desc) = self.description {
             btn = btn.description(desc);
-        }
-        if let IconButtonTemplate::Toggle(on) = self.template {
-            btn = match self.toggle_aria {
-                ToggleAria::Checked => btn.checked(on),
-                ToggleAria::Expanded => btn.expanded(on),
-            };
         }
         if let Some(border_width) = self.surface.border_width() {
             btn = btn
@@ -469,6 +516,96 @@ mod tests {
     use super::*;
     use crate::icons::PLUS;
     use rune::{Cx, Env, Runtime, col};
+
+    #[test]
+    fn intents_expose_only_their_own_accessible_state() {
+        fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node["key"] == key {
+                return Some(node);
+            }
+            node["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find(child, key))
+        }
+
+        const CASES: [(&str, ButtonIntent, Option<&str>); 7] = [
+            ("command", ButtonIntent::Action, None),
+            (
+                "value",
+                ButtonIntent::Toggle(ToggleKind::Value(true)),
+                Some("checked"),
+            ),
+            (
+                "favorite",
+                ButtonIntent::Toggle(ToggleKind::Favorite(false)),
+                Some("unchecked"),
+            ),
+            (
+                "collapsed",
+                ButtonIntent::Toggle(ToggleKind::Disclosure(false)),
+                Some("collapsed"),
+            ),
+            (
+                "expanded",
+                ButtonIntent::Toggle(ToggleKind::Disclosure(true)),
+                Some("expanded"),
+            ),
+            (
+                "selected",
+                ButtonIntent::Selection(SelectionRole::Option, true),
+                Some("selected"),
+            ),
+            (
+                "unselected",
+                ButtonIntent::Selection(SelectionRole::Option, false),
+                Some("unselected"),
+            ),
+        ];
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                col().children(CASES.iter().map(|&(key, intent, _)| {
+                    let mut button = IconButton::new(&PLUS, key, intent)
+                        .key(key)
+                        .on_press_tx(|_: &mut (), _| {});
+                    if intent == ButtonIntent::Action {
+                        button = button.accent_treatment(true);
+                    }
+                    button.build_for(true)
+                }))
+            },
+            (240.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        for (key, _, expected) in CASES {
+            let node = find(&tree, key).unwrap_or_else(|| panic!("missing {key}: {tree}"));
+            let states: Vec<_> = node["states"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|state| state.as_str())
+                .filter(|state| {
+                    matches!(
+                        *state,
+                        "checked"
+                            | "unchecked"
+                            | "collapsed"
+                            | "expanded"
+                            | "selected"
+                            | "unselected"
+                    )
+                })
+                .collect();
+            assert_eq!(
+                states,
+                expected.into_iter().collect::<Vec<_>>(),
+                "{key}: {node}"
+            );
+        }
+    }
 
     fn icon_color(rt: &Runtime<()>, button_key: &str) -> Color {
         let elements = rt.elements();
