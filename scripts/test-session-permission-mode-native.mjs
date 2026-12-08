@@ -28,9 +28,12 @@ await withCodenomadRs({
     if (createConfigReads && req.method === "GET" && url.pathname === "/api/config") {
       createConfigReads.push(url.searchParams.get("location[directory]"))
     }
-    if (childObservation && req.method === "GET" && url.pathname === `/api/session/${childObservation.childID}`) {
+    if (childObservation && req.method === "GET" && url.pathname.startsWith("/api/session/")) {
       const observation = childObservation
-      if (++observation.reads === 1) await observation.release.promise
+      if (url.pathname === `/api/session/${await observation.childID}` &&
+          (++observation.reads === 1 || observation.holdAll)) {
+        await observation.release.promise
+      }
     }
     if (!gate || url.pathname !== `/api/session/${gate.sessionID}`) return
     if (req.method === "PATCH") {
@@ -241,7 +244,24 @@ await withCodenomadRs({
   const sourceHistory = await history(directFork)
   assert.ok(sourceHistory.some(message => message.type === "user" && message.text === "Permission mode fixture"))
   start = events.length
-  const nativeFork = await client.session.fork({ sessionID: directFork.id }, native)
+  // Hold relay and observer reads until the fork's later write is visible.
+  const forkID = Promise.withResolvers()
+  const forkObservation = { childID: forkID.promise, reads: 0, holdAll: true, release: Promise.withResolvers() }
+  childObservation = forkObservation
+  let nativeFork
+  try {
+    nativeFork = await client.session.fork({ sessionID: directFork.id }, native)
+    forkID.resolve(nativeFork.id)
+    await wait(() => Date.now() > nativeFork.time.created, "the fork rename will have a later timestamp")
+    await client.session.update({ sessionID: nativeFork.id, title: "Renamed after forking" }, native)
+    const updatedFork = await load(nativeFork)
+    assert.equal(updatedFork.time.created, nativeFork.time.created)
+    assert.ok(updatedFork.time.updated > updatedFork.time.created, "the fork has a persisted later write")
+  } finally {
+    forkID.resolve()
+    forkObservation.release.resolve()
+    childObservation = undefined
+  }
   await observed("session.forked", nativeFork.id, start)
   await wait(() => recorded(nativeFork), "native fork of an unowned copy recorded")
   assert.deepEqual(await history(nativeFork), sourceHistory, "the native fork copies the source messages")
