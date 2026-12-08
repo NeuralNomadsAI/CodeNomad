@@ -1,3 +1,5 @@
+import { AsyncResource } from "node:async_hooks"
+
 // Content-addressed plugin reloads instantiate this module again in the same
 // native host. Keep in-flight project mutations exclusive across incarnations,
 // including work already admitted before the old registrations were disposed.
@@ -41,11 +43,13 @@ export function runMissionExclusive<T>(key: string, operation: () => Promise<T>,
       waiting.delete(job)
       reject(signal?.reason)
     }
-    const job = async () => {
+    // The drain can start in a different native invocation. Run each job in
+    // the context that queued it, including its own database witness.
+    const job = AsyncResource.bind(async () => {
       signal?.removeEventListener("abort", cancel)
       try { const result = await operation(); return () => resolve(result) }
       catch (error) { return () => reject(error) }
-    }
+    })
     waiting.add(job)
     signal?.addEventListener("abort", cancel, { once: true })
   })

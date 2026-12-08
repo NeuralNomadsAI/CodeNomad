@@ -6,6 +6,7 @@ import path from "node:path"
 import { Context, Effect, Exit } from "effect"
 import { nativeInvocation, NATIVE_HUMAN_ANSWER_TIMEOUT_MS as timeout } from "./native-invocation"
 import { acquireNativeHumanAnswers } from "./native-human-answer"
+import { runMissionExclusive } from "../../missions/exclusive"
 
 const origin = Context.Service<never, string>("test/native-invocation/origin")
 test("invocation budgets are explicit positive safe milliseconds", () => {
@@ -35,6 +36,24 @@ test("concurrent graphs are isolated; missing and stale invocations refuse reads
   const error = { _tag: "ExactNativeError" }
   assert.deepEqual(await Effect.runPromiseExit(invocation.capture(Effect.fail(error))), Exit.fail(error))
   assert.deepEqual(await Effect.runPromiseExit(invocation.capture(Effect.die(error))), Exit.die(error))
+})
+
+test("the project append queue runs each journal read in its original native invocation", async () => {
+  const invocation = nativeInvocation(), entered = deferred(), waiting = deferred(), release = deferred()
+  const call = (value: string, hold: boolean) => Effect.runPromise(invocation.capture(Effect.tryPromise(() => {
+    const result = runMissionExclusive("append:native-invocation-test", async () => {
+      if (hold) { entered.resolve(); await release.promise }
+      return invocation.check(run => run(origin))
+    })
+    if (!hold) waiting.resolve()
+    return result
+  })).pipe(Effect.provideService(origin, value)))
+  const first = call("first", true)
+  await entered.promise
+  const second = call("second", false)
+  await waiting.promise
+  release.resolve()
+  assert.deepEqual(await Promise.all([first, second]), ["first", "second"])
 })
 
 test("interruption joins the real answer read; an abort-ignoring Promise cannot resume in the released graph", async t => {
