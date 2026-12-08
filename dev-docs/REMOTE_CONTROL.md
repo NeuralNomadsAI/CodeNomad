@@ -60,7 +60,7 @@ The closed method/path catalog applies to stored server devices even when they o
 
 The host can create pairing links and revoke devices through `/api/remote-control/`. Authenticated remote callers can read status with management disabled. Browser and server pairing on both channels share one failure bucket. The exchange checks the code before applying the failure limit (`packages/server-rs/src/auth/devices.rs`).
 
-The registry removes the revoked credential in memory before persisting the change. A failed revocation write locks authorization for all paired devices, cancels their active principals and revokes their preview capabilities. While locked, a well-formed pairing exchange returns HTTP 503. A host retry or a later successful registry mutation can persist the pending removal. Authorization unlocks once all pending revocations have been persisted (`packages/server-rs/src/auth/devices.rs`).
+The registry removes the revoked credential in memory before persisting the change. If the write fails, the revoke request returns HTTP 503 and the device list retains the row with `revocationPending: true`. The failure locks authorization for all paired devices, cancels their active principals and revokes their preview capabilities. While locked, a well-formed pairing exchange returns HTTP 503. A host retry or a later successful registry mutation can persist the pending removal. Authorization unlocks once all pending revocations have been persisted (`packages/server-rs/src/auth/devices.rs`).
 
 ## Saved-profile relay
 

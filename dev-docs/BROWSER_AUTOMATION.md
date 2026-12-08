@@ -163,13 +163,12 @@ In `packages/rune-app/src/preview/web.rs`, opaque path documents keep the iframe
 history mapping stay as for isolated sources. Previews sharing the public hostname
 have distinct opaque origins. The iframe sandbox isolates each guest's script and
 storage, and content stays within its capability. Saved preview history stores
-logical site URLs. Refusal tracing on the
-tunnel and direct HTTPS logs the raw capability path when
-`CNRS_FIXTURE_ROUTE_TRACE=1`, including in standalone `serve` launches that
-inherit the setting (`packages/server-rs/src/main.rs`, `packages/server-rs/src/bench.rs`).
-Rune's embedded desktop launcher filters out inherited `CNRS_` variables
-(`packages/rune-app/src/platform/host/config.rs`). Treat those trace logs as
-containing bearer URLs.
+logical site URLs. With `CNRS_FIXTURE_ROUTE_TRACE=1`, refusal tracing on the
+tunnel and direct HTTPS records the method, status, timing and static
+`MatchedPath` template (or `<unmatched>`), keeping capability tokens, raw
+request targets and bodies out of the trace (`packages/server-rs/src/main.rs`,
+`packages/server-rs/src/bench.rs`). Rune's embedded desktop launcher filters
+out inherited `CNRS_` variables (`packages/rune-app/src/platform/host/config.rs`).
 
 Remote project preview controls and preview links wait for metadata from both
 the host and the project's attached backend.
