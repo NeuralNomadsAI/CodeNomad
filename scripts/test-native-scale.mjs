@@ -22,6 +22,7 @@ assert(cli && !extra.length && counts.every(n => Number.isInteger(n) && n > 0 &&
 const rounds = 3
 const subscribers = 3
 const requestMs = 45_000
+const activeProbeIntervalMs = 500
 const probeIntervalMs = 1_500
 const providerWorkMs = 5_000
 const drainMs = 65_000
@@ -389,11 +390,21 @@ async function runCase(fixture, report, metrics, attempts) {
       await read("settings/websearch", `${base}/websearch-settings?${query({ directory: workspace.location.directory })}`)
     },
   ]
-  async function runProbes(phase) {
+  const [activeProbe, ...otherProbes] = probes
+  async function runProbes(phase, selected = probes) {
     const deadline = AbortSignal.timeout(requestMs)
     const read = (name, route, options) => request(phase, name, route, { ...options, deadline })
-    for (const result of await Promise.allSettled(probes.map(probe => probe(read, phase)))) {
+    for (const result of await Promise.allSettled(selected.map(probe => probe(read, phase)))) {
       if (result.status === "rejected") metrics.fail("probe", { phase, error: String(result.reason) })
+    }
+  }
+
+  async function repeatProbes(selected, interval, shouldRead = () => true) {
+    while (!sampling.signal.aborted && !crashed) {
+      const started = performance.now()
+      if (shouldRead()) await runProbes("workload", selected)
+      await delay(Math.max(100, interval - (performance.now() - started)), undefined,
+        { signal: sampling.signal }).catch(() => {})
     }
   }
 
@@ -471,14 +482,11 @@ async function runCase(fixture, report, metrics, attempts) {
         if (!sampling.signal.aborted && !crashed) await sample()
       }
     })()
-    workloadProbes = (async () => {
-      while (!sampling.signal.aborted && !crashed) {
-        const started = performance.now()
-        await runProbes("workload")
-        await delay(Math.max(100, probeIntervalMs - (performance.now() - started)), undefined,
-          { signal: sampling.signal }).catch(() => {})
-      }
-    })()
+    // History and inventory can consume an entire batch deadline. Keep active reads independent.
+    workloadProbes = Promise.all([
+      repeatProbes([activeProbe], activeProbeIntervalMs, () => attempts.size > 0),
+      repeatProbes(otherProbes, probeIntervalMs),
+    ])
     const quarantined = new Set()
     for (let round = 0; round < rounds; round++) {
       await parallel([...uncertainMoves], 6, async id => {

@@ -277,10 +277,11 @@ native child and runs a short shell command; selected families move between two
 registered worktrees. HTTP samples record the number of fake-provider requests
 in flight at dispatch and group latency by endpoint and that count. History
 reads report project-root and linked-worktree locations separately. Active
-traversals share a 45-second deadline and visit at most 16 pages; an
-incomplete page makes the traversal incomplete. Session lists verify expected
-fixture roots across continuations, and every acknowledged family move is
-verified through native reads.
+traversals have an independent sampling lane during provider activity, share a
+45-second deadline and visit at most 16 pages; an incomplete page makes the
+traversal incomplete. Session lists verify expected fixture roots across
+continuations, and every acknowledged family move is verified through native
+reads.
 
 Each CodeNomad subscriber's durable events are compared with an independent
 native stream during verified overlap for owned Locations. A known session's
