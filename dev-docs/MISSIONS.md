@@ -109,6 +109,9 @@ for preference reads or `prepare-refused` for preparation.
   conversation IDs passed into prepared creation as followed sources. A list
   within that limit can still exceed the
   [first-Play input budget](MISSIONS_NATIVE_CONTRACTS.md#event-source-readers).
+- `POST /api/workspaces/{id}/missions` creates a prepared one-time Mission.
+  Its optional `coordinatorSessionId` attaches a caller-selected owned root;
+  Rust forwards it to the plugin as `coordinatorSessionID`.
 - Rune's [creation form](../packages/rune-app/src/missions/one_time_view/) accepts
   saved configurations, requested profiles, delegation and launch criteria.
   One-time creation may freeze followed conversation IDs; first Play captures
@@ -230,8 +233,10 @@ configuration title collapses whitespace and fits the 60-character Mission
 title bound.
 
 Rune applies each queued role or task-mode edit only if that setting still
-matches the value the edit was based on. It reloads the defaults after an
-unconfirmed save before allowing further defaults writes.
+matches the value the edit was based on. To reconcile a failed save, Rune
+rereads the settings owner and clears the error only if the stored defaults
+are valid and match the submitted value. If the reread fails, Rune clears
+queued edits and blocks further defaults writes until a reload succeeds.
 
 Rune's [one-time editor](../packages/rune-app/src/missions/one_time/) edits
 objective and notes against the recorded revision, reading separate,
@@ -760,10 +765,12 @@ active root or descendant returns `recovery-busy`; otherwise recovery returns
 Deletion tombstones the map. A resolved `deleteManagedSessions: true` allows
 cleanup of eligible specialist conversations, including when the option
 comes from the profile preference. A false option retains conversations.
-[`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) uses authoritative
-targets; only eligible managed specialist roots with exact ownership/metadata
-can be removed. Coordinators, reused/shared/moved roots and roots with children
-are preserved. A retained membership event from any other Mission protects a
+[`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) obtains the exact
+target through the read-only `cleanupTarget` RPC. Rust checks the managed root's
+identity, placement and lack of children, refreshes ownership, then rereads the
+same target and repeats the child and root checks before sending OpenCode
+`DELETE /api/session/{sid}`. Coordinators, reused/shared/moved roots and roots
+with children are preserved. A retained membership event from any other Mission protects a
 shared root, regardless of that Mission's status. Document compaction and
 per-root removals have separate receipts.
 The [unified document](../packages/opencode-plugins/src/missions/mission-document-deletion.ts)
@@ -945,9 +952,12 @@ change can invalidate a pending open.
 
 [`mission-content.ts`](../packages/opencode-plugins/src/missions/mission-content.ts)
 serves exact slices from the named map, task, report or plan-change field.
-Start at offset zero; continuations repeat the first content digest. Changes
-to that value return `content-changed`; unrelated changes may keep a slice
-valid. The wire distinguishes a string from JSON and distinguishes missing
+Start at offset zero; `/content` requires the first content digest at every
+nonzero offset. The selector requires `taskKey` for `task`, `reportId` for
+`report`, or `change` for `change`; `mission` takes none of those fields.
+Invalid combinations fail before the plugin call. Changes to the value return
+`content-changed`; unrelated changes may keep a slice valid. The wire
+distinguishes a string from JSON and distinguishes missing
 content from a missing Mission. Use the complete original text for Copy.
 The editor and configuration saver make their own content reads.
 Rune's [reader cache](../packages/rune-app/src/missions/reader/body_cache.rs)
