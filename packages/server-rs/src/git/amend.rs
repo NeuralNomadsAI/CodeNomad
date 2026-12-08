@@ -18,17 +18,21 @@ fi
 const CHECK_REF: &str = r#"
 input="$CN_AMEND_HOOKS/ref-input"
 cat > "$input" || exit 1
-if [ "$1" = prepared ]; then
-    matched=false
+if [ ! -f "$CN_AMEND_HOOKS/ref-committed" ]; then
     while read -r old new ref; do
-        if [ "$ref" = "$CN_AMEND_REF" ] && [ "$old" = "$CN_AMEND_HEAD" ]; then
-            matched=true
+        # Git can publish AUTO_MERGE cleanup in a separate transaction.
+        if [ "$ref" = AUTO_MERGE ]; then
+            continue
+        fi
+        if [ "$ref" != "$CN_AMEND_REF" ] || [ "$old" != "$CN_AMEND_HEAD" ]; then
+            if [ "$1" = prepared ]; then
+                : > "$CN_AMEND_HOOKS/head-conflict"
+                exit 1
+            fi
+        elif [ "$1" = committed ]; then
+            : > "$CN_AMEND_HOOKS/ref-committed"
         fi
     done < "$input"
-    if [ "$matched" != true ]; then
-        : > "$CN_AMEND_HOOKS/head-conflict"
-        exit 1
-    fi
 fi
 exec < "$input"
 "#;
@@ -81,12 +85,14 @@ pub(super) async fn amend(dir: &Path, data: &Path, head: &str, message: &str) ->
     let original = original.trim_end_matches(['\r', '\n']);
     let path = data.join(format!("git-amend-{}", uuid::Uuid::new_v4()));
     let prepare = || -> io::Result<Hooks> {
-        let mut builder = fs::DirBuilder::new();
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         builder.create(&path)?;
         let hooks = Hooks(path.clone());
         hook(&path.join("reference-transaction"), CHECK_REF)?;
