@@ -98,10 +98,13 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
 The backend registers CodeNomad-created direct children of the
 `temporary-workspaces` directory. **Keep** unregisters the folder and makes it
 an ordinary recent project. Explicit **Discard** targets only a registered
-child and checks for other open tabs and running conversations. It removes
-sessions deepest-first and closes the workspace record before attempting
-folder removal. If that fails, the registry entry remains and the sessions
-and workspace record are already gone
+child. It refuses overlapping tabs, running conversations and families with
+descendants in another folder. Before deleting any conversation, it reserves
+the deletion root against new opens and checks the folder's recorded identity
+and tree for replacement or nested mounts. It removes sessions deepest-first
+and closes the workspace record before attempting folder removal. If that
+fails, the registry entry remains and the sessions and workspace record
+are already gone
 (`packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
 If opening a new temporary project fails or is cancelled, Rune asks the

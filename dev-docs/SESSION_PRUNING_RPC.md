@@ -89,8 +89,7 @@ after observer detachment.
 
 The [panel script broker](PANEL_EXTENSIONS.md) checks the enabled package's
 exact digest and method grant, then rechecks the enabled digest before
-publication. This fences replies for a package replaced by an integration
-update (`packages/server-rs/src/extensions/scripts.rs`).
+publication (`packages/server-rs/src/extensions/scripts.rs`).
 
 The [pending-request broker](NATIVE_INTERRUPTION_UX.md#pending-recovery)
 uses the same bundle for a loaded-only snapshot at its owned bootstrap
@@ -245,7 +244,9 @@ unverifiable.
 
 ## Images conversation
 
-`imagesConversation({ mode, title?, agent?, model? })` runs for the calling location.
+The native `imagesConversation({ mode, title?, agent?, model?, permissions? })`
+RPC runs for the calling Location. When it creates a conversation, it
+forwards supplied `permissions` to `ctx.session.create`.
 The lookup reads `session_v2` with `ownedSession`'s location predicate, root and
 unarchived sessions whose `metadata."codenomad.companion"` is `design`, newest by
 `time_created DESC, id DESC`, over at most 20,000 roots: `found`, `absent` only after
@@ -266,9 +267,8 @@ prepares that Location under the deletion fence, rechecks placement and
 the panel grant, and retries the lookup once within the route deadline.
 Open/New supplies the Design title. The fixed RPC helper
 uses `permission_mode::new_root` and adds its rule block to the outgoing RPC
-when the Supervised preference supplies one. The plugin passes that block to
-native creation and the broker returns the resolved session identity for
-navigation (`packages/server-rs/src/extensions/scripts.rs`,
+when the Supervised preference supplies one. The broker returns the resolved
+session identity for navigation (`packages/server-rs/src/extensions/scripts.rs`,
 `packages/server-rs/src/sessions/pruning.rs`).
 
 ## Version and loading notes

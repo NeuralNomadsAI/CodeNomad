@@ -74,6 +74,8 @@ requires native evidence. The native delete
 accepts the session ID, so other native clients can still write between proof
 and removal.
 Keep explicit row deletion on its own confirmed mutation path.
+See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
+for staged undo.
 
 ## Draft recovery
 

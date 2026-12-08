@@ -103,6 +103,16 @@ When a saved reading anchor is missing, automatic recovery tries the latest
 window. Explicit jumps retain the requested destination for retry
 (`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
 
+### Busy-session revert recovery
+
+Fork and revert require settled history; a provisional reader keeps both
+actions unavailable (`packages/rune-app/src/chat/message_actions.rs`).
+If staging a revert returns HTTP 409 with `SessionBusyError`, Rune sends
+`interrupt` with `resume: false`, waits for execution to settle through the
+native `/wait` endpoint, then retries staging once. Other staging conflicts
+return immediately without interruption or retry
+(`crates/codenomad-client/src/message_actions.rs`).
+
 ### Restoration of structural indexes
 
 `packages/rune-app/src/workspace/outlines.rs` retains completed, display-only
@@ -118,8 +128,6 @@ within the active index budget. Rune drops an uncacheable index when leaving
 the view (`crates/codenomad-client/src/timeline/mod.rs`,
 `packages/rune-app/src/timeline/mod.rs`). Hiding cancels in-flight scans;
 history mutation or a move revokes the outline and excerpt scope.
-Fork and revert require settled history; a provisional reader keeps both
-actions unavailable (`packages/rune-app/src/chat/message_actions.rs`).
 
 Disabling restoration clears the saved outline cache. **Clear** freezes
 saved-outline reads and writes and captures a cache version. A successful
