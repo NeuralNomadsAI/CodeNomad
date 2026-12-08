@@ -325,6 +325,9 @@ pub(crate) use reconcile::{
 pub(crate) use sync::{expire_sync_undo, settle_discarded_inbox, undo_sync_for_manual_scroll};
 
 #[cfg(test)]
+mod reconnect_tests;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
