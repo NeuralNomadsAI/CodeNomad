@@ -351,9 +351,9 @@ package updates use ordinary native mutations without confirmation. UI strings l
   its port in the application version, `helloOverride` rewrites its hello); `findSentinels`/`assertNoSentinels`
   scan any value for them.
 - `scripts/fixtures/fake-integration/python-host.py` runs the vendored reference client (`Service.discover`, then
-  `advertise_all` or `withdraw_all`) under an audit hook. It reports every written path, every opened or listed path
-  outside the Python installation and the script folder, every name resolution and connection, and any child
-  process, raw socket, `ctypes`, `shutil` or Windows registry use, which escapes the hook and fails the check.
+  `advertise_all` or `withdraw_all`) under an audit hook. The hook limits writes to the private fixture root,
+  resolution to loopback and connections to the attested daemon. It blocks subprocess, alternate socket,
+  `ctypes`, `shutil` and Windows registry operations and reports allowed file and network accesses.
   Metadata reads (`os.stat`, `os.path.exists`) raise no audit event; the fixture environment keeps the home, profile
   and XDG folders they resolve inside the fixture.
 - The Rust fixture's `registerService()` writes the private daemon's attested `service.json`

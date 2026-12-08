@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { test } from "node:test"
+import { fixtureFetch } from "../../native-fixture-http.mjs"
+import { startFakeNpmRegistry } from "../fake-npm-registry.mjs"
 import { assertIntegrationRpcOutput } from "./contract.mjs"
 import { assertNoSentinels, createFakeIntegrationRpc, createOfferRegistry, FAKE_INTEGRATION_SENTINELS,
-  fakeIntegrationMarker, MAX_BINDINGS, MAX_OFFERS, OFFER_LEASE_MS, startFakeHost } from "./index.mjs"
+  fakeIntegrationMarker, findSentinels, MAX_BINDINGS, MAX_OFFERS, OFFER_LEASE_MS, startFakeHost } from "./index.mjs"
 
 async function fakeHost(t, options) {
   const host = await startFakeHost(options)
@@ -10,11 +13,11 @@ async function fakeHost(t, options) {
   return host
 }
 
-function harness(t) {
+function harness(t, options) {
   let time = 1_000_000
   const events = []
   const registry = createOfferRegistry({ now: () => time })
-  const rpc = createFakeIntegrationRpc({ marker: fakeIntegrationMarker(), registry })
+  const rpc = createFakeIntegrationRpc({ marker: fakeIntegrationMarker(), registry, ...options })
   t.after(rpc.connect({ events: { emit: async (name, data) => { events.push({ name, data }) } } }, 60_000))
   const call = async (method, input = {}, port) => {
     const output = await rpc.handlers[method](input)
@@ -200,4 +203,42 @@ test("validates attachment IDs and bounds the bindings", async t => {
   for (let index = 0; index < MAX_BINDINGS; index++) registry.attach(offer.offerID, `ses_${index}`)
   assert.deepEqual(await call("attachHost", { offerID: offer.offerID, sessionID: "ses_extra" }), { outcome: "refused" })
   assert.equal((await call("status")).connection.attachedSessions, MAX_BINDINGS)
+})
+
+test("the secret scanner finds each sentinel and the port outside offer IDs", () => {
+  const port = 54_321
+  const value = { ...FAKE_INTEGRATION_SENTINELS, token: [`prefix${FAKE_INTEGRATION_SENTINELS.token}`], port }
+  assert.deepEqual(findSentinels(value, { port }).sort(), ["bindingKey", "offerKey", "port", "scriptHandle", "token"])
+  assert.deepEqual(findSentinels({ label: "build 54321" }, { port }), ["port"])
+  assert.deepEqual(findSentinels({ offerID: "offer_54321abc" }, { port }), [])
+})
+
+test("the fake installer reports an installed part without a live hello as unknown", async t => {
+  const calls = []
+  const { call } = harness(t, { calls })
+  assert.deepEqual((await call("status")).host, { state: "absent", expectedRange: "^0.1.0", action: "install" })
+  assert.deepEqual(await call("installHost"), { outcome: "installed" })
+  assert.deepEqual(calls, ["installHost"])
+  assert.deepEqual((await call("status")).host, { state: "unknown", expectedRange: "^0.1.0" })
+})
+
+test("the fake npm registry serves scoped packages with integrity and rejects malformed escapes", async t => {
+  const registry = await startFakeNpmRegistry()
+  t.after(() => registry.close())
+  const archive = Buffer.from("tarball")
+  registry.publish("@neuralnomads/opencode-fixture", "0.1.0", archive)
+  const get = pathname => fixtureFetch(`${registry.url}/${pathname}`, { signal: AbortSignal.timeout(5_000) })
+  const packument = await (await get("@neuralnomads%2fopencode-fixture")).json()
+  assert.equal(packument["dist-tags"].latest, "0.1.0")
+  const { integrity, tarball } = packument.versions["0.1.0"].dist
+  assert.equal(integrity, `sha512-${createHash("sha512").update(archive).digest("base64")}`)
+  const archivePath = "@neuralnomads/opencode-fixture/-/opencode-fixture-0.1.0.tgz"
+  assert.equal(tarball, `${registry.url}/${archivePath}`)
+  assert.deepEqual(Buffer.from(await (await get(archivePath)).arrayBuffer()), archive)
+  const missing = await get("@neuralnomads/opencode-unknown")
+  assert.equal(missing.status, 404)
+  await missing.text()
+  const malformed = await get("%E0%A4%A")
+  assert.equal(malformed.status, 400)
+  await malformed.text()
 })

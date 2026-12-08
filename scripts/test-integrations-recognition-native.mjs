@@ -33,7 +33,10 @@ async function runPython(fixture, action, service) {
   child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk })
   child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk })
   child.stdin.on("error", () => {})
-  child.stdin.end(JSON.stringify({ action, rpc_id: "neuralnomads.fixture", offer: host.advertiseInput(), config_dir: env.OPENCODE_CONFIG_DIR }))
+  const daemonPort = Number(new URL(service.url).port)
+  child.stdin.end(JSON.stringify({
+    action, rpc_id: "neuralnomads.fixture", offer: host.advertiseInput(), config_dir: env.OPENCODE_CONFIG_DIR, daemon_port: daemonPort,
+  }))
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
   const stop = () => stopFixtureChild(child, closed)
   const onAbort = () => { void stop().catch(() => {}) }
@@ -47,8 +50,7 @@ async function runPython(fixture, action, service) {
     const report = JSON.parse(stdout)
     assert.deepEqual(report.services, [service.url], "discovery finds only the private daemon")
     for (const access of report.accesses) {
-      if (access.kind === "forbidden") assert.fail(`Python attempted ${access.event}`)
-      else if (access.kind === "connect") assert.equal(access.address, `127.0.0.1:${new URL(service.url).port}`)
+      if (access.kind === "connect") assert.equal(access.address, `127.0.0.1:${daemonPort}`)
       else if (access.kind === "resolve") assert.equal(access.address, "127.0.0.1")
       else {
         const relative = path.relative(root, access.path)
