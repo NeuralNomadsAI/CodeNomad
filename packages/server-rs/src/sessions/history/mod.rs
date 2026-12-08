@@ -44,7 +44,8 @@ pub(super) async fn rpc_with_timeout(
     input: &Value,
     timeout: Duration,
 ) -> Result<(Status, Bytes), ()> {
-    let (status, mut body) = rpc_with_limit(app, endpoint, directory, method, input, timeout, 24 * 1024 * 1024).await?;
+    let (status, mut body) =
+        rpc_with_limit(app, endpoint, directory, method, input, timeout, 24 * 1024 * 1024).await.map_err(|_| ())?;
     body.shrink_to_fit();
     Ok((status, body.into()))
 }
@@ -57,20 +58,22 @@ async fn rpc_with_limit(
     input: &Value,
     timeout: Duration,
     limit: usize,
-) -> Result<(Status, Vec<u8>), ()> {
-    let response = app
-        .native
-        .client
-        .post(endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", directory)])
-        .json(&json!({"input": input}))
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|_| ())?;
-    let status = response.status();
-    Ok((status, crate::opencode::read_bytes(response, limit).await?))
+) -> Result<(Status, Vec<u8>), Status> {
+    let read = async {
+        let response = app
+            .native
+            .client
+            .post(endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?)
+            .basic_auth("opencode", Some(&endpoint.password))
+            .query(&[("location[directory]", directory)])
+            .json(&json!({"input": input}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        let status = response.status();
+        Ok((status, crate::opencode::read_bytes(response, limit).await?))
+    };
+    tokio::time::timeout(timeout, read).await.map_err(|_| Status::GATEWAY_TIMEOUT)?.map_err(|()| Status::BAD_GATEWAY)
 }
 
 async fn project<T: Send + 'static>(
@@ -365,7 +368,13 @@ pub async fn handle(
                 payload
             });
             let rpc_input = filtered_input.as_ref().unwrap_or(&input);
-            let Ok((mut status, mut body)) = rpc_with_limit(
+            let rpc_failure = |status: Status| {
+                if action == "outline" && status == Status::GATEWAY_TIMEOUT {
+                    return status.into_response();
+                }
+                blocked("unavailable")
+            };
+            let (mut status, mut body) = match rpc_with_limit(
                 &app,
                 &placement.endpoint,
                 directory,
@@ -375,8 +384,9 @@ pub async fn handle(
                 rpc_limit,
             )
             .await
-            else {
-                return blocked("unavailable");
+            {
+                Ok(reply) => reply,
+                Err(status) => return rpc_failure(status),
             };
             let fallback_method = if action == "outline" {
                 Some("outline")
@@ -427,7 +437,7 @@ pub async fn handle(
                         Ok(Recheck::Conflict) => return blocked("conflict"),
                         _ => return blocked("unavailable"),
                     }
-                    let Ok(fallback) = rpc_with_limit(
+                    (status, body) = match rpc_with_limit(
                         &app,
                         &placement.endpoint,
                         directory,
@@ -437,10 +447,10 @@ pub async fn handle(
                         rpc_limit,
                     )
                     .await
-                    else {
-                        return blocked("unavailable");
+                    {
+                        Ok(reply) => reply,
+                        Err(status) => return rpc_failure(status),
                     };
-                    (status, body) = fallback;
                 }
             }
             let publication = Instant::now() + NAVIGATION_PUBLICATION_BUDGET;

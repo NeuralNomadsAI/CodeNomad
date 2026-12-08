@@ -5,7 +5,7 @@ use axum::{
     body::Body,
     extract::{Path, Query, State},
     http::{HeaderValue, Method, Request, StatusCode, header},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use serde_json::{Value, json};
 use std::{
@@ -28,8 +28,9 @@ struct FakeState {
     snapshot_padding: usize,
     snapshot_calls: usize,
     hold_owner: Option<Arc<tokio::sync::Notify>>,
-    pause_operation: bool,
+    control_action: Option<&'static str>,
     slow_owner: bool,
+    queued: Vec<Value>,
 }
 
 async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::net::SocketAddr {
@@ -150,7 +151,19 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
         .route("/api/session/active", get(|| async { Json(json!({ "data": {} })) }))
         .route(
             "/api/session/{id}/inbox",
-            get(|| async { Json(json!({ "data": [] })) }),
+            get(|State(st): State<Arc<Mutex<FakeState>>>, Path(id): Path<String>| async move {
+                let queued = if id == "ses_co" { st.lock().unwrap().queued.clone() } else { vec![] };
+                Json(json!({ "data": queued }))
+            }),
+        )
+        .route(
+            "/api/session/ses_co/inbox/{id}",
+            delete(|State(st): State<Arc<Mutex<FakeState>>>, Path(id): Path<String>| async move {
+                let mut state = st.lock().unwrap();
+                let index = state.queued.iter().position(|item| item["id"] == id).unwrap();
+                state.queued.remove(index);
+                Json(json!({ "ok": true }))
+            }),
         )
         .route(
             "/api/session/{id}/interrupt",
@@ -180,10 +193,10 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                         let input = body["input"].clone();
                         match method.as_str() {
                             "snapshot" => {
-                                let (status, extra, padding, pause_operation) = {
+                                let (status, extra, padding, action) = {
                                     let mut g = st.lock().unwrap();
                                     g.snapshot_calls += 1;
-                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding), g.pause_operation)
+                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding), g.control_action)
                                 };
                                 let mut tasks = vec![json!({
                                     "key": "task-a",
@@ -204,10 +217,10 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                                             "projectCanonical": d,
                                             "template": "custom",
                                             "taskMode": "native",
-                                            "status": "active",
-                                            "runState": if pause_operation { "paused" } else { "running" },
-                                            "control": pause_operation.then(|| json!({
-                                                "id": "op_pause", "action": "pause", "requestID": "requested_pause",
+                                            "status": if action == Some("stop") { "stopped" } else { "active" },
+                                            "runState": match action { Some("stop") => "stopped", Some("pause") => "paused", _ => "running" },
+                                            "control": action.map(|action| json!({
+                                                "id": format!("op_{action}"), "action": action, "requestID": format!("requested_{action}"),
                                                 "expectedRevision": 3, "pending": ["ses_co"],
                                                 "targets": [{"sessionID": "ses_co", "location": { "directory": d }}]
                                             })),
@@ -486,25 +499,41 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     assert_eq!(refused.0, StatusCode::CONFLICT);
     assert_eq!(refused.1.0["code"], "task-not-retired");
 
-    {
-        let mut state = state.lock().unwrap();
-        state.snapshot_padding = 0;
-        state.pause_operation = true;
-        state.slow_owner = true;
+    for action in ["pause", "stop"] {
+        {
+            let mut state = state.lock().unwrap();
+            state.snapshot_padding = 0;
+            state.control_action = Some(action);
+            state.slow_owner = true;
+            state.interrupted.clear();
+            if action == "stop" {
+                state.queued.push(json!({
+                    "id": "inbox_mission", "type": "user",
+                    "payload": {"metadata": {"codenomad.mission": {"missionID": "msn_test"}}}
+                }));
+            }
+        }
+        let control = bridge_call(
+            &app,
+            &secret,
+            json!({"kind":"lifecycle","input":{
+                "missionID":"msn_test", "operationID":format!("op_{action}"), "sessionID":"ses_co"
+            }}),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{action} must dispatch after the five-second ownership lookup: {error:?}"));
+        let acknowledgement = &control["result"]["nativeAcknowledgement"];
+        assert_eq!(acknowledgement["action"], action);
+        assert_eq!(acknowledgement["disposition"], "interrupt-observed");
+        let observed = state.lock().unwrap();
+        assert_eq!(observed.interrupted, ["ses_co"]);
+        if action == "stop" {
+            assert_eq!(acknowledgement["cancellations"], json!([
+                {"inboxID": "inbox_mission", "disposition": "native-acknowledged"}
+            ]));
+            assert!(observed.queued.is_empty());
+        }
     }
-    let pause = bridge_call(
-        &app,
-        &secret,
-        json!({"kind":"lifecycle","input":{
-            "missionID":"msn_test", "operationID":"op_pause", "sessionID":"ses_co"
-        }}),
-    )
-    .await
-    .expect("Pause reaches native dispatch after the five-second ownership lookup");
-    let acknowledgement = &pause["result"]["nativeAcknowledgement"];
-    assert_eq!(acknowledgement["action"], "pause");
-    assert_eq!(acknowledgement["disposition"], "interrupt-observed");
-    assert_eq!(state.lock().unwrap().interrupted, ["ses_child", "ses_co"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

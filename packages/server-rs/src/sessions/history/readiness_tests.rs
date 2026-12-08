@@ -60,6 +60,7 @@ struct MockState {
     cold_entered_notify: Arc<Notify>,
     slow_reads: std::sync::atomic::AtomicBool,
     window_calls: AtomicUsize,
+    outline_entered: Notify,
 }
 
 async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Response {
@@ -142,6 +143,10 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         }))
         .into_response();
     }
+    if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/outlineLayout" {
+        state.outline_entered.notify_one();
+        return std::future::pending().await;
+    }
     Status::NOT_FOUND.into_response()
 }
 
@@ -176,6 +181,7 @@ impl Harness {
             cold_entered_notify: Arc::new(Notify::new()),
             slow_reads: std::sync::atomic::AtomicBool::new(false),
             window_calls: AtomicUsize::new(0),
+            outline_entered: Notify::new(),
         });
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native = Native::test_connection(native_listener.local_addr().unwrap());
@@ -338,6 +344,26 @@ async fn history_expired_publication_check_never_returns_the_page() {
     let (body, calls) = hold_history_recheck("publication", false).await;
     assert_eq!(body, json!({"status":"blocked","reason":"unavailable"}));
     assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn history_reports_an_outline_rpc_deadline_as_a_gateway_timeout() {
+    let h = Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
+    let outline = h
+        .client
+        .post(format!("{}/api/workspaces/{}/session-history/outline", h.base, h.workspace_id))
+        .timeout(HISTORY_NAVIGATION_TIMEOUT)
+        .json(&json!({"sessionID":"ses_warm"}))
+        .send();
+    tokio::pin!(outline);
+    tokio::select! {
+        entered = tokio::time::timeout(Duration::from_secs(5), h.state.outline_entered.notified()) => entered.unwrap(),
+        _ = &mut outline => panic!("outline settled before reaching native OpenCode"),
+    }
+    tokio::time::pause();
+    tokio::time::advance(super::NAVIGATION_RPC_BUDGET + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    assert_eq!(outline.await.unwrap().status(), Status::GATEWAY_TIMEOUT);
 }
 
 #[tokio::test]

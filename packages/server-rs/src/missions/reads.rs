@@ -223,6 +223,8 @@ pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Op
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
     let display = fence::capture_display(&fence::identity(&workspace.path));
+    // Share readiness across both read lanes, under the enclosing read deadline.
+    let readiness = app.mission_readiness.lock().await;
     let Some(endpoint) = app.native.endpoint() else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
@@ -260,6 +262,7 @@ pub(crate) async fn open(app: &crate::App, id: &str, compact: bool) -> Result<Op
             plugin_cache().remember(&endpoint, &dir, &workspace.path, &initial, &project, &canonical);
             (project, canonical, false)
         };
+    drop(readiness);
     Ok(Opened { slot, workspace, dir, project, initial: Some(initial), canonical, endpoint, display, from_cache })
 }
 
@@ -619,12 +622,17 @@ mod tests {
             plugin_calls: usize,
             rpc_fail: bool,
             plugin_status: String,
+            slow_plugin: bool,
             hold_rpc: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
         }
 
         let dir = dunce::canonicalize(crate::shared::test_dir("missions-reads-cache")).unwrap();
         let dir_str = dir.to_string_lossy().into_owned();
-        let st = Arc::new(Mutex::new(FakeReads { plugin_status: "active".into(), ..Default::default() }));
+        let st = Arc::new(Mutex::new(FakeReads {
+            plugin_status: "active".into(),
+            slow_plugin: true,
+            ..Default::default()
+        }));
 
         let spawn =
             |d: String, st: Arc<Mutex<FakeReads>>| async move {
@@ -647,16 +655,20 @@ mod tests {
                 .route(
                     "/api/plugin",
                     get(|AxState(st): AxState<Arc<Mutex<FakeReads>>>| async move {
-                        let mut g = st.lock().unwrap();
-                        g.plugin_calls += 1;
-                        Json(
-                            json!({ "data": [{ "id": "codenomad.missions", "state": { "status": g.plugin_status } }] }),
-                        )
+                        let (status, slow) = {
+                            let mut g = st.lock().unwrap();
+                            g.plugin_calls += 1;
+                            (g.plugin_status.clone(), std::mem::take(&mut g.slow_plugin))
+                        };
+                        if slow {
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                        Json(json!({ "data": [{ "id": "codenomad.missions", "state": { "status": status } }] }))
                     }),
                 )
                 .route(
                     "/api/rpc/codenomad.missions/{method}",
-                    post(move |AxState(st): AxState<Arc<Mutex<FakeReads>>>, Path(method): Path<String>| {
+                    post(move |AxState(st): AxState<Arc<Mutex<FakeReads>>>, Path(method): Path<String>, Json(body): Json<Value>| {
                         let d2 = d2.clone();
                         async move {
                             let hold = st.lock().unwrap().hold_rpc.take();
@@ -681,7 +693,7 @@ mod tests {
                                         "projectID": "prj_1",
                                         "projectCanonical": d2,
                                         "location": { "directory": d2 },
-                                        "source": "summaries",
+                                        "source": body["input"]["source"],
                                         "page": { "digest": "a".repeat(43), "total": 0, "pieces": [] }
                                     }
                                 })),
@@ -745,16 +757,17 @@ mod tests {
             temporary: None,
         });
         let app = Arc::new(app);
-        let call = || {
+        let read_panel = |source: &'static str| {
             let app = app.clone();
             let id = wid.to_string();
             async move {
-                let res = panel(State(app), Path(id), Json(json!({ "source": "summaries" }))).await;
+                let res = panel(State(app), Path(id), Json(json!({ "source": source }))).await;
                 let status = res.status();
                 let bytes = axum::body::to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
                 (status, serde_json::from_slice::<Value>(&bytes).unwrap())
             }
         };
+        let call = || read_panel("summaries");
 
         let held = app.mission_panel_slots.acquire_many(4).await.unwrap();
         let (status, body) = tokio::time::timeout(READ_SLOT_BUDGET + Duration::from_secs(2), call()).await.unwrap();
@@ -762,6 +775,14 @@ mod tests {
         assert_eq!(body["reason"], "read-busy");
         assert_eq!(st.lock().unwrap().location_calls, 0);
         drop(held);
+
+        let (summaries, cleanups) = tokio::join!(call(), read_panel("cleanups"));
+        assert_eq!(summaries.0, Status::OK);
+        assert_eq!(summaries.1["source"], "summaries");
+        assert_eq!(cleanups.0, Status::OK);
+        assert_eq!(cleanups.1["source"], "cleanups");
+        assert_eq!(st.lock().unwrap().location_calls, 1, "concurrent reads share location readiness");
+        assert_eq!(st.lock().unwrap().plugin_calls, 1, "concurrent reads share plugin readiness");
 
         let heavy_read = app.mission_read_slot.acquire().await.unwrap();
         let entered = Arc::new(tokio::sync::Notify::new());

@@ -111,9 +111,10 @@ impl OutlineJump {
         match result {
             Err(error)
                 if self.is_current()
-                    && error
-                        .downcast_ref::<reqwest::Error>()
-                        .is_some_and(reqwest::Error::is_timeout) =>
+                    && error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+                        error.is_timeout()
+                            || error.status() == Some(reqwest::StatusCode::GATEWAY_TIMEOUT)
+                    }) =>
             {
                 Err(OutlineJumpTimeout.into())
             }

@@ -116,13 +116,13 @@ pub(crate) fn http_probe<T>(
     steps: Vec<(&'static str, Option<Value>, Value, bool)>,
     run: impl AsyncFnOnce(Backend, std::sync::Arc<OutlineRevision>) -> T,
 ) -> T {
-    http_probe_before_reply(steps, |_| true, run)
+    http_probe_before_reply(steps, |_| Some("200 OK"), run)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn http_probe_before_reply<T>(
     steps: Vec<(&'static str, Option<Value>, Value, bool)>,
-    before_reply: impl Fn(usize) -> bool + Send + 'static,
+    before_reply: impl Fn(usize) -> Option<&'static str> + Send + 'static,
     run: impl AsyncFnOnce(Backend, std::sync::Arc<OutlineRevision>) -> T,
 ) -> T {
     use std::{
@@ -164,16 +164,16 @@ fn http_probe_before_reply<T>(
             } else {
                 assert!(bytes.is_empty());
             }
-            if !before_reply(index) {
+            let Some(status) = before_reply(index) else {
                 continue;
-            }
+            };
             if invalidate {
                 events.invalidate();
             }
             let body = reply.to_string();
             write!(
                 socket,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -224,6 +224,17 @@ const OUTLINE: &str = "POST /api/workspaces/workspace/session-history/outline HT
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn user_message_outline_retries_from_the_last_verified_cursor() {
+    user_message_outline_retries_after_timeout(false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn user_message_outline_retries_after_the_broker_rpc_deadline() {
+    user_message_outline_retries_after_timeout(true);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn user_message_outline_retries_after_timeout(broker_timeout: bool) {
     use std::time::Duration;
     let session = json!({"data":{"id":"session","projectID":"project","location":{"directory":"/owned/project"}}});
     let tail_request = json!({"sessionID":"session","cursor":{"after":40,"through":2000}});
@@ -253,15 +264,20 @@ fn user_message_outline_retries_from_the_last_verified_cursor() {
         ],
         move |index| {
             if index != 3 {
-                return true;
+                return Some("200 OK");
+            }
+            if broker_timeout {
+                return Some("504 Gateway Timeout");
             }
             page_entered.send_blocking(()).unwrap();
             let _ = held.recv_blocking();
-            false
+            None
         },
         async |backend, _| {
             let mut outline = backend.outline_jump(Some("last".into()), true);
-            let error = {
+            let error = if broker_timeout {
+                outline.read().await.unwrap_err()
+            } else {
                 let lookup = outline.read();
                 tokio::pin!(lookup);
                 let reached = crate::runtime::timeout(
@@ -311,7 +327,7 @@ fn user_message_outline_can_finish_a_slow_final_placement_check() {
                 checking.send_blocking(()).unwrap();
                 held.recv_blocking().unwrap();
             }
-            true
+            Some("200 OK")
         },
         async |backend, _| {
             let mut outline = backend.outline_jump(None, true);
