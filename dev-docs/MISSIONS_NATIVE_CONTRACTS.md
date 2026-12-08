@@ -173,8 +173,10 @@ The publication fence pins the exact input and terminal message projections,
 including ID, sequence, type, data and absent rows. It rereads and compares their
 digests before publication, catching rewrites that preserve IDs and sequences.
 
-The live read fails when `Session.active` exceeds 4,096 entries or any Form,
-permission or Shell inventory exceeds 1,024 entries. The
+The family inventory has a 4,096-session ceiling. A child read probes one
+entry beyond that ceiling to detect overflow. Separately, the live read fails
+when `Session.active` exceeds 4,096 entries or any Form, permission or Shell
+inventory exceeds 1,024 entries. The
 [durable background job read](../packages/opencode-plugins/src/opencode/missions/native-source-fence.ts)
 also makes coverage unavailable if it finds more than 1,024 records or any
 malformed recovery record.

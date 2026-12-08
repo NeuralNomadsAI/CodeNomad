@@ -37,7 +37,7 @@ arms a deterministic goal for Start, pauses/resumes the Mission-owned goal
 with lifecycle control, and can clear an unfinished owned goal on Stop or
 finalization. Deleting an active Mission tombstones its map. The native delete
 RPC attempts to remove the watchdog record, and the watchdog drops records
-for missing maps. Neither path sends `/goal clear`, so the goal can keep running.
+for missing maps. The native goal can keep running after deletion.
 Reconciliation stores its deduplication state at
 `codenomad-missions/coordinator-goal-v1/<projectToken>/<missionID>`, outside
 the Mission journal. Those writes leave the Mission revision and journal

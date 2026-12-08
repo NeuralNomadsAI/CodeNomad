@@ -252,8 +252,10 @@ Configuration and preference mutations require the raw-field `expectation`
 returned by `mission.settings` with `action: "read"`, including resets that
 repair invalid data. It is the SHA-256 of the UTF-16LE JSON envelope containing
 field presence and the raw value. A write rechecks that field against the
-authoritative write base and preserves siblings. Configuration save and delete
-require a valid library; reset can repair it with the original expectation.
+authoritative write base and preserves siblings. A stale expectation or an
+intervening change to that field returns a definite `settings-conflict`
+refusal. Configuration save and delete require a valid library; reset can
+repair it with the original expectation.
 A complete valid preference save can replace an invalid preference using its
 original expectation. Reset writes an empty library or profile-defaults array,
 or clears `missionDeleteSessions` to its false default. Read afresh after conflict or
@@ -832,13 +834,16 @@ roots borrowed from elsewhere, moved roots and roots with children are preserved
 A retained membership event from any other Mission protects a shared root,
 regardless of that Mission's status. Document compaction and
 per-root removals have separate receipts.
-The [unified document](../packages/opencode-plugins/src/missions/mission-document-deletion.ts)
-records stopped desired state and the exact deletion request, revision and
-option, then reserves a tombstone before removing the map. Unresolved document
-effects or lack of reservation capacity keep the stopped map. `documentPending`
-marks missing compaction evidence independently of the native target count.
-The delete endpoint can return HTTP 503 `cleanup-pending` after tombstoning
-the Mission, while conversation or document cleanup is still unconfirmed.
+After the journal capacity check, [document preparation](../packages/opencode-plugins/src/missions/mission-document-deletion.ts)
+saves `stopped` as the document's desired state and records the exact deletion
+request, revision and option. Once pending document effects are resolved, it
+reserves space for the document tombstone. The journal appends `mission.deleted`
+only after preparation and reservation succeed. If reconciliation or
+reservation blocks after the intent is saved, the map retains its prior journal
+state while the document remains stopped with that intent.
+HTTP 503 `cleanup-pending` can report this reconciliation or unconfirmed
+conversation or document cleanup after tombstoning. `documentPending` marks
+missing compaction evidence independently of the native target count.
 Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
 keeps pending cleanup and the newest 20 settled entries, and records the

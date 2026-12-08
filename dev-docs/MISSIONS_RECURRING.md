@@ -167,3 +167,12 @@ tombstones the schedule, then resumes an existing or newly created calendar
 only if the stored schedule was running and unblocked. Busy schedules wait for
 a later operation. The runner reads checkpoints, run history and launch counts
 from its own calendar slot; a new slot starts with empty history and zero launches.
+
+Inspect stored-schedule conversion without writing to the database:
+
+```text
+node --import tsx scripts/inspect-mission-calendar-conversion.mjs [absolute-opencode-db]
+```
+
+The script defaults to `~/.local/share/opencode/opencode.db` and reports the
+proposed triggers and conditions or the reason a schedule is unsupported.
