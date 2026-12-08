@@ -399,7 +399,7 @@ pub(in crate::missions) enum Mode {
 
 pub(in crate::missions) enum PollEffect {
     None,
-    Created(String),
+    Created(codenomad_client::missions::CreatedMission, bool),
     Updated,
     Deleted(String),
     RefreshDirectory,

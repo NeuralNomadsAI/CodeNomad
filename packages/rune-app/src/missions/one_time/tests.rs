@@ -1,10 +1,13 @@
 use super::*;
+use crate::missions::lifecycle::{Lifecycle, Source};
 use crate::{
     files::test_http::Http,
     missions::{directory::Panel, panel as panel_view, reader_view},
     platform::reads::Reads,
 };
-use codenomad_client::missions::{RunState, Status, Summary, content_digest};
+use codenomad_client::missions::{
+    LifecycleOutcome, MapHeader, RunState, Status, Summary, content_digest,
+};
 use rune::{Env, Runtime, edit::TextEdit};
 use serde_json::json;
 use std::sync::{
@@ -68,101 +71,129 @@ async fn answer_prefs(http: &Http, panel: &mut Panel, delete_sessions: bool) {
 }
 
 #[test]
-fn create_mission_starts_immediately_and_selects_created_mission() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async {
-        let http = Http::new().await;
-        let mut panel = make_panel(&http);
-
-        panel.open_create_mission();
-        let prefs_req = http.accept().await;
-        assert!(
-            prefs_req.header.starts_with("GET /api/storage/config/ui "),
-            "unexpected prefs req: {}",
-            prefs_req.header
-        );
-        prefs_req
-            .reply(
+fn automatic_first_play_selects_the_created_mission_and_preserves_its_control_outcome() {
+    crate::platform::block_on(async {
+        for (status, reply, expected) in [
+            (503, json!({}), LifecycleOutcome::Unconfirmed),
+            (
                 200,
-                json!({ "settings": { "missionDeleteSessions": true } }),
-            )
-            .await;
-        poll_until(&mut panel, |p| p.one_time.prefs_loaded).await;
-        assert!(panel.one_time.prefs.delete_managed_sessions);
-
-        if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
-            assert!(
-                !draft.start_on_creation,
-                "start_on_creation must default to false like Legacy"
-            );
-            draft.objective = TextEdit::new("Deliver one-time Mission editor");
-            draft.title = TextEdit::new("One-time editor");
-            draft.start_on_creation = true;
-        } else {
-            panic!("expected create mode");
+                json!({"status":"applied","mission":{"revision":2}}),
+                LifecycleOutcome::Unconfirmed,
+            ),
+            (
+                409,
+                json!({"code":"revision-conflict"}),
+                LifecycleOutcome::Rejected,
+            ),
+        ] {
+            check_automatic_first_play(status, reply, expected).await;
         }
-
-        panel.submit_one_time();
-
-        let create_req = http.accept().await;
-        assert!(
-            create_req
-                .header
-                .starts_with("POST /api/workspaces/fixture/missions "),
-            "unexpected create req: {}",
-            create_req.header
-        );
-        assert_eq!(
-            create_req.body["objective"],
-            "Deliver one-time Mission editor"
-        );
-        assert_eq!(create_req.body["title"], "One-time editor");
-        assert_eq!(create_req.body["template"], "custom");
-        assert_eq!(create_req.body["taskMode"], "native");
-        assert!(create_req.body["requestId"].as_str().is_some());
-
-        create_req
-            .reply(
-                201,
-                json!({
-                    "acknowledgement": "fresh",
-                    "mission": {
-                        "id": "msn_created_1",
-                        "revision": 1,
-                        "projectID": "project",
-                        "projectCanonical": "/repo",
-                        "coordinatorSessionId": "ses_new",
-                        "actors": []
-                    }
-                }),
-            )
-            .await;
-
-        let start_req = http.accept().await;
-        assert!(
-            start_req
-                .header
-                .starts_with("POST /api/workspaces/fixture/missions/msn_created_1/control "),
-            "unexpected start req: {}",
-            start_req.header
-        );
-        assert_eq!(start_req.body["action"], "start");
-        assert_eq!(start_req.body["expectedRevision"], 1);
-        start_req
-            .reply(
-                200,
-                json!({
-                    "status": "applied",
-                    "mission": { "revision": 2 }
-                }),
-            )
-            .await;
-
-        poll_until(&mut panel, |p| {
-            !p.one_time.is_open() && p.selected.as_deref() == Some("msn_created_1")
-        })
-        .await;
     });
+}
+
+async fn check_automatic_first_play(
+    status: u16,
+    reply: serde_json::Value,
+    expected: LifecycleOutcome,
+) {
+    let http = Http::new().await;
+    let backend = http.backend.clone();
+    let attest = tokio::spawn(async move { backend.attest_server().await });
+    http.accept()
+        .await
+        .reply(200, json!({"serverId":"server","apiContract":1}))
+        .await;
+    assert_eq!(attest.await.unwrap().unwrap(), "server");
+    let mut panel = make_panel(&http);
+    let mut lifecycle = Lifecycle::default();
+
+    panel.open_create_mission();
+    answer_prefs(&http, &mut panel, true).await;
+    assert!(panel.one_time.prefs.delete_managed_sessions);
+    let Some(Mode::Create(draft)) = &mut panel.one_time.mode else {
+        panic!("expected create mode")
+    };
+    assert!(!draft.start_on_creation);
+    draft.objective = TextEdit::new("Deliver one-time Mission editor");
+    draft.title = TextEdit::new("One-time editor");
+    draft.start_on_creation = true;
+    panel.submit_one_time();
+
+    let create = http.accept().await;
+    assert!(
+        create
+            .header
+            .starts_with("POST /api/workspaces/fixture/missions ")
+    );
+    assert_eq!(create.body["objective"], "Deliver one-time Mission editor");
+    assert_eq!(create.body["title"], "One-time editor");
+    assert_eq!(create.body["template"], "custom");
+    assert_eq!(create.body["taskMode"], "native");
+    assert!(create.body["requestId"].as_str().is_some());
+    create.reply(201, json!({
+        "acknowledgement":"fresh",
+        "mission":{"id":"msn_created_1","revision":1,"projectID":"project","projectCanonical":"/repo",
+            "coordinatorSessionId":"ses_new","actors":[]}
+    })).await;
+
+    crate::files::test_http::wait(async {
+        while panel.one_time.is_open() {
+            panel.poll_with_lifecycle("tab", &mut lifecycle);
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(panel.selected.as_deref(), Some("msn_created_1"));
+
+    let play = http.accept().await;
+    assert!(
+        play.header
+            .starts_with("POST /api/workspaces/fixture/missions/msn_created_1/control ")
+    );
+    assert_eq!(play.body["action"], "start");
+    assert_eq!(play.body["expectedRevision"], 1);
+    let request_id = play.body["requestId"].as_str().unwrap().to_owned();
+    play.reply(status, reply).await;
+
+    let header: MapHeader = serde_json::from_value(json!({
+        "root":{"version":1,"id":"msn_created_1","projectID":"project","projectCanonical":"/repo",
+            "excerpt":"Fixture","template":"custom","status":"active","runState":"prepared","coordinatorSessionId":"ses_new",
+            "revision":1,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
+        "collections":{},"tasks":{"page":{"order":"","offset":0,"end":0,"total":0,"counts":{},"reports":0},
+            "pins":[],"reportPins":[],"version":""},
+    })).unwrap();
+    let source = Source::new("tab", &panel.backend, &header).unwrap();
+    let result = crate::files::test_http::wait(async {
+        loop {
+            if let Some((_, _, result)) = lifecycle.poll().pop() {
+                break result;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(result, expected);
+    if expected == LifecycleOutcome::Unconfirmed {
+        assert!(lifecycle.unresolved(&source, &header));
+        lifecycle.retain_checks_for(Some(&source));
+        assert!(lifecycle.check(&source, &header, false, 1));
+        assert!(lifecycle.readback(&source, Some(&header), 2).is_none());
+        assert!(lifecycle.replayable(&source, 1));
+        assert!(lifecycle.check(&source, &header, true, 2));
+        assert_eq!(
+            lifecycle
+                .readback(&source, Some(&header), 3)
+                .unwrap()
+                .request_id,
+            request_id
+        );
+    } else {
+        assert_eq!(
+            lifecycle.feedback(&source),
+            Some("missions.control.run.rejected.start")
+        );
+    }
+    http.quiet().await;
 }
 
 #[test]

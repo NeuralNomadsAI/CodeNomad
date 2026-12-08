@@ -7,9 +7,8 @@ use codenomad_client::{
     Wake,
     backend::Backend,
     missions::{
-        Cleanup, CreateMissionOutcome, CreatedMission, CreationReceipt, DeleteMissionOutcome,
-        DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome,
-        is_auth_expired, never_sent, request_id,
+        Cleanup, CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
+        UpdateMissionOutcome, is_auth_expired, never_sent, request_id,
     },
     settings::missions::mission_defaults_for,
 };
@@ -50,23 +49,12 @@ impl OneTimeController {
                         .create_mission(&request)
                         .await
                         .unwrap_or(CreateMissionOutcome::Uncertain);
-                    if start_on_creation
-                        && let CreateMissionOutcome::Created(CreatedMission {
-                            revision,
-                            fresh: true,
-                            lifecycle_target: Some(target),
-                            ..
-                        }) = &outcome
-                        && let Ok(start_req) =
-                            LifecycleRequest::new(LifecycleAction::Start, *revision, false)
-                    {
-                        let _ = backend.control_mission(target, &start_req).await;
-                    }
                     let _ = out
                         .send(Event::CreateDone {
                             serial,
                             request_id: req_id,
                             outcome,
+                            start_on_creation,
                         })
                         .await;
                     wake();
@@ -382,6 +370,7 @@ impl OneTimeController {
                     serial,
                     request_id,
                     outcome,
+                    start_on_creation,
                 } => {
                     if self.active_mutation != Some(serial) {
                         continue;
@@ -394,7 +383,7 @@ impl OneTimeController {
                         CreateMissionOutcome::Created(created) => {
                             self.mode = None;
                             self.error = None;
-                            effect = PollEffect::Created(created.id);
+                            effect = PollEffect::Created(created, start_on_creation);
                         }
                         CreateMissionOutcome::Rejected { code } => {
                             self.error = Some(create_error_key(code.as_deref()));
@@ -424,7 +413,7 @@ impl OneTimeController {
                             self.mode = None;
                             self.held_creation = None;
                             self.error = None;
-                            effect = PollEffect::Created(created.id);
+                            effect = PollEffect::Created(created, false);
                         }
                         CreationReceipt::Rejected => {
                             self.held_creation = None;

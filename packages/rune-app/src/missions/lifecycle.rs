@@ -7,8 +7,8 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     missions::{
-        CalendarAction, ControlReceipt, LifecycleAction, LifecycleOutcome, LifecycleRequest,
-        LifecycleTarget, MapHeader, RunState, Status,
+        CalendarAction, ControlReceipt, CreatedMission, LifecycleAction, LifecycleOutcome,
+        LifecycleRequest, LifecycleTarget, MapHeader, RunState, Status,
     },
 };
 use programming::{Programming, Step};
@@ -36,14 +36,18 @@ impl Source {
     }
 
     pub fn new(occurrence: &str, backend: &Backend, header: &MapHeader) -> Option<Self> {
+        Self::for_target(occurrence, backend, header.lifecycle_target())
+    }
+
+    fn for_target(occurrence: &str, backend: &Backend, target: LifecycleTarget) -> Option<Self> {
         Some(Self {
             occurrence: occurrence.into(),
             workspace: backend.workspace.clone(),
             mission: MissionKey {
                 server: backend.client.server_identity()?.into(),
-                id: header.root.id.clone(),
+                id: target.mission.clone(),
             },
-            target: header.lifecycle_target(),
+            target,
         })
     }
 }
@@ -256,6 +260,31 @@ impl Intent {
 }
 
 impl Lifecycle {
+    pub(super) fn start_created(
+        &mut self,
+        occurrence: &str,
+        backend: &Backend,
+        wake: &Wake,
+        created: &CreatedMission,
+    ) {
+        let Some(source) = created
+            .lifecycle_target
+            .clone()
+            .filter(|_| created.fresh)
+            .and_then(|target| Source::for_target(occurrence, backend, target))
+        else {
+            return;
+        };
+        if self.intents.len() >= CAPACITY {
+            self.set_feedback(&source, "missions.control.run.rejected.start");
+            return;
+        }
+        match LifecycleRequest::new(LifecycleAction::Start, created.revision, false) {
+            Ok(request) => self.start(&source, request, None, backend.clone(), wake.clone()),
+            Err(_) => self.set_feedback(&source, "missions.control.run.rejected.start"),
+        }
+    }
+
     pub fn idle(&self, source: &Source, header: &MapHeader) -> bool {
         !self.unresolved(source, header) && !self.busy(source) && self.intents.len() < CAPACITY
     }

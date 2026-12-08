@@ -726,7 +726,7 @@ pub(super) fn poll_missions(
             if visible || panel.has_reader() {
                 panel.refresh_when_due(ui.clock, tx);
             }
-            changed |= panel.poll();
+            changed |= panel.poll_with_lifecycle(&entry.key, &mut ui.mission_lifecycle);
             changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             let mut reader_auth_expired = false;
             if let Some(expired) = panel.take_reader_auth_expired() {

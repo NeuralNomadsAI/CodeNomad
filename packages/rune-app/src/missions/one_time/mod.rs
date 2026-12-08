@@ -38,6 +38,7 @@ enum Event {
         serial: u64,
         request_id: String,
         outcome: CreateMissionOutcome,
+        start_on_creation: bool,
     },
     ReceiptDone {
         serial: u64,

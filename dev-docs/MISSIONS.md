@@ -1303,6 +1303,12 @@ terminal Stop are adjacent. `POST /api/workspaces/:id/missions/:missionID/contro
 brokers the typed `lifecycle` RPC (`action: start | pause | stop`, `requestId`,
 `expectedRevision`).
 
+Rune's **Start automatically** submits Play through the same window lifecycle
+controller after a fresh creation acknowledgement. The editor closes on creation;
+the selected Mission shows any refusal or uncertainty and keeps the original
+unconfirmed Play identity for status readback. Creation receipt recovery only
+selects the Mission; Play stays explicit.
+
 The product entry acquires the unified document's conditional storage from the
 current native RPC invocation. New document creation checks `documentCapabilities`.
 Journal-only missions retain their immediate Play/Pause/Stop, edits, declarations,
