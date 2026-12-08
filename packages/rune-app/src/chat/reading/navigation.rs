@@ -174,13 +174,9 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
         result: recv,
     });
     crate::platform::spawn(async move {
-        use codenomad_client::timeline::{Kind, OutlineRevision};
-        let revision = OutlineRevision::default();
-        let outline = codenomad_client::runtime::until_closed(
-            &send,
-            backend.read_outline_cached(&revision, None, None, |_| ()),
-        )
-        .await;
+        use codenomad_client::timeline::Kind;
+        let outline =
+            codenomad_client::runtime::until_closed(&send, backend.read_outline_for_jump()).await;
         let id = if let Some(Ok(outline)) = outline {
             let position = current
                 .as_ref()

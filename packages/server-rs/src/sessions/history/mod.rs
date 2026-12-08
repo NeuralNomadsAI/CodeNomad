@@ -417,7 +417,12 @@ pub async fn handle(
                     // bodies never coexist under a single reservation.
                     body.clear();
                     body.shrink_to_fit();
-                    match timeout_at(fallback_check, placement.current(&app, &id, session)).await {
+                    let recheck = async {
+                        #[cfg(test)]
+                        readiness_tests::hold_recheck("fallback").await;
+                        placement.current(&app, &id, session).await
+                    };
+                    match timeout_at(fallback_check, recheck).await {
                         Ok(Recheck::Current) => {}
                         Ok(Recheck::Conflict) => return blocked("conflict"),
                         _ => return blocked("unavailable"),
@@ -491,7 +496,12 @@ pub async fn handle(
                 Ok(pair) => pair,
                 Err(invalid_response) => return invalid_response,
             };
-            match timeout_at(publication, placement.current(&app, &id, session)).await {
+            let recheck = async {
+                #[cfg(test)]
+                readiness_tests::hold_recheck("publication").await;
+                placement.current(&app, &id, session).await
+            };
+            match timeout_at(publication, recheck).await {
                 Ok(Recheck::Current) => {}
                 Ok(Recheck::Conflict) => return blocked("conflict"),
                 _ => return blocked("unavailable"),

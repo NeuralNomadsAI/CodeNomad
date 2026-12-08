@@ -79,8 +79,9 @@ challenge as history queries. Never expose generic RPC or SQL access through the
   ownership before publishing either result.
 - The Rust server budgets 30 seconds for navigation admission, readiness and permit
   acquisition, 15 seconds per RPC, and 15 seconds each for fallback revalidation
-  and publication. Rune's request deadline covers those phases and the bounded
-  response transfer.
+  and publication. Rune uses a 25-second deadline for interactive history pages;
+  Previous/Next User Message allows 15 seconds for the entire outline lookup
+  before requesting the destination page.
 
 ## UI navigation
 

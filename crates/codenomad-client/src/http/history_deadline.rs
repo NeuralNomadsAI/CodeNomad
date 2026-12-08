@@ -1,3 +1,3 @@
-// Covers the server's admission, two RPCs, rechecks, and bounded response transfer.
+// Interactive pages release the UI on timeout; the broker has its own stage limits.
 pub(crate) const HISTORY_NAVIGATION_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(240);
+    std::time::Duration::from_secs(25);

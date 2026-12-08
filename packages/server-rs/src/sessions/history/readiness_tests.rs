@@ -25,6 +25,17 @@ use crate::{App, Workspace, auth, files, opencode::Native, sessions, settings};
 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/codenomad-client/src/http/history_deadline.rs"));
 
+tokio::task_local! {
+    static HELD_RECHECK: (&'static str, Arc<Notify>);
+}
+
+pub(super) async fn hold_recheck(stage: &str) {
+    if let Ok(Some(entered)) = HELD_RECHECK.try_with(|(held, entered)| (*held == stage).then(|| entered.clone())) {
+        entered.notify_one();
+        std::future::pending::<()>().await;
+    }
+}
+
 struct TempDir(PathBuf);
 impl TempDir {
     fn new(prefix: &str) -> Self {
@@ -48,6 +59,7 @@ struct MockState {
     cold_entered: AtomicUsize,
     cold_entered_notify: Arc<Notify>,
     slow_reads: std::sync::atomic::AtomicBool,
+    window_calls: AtomicUsize,
 }
 
 async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Response {
@@ -77,7 +89,7 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         && let Some(sid) = path.strip_prefix("/api/session/")
     {
         if state.slow_reads.load(Relaxed) {
-            tokio::time::sleep(Duration::from_secs(8)).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
         }
         let dir = if sid.starts_with("ses_cold") { state.cold_dir.clone() } else { state.root.clone() };
         return Json(json!({
@@ -104,9 +116,19 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         }))
         .into_response();
     }
+    if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/windowFilteredV1" {
+        return (
+            Status::BAD_REQUEST,
+            Json(json!({
+                "_tag": "RpcError", "type": "rpc.method_not_found", "message": "Unavailable method"
+            })),
+        )
+            .into_response();
+    }
     if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/window" {
+        state.window_calls.fetch_add(1, Relaxed);
         if state.slow_reads.load(Relaxed) {
-            tokio::time::sleep(Duration::from_secs(8)).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
         }
         return Json(json!({
             "output": {
@@ -153,6 +175,7 @@ impl Harness {
             cold_entered: AtomicUsize::new(0),
             cold_entered_notify: Arc::new(Notify::new()),
             slow_reads: std::sync::atomic::AtomicBool::new(false),
+            window_calls: AtomicUsize::new(0),
         });
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native = Native::test_connection(native_listener.local_addr().unwrap());
@@ -266,20 +289,55 @@ async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait()
 
 #[tokio::test]
 async fn history_uses_separate_budgets_for_native_admission_rpc_and_publication() {
-    use super::*;
-    assert!(
-        HISTORY_NAVIGATION_TIMEOUT
-            > NAVIGATION_BODY_BUDGET
-                + NAVIGATION_ADMISSION_BUDGET
-                + 2 * NAVIGATION_RPC_BUDGET
-                + 2 * NAVIGATION_PUBLICATION_BUDGET
-                + HISTORY_STREAM_MAX
-    );
     let h = Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
     h.state.slow_reads.store(true, Relaxed);
-    // Each read fits its stage, though the complete request exceeds the ordinary client timeout.
+    // Each read fits its stage, though their sum exceeds one RPC budget.
     let body = h.window("ses_warm").await;
     assert_eq!(body["status"], "window");
+}
+
+async fn hold_history_recheck(stage: &'static str, filter: bool) -> (Value, usize) {
+    let h = Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
+    let entered = Arc::new(Notify::new());
+    let mut request = Request::builder().header("content-type", "application/json");
+    if filter {
+        request = request.header("x-codenomad-window-filter", "tools=all");
+    }
+    let request =
+        request.body(axum::body::Body::from(r#"{"sessionID":"ses_warm","target":{"kind":"latest"}}"#)).unwrap();
+    let wait = HELD_RECHECK.scope(
+        (stage, entered.clone()),
+        super::handle(
+            State(h.app.clone()),
+            axum::Extension(auth::Principal(CancellationToken::new())),
+            axum::extract::Path((h.workspace_id.clone(), "window".into())),
+            request,
+        ),
+    );
+    tokio::pin!(wait);
+    tokio::select! {
+        started = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => started.unwrap(),
+        _ = &mut wait => panic!("history settled before the {stage} recheck"),
+    }
+    tokio::time::pause();
+    tokio::time::advance(super::NAVIGATION_PUBLICATION_BUDGET + Duration::from_secs(1)).await;
+    let response = tokio::time::timeout(Duration::from_secs(1), wait).await.unwrap().unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    (serde_json::from_slice(&bytes).unwrap(), h.state.window_calls.load(Relaxed))
+}
+
+#[tokio::test]
+async fn history_expired_fallback_check_never_dispatches_the_fallback() {
+    let (body, calls) = hold_history_recheck("fallback", true).await;
+    assert_eq!(body, json!({"status":"blocked","reason":"unavailable"}));
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test]
+async fn history_expired_publication_check_never_returns_the_page() {
+    let (body, calls) = hold_history_recheck("publication", false).await;
+    assert_eq!(body, json!({"status":"blocked","reason":"unavailable"}));
+    assert_eq!(calls, 1);
 }
 
 #[tokio::test]

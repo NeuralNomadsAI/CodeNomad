@@ -15,6 +15,10 @@ use std::{
 };
 
 const PANEL: usize = 64 * 1024;
+const READ_SLOT_BUDGET: Duration = Duration::from_secs(3);
+const READ_BUDGET: Duration = Duration::from_secs(28);
+const NATIVE_READ_BUDGET: Duration = Duration::from_secs(10);
+const COMPACT_RPC_BUDGET: Duration = Duration::from_secs(20);
 const PLUGIN_READ_CACHE_TTL: Duration = Duration::from_secs(15);
 const MAX_PLUGIN_CACHE_ENDPOINTS: usize = 16;
 const MAX_PLUGIN_CACHE_DIRS: usize = 256;
@@ -134,6 +138,17 @@ pub(crate) fn unavailable(status: Status, reason: &str) -> Response {
     }
     (status, Json(body)).into_response()
 }
+
+fn retryable_read(reason: &str) -> Response {
+    let mut response = unavailable(Status::SERVICE_UNAVAILABLE, reason);
+    response.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
+    response
+}
+
+pub(super) async fn within_read_deadline(work: impl Future<Output = Response>) -> Response {
+    // Leave time for Rune's 30-second panel and briefing-admission clients to receive the refusal.
+    tokio::time::timeout(READ_BUDGET, work).await.unwrap_or_else(|_| retryable_read("read-timeout"))
+}
 fn bad(message: &str) -> Error {
     error(Status::BAD_REQUEST, message)
 }
@@ -165,14 +180,21 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
     let Some(dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
-    let initial = files::host_identity(&workspace.path).ok();
-    if initial.is_none() || files::root(&workspace).is_err() {
+    let checked = workspace.clone();
+    let Ok(Some(initial)) = tokio::task::spawn_blocking(move || {
+        files::root(&checked).ok()?;
+        files::host_identity(&checked.path).ok()
+    })
+    .await
+    else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
-    }
+    };
     let display = fence::capture_display(&fence::identity(&workspace.path));
     // Small panel pages have an independent pool from full maps and activity aggregation.
     let slots = if compact { &app.mission_panel_slots } else { &app.mission_read_slot };
-    let slot = slots.acquire().await.unwrap();
+    let Ok(Ok(slot)) = tokio::time::timeout(READ_SLOT_BUDGET, slots.acquire()).await else {
+        return Err(retryable_read("read-busy"));
+    };
     let Some(endpoint) = app.native.endpoint() else {
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
@@ -180,17 +202,21 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
         if let Some((project, canonical)) = plugin_cache().get(&endpoint, &dir, &workspace.path) {
             (project, canonical, true)
         } else {
-            let resolved = native_read(app, &endpoint, Method::GET, "/api/location", &dir, None, 128 * 1024)
-                .await
-                .map_err(|_| unavailable(Status::OK, "workspace-unavailable"))?;
-            if resolved["directory"]
-                .as_str()
-                .and_then(|v| {
-                    crate::bench::checked_fixture_path(std::path::Path::new(v)).and_then(dunce::canonicalize).ok()
-                })
-                .as_ref()
-                != Some(&workspace.path)
-            {
+            let resolved =
+                native_read(app, &endpoint, Method::GET, "/api/location", &dir, None, 128 * 1024, NATIVE_READ_BUDGET)
+                    .await
+                    .map_err(|_| unavailable(Status::OK, "workspace-unavailable"))?;
+            let resolved_dir = resolved["directory"].as_str().map(str::to_owned);
+            let expected = workspace.path.clone();
+            let owns_root = tokio::task::spawn_blocking(move || {
+                resolved_dir
+                    .as_deref()
+                    .and_then(|v| crate::bench::checked_fixture_path(FsPath::new(v)).and_then(dunce::canonicalize).ok())
+                    == Some(expected)
+            })
+            .await
+            .unwrap_or(false);
+            if !owns_root {
                 return Err(unavailable(Status::FORBIDDEN, "workspace-unavailable"));
             }
             let Some(project) = resolved["project"]["id"].as_str().filter(|p| valid(p, 240)).map(str::to_owned) else {
@@ -203,7 +229,7 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str, compact: bool) -> Re
             plugin_cache().remember(&endpoint, &dir, &workspace.path, &project, &canonical);
             (project, canonical, false)
         };
-    Ok(Opened { slot, workspace, dir, project, initial, canonical, endpoint, display, from_cache })
+    Ok(Opened { slot, workspace, dir, project, initial: Some(initial), canonical, endpoint, display, from_cache })
 }
 
 pub(super) async fn active_plugin(
@@ -212,8 +238,9 @@ pub(super) async fn active_plugin(
     dir: &str,
 ) -> Result<(), &'static str> {
     let off = "plugin-unavailable";
-    let plugins =
-        native_read(app, endpoint, Method::GET, "/api/plugin", dir, None, 512 * 1024).await.map_err(|_| off)?;
+    let plugins = native_read(app, endpoint, Method::GET, "/api/plugin", dir, None, 512 * 1024, NATIVE_READ_BUDGET)
+        .await
+        .map_err(|_| off)?;
     let Some(plugin) = plugins["data"].as_array().and_then(|a| a.iter().find(|r| r["id"] == "codenomad.missions"))
     else {
         return Err(off);
@@ -233,9 +260,9 @@ async fn native_read(
     dir: &str,
     body: Option<Value>,
     max: usize,
+    timeout: Duration,
 ) -> Result<Value, ()> {
     let url = endpoint.url.join(path).map_err(|_| ())?;
-    let timeout = if method == Method::POST { Duration::from_secs(20) } else { Duration::from_secs(10) };
     let mut request = app
         .native
         .client
@@ -251,8 +278,13 @@ async fn native_read(
 }
 
 async fn read(app: Shared, id: String, method: &'static str, input: Value, max: usize) -> Response {
+    within_read_deadline(read_inner(app, id, method, input, max)).await
+}
+
+async fn read_inner(app: Shared, id: String, method: &'static str, input: Value, max: usize) -> Response {
+    let compact = method == "panelPage";
     let Opened { slot: _slot, workspace, dir, project, canonical, initial, endpoint, display, from_cache } =
-        match open(&app, &id, method == "panelPage").await {
+        match open(&app, &id, compact).await {
             Ok(opened) => opened,
             Err(refused) => return refused,
         };
@@ -265,6 +297,7 @@ async fn read(app: Shared, id: String, method: &'static str, input: Value, max: 
         &dir,
         Some(json!({"input":args})),
         max + 256,
+        if compact { COMPACT_RPC_BUDGET } else { NATIVE_READ_BUDGET },
     )
     .await
     else {
@@ -276,13 +309,15 @@ async fn read(app: Shared, id: String, method: &'static str, input: Value, max: 
         };
         return unavailable(Status::OK, reason);
     };
+    let path = workspace.path.clone();
+    let identity = tokio::task::spawn_blocking(move || files::host_identity(&path).ok()).await.ok().flatten();
     let Ok(after) = app.workspace(&id) else {
         return unavailable(Status::NOT_FOUND, "workspace-unavailable");
     };
     if after.path != workspace.path
         || after.created_at != workspace.created_at
         || after.location != workspace.location
-        || files::host_identity(&after.path).ok() != initial
+        || identity != initial
         || !app.native.endpoint().is_some_and(|p| Arc::ptr_eq(&p, &endpoint))
         || !display.load(Ordering::Relaxed)
     {
@@ -560,10 +595,11 @@ mod tests {
         let dir_str = dir.to_string_lossy().into_owned();
         let st = Arc::new(Mutex::new(FakeReads { plugin_status: "active".into(), ..Default::default() }));
 
-        let spawn = |d: String, st: Arc<Mutex<FakeReads>>| async move {
-            let d1 = d.clone();
-            let d2 = d.clone();
-            let router = Router::new()
+        let spawn =
+            |d: String, st: Arc<Mutex<FakeReads>>| async move {
+                let d1 = d.clone();
+                let d2 = d.clone();
+                let router = Router::new()
                 .route(
                     "/api/location",
                     get(move |AxState(st): AxState<Arc<Mutex<FakeReads>>>| {
@@ -588,8 +624,8 @@ mod tests {
                     }),
                 )
                 .route(
-                    "/api/rpc/codenomad.missions/panelPage",
-                    post(move |AxState(st): AxState<Arc<Mutex<FakeReads>>>| {
+                    "/api/rpc/codenomad.missions/{method}",
+                    post(move |AxState(st): AxState<Arc<Mutex<FakeReads>>>, Path(method): Path<String>| {
                         let d2 = d2.clone();
                         async move {
                             let hold = st.lock().unwrap().hold_rpc.take();
@@ -599,6 +635,11 @@ mod tests {
                             }
                             if st.lock().unwrap().rpc_fail {
                                 return (Status::BAD_REQUEST, Json(json!({ "type": "rpc.unavailable" })));
+                            }
+                            if method == "snapshot" {
+                                return (Status::OK, Json(json!({"output": {
+                                    "version": 1, "projectID": "prj_1", "missions": []
+                                }})));
                             }
                             (
                                 Status::OK,
@@ -618,13 +659,13 @@ mod tests {
                     }),
                 )
                 .with_state(st);
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            tokio::spawn(async move {
-                axum::serve(listener, router).await.unwrap();
-            });
-            addr
-        };
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                tokio::spawn(async move {
+                    axum::serve(listener, router).await.unwrap();
+                });
+                addr
+            };
 
         let addr = spawn(dir_str.clone(), st.clone()).await;
         let auth = crate::auth::Auth::new(crate::auth::Settings {
@@ -684,6 +725,13 @@ mod tests {
             }
         };
 
+        let held = app.mission_panel_slots.acquire_many(4).await.unwrap();
+        let (status, body) = tokio::time::timeout(READ_SLOT_BUDGET + Duration::from_secs(2), call()).await.unwrap();
+        assert_eq!(status, Status::SERVICE_UNAVAILABLE);
+        assert_eq!(body["reason"], "read-busy");
+        assert_eq!(st.lock().unwrap().location_calls, 0);
+        drop(held);
+
         let heavy_read = app.mission_read_slot.acquire().await.unwrap();
         let entered = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
@@ -710,6 +758,28 @@ mod tests {
         assert_eq!(st.lock().unwrap().location_calls, 1, "second read reuses cached location");
         assert_eq!(st.lock().unwrap().plugin_calls, 1, "second read reuses cached plugin inventory");
 
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        st.lock().unwrap().hold_rpc = Some((entered.clone(), release.clone()));
+        let snapshot = read(app.clone(), wid.to_string(), "snapshot", json!({"missionID":"msn_target"}), 64 * 1024);
+        tokio::pin!(snapshot);
+        tokio::select! {
+            entry = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => { entry.unwrap(); }
+            _ = &mut snapshot => panic!("snapshot settled before reaching native OpenCode"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::resume();
+        release.notify_one();
+        let body = axum::body::to_bytes(snapshot.await.into_body(), 4096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["available"], false);
+        // The expired RPC forgets readiness; rebuild it before testing a confirmed plugin failure.
+        assert_eq!(call().await.1["available"], true);
+        let (plugin_calls, location_calls) = {
+            let g = st.lock().unwrap();
+            (g.plugin_calls, g.location_calls)
+        };
+
         {
             let mut g = st.lock().unwrap();
             g.rpc_fail = true;
@@ -718,7 +788,11 @@ mod tests {
         let (s3, b3) = call().await;
         assert_eq!(s3, Status::OK);
         assert_eq!(b3, json!({ "available": false, "reason": "plugin-failed", "missions": [] }));
-        assert_eq!(st.lock().unwrap().plugin_calls, 2, "RPC failure evicts cache and rechecks plugin inventory");
+        assert_eq!(
+            st.lock().unwrap().plugin_calls,
+            plugin_calls + 1,
+            "RPC failure evicts cache and rechecks plugin inventory"
+        );
 
         {
             let mut g = st.lock().unwrap();
@@ -727,16 +801,24 @@ mod tests {
         }
         let (_, b4) = call().await;
         assert_eq!(b4["available"], true);
-        assert_eq!(st.lock().unwrap().location_calls, 2);
-        assert_eq!(st.lock().unwrap().plugin_calls, 3);
+        assert_eq!(st.lock().unwrap().location_calls, location_calls + 1);
+        assert_eq!(st.lock().unwrap().plugin_calls, plugin_calls + 2);
 
         // Endpoint replacement invalidates cached plugin/location resolution.
         let addr2 = spawn(dir_str.clone(), st.clone()).await;
         app.native.replace_test_endpoint(addr2);
         let (_, b5) = call().await;
         assert_eq!(b5["available"], true);
-        assert_eq!(st.lock().unwrap().location_calls, 3, "new endpoint misses old cache");
-        assert_eq!(st.lock().unwrap().plugin_calls, 4);
+        assert_eq!(st.lock().unwrap().location_calls, location_calls + 2, "new endpoint misses old cache");
+        assert_eq!(st.lock().unwrap().plugin_calls, plugin_calls + 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mission_read_deadline_refuses_stalled_work_before_the_panel_client_times_out() {
+        let started = tokio::time::Instant::now();
+        let outcome = within_read_deadline(std::future::pending()).await;
+        assert_eq!(outcome.status(), Status::SERVICE_UNAVAILABLE);
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

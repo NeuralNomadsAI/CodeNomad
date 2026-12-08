@@ -76,7 +76,7 @@ fn same_header(a: &[(String, J)], b: &[(String, J)]) -> bool {
 }
 
 pub async fn panel(app: Shared, id: String, input: Value) -> Response {
-    observe_panel(app, id, input, None).await
+    reads::within_read_deadline(observe_panel(app, id, input, None)).await
 }
 
 async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Value>) -> Response {

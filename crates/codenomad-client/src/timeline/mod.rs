@@ -161,6 +161,17 @@ impl std::fmt::Display for OutlineIdentityChanged {
 impl std::error::Error for OutlineIdentityChanged {}
 
 impl Backend {
+    /// An interactive jump can retry instead of waiting for an entire slow outline.
+    pub async fn read_outline_for_jump(&self) -> Result<Outline> {
+        let revision = OutlineRevision::default();
+        crate::runtime::timeout(
+            std::time::Duration::from_secs(15),
+            self.read_outline_cached(&revision, None, None, |_| ()),
+        )
+        .await
+        .ok_or(Blocked::Unavailable)?
+    }
+
     /// A cold scan publishes only after the last page. Drop the future to cancel the read.
     pub async fn read_outline(&self, revision: &OutlineRevision) -> Result<Outline> {
         self.read_outline_cached(revision, None, None, |_| ()).await

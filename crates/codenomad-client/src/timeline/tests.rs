@@ -116,6 +116,15 @@ pub(crate) fn http_probe<T>(
     steps: Vec<(&'static str, Option<Value>, Value, bool)>,
     run: impl AsyncFnOnce(Backend, std::sync::Arc<OutlineRevision>) -> T,
 ) -> T {
+    http_probe_before_reply(steps, |_| true, run)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn http_probe_before_reply<T>(
+    steps: Vec<(&'static str, Option<Value>, Value, bool)>,
+    before_reply: impl Fn(usize) -> bool + Send + 'static,
+    run: impl AsyncFnOnce(Backend, std::sync::Arc<OutlineRevision>) -> T,
+) -> T {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
@@ -126,7 +135,7 @@ pub(crate) fn http_probe<T>(
     let revision = std::sync::Arc::new(OutlineRevision::default());
     let events = revision.clone();
     let server = std::thread::spawn(move || {
-        for (route, body, reply, invalidate) in steps {
+        for (index, (route, body, reply, invalidate)) in steps.into_iter().enumerate() {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(3)))
@@ -154,6 +163,9 @@ pub(crate) fn http_probe<T>(
                 assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), body);
             } else {
                 assert!(bytes.is_empty());
+            }
+            if !before_reply(index) {
+                break;
             }
             if invalidate {
                 events.invalidate();
@@ -208,6 +220,63 @@ fn native_anchor_navigation_fetches_one_around_window_and_never_searches_neighbo
 const RECORD: &str = "GET /workspaces/workspace/instance/api/session/session HTTP/1.1";
 #[cfg(not(target_arch = "wasm32"))]
 const OUTLINE: &str = "POST /api/workspaces/workspace/session-history/outline HTTP/1.1";
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn user_message_outline_stops_at_its_overall_deadline_on_a_later_page() {
+    use std::time::Duration;
+    let session = json!({"data":{"id":"session","projectID":"project","location":{"directory":"/owned/project"}}});
+    let (page_entered, entered) = crate::bounded(1);
+    let (release, held) = crate::bounded::<()>(1);
+    http_probe_before_reply(
+        vec![
+            (RECORD, None, session.clone(), false),
+            (
+                OUTLINE,
+                Some(json!({"sessionID":"session"})),
+                page(-1, 40, Some(2000), vec![entry("first", 1)]),
+                false,
+            ),
+            (RECORD, None, session, false),
+            (
+                OUTLINE,
+                Some(json!({"sessionID":"session","cursor":{"after":40,"through":2000}})),
+                Value::Null,
+                false,
+            ),
+        ],
+        move |index| {
+            if index != 3 {
+                return true;
+            }
+            page_entered.send_blocking(()).unwrap();
+            let _ = held.recv_blocking();
+            false
+        },
+        async |backend, _| {
+            let lookup = backend.read_outline_for_jump();
+            tokio::pin!(lookup);
+            let reached = crate::runtime::timeout(
+                Duration::from_secs(5),
+                futures_lite::future::or(async { entered.recv().await.is_ok() }, async {
+                    let _ = (&mut lookup).await;
+                    false
+                }),
+            )
+            .await;
+            assert_eq!(reached, Some(true));
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(16)).await;
+            let result = crate::runtime::timeout(Duration::from_secs(1), lookup).await;
+            let _ = release.try_send(());
+            let error = result.unwrap().unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<Blocked>(),
+                Some(Blocked::Unavailable)
+            ));
+        },
+    );
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
