@@ -62,9 +62,3 @@ Descarga solo desde esta página o desde las [versiones oficiales](https://githu
 - **macOS**: extrae `CodeNomad Rune.app`; si macOS bloquea el primer inicio, consulta [Cuarentena de macOS](troubleshooting.md#macos-quarantine).
 - **Android**: instala el APK firmado y emparéjalo con tu anfitrión; consulta [Aplicación de Android](mobile.md#android-app).
 - **Host del servidor**: Instala Git y una CLI de OpenCode compatible según los [requisitos](install.md#requirements). En escritorio, [selecciona OpenCode en el primer inicio](install.md#first-launch).
-
-## Apoyar el desarrollo {#support-development}
-
-La página [Apoyar a CodeNomad](sponsor.md) explica por qué importa el patrocinio y cómo se gestiona.
-
-{{funding}}

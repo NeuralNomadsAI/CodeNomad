@@ -62,9 +62,3 @@ Windows では 1 コマンドでインストールした後、ユーザーの `P
 - **macOS**：`CodeNomad Rune.app` を展開します。macOS が初回起動をブロックする場合は、[macOS の隔離属性](troubleshooting.md#macos-quarantine)を参照してください。
 - **Android**：署名済み APK をインストールし、ホストとペアリングします。[Android アプリ](mobile.md#android-app)を参照してください。
 - **バックエンドホスト**：[要件](install.md#requirements)に従い Git と互換性のある OpenCode CLI をインストールします。デスクトップでは[初回起動時に OpenCode を選択](install.md#first-launch)できます。
-
-## 開発を支援する {#support-development}
-
-支援が大切な理由とその扱いについては、[CodeNomad を支援する](sponsor.md)のページで説明しています。
-
-{{funding}}

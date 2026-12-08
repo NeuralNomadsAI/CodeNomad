@@ -62,9 +62,3 @@ Yalnızca bu sayfadan veya [resmî sürümlerden](https://github.com/NeuralNomad
 - **macOS**: `CodeNomad Rune.app` uygulamasını çıkarın; macOS ilk başlatmayı engellerse bkz. [macOS karantinası](troubleshooting.md#macos-quarantine).
 - **Android**: İmzalı APK'yı kurun ve ana bilgisayarınızla eşleştirin; bkz. [Android uygulaması](mobile.md#android-app).
 - **Sunucu ana makinesi**: [Gereksinimlere](install.md#requirements) göre Git ve uyumlu OpenCode CLI kurun. Masaüstünde [ilk başlatmada OpenCode’u seçin](install.md#first-launch).
-
-## Geliştirmeyi destekleyin {#support-development}
-
-[CodeNomad'i destekleyin](sponsor.md) sayfası sponsorluğun neden önemli olduğunu ve nasıl yürütüldüğünü açıklar.
-
-{{funding}}
