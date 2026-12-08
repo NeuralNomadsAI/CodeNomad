@@ -163,6 +163,7 @@ fn format_error(kind: BuiltinKind, detail: Option<&str>) -> String {
 fn set_error(s: &mut State, tx: &mut Tx, kind: BuiltinKind, detail: Option<&str>) {
     let msg = format_error(kind, detail);
     layout::announce_alert(tx, &msg);
+    s.composer.builtin_slash.bound = active_session(s);
     s.composer.builtin_slash.notice = Some(msg);
 }
 
@@ -263,7 +264,9 @@ pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let current = active_session(s);
-    if s.composer.builtin_slash.bound.is_some() && s.composer.builtin_slash.bound != current {
+    if (s.composer.builtin_slash.bound.is_some() || s.composer.builtin_slash.notice.is_some())
+        && s.composer.builtin_slash.bound != current
+    {
         s.composer.builtin_slash.bound = current.clone();
         s.composer.builtin_slash.reset();
         changed = true;
@@ -288,7 +291,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             && !s.composer_editing_locked()
                         {
                             s.composer.exit_shell_mode();
+                            s.composer.recall = None;
                             s.draft.replace_text(&text);
+                            s.composer.draft_was_empty.set(s.draft.text.is_empty());
+                            s.composer.mark_edited();
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);
                             crate::workspace::capture(s);

@@ -1291,6 +1291,7 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     if s.composer.device.keep_notice.as_ref() != Some(&s.draft.text) {
         s.composer.device.clear_notice();
     }
+    s.composer.builtin_slash.notice = None;
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();

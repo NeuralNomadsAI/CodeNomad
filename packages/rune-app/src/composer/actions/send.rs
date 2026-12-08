@@ -304,11 +304,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         if let Some((kind, _)) = slash_builtin::BuiltinKind::parse(&s.draft.text)
             && s.composer.picker.selected_command(&s.draft.text).is_none()
         {
-            if s.composer.picker.open()
-                || s.composer.device.busy()
-                || s.composer.attachments_missing
-                || s.agent.as_ref().is_some_and(|a| a.blocks_prompt(false))
-            {
+            if !can_send(s) {
                 return;
             }
             if slash_builtin::execute(s, kind, tx) {
@@ -396,6 +392,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             renew_editor(s, tx);
             workspace::capture(s);
             s.composer.send_error = false;
+            s.composer.builtin_slash.notice = None;
         } else {
             s.command_receipts.release_in_flight(&id);
             refuse_send(s);
@@ -454,6 +451,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             renew_editor(s, tx);
             workspace::capture(s);
             s.composer.send_error = false;
+            s.composer.builtin_slash.notice = None;
         } else {
             s.command_receipts.release_in_flight(&id);
             refuse_send(s);
@@ -478,6 +476,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         return;
     }
     s.composer.send_error = false;
+    s.composer.builtin_slash.notice = None;
     let recallable = recall::record_prompt_attempt(s, &id, body.clone());
     s.composer.sending = Some(PendingSend {
         id: id.clone(),

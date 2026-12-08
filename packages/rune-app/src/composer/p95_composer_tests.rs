@@ -583,6 +583,58 @@ fn native_slash_commands_autocomplete_and_execute_compact_undo_redo_with_guards(
 }
 
 #[test]
+fn builtin_slash_guards_send_and_scopes_sync_errors() {
+    // 1. Submitting /compact while streaming is a clean no-op (no spurious error notice).
+    let (mut rt, _) = bound_runtime("http://127.0.0.1:9/", (1280.0, 800.0));
+    rt.update(|s, tx| {
+        s.phase = Phase::Streaming;
+        s.draft = TextEdit::new("/compact");
+        send(s, tx, false);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "Enter on /compact while streaming must not show a spurious error notice"
+    );
+
+    // 2. Synchronous /undo error (no user messages) clears on draft edit and does not leak across sessions.
+    rt.update(|s, tx| {
+        s.phase = Phase::Ready;
+        s.messages.clear();
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_some(),
+        "synchronous /undo failure must show error notice"
+    );
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("hello");
+        super::view::changed(s, tx);
+    });
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "editing composer draft must clear builtin slash notice"
+    );
+
+    // Trigger synchronous /undo error again, then switch sessions without editing.
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    assert!(rt.state.composer.builtin_slash.notice.is_some());
+    rt.update(|s, _| {
+        let mut other = s.composer.picker.backend().unwrap().clone();
+        other.session = "ses_2".into();
+        s.composer.picker.bind(other);
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.state.composer.builtin_slash.notice.is_none(),
+        "switching conversations must clear a synchronous builtin slash error notice"
+    );
+}
+
+#[test]
 fn btw_pending_keeps_draft_on_second_question_and_voice_menu_enables_setup_only() {
     let gate = Arc::new(Mutex::new(false));
     let gate_c = Arc::clone(&gate);
