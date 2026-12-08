@@ -124,7 +124,8 @@ can use `mission.prepare`, including descendants and task actors.
   (`inspect({ missionID })`, `inspect({ list: true })`). The stable
   `coordinatorSessionId` field names the actual author session, including a descendant;
   `missionId` records the source from native membership or bounded native ancestry when
-  available. Ordinary roots, coordinators, current or historical task actors and
+  available. Forked conversations use their own membership and native ancestry;
+  preparation ignores copied Mission markers. Ordinary roots, coordinators, current or historical task actors and
   descendants share the author admission. Native control and the backend independently
   validate project and placement; ambiguous ownership is refused. A launch that repeats
   or names an event is refused with `use-mission-program`: `mission.program` saves it.

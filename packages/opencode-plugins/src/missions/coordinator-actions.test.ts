@@ -520,6 +520,23 @@ test("descendants keep actual author provenance, read-only access and stable rep
   assert.equal((await control.inspect(child, { missionID: other.id }, "project")).mission?.id, other.id)
 })
 
+test("a fork of a completed coordinator prepares as its own conversation", async () => {
+  let control!: MissionControl
+  const f = fixture({ transport: { prepare: async (id, input) =>
+    control.create({ ...input, prepared: true, preparedBy: {
+      coordinatorSessionID: id, ...(input.missionID ? { missionID: input.missionID } : {}),
+    } }) } })
+  control = f.control
+  const source = await f.start("custom")
+  await control.report(coordinator, { missionID: source.id, outcome: "completed", summary: "Done", evidence: [], next: [], final: true })
+  const fork = "ses_fork"
+  f.sessions.set(fork, { ...f.sessions.get(coordinator)!, id: fork,
+    fork: { sessionID: coordinator }, metadata: { "codenomad.mission": { missionID: source.id } } })
+
+  const { mission } = await control.prepare(fork, { requestID: "fork-pilot", objective: "Pilot", template: "custom" })
+  assert.deepEqual(mission.preparedBy, { coordinatorSessionId: fork })
+})
+
 test("persisted source-scoped coordinator preparations retain replay and conflict identities", async () => {
   const f = fixture({ transport: { prepare: async () => assert.fail("An existing request must never dispatch again") } })
   const source = await f.start("custom")
