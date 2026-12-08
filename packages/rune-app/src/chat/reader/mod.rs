@@ -250,10 +250,17 @@ impl Reader {
     }
 
     pub(crate) fn blocks_send_while(&self, stream_offline: bool) -> bool {
+        self.gap || self.blocks_history_action_while(stream_offline)
+    }
+
+    pub(super) fn blocks_history_action(&self) -> bool {
+        self.blocks_history_action_while(false)
+    }
+
+    fn blocks_history_action_while(&self, stream_offline: bool) -> bool {
         self.pending_placement
             || (!self.installed && self.provisional.is_some())
             || self.hidden
-            || self.gap
             || self.parked
             || self.settling
             || (self.resume_pending && (!self.installed || !(stream_offline && self.offline_send)))

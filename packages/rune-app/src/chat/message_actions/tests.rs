@@ -764,6 +764,39 @@ fn late_edit_receipt_preserves_new_draft_and_ignores_a_rotated_input_scope() {
 }
 
 #[test]
+fn can_fork_after_a_message_on_an_older_transcript_page() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = state(&http.backend);
+        let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
+        reader.install(true);
+        s.reader = Some(reader);
+        let mut rt = runtime(s);
+
+        assert!(!can_revert(&rt.state));
+        activate_inline(&mut rt, "fork-message-prompt");
+        assert!(rt.state.transcript_display.messages.pending());
+        let page = http.accept().await;
+        assert!(
+            page.header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/message?")
+        );
+        page.reply(
+            200,
+            json!({"data":[{"id":"answer","type":"assistant"},{"id":"prompt","type":"user"}]}),
+        )
+        .await;
+        let fork = http.accept().await;
+        assert!(
+            fork.header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
+        );
+        assert_eq!(fork.body, json!({"before":"answer"}));
+        fork.reply(200, json!({"data":{"id":"new","fork":{"sessionID":"session","boundary":{"type":"before","messageID":"answer"}}}})).await;
+    });
+}
+
+#[test]
 fn fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes() {
     platform::block_on(async {
         let http = Http::new().await;

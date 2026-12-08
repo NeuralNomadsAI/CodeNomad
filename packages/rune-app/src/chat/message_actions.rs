@@ -479,7 +479,7 @@ fn delete_parts_with_anchor(
 }
 
 fn available(s: &State) -> bool {
-    s.phase == Phase::Ready && settled(s)
+    s.phase == Phase::Ready && settled_at_latest(s)
 }
 
 /// Forking copies completed messages, which OpenCode allows while the session runs (as Tauri
@@ -492,7 +492,13 @@ pub(in crate::chat) fn can_fork(s: &State) -> bool {
 }
 
 pub(in crate::chat) fn can_revert(s: &State) -> bool {
-    matches!(s.phase, Phase::Ready | Phase::Streaming) && settled(s) && !s.composer.device.busy()
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
+        && settled_at_latest(s)
+        && !s.composer.device.busy()
+}
+
+fn settled_at_latest(s: &State) -> bool {
+    settled(s) && s.reader.as_ref().is_none_or(|reader| !reader.has_gap())
 }
 
 fn settled(s: &State) -> bool {
@@ -502,7 +508,9 @@ fn settled(s: &State) -> bool {
         && s.composer.unconfirmed_id().is_none()
         && !crate::git::placement_unconfirmed(s)
         && crate::workspace::input_ready(s)
-        && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
+        && s.reader
+            .as_ref()
+            .is_none_or(|reader| !reader.blocks_history_action())
         && !s.transcript_display.messages.pending()
 }
 
