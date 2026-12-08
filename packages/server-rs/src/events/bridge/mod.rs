@@ -133,10 +133,13 @@ fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
 }
 
 pub async fn bridge(app: Shared, shutdown: CancellationToken) {
+    bridge_with_routes(app, shutdown, Arc::default()).await;
+}
+
+async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Arc<Routes>) {
     // Rotate the `server.connected` daemon token whenever the underlying daemon endpoint/credentials
     // change (TS `instance-events.ts:203-210`).
     let mut daemon_source: Option<(String, String)> = None;
-    let routes = Arc::new(Routes::default());
     loop {
         if shutdown.is_cancelled() {
             return;
@@ -217,6 +220,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             let mut connected = false;
             let mut browser_source = None;
             let mut workspace_closed = std::pin::pin!(app.workspace_closed.notified());
+            workspace_closed.as_mut().enable();
             routes.prune_closed_workspaces(&app);
             loop {
                 let next = tokio::select! {
@@ -229,6 +233,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     _ = app.native.wait_retired(&endpoint) => break,
                     _ = workspace_closed.as_mut() => {
                         workspace_closed.set(app.workspace_closed.notified());
+                        workspace_closed.as_mut().enable();
                         routes.prune_closed_workspaces(&app);
                         continue;
                     }
