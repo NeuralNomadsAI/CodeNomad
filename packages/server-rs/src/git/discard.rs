@@ -115,9 +115,6 @@ pub async fn discard(
         let mut seen = HashSet::with_capacity(items.len());
         let mut validated = Vec::with_capacity(items.len());
         for raw in items {
-            if raw.is_empty() || raw.trim() != raw {
-                return Err(bad("Invalid path"));
-            }
             let p = files::relative(&raw, false)?;
             crate::files::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {

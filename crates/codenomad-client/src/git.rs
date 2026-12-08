@@ -543,7 +543,12 @@ impl Backend {
             Section::Staged => "git-unstage",
             Section::Unstaged => "git-stage",
         };
-        let route = self.git_tree_route(&tree.slug, &[route])?;
+        // A server that trims filenames must refuse this request before staging anything.
+        let route = if paths.iter().any(|path| path.trim() != path) {
+            self.git_tree_route(&tree.slug, &[route, "literal"])?
+        } else {
+            self.git_tree_route(&tree.slug, &[route])?
+        };
         // An acknowledged prefix is never replayed after a failed batch.
         for paths in path_batches(paths) {
             acknowledge(
@@ -700,10 +705,7 @@ fn sha(value: &str, error: GitError) -> Result<()> {
     }
 }
 
-fn exact_path(path: &str, directory: &str) -> Result<()> {
-    if path != path.trim() {
-        return Err(GitError::InvalidRequest.into());
-    }
+pub(crate) fn exact_path(path: &str, directory: &str) -> Result<()> {
     relative(path, false, directory).map_err(|_| GitError::InvalidRequest.into())
 }
 

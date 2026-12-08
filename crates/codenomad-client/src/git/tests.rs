@@ -36,12 +36,12 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
             json!({"path":"a + b.rs","before":"","after":"fn main() {}\n","isBinary":false}),
         ),
         (
-            "POST /api/workspaces/w/worktrees/link%20%25%20%23/git-stage".into(),
+            "POST /api/workspaces/w/worktrees/link%20%25%20%23/git-stage/literal".into(),
             200,
             json!({"ok":true}),
         ),
         (
-            "POST /api/workspaces/w/worktrees/link%20%25%20%23/git-unstage".into(),
+            "POST /api/workspaces/w/worktrees/link%20%25%20%23/git-unstage/literal".into(),
             200,
             json!({"ok":true}),
         ),
@@ -54,6 +54,11 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
             "POST /api/workspaces/w/git-init".into(),
             501,
             json!({"code":"git_init_unsupported"}),
+        ),
+        (
+            "GET /api/workspaces/w/worktrees/link%20%25%20%23/git-diff?path=+a+%2B+b.rs&scope=unstaged".into(),
+            200,
+            json!({"path":" a + b.rs","before":"","after":"fn main() {}\n","isBinary":false}),
         ),
         (
             "GET /workspaces/w/instance/api/location?location%5Bdirectory%5D=D%3A%2Frepo".into(),
@@ -105,7 +110,7 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
                 } else if route.ends_with("/worktree") {
                     json!({"worktreeSlug":"link % #"})
                 } else {
-                    json!({"paths":["a + b.rs"]})
+                    json!({"paths":["a + b.rs"," a + b.rs"]})
                 };
                 assert_eq!(value, expected);
             }
@@ -141,7 +146,7 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
                     .unwrap(),
                 Diff::Text { .. }
             ));
-            let paths = ["a + b.rs".into()];
+            let paths = ["a + b.rs".into(), " a + b.rs".into()];
             backend
                 .git_move_paths(tree, Section::Unstaged, &paths)
                 .await
@@ -160,7 +165,7 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
                 backend
                     .git_local_diff(tree, Section::Unstaged, " a + b.rs", None)
                     .await
-                    .is_err()
+                    .is_ok()
             );
             assert!(backend.git_commit_diff(tree, "HEAD", "a").await.is_err());
             assert!(

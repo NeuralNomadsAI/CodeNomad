@@ -22,7 +22,9 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/worktrees/{slug}/git-history", get(history::history))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-history/{commit}", get(history::commit_details))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-stage", post(stage))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-stage/literal", post(stage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage", post(unstage))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage/literal", post(unstage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit", post(commit))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend", post(commit_amend))
@@ -496,7 +498,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
         let mut validated = Vec::with_capacity(items.len());
         let mut dir_candidates = Vec::new();
         for p in items {
-            let p = files::relative(p.trim(), false)?;
+            let p = files::relative(&p, false)?;
             crate::files::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
                 // A link is staged as a link (Git's own rule); folders are refused unless tracked as a gitlink (160000).

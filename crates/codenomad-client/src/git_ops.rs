@@ -1,8 +1,7 @@
 //! Bounded HTTP mutations for Git discard and commit amend on CodeNomad's owned worktrees.
 use crate::{
     backend::{Backend, OversizedResponse, read_json_limited},
-    files::relative,
-    git::{GitError, Refusal},
+    git::{GitError, Refusal, exact_path},
     history::{Result, valid_id},
 };
 use reqwest::{RequestBuilder, Url};
@@ -21,13 +20,6 @@ fn valid_sha(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn exact_path(path: &str, directory: &str) -> Result<()> {
-    if path != path.trim() {
-        return Err(GitError::InvalidRequest.into());
-    }
-    relative(path, false, directory).map_err(|_| GitError::InvalidRequest.into())
 }
 
 async fn read_mutation(request: RequestBuilder) -> Result<Value> {
@@ -216,7 +208,13 @@ mod tests {
             client_id: "c1".into(),
             fresh_mode: false,
         };
-        block_on(backend.git_discard("root", "/repo", &["src/a.rs".into()], true)).unwrap();
+        block_on(backend.git_discard(
+            "root",
+            "/repo",
+            &["src/a.rs".into(), " file.txt".into()],
+            true,
+        ))
+        .unwrap();
         let amended_sha = block_on(backend.git_commit_amend("root", "amend msg")).unwrap();
         handle.join().unwrap();
 
@@ -228,7 +226,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_str::<Value>(&reqs[0].1).unwrap(),
-            json!({"paths": ["src/a.rs"], "staged": true})
+            json!({"paths": ["src/a.rs", " file.txt"], "staged": true})
         );
         assert_eq!(
             reqs[1].0,

@@ -457,9 +457,8 @@ pub async fn diff(
     Query(q): Query<DiffQuery>,
 ) -> Result<Json<Value>, Error> {
     let w = repo(&app, &id, &slug).await?;
-    let p = files::relative(q.path.trim(), false)?;
-    let old =
-        q.original_path.as_deref().filter(|p| !p.is_empty()).map(|p| files::relative(p.trim(), false)).transpose()?;
+    let p = files::relative(&q.path, false)?;
+    let old = q.original_path.as_deref().filter(|p| !p.is_empty()).map(|p| files::relative(p, false)).transpose()?;
     let stage = match q.scope.as_str() {
         "staged" => true,
         "unstaged" => false,

@@ -126,6 +126,33 @@ async fn setup_repo(label: &str) -> RepoFixture {
 }
 
 #[tokio::test]
+async fn git_actions_preserve_a_filename_with_leading_space() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-spaced-paths").await;
+    let primary = f.root.join(" file.txt");
+    let other = f.root.join("file.txt");
+    std::fs::write(&primary, "spaced\n").unwrap();
+    std::fs::write(&other, "plain\n").unwrap();
+    let route = || Route((f.id.clone(), "root".into()));
+    let diff = status_read::diff(
+        State(f.app.clone()),
+        route(),
+        axum::extract::Query(serde_json::from_value(json!({"path": " file.txt", "scope": "unstaged"})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(diff["after"], "spaced\n");
+    let _ = stage(State(f.app.clone()), route(), Json(Paths { paths: vec![" file.txt".into()] })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["show", ": file.txt"]), "spaced");
+    let _ = discard(State(f.app.clone()), route(), Json(Discard { paths: vec![" file.txt".into()], staged: true }))
+        .await
+        .unwrap();
+    assert!(!primary.exists());
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "plain\n");
+}
+
+#[tokio::test]
 async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     let _serial = test_git_serial().await;
     let f = setup_repo("p95-git-amend").await;

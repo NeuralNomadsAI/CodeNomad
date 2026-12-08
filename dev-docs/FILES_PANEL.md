@@ -256,6 +256,8 @@ opaque device/inode identity distinct from mtime.
   authoritative change list. Git commands run in the shared Git worker with a
   timeout and output bound. Renames use their original path; gitlinks show their
   object IDs rather than reading another repository. Binary diffs use a fallback.
+- Stage and unstage requests with edge whitespace in any path use `/literal`
+  route variants that require the server to preserve filename spaces.
 
 ## Validation
 
