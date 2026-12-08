@@ -324,6 +324,25 @@ fn amend_details_never_clobbers_selected_history_commit_on_success_or_error() {
 }
 
 #[test]
+fn amend_refuses_an_activation_from_a_stale_head_render() {
+    let displayed = "a".repeat(40);
+    let mut state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("b".repeat(40)),
+        vec![modified("src/lib.rs", true, false)],
+        vec![],
+    );
+    let ui = state.git.owner.as_mut().unwrap();
+    ui.changes.amend = true;
+    ui.changes.draft = TextEdit::new("replacement");
+    assert!(ui.can_commit());
+    ui.commit(Some(&displayed));
+    assert!(ui.requests.mutation.is_none());
+    assert_eq!(ui.changes.draft.text, "replacement");
+}
+
+#[test]
 fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
     crate::platform::block_on(async {
         let http = Http::new().await;

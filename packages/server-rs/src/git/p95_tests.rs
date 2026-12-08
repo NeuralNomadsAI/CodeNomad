@@ -359,6 +359,7 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
     let prefix = Path::new("pkg");
     std::fs::create_dir(f.root.join(prefix)).unwrap();
     std::fs::write(f.root.join("pkg/file"), "base\n").unwrap();
+    std::fs::write(f.root.join("outside-type"), "link-target").unwrap();
     raw_git(&f.root, &["add", "."]);
     raw_git(&f.root, &["commit", "-qm", "base"]);
     let old = raw_git(&f.root, &["rev-parse", "HEAD"]);
@@ -390,6 +391,12 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
         scoped_commit::commit(&nested, prefix, &f.app.data, "scoped amend", true, Some(&published)).await.unwrap();
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), amended);
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD^"]), commit);
+
+    let blob = raw_git(&f.root, &["rev-parse", "HEAD:outside-type"]);
+    raw_git(&f.root, &["update-index", "--cacheinfo", &format!("120000,{blob},outside-type")]);
+    assert_eq!(raw_git(&f.root, &["diff", "--cached", "--name-status", "--", "outside-type"]), "T\toutside-type");
+    let err = scoped_commit::checked_tree(&nested, prefix, &amended, false).await.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
 }
 
 #[cfg(unix)]

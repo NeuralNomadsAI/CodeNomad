@@ -179,13 +179,19 @@ fn commit_box(s: &State, ui: &Ui) -> El {
     } else {
         "instanceShell.gitChanges.commit.submit"
     });
+    let displayed_amend_head = ui
+        .changes
+        .amend
+        .then(|| ui.head_commit_id())
+        .flatten()
+        .map(str::to_owned);
     group.child(theme::commit_input(
         &ui.changes.draft,
         label,
         edit(s, |ui| &mut ui.changes.draft),
         submit_label,
         !ui.can_commit(),
-        handler(s, |ui, _| ui.commit()),
+        handler(s, move |ui, _| ui.commit(displayed_amend_head.as_deref())),
     ))
 }
 

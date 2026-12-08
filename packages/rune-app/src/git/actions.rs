@@ -329,18 +329,20 @@ impl Ui {
             && !self.changes.draft.text.trim().is_empty()
     }
 
-    pub(super) fn commit(&mut self) {
+    pub(super) fn commit(&mut self, displayed_amend_head: Option<&str>) {
+        let current_amend_head = self.changes.amend.then(|| self.head_commit_id()).flatten();
+        if displayed_amend_head != current_amend_head {
+            return;
+        }
         if self.can_commit() {
             let draft = self.changes.draft.text.clone();
             let message = draft.trim().to_owned();
-            if self.changes.amend {
-                if let Some(head) = self.head_commit_id().map(str::to_owned) {
-                    self.mutation(Mutation::CommitAmend {
-                        head,
-                        message,
-                        draft,
-                    });
-                }
+            if let Some(head) = displayed_amend_head {
+                self.mutation(Mutation::CommitAmend {
+                    head: head.to_owned(),
+                    message,
+                    draft,
+                });
             } else {
                 self.mutation(Mutation::Commit { message, draft });
             }
