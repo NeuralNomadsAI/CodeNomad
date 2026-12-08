@@ -507,6 +507,19 @@ async fn run_check(
     }
 }
 
+async fn finish_install(
+    lease: Option<UpdateLease>,
+    reservation: InstallReservation,
+    tx: Sender<InstallProgress>,
+    progress: InstallProgress,
+    wake: rune::Waker,
+) {
+    drop(lease);
+    drop(reservation);
+    let _ = tx.send(progress).await;
+    wake();
+}
+
 /// Downloads, cryptographically verifies (minisign Ed25519 + SHA-256 + `version:<v>`),
 /// and pre-stages the platform install BEFORE requesting a normal graceful window close.
 ///
@@ -529,28 +542,36 @@ pub fn install_and_restart_async(
     super::spawn(async move {
         let serial = CHECK_SERIAL.lock().await;
         let Ok(lease) = acquire_update_lease() else {
-            let _ = tx.send(InstallProgress::Busy).await;
-            wake();
+            drop(serial);
+            finish_install(None, reservation, tx, InstallProgress::Busy, wake).await;
             return;
         };
         drop(serial);
         match offer_feed_matches(offer.feed, backend.as_ref()).await {
             Ok(true) => {}
             Ok(false) => {
-                let _ = tx.try_send(InstallProgress::OfferChanged);
-                drop(lease);
-                drop(reservation);
-                wake();
+                finish_install(
+                    Some(lease),
+                    reservation,
+                    tx,
+                    InstallProgress::OfferChanged,
+                    wake,
+                )
+                .await;
                 return;
             }
             Err(reason) => {
-                let _ = tx.try_send(InstallProgress::Failed {
-                    reason,
-                    release_url: release_fallback_url(),
-                });
-                drop(lease);
-                drop(reservation);
-                wake();
+                finish_install(
+                    Some(lease),
+                    reservation,
+                    tx,
+                    InstallProgress::Failed {
+                        reason,
+                        release_url: release_fallback_url(),
+                    },
+                    wake,
+                )
+                .await;
                 return;
             }
         }
@@ -561,24 +582,32 @@ pub fn install_and_restart_async(
                 .installable
                 .filter(|_| supported_for_current_install()),
         ) else {
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason: "In-place update is unavailable for this build".into(),
                     release_url,
-                })
-                .await;
-            wake();
+                },
+                wake,
+            )
+            .await;
             return;
         };
 
         let Ok(mut cfg) = UpdaterConfig::new(current, &installable.manifest_url, pubkey) else {
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason: "Unsupported desktop platform for in-place update".into(),
                     release_url,
-                })
-                .await;
-            wake();
+                },
+                wake,
+            )
+            .await;
             return;
         };
         cfg = match installable.preview_ordering {
@@ -592,13 +621,17 @@ pub fn install_and_restart_async(
         // Android's installer reads the APK from the app's own cache folder.
         #[cfg(mobile)]
         let Some(staging_root) = super::mobile_install::staging_root() else {
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason: "Android installer unavailable".into(),
                     release_url,
-                })
-                .await;
-            wake();
+                },
+                wake,
+            )
+            .await;
             return;
         };
         #[cfg(not(mobile))]
@@ -606,13 +639,17 @@ pub fn install_and_restart_async(
         let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
             Ok(staged) => staged,
             Err(err) => {
-                let _ = tx
-                    .send(InstallProgress::Failed {
+                finish_install(
+                    Some(lease),
+                    reservation,
+                    tx,
+                    InstallProgress::Failed {
                         reason: err.to_string(),
                         release_url,
-                    })
-                    .await;
-                wake();
+                    },
+                    wake,
+                )
+                .await;
                 return;
             }
         };
@@ -638,14 +675,17 @@ pub fn install_and_restart_async(
                 Err(reason) => reason,
             };
             let _ = cleanup_staged(&staged);
-            let _ = tx
-                .send(InstallProgress::Failed {
+            finish_install(
+                Some(lease),
+                reservation,
+                tx,
+                InstallProgress::Failed {
                     reason,
                     release_url,
-                })
-                .await;
-            wake();
-            drop((lease, reservation));
+                },
+                wake,
+            )
+            .await;
         }
         #[cfg(not(mobile))]
         {
@@ -675,13 +715,17 @@ pub fn install_and_restart_async(
                         let stage_dir = prepared.stage_directory().to_path_buf();
                         drop(prepared);
                         let _ = std::fs::remove_dir_all(stage_dir);
-                        let _ = tx
-                            .send(InstallProgress::Failed {
+                        finish_install(
+                            Some(lease),
+                            reservation,
+                            tx,
+                            InstallProgress::Failed {
                                 reason: "Failed to arm pending update handoff".into(),
                                 release_url,
-                            })
-                            .await;
-                        wake();
+                            },
+                            wake,
+                        )
+                        .await;
                         return;
                     }
                     SHUTDOWN_REQUESTED.store(true, Ordering::Release);
@@ -690,22 +734,30 @@ pub fn install_and_restart_async(
                     wake_main_window();
                 }
                 Ok(Err(err)) => {
-                    let _ = tx
-                        .send(InstallProgress::Failed {
+                    finish_install(
+                        Some(lease),
+                        reservation,
+                        tx,
+                        InstallProgress::Failed {
                             reason: err.to_string(),
                             release_url,
-                        })
-                        .await;
-                    wake();
+                        },
+                        wake,
+                    )
+                    .await;
                 }
                 Err(join_err) => {
-                    let _ = tx
-                        .send(InstallProgress::Failed {
+                    finish_install(
+                        Some(lease),
+                        reservation,
+                        tx,
+                        InstallProgress::Failed {
                             reason: join_err.to_string(),
                             release_url,
-                        })
-                        .await;
-                    wake();
+                        },
+                        wake,
+                    )
+                    .await;
                 }
             }
         }
@@ -845,6 +897,43 @@ mod tests {
         assert_eq!(resolve_feed(Some("preview")), UpdateFeed::Preview);
         assert_eq!(resolve_feed(Some("stable")), UpdateFeed::Stable);
         assert!(release_fallback_url().ends_with("/releases"));
+    }
+
+    #[test]
+    fn failed_install_releases_lease_and_reservation_before_waking_ui() {
+        let feed = resolve_feed(None);
+        let offer = fixture_offer("2.0.0", feed);
+        {
+            let mut guard = checks().lock().unwrap();
+            guard.offers.retain(|old| old.feed != feed);
+            guard.offers.push(offer.clone());
+        }
+        let saw_not_installing = std::sync::Arc::new(AtomicBool::new(false));
+        let saw_lease_free = std::sync::Arc::new(AtomicBool::new(false));
+        let wake_not_installing = saw_not_installing.clone();
+        let wake_lease_free = saw_lease_free.clone();
+        let wake: rune::Waker = std::sync::Arc::new(move || {
+            let installing = checks().lock().unwrap().installing;
+            wake_not_installing.store(!installing, Ordering::SeqCst);
+            if let Ok(lease) = acquire_update_lease() {
+                wake_lease_free.store(true, Ordering::SeqCst);
+                drop(lease);
+            }
+        });
+        let rx = install_and_restart_async(offer, None, wake).expect("install reserved");
+        let progress = super::super::block_on(async move { rx.recv().await.unwrap() });
+        {
+            checks().lock().unwrap().offers.retain(|old| old.feed != feed);
+        }
+        assert!(matches!(progress, InstallProgress::Failed { .. }));
+        assert!(
+            saw_not_installing.load(Ordering::SeqCst),
+            "InstallReservation must be dropped before notifying UI of terminal failure"
+        );
+        assert!(
+            saw_lease_free.load(Ordering::SeqCst),
+            "UpdateLease must be dropped before notifying UI of terminal failure"
+        );
     }
 
     #[test]
