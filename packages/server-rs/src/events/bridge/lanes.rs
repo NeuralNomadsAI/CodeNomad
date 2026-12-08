@@ -17,9 +17,8 @@ use super::{
 };
 use crate::{Shared, shared::panic_guard::Lock};
 
-/// Bound the work held by one connection and stop a blocked lane monopolizing it.
-const ROUTING_JOBS: usize = 2048;
-pub(super) const LANE_JOBS: usize = 256;
+/// Bound the routing work held by one upstream connection.
+pub(super) const ROUTING_JOBS: usize = 2048;
 pub(super) const ROUTING_BYTES: usize = 32 << 20;
 pub(super) const ROUTING_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -132,7 +131,10 @@ impl Lanes {
         observe_native_placement_change(app, &event);
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);
-            self.reject_root(app, routes, &key, generation, app_generation);
+            let recovery = Recovery::Route { generation, app_generation };
+            if !self.mark_gap(&key, recovery) {
+                self.recover(app, routes, &key, recovery);
+            }
             return false;
         }
         let lease = Arc::new(BytesLease { lanes: Arc::downgrade(self), bytes });
@@ -153,9 +155,7 @@ impl Lanes {
 
     pub(super) fn enqueue_job(self: &Arc<Self>, app: &Shared, routes: &Arc<Routes>, key: String, job: Job) -> bool {
         let mut queues = self.queues.lock().unwrap();
-        if self.jobs.load(Relaxed) >= ROUTING_JOBS
-            || queues.get(&key).is_some_and(|queue| queue.jobs.len() >= LANE_JOBS)
-        {
+        if self.jobs.load(Relaxed) >= ROUTING_JOBS {
             let recovery = job.work.recovery();
             if let Some(queue) = queues.get_mut(&key) {
                 queue.gap = Some(recovery);
@@ -173,20 +173,6 @@ impl Lanes {
         queues.insert(key.clone(), Queue { jobs: VecDeque::from([(None, job)]), gap: None });
         tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
         true
-    }
-
-    pub(super) fn reject_root(
-        &self,
-        app: &Shared,
-        routes: &Arc<Routes>,
-        key: &str,
-        generation: u64,
-        app_generation: u64,
-    ) {
-        let recovery = Recovery::Route { generation, app_generation };
-        if !self.mark_gap(key, recovery) {
-            self.recover(app, routes, key, recovery);
-        }
     }
 
     fn mark_gap(&self, key: &str, recovery: Recovery) -> bool {
@@ -252,7 +238,6 @@ impl Lanes {
                 drop(job);
                 self.jobs.fetch_sub(1, Relaxed);
                 self.recover(&app, &routes, &key, recovery);
-                tokio::task::consume_budget().await;
                 continue;
             }
             let done = tokio::select! {
@@ -307,7 +292,6 @@ impl Lanes {
             if matches!(done, Some(Err(_))) {
                 self.recover(&app, &routes, &key, recovery);
             }
-            tokio::task::consume_budget().await;
         }
     }
 }

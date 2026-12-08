@@ -224,8 +224,7 @@ pub enum EventOwnership {
 /// Event routing ownership check distinguishing a proven non-owner (`NotOwned`) from a
 /// transiently unreadable root probe or worktree inventory (`Unavailable`), matching TS
 /// `instance-events.ts:298-315`.
-#[cfg(test)]
-pub(super) async fn event_ownership(
+pub async fn event_ownership(
     app: &Shared,
     w: &Workspace,
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
@@ -238,15 +237,6 @@ pub(super) async fn event_ownership(
         Ok(Ok(None)) => return EventOwnership::NotOwned,
         Ok(Err(())) | Err(_) => return EventOwnership::Unavailable,
     };
-    event_path_ownership(app, w, endpoint, path).await
-}
-
-pub(crate) async fn event_path_ownership(
-    app: &Shared,
-    w: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
-    path: std::path::PathBuf,
-) -> EventOwnership {
     if path == w.path {
         return EventOwnership::Owned;
     }

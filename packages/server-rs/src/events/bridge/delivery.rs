@@ -6,8 +6,7 @@ use uuid::Uuid;
 
 use super::{
     lanes::{BytesLease, Job, JobWork, Lanes},
-    ownership::Placement,
-    routes::{CachedLocation, Routes, form_id, native_location, pty_id, shell_id},
+    routes::{CachedLocation, Routes, form_id, pty_id, shell_id},
 };
 use crate::{App, Shared};
 
@@ -72,6 +71,22 @@ async fn resolve_session_location(
     }
 }
 
+async fn check_event_ownership(
+    app: &Shared,
+    workspace: &crate::Workspace,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    directory: &str,
+) -> crate::worktrees::EventOwnership {
+    let first = crate::worktrees::event_ownership(app, workspace, endpoint, directory).await;
+    if first != crate::worktrees::EventOwnership::Unavailable
+        || !app.native.current(endpoint)
+        || app.workspace(&workspace.id.to_string()).is_err()
+    {
+        return first;
+    }
+    crate::worktrees::event_ownership(app, workspace, endpoint, directory).await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn route(
     app: &Shared,
@@ -93,21 +108,16 @@ pub(super) async fn route(
     let form = form_id(kind, &event["data"]);
     let mut resolved = routes.location(generation, kind, session, &event);
     let mut unresolved_session = false;
-    let destination = (kind == "session.moved").then(|| native_location(&event["data"]["location"])).flatten();
-    if resolved.is_none() && destination == Some(CachedLocation::ForeignWorkspace) {
-        resolved = destination.clone();
-    }
     if resolved.is_none()
-        && destination.is_none()
         && let Some(session) = session
     {
         match resolve_session_location(app, &endpoint, session).await {
             SessionLocationLookup::Found(loc) => {
-                if kind != "session.deleted" && !kind.starts_with("form.") {
+                if kind != "session.deleted" {
                     routes.learn(generation, session, loc.clone());
                 }
                 if let Some(fid) = form {
-                    routes.learn_form(generation, kind, fid, session, loc.clone());
+                    routes.learn_form(generation, kind, fid, loc.clone());
                 }
                 resolved = Some(loc);
             }
@@ -206,7 +216,7 @@ pub(super) async fn deliver(
         && let Some(destination) = event["data"]["location"]["directory"]
             .as_str()
             .filter(|_| event["data"]["location"].get("workspaceID").is_none())
-            .map(Arc::from)
+            .map(str::to_owned)
     {
         loop {
             if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
@@ -214,30 +224,26 @@ pub(super) async fn deliver(
             }
             let rev = crate::worktrees::event_inventory_revision(app, workspace.id);
             let mut lookup_failed = false;
-            let source = match directory.clone() {
+            let source = match directory.as_deref() {
                 Some(dir) if !foreign_workspace && event["location"].get("workspaceID").is_none() => {
-                    match routes.placements.get(app, &workspace, &endpoint, dir, false, app_generation, rev).await {
-                        Some(Placement::Owned) => true,
-                        Some(Placement::Unavailable) | None => {
+                    match check_event_ownership(app, &workspace, &endpoint, dir).await {
+                        crate::worktrees::EventOwnership::Owned => true,
+                        crate::worktrees::EventOwnership::NotOwned => false,
+                        crate::worktrees::EventOwnership::Unavailable => {
                             lookup_failed = true;
                             false
                         }
-                        _ => false,
                     }
                 }
                 _ => false,
             };
-            let owns_destination = match routes
-                .placements
-                .get(app, &workspace, &endpoint, Arc::clone(&destination), false, app_generation, rev)
-                .await
-            {
-                Some(Placement::Owned) => true,
-                Some(Placement::Unavailable) | None => {
+            let owns_destination = match check_event_ownership(app, &workspace, &endpoint, &destination).await {
+                crate::worktrees::EventOwnership::Owned => true,
+                crate::worktrees::EventOwnership::NotOwned => false,
+                crate::worktrees::EventOwnership::Unavailable => {
                     lookup_failed = true;
                     false
                 }
-                _ => false,
             };
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
@@ -245,7 +251,7 @@ pub(super) async fn deliver(
             if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
                 break;
             }
-            {
+            let send = {
                 let store = app.inner.lock().unwrap();
                 if store.status != "connected"
                     || store.generation != app_generation
@@ -272,8 +278,9 @@ pub(super) async fn deliver(
                     app.emit(envelope);
                     delivered = true;
                 }
-            }
-            if lookup_failed {
+                send
+            };
+            if !send && lookup_failed {
                 routes.request_routing_resync(app, workspace.id, app_generation);
             }
             break;
@@ -289,30 +296,61 @@ pub(super) async fn deliver(
             let rev = crate::worktrees::event_inventory_revision(app, workspace.id);
             let mut inbox_proof = None;
             let mut lookup_failed = false;
-            let owned = if let Some(dir) = directory.clone() {
-                match routes.placements.get(app, &workspace, &endpoint, dir.clone(), inbox, app_generation, rev).await {
-                    Some(Placement::Owned) => true,
-                    Some(Placement::Inbox(proof)) => {
-                        inbox_proof = Some((proof, dir));
-                        true
-                    }
-                    Some(placement) => {
-                        lookup_failed = matches!(placement, Placement::Unavailable);
-                        if receipt_event {
-                            match routes.placements.owns_loaded(app, &workspace, &endpoint, &dir).await {
-                                Some(owned) => owned,
-                                None => {
-                                    lookup_failed = true;
-                                    false
+            let owned = if let Some(dir) = directory.as_deref() {
+                if inbox {
+                    let resolved = {
+                        let scope = app.scope.clone();
+                        let dir = directory.clone().unwrap();
+                        tokio::task::spawn_blocking(move || {
+                            let physical = crate::files::paths::canonical(&scope, &*dir)?;
+                            // Use `directory_identity` (stat-only on Unix) so a replaced FIFO
+                            // never blocks a worker thread on open().
+                            let identity = crate::files::directory_identity(&physical).ok()?;
+                            Some((physical, identity))
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    };
+                    if let Some((physical, identity)) = resolved {
+                        let mut proof =
+                            crate::worktrees::ownership::capture_event_directory(app, &workspace, &endpoint, &physical)
+                                .await;
+                        if proof.is_none() && app.native.current(&endpoint) {
+                            match check_event_ownership(app, &workspace, &endpoint, dir).await {
+                                crate::worktrees::EventOwnership::Owned => {
+                                    proof = crate::worktrees::ownership::capture_event_directory(
+                                        app, &workspace, &endpoint, &physical,
+                                    )
+                                    .await;
                                 }
+                                crate::worktrees::EventOwnership::Unavailable => {
+                                    lookup_failed = true;
+                                }
+                                crate::worktrees::EventOwnership::NotOwned => {}
                             }
+                        }
+                        if let Some(proof) = proof {
+                            inbox_proof = Some((physical, identity, proof));
+                            true
                         } else {
                             false
                         }
-                    }
-                    None => {
-                        lookup_failed = true;
+                    } else {
                         false
+                    }
+                } else {
+                    match check_event_ownership(app, &workspace, &endpoint, dir).await {
+                        crate::worktrees::EventOwnership::Owned => true,
+                        crate::worktrees::EventOwnership::NotOwned => {
+                            receipt_event
+                                && crate::worktrees::ownership::owns_loaded(app, &workspace, &endpoint, dir).await
+                        }
+                        crate::worktrees::EventOwnership::Unavailable => {
+                            lookup_failed = true;
+                            receipt_event
+                                && crate::worktrees::ownership::owns_loaded(app, &workspace, &endpoint, dir).await
+                        }
                     }
                 }
             } else {
@@ -334,8 +372,16 @@ pub(super) async fn deliver(
                 break;
             }
             if inbox {
-                let Some((proof, dir)) = inbox_proof else { break };
-                let still_live = proof.live(&routes.placements, app, dir).await;
+                let Some((physical, identity, proof)) = inbox_proof else { break };
+                let scope = app.scope.clone();
+                let Some(dir) = directory.clone() else { break };
+                let still_live = tokio::task::spawn_blocking(move || {
+                    crate::files::paths::canonical(&scope, &*dir).as_ref() == Some(&physical)
+                        && crate::files::directory_identity(&physical).ok().as_ref() == Some(&identity)
+                        && proof.live(&physical)
+                })
+                .await
+                .unwrap_or(false);
                 if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                     continue;
                 }
@@ -346,6 +392,7 @@ pub(super) async fn deliver(
                     if !still_live
                         && crate::sessions::permission_mode::workspace_current(app, &workspace)
                         && app.native.current(&endpoint)
+                        && session_id.as_deref().is_some_and(|sid| routes.held.lock().unwrap().has(sid, workspace.id))
                     {
                         routes.request_routing_resync(app, workspace.id, app_generation);
                     }

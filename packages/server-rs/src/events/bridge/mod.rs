@@ -3,7 +3,6 @@
 //! `InstanceEventQueue` does, with its budget and the reference's session location cache.
 mod delivery;
 mod lanes;
-mod ownership;
 mod routes;
 #[cfg(test)]
 mod tests;
@@ -240,7 +239,6 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     Err(_) => break,
                 };
                 let Some(Ok(event)) = next else { break };
-                tokio::task::consume_budget().await;
                 if event["type"].as_str().is_none() {
                     break;
                 }
@@ -298,23 +296,24 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
                 }
+                observe_native_placement_change(&app, &event);
                 if kind == "session.deleted"
                     && let Some(id) = event["data"]["sessionID"].as_str()
                 {
                     lanes.receipts.retire(id);
                 }
                 const SDK_FRAME_UNITS: usize = 16 * 1024 * 1024;
-                let key = lane(&event);
                 let wire = event.to_string();
                 let mut bytes = wire.len().max(value_bytes(&event));
-                if bytes > ROUTING_BYTES
-                    || (wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS)
-                {
+                if bytes > ROUTING_BYTES {
+                    break;
+                }
+                if wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS {
                     drop(wire);
+                    // Matches TS `native-event-stream.ts:30-38`: an oversized upstream SSE event
+                    // fails the stream and invalidates the shared connection (`keep_connection = false`).
                     let Some(files) = crate::sessions::user_files::projected_inbox_files(&event) else {
-                        observe_native_placement_change(&app, &event);
-                        lanes.reject_root(&app, &routes, &key, generation, app_generation);
-                        continue;
+                        break;
                     };
                     event["data"]["item"]["payload"]["files"] = files;
                     let projected = event.to_string();
@@ -322,10 +321,10 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     if bytes > ROUTING_BYTES
                         || (projected.len() > SDK_FRAME_UNITS && projected.encode_utf16().count() > SDK_FRAME_UNITS)
                     {
-                        lanes.reject_root(&app, &routes, &key, generation, app_generation);
-                        continue;
+                        break;
                     }
                 }
+                let key = lane(&event);
                 lanes.enqueue_root(
                     &app,
                     &routes,

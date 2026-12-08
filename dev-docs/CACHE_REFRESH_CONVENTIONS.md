@@ -157,38 +157,33 @@ In `packages/server-rs/src/events/bridge/`, `mod.rs` reads the shared OpenCode
 feed, `lanes.rs` feeds FIFO routing and delivery queues, `routes.rs` tracks
 session placement and recipients, and `delivery.rs` applies ownership before
 publication. Per-session order includes moves and deletions. Other events
-use a PTY, Shell, Form, or location lane. `server.connected` is relayed with a `daemon` field: an
-opaque token held only for the current source by the relay, issued randomly
-per source, stable across verified same-source reconnects, rotated when the
-source is replaced (the superseded credential-bearing key is dropped with it)
-and released when the relay disposes; it is absent from an unattributed
-stream. The UI gates reconnect transcript continuity on a matching token and
-keeps a hard reset otherwise. `ownership.rs` shares in-flight ownership
-checks per recipient and resolved directory. A flight leaves the table before
-sharing its result with existing waiters. The ownership deadline is 30 s
-and path resolution and ownership checks share a 128-permit budget.
-Locationless session events use the ordered feed's bounded placement cache;
-moves, deletion, ingress gaps and reconnects revoke that placement.
-Inbox events also check their physical directory identity and proof before delivery. Ingestion-time worktree
-invalidation and local inventory changes fence pending ownership checks;
-stopped/reopened workspaces and disconnected stream generations cannot publish
-late work. The Rust bridge bounds its queues to 2,048 retained jobs, 256 waiting
-jobs per lane, 32 MiB of retained payloads and 60 s per job including queue wait.
+use a PTY, Shell, Form, or location lane.
+
+The relay adds a source-scoped `data.daemon` token to `server.connected`.
+The Rust client treats `server.connected` as a refresh hint for the active
+transcript and inbox. It maps `instance.eventStatus` to upstream availability in
+`crates/codenomad-client/src/stream/sessions.rs`. In `recovery/transport.rs`, a
+gap invalidates in-flight history and inbox reads; availability resumes
+reconciliation against authoritative state.
+
+Locationless session events use the bounded two-second idle placement cache.
+Moves, deletions, ingress gaps and reconnects revoke the relevant placement.
+Delivery checks ownership for each event, including physical directory identity
+and proof checks for inbox payloads. Worktree changes fence pending delivery
+through inventory revisions. Routing budgets are 2,048 retained jobs, 32 MiB
+of payloads and 60 s per job including queue wait.
 A refusal or timeout records a gap, then sends the usual error/connected pair
 to the delivery recipient. A gap before fanout invalidates the lane's cached
 location and resynchronizes open workspaces because recipients are unresolved.
-The shared upstream stream and unaffected queues keep running.
+The affected workspace rescans pending permission receipts. The shared upstream
+stream and unaffected queues keep running.
 
 ### UI event stream liveness
 
-`lib/server-events.ts` restarts the shared UI event stream once a connected
-stream has carried no batch, open or ping for 45 s (`lib/stream-staleness.ts`,
-checked every 15 s, once per silent episode); an `online` event or the page
-becoming visible restarts it as soon as that threshold has elapsed. Each
-connection attempt starts its own threshold. The restart takes the ordinary
-reconnect path, so the reconnect refresh reconciles state. The server pings
-every 15 s (`server/routes/events.ts`): keep the threshold at several ping
-intervals.
+The Rust backend pings every 15 s and closes a subscriber that has sent no pong
+for 45 s (`packages/server-rs/src/events/mod.rs`). The Rust client uses the
+45-second watchdog in `crates/codenomad-client/src/stream/staleness.rs` to
+recover from stalled SSE handshakes, reads and pongs through its reconnect path.
 
 ## Initial session hydration
 

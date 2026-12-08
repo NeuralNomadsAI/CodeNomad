@@ -1,6 +1,10 @@
+mod gaps;
 mod routing;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -49,8 +53,6 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
     assert_eq!(routes.location(gen0, "session.execution.started", Some("ses_a"), &json!({})), None);
     assert_eq!(routes.location(gen0, "session.text.delta", Some("ses_a"), &at("/w")), dir("/w"));
     assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/w"));
-    let created = json!({"data":{"location":{"directory":"/new"}}});
-    assert_eq!(routes.location(gen0, "session.created", Some("ses_new"), &created), dir("/new"));
     let scoped = json!({"location":{"directory":"/remote","workspaceID":"x"}});
     assert_eq!(
         routes.location(gen0, "session.text.delta", Some("ses_b"), &scoped),
@@ -67,13 +69,9 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
         None,
         "a move forgets the location"
     );
-    let moved = json!({"location":{"directory":"/w"},"data":{"location":{"directory":"/v"}}});
-    assert_eq!(routes.location(gen0, "session.moved", Some("ses_a"), &moved), dir("/w"));
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/v"));
-    routes.forget_lane("session:ses_a", gen0);
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), None);
     routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/v"));
+    routes.locations.lock().unwrap().1.sessions.get_mut("ses_a").unwrap().0 = Instant::now() - Duration::from_millis(1);
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), None, "expired after 2 s");
     let gen1 = routes.reset_locations();
     routes.learn(gen0, "ses_a", CachedLocation::Directory("/stale".to_owned()));
     assert_eq!(
@@ -187,7 +185,7 @@ fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
     assert_eq!(lane(&json!({"type":"form.replied","data":{"id":"frm-1"}})), "form:frm-1");
 
     // Reconnect resets all entity caches; cap at 1024 without TTL and refresh order on re-insert.
-    let mut bounded = EntityLocations::<ENTITY_LOCATION_LIMIT>::default();
+    let mut bounded = EntityLocations::default();
     for i in 0..ENTITY_LOCATION_LIMIT {
         bounded.insert(&format!("sh-{i}"), CachedLocation::Directory("/repo".into()));
     }
@@ -214,50 +212,6 @@ fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
         None,
         "reset_locations clears pty/shell/form caches"
     );
-}
-
-#[test]
-fn locationless_form_replies_do_not_restore_a_stale_session_directory() {
-    let routes = Routes::default();
-    let generation = routes.reset_locations();
-    let session = Some("ses_move");
-    let old = CachedLocation::Directory("/old".into());
-    let new = CachedLocation::Directory("/new".into());
-    let reply = |id: &str| json!({"data":{"id":id,"sessionID":"ses_move"}});
-
-    routes.learn_form(generation, "form.created", "frm_old", "ses_move", old.clone());
-    routes.learn(generation, "ses_move", new.clone());
-    assert_eq!(routes.location(generation, "form.replied", session, &reply("frm_old")), Some(old.clone()));
-    assert_eq!(routes.location(generation, "session.text.delta", session, &json!({})), Some(new.clone()));
-
-    routes.learn_form(generation, "form.created", "frm_move", "ses_move", old.clone());
-    routes.learn_form(generation, "form.created", "frm_other", "ses_other", old.clone());
-    routes.location(generation, "session.moved", session, &json!({"data":{"location":{"directory":"/new"}}}));
-    assert_eq!(routes.location(generation, "form.replied", session, &reply("frm_move")), Some(new.clone()));
-    assert_eq!(
-        routes.location(
-            generation,
-            "form.cancelled",
-            session,
-            &json!({"location":{"directory":"/old"},"data":{"id":"frm_late","sessionID":"ses_move"}}),
-        ),
-        Some(old.clone())
-    );
-    assert_eq!(routes.location(generation, "session.text.delta", session, &json!({})), Some(new));
-    assert_eq!(
-        routes.location(generation, "form.replied", Some("ses_other"), &json!({"data":{"id":"frm_other"}})),
-        Some(old)
-    );
-}
-
-#[test]
-fn locationless_deletion_retires_known_placement() {
-    let routes = Routes::default();
-    let generation = routes.reset_locations();
-    let location = CachedLocation::Directory("/owned".into());
-    routes.learn(generation, "ses_deleted", location);
-    assert_eq!(routes.location(generation, "session.deleted", Some("ses_deleted"), &json!({})), None);
-    assert_eq!(routes.location(generation, "session.text.delta", Some("ses_deleted"), &json!({})), None);
 }
 
 #[test]
