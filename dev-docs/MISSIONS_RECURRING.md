@@ -32,6 +32,9 @@ omitted. With a coordinator ID,
 configuration normalization returns `calendar-input-invalid` before the
 Automation mapper. The same normalization error applies when the coordinator
 is named as a followed conversation or a `conversation-message` event source.
+The HTTP route returns 422 for `calendar-unsupported` and 400 for
+`calendar-input-invalid`. `mission.program` returns these codes as `refused`
+in its result, with a `reason` for `calendar-unsupported`.
 The [Rune scheduling editor](../packages/rune-app/src/missions/calendars/editor.rs)
 uses its retained-policy view for saved criteria outside the editable card
 format and refuses Save while `retained_opaque` is set.

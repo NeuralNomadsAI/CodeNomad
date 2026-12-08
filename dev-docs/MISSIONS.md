@@ -248,10 +248,11 @@ Mission and require exactly one proven owning backend. Invalid stored data
 returns `mission-preferences-invalid`. Copy the chosen fields explicitly when
 creating a Mission.
 
-Configuration and preference mutations require the raw-field `expectation`
-returned by `mission.settings` with `action: "read"`, including resets that
-repair invalid data. It is the SHA-256 of the UTF-16LE JSON envelope containing
-field presence and the raw value. A write rechecks that field against the
+For configuration and preference fields, `mission.settings` with
+`action: "read"` returns `present`, `valid` and the raw-field `expectation`
+even when the stored field is invalid. Use that expectation for writes,
+including resets and repairs. It is the SHA-256 of the UTF-16LE JSON envelope
+containing field presence and the raw value. A write rechecks that field against the
 authoritative write base and preserves siblings. A stale expectation or an
 intervening change to that field returns a definite `settings-conflict`
 refusal. Configuration save and delete require a valid library; reset can
