@@ -40,7 +40,7 @@ pub(in crate::previews) fn fake(target: Url, mode: &'static str) -> Tunnel {
     fixture(target, mode, None)
 }
 
-fn fixture(target: Url, mode: &'static str, address: Option<std::net::SocketAddr>) -> Tunnel {
+pub(in crate::previews) fn fixture(target: Url, mode: &'static str, address: Option<std::net::SocketAddr>) -> Tunnel {
     Tunnel::spawn("fixture".to_owned(), target, move |_| {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args(["--ignored", "--exact", "previews::ssh::tests::openssh_fixture_child", "--nocapture"]);

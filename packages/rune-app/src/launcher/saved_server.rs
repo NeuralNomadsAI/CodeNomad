@@ -282,12 +282,13 @@ pub(super) fn connect(l: &mut Launcher) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn can_request_access(l: &Launcher) -> bool {
-    l.saved_server.as_ref().is_some_and(|s| {
-        s.allow_secrets
-            && s.profile.ssh.is_none()
-            && !s.profile.skip_tls_verify
-            && codenomad_client::device_approval::https_origin(&s.profile.base_url).is_some()
-    })
+    l.error != Some(ServerError::PinMismatch.error_key())
+        && l.saved_server.as_ref().is_some_and(|s| {
+            s.allow_secrets
+                && s.profile.ssh.is_none()
+                && !s.profile.skip_tls_verify
+                && codenomad_client::device_approval::https_origin(&s.profile.base_url).is_some()
+        })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -319,6 +320,9 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
         l.error = Some(ServerError::SecretEntryForbidden.error_key());
         return;
     }
+    if pairing.is_empty() && l.error == Some(ServerError::PinMismatch.error_key()) {
+        return;
+    }
     let expected_server = l
         .server_id
         .clone()
@@ -335,6 +339,7 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
         let pairing = if let Some(access) = access {
             match super::access_request::saved_link(
                 &profile.base_url,
+                profile.tls_pin.clone(),
                 access,
                 &wake,
                 #[cfg(all(test, feature = "test-support"))]
@@ -372,7 +377,8 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
             Err(error) => {
                 return Ok(Reply::ConnectFailed {
                     error: error.error_key(),
-                    password_required: error == ServerError::Auth,
+                    password_required: !pairing.is_empty()
+                        || matches!(error, ServerError::Auth | ServerError::PinMismatch),
                     clear_saved_pairing: false,
                 });
             }

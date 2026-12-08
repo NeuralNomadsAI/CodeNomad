@@ -17,7 +17,9 @@ use super::{
     deny, enabled,
     endpoints::{endpoint_error, ssh_failure},
     guard, id_ok, proof, refused, sound_proof, ssh,
-    upstream::{auth_status, control_request, settle_reused_connection, verified_destination, verify_forward},
+    upstream::{
+        auth_status, control_request, settle_reused_connection, transport_failure, verified_destination, verify_forward,
+    },
 };
 use crate::{Shared, auth::Principal};
 
@@ -152,9 +154,9 @@ pub(super) async fn business(
             }
         }
         let send = async {
-            let client = g.credential_client(&app, false).await.ok()?;
+            let client = g.credential_client(&app, false).await?;
             if !g.current(&app) || principal.is_cancelled() {
-                return None;
+                return Err(ssh::Error::Network);
             }
             let mut request = client
                 .request(Method::GET, target)
@@ -170,14 +172,15 @@ pub(super) async fn business(
             if matches!(credential.secret, Secret::Device { .. }) {
                 request = request.header("x-codenomad-server-request", "1");
             }
-            request.send().await.ok()
+            request.send().await.map_err(transport_failure)
         };
         let response = tokio::select! {
             biased;
             _ = principal.cancelled() => return deny(),
             _ = g.signal.cancelled() => return refused(),
             result = tokio::time::timeout(Duration::from_secs(15), send) => match result {
-                Ok(Some(res)) if g.current(&app) => res,
+                Ok(Ok(res)) if g.current(&app) => res,
+                Ok(Err(ssh::Error::PinMismatch)) => return ssh_failure(ssh::Error::PinMismatch),
                 _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
             },
         };
@@ -202,9 +205,9 @@ pub(super) async fn business(
     let (parts, body) = req.into_parts();
     let method = parts.method;
     let call = async {
-        let client = g.credential_client(&app, false).await.ok()?;
+        let client = g.credential_client(&app, false).await?;
         if !g.current(&app) || principal.is_cancelled() {
-            return None;
+            return Err(ssh::Error::Network);
         }
         let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, &g.server);
         for name in [
@@ -245,14 +248,15 @@ pub(super) async fn business(
         if !matches!(method, Method::GET | Method::HEAD) {
             request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
         }
-        request.send().await.ok()
+        request.send().await.map_err(transport_failure)
     };
     let response = tokio::select! {
         biased;
         _ = principal.cancelled() => return deny(),
         _ = g.signal.cancelled() => return refused(),
         result = tokio::time::timeout(Duration::from_secs(30), call) => match result {
-            Ok(Some(res)) if g.current(&app) => res,
+            Ok(Ok(res)) if g.current(&app) => res,
+            Ok(Err(ssh::Error::PinMismatch)) => return ssh_failure(ssh::Error::PinMismatch),
             _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
         },
     };

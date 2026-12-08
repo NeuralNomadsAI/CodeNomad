@@ -40,12 +40,12 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) de buna dahildir. Önce cihazın kullanacağı adres için [güvenilir TLS ayarlayın](remote-access.md#tls).
+Tünel kapalıyken cihazları yerel ağ veya Tailscale üzerinden doğrudan eşleştirebilirsiniz. Bağlantıyı Rune’a yapıştırın veya Android’de Rune ile eşleştirme QR kodunu tarayın. Rune, oluşturulan sertifikayı bağlantıdan doğrular. Sertifika değişirse yeni bir bağlantıyla tekrar eşleştirin. Kayıtlı sunucuyu **Gözat** bölümünde seçip bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırın. Sabitlenmiş sertifikayla web önizlemeleri ve gömülü SideCars kullanılamaz. Tarayıcılar sertifikaya güvenmiyorsa uyarı gösterir. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) [güvenilir TLS](remote-access.md#tls) kullanır.
 
 Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı ana makine adları kullanın. Aynı ana makine adının tüm bağlantı noktaları çerezleri paylaşır; başka bir bağlantı noktasında eşleştirme yapmak tarayıcının önceki eşleştirme çerezini değiştirir.
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
-2. **Doğrudan HTTPS eşleştirme** altında, sertifikanın kapsadığı adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
+2. **Doğrudan HTTPS eşleştirme** altında, adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
 3. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya bağlantıyı hedef cihazda açın.
 
 Bağlantı aynı beş dakika ve tek kullanım kurallarına uyar ve kullanılmayan bağlantının yerini alır; tekrarlanan yanlış kodlar sınırlandırılır.
