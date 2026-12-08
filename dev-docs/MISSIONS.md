@@ -150,11 +150,13 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   and the original creation metadata.
 
 The backend holds up to 128 creation outcomes. Terminal entries are evictable;
-unsettled entries retain their physical permit for reconciliation. The original
-request and input digest distinguish a retry from a new submission. Receipt
-reads release the permit after exact creation evidence and a matching retained
-attempt. Recovery of a Supervised permission block reads native evidence
-separately and preserves the native rules.
+unsettled entries retain their physical permit for reconciliation. While an
+attempt is retained, an identical Create POST returns HTTP 409
+`creation-uncertain`, even after success, unless it was definitively rejected.
+A changed payload under the same request ID returns HTTP 409 `creation-conflict`.
+Use the receipt GET to recover the result. It releases the permit after exact
+creation evidence and a matching retained attempt. Recovery of a Supervised
+permission block reads native evidence separately and preserves the native rules.
 
 Preparation looks for the original author and request across maps, saved
 preparation bindings, documents and tombstones; multiple matches are a conflict.
@@ -183,11 +185,13 @@ default model. On an attached coordinator, explicit `{}` preserves the current
 selection. An omitted coordinator slot can inherit an agent or model from
 preferences; the plugin tries to apply the resolved selectors and leaves fields
 absent from that resolved slot unconstrained.
-Compare fills a missing judge model from the known coordinator model. Saved
-selection records the requested profiles, task mode and origins (`explicit`,
-`preference` or `opencode-default`). Actual execution is established by native
-profile/admission evidence. Rune keeps a saved model selected and labels it
-**Unavailable** when it is absent from the usable catalog.
+Compare fills a missing judge model from the known coordinator model. Agent
+creation records the requested profiles, task mode and origins (`explicit`,
+`preference` or `opencode-default`) in `creationDefaults`. Rune's HTTP Create
+forwards profiles and task mode without `creationDefaults`. Actual execution is
+established by native profile/admission evidence. The Settings model picker
+keeps a saved model selected and labels it **Unavailable** when absent from the
+usable catalog. The creation form shows the model name or `provider/model`.
 An explicit or preferred Compare judge slot retains its origin when it
 inherits only the model; an absent judge slot takes the coordinator's origin.
 Task mode resolves explicit selection, playbook preference, global preference,
@@ -266,9 +270,11 @@ time before calling the plugin. Rust checks caller placement separately. The
 a positive callback verification before reading receipts or applying the command.
 Rust verifies the signature and fresh caller scope on that callback.
 `control` offers Play/Resume, graceful Pause, immediate Interrupt, terminal Stop,
-coordinator or report recovery, and a briefing request. `configure` edits objective
-and notes. If `mission.delete` omits `deleteManagedSessions`, Rust first reads
-the original receipt and uses its option when present. Otherwise it reads the
+coordinator or report recovery, and `request-update` for a briefing. That
+action takes an optional `language` (default `en`). Rust sends one steer input
+with a message ID derived from the Mission and request ID. `configure` edits
+objective and notes. If `mission.delete` omits `deleteManagedSessions`, Rust
+first reads the original receipt and uses its option when present. Otherwise it reads the
 owning profile's `missionDeleteSessions` preference, defaulting to false when
 unset. Rust inserts the resolved option before fingerprinting the request.
 
@@ -375,8 +381,9 @@ intact, and retirement preserves admitted work and late results.
 OpenCode depth is a native capability. [`subagent_depth/`](../packages/server-rs/src/subagent_depth/)
 validates the runtime's integer schema, follows the highest-priority effective
 `experimental` object, and compares the original project config before a JSONC
-edit. An override adds a marked General nesting allowance where the winning
-agent rules can carry it. This project allowance can override General's
+edit. If `opencode.json` and `opencode.jsonc` coexist in one configuration
+layer, a depth edit returns HTTP 409. An override adds a marked General
+nesting allowance where the winning agent rules can carry it. This project allowance can override General's
 subagent restrictions from other configuration files. OpenCode still blocks
 nesting at depth 1. Inherit removes marked, unchanged allowances and can
 repair a redundant empty project block. When the winning legacy General block
@@ -1019,8 +1026,11 @@ one-time deletion.
 
 The Automation's fixed Code Mode program calls `codenomad.mission_calendar_run`
 from its carrier. The [tool](../packages/opencode-plugins/src/opencode/missions/mission-calendar-tool.ts)
-checks the carrier marker and Automation run message ID and reaches its own
-OpenCode process through the current authenticated registration. The
+checks the carrier marker and the run message ID `msg_<automationID>_<run>`.
+It reaches its own OpenCode process through the current authenticated registration.
+When the runner creates a launch, it uses request ID `calendar_<automationID>_<run>`.
+The shared slot key is `codenomad-missions/calendar-v1/<projectToken>/<calendar>`;
+the Automation ID replaces `<calendar>` when none is supplied. The
 [runner](../packages/opencode-plugins/src/missions/calendar-run.ts) saves
 current Mission, coordinator, checkpoints and 20 past launch outcomes in the
 shared calendar slot. On a new run, an active launch with no recorded outcome

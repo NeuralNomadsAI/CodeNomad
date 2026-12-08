@@ -18,8 +18,11 @@ Executors that use `route()` require an active route. Project reads via
 `delete` tools call the owning backend bridge directly and use its admission
 checks. The
 [native goal watchdog](../packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts)
-reconciles an opted-in coordinator's `/goal` across service restart. When the
-goal runtime is available, Missions activation calls `reconcileProject(true)`
+reconciles an opted-in coordinator's `/goal` across service restart. The
+watchdog calls `codenomad.mission_goal_reconcile` every minute in
+`ses_cn_goal_<projectToken>`. The tool requires that carrier session and native
+unattended context. When the goal runtime is available, Missions activation
+calls `reconcileProject(true)`
 to include opted-in Missions without a saved goal record. Mission identity
 and goal lifecycle remain separate records.
 
