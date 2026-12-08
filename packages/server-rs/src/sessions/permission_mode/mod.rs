@@ -7,7 +7,7 @@ pub(crate) use routes::workspace_current;
 
 use crate::{
     App, Error, Workspace, error,
-    opencode::{self, Endpoint},
+    opencode::{self, Endpoint, proof_read, proof_read::ProofReadBudget},
     settings::Settings,
 };
 use axum::{
@@ -117,18 +117,13 @@ fn remember(settings: &Settings, key: &str, base: Option<&Value>, next: Option<V
     Ok(())
 }
 
-async fn config(app: &App, endpoint: &Arc<Endpoint>, dir: &str) -> Result<Vec<Rule>, Error> {
-    let response = app
-        .native
-        .client
-        .get(endpoint.url.join("/api/config").map_err(|_| unavailable())?)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", dir)])
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|_| unavailable())?;
-    let entries = opencode::read_json(response.error_for_status().map_err(|_| unavailable())?, 16 * 1024 * 1024)
+async fn config(app: &App, endpoint: &Arc<Endpoint>, dir: &str, budget: &ProofReadBudget) -> Result<Vec<Rule>, Error> {
+    let mut url = endpoint.url.join("/api/config").map_err(|_| unavailable())?;
+    url.query_pairs_mut().append_pair("location[directory]", dir);
+    let entries = budget
+        .get(&app.native, endpoint, url, |response| async {
+            proof_read::read_json(response.error_for_status()?, 16 * 1024 * 1024).await
+        })
         .await
         .map_err(|_| unavailable())?;
     if !current(app, endpoint) {
@@ -148,7 +143,9 @@ pub(crate) async fn new_root(
     match ui.get("settings").and_then(|s| s.get("newConversationPermissions")) {
         None => Ok(None),
         Some(mode) if mode == "autonomous" => Ok(None),
-        Some(mode) if mode == "supervised" && supported => Ok(Some(json!(config(app, endpoint, dir).await?))),
+        Some(mode) if mode == "supervised" && supported => {
+            Ok(Some(json!(config(app, endpoint, dir, &ProofReadBudget::new()).await?)))
+        }
         _ => Err(unavailable()),
     }
 }
@@ -241,17 +238,32 @@ struct Target<'a> {
     endpoint: &'a Arc<Endpoint>,
     session: &'a Value,
     authority: &'a (dyn Fn() -> bool + Sync),
+    budget: &'a ProofReadBudget,
+    dispatched: Option<&'a tokio_util::sync::CancellationToken>,
 }
 
+const PATCH_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl Target<'_> {
+    fn patch_dispatched(&self) -> bool {
+        self.dispatched.is_some_and(|dispatched| dispatched.is_cancelled())
+    }
+
     fn check(&self) -> Result<(), Error> {
+        if !self.patch_dispatched() && tokio::time::Instant::now() >= self.budget.deadline {
+            return Err(unavailable());
+        }
         if current(self.app, self.endpoint) && (self.authority)() { Ok(()) } else { Err(conflict()) }
     }
 
     async fn read(&self) -> Result<Vec<Rule>, Error> {
         self.check()?;
         let id = self.session["id"].as_str().ok_or_else(unavailable)?;
-        let latest = opencode::session_record_at(self.app, self.endpoint, id).await?;
+        let latest = if self.patch_dispatched() {
+            opencode::session_record_with_timeout_at(self.app, self.endpoint, id, PATCH_TIMEOUT).await?
+        } else {
+            opencode::session_record_before(self.app, self.endpoint, id, self.budget).await?
+        };
         self.check()?;
         if !["id", "projectID", "location", "parentID", "fork"].iter().all(|k| latest[k] == self.session[k])
             || latest["time"]["created"] != self.session["time"]["created"]
@@ -277,16 +289,24 @@ impl Target<'_> {
         self.check()?;
         let mut url = self.endpoint.url.clone();
         url.path_segments_mut().map_err(|_| unavailable())?.clear().extend(["api", "session", id]);
-        let response = self
+        let remaining = self.budget.deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(unavailable());
+        }
+        let timeout = if self.dispatched.is_some() { PATCH_TIMEOUT } else { PATCH_TIMEOUT.min(remaining) };
+        let patch = self
             .app
             .native
             .client
             .request(Method::PATCH, url)
             .basic_auth("opencode", Some(&self.endpoint.password))
             .json(&json!({"permissions":updated}))
-            .timeout(Duration::from_secs(10))
-            .send()
-            .await;
+            .timeout(timeout);
+        self.check()?;
+        if let Some(dispatched) = self.dispatched {
+            dispatched.cancel();
+        }
+        let response = patch.send().await;
         // A lost response may still have updated the array. Never repeat the
         // write from this request; exact readback is the only success proof.
         if self.read().await? == updated {
@@ -307,12 +327,23 @@ pub(crate) async fn refresh_before_send(
     session: &Value,
     authority: impl Fn() -> bool + Sync,
 ) -> Result<(), Error> {
+    refresh_before_send_with_budget(app, endpoint, session, &ProofReadBudget::new(), authority).await
+}
+
+pub(crate) async fn refresh_before_send_with_budget(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    session: &Value,
+    budget: &ProofReadBudget,
+    authority: impl Fn() -> bool + Sync,
+) -> Result<(), Error> {
     let initial = rules::parse(&session["permissions"]).map_err(|_| unavailable())?;
     if !maybe_supervised(&initial) {
         return Ok(());
     }
-    let _lock = session_lock(session["id"].as_str().ok_or_else(unavailable)?).await;
-    let target = Target { app, endpoint, session, authority: &authority };
+    let lock = session_lock(session["id"].as_str().ok_or_else(unavailable)?);
+    let _lock = tokio::time::timeout_at(budget.deadline, lock).await.map_err(|_| unavailable())?;
+    let target = Target { app, endpoint, session, authority: &authority, budget, dispatched: None };
     let key = key(session)?;
     let prior = saved(&app.settings, &key)?;
     let blocks = Blocks::read(prior.as_ref())?;
@@ -341,7 +372,7 @@ async fn refresh_block(
     let Ok(Some((i, len))) = blocks.span(&original) else { return Ok(()) };
     let known = &original[i..i + len];
     let dir = directory(session).ok_or_else(unavailable)?;
-    let mut replacement = config(app, endpoint, dir).await?;
+    let mut replacement = config(app, endpoint, dir, target.budget).await?;
     if add_only {
         replacement.retain(|r| r.deny() && !known.contains(r));
         replacement.splice(..0, known.iter().cloned());
@@ -452,7 +483,8 @@ async fn mode_locked(target: &Target<'_>, requested: Option<routes::Mode>) -> Re
             if !matches!(span, Ok(None)) {
                 return Ok(Supervised);
             }
-            let mut block = config(target.app, target.endpoint, directory(session).ok_or_else(unavailable)?).await?;
+            let mut block =
+                config(target.app, target.endpoint, directory(session).ok_or_else(unavailable)?, target.budget).await?;
             if !fork && rules::positions(&original, &block).next().is_some() {
                 return Err(conflict());
             }

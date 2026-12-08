@@ -13,7 +13,7 @@ use super::guards::{
     is_mcp_toggle, is_workspace_location_mutation, marker, one_location, same_directory, same_target, schedule_input,
 };
 use crate::missions::human_answer;
-use crate::opencode::{Endpoint, controls, upstream_error};
+use crate::opencode::{Endpoint, controls, proof_read::ProofReadBudget, upstream_error};
 use crate::worktrees::ownership::DirectoryAuthority;
 use crate::{Error, Shared, Workspace, error, not_found, unavailable};
 
@@ -48,9 +48,16 @@ pub(super) struct InputRecheck<'a> {
     pub actual: &'a Option<Value>,
     pub initial_identity: &'a Option<(PathBuf, PathBuf, String)>,
     pub input_checkout: &'a Option<crate::worktrees::ownership::DirectoryProof>,
+    pub proof_budget: &'a ProofReadBudget,
 }
 
 impl InputRecheck<'_> {
+    pub(super) async fn prompt_proof<T>(&self, proof: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+        tokio::time::timeout_at(self.proof_budget.deadline, proof)
+            .await
+            .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
+    }
+
     fn location_live(&self) -> bool {
         *self.initial_identity == directory_identity(&self.app.scope, self.native_directory, self.message_list)
             && self
@@ -64,16 +71,20 @@ impl InputRecheck<'_> {
     pub(super) async fn verify(&self) -> Result<(Value, crate::worktrees::ownership::DirectoryProof), Error> {
         let (_, physical, _) = self.initial_identity.as_ref().ok_or_else(foreign)?;
         let admitted = self.input_checkout.as_ref().ok_or_else(foreign)?;
-        let current =
-            crate::worktrees::ownership::capture_directory_with_refresh(self.app, self.workspace, physical, false)
-                .await
-                .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
-                .filter(|current| admitted.same_checkout(current))
-                .ok_or_else(foreign)?;
-        let fresh = crate::opencode::session_record_at(
+        let current = tokio::time::timeout_at(
+            self.proof_budget.deadline,
+            crate::worktrees::ownership::capture_directory_with_refresh(self.app, self.workspace, physical, false),
+        )
+        .await
+        .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
+        .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
+        .filter(|current| admitted.same_checkout(current))
+        .ok_or_else(foreign)?;
+        let fresh = crate::opencode::session_record_before(
             self.app,
             self.endpoint,
             self.session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?,
+            self.proof_budget,
         )
         .await
         .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
@@ -329,7 +340,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(error(Status::BAD_REQUEST, "Invalid inbox delivery"));
             }
             if send_input && !shell {
-                input_authority.extend(crate::opencode::prompt::validate(app, workspace, &data).await?);
+                input_authority
+                    .extend(recheck.prompt_proof(crate::opencode::prompt::validate(app, workspace, &data)).await?);
             }
             if create {
                 if !crate::worktrees::exact_root_supported(app, workspace).await? {
@@ -370,9 +382,10 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "waiting for PATCH lock");
         let id = session.ok_or_else(|| upstream_error())?;
+        let lock = crate::sessions::permission_mode::lock_patch(id, input.as_ref().ok_or_else(|| upstream_error())?);
         let lock =
-            crate::sessions::permission_mode::lock_patch(id, input.as_ref().ok_or_else(|| upstream_error())?).await?;
-        let fresh = crate::opencode::session_record_at(app, endpoint, id).await?;
+            tokio::time::timeout_at(recheck.proof_budget.deadline, lock).await.map_err(|_| upstream_error())??;
+        let fresh = crate::opencode::session_record_before(app, endpoint, id, recheck.proof_budget).await?;
         let prior = actual.as_ref().ok_or_else(|| upstream_error())?;
         if ["location", "projectID", "parentID", "fork"].iter().any(|key| fresh[*key] != prior[*key])
             || fresh["time"]["created"] != prior["time"]["created"]
@@ -411,7 +424,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
             }
             let recheck_live = fence::capture_display(&key);
-            match crate::opencode::prompt::directory(app, workspace, raw).await {
+            match recheck.prompt_proof(crate::opencode::prompt::directory(app, workspace, raw)).await {
                 Ok(current) if &current == initial => {
                     live_rechecks.push((raw.as_str(), initial, recheck_live, current.authority));
                 }
@@ -453,7 +466,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             if !recheck_live.load(std::sync::atomic::Ordering::Relaxed)
                 || authority.is_some_and(|authority| !authority.current(app))
             {
-                match crate::opencode::prompt::directory(app, workspace, raw).await {
+                match recheck.prompt_proof(crate::opencode::prompt::directory(app, workspace, raw)).await {
                     Ok(current) if &current == initial => authority = current.authority,
                     Err(error) if error.0.is_server_error() => return Err(error),
                     _ => return Err(foreign()),
@@ -485,12 +498,15 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             "environment",
         ]);
         use crate::opencode::session_environment::unavailable;
-        let variables =
-            crate::opencode::session_environment::snapshot(app.settings.location.config.clone()).await.inspect_err(
-                |_| eprintln!("Session input refused before dispatch: profile environment snapshot unavailable"),
-            )?;
+        let variables = recheck
+            .prompt_proof(crate::opencode::session_environment::snapshot(app.settings.location.config.clone()))
+            .await
+            .inspect_err(|_| {
+                eprintln!("Session input refused before dispatch: profile environment snapshot unavailable")
+            })?;
         if command && let Some(Value::Object(input)) = &input {
-            input_authority.extend(crate::opencode::prompt::validate(app, workspace, input).await?);
+            input_authority
+                .extend(recheck.prompt_proof(crate::opencode::prompt::validate(app, workspace, input)).await?);
         }
         match recheck.verify().await {
             Ok(_) => {}
@@ -507,13 +523,17 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         if input_authority.iter().any(|authority| !authority.current(app)) {
             return Err(crate::opencode::pre_dispatch_unavailable());
         }
+        let remaining = recheck.proof_budget.deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(crate::opencode::pre_dispatch_unavailable());
+        }
         let response = app
             .native
             .client
             .request(Method::PUT, url)
             .basic_auth("opencode", Some(&endpoint.password))
             .json(&json!({"variables":variables}))
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(15).min(remaining))
             .send()
             .await
             .map_err(|error| {
@@ -532,11 +552,20 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         }
         if !shell {
             // `syncSessionMemoryContext`: advisory, bounded to its own 2 s budget.
-            crate::memory::sync(app, endpoint, session, || async { recheck.verify().await.is_ok() }).await;
-            match crate::provider_usage::selection::before_send(app, endpoint, principal, session, |dir| async move {
-                dir == directory && recheck.verify().await.is_ok()
-            })
-            .await
+            let _ = tokio::time::timeout_at(
+                recheck.proof_budget.deadline,
+                crate::memory::sync(app, endpoint, session, || async { recheck.verify().await.is_ok() }),
+            )
+            .await;
+            match recheck
+                .prompt_proof(crate::provider_usage::selection::before_send(
+                    app,
+                    endpoint,
+                    principal,
+                    session,
+                    |dir| async move { dir == directory && recheck.verify().await.is_ok() },
+                ))
+                .await
             {
                 Ok(()) => {}
                 Err(e) if e.0 == Status::UNAUTHORIZED => {
@@ -557,12 +586,18 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         };
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "waiting for send refresh");
-        match crate::sessions::permission_mode::refresh_before_send(app, endpoint, &fresh, || {
-            principal.live().is_ok()
-                && app.native.current(endpoint)
-                && recheck.location_live()
-                && permission_proof.current(app)
-        })
+        match crate::sessions::permission_mode::refresh_before_send_with_budget(
+            app,
+            endpoint,
+            &fresh,
+            recheck.proof_budget,
+            || {
+                principal.live().is_ok()
+                    && app.native.current(endpoint)
+                    && recheck.location_live()
+                    && permission_proof.current(app)
+            },
+        )
         .await
         {
             Ok(()) => {}
@@ -649,7 +684,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         };
         let compact_rejection = head.headers.get("x-codenomad-permission-review").is_some_and(|v| v == "v1")
             && input.as_ref().is_some_and(|input| input["decision"] == "reject");
-        control.pending(app, endpoint, session_id, expected, compact_rejection).await?
+        control.pending(app, endpoint, session_id, expected, compact_rejection, recheck.proof_budget).await?
     } else {
         None
     };
@@ -682,6 +717,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 endpoint,
                 &request,
                 input.as_ref().ok_or_else(|| upstream_error())?,
+                recheck.proof_budget,
             )
             .await?,
         )
@@ -693,7 +729,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && let Some(session) = session
     {
         let verify_under_fence = async {
-            let fresh = crate::opencode::session_record_at(app, endpoint, session)
+            let fresh = crate::opencode::session_record_before(app, endpoint, session, recheck.proof_budget)
                 .await
                 .map_err(|e| if e.0 == Status::NOT_FOUND { foreign() } else { e })?;
             if actual.as_ref().is_none_or(|record| !same_target(record, &fresh)) {
@@ -744,7 +780,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
-            res = verify_under_fence => res?,
+            res = tokio::time::timeout_at(recheck.proof_budget.deadline, verify_under_fence) => {
+                res.map_err(|_| upstream_error())??;
+            },
         }
         principal.live()?;
         if !crate::sessions::permission_mode::workspace_current(app, workspace) {

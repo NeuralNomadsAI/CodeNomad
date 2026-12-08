@@ -251,10 +251,31 @@ pub(crate) async fn verify_ordinary_session_at(
     workspace_id: Option<&str>,
     record: &Value,
 ) -> Result<(), Error> {
+    verify_ordinary_session_before(
+        app,
+        endpoint,
+        id,
+        directory,
+        workspace_id,
+        record,
+        &crate::opencode::proof_read::ProofReadBudget::new(),
+    )
+    .await
+}
+
+pub(crate) async fn verify_ordinary_session_before(
+    app: &App,
+    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    id: &str,
+    directory: &str,
+    workspace_id: Option<&str>,
+    record: &Value,
+    budget: &crate::opencode::proof_read::ProofReadBudget,
+) -> Result<(), Error> {
     if is_carrier_session(id, record) {
         return Err(carrier_denied());
     }
-    let fresh = crate::opencode::session_record_at(app, endpoint, id).await?;
+    let fresh = crate::opencode::session_record_before(app, endpoint, id, budget).await?;
     check_ordinary_session(id, directory, workspace_id, &fresh)
 }
 

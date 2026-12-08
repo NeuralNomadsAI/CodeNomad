@@ -20,7 +20,9 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::opencode::{Endpoint, read_json, session_location_at, upstream_error};
+use crate::opencode::{
+    Endpoint, proof_read::ProofReadBudget, read_json, session_location_at, session_location_before, upstream_error,
+};
 use crate::{App, Error, Shared, Workspace, error, not_found};
 
 const MAX_PROXY_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -32,6 +34,7 @@ const ACTIVE_TOTAL_BUDGET: Duration = Duration::from_secs(38);
 const ACTIVE_PUBLICATION_RESERVE: Duration = Duration::from_secs(5);
 /// Sub-reserve inside `ACTIVE_PUBLICATION_RESERVE` for the final physical proof pass.
 const ACTIVE_FINAL_PROOF_RESERVE: Duration = Duration::from_secs(1);
+const ACTIVE_SCOPED_FALLBACK_RESERVE: Duration = Duration::from_secs(3);
 const PAGINATED_PAGE_BUDGET: Duration = Duration::from_secs(10);
 const ACTIVE_PAGE_LIMIT: usize = 64;
 
@@ -370,6 +373,7 @@ pub(super) async fn handle_active_sessions(
     let total_deadline = deadlines.total;
     let filter_deadline = deadlines.filter;
     let placement_deadline = deadlines.placement;
+    let proof_budget = ProofReadBudget::ending_at(total_deadline);
 
     let ws_closed = || workspace_closed_guard(app.clone(), id.clone(), workspace.id, workspace.path.clone());
 
@@ -409,12 +413,18 @@ pub(super) async fn handle_active_sessions(
         None
     };
 
-    // 2. Filter daemon-wide active sessions to workspace-owned sessions within `filter_deadline`.
+    // 2. Leave time within the filter deadline to check stalled lookups against the scoped list.
     //    Capture the placement revision BEFORE classification so sessions that start foreign and
     //    move into this workspace mid-scan cannot be silently omitted or skipped past a cursor.
     let scan_placement_rev = app.session_placement_snapshot();
     let mut foreign_rev = scan_placement_rev;
-    let mut page_deadline = filter_deadline;
+    let remaining = filter_deadline.saturating_duration_since(tokio::time::Instant::now());
+    let fallback_reserve = ACTIVE_SCOPED_FALLBACK_RESERVE.min(remaining / 4);
+    let scan_deadline = filter_deadline - fallback_reserve;
+    // Let buffered lookups classify a point timeout before cutting off the scan itself.
+    let filter_points = proof_budget.capped(scan_deadline - fallback_reserve / 8);
+    let placement_points = proof_budget.capped(placement_deadline);
+    let mut page_deadline = scan_deadline;
     let mut page_budget_armed = false;
     let total_ids = ids.len();
     let mut checked_count = 0usize;
@@ -424,12 +434,13 @@ pub(super) async fn handle_active_sessions(
     let mut cursor_sid: Option<String> = None;
     let mut last_checked: Option<String> = None;
     {
-        let mut checks = stream::iter(ids.into_iter().map(|sid| {
+        let mut checks = stream::iter(ids.iter().cloned().map(|sid| {
             let app = &app;
             let workspace = &workspace;
             let endpoint = &endpoint;
+            let proof_budget = &filter_points;
             async move {
-                let outcome = match session_location_at(app, endpoint, &sid).await {
+                let outcome = match session_location_before(app, endpoint, &sid, proof_budget).await {
                     Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
                         Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                         Ok(None) => ActiveOutcome::Foreign,
@@ -459,7 +470,7 @@ pub(super) async fn handle_active_sessions(
                             && crate::worktrees::is_inventory_warm(&app, &workspace)
                         {
                             page_budget_armed = true;
-                            page_deadline = filter_deadline.min(tokio::time::Instant::now() + deadlines.page_budget);
+                            page_deadline = scan_deadline.min(tokio::time::Instant::now() + deadlines.page_budget);
                         }
                         last_checked = Some(sid.clone());
                         match outcome {
@@ -489,12 +500,28 @@ pub(super) async fn handle_active_sessions(
                         if active_paginated && let Some(last) = last_checked.clone() {
                             cursor_sid = Some(last);
                         } else {
-                            had_unresolved = true;
+                            failed_lookup_ids.extend(ids[checked_count..].iter().cloned());
                         }
                         break;
                     }
                 },
             }
+        }
+    }
+
+    // Establish whether a failed lookup belonged here before spending the placement recheck reserve.
+    if !failed_lookup_ids.is_empty() && !had_unresolved {
+        let lookup_result = tokio::select! {
+            biased;
+            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
+            _ = ws_closed() => return Err(not_found()),
+            res = resolve_failed_active_lookups(&app, &workspace, &endpoint, &failed_lookup_ids, filter_deadline) => res,
+        };
+        if matches!(lookup_result, Ok(false)) {
+            foreign_ids.extend(failed_lookup_ids);
+        } else {
+            had_unresolved = true;
         }
     }
 
@@ -515,8 +542,9 @@ pub(super) async fn handle_active_sessions(
                     let app = &app;
                     let workspace = &workspace;
                     let endpoint = &endpoint;
+                    let proof_budget = &placement_points;
                     async move {
-                        let outcome = match session_location_at(app, endpoint, &sid).await {
+                        let outcome = match session_location_before(app, endpoint, &sid, proof_budget).await {
                             Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
                                 Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                                 Ok(None) => ActiveOutcome::Foreign,
@@ -606,24 +634,6 @@ pub(super) async fn handle_active_sessions(
         cursor_sid = None;
     }
 
-    // 3. Establish whether any failed record lookup belonged to this workspace before marking
-    //    the read incomplete (so a broken foreign session never causes 502s for healthy workspaces).
-    if !failed_lookup_ids.is_empty() && !had_unresolved {
-        let lookup_result = tokio::select! {
-            biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-            _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
-            _ = ws_closed() => return Err(not_found()),
-            res = resolve_failed_active_lookups(&app, &workspace, &endpoint, &failed_lookup_ids, filter_deadline) => res,
-        };
-        match lookup_result {
-            Ok(false) => {}
-            Ok(true) | Err(()) => {
-                had_unresolved = true;
-            }
-        }
-    }
-
     active.retain(|sid, _| owned_proofs.contains_key(sid));
     principal.live()?;
     if !app.native.current(&endpoint) {
@@ -661,8 +671,9 @@ pub(super) async fn handle_active_sessions(
                     let app = &app;
                     let workspace = &workspace;
                     let endpoint = &endpoint;
+                    let proof_budget = &placement_points;
                     async move {
-                        let status = match session_location_at(app, endpoint, &sid).await {
+                        let status = match session_location_before(app, endpoint, &sid, proof_budget).await {
                             Ok(Some(dir)) if dir == expected_dir => PlacementRecheck::Same,
                             Ok(Some(new_dir)) => match crate::worktrees::owns_proof(app, workspace, &new_dir).await {
                                 Ok(Some(proof)) => PlacementRecheck::MovedWithin(proof),
@@ -845,10 +856,11 @@ pub(super) async fn handle_active_sessions(
                         let verify_batch = |batch: Vec<(String, String)>| {
                             let app = &app;
                             let endpoint = &endpoint;
+                            let proof_budget = &proof_budget;
                             async move {
                                 let mut checks = stream::iter(batch.into_iter().map(|(sid, expected_dir)| async move {
                                     matches!(
-                                        session_location_at(app, endpoint, &sid).await,
+                                        session_location_before(app, endpoint, &sid, proof_budget).await,
                                         Ok(Some(ref dir)) if dir == &expected_dir
                                     )
                                 }))

@@ -18,12 +18,11 @@ use std::{
     io::{self, Read},
     path::{Path as FsPath, PathBuf},
     sync::LazyLock,
-    time::Duration,
 };
 
 use crate::{
     App, Error, Shared, Workspace, error, not_found,
-    opencode::{Endpoint, upstream_error},
+    opencode::{Endpoint, proof_read, proof_read::ProofReadBudget, session_record_before, upstream_error},
 };
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -66,20 +65,15 @@ struct Record {
 fn hash(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
-async fn scope(app: &App, endpoint: &Endpoint) -> Result<String, Error> {
+async fn scope(app: &App, endpoint: &Endpoint, budget: &ProofReadBudget) -> Result<String, Error> {
     let failed = || error(Status::SERVICE_UNAVAILABLE, "Receipt scope unavailable");
-    let native = app
-        .native
-        .client
-        .get(endpoint.url.join("/api/config").map_err(|_| failed())?)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(Duration::from_secs(5))
-        .send()
+    let url = endpoint.url.join("/api/config").map_err(|_| failed())?;
+    let config = budget
+        .get(&app.native, endpoint, url, |response| async {
+            proof_read::read_json(response.error_for_status()?, 2 * 1024 * 1024).await
+        })
         .await
-        .map_err(|_| failed())?
-        .error_for_status()
         .map_err(|_| failed())?;
-    let config = crate::opencode::read_json(native, 2 * 1024 * 1024).await.map_err(|_| failed())?;
     let location = config
         .as_array()
         .ok_or_else(failed)?
@@ -210,7 +204,7 @@ pub async fn observe(
     }
     let data = &event["data"];
     let Some(session) = id(&data["sessionID"]) else { return Ok(()) };
-    let scope = scope(app, endpoint).await?;
+    let scope = scope(app, endpoint, &ProofReadBudget::new()).await?;
     if !app.native.current(endpoint) {
         return Err(upstream_error());
     }
@@ -328,19 +322,29 @@ pub struct Prepared {
 }
 
 /// Reuse the admitted request and pin the receipt's original storage namespace.
-pub async fn prepare(app: &App, endpoint: &Endpoint, request: &Value, input: &Value) -> Result<Prepared, Error> {
+pub async fn prepare(
+    app: &App,
+    endpoint: &Endpoint,
+    request: &Value,
+    input: &Value,
+    budget: &ProofReadBudget,
+) -> Result<Prepared, Error> {
     let request = snapshot(request).ok_or_else(|| upstream_error())?;
     let decision = input["decision"].as_str().ok_or_else(|| upstream_error())?.to_owned();
     let reason = text(&input["message"]);
-    let scope = scope(app, endpoint).await?;
+    let scope = scope(app, endpoint, budget).await?;
     let file = dir(app, &scope, &request.session_id).join(format!("{}.json", hash(&request.request_id)));
-    locks::receipt(file.clone(), move |file| {
-        if read(file)?.is_none() {
-            persist(file, &Record { request, receipt: None })?;
-        }
-        Ok(())
-    })
-    .await?;
+    tokio::time::timeout_at(
+        budget.deadline,
+        locks::receipt(file.clone(), move |file| {
+            if read(file)?.is_none() {
+                persist(file, &Record { request, receipt: None })?;
+            }
+            Ok(())
+        }),
+    )
+    .await
+    .map_err(|_| upstream_error())??;
     Ok(Prepared { file, decision, reason })
 }
 impl Prepared {
@@ -418,15 +422,23 @@ pub async fn list(
     let Some(endpoint) = app.native.endpoint() else {
         return route_error(Status::SERVICE_UNAVAILABLE, "Receipt scope unavailable");
     };
-    let found = match crate::opencode::session_record_at(&app, &endpoint, &session).await {
+    let budget = ProofReadBudget::new();
+    let found = match session_record_before(&app, &endpoint, &session, &budget).await {
         Ok(found) => found,
         Err((Status::NOT_FOUND, _)) => return route_error(Status::NOT_FOUND, "Session not found"),
         Err((status, _)) => return route_error(status, "OpenCode is unavailable"),
     };
-    let Some(placement) = owned_location(&app, &open, &endpoint, &found["location"]).await else {
-        return route_error(Status::FORBIDDEN, "Session does not belong to workspace");
+    let placement = match tokio::time::timeout_at(
+        budget.deadline,
+        owned_location(&app, &open, &endpoint, &found["location"]),
+    )
+    .await
+    {
+        Ok(Some(placement)) => placement,
+        Ok(None) => return route_error(Status::FORBIDDEN, "Session does not belong to workspace"),
+        Err(_) => return route_error(Status::BAD_GATEWAY, "OpenCode is unavailable"),
     };
-    let Ok(scope) = scope(&app, &endpoint).await else {
+    let Ok(scope) = scope(&app, &endpoint, &budget).await else {
         return route_error(Status::SERVICE_UNAVAILABLE, "Receipt scope unavailable");
     };
     let folder = dir(&app, &scope, &session);
@@ -465,7 +477,7 @@ pub async fn list(
             && same_file::Handle::from_path(&open.path).is_ok_and(|path| path == physical)
     };
     if !live()
-        || !crate::opencode::session_record_at(&app, &endpoint, &session)
+        || !session_record_before(&app, &endpoint, &session, &budget)
             .await
             .is_ok_and(|current| current["location"] == found["location"] && current["projectID"] == found["projectID"])
         || !live()
