@@ -524,6 +524,7 @@ pub async fn diff(
     }
     let mut output = json!({"path":p,"originalPath":old,"scope":q.scope,"before":"","after":"","isBinary":false});
     let image = mime(&p);
+    let regular_bound = if image.is_some() { files::MAX } else { TWO_MIB };
     let (before_link, after_link) = if stage && image.is_some() {
         (git_link(&w.path, old.as_deref().unwrap_or(&p), true).await?, git_link(&w.path, &p, false).await?)
     } else if !stage && (image.is_some() || working_link) {
@@ -539,23 +540,24 @@ pub async fn diff(
         output["isBinary"] = json!(true);
         return Ok(Json(output));
     }
-    let bound = if image.is_some() { files::MAX } else { TWO_MIB };
+    let before_bound = if before_link { TWO_MIB } else { regular_bound };
+    let after_bound = if after_link { TWO_MIB } else { regular_bound };
     let current = format!(":./{p}");
     let mut before = if stage {
-        blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", bound).await?
+        blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", before_bound).await?
     } else {
-        blob(&w.path, &current, "cat-file", bound).await?
+        blob(&w.path, &current, "cat-file", before_bound).await?
     };
     if !stage
         && before.is_none()
         && let Some(old) = &old
     {
-        before = blob(&w.path, &format!(":./{old}"), "cat-file", bound).await?;
+        before = blob(&w.path, &format!(":./{old}"), "cat-file", before_bound).await?;
     }
     let after = if stage {
-        blob(&w.path, &current, "cat-file", bound).await?
+        blob(&w.path, &current, "cat-file", after_bound).await?
     } else {
-        working_tree_side(w.path.clone(), p.clone(), bound).await?
+        working_tree_side(w.path.clone(), p.clone(), after_bound).await?
     };
     let output = tokio::task::spawn_blocking(move || {
         let is_text = |bytes: &[u8]| !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok();

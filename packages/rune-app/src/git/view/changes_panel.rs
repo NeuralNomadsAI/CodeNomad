@@ -151,7 +151,7 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 format!(
                     "{} · {} · {}",
                     t("missions.models.replace"),
-                    branch.unwrap_or_else(|| t("gitPanel.detached")),
+                    branch,
                     catalogue::format(
                         locale(),
                         "instanceServiceStatus.plugins.sources.commit",
@@ -161,7 +161,11 @@ fn commit_box(s: &State, ui: &Ui) -> El {
             }
             None => t("missions.models.replace").to_owned(),
         };
-        let amend_disabled = !ui.can_change_index() || (!ui.changes.amend && !ui.has_head_commit());
+        let amend_disabled = if ui.changes.amend {
+            !ui.can_change_index()
+        } else {
+            !ui.can_amend()
+        };
         group = group.child(
             theme::amend_toggle(
                 amend_label,
@@ -185,7 +189,7 @@ fn commit_box(s: &State, ui: &Ui) -> El {
         .amend
         .then(|| ui.amend_target())
         .flatten()
-        .map(|(head, branch)| (head.to_owned(), branch.map(str::to_owned)));
+        .map(|(head, branch)| (head.to_owned(), branch.to_owned()));
     group.child(theme::commit_input(
         &ui.changes.draft,
         label,
@@ -196,7 +200,7 @@ fn commit_box(s: &State, ui: &Ui) -> El {
             ui.commit(
                 displayed_amend
                     .as_ref()
-                    .map(|(head, branch)| (head.as_str(), branch.as_deref())),
+                    .map(|(head, branch)| (head.as_str(), branch.as_str())),
             )
         }),
     ))

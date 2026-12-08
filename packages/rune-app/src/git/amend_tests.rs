@@ -144,6 +144,45 @@ fn amend_toggle_hidden_without_staged_prefills_when_staged_and_disables_on_unbor
 }
 
 #[test]
+fn replace_is_disabled_when_head_is_detached() {
+    let mut state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("a".repeat(40)),
+        vec![modified("src/lib.rs", true, false)],
+        vec![],
+    );
+    state
+        .git
+        .owner
+        .as_mut()
+        .unwrap()
+        .inventory
+        .as_mut()
+        .unwrap()
+        .trees[0]
+        .branch = None;
+    let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        find_node(&tree, "git-commit-amend").unwrap(),
+        "disabled"
+    ));
+    rt.update(|s, _| {
+        let ui = s.git.owner.as_mut().unwrap();
+        ui.changes.amend = true;
+        ui.changes.draft = TextEdit::new("replacement");
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        find_node(&tree, "git-commit").unwrap(),
+        "disabled"
+    ));
+}
+
+#[test]
 fn amend_rejects_stale_history_and_loads_full_multiline_commit_body_from_details() {
     crate::platform::block_on(async {
         let http = Http::new().await;
@@ -337,9 +376,9 @@ fn amend_refuses_an_activation_from_a_stale_head_render() {
     ui.changes.amend = true;
     ui.changes.draft = TextEdit::new("replacement");
     assert!(ui.can_commit());
-    ui.commit(Some((&displayed, Some("main"))));
+    ui.commit(Some((&displayed, "main")));
     assert!(ui.requests.mutation.is_none());
-    ui.commit(Some((&"b".repeat(40), Some("other"))));
+    ui.commit(Some((&"b".repeat(40), "other")));
     assert!(ui.requests.mutation.is_none());
     assert_eq!(ui.changes.draft.text, "replacement");
 }

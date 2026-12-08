@@ -76,6 +76,10 @@ async fn snapshot(dir: &Path, amend: bool) -> Result<String, Error> {
 }
 
 pub(super) async fn publish(dir: &Path, target: &str, old: &str, new: &str, amend: bool) -> Result<(), Error> {
+    // A no-deref update to HEAD could detach a branch checked out after the ref check.
+    if amend && !target.starts_with("refs/heads/") {
+        return Err(bad("Replace requires a checked-out branch"));
+    }
     if reference(dir).await? != target {
         return Err(head_changed());
     }
@@ -114,14 +118,16 @@ pub(super) async fn commit(
     message: &str,
     expected: Option<(&str, &str)>,
 ) -> Result<String, Error> {
+    let amend = expected.is_some();
     let target = reference(dir).await?;
     let previous = head(dir, &target).await?;
-    let amend = expected.is_some();
-    if amend && previous.is_none() {
-        return Err(bad("Cannot amend without an existing commit"));
-    }
-    if expected.is_some_and(|(head, reference)| target != reference || previous.as_deref() != Some(head)) {
-        return Err(head_changed());
+    if let Some((head, reference)) = expected {
+        if !reference.starts_with("refs/heads/") {
+            return Err(bad("Replace requires a checked-out branch"));
+        }
+        if target != reference || previous.as_deref() != Some(head) {
+            return Err(head_changed());
+        }
     }
     let operation = user_command::run(
         dir,
@@ -176,6 +182,13 @@ pub(super) async fn commit(
     let original =
         if amend { run(dir, &["cat-file", "commit", &base], TWO_MIB).await?.ok()?.bytes } else { Vec::new() };
     let headers = original.split(|byte| *byte == b'\n').take_while(|line| !line.is_empty());
+    if amend
+        && headers.clone().any(|line| {
+            ![b"tree ".as_slice(), b"parent ", b"author ", b"committer "].iter().any(|prefix| line.starts_with(prefix))
+        })
+    {
+        return Err(conflict("Cannot replace a commit with unsupported Git headers, such as a merge tag or signature"));
+    }
     let parents = if amend {
         headers
             .clone()
@@ -207,7 +220,7 @@ pub(super) async fn commit(
             .ok_or_else(|| bad("Invalid Git author"))?;
         let (identity, date) = author.rsplit_once("> ").ok_or_else(|| bad("Invalid Git author"))?;
         let (name, email) = identity.rsplit_once(" <").ok_or_else(|| bad("Invalid Git author"))?;
-        command.env("GIT_AUTHOR_NAME", name).env("GIT_AUTHOR_EMAIL", email).env("GIT_AUTHOR_DATE", date);
+        command.env("GIT_AUTHOR_NAME", name).env("GIT_AUTHOR_EMAIL", email).env("GIT_AUTHOR_DATE", format!("@{date}"));
     }
     let new = object(user_command::execute_with_stdin(command, bytes).await?)?;
     let old = previous.unwrap_or_else(|| "0".repeat(new.len()));

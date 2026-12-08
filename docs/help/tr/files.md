@@ -69,7 +69,7 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 2. **Dosyayı stage et** / **Dosyayı unstage et** öğesini kullanın, karşılık gelen seçili dosyalar eylemi için birkaç satır seçin veya satırları bölümler arasında sürükleyin.
 3. **Staged Değişiklikler** öğesinin üst kısmına bir mesaj girin ve ardından **Commit** öğesini seçin.
 
-Yanında gösterilen dalın commit'ini düzenlemek için **Değiştir**'i seçin. **Değiştir** Git commit kancalarını çalıştırmaz. HEAD değişirse CodeNomad çalışma ağacını yeniler ve commit mesajı taslağını saklar. Yeniden **Değiştir**'i seçmeden önce güncellenen hedefi inceleyin.
+Yanında gösterilen dalın commit'ini düzenlemek için **Değiştir**'i seçin. **Değiştir** Git commit kancalarını çalıştırmaz ve HEAD bir dala bağlı değilse kullanılamaz. HEAD değişirse CodeNomad çalışma ağacını yeniler ve commit mesajı taslağını saklar. Yeniden **Değiştir**'i seçmeden önce güncellenen hedefi inceleyin.
 
 Açık klasörün dışında stage edilmiş değişiklikler varsa **Commit** reddedilir. Değişiklikleri incelemek ve commit etmek için çalışma ağacının kökünü açın.
 

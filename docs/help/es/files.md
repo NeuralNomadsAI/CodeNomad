@@ -69,7 +69,7 @@ Las lecturas de vista previa están acotadas; el contenido grande/no compatible 
 2. Usa **Preparar archivo** / **Quitar del área preparada**, selecciona varias filas para la acción correspondiente sobre archivos seleccionados o arrastra filas entre las secciones.
 3. Introduce un mensaje en la parte superior de **Cambios preparados** y elige **Commit**.
 
-Elige **Reemplazar** para modificar el commit de la rama indicada al lado. **Reemplazar** omite los hooks de commit de Git. Si HEAD cambia, CodeNomad actualiza el árbol de trabajo y conserva el borrador del mensaje. Revisa el destino actualizado antes de volver a elegir **Reemplazar**.
+Elige **Reemplazar** para modificar el commit de la rama indicada al lado. **Reemplazar** omite los hooks de commit de Git y no está disponible con HEAD separado. Si HEAD cambia, CodeNomad actualiza el árbol de trabajo y conserva el borrador del mensaje. Revisa el destino actualizado antes de volver a elegir **Reemplazar**.
 
 Si hay cambios preparados fuera de la carpeta abierta, **Commit** se rechaza. Abre la raíz del árbol de trabajo para revisarlos y hacer el commit.
 

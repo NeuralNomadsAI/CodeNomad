@@ -69,7 +69,7 @@ Vorschaulesevorgänge sind begrenzt; große/nicht unterstützte Inhalte sind geg
 2. Verwenden Sie **Datei stagen** / **Datei unstagen**, wählen Sie mehrere Zeilen für die entsprechende Auswahlaktion oder ziehen Sie Zeilen zwischen den Abschnitten.
 3. Geben Sie oben in **Gestagte Änderungen** eine Nachricht ein und wählen Sie **Commit erstellen**.
 
-Wählen Sie **Ersetzen**, um den daneben angezeigten Commit im angegebenen Branch zu ändern. **Ersetzen** überspringt die Git-Commit-Hooks. Ändert sich HEAD, aktualisiert CodeNomad den Worktree und behält den Nachrichtenentwurf. Prüfen Sie das aktualisierte Ziel, bevor Sie erneut **Ersetzen** wählen.
+Wählen Sie **Ersetzen**, um den daneben angezeigten Commit im angegebenen Branch zu ändern. **Ersetzen** überspringt die Git-Commit-Hooks und ist bei einem losgelösten HEAD nicht verfügbar. Ändert sich HEAD, aktualisiert CodeNomad den Worktree und behält den Nachrichtenentwurf. Prüfen Sie das aktualisierte Ziel, bevor Sie erneut **Ersetzen** wählen.
 
 Liegen gestagte Änderungen außerhalb des geöffneten Ordners, wird **Commit erstellen** abgelehnt. Öffnen Sie das Wurzelverzeichnis des Worktrees, um die Änderungen zu prüfen und zu committen.
 

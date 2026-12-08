@@ -69,7 +69,7 @@ Les lectures d’aperçu sont bornées ; un contenu volumineux/non pris en charg
 2. Utilisez **Indexer le fichier** / **Retirer de l'index**, sélectionnez plusieurs lignes pour l’action correspondante sur les fichiers sélectionnés, ou faites glisser les lignes entre les sections.
 3. Saisissez un message en haut de **Changements indexés**, puis choisissez **Valider**.
 
-Choisissez **Remplacer** pour modifier le commit de la branche indiquée à côté. **Remplacer** ignore les hooks de commit Git. Si HEAD change, CodeNomad actualise le worktree et conserve le brouillon du message. Vérifiez la cible actualisée avant de choisir de nouveau **Remplacer**.
+Choisissez **Remplacer** pour modifier le commit de la branche indiquée à côté. **Remplacer** ignore les hooks de commit Git et reste indisponible lorsque HEAD est détaché. Si HEAD change, CodeNomad actualise le worktree et conserve le brouillon du message. Vérifiez la cible actualisée avant de choisir de nouveau **Remplacer**.
 
 Si des changements indexés se trouvent hors du dossier ouvert, **Valider** est refusé. Ouvrez la racine du worktree pour les vérifier et les valider.
 
