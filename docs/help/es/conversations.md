@@ -143,6 +143,6 @@ La bifurcación copia el contexto de la conversación hasta el punto seleccionad
 
 Un estado **Reintentando** con cuenta atrás significa que OpenCode está reintentando por sí mismo tras un error del proveedor; espera o detén la sesión en lugar de volver a enviar. Una ejecución fallida puede haber ejecutado ya herramientas: inspecciona [Archivos](files.md), las [solicitudes](permissions.md) pendientes y la actividad nativa antes de reintentar. **Detener sesión** interrumpe la ejecución, no revierte los cambios en archivos o servicios externos.
 
-Si se desconecta el flujo de eventos, puedes seguir enviando mensajes en la conversación abierta. Un envío rechazado conserva el borrador y muestra un error. Si un mensaje sigue sin confirmarse, compruébalo con **Conservar como borrador**. Un comando de barra sin confirmar espera su confirmación. Al reconectar no se reenvía nada automáticamente.
+**Reconectando** significa que CodeNomad está restableciendo el flujo de eventos. Puedes seguir enviando mensajes en la conversación abierta. Un envío rechazado conserva el borrador y muestra un error. Si un mensaje sigue sin confirmarse, compruébalo con **Conservar como borrador**. Un comando de barra sin confirmar espera su confirmación. Al reconectar no se reenvía nada automáticamente.
 
 El guardado automático puede descartar las confirmaciones pendientes más antiguas de mensajes o comandos en conversaciones cerradas. Las confirmaciones descartadas dejan de bloquear el envío tras reiniciar.

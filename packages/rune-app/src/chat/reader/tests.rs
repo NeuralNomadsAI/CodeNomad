@@ -375,6 +375,35 @@ fn streaming_step_started_ahead_of_reader_sync_never_wedges_composer() {
 }
 
 #[test]
+fn connected_live_session_recovers_before_the_transcript_refresh() {
+    let mut state = init();
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Ready;
+    state.draft = rune::edit::TextEdit::new("Follow-up");
+    let (commands, _input) = bounded(1);
+    state.commands = Some(commands);
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+    agent.online = true;
+    agent.known = true;
+    state.agent = Some(agent);
+
+    out.try_send(Event::ConnectionLost).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase.reconnecting());
+
+    out.try_send(Event::UpstreamReady).unwrap();
+    out.try_send(Event::AgentHint(true)).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Ready);
+    assert!(!state.stream_offline);
+    assert!(crate::composer::can_send(&state));
+}
+
+#[test]
 fn anchor_install_clears_settling_and_cold_install_clears_pending_placement() {
     let mut state = init();
     let (mut reader, _lane) = Reader::open();

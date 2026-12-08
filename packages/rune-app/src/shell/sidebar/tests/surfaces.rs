@@ -4,7 +4,7 @@ use super::{
 use crate::{
     Phase,
     agent_api::{Form, FormOwner, Permission},
-    strings,
+    strings, workspace,
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
 use rune_theme_codenomad::{field_kit, kit};
@@ -226,13 +226,55 @@ fn sidebar_active_session_exposes_live_status_badge_and_keeps_keyboard_navigatio
     let mut running_agent = ready_agent(&retrying, &project_id, "session");
     running_agent.online = true;
     running_agent.running = true;
+    running_agent.current = Some(serde_json::json!({"providerID":"fixture","id":"fixture-model"}));
     retrying.agent = Some(running_agent);
+    let (commands, _input) = codenomad_client::bounded(1);
+    retrying.commands = Some(commands);
+    retrying.draft = rune::edit::TextEdit::new("Follow-up");
     let mut rt = Runtime::new(retrying, english, (1400.0, 900.0), Env::new(true, 1.0));
     settle(&mut rt);
     let tree = rt.accessibility_json();
-    let badge = find_node(&tree, "session-status-session").expect("retrying status badge");
+    let badge = find_node(&tree, "session-status-session").expect("reconnecting status badge");
     assert_eq!(badge["role"], "status");
-    assert_eq!(badge["name"], "Retrying");
+    assert_eq!(badge["name"], "Reconnecting");
+    let badge = find_node(&tree, "session-header-status").expect("reconnecting header badge");
+    assert_eq!(badge["name"], "Reconnecting");
+
+    rt.update(|s, _| {
+        s.phase = Phase::Streaming;
+        workspace::fixture_session_marker(
+            s,
+            "session",
+            None,
+            workspace::SessionRowStatus::Retrying {
+                seconds: 12,
+                attempt: 2,
+                message: "Rate limited".into(),
+            },
+        );
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    let badge = find_node(&tree, "session-header-status").expect("provider retry header badge");
+    assert!(
+        badge["name"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Retrying in ")
+    );
+    assert!(crate::composer::can_send(&rt.state));
+    let model = find_node(&tree, "composer-model-selector").expect("selected model during retry");
+    assert!(
+        model["name"]
+            .as_str()
+            .unwrap_or("")
+            .contains("fixture-model")
+    );
+    assert!(
+        !model["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|state| state == "disabled"))
+    );
 
     let mut perm = ready_project_state();
     perm.phase = Phase::Streaming;

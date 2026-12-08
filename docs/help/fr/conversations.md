@@ -143,6 +143,6 @@ La bifurcation copie le contexte de conversation jusqu’au point sélectionné 
 
 Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
 
-La coupure du flux d’événements laisse l’envoi disponible dans la conversation ouverte. Un envoi refusé conserve le brouillon et affiche une erreur. Si un message reste non confirmé, vérifiez-le avec **Garder en brouillon**. Une commande slash non confirmée attend son accusé de réception. La reconnexion ne renvoie rien automatiquement.
+**Reconnexion** indique que CodeNomad rétablit le flux d’événements. L’envoi reste disponible dans la conversation ouverte. Un envoi refusé conserve le brouillon et affiche une erreur. Si un message reste non confirmé, vérifiez-le avec **Garder en brouillon**. Une commande slash non confirmée attend son accusé de réception. La reconnexion ne renvoie rien automatiquement.
 
 L’enregistrement automatique peut écarter les plus anciens accusés de réception en attente pour les messages ou commandes des conversations fermées. Ils ne bloquent alors plus l’envoi après un redémarrage.

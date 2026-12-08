@@ -354,16 +354,16 @@ impl Tracker {
                         .get(id)
                         .is_some_and(|&obs| obs > started_at)
                     || marker.activity_observed > started_at
-                    || !marker.working
+                    || (!marker.working && marker.retry.is_none())
                 {
                     continue;
                 }
                 marker.working = false;
                 marker.compacting = false;
+                marker.retry = None;
                 changed = true;
                 if marker.idle_since.is_none()
                     && !marker.interrupted
-                    && marker.retry.is_none()
                     && marker.pending_permissions.is_empty()
                     && marker.pending_forms.is_empty()
                 {
