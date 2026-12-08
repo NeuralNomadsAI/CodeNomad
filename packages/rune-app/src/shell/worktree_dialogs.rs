@@ -457,12 +457,14 @@ fn submit_create(s: &mut State, tx: &mut Tx) {
     if !valid {
         return;
     }
+    let can_place_now = crate::git::can_place(s);
     let Some(dialog) = s.shell.worktree_dialogs.create.as_mut() else {
         return;
     };
     let slug = dialog.input.text.trim().to_owned();
     let from_slug = dialog.from_slug.clone();
     let backend = dialog.backend.clone();
+    let should_place = !backend.session.is_empty() && can_place_now;
     dialog.submitting = true;
     dialog.error = None;
     let (done_tx, done_rx) = bounded(1);
@@ -470,7 +472,7 @@ fn submit_create(s: &mut State, tx: &mut Tx) {
     platform::spawn(async move {
         let result = match backend.create_worktree(&slug, &from_slug).await {
             Ok(created) => {
-                if !backend.session.is_empty() {
+                if should_place {
                     match backend.place_session(&created.slug).await {
                         Ok(_) => Ok((created, slug)),
                         Err(err) => Err((
@@ -636,7 +638,7 @@ fn revoke_missing_delete_target(s: &mut State, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    if dialog.submitting {
+    if dialog.submitting || dialog.error.is_some() {
         if let Some(dialog) = s.shell.worktree_dialogs.delete.as_mut() {
             dialog.target_gone = true;
             dialog.force = false;
@@ -951,10 +953,15 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         )
         .key(CREATE_CLOSE_KEY);
         let confirm_disabled = dialog.submitting || !valid_new_worktree_slug(&dialog.input.text);
+        let from_label = if s.shell.worktree_dialogs.inventory.is_some() {
+            s.shell.worktree_dialogs.label_for_slug(&dialog.from_slug)
+        } else {
+            dialog.from_label.clone()
+        };
         let source_summary = catalogue::format(
             render_locale,
             "sessionList.worktree.tooltip",
-            &[("worktree", &dialog.from_label)],
+            &[("worktree", &from_label)],
         );
         return Some(theme::create_dialog(
             t("instanceShell.worktree.create.fromCurrentBranch"),
@@ -1723,5 +1730,132 @@ mod tests {
         poll(&mut s, &mut tx);
         assert_eq!(s.shell.worktree_dialogs.inventory_retry_failures, 0);
         assert!(s.shell.worktree_dialogs.inventory_retry_at.is_none());
+    }
+
+    #[test]
+    fn create_worktree_while_agent_running_does_not_move_session() {
+        let (base, seen, _handle) = mock_router(
+            |line| {
+                if line.starts_with("POST ") && line.contains("/worktrees ") {
+                    (
+                        "201 Created",
+                        r#"{"slug":"wt-busy","directory":"/repo/.codenomad/worktrees/wt-busy","branch":"wt-busy"}"#.into(),
+                    )
+                } else if line.contains("/worktrees") {
+                    (
+                        "200 OK",
+                        r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","branch":"main","directory":"/repo"},{"slug":"wt-busy","branch":"wt-busy","directory":"/repo/.codenomad/worktrees/wt-busy"}]}"#.into(),
+                    )
+                } else {
+                    ("200 OK", r#"{"sessions":[]}"#.into())
+                }
+            },
+            16,
+        );
+        let mut s = ready_state_with_server(&base, sample_trees());
+        s.agent.as_mut().unwrap().running = true;
+        let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+        rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+        settle(&mut rt);
+
+        rt.update(|s, tx| {
+            assert!(open_create(s, None, tx));
+            s.shell.worktree_dialogs.create.as_mut().unwrap().input = TextEdit::new("wt-busy");
+            submit_create(s, tx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while is_open(&rt.state) {
+            assert!(Instant::now() < deadline, "create dialog did not settle");
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let requests = seen.lock().unwrap().clone();
+        assert!(
+            requests
+                .iter()
+                .any(|req| req.starts_with("POST /api/workspaces/") && req.contains("/worktrees ")),
+            "expected POST worktrees, got {requests:?}"
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|req| req.contains("/sessions/") && req.contains("/worktree ")),
+            "must not bypass can_place() and move a running session: {requests:?}"
+        );
+    }
+
+    #[test]
+    fn vanished_delete_target_preserves_error_card_for_reading_and_copying() {
+        let (base, _seen, _handle) = mock_router(
+            |line| {
+                if line.starts_with("DELETE ") && line.contains("/worktrees/feat-wt") {
+                    ("404 Not Found", r#"{"error":"Worktree not found"}"#.into())
+                } else if line.contains("/worktrees") {
+                    (
+                        "200 OK",
+                        r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","branch":"main","directory":"/repo"}]}"#.into(),
+                    )
+                } else {
+                    ("200 OK", r#"{"sessions":[]}"#.into())
+                }
+            },
+            16,
+        );
+        let s = ready_state_with_server(&base, sample_trees());
+        let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+        rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+        settle(&mut rt);
+
+        rt.update(|s, tx| {
+            assert!(open_delete(s, "feat-wt".into(), None, tx));
+            confirm_delete(s, "feat-wt", tx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while rt
+            .state
+            .shell
+            .worktree_dialogs
+            .delete
+            .as_ref()
+            .is_some_and(|d| d.submitting || d.error.is_none())
+        {
+            assert!(Instant::now() < deadline, "delete error did not settle");
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Wait deterministically for the post-error inventory refresh (which drops `feat-wt`)
+        // to mark `target_gone` while keeping the dialog and error card open.
+        let refresh_deadline = Instant::now() + Duration::from_secs(3);
+        while !rt
+            .state
+            .shell
+            .worktree_dialogs
+            .inventory
+            .as_ref()
+            .is_some_and(|inv| !inv.trees.iter().any(|t| t.slug == "feat-wt"))
+            || !rt
+                .state
+                .shell
+                .worktree_dialogs
+                .delete
+                .as_ref()
+                .is_some_and(|d| d.target_gone)
+        {
+            assert!(
+                Instant::now() < refresh_deadline,
+                "post-error inventory refresh did not mark vanished delete target as target_gone"
+            );
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let dialog = rt
+            .state
+            .shell
+            .worktree_dialogs
+            .delete
+            .as_ref()
+            .expect("delete dialog must remain open so user can read/copy the error");
+        assert!(dialog.error.is_some());
+        assert!(dialog.target_gone);
     }
 }

@@ -99,6 +99,13 @@ pub fn classify_delete_error(message: &str) -> WorktreeDeleteErrorKind {
         || normalized.contains("file is being used")
         || normalized.contains("process cannot access the file")
         || normalized.contains("directory not empty")
+        || normalized.contains("running terminal")
+        || normalized.contains("running persistent terminal")
+        || normalized.contains("session still owns")
+        || normalized.contains("open in another workspace")
+        || normalized.contains("active sessions block")
+        || normalized.contains("session request is in progress")
+        || normalized.contains("worktree is locked")
     {
         return WorktreeDeleteErrorKind::InUse;
     }
@@ -442,5 +449,24 @@ mod tests {
 
         let root_err = rt.block_on(b2.delete_worktree("root", false)).unwrap_err();
         assert_eq!(root_err.code.as_deref(), Some("invalid_request"));
+    }
+
+    #[test]
+    fn classify_delete_error_maps_server_in_use_refusals() {
+        for message in [
+            "A running terminal blocks deletion",
+            "A running persistent terminal blocks deletion",
+            "A session still owns the checkout",
+            "Worktree is open in another workspace",
+            "Active sessions block this operation",
+            "A session request is in progress",
+            "Worktree is locked or not removable",
+        ] {
+            assert_eq!(
+                classify_delete_error(message),
+                WorktreeDeleteErrorKind::InUse,
+                "{message} must classify as InUse"
+            );
+        }
     }
 }
