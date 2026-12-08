@@ -26,8 +26,14 @@ use codenomad_client::{
 
 use crate::{backend::Backend, platform};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use confirmation::fixture_open as fixture_open_worktree_confirmation;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use confirmation::overlay as worktree_overlay;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn worktree_confirmation_open(s: &crate::State) -> bool {
+    s.panel_scripts.worktree_confirmation.is_some()
+}
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use detached::{detach_active, focus_if_detached};
 pub(crate) use import::choose_zip;

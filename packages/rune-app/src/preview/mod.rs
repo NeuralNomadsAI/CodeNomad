@@ -345,7 +345,12 @@ pub(crate) fn comment_dialog_open(s: &State) -> bool {
     }
 }
 
-fn viewport_picker_open(s: &State) -> bool {
+#[cfg(test)]
+pub(crate) fn fixture_open_viewport_picker(s: &mut State) {
+    s.preview.viewport_picker_scope = Some(s.input_scope.clone());
+}
+
+pub(crate) fn viewport_picker_open(s: &State) -> bool {
     s.preview
         .viewport_picker_scope
         .as_ref()
