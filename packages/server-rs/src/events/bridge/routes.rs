@@ -185,10 +185,10 @@ impl Routes {
         order.retain(|session| sessions.contains_key(session));
     }
 
-    /// Clears cached locations for a new routing generation while preserving `held`
+    /// Clears cached locations for a new SSE subscription while preserving `held`
     /// recipients (so `session.moved` after reconnect still notifies the old workspace, TS
     /// `instance-events.ts:143-147, 282-309`) and bumps the generation so late workers from an
-    /// earlier generation cannot repopulate stale locations.
+    /// earlier subscription cannot repopulate stale locations.
     pub(super) fn reset_locations(&self) -> u64 {
         {
             let mut resyncs = self.resyncs.lock().unwrap();

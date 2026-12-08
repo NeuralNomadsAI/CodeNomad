@@ -111,7 +111,15 @@ pub(super) async fn route(
     if resolved.is_none()
         && let Some(session) = session
     {
-        match resolve_session_location(app, &endpoint, session).await {
+        let started = crate::bench::fixture_route_tracing().then(Instant::now);
+        let lookup = resolve_session_location(app, &endpoint, session).await;
+        if let Some(started) = started.filter(|started| started.elapsed().as_millis() >= 100) {
+            crate::bench::route_trace(format_args!(
+                "lane-lookup session={session} kind={kind} ms={}",
+                started.elapsed().as_millis()
+            ));
+        }
+        match lookup {
             SessionLocationLookup::Found(loc) => {
                 if kind != "session.deleted" {
                     routes.learn(generation, session, loc.clone());

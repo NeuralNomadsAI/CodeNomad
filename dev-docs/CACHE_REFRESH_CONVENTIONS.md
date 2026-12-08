@@ -153,38 +153,38 @@ batches of 500, even with `tools: "none"`), so large histories are slow upstream
 
 ### Event relay ordering and recovery
 
-In `packages/server-rs/src/events/bridge/`, `mod.rs` reads the shared OpenCode
-feed, `lanes.rs` feeds FIFO routing and delivery queues, `routes.rs` tracks
-session placement and recipients, and `delivery.rs` applies ownership before
-publication. Per-session order includes moves and deletions. Other events
-use a PTY, Shell, Form, or location lane.
-
-The relay adds a source-scoped `data.daemon` token to `server.connected`.
-The Rust client treats `server.connected` as a refresh hint for the active
-transcript and inbox. It maps `instance.eventStatus` to upstream availability in
-`crates/codenomad-client/src/stream/sessions.rs`. In `recovery/transport.rs`, a
-gap invalidates in-flight history and inbox reads; availability resumes
-reconciliation against authoritative state.
-
-Locationless session events use the bounded two-second idle placement cache.
-Moves, deletions, ingress gaps and reconnects revoke the relevant placement.
-Delivery checks ownership for each event, including physical directory identity
-and proof checks for inbox payloads. Worktree changes fence pending delivery
-through inventory revisions. Aggregate routing budgets are 2,048 retained jobs
-and 32 MiB of retained payloads; the per-job deadline is 60 s including queue wait.
-On aggregate pressure or a job timeout, the relay cancels all routing and
-delivery lanes. It clears the session, PTY, Shell and Form location caches and
-emits the error/connected pair for every open workspace before admitting more
-events on the same upstream subscription. A fresh scan recovers pending
-permission receipts. A single oversized frame that fails the relay's size
-checks disconnects the upstream stream before queue admission.
+Beyond the relay rule in [OPENCODE_COMPATIBILITY.md](OPENCODE_COMPATIBILITY.md)
+(server `workspaces/instance-events.ts`, `instance-event-queue.ts`): per-session
+order includes move/delete, unrelated sessions have no global order, other
+scoped events keep FIFO per complete native location and global notifications
+have their own lane. `server.connected` is relayed with a `daemon` field: an
+opaque token held only for the current source by the relay, issued randomly
+per source, stable across verified same-source reconnects, rotated when the
+source is replaced (the superseded credential-bearing key is dropped with it)
+and released when the relay disposes; it is absent from an unattributed
+stream. The UI gates reconnect transcript continuity on a matching token and
+keeps a hard reset otherwise. Ownership
+promises/2 s
+results are shared per recipient and full location. Ingestion-time worktree
+invalidation and local inventory changes fence pending ownership checks;
+stopped/reopened workspaces and disconnected stream generations cannot publish
+late work. Budgets: 2,048 retained jobs, 32 MiB conservatively counted serialized
+payload, 60 s per routing job including queue wait; a breach fails that
+subscriber, clears its queue and emits the normal error/reconnect statuses. Never
+silently drop a delta or restart the shared daemon. Rate-limited slow-routing
+logs separate event age, location resolution, queue wait and ownership time
+(type/recipient metadata only).
 
 ### UI event stream liveness
 
-The Rust backend pings every 15 s and closes a subscriber that has sent no pong
-for 45 s (`packages/server-rs/src/events/mod.rs`). The Rust client uses the
-45-second watchdog in `crates/codenomad-client/src/stream/staleness.rs` to
-recover from stalled SSE handshakes, reads and pongs through its reconnect path.
+`lib/server-events.ts` restarts the shared UI event stream once a connected
+stream has carried no batch, open or ping for 45 s (`lib/stream-staleness.ts`,
+checked every 15 s, once per silent episode); an `online` event or the page
+becoming visible restarts it as soon as that threshold has elapsed. Each
+connection attempt starts its own threshold. The restart takes the ordinary
+reconnect path, so the reconnect refresh reconciles state. The server pings
+every 15 s (`server/routes/events.ts`): keep the threshold at several ping
+intervals.
 
 ## Initial session hydration
 

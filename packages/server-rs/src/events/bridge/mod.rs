@@ -132,18 +132,6 @@ fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
     store.generation
 }
 
-fn reset_routing(app: &App, routes: &Routes) -> (u64, u64) {
-    // Keep old publications behind the same generation change as the resync markers.
-    let mut store = app.inner.lock().unwrap();
-    let generation = routes.reset_locations();
-    store.generation += 1;
-    for w in &store.workspaces {
-        app.emit_status(w.id, "error", store.generation, Some("event routing failed"));
-        app.emit_status(w.id, "connected", store.generation, None);
-    }
-    (generation, store.generation)
-}
-
 pub async fn bridge(app: Shared, shutdown: CancellationToken) {
     // Rotate the `server.connected` daemon token whenever the underlying daemon endpoint/credentials
     // change (TS `instance-events.ts:203-210`).
@@ -153,7 +141,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
         if shutdown.is_cancelled() {
             return;
         }
-        let mut generation = routes.reset_locations();
+        let generation = routes.reset_locations();
         while {
             let store = app.inner.lock().unwrap();
             store.workspaces.is_empty() && store.generation == 0
@@ -164,7 +152,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                 _ = app.opened.notified() => {}
             }
         }
-        let mut app_generation = status(&app, "connecting", None);
+        let app_generation = status(&app, "connecting", None);
         // Reacquire the shared daemon on every subscription and prepare its bundled plugins.
         let deadline = tokio::time::Instant::now() + crate::opencode::daemon::TIMEOUT;
         let endpoint = tokio::select! {
@@ -224,8 +212,8 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             let mut stream = Box::pin(upstream::events::<Value, _, _>(Box::pin(response.bytes_stream()), move || {
                 mark.store(now(), Relaxed)
             }));
-            let mut lanes = Arc::new(Lanes::default());
-            let mut permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
+            let lanes = Arc::new(Lanes::default());
+            let permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
             let mut connected = false;
             let mut browser_source = None;
             let mut workspace_closed = std::pin::pin!(app.workspace_closed.notified());
@@ -234,15 +222,11 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                 let next = tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => break,
-                    _ = app.native.wait_retired(&endpoint) => break,
                     _ = lanes.failed.cancelled() => {
-                        (generation, app_generation) = reset_routing(&app, &routes);
-                        lanes = Arc::new(Lanes::default());
-                        permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
-                        tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
-                        lanes.receipts.schedule();
-                        continue;
+                        keep_connection = true;
+                        break;
                     }
+                    _ = app.native.wait_retired(&endpoint) => break,
                     _ = workspace_closed.as_mut() => {
                         workspace_closed.set(app.workspace_closed.notified());
                         routes.prune_closed_workspaces(&app);
@@ -346,7 +330,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     }
                 }
                 let key = lane(&event);
-                lanes.enqueue_root(
+                if !lanes.enqueue_root(
                     &app,
                     &routes,
                     key,
@@ -356,7 +340,10 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     received,
                     generation,
                     app_generation,
-                );
+                ) {
+                    keep_connection = true;
+                    break;
+                }
             }
             drop(browser_source);
             lanes.failed.cancel();
