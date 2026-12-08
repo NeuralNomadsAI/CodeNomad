@@ -108,6 +108,7 @@ struct MockNative {
     rpc_outputs: HashMap<(String, String), (Status, Value)>,
     rpc_calls: Vec<(String, String, Value)>,
     sessions: HashMap<String, SessionMock>,
+    session_gets: Vec<String>,
     metadata_writes: Vec<(String, Value)>,
     update_fail: bool,
     patch_status: Option<Status>,
@@ -167,7 +168,8 @@ async fn mock_native_handler(State(state): State<Arc<Mutex<MockNative>>>, req: R
         && let Some(sid) = path.strip_prefix("/api/session/")
     {
         let (sess, raw_session, plain_session) = {
-            let g = state.lock().unwrap();
+            let mut g = state.lock().unwrap();
+            g.session_gets.push(sid.to_owned());
             (g.sessions.get(sid).cloned(), g.raw_session, g.plain_session)
         };
         let Some(sess) = sess else {
@@ -327,6 +329,7 @@ impl Harness {
             rpc_outputs: HashMap::new(),
             rpc_calls: Vec::new(),
             sessions,
+            session_gets: Vec::new(),
             metadata_writes: Vec::new(),
             update_fail: false,
             patch_status: None,

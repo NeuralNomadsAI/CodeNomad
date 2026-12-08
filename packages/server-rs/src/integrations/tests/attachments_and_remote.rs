@@ -555,3 +555,98 @@ async fn remote_control_admits_all_seven_integration_routes_for_direct_and_ingre
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn session_moved_or_deleted_mid_flow_aborts_before_next_pre_verified_rpc_or_patch() {
+    let ws_cases = [
+        ("status", false, AttachmentError::Forbidden, vec!["status"]),
+        ("hosts", false, AttachmentError::Forbidden, vec!["status", "hosts"]),
+        ("attachHost", true, AttachmentError::NotFound, vec!["status", "hosts", "attachHost"]),
+    ];
+
+    for (trigger_rpc, delete_session, expected_err, expected_rpcs) in ws_cases {
+        let h = Harness::new().await;
+        let dir = h.dir();
+        h.seed_loaded_fixture().await;
+        let ws = h.ws_id.to_string();
+
+        let mock_ref = h.mock.clone();
+        h.mock.lock().unwrap().on_rpc = Some(Arc::new(move |_rpc_id, method| {
+            if method == trigger_rpc
+                && let Some(sess) = mock_ref.lock().unwrap().sessions.get_mut("ses_1")
+            {
+                if delete_session {
+                    sess.missing = true;
+                } else {
+                    sess.directory = "/elsewhere".into();
+                }
+            }
+        }));
+
+        let err = attachments::attach(&h.app, &ws, "fixture", &dir, "offer_fixture", "ses_1", None).await.unwrap_err();
+        assert_eq!(err, expected_err, "mid-flow mutation during {trigger_rpc}");
+
+        let m = h.mock.lock().unwrap();
+        let called: Vec<&str> = m.rpc_calls.iter().map(|(_, method, _)| method.as_str()).collect();
+        assert_eq!(called, expected_rpcs, "must abort before subsequent pre_verified RPCs after {trigger_rpc}");
+        assert!(m.metadata_writes.is_empty(), "must abort before PATCH after {trigger_rpc}");
+    }
+
+    // Session moved or deleted during `detachHost` must abort before metadata `PATCH`.
+    for (delete_session, expected_err) in [(false, AttachmentError::Forbidden), (true, AttachmentError::NotFound)] {
+        let h = Harness::new().await;
+        let dir = h.dir();
+        h.seed_loaded_fixture().await;
+        let ws = h.ws_id.to_string();
+        let mock_ref = h.mock.clone();
+        h.mock.lock().unwrap().on_rpc = Some(Arc::new(move |_rpc_id, method| {
+            if method == "detachHost"
+                && let Some(sess) = mock_ref.lock().unwrap().sessions.get_mut("ses_1")
+            {
+                if delete_session {
+                    sess.missing = true;
+                } else {
+                    sess.directory = "/elsewhere".into();
+                }
+            }
+        }));
+
+        let err = attachments::detach(&h.app, &ws, "fixture", &dir, "ses_1", None).await.unwrap_err();
+        assert_eq!(err, expected_err);
+        let m = h.mock.lock().unwrap();
+        let called: Vec<&str> = m.rpc_calls.iter().map(|(_, method, _)| method.as_str()).collect();
+        assert_eq!(called, vec!["detachHost"]);
+        assert!(m.metadata_writes.is_empty(), "detach must abort before PATCH when session moved or deleted");
+    }
+}
+
+#[tokio::test]
+async fn attach_and_detach_avoid_redundant_back_to_back_session_reads() {
+    let h = Harness::new().await;
+    let dir = h.dir();
+    h.seed_loaded_fixture().await;
+    let ws = h.ws_id.to_string();
+
+    h.mock.lock().unwrap().session_gets.clear();
+    let attached = attachments::attach(&h.app, &ws, "fixture", &dir, "offer_fixture", "ses_1", None).await.unwrap();
+    assert_eq!(attached.outcome, "attached");
+    {
+        let m = h.mock.lock().unwrap();
+        // Pre-status, post-status (reused for hosts), post-hosts (reused for attachHost),
+        // post-attachHost (reused for metadata PATCH), and post-PATCH verification = 5 reads.
+        assert_eq!(m.session_gets.len(), 5, "unexpected GET /api/session/:id count on attach: {:?}", m.session_gets);
+        assert_eq!(m.sessions["ses_1"].metadata["codenomad.other"], "keep");
+        assert_eq!(m.sessions["ses_1"].metadata[INTEGRATION_ATTACHMENT_METADATA_KEY]["integration"], "fixture");
+    }
+
+    h.mock.lock().unwrap().session_gets.clear();
+    let detached = attachments::detach(&h.app, &ws, "fixture", &dir, "ses_1", None).await.unwrap();
+    assert_eq!(detached.outcome, "detached");
+    {
+        let m = h.mock.lock().unwrap();
+        // Pre-detachHost, post-detachHost (reused for metadata PATCH), and post-PATCH verification = 3 reads.
+        assert_eq!(m.session_gets.len(), 3, "unexpected GET /api/session/:id count on detach: {:?}", m.session_gets);
+        assert_eq!(m.sessions["ses_1"].metadata["codenomad.other"], "keep");
+        assert!(m.sessions["ses_1"].metadata.get(INTEGRATION_ATTACHMENT_METADATA_KEY).is_none());
+    }
+}
