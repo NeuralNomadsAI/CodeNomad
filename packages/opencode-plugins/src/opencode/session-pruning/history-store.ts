@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
 import { z } from "zod"
-import { historyScopeSQL, historyContent, historyTexts, MAX_MESSAGE_BYTES, HISTORY_SLICE_MS, textProjection } from "./history-content"
+import { historyScopeSQL, historyContent, historyTexts, MAX_MESSAGE_BYTES, HISTORY_SLICE_MS, sliceUtf16Safe, textProjection } from "./history-content"
 import { previewContent } from "./planner"
 import { projectStoredMedia } from "./media-blob"
 import { messageStorage } from "./message-storage"
@@ -14,11 +14,26 @@ const cursorSchema = z.object({
   after: z.number().int().nonnegative(), through: z.number().int().nonnegative(), binding: z.string(),
 }).strict()
 
+function mapLowerOffset(text: string, lowerIndex: number): number {
+  let lowerOffset = 0
+  let index = 0
+  while (index < text.length && lowerOffset < lowerIndex) {
+    const step = text.codePointAt(index)! > 0xffff ? 2 : 1
+    const nextLower = lowerOffset + text.slice(index, index + step).toLowerCase().length
+    if (nextLower > lowerIndex) return index
+    lowerOffset = nextLower
+    index += step
+  }
+  return index
+}
+
 function excerpt(text: string, query: string): string | undefined {
-  const index = text.toLowerCase().indexOf(query)
-  if (index < 0) return undefined
+  const lower = text.toLowerCase()
+  const lowerIndex = lower.indexOf(query)
+  if (lowerIndex < 0) return undefined
+  const index = lower.length === text.length ? lowerIndex : mapLowerOffset(text, lowerIndex)
   const start = Math.max(0, index - 80)
-  return text.slice(start, start + 320)
+  return sliceUtf16Safe(text, start, 320)
 }
 
 function findHit(content: unknown, query: string, includeTechnical: boolean): Pick<HistoryHit, "partIndex" | "kind" | "excerpt"> | undefined {

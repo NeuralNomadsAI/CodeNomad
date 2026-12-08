@@ -1,3 +1,5 @@
+import { sliceUtf16Safe } from "./history-content"
+
 export function searchTerms(query: string): string[] {
   const terms: string[] = []
   for (const word of (query.match(/[\p{L}\p{N}_]{2,}/gu) ?? []).sort((a, b) => b.length - a.length)) {
@@ -59,7 +61,7 @@ export function termScore(matched: readonly boolean[], weights: readonly number[
 export function rankedExcerpt(text: string, at: number): string {
   // Normalize after slicing so the original Unicode match offset stays valid.
   const start = Math.max(0, at - 160)
-  return text.slice(start, start + 320).replace(/\s+/gu, " ").trim()
+  return sliceUtf16Safe(text, start, 320).replace(/\s+/gu, " ").trim()
 }
 
 export function textJudge(terms: string[], query: string, weights: number[]) {
