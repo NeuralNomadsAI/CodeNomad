@@ -1,4 +1,4 @@
-//! A subfolder commit publishes the exact index tree inspected for that folder.
+//! Publish a captured index tree against an exact Git ref.
 use super::{Output, TWO_MIB, bad, coded, conflict, run, sha, user_command};
 use crate::Error;
 use axum::http::StatusCode as Status;
@@ -101,7 +101,7 @@ async fn hook(dir: &Path, name: &str, args: &[&str]) -> Result<(), Error> {
 
 pub(super) async fn commit(
     dir: &Path,
-    prefix: &Path,
+    prefix: Option<&Path>,
     data: &Path,
     message: &str,
     amend: bool,
@@ -109,11 +109,11 @@ pub(super) async fn commit(
 ) -> Result<String, Error> {
     let target = reference(dir).await?;
     let previous = head(dir, &target).await?;
-    if expected_head.is_some_and(|expected| previous.as_deref() != Some(expected)) {
-        return Err(head_changed());
-    }
     if amend && previous.is_none() {
         return Err(bad("Cannot amend without an existing commit"));
+    }
+    if expected_head.is_some_and(|expected| previous.as_deref() != Some(expected)) {
+        return Err(head_changed());
     }
     let operation = user_command::run(
         dir,
@@ -136,7 +136,11 @@ pub(super) async fn commit(
     .ok()?
     .text();
     if operation.lines().any(|path| Path::new(path).exists()) {
-        return Err(conflict("Open the checkout root to finish the in-progress Git operation"));
+        return Err(conflict(if prefix.is_some() {
+            "Open the checkout root to finish the in-progress Git operation"
+        } else {
+            "Finish the in-progress Git operation before replacing the commit"
+        }));
     }
 
     let base = match &previous {
@@ -164,7 +168,11 @@ pub(super) async fn commit(
     if bytes.len() > 16385 || bytes.contains(&0) || bytes.iter().all(u8::is_ascii_whitespace) {
         return Err(bad("Invalid commit message"));
     }
-    let tree = checked_tree(dir, prefix, &base, amend).await?;
+    let tree = if let Some(prefix) = prefix {
+        checked_tree(dir, prefix, &base, amend).await?
+    } else {
+        object(user_command::run(dir, &["write-tree"]).await?)?
+    };
     let signing = user_command::run(dir, &["config", "--type=bool", "--get", "commit.gpgSign"]).await?;
     let sign = if signing.code == 1 { false } else { signing.ok()?.text().trim() == "true" };
     let mut args = vec!["commit-tree", &tree, "-F", "-"];

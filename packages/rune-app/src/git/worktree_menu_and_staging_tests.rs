@@ -264,8 +264,14 @@ fn opening_files_worktree_picker_revalidates_its_inventory() {
         );
         owner.mode = Mode::Workspace;
         owner.backend = http.backend.clone();
-        owner.requests =
-            super::Requests::new(http.backend.clone(), Reads::default(), Arc::new(|| {}));
+        let (wake, ready) = codenomad_client::bounded(1);
+        owner.requests = super::Requests::new(
+            http.backend.clone(),
+            Reads::default(),
+            Arc::new(move || {
+                let _ = wake.try_send(());
+            }),
+        );
         owner.requests.slot_mut(Lane::Worktrees).dirty = false;
         let mut state = crate::init();
         state.git.owner = Some(owner);
@@ -284,6 +290,22 @@ fn opening_files_worktree_picker_revalidates_its_inventory() {
             req.header
         );
         assert!(rt.state.git.owner.as_ref().unwrap().picker);
+        req.reply(
+            200,
+            serde_json::json!({
+                "isGitRepo": true,
+                "worktrees": [{"slug":"root","directory":"D:/CodeNomad","branch":"renamed"}]
+            }),
+        )
+        .await;
+        crate::files::test_http::wait(ready.recv()).await.unwrap();
+        rt.update(|s, _| {
+            assert!(s.git.owner.as_mut().unwrap().poll_results());
+        });
+        settle(&mut rt);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("CodeNomad · renamed"));
+        assert!(!tree.contains("CodeNomad · before"));
     });
 }
 

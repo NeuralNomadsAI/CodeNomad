@@ -445,6 +445,16 @@ async fn blob(dir: &Path, revision: &str, sub: &str, max: usize) -> Result<Optio
     let result = run(dir, &args, max).await?;
     if result.code == 0 { Ok(Some(result.bytes)) } else { Ok(None) }
 }
+async fn git_link(dir: &Path, path: &str, head: bool) -> Result<bool, Error> {
+    let args =
+        if head { vec!["ls-tree", "-z", "HEAD", "--", path] } else { vec!["ls-files", "--stage", "-z", "--", path] };
+    let output = run(dir, &args, TWO_MIB).await?;
+    Ok(output.code == 0
+        && output.bytes.split(|byte| *byte == 0).any(|record| {
+            let mut fields = record.splitn(2, |byte| *byte == b'\t');
+            fields.next().is_some_and(|meta| meta.starts_with(b"120000 ")) && fields.next() == Some(path.as_bytes())
+        }))
+}
 async fn working_tree_side(dir: PathBuf, path: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
     tokio::task::spawn_blocking(move || {
         let candidate = crate::files::links::target(&dir, &path);
@@ -482,13 +492,14 @@ pub async fn diff(
     };
     let _slot = app.file_reader.acquire().await.unwrap();
     let (w_guard, p_guard, old_guard) = (w.clone(), p.clone(), old.clone());
-    tokio::task::spawn_blocking(move || -> Result<(), Error> {
+    let working_link = tokio::task::spawn_blocking(move || -> Result<bool, Error> {
         files::root(&w_guard)?;
         crate::files::links::guard(&w_guard.path, &p_guard)?;
         if let Some(old) = &old_guard {
             crate::files::links::guard(&w_guard.path, old)?;
         }
-        Ok(())
+        Ok(!stage
+            && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink()))
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
@@ -504,7 +515,7 @@ pub async fn diff(
         args.push(old);
     }
     let mut binary = simple(&metadata(&w.path, &args).await?);
-    if binary.is_none() && !stage {
+    if binary.is_none() && !stage && !working_link {
         let target_path = crate::files::links::target(&w.path, &p);
         let is_file = tokio::task::spawn_blocking(move || target_path.is_file()).await.unwrap_or(false);
         if is_file {
@@ -513,7 +524,18 @@ pub async fn diff(
     }
     let mut output = json!({"path":p,"originalPath":old,"scope":q.scope,"before":"","after":"","isBinary":false});
     let image = mime(&p);
-    if image.is_none() && binary.is_some_and(|v| v.2) {
+    let (before_link, after_link) = if stage && image.is_some() {
+        (git_link(&w.path, old.as_deref().unwrap_or(&p), true).await?, git_link(&w.path, &p, false).await?)
+    } else if !stage && (image.is_some() || working_link) {
+        let before = git_link(&w.path, &p, false).await?
+            || if let Some(old) = &old { git_link(&w.path, old, false).await? } else { false };
+        (before, working_link)
+    } else {
+        (false, false)
+    };
+    let linked = before_link || after_link;
+    let image = image.filter(|_| !linked);
+    if !linked && image.is_none() && binary.is_some_and(|v| v.2) {
         output["isBinary"] = json!(true);
         return Ok(Json(output));
     }
@@ -536,6 +558,8 @@ pub async fn diff(
         working_tree_side(w.path.clone(), p.clone(), bound).await?
     };
     let output = tokio::task::spawn_blocking(move || {
+        let before = before.filter(|bytes| !linked || before_link || std::str::from_utf8(bytes).is_ok());
+        let after = after.filter(|bytes| !linked || after_link || std::str::from_utf8(bytes).is_ok());
         super::sides(&mut output, image, before, after);
         output
     })

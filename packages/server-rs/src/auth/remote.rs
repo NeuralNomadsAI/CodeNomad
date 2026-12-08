@@ -29,7 +29,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),
     ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search|/content)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
     ("PUT",r"^/api/workspaces/[^/]+/files/content$"),
-    ("POST",r"^/api/workspaces/[^/]+/(?:git-init|worktrees/[^/]+/git-(?:stage|unstage|discard|commit|commit-amend))$"),
+    ("POST",r"^/api/workspaces/[^/]+/(?:git-init|worktrees/[^/]+/git-(?:stage|unstage|discard|commit|commit-amend/(?:[a-f0-9]{40}|[a-f0-9]{64})))$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:worktrees|sessions/[^/]+/worktree)$"),
     ("DELETE",r"^/api/workspaces/[^/]+/worktrees/[^/]+$"),
     // `instance/api` delegates route and ownership enforcement to `opencode::proxy::relay`.
@@ -649,6 +649,19 @@ mod tests {
         assert!(admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/content"));
         assert!(!admitted("POST", "/api/workspaces/ws-1/missions/msn_abc123/admission"));
         assert!(!admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/admission/extra"));
+    }
+
+    #[test]
+    fn remote_catalog_admits_only_post_with_a_full_amend_head() {
+        let route = "/api/workspaces/ws-1/worktrees/root/git-commit-amend";
+        for size in [40, 64] {
+            let path = format!("{route}/{}", "a".repeat(size));
+            assert!(admitted("POST", &path));
+            assert!(!admitted("GET", &path));
+        }
+        assert!(!admitted("POST", route));
+        assert!(!admitted("POST", &format!("{route}/HEAD")));
+        assert!(!admitted("POST", &format!("{route}/{}/extra", "a".repeat(40))));
     }
 
     #[test]

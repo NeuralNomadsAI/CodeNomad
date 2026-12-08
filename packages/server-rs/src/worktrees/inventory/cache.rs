@@ -456,17 +456,14 @@ pub(crate) fn emit_worktrees_changed(app: &App, workspace_id: Uuid) {
 
 pub(crate) fn emit_git_changed(
     app: &App,
-    workspace_id: Uuid,
+    opened: &std::path::Path,
     directory: &std::path::Path,
     registered: &std::path::Path,
 ) {
     let store = app.inner.lock().unwrap();
-    let Some(origin) = store.workspaces.iter().find(|workspace| workspace.id == workspace_id) else {
-        return;
-    };
     let cache = app.linked_events.lock().unwrap();
     for workspace in &store.workspaces {
-        let target = if workspace.path == origin.path {
+        let target = if workspace.path == opened {
             Some(directory)
         } else {
             cache
