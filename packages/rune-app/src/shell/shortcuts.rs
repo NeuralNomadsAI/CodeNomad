@@ -36,7 +36,7 @@ fn other_modal_open(s: &State) -> bool {
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
+    if crate::chat::authentication::open(s) || crate::panel_scripts::worktree_confirmation_open(s) {
         return true;
     }
     settings::blocks_shell_shortcuts(s)
@@ -77,6 +77,8 @@ pub(crate) fn overlay_open(s: &State) -> bool {
         || crate::git::overlay_open(s)
         || crate::timeline::search::overlay_open(s)
         || crate::launcher::recent_menu_open(s)
+        || crate::preview::viewport_picker_open(s)
+        || s.popup_fallback.is_some()
         || (!s.screen.is_launcher() && s.transcript_display.messages.menu_open())
 }
 
@@ -94,9 +96,9 @@ pub(crate) fn any_editor_composing(s: &State) -> bool {
         || super::worktree_dialogs::is_composing(s)
         || super::tab_rename::is_composing(s)
         || super::command_palette::is_composing(s)
-        || s.files
-            .as_ref()
-            .is_some_and(|ui| ui.document.edit().is_composing())
+        || s.files.as_ref().is_some_and(|ui| {
+            ui.document.edit().is_composing() || ui.presentation.search.query.is_composing()
+        })
         || crate::git::is_composing(s)
         || workspace::missions_composing(s)
         || crate::timeline::search::is_composing(s)

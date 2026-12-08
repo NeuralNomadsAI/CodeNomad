@@ -93,6 +93,56 @@ pub(super) fn revoke_stale(s: &mut State) -> bool {
     false
 }
 
+#[cfg(test)]
+pub(crate) fn fixture_open(s: &mut State) {
+    use codenomad_panel_script::{Context, Data, Method, Panel, Permission, Services, Sources};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Capture(RefCell<Option<Completer>>);
+    impl Services for Capture {
+        fn call(&self, _method: Method, _input: Data, done: Completer) {
+            *self.0.borrow_mut() = Some(done);
+        }
+        fn image(&self, _: &Data, _: bool) -> Option<rune::Image> {
+            None
+        }
+        fn viewport_frame(&self, _: &str) -> Option<codenomad_panel_script::ViewportSurface> {
+            None
+        }
+        fn format_time(&self, ms: i64, _: &str) -> String {
+            ms.to_string()
+        }
+    }
+
+    let capture = Rc::new(Capture(RefCell::new(None)));
+    let sources = Sources::single(
+        r#"const codenomad = require("@codenomad");
+codenomad.worktrees.open({ kind: "issue", number: 1, repository: "org/repo" });
+module.exports = { render() { return null; } };"#,
+    );
+    let _panel = Panel::new::<()>(
+        "fixture",
+        sources,
+        &[Permission::RepositoryWorktreesWrite],
+        Context::default(),
+        capture.clone(),
+    );
+    let done = capture
+        .0
+        .borrow_mut()
+        .take()
+        .expect("fixture panel must request worktrees.open");
+    s.panel_scripts.worktree_confirmation = Some(Pending {
+        backend: Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+        package: "fixture".into(),
+        digest: "digest".into(),
+        session: "session-0".into(),
+        target: serde_json::json!({"kind": "issue", "number": 1, "repository": "org/repo"}),
+        plan: serde_json::json!({"branch": "issue-1"}),
+        done,
+    });
+}
+
 pub(crate) fn overlay(s: &State) -> Option<El> {
     let pending = s.panel_scripts.worktree_confirmation.as_ref()?;
     Some(dialog(

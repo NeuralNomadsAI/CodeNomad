@@ -355,7 +355,12 @@ fn handle_zoom_key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut Tx) -> boo
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_zoom_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     use rune::Key;
-    if !event.mods.primary() || event.mods.alt {
+    let extra_platform_mod = if cfg!(target_os = "macos") {
+        event.mods.ctrl
+    } else {
+        event.mods.logo
+    };
+    if !event.mods.primary() || event.mods.alt || extra_platform_mod {
         return false;
     }
     let action: Option<(fn(&mut State, &mut Tx), bool)> = match &event.key {
@@ -475,17 +480,22 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if crate::timeline::search::open_key(s, event, tx) {
         return true;
     }
+    let window_accelerators_blocked = shortcuts::overlay_open(s)
+        || shortcuts::any_editor_composing(s)
+        || shortcuts::authentication_required(s);
     #[cfg(windows)]
-    if crate::platform::titlebar::handle_new_window_key(s, event, tx) {
+    if !window_accelerators_blocked
+        && crate::platform::titlebar::handle_new_window_key(s, event, tx)
+    {
         return true;
     }
     if shortcuts::dispatch(s, event, tx) {
         return true;
     }
-    if handle_zoom_key(s, event, tx) {
+    if !window_accelerators_blocked && handle_zoom_key(s, event, tx) {
         return true;
     }
-    if crate::platform::titlebar::handle_key(s, event, tx) {
+    if !window_accelerators_blocked && crate::platform::titlebar::handle_key(s, event, tx) {
         return true;
     }
     if shortcuts::type_to_focus(s, event, tx) {
