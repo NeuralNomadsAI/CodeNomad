@@ -46,6 +46,8 @@ With startup restoration enabled, each remaining tab restores its own panel choi
 
 Duplicating a browser tab opens its own project connections. Only resuming the same tab after the browser discarded it can reuse a connection that's still open.
 
+If the server cannot release a project connection, choose **Try again** in the notification.
+
 ## Restore remote tabs {#restore-remote-tabs}
 
 When you reload with restoration enabled, remote tabs keep their order, selection and drafts. An unavailable server leaves a waiting tab: choose **Retry** when it returns, or **Connect** with its username/password or a fresh link in **New pairing link**. Other servers remain usable. **Server not found** means the saved server is missing.

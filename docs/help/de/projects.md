@@ -46,6 +46,8 @@ Bei aktivierter Startwiederherstellung stellt jeder verbleibende Tab seine eigen
 
 Ein duplizierter Browser-Tab öffnet eigene Projektverbindungen. Eine noch offene Verbindung kann nur beim Wiederherstellen desselben Tabs nach dem Verwerfen durch den Browser weiterverwendet werden.
 
+Kann der Server eine Projektverbindung nicht schließen, wählen Sie in der Benachrichtigung **Erneut versuchen**.
+
 ## Remote-Tabs wiederherstellen {#restore-remote-tabs}
 
 Beim Neuladen bleiben bei aktivierter Wiederherstellung Reihenfolge, Auswahl und Entwürfe der Remote-Tabs erhalten. Ein unerreichbarer Server hinterlässt einen wartenden Tab: Wählen Sie **Wiederholen**, sobald er erreichbar ist, oder **Verbinden** mit Benutzername/Passwort oder einem Link im Feld **Neuer Kopplungslink**. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der gespeicherte Server fehlt.

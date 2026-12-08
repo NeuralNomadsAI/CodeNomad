@@ -784,6 +784,7 @@
   "instanceShell.rightPanel.title": "Panneau d'état",
   "instanceShell.rightPanel.toast.saveError": "Échec de l'enregistrement du fichier",
   "instanceShell.rightPanel.toast.saveSuccess": "Fichier enregistré avec succès",
+  "instanceShell.tabCloseFailed": "Impossible de fermer la connexion du projet.",
   "instanceShell.worktree.create": "+ Créer un worktree",
   "instanceShell.worktree.create.action": "Créer et utiliser le worktree",
   "instanceShell.worktree.create.description": "Crée une branche Git nommée depuis le checkout de cette session et déplace sa famille vers le nouveau worktree. Les modifications non committées restent dans le checkout d’origine.",

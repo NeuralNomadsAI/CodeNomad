@@ -784,6 +784,7 @@
   "instanceShell.rightPanel.title": "状态面板",
   "instanceShell.rightPanel.toast.saveError": "保存文件失败",
   "instanceShell.rightPanel.toast.saveSuccess": "文件保存成功",
+  "instanceShell.tabCloseFailed": "无法关闭项目连接。",
   "instanceShell.worktree.create": "+ 创建 worktree",
   "instanceShell.worktree.create.action": "创建并使用 worktree",
   "instanceShell.worktree.create.description": "从此会话的检出创建命名 Git 分支，并将会话族移至新 worktree。未提交的更改保留在原检出中。",

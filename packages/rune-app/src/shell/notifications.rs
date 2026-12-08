@@ -24,7 +24,7 @@ pub(crate) use in_app::{
 pub(crate) use messages::deliver_error_now;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use messages::{DesktopNotice, desktop_notice};
-pub(crate) use messages::{emit, emit_from, emit_outcome};
+pub(crate) use messages::{emit, emit_from, emit_outcome, release_project};
 pub(crate) fn history_open(s: &State) -> bool {
     s.notifications.in_app.is_open()
 }
@@ -86,6 +86,7 @@ pub(crate) struct Host {
     deferred: VecDeque<Notice>,
     background_attention: background::Background,
     messages: VecDeque<messages::Message>,
+    project_releases: Vec<messages::ProjectRelease>,
     in_app: in_app::Inbox,
     system_messages: VecDeque<(u64, Presented, Option<in_app::RecordAction>)>,
     activation: Option<(Click, bool)>,
@@ -167,6 +168,7 @@ impl Default for Host {
             deferred: VecDeque::new(),
             background_attention: Default::default(),
             messages: VecDeque::new(),
+            project_releases: Vec::new(),
             in_app: Default::default(),
             system_messages: VecDeque::new(),
             activation: None,

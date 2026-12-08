@@ -784,6 +784,7 @@
   "instanceShell.rightPanel.title": "Durum Paneli",
   "instanceShell.rightPanel.toast.saveError": "Dosya kaydedilemedi",
   "instanceShell.rightPanel.toast.saveSuccess": "Dosya başarıyla kaydedildi",
+  "instanceShell.tabCloseFailed": "Proje bağlantısı kapatılamadı.",
   "instanceShell.worktree.create": "+ Worktree oluştur",
   "instanceShell.worktree.create.action": "Worktree oluştur ve kullan",
   "instanceShell.worktree.create.description": "Bu oturumun çalışma kopyasından adlandırılmış bir Git dalı oluşturur ve oturum ailesini yeni worktree'ye taşır. Commit edilmemiş değişiklikler eski çalışma kopyasında kalır.",

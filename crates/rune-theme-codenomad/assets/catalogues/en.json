@@ -784,6 +784,7 @@
   "instanceShell.rightPanel.title": "Status Panel",
   "instanceShell.rightPanel.toast.saveError": "Failed to save file",
   "instanceShell.rightPanel.toast.saveSuccess": "File saved successfully",
+  "instanceShell.tabCloseFailed": "Couldn’t close the project connection.",
   "instanceShell.worktree.create": "+ Create worktree",
   "instanceShell.worktree.create.action": "Create and use worktree",
   "instanceShell.worktree.create.description": "Creates a named Git branch from this session's checkout and moves the session family to the new worktree. Uncommitted changes stay in the original checkout.",
