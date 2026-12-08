@@ -70,6 +70,8 @@ The direct HTTPS memory exception covers `POST /api/memory` and `GET`, `HEAD` or
 
 The host can create pairing links and revoke devices through `/api/remote-control/`. Authenticated remote callers can read status with management disabled. Browser and server pairing on both channels share one failure bucket with incorrect device approval codes. A valid standard pairing code remains redeemable after the bucket is exhausted. Within the 4 KiB body limit, a well-formed exchange with an invalid or expired code returns HTTP 401, while a malformed `server-pair` body, including a code with invalid format, returns HTTP 400. Once rate-limited, both failures return HTTP 429 (`packages/server-rs/src/auth/devices.rs`).
 
+Pairing exchanges log one INFO record for a 401 or an invalid code format below the failure limit. It includes a fixed reason and the channel (`tunnel` or the verified direct HTTPS origin). Request tracing separately records static route patterns, method, status and timing.
+
 The registry removes the revoked credential in memory before persisting the change. If the write fails, the revoke request returns HTTP 503 and the device list retains the row with `revocationPending: true`. The failure locks authorization for all paired devices, cancels their active principals and revokes their preview capabilities. While locked, a well-formed pairing exchange returns HTTP 503. A host retry or a later successful registry mutation can persist the pending removal. Authorization unlocks once all pending revocations have been persisted (`packages/server-rs/src/auth/devices.rs`).
 
 ## Saved-profile relay

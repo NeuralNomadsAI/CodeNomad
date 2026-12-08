@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: Neuen Kopplungslink einfügen.",
   "remoteBrowse.pairingExpired": "Kopplungslink ungültig oder abgelaufen.",
   "remoteBrowse.pairingLink": "Neuer Kopplungslink",
+  "remoteBrowse.pairingLinkInvalid": "Kein Kopplungslink für diesen Server.",
   "remoteBrowse.pairingRateLimited": "Zu viele Kopplungsversuche. Versuchen Sie es später erneut.",
   "remoteBrowse.pairingUnavailable": "Kopplung für die Fernsteuerung auf dem Server nicht verfügbar.",
   "remoteBrowse.secretEntryForbidden": "Verwenden Sie HTTPS oder Fernsteuerung, um Zugangsdaten einzugeben.",

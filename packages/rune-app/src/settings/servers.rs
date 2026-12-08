@@ -3,6 +3,7 @@ use super::preferences::{Owner, Preferences};
 use crate::{platform, strings::t};
 use codenomad_client::{
     Receiver, bounded,
+    pairing::looks_like_pairing_link,
     settings::servers::{
         self, CodeNomadLink, RemoteServerProfile, ServerError, SshConfig, carries_credentials,
         classify_link, display_name, link_default_name, new_server_id, valid_ssh_host,
@@ -368,7 +369,12 @@ impl Servers {
             return;
         }
         let Some(link) = classify_link(&value) else {
-            self.add_error = Some(ServerError::Invalid.error_key());
+            let error = if looks_like_pairing_link(&value) {
+                ServerError::PairingLinkInvalid
+            } else {
+                ServerError::Invalid
+            };
+            self.add_error = Some(error.error_key());
             return;
         };
         if matches!(link, CodeNomadLink::Pairing { .. }) && !secret_entry_allowed {
@@ -1462,6 +1468,25 @@ mod tests {
                 ));
             }
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inline_add_distinguishes_invalid_pairing_links_from_invalid_addresses() {
+        let prefs = Preferences::default();
+        let mut servers = Servers::default();
+        for (input, message) in [
+            (
+                "https://server.example.test/remote-pair#",
+                ServerError::PairingLinkInvalid,
+            ),
+            ("not an address", ServerError::Invalid),
+        ] {
+            servers.add_input = TextEdit::new(input);
+            servers.submit_inline(&prefs, true, None);
+            assert_eq!(servers.add_error, Some(message.error_key()));
+            assert!(servers.flight.is_none());
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
