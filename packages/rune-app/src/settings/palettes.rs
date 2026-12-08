@@ -424,9 +424,6 @@ impl PaletteMutation {
                             .find(|p| p.id == *preset_id)
                     })
                     .flatten();
-                let effective_name = live_preset
-                    .as_ref()
-                    .map_or(name.as_str(), |p| p.name.as_str());
                 let delta_fields = match (live_preset.as_ref(), edited_fields.as_deref()) {
                     (Some(live), Some(fields)) if live.dark == *dark && !fields.is_empty() => {
                         Some((live, fields))
@@ -496,10 +493,12 @@ impl PaletteMutation {
                     });
                     patch["colorScheme"] = scheme.clone();
                     patch["colorSchemePresets"][preset_id] = json!({
-                        "name": effective_name,
                         "appearance": mode,
                         "colors": colors_json,
                     });
+                    if *allow_new {
+                        patch["colorSchemePresets"][preset_id]["name"] = json!(name);
+                    }
                     patch["activeColorSchemePresetId"] = json!(preset_id);
                     patch["appearancePreferences"][mode] = json!({
                         "scheme": scheme,

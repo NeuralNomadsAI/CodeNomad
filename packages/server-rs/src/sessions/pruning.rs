@@ -657,6 +657,23 @@ pub(crate) async fn panel_images_lookup(
     .map_err(|_| ())?
 }
 
+pub(crate) async fn panel_session_directory(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<Endpoint>,
+    session_id: &str,
+    deadline: Instant,
+) -> Result<String, ()> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let (directory, _) =
+        tokio::time::timeout_at(deadline, panel_target(app, workspace, endpoint, Some(session_id), remaining))
+            .await
+            .map_err(|_| ())??;
+    (app.native.current(endpoint) && super::permission_mode::workspace_current(app, workspace))
+        .then_some(directory)
+        .ok_or(())
+}
+
 async fn panel_target(
     app: &App,
     workspace: &Workspace,

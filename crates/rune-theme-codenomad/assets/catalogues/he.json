@@ -2507,6 +2507,7 @@
   "settings.configFiles.empty": "לא נבחר קובץ הגדרות.",
   "settings.configFiles.errors.loadContent": "טעינת קובץ ההגדרות נכשלה.",
   "settings.configFiles.errors.loadList": "טעינת קובצי ההגדרות נכשלה.",
+  "settings.configFiles.errors.partialWrite": "השמירה נכשלה. ייתכן שקובץ ההגדרות נכתב באופן חלקי.",
   "settings.configFiles.errors.save": "שמירת קובץ ההגדרות נכשלה.",
   "settings.configFiles.selector.label": "קובץ",
   "settings.configFiles.selector.placeholder": "בחר קובץ הגדרות",

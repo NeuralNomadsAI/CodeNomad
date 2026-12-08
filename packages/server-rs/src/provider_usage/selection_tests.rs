@@ -418,6 +418,44 @@ async fn send_route(
 }
 
 #[tokio::test]
+async fn claude_code_usage_does_not_read_an_unproven_profile_account() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness("claude-agent", "claude-agent", vec![]).await;
+    let uri = format!("/api/usage/claude-agent?instanceId={}&sessionId=ses_one&modelId=model-1", h.workspace_id);
+    let read = || send_route(h.app.clone(), h.principal.clone(), Method::GET, &uri, None);
+    for token in ["synthetic-a", "synthetic-b"] {
+        assert!(
+            h.app
+                .settings
+                .patch(
+                    crate::settings::Kind::Config,
+                    "server",
+                    &json!({"environmentVariables":{"CLAUDE_CODE_OAUTH_TOKEN":token}}),
+                )
+                .is_ok()
+        );
+        let (status, _, body) = read().await;
+        assert_eq!(status, Status::OK);
+        assert_eq!(body["configured"], false);
+        assert_eq!(body["windows"], json!({}));
+    }
+    assert!(h.state.lock().unwrap().quota_calls.is_empty());
+    {
+        let mut state = h.state.lock().unwrap();
+        state.entries.push(json!({
+            "id": "daemon-account", "integrationID": "claude-agent", "active": true,
+            "value":{"type":"oauth","access":"native-test-token"}
+        }));
+        state.quota_responses.insert("native-test-token".into(), (200, json!({"five_hour":{"utilization":24.0}})));
+    }
+    let (status, _, body) = read().await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["configured"], false);
+    assert_eq!(body["windows"], json!({}));
+    assert!(h.state.lock().unwrap().quota_calls.is_empty());
+}
+
+#[tokio::test]
 async fn codex_usage_shares_one_provider_read_between_owned_sessions_with_the_same_credential() {
     let _git = crate::git::test_git_serial().await;
     let account_a = codex_entry("one", true, "default");
