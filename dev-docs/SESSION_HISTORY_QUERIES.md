@@ -148,7 +148,9 @@ the query and options. Other blocked reasons and transport/read failures
 remain errors with **Retry** and the current cursor
 (`crates/codenomad-client/src/search/mod.rs`).
 Rune's result excerpts, preview and destination use shared literal or ranked
-highlighting (`crates/rune-theme-codenomad/src/timeline/search.rs`). Keep
+highlighting (`crates/rune-theme-codenomad/src/timeline/search.rs`). Closing or
+invalidating search clears the transcript search highlight and cancels pending
+search navigation (`packages/rune-app/src/timeline/search/mod.rs`). Keep
 preview and navigation reads scoped to the selected result.
 
 On an initial ranked request, the broker continues checking selected
