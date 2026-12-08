@@ -103,6 +103,8 @@ anchor path and centers its selected match.
 
 `packages/rune-app/src/chat/reader/` owns historical and live windows.
 Historical windows keep their reading anchor while live work continues.
+Paging or jumping into older history preserves the composer's selected model
+and agent (`packages/rune-app/src/chat/reader/pages.rs`).
 First/latest and edge paging use bounded reads; a local endpoint uses the
 current window when it already contains that endpoint.
 When a saved reading anchor is missing, automatic recovery tries the latest

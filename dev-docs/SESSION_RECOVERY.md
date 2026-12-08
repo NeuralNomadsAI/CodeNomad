@@ -17,13 +17,14 @@ attention. Reconnect revalidates native state through read-only recovery.
 
 ## Display acknowledgement
 
-Rune's session badge acknowledgement retains the per-tab, per-session
-idle boundary as `seenInterruptions`. A newer native boundary can
-show Interrupted again. Viewing the conversation in the focused window
-with no pending interruption clears its ordinary Idle marker across
-tracking tabs and marks its notifications read. These markers drive display
-only; native activity, pending requests and send admission keep their own
-authority
+Acknowledging an Interrupted badge clears its in-memory marker. Rune also
+saves the per-tab, per-session `seenInterruptions` boundary if the catalogue
+already has a native idle boundary newer than any saved acknowledgement.
+A newer native boundary can show Interrupted again. Viewing the conversation
+in the focused window with no pending interruption clears its ordinary Idle
+marker across tracking tabs and marks its notifications read. These markers
+drive display only; native activity, pending requests and send admission keep
+their own authority
 (`packages/rune-app/src/workspace/state/idle_markers/api.rs`,
 `packages/rune-app/src/workspace/state/idle_markers/poll.rs`).
 

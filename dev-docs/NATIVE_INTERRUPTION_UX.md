@@ -191,6 +191,11 @@ is lost. A refresh records the old and proposed blocks before dispatch and
 retains both until readback confirms the replacement. Independent native
 clients can still write between the read and whole-array update
 (`packages/server-rs/src/sessions/permission_mode/mod.rs`).
+On `session.deleted`, the backend locks the session and removes its private
+permission-mode records only after a live native session read returns a
+404 with `SessionNotFoundError` and the matching `sessionID`
+(`packages/server-rs/src/sessions/permission_mode/observed.rs`,
+`packages/server-rs/src/opencode/mod.rs`).
 
 CodeNomad refreshes known blocks before forwarding prompt, command or shell
 sends, and after native connection, configuration or permission events.
