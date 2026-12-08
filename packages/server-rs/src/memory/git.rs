@@ -138,6 +138,14 @@ impl MemoryGit {
         Ok(self.checked(&["symbolic-ref", "HEAD"], None).await?.trim().to_owned())
     }
 
+    pub async fn committed_file(&self, relative: &str) -> Result<Option<String>> {
+        match self.run(&["show", "--no-textconv", &format!("{BRANCH}:{relative}")], None).await {
+            Ok(content) => Ok(Some(content)),
+            Err(GitError::Exit(128, _)) => Ok(None), // Unborn branch or path absent from its tree.
+            Err(e) => Err(failure(e).await),
+        }
+    }
+
     pub async fn initialize(&self) -> Result<()> {
         require_host_git().await?;
         let git = self.directory.join(".git");

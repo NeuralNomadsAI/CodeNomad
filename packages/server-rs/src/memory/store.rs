@@ -29,10 +29,11 @@ impl Namespace {
     }
 }
 
-/// The policy's decision (the reference's `{ kind: "none" }` has no caller here).
+/// The policy's decision under the repository lock.
 pub enum Mutation<T> {
     Save(Entry, T),
     Delete(String, T),
+    Unchanged(T),
 }
 
 /// `JSON.stringify` of a flat object in the given key order.
@@ -167,6 +168,16 @@ impl Store {
         scope.split('/').fold(self.directory.clone(), |p, s| p.join(s))
     }
 
+    /// Confirm a retry against the committed entry while deciding the mutation.
+    pub async fn is_committed(&self, namespace: &Namespace, entry: &Entry) -> Result<bool> {
+        let relative = format!("{}/{}.md", Self::scope_path(namespace)?, entry.id);
+        Ok(self
+            .git
+            .committed_file(&relative)
+            .await?
+            .is_some_and(|text| yaml::decode_entry(&text).as_ref() == Ok(entry)))
+    }
+
     pub async fn list(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> Result<Vec<Entry>> {
         Ok(rules::for_agent(&self.list_stored(namespace, cancel).await?))
     }
@@ -253,6 +264,7 @@ impl Store {
             let mutation = decide(entries.clone()).await?;
             check(cancel)?;
             let (id, content, result) = match mutation {
+                Mutation::Unchanged(result) => return Ok(result),
                 Mutation::Save(entry, result) => {
                     super::model::validate(&entry, Code::Invalid)?;
                     let encoded = yaml::encode_entry(&entry)?;

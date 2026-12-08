@@ -268,7 +268,8 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
     let decide_t = t.clone();
     let decide_ns = ns.clone();
     let decide_cancel = cancel.cloned();
-    let result = s
+    let decide_store = s.clone();
+    let (result, changed) = s
         .mutate(&ns, cancel, move |entries| async move {
             revalidate_target(&decide_app, &decide_op, &decide_t, agent, mutation, &decide_ns, decide_cancel.as_ref())
                 .await?;
@@ -278,14 +279,16 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
                 _ => (None, None),
             };
             let existing = id.as_ref().and_then(|id| entries.iter().find(|e| &e.id == id)).cloned();
-            if id.is_some() && existing.as_ref().is_none_or(|e| Some(model::revision(e)) != revision) {
-                return Err(fail(Code::Conflict, "Memory changed; read it again before retrying"));
+            let stale = id.is_some() && existing.as_ref().is_none_or(|e| Some(model::revision(e)) != revision);
+            let conflict = || fail(Code::Conflict, "Memory changed; read it again before retrying");
+            if stale && (existing.is_none() || matches!(decide_op, Operation::Delete { .. })) {
+                return Err(conflict());
             }
             if agent && existing.as_ref().is_some_and(rules::flagged) {
                 return Err(fail(Code::Conflict, "Memory entry requires human review"));
             }
             if let Operation::Delete { id, .. } = &decide_op {
-                return Ok(Mutation::Delete(id.clone(), json!({"deleted": true})));
+                return Ok(Mutation::Delete(id.clone(), (json!({"deleted": true}), true)));
             }
             let Operation::Save { content, .. } = &decide_op else { unreachable!() };
             let provenance =
@@ -294,8 +297,15 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
                 Ok(entry) => {
                     let result =
                         json!({"id": entry.id, "revision": model::revision(&entry), "flagged": rules::flagged(&entry)});
-                    Ok(Mutation::Save(entry, result))
+                    if entries.contains(&entry) && decide_store.is_committed(&decide_ns, &entry).await? {
+                        Ok(Mutation::Unchanged((result, false)))
+                    } else if stale {
+                        Err(conflict())
+                    } else {
+                        Ok(Mutation::Save(entry, (result, true)))
+                    }
                 }
+                Err(_) if stale => Err(conflict()),
                 Err(e) if agent && e.code == Code::Full => Err(MemoryError {
                     code: Code::Full,
                     message: "Memory is full. Merge or delete entries before retrying.",
@@ -305,8 +315,14 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
             }
         })
         .await?;
-    invalidate(app);
-    revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
+    if changed {
+        invalidate(app);
+    }
+    // Saves acknowledge the Git result admitted by the locked ownership check.
+    if matches!(op, Operation::Delete { .. }) {
+        revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
+    }
+    check(cancel)?;
     Ok(result)
 }
 

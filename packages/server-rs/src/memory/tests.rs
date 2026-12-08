@@ -621,25 +621,9 @@ async fn concurrent_decisions_are_serialized_without_losing_entries() {
     let _ = fs::remove_dir_all(&base);
 }
 
-#[tokio::test]
-async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock() {
-    let _git = crate::git::test_git_serial().await;
-    let base = temp("detach-op");
+fn memory_app(base: &Path, native: crate::opencode::Native) -> crate::Shared {
     let config_path = base.join("config.yaml");
     fs::write(&config_path, "server:\n  memoryEnabled: true\n").unwrap();
-
-    // Seed one global entry so UI `save` can perform a real Git-backed edit transaction.
-    let store = Store::new(&base);
-    let initial = store
-        .mutate(&Namespace::Global, None, |_| async {
-            Ok(Mutation::Save(entry("note-1", "Original", "before disconnect"), ()))
-        })
-        .await;
-    initial.unwrap();
-    let original = store.list(&Namespace::Global, None).await.unwrap().into_iter().next().unwrap();
-    let rev = model::revision(&original);
-
-    // Build an App pointed at `base` (isolated from host OpenCode).
     let auth = crate::auth::Auth::new(crate::auth::Settings {
         username: "fixture".into(),
         password: None,
@@ -655,12 +639,11 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
     let settings =
         crate::settings::Settings::new(crate::settings::document::Location::resolve(config_path.to_str().unwrap()));
-    let native = crate::opencode::Native::connect("unused-memory-stub").unwrap();
-    let app = std::sync::Arc::new(crate::App::new(
+    std::sync::Arc::new(crate::App::new(
         auth,
         0,
-        base.clone(),
-        base.clone(),
+        base.to_path_buf(),
+        base.to_path_buf(),
         false,
         settings,
         json!({}),
@@ -668,7 +651,100 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-    ));
+    ))
+}
+
+#[tokio::test]
+async fn project_save_acknowledges_the_commit_and_retries_without_another_commit() {
+    use axum::{Json, Router, http::StatusCode, routing::get};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("save-confirmation");
+    let project = dunce::canonicalize(&base).unwrap().join("project");
+    fs::create_dir(&project).unwrap();
+    let head = base.join("memory").join(".git").join("refs").join("heads").join("main");
+    let fail_after_commit = Arc::new(AtomicBool::new(true));
+    let upstream = {
+        let directory = project.clone();
+        let (head, fail_after_commit) = (head.clone(), fail_after_commit.clone());
+        Router::new().route(
+            "/api/session/ses_memory",
+            get(move || {
+                let unavailable = fail_after_commit.load(Ordering::Relaxed) && head.is_file();
+                async move {
+                    if unavailable {
+                        return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
+                    }
+                    (StatusCode::OK, Json(json!({"data":{"id":"ses_memory","location":{"directory":directory}}})))
+                }
+            }),
+        )
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = memory_app(&base, crate::opencode::Native::test_connection(listener.local_addr().unwrap()));
+    let upstream = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
+    app.inner.lock().unwrap().workspaces.push(crate::Workspace {
+        id: uuid::Uuid::new_v4(),
+        request_id: None,
+        path: project,
+        name: None,
+        status: "ready",
+        proxy_path: String::new(),
+        binary_id: PathBuf::new(),
+        binary_label: String::new(),
+        created_at: crate::now(),
+        updated_at: crate::now(),
+        location: Value::Null,
+        temporary: None,
+    });
+
+    let save = json!({"action":"save","scope":"project",
+        "content":{"title":"Build","type":"fact","text":"Run npm test."}});
+    let send = |command| routes::bridge(&app, "memory-input", "ses_memory", Some(command));
+    let result = send(save.clone()).await;
+    let committed = fs::read_to_string(&head).expect("the project save reached the Git branch");
+    let ack = result.expect("a committed save succeeds even when the native session becomes unavailable").0;
+
+    // Even an identical retry still needs live ownership before it can return a receipt.
+    assert_eq!(send(save.clone()).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+    fail_after_commit.store(false, Ordering::Relaxed);
+    assert_eq!(send(save.clone()).await.unwrap().0, ack);
+    assert_eq!(fs::read_to_string(&head).unwrap(), committed);
+
+    let mut edit = save;
+    edit["id"] = ack["result"]["id"].clone();
+    edit["revision"] = ack["result"]["revision"].clone();
+    edit["content"]["text"] = json!("Run cargo test.");
+    let edited = send(edit.clone()).await.unwrap().0;
+    let committed = fs::read_to_string(&head).unwrap();
+    assert_eq!(send(edit.clone()).await.unwrap().0, edited);
+    assert_eq!(fs::read_to_string(&head).unwrap(), committed);
+    edit["content"]["text"] = json!("Stale change");
+    assert_eq!(send(edit).await.unwrap_err().0, StatusCode::CONFLICT);
+
+    upstream.abort();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("detach-op");
+    let native = crate::opencode::Native::connect("unused-memory-stub").unwrap();
+    let app = memory_app(&base, native);
+    let store = Store::new(&base);
+    store
+        .mutate(&Namespace::Global, None, |_| async {
+            Ok(Mutation::Save(entry("note-1", "Original", "before disconnect"), ()))
+        })
+        .await
+        .unwrap();
+    let original = store.list(&Namespace::Global, None).await.unwrap().into_iter().next().unwrap();
+    let rev = model::revision(&original);
 
     // Hold the memory repository lock so the HTTP handler reaches its detached `tokio::spawn`
     // task and queues behind the lock before we simulate client disconnect by aborting the handler.
