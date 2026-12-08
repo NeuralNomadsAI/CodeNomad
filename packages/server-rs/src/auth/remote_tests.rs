@@ -92,6 +92,13 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
             }
         }))
         .into_response(),
+        (Method::GET, "/api/experimental/session/ses_owned/instructions/entries") => Json(json!({
+            "data": [
+                {"key":"codenomad.memory","value":"fixture memory"},
+                {"key":"codenomad.voice-mode","value":"fixture voice"}
+            ]
+        }))
+        .into_response(),
         (Method::GET, "/api/session/ses_foreign") => Json(json!({
             "data": {
                 "id": "ses_foreign",
@@ -457,6 +464,17 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             }
             req.send()
         };
+        let instructions = send(
+            Method::GET,
+            format!("{base}/workspaces/{ws_id}/instance/api/experimental/session/ses_owned/instructions/entries"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(instructions.status(), Status::OK);
+        let data = instructions.json::<Value>().await.unwrap()["data"].as_array().unwrap().clone();
+        assert_eq!(data.len(), if is_server { 2 } else { 1 });
+        assert_eq!(data.last().unwrap()["key"], "codenomad.voice-mode");
         for route in ["git-stage/literal", "git-unstage/literal", "git-discard/confirmed"] {
             let response = send(
                 Method::POST,
@@ -797,6 +815,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
         .layer(from_fn_with_state((direct_app.clone(), None), admit))
         .layer(from_fn(per_request_channel(direct_origin.clone(), Arc::from(vec![direct_origin.clone()]), false)))
         .with_state(direct_app.clone());
+    let direct_http = hyper_util::service::TowerToHyperService::new(direct_router.clone());
     let direct_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let direct_base = format!("http://{}", direct_listener.local_addr().unwrap());
     let direct_task = tokio::spawn(async move { axum::serve(direct_listener, direct_router).await.unwrap() });
@@ -818,6 +837,19 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     let ingress_browser = pair_browser(&client, &ingress_app, &ingress_base, ingress_host, &ingress_origin, true).await;
     let ingress_server =
         pair_server_device(&client, &ingress_app, &ingress_base, ingress_host, &ingress_origin, true).await;
+
+    // Exercise the HTTP middleware in process with fixture registry entries.
+    {
+        use hyper::service::Service;
+        let request = axum::http::Request::builder()
+            .uri("/api/memory/settings")
+            .header(header::HOST, direct_host)
+            .header(header::COOKIE, &direct_browser)
+            .header("x-codenomad-server-request", "1")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(direct_http.call(request).await.unwrap().status(), Status::NOT_FOUND);
+    }
 
     // 1. Local access works without a multiBackend opt-in.
     assert_eq!(client.get(format!("{local_base}/api/memory/settings")).send().await.unwrap().status(), Status::OK);
@@ -940,12 +972,14 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
         assert_eq!(response.status(), Status::OK);
         assert!(response.json::<Value>().await.unwrap().get("memoryEnabled").is_none());
     }
-    let updated = direct_browser_request(Method::PATCH, server_owner)
-        .json(&json!({"memoryEnabled": false}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(updated.status(), Status::FORBIDDEN);
+    for value in [Value::Null, json!(true), json!(false), json!("arbitrary")] {
+        let updated = direct_browser_request(Method::PATCH, server_owner)
+            .json(&json!({"memoryEnabled": value}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(updated.status(), Status::FORBIDDEN);
+    }
     for method in [Method::GET, Method::HEAD] {
         let denied = direct_browser_request(method, "/api/memory/settings").send().await.unwrap();
         assert_eq!(denied.status(), Status::NOT_FOUND);

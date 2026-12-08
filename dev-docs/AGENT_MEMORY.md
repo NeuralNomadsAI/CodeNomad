@@ -207,6 +207,10 @@ devices have a separate admission exception. The saved-profile relay refuses
 the memory routes before dispatch. The selected Preferences project owns
 review, editing and Tidy up on the connected backend.
 
+The opt-in protects the memory API surface. Workspace file operations follow
+the authorized file scope; a paired browser trusted with that scope can access
+the files it contains, including config or memory files the host exposes there.
+
 The common pre-body hook captures the request principal. Its signal fences
 project-identity follow-ups, repository-lock waits, read/writability checks,
 locked mutation decisions and response publication. Each lock waiter owns its
@@ -357,13 +361,12 @@ the main window's active project and selected session Location on General demand
 native Preferences keeps its explicit resolved context. Without an authorized
 project only About you can be selected. Titles/types/text have localized labels
 in all ten UI languages, and supplementary copy uses `SettingsInfoTip`.
-Qualified remote projects select `agentMemoryFor(instanceId)`: scopes, enablement,
-reads, edits and cleanup checks retain that backend's attachment and relay transport.
-HTTP context carries its raw workspace ID. Draft and badge frontiers include the
-backend identity; unavailable Preferences projects keep the card inactive and
-retain unsent drafts for the same project owner.
-Local calls retain `localHttp`. Exact POST `/api/memory` and GET/HEAD/PUT
-`/api/memory/settings` follow the host admission contract above.
+Preferences sends exact POST `/api/memory` and GET/HEAD/PUT `/api/memory/settings`
+to the selected backend under the host admission contract above. Memory for a
+saved remote project is unavailable through the saved-profile relay. HTTP
+context carries the raw workspace ID. Draft and badge frontiers include the
+backend identity; unavailable Preferences projects retain unsent drafts for
+the same project owner.
 The cleanup action and its info tip wrap as one group. Editable title/text fields
 derive direction from their contents, and list titles use bidirectional isolation.
 

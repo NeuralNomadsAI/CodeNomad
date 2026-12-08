@@ -174,15 +174,17 @@ fn remote_writes_cannot_flip_host_only_settings() {
 #[test]
 fn remote_memory_preference_is_protected_in_server_config() {
     let before = |flag: Value| owner(Some(&json!({"ui": {"settings": flag}, "server": {"memoryEnabled": true}})));
-    let without_memory = Doc::new();
     for config in [json!({}), json!({"multiBackend": false}), json!({"multiBackend": "true"})] {
-        assert!(matches!(
-            normalize::check_memory_patch(&before(config), &without_memory, true),
-            Err(Failure::HostOnly)
-        ));
+        for value in [Value::Null, json!(true), json!(false), json!("arbitrary")] {
+            assert!(matches!(
+                normalize::check_memory_patch(&before(config.clone()), &json!({"memoryEnabled": value}), true),
+                Err(Failure::HostOnly)
+            ));
+        }
     }
-    assert!(normalize::check_memory_patch(&before(json!({"multiBackend": true})), &without_memory, true).is_ok());
-    assert!(normalize::check_memory_patch(&before(json!({})), &without_memory, false).is_ok());
+    let memory_patch = json!({"memoryEnabled": false});
+    assert!(normalize::check_memory_patch(&before(json!({"multiBackend": true})), &memory_patch, true).is_ok());
+    assert!(normalize::check_memory_patch(&before(json!({})), &memory_patch, false).is_ok());
     let server = json!({"memoryEnabled": true, "logLevel": "info"});
     assert_eq!(sanitized("server", server.clone(), false), json!({"logLevel": "info"}));
     assert_eq!(sanitized("server", server, true)["memoryEnabled"], true);

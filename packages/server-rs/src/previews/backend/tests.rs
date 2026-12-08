@@ -386,6 +386,50 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
     let connected = connect.try_clone().unwrap().json(&expected).send().await.unwrap();
     assert_eq!(connected.status(), Status::OK);
     let proof = connected.headers()[PROOF].clone();
+    {
+        use axum::{
+            Extension,
+            body::{Body, to_bytes},
+            http::Request,
+        };
+        use hyper::service::Service;
+        use tokio_util::sync::CancellationToken;
+
+        let origin = "https://browser.example.test";
+        let channel = crate::auth::tls::Channel {
+            origin: origin.to_owned(),
+            origins: Arc::from(vec![origin.to_owned()]),
+            ingress: false,
+            socket: CancellationToken::new(),
+            principal: Arc::new(std::sync::Mutex::new(None)),
+        };
+        let remote = hyper_util::service::TowerToHyperService::new(
+            routes()
+                .layer(Extension(crate::auth::remote::BrowserDevice(uuid::Uuid::new_v4())))
+                .layer(Extension(crate::auth::Principal(CancellationToken::new())))
+                .layer(Extension(channel))
+                .with_state(app.clone()),
+        );
+        let get = |path| Request::builder().uri(path).header(PROOF, &proof).body(Body::empty()).unwrap();
+        let owner = "/api/backends/build/api/storage/config/server";
+        let entries =
+            "/api/backends/build/workspaces/fixture/instance/api/experimental/session/ses_1/instructions/entries";
+        for opted_in in [false, true] {
+            let flag = opted_in.then_some(true);
+            assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
+            let response = remote.call(get(owner)).await.unwrap();
+            assert_eq!(response.status(), Status::OK);
+            let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(value.get("memoryEnabled").and_then(Value::as_bool), flag);
+            assert_eq!(value["logLevel"], "INFO");
+            let response = remote.call(get(entries)).await.unwrap();
+            assert_eq!(response.status(), Status::OK);
+            let listing: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            let rows = listing["data"].as_array().unwrap();
+            assert_eq!(rows.len(), if opted_in { 2 } else { 1 });
+            assert_eq!(rows.last().unwrap()["key"], "codenomad.voice-mode");
+        }
+    }
     let browse =
         client.post(format!("{host}/browse")).header(header::ORIGIN, &base).json(&json!({})).send().await.unwrap();
     assert_eq!(browse.status(), Status::OK);

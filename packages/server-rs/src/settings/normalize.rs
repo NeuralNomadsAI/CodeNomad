@@ -176,13 +176,10 @@ pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
     }
 }
 
-pub(super) fn check_memory_patch(before: &Doc, after: &Doc, needs_opt_in: bool) -> Result<(), Failure> {
-    fn memory_flag(doc: &Doc) -> Option<&Value> {
-        doc.get("server")?.get("memoryEnabled")
-    }
+pub(super) fn check_memory_patch(before: &Doc, patch: &Value, needs_opt_in: bool) -> Result<(), Failure> {
     if needs_opt_in
         && multi_backend_flag(before).and_then(Value::as_bool) != Some(true)
-        && memory_flag(before) != memory_flag(after)
+        && patch.get("memoryEnabled").is_some()
     {
         return Err(Failure::HostOnly);
     }

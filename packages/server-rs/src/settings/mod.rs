@@ -525,6 +525,13 @@ async fn patch_config(
         Some(fastify::Body::Json(value)) => value,
         Some(fastify::Body::Text(text)) => Value::String(text),
     };
+    if name == "server"
+        && memory_opt_in.is_some()
+        && patch.get("memoryEnabled").is_some()
+        && !crate::previews::backend::explicitly_enabled(&app)
+    {
+        return Err(Failure::HostOnly.response());
+    }
     let mut conditionals = query.into_iter().filter_map(|(key, mode)| (key == "conditional").then_some(mode));
     let conditional = match (conditionals.next(), conditionals.next()) {
         (None, _) => None,
@@ -557,7 +564,7 @@ async fn patch_config(
                             check_conversation_default(before, after)?;
                         }
                         if name == "server" {
-                            normalize::check_memory_patch(before, after, memory_opt_in.is_some())?;
+                            normalize::check_memory_patch(before, &patch, memory_opt_in.is_some())?;
                             let before_bin = before.get("server").and_then(|s| s.get("opencodeBinary"));
                             let after_bin = after.get("server").and_then(|s| s.get("opencodeBinary"));
                             binary_changed = before_bin != after_bin;

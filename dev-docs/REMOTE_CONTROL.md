@@ -264,9 +264,9 @@ Authenticated browser admission retains these method/path boundaries:
 | POST `/api/auth/logout` | Ends the current local session or paired browser login, according to the request channel |
 | POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control` (Rust also accepts POST `/api/remote-control/stop`); GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
 | Config document/owner patches changing `server.sidecarsOverDirectHttps` | Host-owned setting; authoritative before/after comparison |
-| Config owner patches changing `ui.settings.multiBackend` | Host-owned setting; all remote credentials are refused on an authoritative before/after comparison |
-| `server.memoryEnabled` in `/api/storage/config/server` | Read and write follow memory admission; other server preferences keep their own policy. Shared config events omit the field. |
-| Workspace proxy session instructions | The instruction collection and changes to `codenomad.memory` follow memory admission, including through the saved-profile relay. Other instruction keys retain their own policy. |
+| Config owner patches changing `ui.settings.multiBackend` | Host-owned setting. The listener compares the authoritative before/after values. The saved-profile relay also refuses remote patches that name the flag or replace its parent. |
+| `server.memoryEnabled` in `/api/storage/config/server` | The listener and saved-profile relay omit the field for browsers without the host's explicit opt-in and refuse patches that include it. Shared config events omit the field. |
+| Workspace proxy session instructions | The listener and saved-profile relay remove `codenomad.memory` from the collection and refuse changes to that entry for browsers without the host's explicit opt-in. Other keys keep their own policy. |
 | GET `/api/opencode/logs`, including backend relays | Host-only global diagnostics: the absolute path and raw global log may contain credentials and data from other projects |
 | `/sidecars/:id` and descendants, HTTP/WS | Device-local content, with the explicit host-controlled direct HTTPS opt-in |
 | `/api/backends/:id/preview-capabilities` and `/:capability`; preview HTTP/WS content | Scoped preview authority; live ingress content additionally follows the Web previews switch. Under `multiBackend`, remote clients may POST the collection and DELETE their own capability through the authenticated UI guard; collection DELETE stays local |
