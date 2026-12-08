@@ -246,25 +246,6 @@ async fn repo_common(path: &Path, non_git: Status) -> Result<PathBuf, Error> {
     dunce::canonicalize(path).map_err(|_| native_error())
 }
 
-/// Coordinate session moves and worktree deletions across occurrences of the same repository.
-async fn topology(
-    app: &App,
-    id: &str,
-    non_git: Status,
-) -> Result<(Workspace, tokio::sync::OwnedMutexGuard<()>), Error> {
-    let workspace = app.workspace(id)?;
-    let common = repo_common(&workspace.path, non_git).await?;
-    #[cfg(test)]
-    super::fence_test_trace::record("topology reservation", "wait");
-    let guard = super::fence::serialize(format!("worktree\n{}", super::fence::identity(&common))).await;
-    if !crate::sessions::permission_mode::workspace_current(app, &workspace)
-        || repo_common(&workspace.path, non_git).await.ok().as_ref() != Some(&common)
-    {
-        return Err(conflict("Workspace changed"));
-    }
-    Ok((workspace, guard))
-}
-
 #[cfg(test)]
 #[path = "linked_move_tests.rs"]
 mod linked_move_tests;

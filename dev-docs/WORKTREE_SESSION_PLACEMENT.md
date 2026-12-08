@@ -59,7 +59,9 @@ Implementation:
   observation overtaken by a newer one.
 - A family move enumerates the project once per admission attempt. Revalidation
   uses the root record and each known member's direct children, including leaves,
-  before dispatch and after native placement.
+  before dispatch and after native placement. Moves share checkout deletion permits
+  and hold exclusive session-family keys. An abandoned admission releases its holds;
+  a dispatched move retains them through verification or rollback.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git

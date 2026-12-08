@@ -78,6 +78,7 @@ struct CascadeHarness {
     other: PathBuf,
     sessions: Arc<Mutex<Vec<Value>>>,
     project_scans: std::sync::atomic::AtomicUsize,
+    hold_move: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     move_calls: Arc<Mutex<Vec<String>>>,
     fail_move: Arc<Mutex<Option<(String, usize)>>>,
 }
@@ -134,6 +135,7 @@ async fn setup_cascade_fixture(
         other: other_canon.clone(),
         sessions: Arc::new(Mutex::new(initial)),
         project_scans: std::sync::atomic::AtomicUsize::new(0),
+        hold_move: Mutex::new(None),
         move_calls: Arc::new(Mutex::new(Vec::new())),
         fail_move: Arc::new(Mutex::new(fail_move.map(|(id, n)| (id.to_owned(), n)))),
     });
@@ -200,6 +202,11 @@ async fn setup_cascade_fixture(
                         let id = p.trim_start_matches("/api/session/").trim_end_matches("/move").to_owned();
                         let payload: Value = serde_json::from_slice(&body).unwrap();
                         let target_dir = payload["directory"].as_str().unwrap().to_owned();
+                        let hold = h.hold_move.lock().unwrap().take();
+                        if let Some((entered, release)) = hold {
+                            entered.notify_one();
+                            release.notified().await;
+                        }
                         let call_num = {
                             let mut calls = h.move_calls.lock().unwrap();
                             calls.push(id.clone());
@@ -345,6 +352,40 @@ async fn place_cascades_same_location_family_in_one_move() {
     assert_eq!(harness.dir_of("ses_cascade_child"), feature);
     assert_eq!(harness.dir_of("ses_cascade_grand"), feature);
 
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn unrelated_family_move_proceeds_while_first_native_move_is_held() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "concurrent-family-moves",
+        |main, _, _| vec![session_row("ses_first", None, main), session_row("ses_second", None, main)],
+        None,
+    )
+    .await;
+    let id = ws.to_string();
+    let inventory = catalogue(&app, &app.workspace(&id).unwrap(), false).await.unwrap();
+    let slug = inventory.trees.iter().find(|t| t.registered() == harness.feature).unwrap().slug.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *harness.hold_move.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let move_session = |session: &str| {
+        place(
+            State(app.clone()),
+            Route((id.clone(), session.to_owned())),
+            Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())),
+            Json(Move { worktree_slug: slug.clone() }),
+        )
+    };
+    let first = tokio::spawn(move_session("ses_first"));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(30), move_session("ses_second")).await;
+    release.notify_one();
+    let second = second.expect("an unrelated family must not wait on a repository-wide lock").unwrap();
+    assert_eq!(second.0["sessionIds"], json!(["ses_second"]));
+    assert_eq!(first.await.unwrap().unwrap().0["sessionIds"], json!(["ses_first"]));
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

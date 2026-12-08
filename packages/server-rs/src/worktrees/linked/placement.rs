@@ -1,6 +1,6 @@
 use super::{
     Catalogue, Tree, blocking_invalidation, catalogue, conflict, emit_worktrees_changed, native, native_at_deadline,
-    native_error, native_get, physical, row_id, topology,
+    native_error, native_get, physical, row_id,
 };
 use crate::worktrees::fence;
 use crate::{App, Error, Shared, Workspace, error, opencode::proxy};
@@ -17,6 +17,8 @@ use std::{
     path::Path,
     time::Duration,
 };
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 pub async fn sessions(app: &App, project: &str) -> Result<Vec<Value>, Error> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -250,10 +252,10 @@ pub(super) async fn move_members(
     members: &[Value],
     target: &Tree,
     principal: &crate::auth::Principal,
+    dispatch: &mut Option<oneshot::Sender<()>>,
 ) -> Result<MoveOutcome, Error> {
     let keys = members.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
     let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session request is in progress"))?;
-    inactive(app, members).await?;
     let verified_root = row_id(&members[0])?;
     for member in members {
         let from = directory(member)?;
@@ -265,7 +267,15 @@ pub(super) async fn move_members(
         }
     }
     let checked = catalogue(app, w, false).await?;
-    if checked.get(&target.slug)? != target {
+    if checked.project != cat.project
+        || checked.get(&target.slug)? != target
+        || evacuating.is_none() && members.iter().any(|member| {
+            let Ok(dir) = directory(member) else { return true };
+            let initial = owner(cat, dir);
+            let current = owner(&checked, dir);
+            !matches!((initial, current), (Some(a), Some(b)) if a.same_physical_checkout(b) && a.path == b.path && a.service == b.service)
+        })
+    {
         return Err(conflict("Worktree changed before the session move"));
     }
     if evacuating.is_none() && !family_matches(app, &cat.project, members, None).await? {
@@ -280,8 +290,11 @@ pub(super) async fn move_members(
     let mut attempted = false;
     let mut invalidation = None;
     let operation = async {
+        inactive(app, members).await?;
         for (index, (root, group)) in groups.iter().enumerate() {
-            inactive(app, group).await?;
+            if index != 0 {
+                inactive(app, group).await?;
+            }
             principal.live()?;
             if !crate::sessions::permission_mode::workspace_current(app, w) {
                 return Err(conflict("Workspace changed"));
@@ -291,6 +304,9 @@ pub(super) async fn move_members(
             }
             invalidation.get_or_insert_with(|| blocking_invalidation(app));
             attempted = true;
+            if let Some(started) = dispatch.take() {
+                let _ = started.send(());
+            }
             native_move(app, row_id(root)?, &target.service).await?;
             if index + 1 == groups.len() {
                 // The family verification immediately below covers this final group.
@@ -362,9 +378,22 @@ pub async fn place(
     Extension(principal): Extension<crate::auth::Principal>,
     Json(input): Json<Move>,
 ) -> Result<Json<Value>, Error> {
-    // Keep the verification/rollback obligation if the HTTP observer goes
-    // away after dispatch. Revocation still blocks the next native move.
-    tokio::spawn(place_owned(app, id, session, input, principal, None)).await.map_err(|_| native_error())?
+    // Drop abandoned admission, but keep the verification/rollback obligation from first dispatch.
+    let observer = CancellationToken::new();
+    let _cancel = observer.clone().drop_guard();
+    let (dispatch, mut started) = oneshot::channel();
+    let work = place_owned(app, id, session, input, principal, None, Some(dispatch));
+    tokio::spawn(async move {
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            Ok(()) = &mut started => work.await,
+            _ = observer.cancelled() => Err(conflict("Session move was cancelled")),
+            result = &mut work => result,
+        }
+    })
+    .await
+    .map_err(|_| native_error())?
 }
 
 pub(super) async fn place_owned(
@@ -374,11 +403,20 @@ pub(super) async fn place_owned(
     input: Move,
     principal: crate::auth::Principal,
     expected: Option<(String, String, String)>,
+    mut dispatch: Option<oneshot::Sender<()>>,
 ) -> Result<Json<Value>, Error> {
-    let (w, _guard) = topology(&app, &id, Status::CONFLICT).await?;
+    let w = app.workspace(&id)?;
     principal.live()?;
-    let cat = catalogue(&app, &w, true).await?;
-    let target = cat.get(input.worktree_slug.trim())?;
+    let slug = input.worktree_slug.trim();
+    let mut read = super::http_read(&app, &w, super::ReadMode::Validated).await?;
+    if read.from_cache
+        && !read.refreshed_on_miss
+        && matches!(&read.snapshot, super::HttpSnapshot::Git(c) if c.get(slug).is_err())
+    {
+        read = super::http_read(&app, &w, super::ReadMode::RefreshOnMiss(read.generation)).await?;
+    }
+    let cat = read.snapshot.catalogue().ok_or_else(|| conflict("Workspace is not a Git repository"))?;
+    let target = cat.get(slug)?;
     if let Some((branch, revision, _)) = &expected
         && (target.branch.as_ref() != Some(branch) || target.head.as_ref() != Some(revision))
     {
@@ -398,7 +436,7 @@ pub(super) async fn place_owned(
         }
         let _admitted = fence::enter(&paths).ok_or_else(|| conflict("A session worktree is being removed"))?;
         if let MoveOutcome::Moved(root, moved_members) =
-            move_members(&app, &w, &cat, None, &members, target, &principal).await?
+            move_members(&app, &w, &cat, None, &members, target, &principal, &mut dispatch).await?
         {
             // Placement changes the sessions, not the registered checkouts.
             emit_worktrees_changed(&app, w.id);
