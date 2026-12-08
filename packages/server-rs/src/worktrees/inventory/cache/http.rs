@@ -292,6 +292,22 @@ pub(in crate::worktrees) async fn http_list(
     Box::pin(http_read_core(app, w, mode, None, RESTART_LIMIT)).await.map(|hit| hit.snapshot)
 }
 
+pub(crate) fn warm_http_snapshot(app: &App, w: &Workspace) -> Option<HttpSnapshot> {
+    let cache = app.linked_events.lock().unwrap();
+    for lane in [HttpLane::Discovery, HttpLane::Registered] {
+        if let Some(entry) = cache.http_entries.get(&(w.id, lane))
+            && let Some(val) = &entry.value
+            && !entry.expired
+            && !entry.require_validation
+            && entry.at.elapsed() < MAX_AGE
+            && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+        {
+            return Some(val.clone());
+        }
+    }
+    None
+}
+
 pub(crate) async fn http_read(app: &App, w: &Workspace, mode: ReadMode) -> Result<CachedHttp, Error> {
     http_read_pinned(app, w, mode, None).await
 }

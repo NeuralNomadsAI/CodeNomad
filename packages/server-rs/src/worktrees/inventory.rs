@@ -10,6 +10,7 @@ use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
 pub(crate) use cache::{
     HttpSnapshot, ReadMode, emit_git_changed, emit_worktrees_changed, http_read, is_http_inventory_warm,
+    warm_http_snapshot,
 };
 pub(super) use cache::{
     authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
@@ -133,6 +134,52 @@ async fn root_at(
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
 pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
     crate::automation::diagnostics::suppress(root_at(app, w, true, None, SCAN_TIMEOUT, Some(local))).await.is_ok()
+}
+
+pub(crate) enum ScopeRoot {
+    Git(String),
+    NonGit,
+    MissingGit,
+}
+
+/// Validates only the opened workspace root for scoped catalogue queries when no warm
+/// inventory snapshot is available, avoiding a full sibling worktree refresh/scan.
+pub(crate) async fn scope_root(
+    app: &App,
+    w: &Workspace,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    deadline: tokio::time::Instant,
+) -> Result<ScopeRoot, ()> {
+    let probed = tokio::time::timeout_at(deadline, crate::automation::diagnostics::suppress(probe_root_checkout(w)))
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+    match probed {
+        RootCheckout::Git(Ok(local)) => {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(());
+            }
+            let root = tokio::time::timeout_at(
+                deadline,
+                crate::automation::diagnostics::suppress(root_at(
+                    app,
+                    w,
+                    true,
+                    Some(endpoint),
+                    remaining,
+                    Some(*local),
+                )),
+            )
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+            Ok(ScopeRoot::Git(root.project))
+        }
+        RootCheckout::NonGit | RootCheckout::FallbackNonGit => Ok(ScopeRoot::NonGit),
+        RootCheckout::MissingGit => Ok(ScopeRoot::MissingGit),
+        RootCheckout::Git(Err(_)) => Err(()),
+    }
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await

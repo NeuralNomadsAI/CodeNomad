@@ -255,21 +255,18 @@ impl ScopeQuery {
     }
 }
 
-async fn scoped_catalogue(app: &App, workspace: &Workspace, deadline: tokio::time::Instant) -> Result<ScopeQuery, ()> {
-    let hit = tokio::time::timeout_at(
-        deadline,
-        crate::worktrees::linked::http_read(app, workspace, crate::worktrees::linked::ReadMode::Validated),
-    )
-    .await
-    .map_err(|_| ())?
-    .map_err(|_| ())?;
-
-    match hit.snapshot {
-        crate::worktrees::linked::HttpSnapshot::Git(cat) => {
-            if !workspace.location["project"]["id"].as_str().is_none_or(|p| p == cat.project.as_str()) {
-                return Err(());
-            }
-            if hit.from_cache {
+async fn scoped_catalogue(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<Endpoint>,
+    deadline: tokio::time::Instant,
+) -> Result<ScopeQuery, ()> {
+    if let Some(snapshot) = crate::worktrees::linked::warm_http_snapshot(app, workspace) {
+        match snapshot {
+            crate::worktrees::linked::HttpSnapshot::Git(cat) => {
+                if !workspace.location["project"]["id"].as_str().is_none_or(|p| p == cat.project.as_str()) {
+                    return Err(());
+                }
                 let c = Arc::clone(&cat);
                 let opened = workspace.path.clone();
                 let live =
@@ -278,13 +275,31 @@ async fn scoped_catalogue(app: &App, workspace: &Workspace, deadline: tokio::tim
                         .ok()
                         .and_then(Result::ok)
                         .unwrap_or(false);
-                if !live {
-                    return Err(());
+                if live {
+                    return Ok(ScopeQuery::Project(cat.project.clone()));
                 }
             }
-            Ok(ScopeQuery::Project(cat.project.clone()))
+            crate::worktrees::linked::HttpSnapshot::NonGit => {
+                if tokio::time::timeout_at(deadline, crate::worktrees::confirmed_non_git_root(&workspace.path))
+                    .await
+                    .unwrap_or(false)
+                {
+                    let dir = workspace.location["directory"].as_str().ok_or(())?.to_owned();
+                    return Ok(ScopeQuery::Directory(dir));
+                }
+            }
+            crate::worktrees::linked::HttpSnapshot::MissingGit => return Err(()),
         }
-        crate::worktrees::linked::HttpSnapshot::NonGit => {
+    }
+
+    match crate::worktrees::scope_root(app, workspace, endpoint, deadline).await? {
+        crate::worktrees::ScopeRoot::Git(project) => {
+            if !workspace.location["project"]["id"].as_str().is_none_or(|p| p == project.as_str()) {
+                return Err(());
+            }
+            Ok(ScopeQuery::Project(project))
+        }
+        crate::worktrees::ScopeRoot::NonGit => {
             if !tokio::time::timeout_at(deadline, crate::worktrees::confirmed_non_git_root(&workspace.path))
                 .await
                 .unwrap_or(false)
@@ -294,7 +309,7 @@ async fn scoped_catalogue(app: &App, workspace: &Workspace, deadline: tokio::tim
             let dir = workspace.location["directory"].as_str().ok_or(())?.to_owned();
             Ok(ScopeQuery::Directory(dir))
         }
-        crate::worktrees::linked::HttpSnapshot::MissingGit => Err(()),
+        crate::worktrees::ScopeRoot::MissingGit => Err(()),
     }
 }
 
@@ -310,7 +325,7 @@ async fn resolve_failed_active_lookups(
         return Ok(false);
     }
     let rev_before = app.session_placement_snapshot();
-    let scope_query = scoped_catalogue(app, workspace, deadline).await?;
+    let scope_query = scoped_catalogue(app, workspace, endpoint, deadline).await?;
     let targets: HashSet<&str> = failed_ids.iter().map(String::as_str).collect();
     let mut cursor: Option<String> = None;
     let mut seen_cursors: HashSet<String> = HashSet::new();

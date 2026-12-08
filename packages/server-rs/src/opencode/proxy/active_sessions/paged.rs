@@ -46,7 +46,9 @@ struct Scan {
 
 async fn checkout(app: &Shared, workspace: &Workspace, dir: String) -> (String, Result<Option<Checked>, ()>) {
     let result = async {
-        let Some(proof) = crate::automation::diagnostics::suppress(worktrees::owns_proof(app, workspace, &dir)).await?
+        let Some(proof) =
+            crate::automation::diagnostics::suppress(worktrees::owns_proof_registered_first(app, workspace, &dir))
+                .await?
         else {
             return Ok(None);
         };
@@ -64,10 +66,16 @@ async fn checkout(app: &Shared, workspace: &Workspace, dir: String) -> (String, 
     (dir, result)
 }
 
-async fn scan(app: &Shared, workspace: &Workspace, endpoint: &Endpoint, ids: &[String], deadline: Instant) -> Scan {
+async fn scan(
+    app: &Shared,
+    workspace: &Workspace,
+    endpoint: &Arc<Endpoint>,
+    ids: &[String],
+    deadline: Instant,
+) -> Scan {
     let mut scan = Scan::default();
     let scope_started = Instant::now();
-    let Ok(scope) = super::scoped_catalogue(app, workspace, deadline).await else {
+    let Ok(scope) = super::scoped_catalogue(app, workspace, endpoint, deadline).await else {
         trace("scope", scope_started);
         return scan;
     };

@@ -7,7 +7,7 @@ mod inventory;
 pub mod linked;
 pub mod ownership;
 
-pub(crate) use inventory::emit_git_changed;
+pub(crate) use inventory::{ScopeRoot, emit_git_changed, scope_root};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)
@@ -517,7 +517,37 @@ async fn lookup_owned_tree_proof(
     app: &App,
     w: &Workspace,
     directory: &str,
+    registered_first: bool,
 ) -> Result<Option<(linked::Tree, Option<linked::Tree>, u64, String, ownership::DirectoryAuthority)>, ()> {
+    if registered_first && !inventory::is_http_inventory_warm(app, w.id) {
+        let authority = ownership::DirectoryAuthority::capture(app, w);
+        let stamp = app.linked_events.lock().unwrap().stamp();
+        if let Ok(hit) =
+            crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Registered))
+                .await
+            && authority.current(app)
+            && let inventory::HttpSnapshot::Git(cat) = hit.snapshot
+        {
+            let project = cat.project.clone();
+            let dir = directory.to_owned();
+            let opened = w.path.clone();
+            let check_root = hit.from_cache;
+            let found = tokio::task::spawn_blocking(move || {
+                if check_root && !cat.root_live_for(&opened) {
+                    return None;
+                }
+                cat.classify_directory(&dir).ok().flatten().cloned().map(|tree| (tree, cat.get("root").ok().cloned()))
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some((tree, root_tree)) = found
+                && authority.current(app)
+            {
+                return Ok(Some((tree, root_tree, stamp, project, authority)));
+            }
+        }
+    }
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
@@ -612,6 +642,23 @@ pub(crate) fn is_inventory_warm(app: &App, w: &Workspace) -> bool {
 }
 
 pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
+    owns_proof_in(app, w, directory, false).await
+}
+
+pub(crate) async fn owns_proof_registered_first(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+) -> Result<Option<OwnedProof>, ()> {
+    owns_proof_in(app, w, directory, true).await
+}
+
+async fn owns_proof_in(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+    registered_first: bool,
+) -> Result<Option<OwnedProof>, ()> {
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
     }
@@ -653,7 +700,7 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory)).await?.map(
+    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory, registered_first)).await?.map(
         |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),

@@ -8,8 +8,8 @@ use super::Catalogue;
 use crate::App;
 use axum::http::StatusCode as Status;
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
-pub(crate) use http::http_read;
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
+pub(crate) use http::{http_read, warm_http_snapshot};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
