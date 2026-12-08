@@ -18,6 +18,8 @@ use std::{
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+use super::tls_admission::ActiveRequests;
+
 pub type Failure = Box<dyn std::error::Error>;
 /// Handshake, then request headers, must arrive within these.
 pub const HANDSHAKE: Duration = Duration::from_secs(5);
@@ -28,6 +30,7 @@ pub struct Listener {
     pub acceptor: tokio_rustls::TlsAcceptor,
     pub origin: String,
     pub origins: Arc<[String]>,
+    proxy_origins: Arc<[String]>,
     pub direct_origins: Vec<String>,
     pub addresses: Vec<crate::host::addresses::NetworkAddress>,
     pub fingerprint: String,
@@ -40,6 +43,12 @@ pub struct Channel {
     pub ingress: bool,
     pub socket: CancellationToken,
     pub principal: Arc<std::sync::Mutex<Option<uuid::Uuid>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct ProxyAliases {
+    pub origins: Arc<[String]>,
+    pub requests: ActiveRequests,
 }
 
 pub fn private_directory(path: &Path) -> io::Result<()> {
@@ -247,7 +256,7 @@ fn pkcs1_pem(key: &KeyPair) -> Result<String, Failure> {
 }
 
 impl Listener {
-    pub async fn open(settings: Settings) -> Result<Self, Failure> {
+    pub async fn open(settings: Settings, allowed_origins: &[String]) -> Result<Self, Failure> {
         let ip = settings.bind.ip;
         if !match ip {
             IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_unspecified(),
@@ -267,14 +276,14 @@ impl Listener {
         if url.origin().ascii_serialization() != base || url.host_str() != Some(&host) {
             return Err("Invalid HTTPS listener name".into());
         }
-        let (origin, origins, direct_origins, addresses) = if ip.is_unspecified() {
+        let (origin, mut origins, mut direct_origins, addresses) = if ip.is_unspecified() {
             let resolved = crate::host::addresses::resolve_remote(
                 ip,
                 port,
                 dual_stack,
                 &crate::host::addresses::host_interface_ips(),
             );
-            (resolved.primary_url, Arc::from(resolved.listener_origins), resolved.direct_origins, resolved.addresses)
+            (resolved.primary_url, resolved.listener_origins, resolved.direct_origins, resolved.addresses)
         } else {
             let origin = if port == 443 { base } else { format!("{base}:{port}") };
             let resolved = crate::host::addresses::resolve_remote(ip, port, false, &[]);
@@ -284,8 +293,20 @@ impl Listener {
                     listener_origins.push(extra);
                 }
             }
-            (origin.clone(), Arc::from(listener_origins), vec![origin], resolved.addresses)
+            (origin.clone(), listener_origins, vec![origin], resolved.addresses)
         };
+        let mut proxy_origins = Vec::new();
+        if !ingress {
+            for alias in allowed_origins.iter().filter(|origin| origin.starts_with("https://")) {
+                if !origins.contains(alias) {
+                    origins.push(alias.clone());
+                    proxy_origins.push(alias.clone());
+                }
+                if super::devices::direct_origin(alias) && !direct_origins.contains(alias) {
+                    direct_origins.push(alias.clone());
+                }
+            }
+        }
         let (key, cert) = material(&settings)?;
         let certs = rustls_pemfile::certs(&mut cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
         let fingerprint = format!("{:x}", Sha256::digest(certs.first().ok_or("TLS chain empty")?.as_ref()));
@@ -295,7 +316,8 @@ impl Listener {
             socket: listener,
             acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
             origin,
-            origins,
+            origins: Arc::from(origins),
+            proxy_origins: Arc::from(proxy_origins),
             direct_origins,
             addresses,
             fingerprint,
@@ -303,7 +325,7 @@ impl Listener {
         })
     }
     pub async fn serve(self, router: Router, shutdown: CancellationToken) -> io::Result<()> {
-        let Self { socket, acceptor, origin, origins, direct_origins: _, addresses: _, fingerprint: _, ingress } = self;
+        let Self { socket, acceptor, origin, origins, proxy_origins, ingress, .. } = self;
         let gate = Arc::new(crate::auth::tls_admission::Gate::default());
         let mut tasks = tokio::task::JoinSet::new();
         loop {
@@ -328,7 +350,10 @@ impl Listener {
                 socket: CancellationToken::new(),
                 principal: Arc::new(std::sync::Mutex::new(None)),
             };
-            let Some(ticket) = gate.admit(peer.ip(), channel.principal.clone(), channel.socket.clone()) else {
+            let aliases = ProxyAliases { origins: proxy_origins.clone(), requests: ActiveRequests::default() };
+            let Some(ticket) =
+                gate.admit(peer.ip(), channel.principal.clone(), aliases.requests.clone(), channel.socket.clone())
+            else {
                 continue;
             };
             tasks.spawn(async move {
@@ -351,7 +376,7 @@ impl Listener {
                 };
                 let cancel = crate::shared::WriteCancel::new();
                 let io = crate::shared::WriteStallIo::new(io, Duration::from_secs(30), cancel.clone());
-                let service = router.layer(axum::Extension(channel));
+                let service = router.layer(axum::Extension(channel)).layer(axum::Extension(aliases));
                 let connection = http1::Builder::new()
                     .timer(TokioTimer::new())
                     // Also bounds the wait for a request's first byte, after the
@@ -439,7 +464,7 @@ mod tests {
             files: Default::default(),
             sans: String::new(),
         };
-        let listener = Listener::open(settings).await.unwrap();
+        let listener = Listener::open(settings, &[]).await.unwrap();
         assert_eq!(listener.socket.local_addr().unwrap().ip(), IpAddr::from([0, 0, 0, 0]));
         assert!(listener.origin.starts_with("https://") && !listener.origin.contains("0.0.0.0"), "{}", listener.origin);
         assert!(listener.origins.iter().any(|o| o.starts_with("https://127.0.0.1:")));

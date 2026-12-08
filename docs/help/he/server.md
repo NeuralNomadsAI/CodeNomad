@@ -91,6 +91,7 @@
 | `CODENOMAD_REMOTE_CONTROL_API` | לא מוגדר: API של OpenTunnel המתארח בשירות. הגדירו מקור `http`/`https` לפריסת ממסר באירוח עצמי. |
 | `CODENOMAD_REMOTE_CONTROL` | לא מוגדר או ריק: אין מדיניות מנהל מערכת. `disabled` משבית שליטה מרחוק ([מדיניות](remote-control.md#administrator-policy)); אין הבחנה בין אותיות גדולות וקטנות, ומתעלמים מרווחים בתחילת הערך ובסופו. ערכים אחרים, כולל ערך שמכיל רק רווחים, מונעים את ההפעלה. |
 | `CODENOMAD_LOCKED_HOST` | לא מוגדר או ריק: אין כתובת כפויה; ערך שמכיל רק רווחים מונע הפעלה. כתובת כפויה גוברת על `--host`,‏ `CLI_HOST` ומתג ההאזנה ([מדיניות](remote-access.md#administrator-policy)). ‏HTTP נשאר ב־`127.0.0.1`; כתובת כפויה מחוץ ללולאה המקומית, כגון `0.0.0.0`, מונעת מהשרת העצמאי להתחיל לפעול במצב HTTP בלבד. |
+| `CODENOMAD_ALLOWED_ORIGINS` | מקורות HTTP(S) מדויקים המופרדים בפסיקים; ערכים שגויים מונעים הפעלה. רק ערכי HTTPS מתאימים מוסיפים כתובות לצימוד. ראו [מקורות מורשים](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | מספרים שלמים חיוביים בשניות לתפוגת סשן ישיר (ברירת מחדל: `86400` בחוסר פעילות, `604800` מוחלט). |
 | `NODE_EXTRA_CA_CERTS` | קובץ CA נוסף אופציונלי ב־PEM הנטען לאימות HTTPS מול שרתי יעד של SideCar ומועבר כשמפעילים דמון OpenCode חסר. אינו משנה דמון שכבר פועל. |
 

@@ -2,12 +2,13 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
-    Extension,
+    Json,
     extract::{OriginalUri, State},
-    http::{StatusCode as Status, header},
+    http::{HeaderMap, StatusCode as Status, header},
     middleware::from_fn_with_state,
+    routing::get,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -23,14 +24,24 @@ impl Drop for TempDir {
     }
 }
 
-const ORIGIN: &str = "https://192.168.1.20:9898";
-const HOST: &str = "192.168.1.20:9898";
+const ALIAS: &str = "https://internal.vpn.example.com";
 
-#[tokio::test]
-async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
+async fn direct_alias() -> (TempDir, tls::Listener, crate::Shared, reqwest::Client) {
     let dir = TempDir(std::env::temp_dir().join(format!("cn-direct-preview-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir_all(&dir.0).unwrap();
-    let devices_lock = devices::open_for_test(&dir.0, ORIGIN.into(), vec![ORIGIN.to_owned()]);
+    let tls = tls::Listener::open(
+        tls::Settings {
+            bind: crate::host::Bind { ip: "127.0.0.1".parse().unwrap(), port: 0, fallback: false },
+            name: "localhost".to_owned(),
+            dir: dir.0.join("tls"),
+            files: Default::default(),
+            sans: String::new(),
+        },
+        &[ALIAS.to_owned()],
+    )
+    .await
+    .unwrap();
+    let devices_lock = devices::open(&dir.0, Some(&tls)).unwrap();
     let auth = auth::Auth::new(auth::Settings {
         username: "codenomad".into(),
         password: Some("local-secret-password".into()),
@@ -57,11 +68,22 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
         Some(devices_lock),
         files::watch::Watches::new(tx),
     ));
+    let ca = std::fs::read(dir.0.join("tls/ca-cert.pem")).unwrap();
+    let ca = reqwest::Certificate::from_pem(&ca).unwrap();
+    let client = reqwest::Client::builder().no_proxy().add_root_certificate(ca).build().unwrap();
+    (dir, tls, app, client)
+}
 
+#[tokio::test]
+async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
+    let (_dir, tls, app, client) = direct_alias().await;
+    let base = tls.origin.clone();
+    let own_host = base.strip_prefix("https://").unwrap();
     // The previewed page, and a preview of it created locally.
     let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target_port = target.local_addr().unwrap().port();
-    let page = axum::Router::new().fallback(|OriginalUri(uri): OriginalUri| async move {
+    let page = axum::Router::new().fallback(|OriginalUri(uri): OriginalUri, headers: HeaderMap| async move {
+        assert!(!headers.contains_key("x-forwarded-prefix"));
         if uri.path_and_query().is_some_and(|p| p.as_str() == "//docs/chapter%231%3F%25.html?mode=read") {
             (Status::OK, "preview page")
         } else {
@@ -83,35 +105,119 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let local_content = super::content(State(app.clone()), request).await;
     assert_eq!(local_content.status(), Status::OK);
 
-    let channel = tls::Channel {
-        origin: ORIGIN.to_owned(),
-        origins: Arc::from(vec![ORIGIN.to_owned()]),
-        ingress: false,
-        socket: CancellationToken::new(),
-        principal: Arc::new(std::sync::Mutex::new(None)),
-    };
     let router = auth::routes()
         .merge(auth::remote_routes())
         .merge(crate::previews::routes())
         .layer(from_fn_with_state((app.clone(), None), remote::admit))
-        .layer(Extension(channel))
         .with_state(app.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let read = || client.get(format!("http://{addr}{proxy_url}")).header(header::HOST, HOST).send();
+    let server = tokio::spawn(tls.serve(router, CancellationToken::new()));
+    let read = |host: &str| client.get(format!("{base}{proxy_url}")).header(header::HOST, host);
+    let with_proxy_headers = |mut request: reqwest::RequestBuilder| {
+        for name in auth::AUTHORITY_HEADERS {
+            request = request.header(name, "untrusted");
+        }
+        request.header("X-Forwarded-Prefix", "/untrusted")
+    };
+    let forwarded = |host: &str| with_proxy_headers(read(host));
 
-    let admitted = read().await.unwrap();
-    assert_eq!(admitted.status(), Status::OK);
-    assert_eq!(admitted.text().await.unwrap(), "preview page");
+    let alias_host = ALIAS.strip_prefix("https://").unwrap();
+    for req in [read(own_host), forwarded(alias_host).header(header::ORIGIN, ALIAS)] {
+        let admitted = req.send().await.unwrap();
+        assert_eq!(admitted.status(), Status::OK);
+        assert_eq!(admitted.text().await.unwrap(), "preview page");
+    }
+    assert_eq!(forwarded(own_host).send().await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(
+        forwarded(alias_host).header(header::ORIGIN, "https://wrong.example.com").send().await.unwrap().status(),
+        Status::NOT_FOUND
+    );
 
     // With remote previews off, the direct listener refuses new content requests.
     let disabled =
         devices::set_previews(State(app.clone()), axum::body::Bytes::from_static(br#"{"enabled":false}"#)).await;
     assert_eq!(disabled.status(), Status::OK);
-    assert_eq!(read().await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(forwarded(alias_host).send().await.unwrap().status(), Status::NOT_FOUND);
 
     server.abort();
     target_server.abort();
+}
+
+#[tokio::test]
+async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof() {
+    use super::backend::PROOF;
+
+    let (_dir, tls, app, client) = direct_alias().await;
+    let base = tls.origin.clone();
+    let saved = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let saved_origin = format!("http://{}", saved.local_addr().unwrap());
+    assert!(
+        app.settings
+            .patch(settings::Kind::State, "ui", &json!({"remoteServers":[{"id":"build","baseUrl":saved_origin}]}))
+            .is_ok()
+    );
+    let saved_server = tokio::spawn(async move {
+        let routes =
+            axum::Router::new().route("/api/meta", get(|| async { Json(json!({"serverId":"saved-server"})) })).route(
+                "/api/workspaces",
+                get(|headers: HeaderMap| async move {
+                    assert!(!headers.contains_key(PROOF));
+                    Status::NO_CONTENT
+                }),
+            );
+        axum::serve(saved, routes).await.unwrap();
+    });
+    let router = auth::routes()
+        .merge(auth::remote_routes())
+        .merge(crate::previews::routes())
+        .route(
+            "/api/meta",
+            get(|headers: HeaderMap| async move {
+                assert!(auth::AUTHORITY_HEADERS.iter().all(|name| !headers.contains_key(*name)));
+                assert!(!headers.contains_key("x-forwarded-prefix"));
+                Status::NO_CONTENT
+            }),
+        )
+        .layer(from_fn_with_state((app.clone(), None), remote::admit))
+        .with_state(app.clone());
+    let server = tokio::spawn(tls.serve(router, CancellationToken::new()));
+    let alias_host = ALIAS.strip_prefix("https://").unwrap();
+    let pair = devices::issue(State(app.clone()), json!({"origin":ALIAS}).to_string().into()).await;
+    assert_eq!(pair.status(), Status::OK);
+    let offer = axum::body::to_bytes(pair.into_body(), 4096).await.unwrap();
+    let offer: Value = serde_json::from_slice(&offer).unwrap();
+    let code = offer["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let paired = client
+        .post(format!("{base}/api/remote-control/pair"))
+        .header(header::HOST, alias_host)
+        .header(header::ORIGIN, ALIAS)
+        .json(&json!({"code":code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paired.status(), Status::OK);
+    let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
+    let read = |path| {
+        client
+            .get(format!("{base}{path}"))
+            .header(header::HOST, alias_host)
+            .header(header::ORIGIN, ALIAS)
+            .header(header::COOKIE, cookie)
+            .header("Forwarded", "proto=https")
+            .header("X-Forwarded-Prefix", "/proxy")
+    };
+    let metadata = read("/api/backends/build/api/meta").header(PROOF, "bootstrap").send().await.unwrap();
+    assert_eq!(metadata.status(), Status::OK);
+    let proof = &metadata.headers()[PROOF];
+    let workspaces = || read("/api/backends/build/api/workspaces");
+    assert_eq!(workspaces().header(PROOF, proof).send().await.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(workspaces().send().await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(
+        workspaces().header(PROOF, proof).header(PROOF, proof).send().await.unwrap().status(),
+        Status::NOT_FOUND
+    );
+    let ordinary_read = read("/api/meta").header(PROOF, proof).header("x-codenomad-remote-control", "untrusted");
+    assert_eq!(ordinary_read.send().await.unwrap().status(), Status::NO_CONTENT);
+
+    server.abort();
+    saved_server.abort();
 }
