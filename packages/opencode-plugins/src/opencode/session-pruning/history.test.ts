@@ -330,3 +330,31 @@ test("pruneBatchSlice bounds synchronous slices and isolates per-item conflicts 
     assert.equal(db.isTransaction, false)
   } finally { db.close() }
 })
+
+test("pruneBatchSlice aborts the slice if an outer rollback breaks savepoint isolation", () => {
+  const db = fixture(3)
+  const rev = revision(content)
+  try {
+    db.exec(`CREATE TRIGGER abort_mid_slice BEFORE UPDATE ON session_message
+      WHEN NEW.id = 'm-1'
+      BEGIN SELECT RAISE(ROLLBACK, 'outer abort'); END;`)
+    assert.throws(() => pruneBatchSlice(
+      db,
+      "s",
+      [
+        { messageID: "m-0", revision: rev },
+        { messageID: "m-1", revision: rev },
+        { messageID: "m-2", revision: rev },
+      ],
+      0,
+      () => undefined,
+      storageKey("pruning/receipt/"),
+    ))
+    assert.equal(db.isTransaction, false)
+    // Neither m-0 (rolled back with outer tx) nor m-2 (never executed unfenced) may be modified.
+    for (const id of ["m-0", "m-1", "m-2"]) {
+      assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id=?").get(id)!.data)).content.length, 3, id)
+    }
+    assert.equal(db.prepare("SELECT count(*) AS n FROM kv").get()!.n, 0)
+  } finally { db.close() }
+})

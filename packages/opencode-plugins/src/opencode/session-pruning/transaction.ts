@@ -137,28 +137,30 @@ export function pruneBatchSlice(
       const candidate = candidates[i]!
       const request = pruneAllRequestSchema.parse({ sessionID, messageID: candidate.messageID, revision: candidate.revision })
       db.exec("SAVEPOINT prune_item")
-      let result: PruneResult
-      let bytes = 0
+      let applied: { result: PruneResult; bytes: number } | undefined
       try {
-        const applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix)
-        result = applied.result
-        bytes = applied.bytes
-        if (result.status === "pruned") {
-          db.exec("RELEASE SAVEPOINT prune_item")
-        } else {
-          db.exec("ROLLBACK TO SAVEPOINT prune_item")
-          db.exec("RELEASE SAVEPOINT prune_item")
-        }
+        applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix)
       } catch (error) {
-        try {
-          db.exec("ROLLBACK TO SAVEPOINT prune_item")
-          db.exec("RELEASE SAVEPOINT prune_item")
-        } catch {}
-        if (isBusyError(error)) throw error
-        result = { status: "blocked", reason: "unsupported_storage" }
+        // Never continue if the outer transaction was aborted, busy, or savepoint rollback fails:
+        // letting a half-applied prune commit or running later items unfenced would violate safety.
+        if (!db.isTransaction || isBusyError(error)) throw error
+        db.exec("ROLLBACK TO SAVEPOINT prune_item")
+        db.exec("RELEASE SAVEPOINT prune_item")
+        if (!db.isTransaction) throw error
+        entries.push({ messageID: candidate.messageID, result: { status: "blocked", reason: "unsupported_storage" } })
+        if (i + 1 < candidates.length && (bytesProcessed >= maxBytes || performance.now() - started >= maxMs)) {
+          break
+        }
+        continue
       }
-      entries.push({ messageID: candidate.messageID, result })
-      bytesProcessed += bytes
+      if (applied.result.status === "pruned") {
+        db.exec("RELEASE SAVEPOINT prune_item")
+      } else {
+        db.exec("ROLLBACK TO SAVEPOINT prune_item")
+        db.exec("RELEASE SAVEPOINT prune_item")
+      }
+      entries.push({ messageID: candidate.messageID, result: applied.result })
+      bytesProcessed += applied.bytes
       if (i + 1 < candidates.length && (bytesProcessed >= maxBytes || performance.now() - started >= maxMs)) {
         break
       }

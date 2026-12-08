@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import plugin from "./plugin"
+import { pruneBoundBatch } from "./history-service"
 import { pruneBoundBatchMessages } from "./service"
 import { storageDirectory } from "./storage-path"
 import { storageKey } from "./claim-fence"
@@ -189,6 +190,52 @@ test("pruneBatch executes in one challenge/event, isolates per-message conflicts
     const blocked = await handlers.pruneBatch({ sessionID: "s", candidates: [candidates[17]] }, call)
     assert.deepEqual(blocked.results, [{ messageID: "m-17", result: { status: "blocked", reason: "maintenance_required" } }])
     assert.equal(events.length, 2, "blocked batch emits no pruned event")
+
+    // Inter-slice abort still emits one pruned event for already-committed slices.
+    db.exec("UPDATE session_v2 SET time_suspended=NULL")
+    db.prepare("INSERT INTO session_message VALUES('m-abort-1', 's', 'assistant', 200, ?)").run(JSON.stringify(data))
+    db.prepare("INSERT INTO session_message VALUES('m-abort-2', 's', 'assistant', 201, ?)").run(JSON.stringify(data))
+    const abortController = new AbortController()
+    const abortEvents: unknown[] = []
+    let notifyCalls = 0
+    await assert.rejects(
+      pruneBoundBatch(
+        {
+          ...ctx,
+          storage: {
+            ...ctx.storage,
+            set: async (k: string, v: unknown) => {
+              await ctx.storage.set(k, v)
+              // Schedule abort during the yield between slice 1 and slice 2.
+              setImmediate(() => abortController.abort())
+            },
+          },
+        },
+        {
+          sessionID: "s",
+          candidates: [
+            { messageID: "m-abort-1", revision: rev, toolCount: 1, reasoningCount: 1 },
+            { messageID: "m-abort-2", revision: rev, toolCount: 1, reasoningCount: 1 },
+          ],
+        },
+        abortController.signal,
+        async (sid, res) => { notifyCalls++; abortEvents.push({ sid, res }) },
+        { maxBytes: 1 },
+      ),
+      { name: "AbortError" },
+    )
+    assert.equal(notifyCalls, 1, "committed slice 1 must still emit one pruned event before abort propagates")
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-abort-1'").get()!.data)).content, [content[2]])
+    assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-abort-2'").get()!.data)).content.length, 3)
+
+    // Database open failure returns blocked cleanly instead of throwing.
+    const openErr = await pruneBoundBatchMessages(
+      { ...ctx, options: { databasePath: root } },
+      "s",
+      [{ messageID: "m-abort-2", revision: rev }],
+      call.signal,
+    )
+    assert.deepEqual(openErr, [{ messageID: "m-abort-2", result: { status: "blocked", reason: "unsupported_storage" } }])
   } finally {
     await cleanup?.()
     db.close()

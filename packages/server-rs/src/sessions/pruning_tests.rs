@@ -1466,8 +1466,9 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     }
     assert!(h.mock.lock().unwrap().calls.is_empty());
 
-    // 2b. Larger batches (>16, <=512) run in one RPC call, and fall back to 16-candidate chunks
-    // when an already-loaded plugin rejects >16 with `rpc.invalid_input`.
+    // 2b. Larger batches (>16, <=512) run in one RPC call; when an already-loaded plugin rejects
+    // >16 with `rpc.invalid_input`, the broker surfaces 400 without dispatching any fallback writes
+    // so the client retries in fully fenced 16-candidate requests.
     let batch_25: Vec<Value> = (0..25)
         .map(|i| json!({ "messageID": format!("m{i}"), "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }))
         .collect();
@@ -1495,19 +1496,27 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
         g.calls.clear();
         g.legacy_batch_cap = true;
     }
-    let fallback = h
+    let rejected = h
         .client
         .post(&batch_url)
         .json(&json!({ "sessionID": "ses_batch", "candidates": batch_25 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(fallback.status(), Status::OK);
-    assert_eq!(fallback.json::<Value>().await.unwrap()["results"].as_array().unwrap().len(), 25);
+    assert_eq!(rejected.status(), Status::BAD_REQUEST);
+    assert_eq!(rejected.json::<Value>().await.unwrap(), json!({ "error": "Invalid pruning batch" }));
+    assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
+    let chunk_ok = h
+        .client
+        .post(&batch_url)
+        .json(&json!({ "sessionID": "ses_batch", "candidates": &batch_25[..16] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(chunk_ok.status(), Status::OK);
+    assert_eq!(chunk_ok.json::<Value>().await.unwrap()["results"].as_array().unwrap().len(), 16);
     {
         let mut g = h.mock.lock().unwrap();
-        let sizes: Vec<usize> = g.calls.iter().map(|c| c.input["candidates"].as_array().unwrap().len()).collect();
-        assert_eq!(sizes, vec![25, 16, 9]);
         g.legacy_batch_cap = false;
         g.calls.clear();
     }

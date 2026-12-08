@@ -11,14 +11,17 @@ export async function queryBoundHistory(ctx: Plugin.Context, value: unknown, sig
 }
 
 export async function pruneBoundBatch(ctx: Plugin.Context, value: unknown, signal: AbortSignal,
-  notify: (sessionID: string, result: Extract<PruneResult, { status: "pruned" }>) => Promise<void>) {
+  notify: (sessionID: string, result: Extract<PruneResult, { status: "pruned" }>) => Promise<void>,
+  budget?: { maxBytes?: number; maxMs?: number }) {
   const input = pruneBatchSchema.parse(value)
   signal.throwIfAborted()
-  const results = await pruneBoundBatchMessages(ctx, input.sessionID, input.candidates, signal)
   let lastPruned: Extract<PruneResult, { status: "pruned" }> | undefined
-  for (const entry of results) {
-    if (entry.result.status === "pruned") lastPruned = entry.result
+  try {
+    const results = await pruneBoundBatchMessages(ctx, input.sessionID, input.candidates, signal, budget, (entry) => {
+      if (entry.result.status === "pruned") lastPruned = entry.result
+    })
+    return { results }
+  } finally {
+    if (lastPruned) await notify(input.sessionID, lastPruned).catch(() => {})
   }
-  if (lastPruned) await notify(input.sessionID, lastPruned).catch(() => {})
-  return { results }
 }

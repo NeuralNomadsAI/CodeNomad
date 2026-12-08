@@ -71,6 +71,7 @@ export async function pruneBoundBatchMessages(
   candidates: ReadonlyArray<PruneBatchCandidate>,
   signal: AbortSignal,
   budget?: PruneBatchSliceBudget,
+  onCommitted?: (entry: { messageID: string; result: PruneResult }) => void,
 ): Promise<Array<{ messageID: string; result: PruneResult }>> {
   const blockAll = (reason: BlockReason, from = 0) =>
     candidates.slice(from).map(candidate => ({ messageID: candidate.messageID, result: { status: "blocked" as const, reason } }))
@@ -109,11 +110,20 @@ export async function pruneBoundBatchMessages(
   const results: Array<{ messageID: string; result: PruneResult }> = []
   try {
     signal.throwIfAborted()
-    const db = new DatabaseSync(filename)
+    let db: InstanceType<typeof DatabaseSync>
+    try {
+      db = new DatabaseSync(filename)
+    } catch (error) {
+      return blockAll(sqliteErrorReason(error))
+    }
     try {
       // A blocking busy timeout could deadlock Core's async transaction on the
       // same event loop. Return busy immediately; don't interrupt native work.
-      db.exec("PRAGMA busy_timeout=0")
+      try {
+        db.exec("PRAGMA busy_timeout=0")
+      } catch (error) {
+        return blockAll(sqliteErrorReason(error))
+      }
       const authorize = () => validateClaimFence(db, sessionID, {
         key: storageKey(key), nonce,
         directory: location.directory, workspaceID: location.workspaceID, projectID: session.projectID,
@@ -133,7 +143,10 @@ export async function pruneBoundBatchMessages(
           results.push(...blockAll(slice.blocked, offset))
           break
         }
-        results.push(...slice.entries)
+        for (const entry of slice.entries) {
+          results.push(entry)
+          onCommitted?.(entry)
+        }
         offset += slice.entries.length
         if (offset < candidates.length) {
           await yieldTurn(undefined, { signal })
