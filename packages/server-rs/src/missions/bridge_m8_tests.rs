@@ -56,6 +56,9 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                 move |Path(id): Path<String>| {
                     let d = d.clone();
                     async move {
+                        if id == "ses_slow_owner" {
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
                         let parent = if matches!(id.as_str(), "ses_child" | "ses_sub") { json!("ses_co") } else { Value::Null };
                         Json(json!({
                             "data": {
@@ -321,6 +324,10 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     // 1. configurations
     let configs = bridge_call(&app, &secret, json!({"kind":"configurations","input":{}})).await.unwrap();
     assert_eq!(configs["result"], json!([]));
+    let slow = bridge_call_as(&app, &secret, "ses_slow_owner", json!({"kind":"configurations","input":{}}))
+        .await
+        .expect("an owned session can take longer than four seconds to answer the bridge");
+    assert_eq!(slow["result"], json!([]));
 
     // 2. settings: read, save, conflict on stale expectation, invalid input -> 200 refused
     let read_pref = bridge_call(

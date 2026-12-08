@@ -64,7 +64,8 @@ async fn catalogue_native(
     }
     let url = endpoint.url.join(path).map_err(|_| native_error())?;
     let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
-    let result = super::linked::send_with_timeout(request, query, body, max, timeout).await?;
+    // Keep the HTTP transport future off the caller's stack in debug builds.
+    let result = Box::pin(super::linked::send_with_timeout(request, query, body, max, timeout)).await?;
     current().then_some(result).ok_or_else(|| native_error())
 }
 
@@ -199,16 +200,7 @@ async fn catalogue_in_at(
             )
             .await?;
         }
-        // The reference lists every registration; only the response sizes are bounded.
-        let listing = if read != CatalogueRead::Listed {
-            Some(
-                tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
-                    .await
-                    .map_err(|_| native_error())?,
-            )
-        } else {
-            None
-        };
+        // Timestamp at dispatch: a late response cannot replace a newer authority observation.
         let remaining = remaining_budget()?;
         let observation = cache::next_observation();
         let entries = catalogue_native(
@@ -222,11 +214,7 @@ async fn catalogue_in_at(
             4 << 20,
             remaining,
         )
-        .await;
-        drop(listing);
-        let entries = entries?;
-    #[cfg(test)]
-    cache::after_native_list().await;
+        .await?;
     let entries = entries.as_array().ok_or_else(|| native_error())?;
     let service_roots: Vec<String> = entries
         .iter()

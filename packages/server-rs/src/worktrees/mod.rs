@@ -146,19 +146,20 @@ pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bo
 }
 
 pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> Result<bool, Error> {
+    Ok(project_catalogue(app, workspace, project).await.is_ok_and(|catalogue| catalogue.is_some()))
+}
+
+pub(crate) async fn project_catalogue(
+    app: &App,
+    workspace: &Workspace,
+    project: &str,
+) -> Result<Option<std::sync::Arc<linked::Catalogue>>, Error> {
     if !crate::opencode::valid_id(project) || project == "global" {
-        return Ok(false);
+        return Ok(None);
     }
-    let hit = match crate::automation::diagnostics::suppress(inventory::http_read(
-        app,
-        workspace,
-        inventory::ReadMode::Validated,
-    ))
-    .await
-    {
-        Ok(hit) => hit,
-        Err(_) => return Ok(false),
-    };
+    let hit =
+        crate::automation::diagnostics::suppress(inventory::http_read(app, workspace, inventory::ReadMode::Validated))
+            .await?;
     let check_live = |cat: &std::sync::Arc<linked::Catalogue>, path: &std::path::Path| {
         let cat = std::sync::Arc::clone(cat);
         let path = path.to_path_buf();
@@ -168,22 +169,19 @@ pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> 
         let live = !hit.from_cache || check_live(&cat, &workspace.path).await.unwrap_or(false);
         if live {
             if cat.project == project {
-                return Ok(true);
+                return Ok(Some(cat));
             }
             if !hit.from_cache || hit.refreshed_on_miss {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let retry_mode =
             if live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
         let refreshed =
-            match crate::automation::diagnostics::suppress(inventory::http_read(app, workspace, retry_mode)).await {
-                Ok(res) => res,
-                Err(_) => return Ok(false),
-            };
-        return Ok(refreshed.snapshot.catalogue().is_some_and(|c| c.project == project));
+            crate::automation::diagnostics::suppress(inventory::http_read(app, workspace, retry_mode)).await?;
+        return Ok(refreshed.snapshot.catalogue().filter(|c| c.project == project));
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub async fn list(
@@ -651,8 +649,8 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(lookup_owned_tree_proof(app, w, directory).await?.map(|(tree, root_tree, stamp, project, authority)| {
-        OwnedProof::Linked {
+    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory)).await?.map(
+        |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),
             tree,
@@ -660,8 +658,8 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
             stamp,
             project,
             authority,
-        }
-    }))
+        },
+    ))
 }
 
 pub(crate) async fn owns_checked(app: &App, w: &Workspace, directory: &str) -> Result<bool, ()> {

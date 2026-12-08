@@ -51,6 +51,15 @@ Implementation:
   checkout, common Git directory and current filesystem identity through a bounded
   point read. Sibling checkout enumeration belongs to the worktree inventory and
   placement controls, which retain their bounded response reads.
+- The Rust session-list proxy binds project and linked-directory continuation
+  handles to the workspace occurrence and native connection. A current proof can
+  qualify another page for up to ten seconds; publication still checks the live
+  checkout identities and the inventory authority. Native registered-only and
+  discovery inventory flights may overlap; the publication fence rejects an
+  observation overtaken by a newer one.
+- A family move enumerates the project once per admission attempt. Revalidation
+  uses the root record and each known member's direct children, including leaves,
+  before dispatch and after native placement.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git

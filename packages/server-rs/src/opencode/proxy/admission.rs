@@ -44,6 +44,7 @@ pub(super) async fn admit_location_and_session(
         id,
         workspace,
         endpoint,
+        route,
         opened,
         send_input,
         session,
@@ -69,6 +70,10 @@ pub(super) async fn admit_location_and_session(
     let instruction_entry = *instruction_entry;
     let allow_subfolder = *allow_subfolder;
     let session = session.as_deref();
+    // The session-list authorizer captures its directory proof for pagination.
+    let list_directory = route.as_str() == "/api/session"
+        && head.method == axum::http::Method::GET
+        && requested.as_ref().is_some_and(|directory| directory.as_str() != opened.as_str());
 
     // TS checks every client-supplied directory and ambient context before session lookup or relay
     // (`http-server.ts:1248-1269`).
@@ -134,7 +139,7 @@ pub(super) async fn admit_location_and_session(
                 } else if requested_checkout.is_none() {
                     requested_checkout = Some(proof);
                 }
-            } else if !instruction_entry && !resolved_location_route {
+            } else if !instruction_entry && !resolved_location_route && !list_directory {
                 match crate::worktrees::owns_checked(app, workspace, req_dir).await {
                     Ok(true) => {}
                     Ok(false) => return Err(foreign()),
@@ -397,7 +402,11 @@ pub(super) async fn admit_location_and_session(
         } else {
             false
         };
-        if !resolved_location_route && !reused_ok && !crate::worktrees::owns(app, workspace, &directory).await {
+        if !resolved_location_route
+            && !reused_ok
+            && !list_directory
+            && !crate::worktrees::owns(app, workspace, &directory).await
+        {
             return Err(foreign());
         }
     }

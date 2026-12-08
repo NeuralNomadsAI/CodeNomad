@@ -1,6 +1,6 @@
 use super::{
-    Catalogue, Tree, announce, blocking_invalidation, catalogue, conflict, native, native_at_deadline, native_error,
-    native_get, physical, row_id, topology,
+    Catalogue, Tree, blocking_invalidation, catalogue, conflict, emit_worktrees_changed, native, native_at_deadline,
+    native_error, native_get, physical, row_id, topology,
 };
 use crate::worktrees::fence;
 use crate::{App, Error, Shared, Workspace, error, opencode::proxy};
@@ -9,6 +9,7 @@ use axum::{
     extract::{Path as Route, State},
     http::{Method, StatusCode as Status},
 };
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -29,13 +30,24 @@ pub(super) async fn sessions_at(
     project: &str,
     deadline: tokio::time::Instant,
 ) -> Result<Vec<Value>, Error> {
+    session_pages(app, endpoint, project, None, deadline).await
+}
+
+async fn session_pages(
+    app: &App,
+    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    project: &str,
+    parent: Option<&str>,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<Value>, Error> {
     let mut result = Vec::new();
     let mut cursor = None::<String>;
     let mut seen = HashSet::new();
     let mut cursors = HashSet::new();
     // Same bounds as the TS evacuation inventory (10 000 pages, 1 000 000 sessions).
     for _ in 0..10_000 {
-        let first = [("project", project), ("limit", "100"), ("order", "asc")];
+        let scope = parent.map_or(("project", project), |id| ("parentID", id));
+        let first = [scope, ("limit", "100"), ("order", "asc")];
         let next = [("cursor", cursor.as_deref().unwrap_or_default())];
         let query = if cursor.is_some() { &next[..] } else { &first[..] };
         let page =
@@ -44,7 +56,11 @@ pub(super) async fn sessions_at(
         let rows = page["data"].as_array().filter(|r| r.len() <= 100).ok_or_else(|| native_error())?;
         for row in rows {
             let id = row["id"].as_str().filter(|s| crate::opencode::valid_id(s)).ok_or_else(|| native_error())?;
-            if row["projectID"] != project || !seen.insert(id.to_owned()) || !row["location"]["directory"].is_string() {
+            if row["projectID"] != project
+                || !seen.insert(id.to_owned())
+                || !row["location"]["directory"].is_string()
+                || parent.is_some_and(|parent| row["parentID"] != parent)
+            {
                 return Err(native_error());
             }
             if result.len() >= 1_000_000 {
@@ -165,15 +181,65 @@ pub(super) enum MoveOutcome {
     Retry,
 }
 
-fn family_signature(members: &[Value]) -> Result<Vec<(String, Option<String>, String)>, Error> {
-    let mut sig = members
-        .iter()
-        .map(|row| {
-            Ok((row_id(row)?.to_owned(), row["parentID"].as_str().map(str::to_owned), directory(row)?.to_owned()))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    sig.sort();
-    Ok(sig)
+/// Recheck the known family's exact edges, including previously childless members.
+/// A point read alone cannot detect an extra descendant that a native move would cascade.
+async fn family_matches(app: &App, project: &str, members: &[Value], target: Option<&str>) -> Result<bool, Error> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
+    let mut children = HashMap::<&str, HashMap<&str, &Value>>::new();
+    for row in members.iter().skip(1) {
+        let parent = row["parentID"].as_str().ok_or_else(native_error)?;
+        children.entry(parent).or_default().insert(row_id(row)?, row);
+    }
+    let matches = |expected: &Value, current: &Value| -> Result<bool, Error> {
+        let id = row_id(expected)?;
+        let original = directory(expected)?;
+        let expected_directory = target.unwrap_or(original);
+        if current["id"] != id
+            || current["projectID"] != project
+            || current["parentID"] != expected["parentID"]
+            || directory(current)? != expected_directory
+        {
+            return Ok(false);
+        }
+        proxy::guards::check_ordinary_session(id, original, None, expected)?;
+        proxy::guards::check_ordinary_session(id, expected_directory, None, current)?;
+        Ok(true)
+    };
+    let root = &members[0];
+    let live_root =
+        crate::opencode::session_record_with_timeout_at(app, &endpoint, row_id(root)?, Duration::from_secs(15)).await?;
+    if !matches(root, &live_root)? {
+        return Ok(false);
+    }
+    for batch in members.chunks(8) {
+        let mut pending = FuturesUnordered::new();
+        for member in batch {
+            let id = row_id(member)?;
+            let expected = children.get(id);
+            let endpoint = &endpoint;
+            pending.push(async move {
+                let actual = session_pages(app, endpoint, project, Some(id), deadline).await?;
+                let Some(by_id) = expected else { return Ok(actual.is_empty()) };
+                if actual.len() != by_id.len() {
+                    return Ok(false);
+                }
+                for row in &actual {
+                    let Some(expected) = by_id.get(row_id(row)?) else { return Ok(false) };
+                    if !matches(expected, row)? {
+                        return Ok(false);
+                    }
+                }
+                Ok::<_, Error>(true)
+            });
+        }
+        while let Some(verified) = pending.next().await {
+            if !verified? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub(super) async fn move_members(
@@ -181,7 +247,6 @@ pub(super) async fn move_members(
     w: &Workspace,
     cat: &Catalogue,
     evacuating: Option<&Tree>,
-    requested_session: Option<&str>,
     members: &[Value],
     target: &Tree,
     principal: &crate::auth::Principal,
@@ -189,31 +254,25 @@ pub(super) async fn move_members(
     let keys = members.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
     let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session request is in progress"))?;
     inactive(app, members).await?;
-    let (verified_root, active_members) = if evacuating.is_none() {
-        let expected = family_signature(members)?;
-        let fresh_rows = sessions(app, &cat.project).await?;
-        let anchor = requested_session.unwrap_or(row_id(&members[0])?);
-        let (fresh_root, fresh_members) = family(&fresh_rows, anchor)?;
-        if family_signature(&fresh_members)? != expected {
-            return Ok(MoveOutcome::Retry);
-        }
-        (fresh_root, fresh_members)
-    } else {
-        (row_id(&members[0])?.to_owned(), members.to_vec())
-    };
-    for member in &active_members {
+    let verified_root = row_id(&members[0])?;
+    for member in members {
         let from = directory(member)?;
         if member_owner(cat, evacuating, from).is_none() {
             return Err(conflict("Session worktree is not owned"));
         }
-        proxy::verify_mutation(app, row_id(member)?, from, member).await?;
+        if evacuating.is_some() {
+            proxy::verify_mutation(app, row_id(member)?, from, member).await?;
+        }
     }
     let checked = catalogue(app, w, false).await?;
     if checked.get(&target.slug)? != target {
         return Err(conflict("Worktree changed before the session move"));
     }
-    let groups = same_location_groups(&active_members)?;
-    let _family_placement_guards: Vec<_> = active_members
+    if evacuating.is_none() && !family_matches(app, &cat.project, members, None).await? {
+        return Ok(MoveOutcome::Retry);
+    }
+    let groups = same_location_groups(members)?;
+    let _family_placement_guards: Vec<_> = members
         .iter()
         .filter_map(|row| row_id(row).ok())
         .map(|sid| app.begin_session_placement_mutation(Some(sid)))
@@ -221,7 +280,7 @@ pub(super) async fn move_members(
     let mut attempted = false;
     let mut invalidation = None;
     let operation = async {
-        for (root, group) in &groups {
+        for (index, (root, group)) in groups.iter().enumerate() {
             inactive(app, group).await?;
             principal.live()?;
             if !crate::sessions::permission_mode::workspace_current(app, w) {
@@ -233,6 +292,10 @@ pub(super) async fn move_members(
             invalidation.get_or_insert_with(|| blocking_invalidation(app));
             attempted = true;
             native_move(app, row_id(root)?, &target.service).await?;
+            if index + 1 == groups.len() {
+                // The family verification immediately below covers this final group.
+                break;
+            }
             for member in group {
                 let id = row_id(member)?;
                 let now = crate::opencode::session_record(app, id).await?;
@@ -241,15 +304,7 @@ pub(super) async fn move_members(
                 }
             }
         }
-        let current = sessions(app, &cat.project).await?;
-        let anchor = requested_session.unwrap_or(row_id(&active_members[0])?);
-        let (now_root, now) = family(&current, anchor)?;
-        let now_ids: HashSet<&str> = now.iter().filter_map(|row| row["id"].as_str()).collect();
-        if now_root != verified_root
-            || now.len() != active_members.len()
-            || !active_members.iter().all(|member| member["id"].as_str().is_some_and(|id| now_ids.contains(id)))
-            || now.iter().any(|r| directory(r).ok() != Some(target.service.as_str()))
-        {
+        if !family_matches(app, &cat.project, members, Some(&target.service)).await? {
             return Err(conflict("Session family changed during the move"));
         }
         Ok(())
@@ -261,7 +316,7 @@ pub(super) async fn move_members(
             // disturbed by later child moves, and any same-location descendant cascaded by an
             // ancestor is either already restored or repaired cleanly on its own turn.
             let mut allowed_from = HashSet::from([target.service.as_str()]);
-            for member in &active_members {
+            for member in members {
                 let id = row_id(member)?;
                 let old = directory(member)?;
                 let now = crate::opencode::session_record(app, id).await?;
@@ -292,7 +347,7 @@ pub(super) async fn move_members(
     if let Some(guard) = invalidation {
         guard.disarm();
     }
-    Ok(MoveOutcome::Moved(verified_root, active_members))
+    Ok(MoveOutcome::Moved(verified_root.to_owned(), members.to_vec()))
 }
 
 #[derive(Deserialize)]
@@ -343,9 +398,10 @@ pub(super) async fn place_owned(
         }
         let _admitted = fence::enter(&paths).ok_or_else(|| conflict("A session worktree is being removed"))?;
         if let MoveOutcome::Moved(root, moved_members) =
-            move_members(&app, &w, &cat, None, Some(&session), &members, target, &principal).await?
+            move_members(&app, &w, &cat, None, &members, target, &principal).await?
         {
-            announce(&app, &w);
+            // Placement changes the sessions, not the registered checkouts.
+            emit_worktrees_changed(&app, w.id);
             let ids: Vec<_> = moved_members.iter().map(|m| &m["id"]).collect();
             return Ok(Json(json!({"rootSessionId": root, "sessionIds": ids, "worktreeSlug": target.slug})));
         }

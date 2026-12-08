@@ -106,6 +106,22 @@ async fn fake_opencode(State(state): State<Arc<MockNative>>, request: Request) -
                     let cur = parsed.query_pairs().find(|(k, _)| k == "cursor").map(|(_, v)| v.into_owned());
                     let proj = parsed.query_pairs().find(|(k, _)| k == "project").map(|(_, v)| v.into_owned());
                     let dir = parsed.query_pairs().find(|(k, _)| k == "directory").map(|(_, v)| v.into_owned());
+                    let linked_next = cursor(json!({
+                        "directory": linked,
+                        "anchor": {"id": "ses_linked_1", "time": 1, "direction": "next"}
+                    }));
+                    if cur.as_deref() == Some(&linked_next) || dir.as_deref() == Some(&linked) {
+                        let (id, next) = if cur.is_some() {
+                            ("ses_linked_2", Value::Null)
+                        } else {
+                            ("ses_linked_1", json!(linked_next))
+                        };
+                        return Json(json!({
+                            "data": [{"id": id, "projectID": state.project_id, "location": {"directory": linked}}],
+                            "cursor": {"next": next}
+                        }))
+                        .into_response();
+                    }
 
                     let dir_page2_cursor = cursor(json!({
                         "directory": root,
@@ -550,14 +566,12 @@ async fn cached_worktrees_and_cursors_do_not_survive_git_loss() {
 
     let queries_before_git_loss = h.query_count();
 
-    // Lose Git while the worktree cache is still warm: all non-root directory lists and
-    // non-root / project / `cn_sl_` cursors MUST fail with 403 without dispatching upstream.
+    // Raw cursors and new lists must probe Git even with a warm worktree cache.
     for suffix in [
         format!("/api/session?directory={}", enc(&linked)),
         format!("/api/session?project=global&directory={}", enc(&linked)),
         format!("/api/session?project=proj_owned&directory={}", enc(&linked)),
         format!("/api/session?cursor={proj_cursor}"),
-        format!("/api/session?cursor={proj_cn_sl}"),
         format!("/api/session?cursor={wt_global_cursor}"),
         format!("/api/session?cursor={wt_dir_cursor}"),
     ] {
@@ -565,6 +579,10 @@ async fn cached_worktrees_and_cursors_do_not_survive_git_loss() {
         assert_eq!(status, Status::FORBIDDEN, "must reject after Git loss: {suffix}");
     }
     assert_eq!(h.query_count(), queries_before_git_loss, "rejected requests must not hit upstream");
+    // The issued handle must also qualify again once its authority is invalidated.
+    crate::worktrees::linked::invalidate(&h.app);
+    let (status, _) = h.get(&format!("/api/session?cursor={proj_cn_sl}"), false).await;
+    assert_eq!(status, Status::FORBIDDEN);
 
     // Exact-root directory lists and cursors continue working without Git.
     for suffix in [
@@ -648,7 +666,7 @@ async fn filtered_session_lists_preserve_global_and_project_scope_across_pages_a
     assert_eq!(cross_status, Status::FORBIDDEN);
 
     let (status, _, proj2) =
-        h.get_for(&h.ws, &format!("/api/session?cursor={proj_next}&limit=2"), true, Some("pages")).await;
+        h.get_for(&h.ws, &format!("/api/session?cursor={proj_next}&limit=2"), false, Some("pages")).await;
     assert_eq!(status, Status::OK);
     assert_eq!(row_ids(&proj2), vec!["ses_owned_project_2"]);
     let proj_prev = proj2["cursor"]["previous"].as_str().unwrap().to_owned();
@@ -674,6 +692,21 @@ async fn filtered_session_lists_preserve_global_and_project_scope_across_pages_a
     let (status, _, mixed2) = h.get_for(&h.ws, &format!("/api/session?cursor={mixed_next}"), true, Some("pages")).await;
     assert_eq!(status, Status::OK);
     assert!(row_ids(&mixed2).is_empty(), "linked worktree row must be filtered out of root-scoped mixed continuation");
+
+    // Linked continuations inherit the same ownership proof as project continuations.
+    let linked_query = format!("/api/session?directory={}&limit=1", enc(h.linked.to_str().unwrap()));
+    let (status, _, linked1) = h.get_for(&h.ws, &linked_query, true, Some("pages")).await;
+    assert_eq!(status, Status::OK);
+    let linked_next = linked1["cursor"]["next"].as_str().unwrap();
+    assert!(is_cn_sl_handle(linked_next));
+    let link_page2 = format!("/api/session?cursor={linked_next}");
+    let (status, _, linked2) = h.get_for(&h.ws, &link_page2, false, Some("pages")).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(row_ids(&linked2), ["ses_linked_2"]);
+
+    std::fs::remove_file(h.linked.join(".git")).unwrap();
+    let (status, _, _) = h.get_for(&h.ws, &link_page2, true, Some("pages")).await;
+    assert_eq!(status, Status::FORBIDDEN, "a cursor cannot authorize a checkout with a missing Git layout");
 }
 
 #[tokio::test]

@@ -32,7 +32,7 @@ pub(crate) enum ReadMode {
     /// Display read (`GET /worktrees` without `fresh=true`): returns fresh (< 10 s) or
     /// expired/lazy-invalidated snapshot immediately while triggering at most one background
     /// refresh (subject to 10 s failure retry backoff). Blocks only when empty or after a
-    /// blocking invalidation (`create`/`remove`/`place`/`git-init`).
+    /// blocking invalidation (checkout changes or an uncertain placement).
     Cached,
     /// Authorization/read path: returns a non-expired, non-invalidated (< 10 s) snapshot;
     /// otherwise waits for a validated scan (coalescing concurrent callers and serializing
@@ -176,36 +176,13 @@ struct AuthorityObservation {
 
 #[derive(Default)]
 struct HttpAuthority {
-    // Serialize the GET only. Native strategy refresh and filesystem validation
-    // can run concurrently in the two lanes.
-    list_gate: Arc<tokio::sync::Mutex<()>>,
     latest: Option<AuthorityObservation>,
-}
-
-pub(super) fn native_list_gate(app: &App, workspace_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
-    app.linked_events.lock().unwrap().http_authority.entry(workspace_id).or_default().list_gate.clone()
 }
 
 pub(super) fn next_observation() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static OBSERVATIONS: AtomicU64 = AtomicU64::new(1);
     OBSERVATIONS.fetch_add(1, Ordering::Relaxed)
-}
-
-#[cfg(test)]
-type NativeListBarrier = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
-
-#[cfg(test)]
-tokio::task_local! {
-    static AFTER_NATIVE_LIST: std::cell::RefCell<Option<NativeListBarrier>>;
-}
-
-#[cfg(test)]
-pub(super) async fn after_native_list() {
-    if let Ok(Some((entered, release))) = AFTER_NATIVE_LIST.try_with(|barrier| barrier.borrow_mut().take()) {
-        entered.notify_one();
-        release.notified().await;
-    }
 }
 
 pub type EventCache = std::sync::Mutex<InventoryCache>;
@@ -386,7 +363,7 @@ pub fn invalidate(app: &App) {
     invalidate_mode(app, false);
 }
 
-/// Blocking invalidation (`create`/`remove`/`place`/`git-init`): forces even `Cached` display
+/// Blocking invalidation: forces even `Cached` display
 /// reads to wait for the post-mutation scan instead of returning a pre-mutation snapshot.
 pub fn invalidate_blocking(app: &App) {
     invalidate_mode(app, true);

@@ -449,18 +449,17 @@ async fn delayed_discovery_cannot_republish_an_older_registration() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("overtaken-discovery").await;
     h.add_linked("sibling").await;
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let barrier = std::cell::RefCell::new(Some((entered.clone(), release.clone())));
+    h.native.post_get_gate.arm_once();
     let (a, w) = (h.app.clone(), h.ws.clone());
-    let discovery = tokio::spawn(async move {
-        AFTER_NATIVE_LIST.scope(barrier, async { http_read(&a, &w, ReadMode::Fresh).await }).await
-    });
-    tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
+    let discovery = tokio::spawn(async move { http_read(&a, &w, ReadMode::Fresh).await });
+    h.native.post_get_gate.wait_entered().await;
     h.native.extra.lock().unwrap().clear();
-    let newest = http_read(&h.app, &h.ws, ReadMode::Registered).await.unwrap();
+    let newest = tokio::time::timeout(Duration::from_secs(10), http_read(&h.app, &h.ws, ReadMode::Registered))
+        .await
+        .expect("registered inventory must not wait on the held HTTP response")
+        .unwrap();
     assert_eq!(newest.snapshot.catalogue().unwrap().trees.len(), 1);
-    release.notify_one();
+    h.native.post_get_gate.open();
     let settled = discovery.await.unwrap().unwrap();
     assert_eq!(settled.snapshot.catalogue().unwrap().trees.len(), 1);
     let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();

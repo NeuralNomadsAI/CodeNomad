@@ -4,8 +4,8 @@ use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
     process::Stdio,
-    sync::{Arc, LazyLock, Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, LazyLock, Mutex, OnceLock, Weak},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -27,25 +27,82 @@ use crate::opencode::{
     scope::{CursorScope, decode_cursor_token, parse_cursor},
     upstream_error,
 };
+use crate::worktrees::{OwnedProof, linked::Catalogue, ownership::DirectoryAuthority};
 use crate::{Error, Shared, Workspace, error, not_found};
 
 const CONTINUATION_PREFIX: &str = "cn_sl_";
 const MAX_CONTINUATION_HANDLES: usize = 4_096;
 const MAX_SESSION_LIST_BYTES: usize = 8 * 1024 * 1024;
+const LIST_PROOF_MAX_AGE: Duration = Duration::from_secs(10);
 static HOST_GIT_PROBE_SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SessionListFilter {
-    pub project_id: String,
-    pub requires_git: bool,
-    pub directory: Option<String>,
+#[derive(Clone)]
+enum ListProof {
+    Directory(Arc<OwnedProof>),
+    Project(Weak<Catalogue>, DirectoryAuthority),
 }
 
-#[derive(Debug, Clone)]
+impl ListProof {
+    fn current(&self, app: &crate::App) -> bool {
+        match self {
+            Self::Directory(proof) => proof.live(app),
+            Self::Project(catalogue, authority) => catalogue.strong_count() > 0 && authority.current(app),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct SessionListFilter {
+    project_id: Option<String>,
+    directory: Option<String>,
+    proof: ListProof,
+    verified_at: Instant,
+}
+
+impl SessionListFilter {
+    fn accepts_cursor(&self, scope: &CursorScope) -> bool {
+        match scope {
+            CursorScope::Directory { directory, global } => {
+                self.directory.as_ref() == Some(directory) && (!global || self.project_id.as_deref() == Some("global"))
+            }
+            CursorScope::Project(project) => self.project_id.as_ref() == Some(project),
+        }
+    }
+
+    async fn requalify(
+        &mut self,
+        app: &Shared,
+        endpoint: &Arc<Endpoint>,
+        principal: &crate::auth::Principal,
+        id: &str,
+        workspace: &Workspace,
+    ) -> Result<(), Error> {
+        let project = self.project_id.as_deref().filter(|p| *p != "global");
+        if (project.is_some() || self.directory.as_deref().is_some_and(|d| workspace.location["directory"] != d))
+            && !host_git_available(app, endpoint, principal, id, workspace).await?
+        {
+            return Err(foreign());
+        }
+        self.proof = match project {
+            Some(project) => {
+                if let Some(directory) = &self.directory {
+                    directory_proof(app, workspace, directory, false).await?;
+                }
+                project_proof(app, workspace, project).await?
+            }
+            None => directory_proof(app, workspace, self.directory.as_deref().ok_or_else(foreign)?, false).await?,
+        };
+        self.verified_at = Instant::now();
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
 pub(super) struct SessionListContinuation {
-    pub workspace_id: Uuid,
-    pub native_cursor: String,
-    pub filter: SessionListFilter,
+    workspace_id: Uuid,
+    endpoint: Weak<Endpoint>,
+    native_cursor: String,
+    filter: SessionListFilter,
 }
 
 pub(super) struct ParsedSessionCursor {
@@ -75,9 +132,9 @@ impl SessionListContinuationStore {
         // Stable within this server and scope so inventory readers can detect loops.
         let identity = serde_json::to_string(&json!([
             entry.workspace_id.to_string(),
+            entry.endpoint.as_ptr() as usize,
             entry.filter.project_id,
             entry.filter.directory,
-            entry.filter.requires_git,
             entry.native_cursor,
         ]))
         .ok()?;
@@ -151,7 +208,10 @@ pub(super) async fn prepare_intake(
             return Err(invalid());
         }
         let parsed = if raw_cursor.starts_with(CONTINUATION_PREFIX) {
-            let inherited = continuations().read(raw_cursor, req.workspace.id).ok_or_else(foreign)?;
+            let inherited = continuations()
+                .read(raw_cursor, req.workspace.id)
+                .filter(|entry| entry.endpoint.ptr_eq(&Arc::downgrade(&req.endpoint)))
+                .ok_or_else(foreign)?;
             let scope = decode_cursor_token(&inherited.native_cursor)?;
             let native_cursor = inherited.native_cursor.clone();
             req.target.set_query(None);
@@ -223,21 +283,32 @@ fn is_exact_root_query_dir(opened: &str, dir: &str) -> bool {
     dir == opened
 }
 
-async fn matches_authorized_service_directory(
+async fn directory_proof(
     app: &Shared,
     workspace: &Workspace,
-    opened: &str,
     cursor_dir: &str,
-) -> Result<bool, Error> {
-    if cursor_dir == opened {
-        return Ok(true);
+    exact: bool,
+) -> Result<ListProof, Error> {
+    let proof = crate::worktrees::owns_proof(app, workspace, cursor_dir).await.map_err(|_| upstream_error())?;
+    let proof = proof.filter(|proof| {
+        !exact
+            || match proof {
+                OwnedProof::Root { directory, .. } => directory == cursor_dir,
+                OwnedProof::Linked { tree, .. } => tree.service == cursor_dir,
+            }
+    });
+    Ok(ListProof::Directory(Arc::new(proof.ok_or_else(foreign)?)))
+}
+
+async fn project_proof(app: &Shared, workspace: &Workspace, project: &str) -> Result<ListProof, Error> {
+    for _ in 0..2 {
+        let authority = DirectoryAuthority::capture(app, workspace);
+        let catalogue = crate::worktrees::project_catalogue(app, workspace, project).await?;
+        if authority.current(app) {
+            return Ok(ListProof::Project(Arc::downgrade(&catalogue.ok_or_else(foreign)?), authority));
+        }
     }
-    match crate::worktrees::owns_proof(app, workspace, cursor_dir).await {
-        Ok(Some(crate::worktrees::OwnedProof::Root { directory, .. })) => Ok(directory == cursor_dir),
-        Ok(Some(crate::worktrees::OwnedProof::Linked { tree, .. })) => Ok(tree.service == cursor_dir),
-        Ok(None) => Ok(false),
-        Err(()) => Err(upstream_error()),
-    }
+    Err(upstream_error())
 }
 
 async fn owns_project_without_git(
@@ -405,44 +476,33 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
         target,
     } = args;
 
+    let git_available = || host_git_available(app, endpoint, principal, id, workspace);
     if let Some(parsed) = cursor {
-        let inherited = parsed.inherited.as_ref();
-        let scope_requires_git = parsed.scope.requires_git(opened);
-        match &parsed.scope {
-            CursorScope::Directory { directory: cursor_dir, global } => {
-                let requires_git = inherited.is_some_and(|c| c.filter.requires_git) || scope_requires_git;
-                if requires_git && !host_git_available(app, endpoint, principal, id, workspace).await? {
-                    return Err(foreign());
-                }
-                if !matches_authorized_service_directory(app, workspace, opened, cursor_dir).await? {
-                    return Err(foreign());
-                }
-                let project_id =
-                    inherited.map(|c| c.filter.project_id.clone()).or_else(|| global.then(|| "global".to_owned()));
-                let filter = project_id.map(|project_id| SessionListFilter {
-                    project_id,
-                    requires_git,
-                    directory: Some(
-                        inherited.and_then(|c| c.filter.directory.clone()).unwrap_or_else(|| cursor_dir.clone()),
-                    ),
-                });
-                return Ok(SessionListAuth { filter, explicit: true });
+        if let Some(entry) = &parsed.inherited {
+            let mut filter = entry.filter.clone();
+            if filter.verified_at.elapsed() >= LIST_PROOF_MAX_AGE || !filter.proof.current(app) {
+                filter.requalify(app, endpoint, principal, id, workspace).await?;
             }
-            CursorScope::Project(project_id) => {
-                if scope_requires_git && !host_git_available(app, endpoint, principal, id, workspace).await? {
-                    return Err(foreign());
-                }
-                if !crate::worktrees::native_project(app, workspace, project_id).await? {
-                    return Err(foreign());
-                }
-                let filter = SessionListFilter {
-                    project_id: inherited.map(|c| c.filter.project_id.clone()).unwrap_or_else(|| project_id.clone()),
-                    requires_git: true,
-                    directory: inherited.and_then(|c| c.filter.directory.clone()),
-                };
-                return Ok(SessionListAuth { filter: Some(filter), explicit: true });
-            }
+            return Ok(SessionListAuth { filter: Some(filter), explicit: true });
         }
+        if parsed.scope.requires_git(opened) && !git_available().await? {
+            return Err(foreign());
+        }
+        let (project_id, directory, proof) = match &parsed.scope {
+            CursorScope::Directory { directory, global } if directory == opened && !global => {
+                return Ok(SessionListAuth { filter: None, explicit: true });
+            }
+            CursorScope::Directory { directory, global } => (
+                global.then(|| "global".to_owned()),
+                Some(directory.to_owned()),
+                directory_proof(app, workspace, directory, true).await?,
+            ),
+            CursorScope::Project(project) => {
+                (Some(project.to_owned()), None, project_proof(app, workspace, project).await?)
+            }
+        };
+        let filter = SessionListFilter { project_id, directory, proof, verified_at: Instant::now() };
+        return Ok(SessionListAuth { filter: Some(filter), explicit: true });
     }
 
     if let Some(project_id) = project {
@@ -450,15 +510,12 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
             if !allow_global_directory_session_list(project_id, seen_literal_directory, subpath, false) {
                 return Err(foreign());
             }
-            let is_exact_root = is_exact_root_query_dir(opened, directory);
-            if !is_exact_root && !host_git_available(app, endpoint, principal, id, workspace).await? {
-                return Err(foreign());
-            }
             return Ok(SessionListAuth {
                 filter: Some(SessionListFilter {
-                    project_id: "global".to_owned(),
-                    requires_git: !is_exact_root,
+                    project_id: Some("global".to_owned()),
                     directory: Some(directory.to_owned()),
+                    proof: directory_proof(app, workspace, directory, false).await?,
+                    verified_at: Instant::now(),
                 }),
                 explicit: true,
             });
@@ -466,7 +523,10 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
         if subpath.is_some_and(|p| !matches!(p, "" | ".")) || !crate::opencode::valid_id(project_id) {
             return Err(foreign());
         }
-        if !host_git_available(app, endpoint, principal, id, workspace).await? {
+        if seen_directory && directory != opened {
+            directory_proof(app, workspace, directory, false).await?;
+        }
+        if (!seen_directory || directory == opened) && !git_available().await? {
             if !owns_project_without_git(app, endpoint, principal, id, workspace, project_id).await? {
                 return Err(foreign());
             }
@@ -483,26 +543,28 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
             target.query_pairs_mut().clear().extend_pairs(kept).append_pair("directory", opened);
             return Ok(SessionListAuth { filter: None, explicit: true });
         }
-        if !crate::worktrees::native_project(app, workspace, project_id).await? {
-            return Err(foreign());
-        }
         return Ok(SessionListAuth {
             filter: Some(SessionListFilter {
-                project_id: project_id.to_owned(),
-                requires_git: true,
+                project_id: Some(project_id.to_owned()),
                 directory: seen_literal_directory.then(|| directory.to_owned()),
+                proof: project_proof(app, workspace, project_id).await?,
+                verified_at: Instant::now(),
             }),
             explicit: true,
         });
     }
 
-    if seen_literal_directory
-        && !is_exact_root_query_dir(opened, directory)
-        && !host_git_available(app, endpoint, principal, id, workspace).await?
-    {
-        return Err(foreign());
-    }
-    Ok(SessionListAuth { filter: None, explicit })
+    let filter = if seen_literal_directory && directory != opened {
+        Some(SessionListFilter {
+            project_id: None,
+            directory: Some(directory.to_owned()),
+            proof: directory_proof(app, workspace, directory, false).await?,
+            verified_at: Instant::now(),
+        })
+    } else {
+        None
+    };
+    Ok(SessionListAuth { filter, explicit })
 }
 
 fn is_json_media_type(headers: &HeaderMap) -> bool {
@@ -528,7 +590,7 @@ pub(super) async fn read_filtered_session_list(
     endpoint: &Arc<Endpoint>,
     principal: &crate::auth::Principal,
     response: reqwest::Response,
-    filter: SessionListFilter,
+    mut filter: SessionListFilter,
 ) -> Result<Response, Error> {
     let status = response.status();
     if !is_json_media_type(response.headers()) {
@@ -570,65 +632,77 @@ pub(super) async fn read_filtered_session_list(
         }
         return Ok(invalid_list_response());
     }
-    let (Some(rows), Some(cursor_obj)) =
-        (obj.get("data").and_then(Value::as_array), obj.get("cursor").and_then(Value::as_object))
-    else {
+    let Some(cursor_obj) = obj.get("cursor").and_then(Value::as_object).filter(|_| payload["data"].is_array()) else {
         return Ok(invalid_list_response());
     };
     for key in ["previous", "next"] {
         if let Some(value) = cursor_obj.get(key)
             && !value.is_null()
-            && !value.as_str().is_some_and(|raw| decode_cursor_token(raw).is_ok())
+            && !value
+                .as_str()
+                .and_then(|raw| decode_cursor_token(raw).ok())
+                .is_some_and(|scope| filter.accepts_cursor(&scope))
         {
             return Ok(invalid_list_response());
         }
     }
-    if filter.project_id != "global" && !crate::worktrees::native_project(app, workspace, &filter.project_id).await? {
-        return Err(foreign());
+    let cursor_obj = cursor_obj.clone();
+    if !filter.proof.current(app) {
+        filter.requalify(app, endpoint, principal, id, workspace).await?;
     }
-    let mut ownership: HashMap<String, bool> = HashMap::new();
-    let mut data: Vec<Value> = Vec::with_capacity(rows.len());
-    for item in rows {
-        let Some(row) = item.as_object() else { continue };
-        if row.get("projectID").and_then(Value::as_str) != Some(filter.project_id.as_str()) {
-            continue;
+    let mut payload = payload;
+    let rows = payload["data"].take();
+    let (owned_app, filter_rows, opened) = (app.clone(), filter.clone(), workspace.path.clone());
+    let data = tokio::task::spawn_blocking(move || {
+        let mut ownership = HashMap::<String, bool>::new();
+        let mut data = Vec::new();
+        if !filter_rows.proof.current(&owned_app) {
+            return Err(());
         }
-        let Some(loc) = row.get("location").and_then(Value::as_object) else { continue };
-        if loc.contains_key("workspaceID") {
-            continue;
-        }
-        let Some(dir) = loc.get("directory").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
-            continue;
+        let catalogue = match &filter_rows.proof {
+            ListProof::Directory(_) => None,
+            ListProof::Project(cat, _) => Some(cat.upgrade().filter(|cat| cat.root_live_for(&opened)).ok_or(())?),
         };
-        if filter.directory.as_deref().is_some_and(|expected| dir != expected) {
-            continue;
-        }
-        let owned = if let Some(&cached) = ownership.get(dir) {
-            cached
-        } else {
-            let check = tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
-                res = crate::worktrees::owns_checked(app, workspace, dir) => res,
+        for item in rows.as_array().ok_or(())? {
+            let loc = &item["location"];
+            let Some(dir) = loc["directory"].as_str().filter(|s| !s.trim().is_empty()) else {
+                continue;
             };
-            let Ok(owned) = check else {
-                return Ok(invalid_list_response());
-            };
-            ownership.insert(dir.to_owned(), owned);
-            owned
-        };
-        if owned {
+            if loc.get("workspaceID").is_some()
+                || filter_rows.project_id.as_deref().is_some_and(|project| item["projectID"] != project)
+                || filter_rows.directory.as_deref().is_some_and(|expected| dir != expected)
+            {
+                continue;
+            }
+            if let Some(cat) = &catalogue {
+                let owned = match ownership.get(dir) {
+                    Some(&owned) => owned,
+                    None => {
+                        let owned = crate::files::paths::local_absolute(dir)
+                            && crate::files::paths::under(&owned_app.scope, std::path::Path::new(dir))
+                            && cat.classify_directory(dir)?.is_some();
+                        ownership.insert(dir.to_owned(), owned);
+                        owned
+                    }
+                };
+                if !owned {
+                    continue;
+                }
+            }
             data.push(item.clone());
         }
-    }
+        Ok(data)
+    })
+    .await
+    .map_err(|_| upstream_error())?
+    .map_err(|()| upstream_error())?;
     let mut cursor = serde_json::Map::new();
     for key in ["previous", "next"] {
         match cursor_obj.get(key) {
             Some(Value::String(native_cursor)) => {
                 let Some(handle) = continuations().issue(SessionListContinuation {
                     workspace_id: workspace.id,
+                    endpoint: Arc::downgrade(endpoint),
                     native_cursor: native_cursor.clone(),
                     filter: filter.clone(),
                 }) else {
@@ -644,7 +718,7 @@ pub(super) async fn read_filtered_session_list(
     }
     app.workspace(id)?;
     principal.live()?;
-    if !app.native.current(endpoint) {
+    if !app.native.current(endpoint) || !filter.proof.current(app) {
         return Err(upstream_error());
     }
     Ok((status, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "data": data, "cursor": cursor }))).into_response())

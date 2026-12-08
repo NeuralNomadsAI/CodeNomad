@@ -45,6 +45,7 @@ struct MockState {
     hold_cold_plugin: Arc<Notify>,
     cold_entered: AtomicUsize,
     cold_entered_notify: Arc<Notify>,
+    slow_reads: std::sync::atomic::AtomicBool,
 }
 
 async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Response {
@@ -73,6 +74,9 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
     if method == Method::GET
         && let Some(sid) = path.strip_prefix("/api/session/")
     {
+        if state.slow_reads.load(Relaxed) {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+        }
         let dir = if sid.starts_with("ses_cold") { state.cold_dir.clone() } else { state.root.clone() };
         return Json(json!({
             "data": {
@@ -99,6 +103,9 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         .into_response();
     }
     if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/window" {
+        if state.slow_reads.load(Relaxed) {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+        }
         return Json(json!({
             "output": {
                 "status": "window",
@@ -142,6 +149,7 @@ impl Harness {
             hold_cold_plugin: Arc::new(Notify::new()),
             cold_entered: AtomicUsize::new(0),
             cold_entered_notify: Arc::new(Notify::new()),
+            slow_reads: std::sync::atomic::AtomicBool::new(false),
         });
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native = Native::test_connection(native_listener.local_addr().unwrap());
@@ -249,6 +257,15 @@ async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait()
         assert_eq!(h.state.plugin_polls.load(Relaxed), 1);
         assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
     }
+}
+
+#[tokio::test]
+async fn history_uses_separate_budgets_for_native_admission_rpc_and_publication() {
+    let h = Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
+    h.state.slow_reads.store(true, Relaxed);
+    // Each native read fits its budget, while their combined time exceeds 15 seconds.
+    let body = tokio::time::timeout(Duration::from_secs(40), h.window("ses_warm")).await.unwrap();
+    assert_eq!(body["status"], "window");
 }
 
 #[tokio::test]

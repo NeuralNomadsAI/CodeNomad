@@ -77,6 +77,7 @@ struct CascadeHarness {
     feature: PathBuf,
     other: PathBuf,
     sessions: Arc<Mutex<Vec<Value>>>,
+    project_scans: std::sync::atomic::AtomicUsize,
     move_calls: Arc<Mutex<Vec<String>>>,
     fail_move: Arc<Mutex<Option<(String, usize)>>>,
 }
@@ -132,6 +133,7 @@ async fn setup_cascade_fixture(
         feature: feature_canon.clone(),
         other: other_canon.clone(),
         sessions: Arc::new(Mutex::new(initial)),
+        project_scans: std::sync::atomic::AtomicUsize::new(0),
         move_calls: Arc::new(Mutex::new(Vec::new())),
         fail_move: Arc::new(Mutex::new(fail_move.map(|(id, n)| (id.to_owned(), n)))),
     });
@@ -169,7 +171,19 @@ async fn setup_cascade_fixture(
                     ]))
                     .into_response(),
                     (Method::GET, "/api/session") => {
-                        let rows = h.sessions.lock().unwrap().clone();
+                        let url = reqwest::Url::parse(&format!("http://localhost/?{query}")).unwrap();
+                        let parent = url.query_pairs().find(|(k, _)| k == "parentID").map(|(_, v)| v.into_owned());
+                        if parent.is_none() {
+                            h.project_scans.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        let rows: Vec<_> = h
+                            .sessions
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .filter(|row| parent.as_deref().is_none_or(|parent| row["parentID"] == parent))
+                            .cloned()
+                            .collect();
                         Json(json!({ "data": rows, "cursor": {} })).into_response()
                     }
                     (Method::GET, "/api/session/active") => Json(json!({ "data": {} })).into_response(),
@@ -325,6 +339,7 @@ async fn place_cascades_same_location_family_in_one_move() {
     assert_eq!(result["sessionIds"], json!(["ses_cascade_root", "ses_cascade_child", "ses_cascade_grand"]));
     assert_eq!(result["worktreeSlug"], feature_slug);
     assert_eq!(*harness.move_calls.lock().unwrap(), vec!["ses_cascade_root"]);
+    assert_eq!(harness.project_scans.load(std::sync::atomic::Ordering::Relaxed), 1);
     let feature = harness.feature.to_string_lossy().into_owned();
     assert_eq!(harness.dir_of("ses_cascade_root"), feature);
     assert_eq!(harness.dir_of("ses_cascade_child"), feature);
