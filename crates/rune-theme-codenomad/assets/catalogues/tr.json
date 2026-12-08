@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: yeni bir eşleştirme bağlantısı yapıştırın.",
   "remoteBrowse.pairingExpired": "Eşleştirme bağlantısı geçersiz veya süresi dolmuş.",
   "remoteBrowse.pairingLink": "Yeni eşleştirme bağlantısı",
+  "remoteBrowse.pairingLinkInvalid": "Bu, bu sunucuya ait bir eşleştirme bağlantısı değil.",
   "remoteBrowse.pairingRateLimited": "Çok fazla eşleştirme denemesi. Daha sonra tekrar deneyin.",
   "remoteBrowse.pairingUnavailable": "Sunucu tarafında Uzaktan Kontrol eşleştirmesi kullanılamıyor.",
   "remoteBrowse.secretEntryForbidden": "Kimlik bilgilerini girmek için HTTPS veya Uzaktan Kontrol kullanın.",

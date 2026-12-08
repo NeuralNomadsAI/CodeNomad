@@ -42,11 +42,11 @@ Antworten Sie im Unterbrechungsdock, das sich durch Auswahl der roten Mission od
 
 Der Koordinator ist angewiesen, einen Lagebericht nach seinem ersten Plan, nach jeder abgeschlossenen Aufgabe, immer wenn er auf Sie zu warten beginnt, und vor seinem Abschlussbericht zu veröffentlichen; siehe [Lageberichte und Aktualisierungsanfragen](missions.md#briefings).
 
-Der Abschlussbericht nennt, was geliefert wurde, was bleibt und was Ihre Entscheidung braucht. Eine einmalige Mission endet nur als abgeschlossen: Wenn ohne Sie nichts weitergeht, fragt der Koordinator Sie und wartet, statt zu scheitern, und nur Sie stoppen eine Mission. Ein geplanter Durchlauf kann auch als fehlgeschlagen enden.
+Der Abschlussbericht nennt Ergebnis, Restarbeit und Ihre Entscheidungen. Für eine einmalige Mission markiert er den Abschluss; wenn Ihre Antwort nötig ist, fragt der Koordinator und wartet. Ein geplanter Lauf kann auch scheitern. Siehe [Missionssteuerung](missions.md#controls-recovery).
 
 ### Was CodeNomad in jeder Mission prüft {#common-checks}
 
-- Jede Aufgabe fordert den bei der Erstellung für ihre Rolle gewählten Agenten und das Modell an, sofern der Koordinator keinen anderen aus dem Katalog des Projekts nennt.
+- Jede Aufgabe fordert den bei der Erstellung für ihre Rolle gewählten Agenten und das Modell an, sofern der Koordinator keinen anderen aus dem Katalog des Projekts nennt. Für beide Vergleichsläufe bleiben das gewählte Modell und die Stufe **Denken** fest.
 
 ## Flexible Mission {#custom}
 
@@ -147,7 +147,7 @@ Die Bearbeiter fragen Sie nie; sie geben Papiere und fertige Fragen an den Koord
 
 Er schreibt Ihre Antwort nie selbst und gibt seine eigene Entscheidung nie als Ihre aus. Wo Sie das Ergebnis lesen, hängt von **Aufgabensitzungen** ab:
 
-- Mit **Native Unteragenten** klärt jede Frage im Formular genau eine Entscheidung und endet mit deren Markierung, etwa `[decision choose-seam 3fa9c21b]`. Das Ergebnis der Entscheidungsaufgabe trägt die Bezeichnung **Entscheidung des Koordinators**, mit seiner Begründung und gegebenenfalls seinen Hinweisen zum Rückgängigmachen, oder **Ihre Antwort**; [Fragen und Entscheidungen](missions.md#questions) beschreibt beide Bezeichnungen.
+- Bei **Native Unteragenten** klärt jede Frage im Formular eine Entscheidung und endet mit deren Tag, etwa `[decision choose-seam 3fa9c21b]`. Wählen Sie die Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** zu lesen. Siehe [Fragen und Entscheidungen](missions.md#questions).
 - Mit **Unabhängige Sitzungen** hält der Koordinator jedes Ergebnis in den **Notizen** fest und nennt, ob er oder Sie entschieden haben.
 
 ### Was CodeNomad prüft {#wayfinder-checks}
@@ -162,7 +162,7 @@ Sie erhalten eine Karte: das Ziel, erfasste Entscheidungen mit ihrem Urheber, Re
 
 - Erkundung plant; sie baut das Ziel nicht. Nutzen Sie zum Umsetzen ein anderes Playbook oder die vorbereitete Folgemission.
 - Antworten Sie im Unterbrechungsdock, das sich über die rote Zeile öffnet, nicht im Chat: Nur eine Antwort aus dem Unterbrechungsdock zählt als Ihre.
-- Lesen Sie mit **Native Unteragenten** die Ergebnisse mit der Bezeichnung **Entscheidung des Koordinators** und mit **Unabhängige Sitzungen** die Ergebnisse in den **Notizen**. Um eine Entscheidung zu ändern, schreiben Sie dem Koordinator über **Unterhaltung öffnen**.
+- Lesen Sie bei **Native Unteragenten** die **Zusammenfassung** oder **Hinweis des Koordinators** der Entscheidungsaufgabe; bei **Unabhängige Sitzungen** lesen Sie die Ergebnisse in den **Notizen**. Schreiben Sie dem Koordinator über **Unterhaltung öffnen**, um eine Entscheidung zu ändern.
 - Ein vage formuliertes Ziel lässt den größten Teil der Karte im Nebel.
 
 ## Produktumsetzung {#delivery}

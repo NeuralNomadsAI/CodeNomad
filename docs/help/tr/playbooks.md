@@ -42,11 +42,11 @@ Kırmızı görevi veya işi seçerek açılan istek panelinde yanıtlayın: yal
 
 Koordinatöre ilk planından sonra, sonuçlandırdığı her işten sonra, sizi beklemeye başladığı her an ve son raporundan önce bir durum özeti yayımlaması talimatı verilir; [Durum özetleri ve güncelleme istekleri](missions.md#briefings) bölümüne bakın.
 
-Son rapor neyin teslim edildiğini, neyin kaldığını ve neyin sizin kararınızı gerektirdiğini belirtir. Tek seferlik bir görev yalnızca tamamlanmış olarak biter: siz olmadan hiçbir şey ilerleyemediğinde koordinatör başarısız olmak yerine size sorar ve bekler; bir görevi yalnızca siz durdurursunuz. Zamanlanmış bir geçiş başarısız olarak da bitebilir.
+Son rapor teslim edileni, kalan işi ve kararlarınızı belirtir. Tek seferlik görevde tamamlanmayı kaydeder; yanıtınız gerekiyorsa koordinatör sorup bekler. Zamanlanmış çalıştırma başarısız da olabilir. Bkz. [Görev denetimleri](missions.md#controls-recovery).
 
 ### CodeNomad'in her görevde denetledikleri {#common-checks}
 
-- Her iş, oluşturma sırasında rolü için seçilen ajanı ve modeli ister; koordinatör projenin kataloğundan başka birini belirtirse hariç.
+- Her iş, oluşturma sırasında rolü için seçilen ajanı ve modeli ister; koordinatör projenin kataloğundan başka birini belirtirse hariç. İki karşılaştırma çalıştırmasında seçilen model ve **Düşünme** düzeyi sabittir.
 
 ## Esnek görev {#custom}
 
@@ -147,7 +147,7 @@ Sorumlular size asla sormaz; özetleri ve hazır soruları koordinatöre döndü
 
 Yanıtınızı asla kendisi yazmaz ve kendi kararını sizinki gibi sunmaz. Sonucu nerede okuyacağınız **Görev oturumları** ayarına bağlıdır:
 
-- **Yerel alt ajanlar** ile formdaki her soru tek bir kararı sonuçlandırır ve o kararın etiketiyle biter, örneğin `[decision choose-seam 3fa9c21b]`. Karar işinin sonucu, gerekçesi ve koordinatör verdiyse geri alma yönergesiyle **Koordinatör kararı** ya da **Yanıtınız** etiketini taşır; iki etiket [Sorular ve kararlar](missions.md#questions) bölümünde açıklanır.
+- **Yerel alt ajanlar** ile formdaki her soru tek bir kararı sonuçlandırır ve `[decision choose-seam 3fa9c21b]` gibi o kararın etiketiyle biter. Sonucu ve **Özet** bölümünü okumak için karar görevini seçin. Bkz. [Sorular ve kararlar](missions.md#questions).
 - **Bağımsız oturumlar** ile koordinatör her sonucu, kararı kendisinin mi sizin mi verdiğini belirterek **Notlar** içine kaydeder.
 
 ### CodeNomad'in denetledikleri {#wayfinder-checks}
@@ -162,7 +162,7 @@ Bir harita alırsınız: varış noktası, kimin verdiğiyle birlikte kayıtlı 
 
 - Keşif planlar; varış noktasını inşa etmez. Uygulamak için başka bir rehber veya hazırlanan devam görevini kullanın.
 - Sohbette değil, kırmızı satırdan açılan istek panelinde yanıtlayın: yalnızca istek panelinde verilen yanıt sizinki sayılır.
-- **Yerel alt ajanlar** ile **Koordinatör kararı** etiketli sonuçları, **Bağımsız oturumlar** ile **Notlar** içindeki sonuçları okuyun. Bir kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
+- **Yerel alt ajanlar** ile karar görevinin **Özet** veya **Koordinatör notu** bölümünü; **Bağımsız oturumlar** ile sonuçları **Notlar** bölümünde okuyun. Kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
 - Belirsiz ifade edilmiş bir varış noktası haritanın çoğunu siste bırakır.
 
 ## Ürün teslimi {#delivery}

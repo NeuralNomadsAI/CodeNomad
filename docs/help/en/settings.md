@@ -1,11 +1,11 @@
 # Settings and layout
 
-Preferences uses the selected project's server for project settings, providers, statistics and memory, including **Tidy up**. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
+The desktop **Settings** window uses the selected project's server for project settings, providers and statistics. **Memory** and **Tidy up** use that server on local and direct connections and are unavailable through the saved-server relay. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
 
 ## Open settings and identify the scope {#open-settings}
 
-1. Open **Settings** with the **Open settings** gear in the tab bar. Shortcuts such as **Manage Providers** in the model selector, the Missions panel gear or the **Settings** gear in the notification history open the matching section directly.
-2. Select a section. Local desktop windows open or focus one native Preferences window; browser, mobile and remote views use the embedded settings screen.
+1. Use the **Open settings** gear in the tab bar. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
+2. Select a section. **Manage Providers** in the model selector and the gear in notification history open their sections directly. The gear in the Missions panel opens **Settings**; select **Missions** there.
 3. Check the setting's scope and any **Save** action before leaving.
 
 Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice API settings, custom palette colors and Config Files keep an explicit **Save**. Click, press Enter or tap the **i** beside a setting's title for a short explanation, and again to close it. When the setting has its own help section, the **i** opens that section in your interface language, in the system browser or a separate browser tab. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
@@ -14,7 +14,7 @@ Most choices apply immediately, including Mission preferences, which save each c
 | --- | --- |
 | CodeNomad configuration | Shared UI preferences and **Server setting** controls, including Voice API settings, SideCars, Remote Control and Environment Variables. |
 | Voice engines | The [desktop dictation engine](voice.md#desktop-dictation) applies across projects on this device. The [conversation engine](voice.md#conversation) is selected for the desktop profile or the browser profile and connected server. |
-| Window/project-tab layout | Open panels, selected tabs, reader state and restorable drafts/layout. These are not OpenCode configuration. |
+| Window/project-tab layout | CodeNomad view state: open panels, selected tabs, reader state and restorable drafts and layout. |
 | Global/Project OpenCode settings | Native plugin/configuration changes at their displayed scope. Project controls require an active project/Location. |
 | Desktop data profile | Native windows, restore state and browser storage, independently of the configuration file and shared OpenCode service. See [Desktop windows and data](desktop.md). |
 
@@ -38,7 +38,7 @@ If colors become hard to read, set **Contrast → On**. You can also select a bu
 
 ## Keep the computer awake {#keep-computer-awake}
 
-In **Settings → General**, **Keep the computer awake while CodeNomad is running** is off by default. Turn it on to prevent system sleep while a local CodeNomad window is open (including minimized), even when no session is working; the screen can still turn off. When off, CodeNomad keeps the computer awake only while a session is working. This option appears only in local desktop-app windows and Preferences; it is hidden in browser and remote views.
+In the local desktop app, **Settings → General → Keep the computer awake while CodeNomad is running** is off by default. On Windows, turn it on to prevent sleep while a local CodeNomad window is open, even when minimized. With it off, active work still keeps Windows awake. The screen can turn off in either case. On macOS and Linux, the preference records the desired state; system sleep follows the OS settings.
 
 ## Autonomous permissions for new conversations {#new-conversation-permissions}
 
@@ -46,14 +46,12 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 ## Persistent agent memory {#agent-memory}
 
-Authenticated users over Remote Control, verified HTTPS, LAN or an installed PWA can review, edit and **Tidy up** memory for the selected local or remote project.
+Review and edit memory on a local or direct connection. Paired browsers and installed PWAs using Remote Control or direct HTTPS require `ui.settings.multiBackend: true` in the host's `config.yaml`.
 
-CodeNomad attempts to remove the session's stale memory instructions; if that cleanup also fails, the previous instructions can remain until a successful refresh.
-
-Open **Preferences → General → Memory** (or **Settings → General** in a browser). Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents receive no memory tool; switching applies to running conversations within a few seconds, without restarting.
+In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents cannot use the memory tool. Changes take effect within a few seconds without restarting. On the next prompt, CodeNomad attempts to remove memory instructions already attached to the conversation. If cleanup fails, those instructions can remain attached.
 
 - **About you**: up to 60 entries shared across projects using this configuration.
-- **Project**: up to 200 entries. This interface uses the project selected in Preferences, or the main window's active project in embedded Settings. The server identifies the repository by its normalized Git remote address, falling back to its local repository path; worktrees share this memory. Open a project to select this scope.
+- **Project**: up to 200 entries. This interface uses the project selected in the desktop **Settings** window, or the main window's active project in embedded **Settings**. The server identifies the repository by its normalized Git remote address, falling back to its local repository path; worktrees share this memory. Open a project to select this scope.
 
 1. Select a scope, unfold its entry count (for example **7/200**) and select an entry. **New** and **Modified** mark changes since this browser or desktop view last showed that scope's entries; the folded count line repeats them, and they stay visible during the current visit.
 2. Edit **Title**, **Type** (**Fact**, **Preference** or **Reference**) and **Text**, then **Save**. Titles allow 60 characters and text 2,000. **Cancel** restores the selected entry's saved content. If another writer changed it, use **Reload** and review before saving again.
@@ -62,7 +60,7 @@ Open **Preferences → General → Memory** (or **Settings → General** in a br
 
 **Needs review** marks suspected instructions that could bypass safeguards or expose credentials. Such entries remain editable here, count toward the limit and are excluded from agent titles and reads. Checks run on every read; correct the content and save, or **Forget** it.
 
-**Tidy up** asks for confirmation, then opens a new conversation in the project shown in Preferences to verify and merge the selected scope. It preserves unverifiable entries and external references and reports its changes. It requires an open project and enabled, readable, writable memory with at least one unflagged entry.
+**Tidy up** asks for confirmation, then opens a new conversation in the project shown in **Settings** to verify and merge the selected scope. It preserves unverifiable entries and external references and reports its changes. It requires an open project and enabled, readable, writable memory with at least one unflagged entry.
 
 Memory is agent-maintained. An agent already keeping memory elsewhere, such as `.claude/…/MEMORY.md`, records a **Reference** to it; external memory files stay under their own management. Storage is local-only, without remote synchronization. See [Desktop windows and data](desktop.md) for configuration and profile boundaries.
 

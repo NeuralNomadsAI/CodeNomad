@@ -1,6 +1,6 @@
 # 安装 CodeNomad
 
-安装原生桌面应用（`codenomad-rune` 及其捆绑的 `codenomad-rs` 后端）、原生 Android 远程应用，或运行[独立服务器](server.md)（`codenomad-rs`）。无论哪种方式，共享原生服务和历史记录都由 OpenCode 管理。
+安装内置 `codenomad-rs` 的桌面应用，使用[移动客户端](mobile.md)连接运行中的主机，或运行[独立服务器](server.md)。共享服务及历史由 OpenCode 管理。
 
 ## 桌面下载 {#desktop-downloads}
 
@@ -13,10 +13,10 @@
 | Windows | 安装程序（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 或更高版本；内嵌预览使用 WebView2。 |
 | macOS | 压缩包（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon (`arm64`)、Intel (`x64`) | 解压得到 `CodeNomad Rune.app`；内嵌预览使用 WKWebView（macOS 14+ 支持按配置文件隔离存储）。 |
 | Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | 在 Ubuntu 22.04（`x64`，glibc 2.35+）和 Ubuntu 24.04（`arm64`，glibc 2.39+）上构建；需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1 以支持内嵌预览。 |
-| Android | 签名 APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动设备与 PWA](mobile.md)）。 |
-| iPhone、iPad | 未签名应用(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 或更高版本;通过使用你的 Apple 帐户签名的侧载工具安装;远程客户端(参见[移动设备与 PWA](mobile.md#ios-app))。 |
+| Android | 签名 APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动访问](mobile.md#android-app)）。 |
+| iPhone、iPad | 未签名应用(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 或更高版本;通过使用你的 Apple 帐户签名的侧载工具安装;远程客户端(参见[移动访问](mobile.md#ios-app))。 |
 
-桌面发行版捆绑了原生桌面应用、原生 `codenomad-rs` 后端和 WebAssembly 浏览器包，因此运行它们无需安装 Node.js 或 npm。不附带 Git。Windows、macOS 和 Linux 桌面端均支持智能体原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎限制；参阅[浏览器预览](browser-sidecars.md#signins-automation)。
+桌面发行版捆绑了原生桌面应用、原生 `codenomad-rs` 后端和 WebAssembly 浏览器包，因此运行它们无需安装 Node.js 或 npm。不附带 Git。Windows、macOS 和 Linux 桌面端均支持智能体原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎限制。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。参阅[浏览器预览](browser-sidecars.md#signins-automation)。
 
 已验证的下载若在启动时被阻止，请参阅[平台故障排查](troubleshooting.md#desktop-launch)。切勿仅为绕过警告而运行不可信的压缩包。
 
@@ -56,12 +56,12 @@ Windows 上，请安装 [Git for Windows](https://gitforwindows.org/)，并启�
 
 1. 在设置流程中，选择兼容的现有可执行文件，或使用提供的 OpenCode 安装操作。
 2. 打开项目前确认运行时状态。
-3. 返回**偏好设置 → OpenCode**，分别管理可执行文件、安装和共享服务。
+3. 返回 **设置 → OpenCode**，分别管理可执行文件、安装和共享服务。
 
 CodeNomad 优先使用 `PATH` 中兼容的可执行文件，也支持显式选择。如果 `PATH` 启动的是较旧的 OpenCode，设置流程会在确认后替换通过 npm 安装的 OpenCode 1.x；对于以其他方式安装的版本，则会在其旁边为 CodeNomad 安装 OpenCode 2，且绝不修改原安装；参阅 [OpenCode 设置](opencode.md#select-cli)。安装/更新 CLI 不会静默重启已运行的共享服务。重启/重新加载的影响、WSL 和会话环境请参阅 [OpenCode 设置](opencode.md)。
 
 ## 改用浏览器 {#browser-install}
 
-在服务器主机上安装 Git 和 OpenCode，准备好 `codenomad-rs` 服务器二进制文件及其 `public/` WebAssembly 界面包，然后按[服务器启动流程](server.md)操作。使用打印的地址、配置的认证和可信证书连接。浏览器/PWA 或 Android 应用需要运行中的后端；它不是项目的离线副本。
+在主机上安装 Git 和 OpenCode，然后按照[服务器启动流程](server.md)，使用 `codenomad-rs` 可执行文件及其 `public/` WebAssembly 界面包。在主机上使用打印的环回 HTTP 地址；在其他设备上使用隧道或直接 HTTPS 配对链接。使用时请保持后端运行。
 
 端口、绑定和 TLS 请参阅[直接访问](remote-access.md)。无需开放入站端口即可配对设备，请使用[远程控制](remote-control.md)。开发和打包命令请参阅[源码构建](support.md#build-from-source)。

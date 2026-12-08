@@ -18,7 +18,7 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
-3. Prüfen Sie unter **Erreichbare Adressen**, welche HTTPS-Adresse das andere Gerät verwenden soll, etwa eine LAN- oder Tailscale-Adresse. Rune prüft das generierte Zertifikat anhand des Kopplungslinks oder QR-Codes. Ein Browser zeigt eine Warnung, wenn Sie für diese Adresse kein [vertrauenswürdiges TLS eingerichtet haben](#tls).
+3. Verwenden Sie eine LAN- oder Tailscale-Adresse unter **Erreichbare Adressen** oder [richten Sie einen DNS-Alias ein](#upgrading). Bei einer direkten Adresse mit generiertem Zertifikat prüft Rune das Zertifikat anhand des Kopplungslinks oder QR-Codes. Browser und konfigurierte Aliase nutzen [vertrauenswürdiges TLS](#tls).
 4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
 5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
 
@@ -35,7 +35,7 @@ Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhos
 | Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
 | Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
 
-Eine konkrete LAN-Adresse muss keine Loopback-Verbindungen annehmen. `0.0.0.0` bedeutet alle IPv4-Schnittstellen; `::` ist der Dual-Stack-Wildcard-Listener. Verwenden Sie im Browser eine tatsächlich erreichbare Adresse, keine Wildcard. IPv6-Zonenkennungen werden in `--host` nicht unterstützt.
+Eine explizite HTTPS-Bindeadresse muss eine Loopback-Adresse, eine private IPv4-Adresse oder eine Unique-Local-IPv6-Adresse sein. Der Server lehnt explizite öffentliche Adressen ab. `0.0.0.0` lauscht auf allen IPv4-Schnittstellen; `::` lauscht auf allen IPv6-Schnittstellen und akzeptiert IPv4 nur, wenn die Dual-Stack-Einrichtung gelingt. Verwenden Sie im Browser eine erreichbare Adresse. IPv6-Zonenkennungen werden in `--host` nicht unterstützt.
 
 Richten Sie für einen eigenständigen HTTPS-Server die [lokale Anmeldung](security.md#bootstrap) ein, um Kopplungslinks auf dem Host zu erstellen. Ersetzen Sie bei einem generierten Zertifikat `192.0.2.10` durch die angezeigte Adresse, die der Client verwendet:
 
@@ -53,11 +53,11 @@ Setzen Sie Port 9898 oder 9899 nicht voraus: Nicht angegebene Ports können bei 
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Die Administration kann die Listen-Adresse systemweit über `CODENOMAD_LOCKED_HOST` festlegen und CodeNomad neu starten. Die Variable hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie eine Intranet-Adresse für direkte Kopplung oder `127.0.0.1` für lokalen Direktzugriff. `CODENOMAD_REMOTE_CONTROL=disabled` sperrt den Tunnel und die Gerätekopplung.
+Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeben und CodeNomad neu starten. Die Variable hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie für direktes HTTPS eine Intranet-Adresse oder für lokalen Zugriff `127.0.0.1`. `CODENOMAD_REMOTE_CONTROL=disabled` schaltet den Tunnel ab und sperrt neue Kopplungen und bestehende Gerätekennungen, auch für direktes HTTPS. Siehe [Administratorrichtlinie](remote-control.md#administrator-policy).
 
-## Erlaubte Ursprünge {#upgrading}
+## Akzeptierte HTTPS-Adressen {#upgrading}
 
-Legen Sie für einen DNS-Alias oder Reverse-Proxy unter `CODENOMAD_ALLOWED_ORIGINS` eine kommagetrennte Liste exakter HTTPS-Ursprünge fest (Schema, Hostname und vom Standard abweichender Port), etwa `https://code.example.test,https://vpn.example.test:8443`. Lassen Sie Pfade, Zugangsdaten und Platzhalter weg. Wählen Sie nach dem Neustart den vom Gerät verwendeten Ursprung unter **HTTPS-Adresse** und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https).
+Geben Sie für einen DNS-Alias oder Reverse-Proxy unter `CODENOMAD_ALLOWED_ORIGINS` kommagetrennte exakte Origins an, etwa `https://code.example.test,https://vpn.example.test:8443`. Verwenden Sie Schema, Host und gegebenenfalls den vom Standard abweichenden Port, ohne Pfade, Zugangsdaten oder Platzhalter. Das Backend entfernt Leerraum an den Rändern, überspringt leere Einträge und verweigert bei einem ungültigen Eintrag den Start. Nur HTTPS-Einträge erweitern die akzeptierten Origins des Direkt-Listeners; Einträge ohne Loopback- oder unspezifizierte Adresse können zudem zur Kopplung dienen. Wählen Sie nach dem Neustart den vom Gerät verwendeten Origin unter **HTTPS-Adresse** und [koppeln Sie über direktes HTTPS](remote-control.md#direct-https).
 
 Für dieses Beispiel mit einem Proxy auf demselben Host muss bereits ein Serverpasswort eingerichtet sein. Richten Sie ein neues Profil zuerst [beim ersten Start auf dem Host](security.md#bootstrap) ein.
 
@@ -69,7 +69,7 @@ Der Proxy braucht ein Zertifikat für `code.example.test`, dem die Clients vertr
 
 Stellen Sie eine separat gehostete Oberfläche zuerst bereit und laden Sie offene Tabs und Fenster neu, bevor Sie den Server aktualisieren. Stellt der Server die Oberfläche bereit, laden Sie sie nach dem Update neu.
 
-Verwenden Sie eine Loopback-Verbindung für dem Host vorbehaltene Vorgänge: SideCar-Inhalte (`/sidecars/`) und WebSockets, Fernsteuerungsverwaltung (`/api/remote-control/`), Plugin-Brücke (`/api/opencode-plugin/`), Remote-Proxys (`/api/remote-proxy/`), Passwortänderungen und Token-Ersteinrichtung. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCar-Inhalte und WebSockets für [über direktes HTTPS gekoppelte Browser](remote-control.md#direct-https) frei, auch über konfigurierte Proxy-Ursprünge.
+Verwenden Sie Host-Loopback für die Fernsteuerungsverwaltung (`/api/remote-control/`), die Plugin-Brücke (`/api/opencode-plugin/`), Remote-Fensterproxys (`/api/remote-proxy/`), Passwortänderungen und den Token-Bootstrap. SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars**, um beides in [über direktes HTTPS gekoppelten Browsern](remote-control.md#direct-https) freizugeben, auch bei konfigurierten Aliasen. Der Tunnel blockiert beides.
 
 Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten Geräten zur Verfügung. Web-Vorschauen (`/previews/`) erfordern ein gültiges Berechtigungstoken und die Host-Einstellung **Web-Vorschauen**. Hinweise zur Serververwaltung: [Remote-Server speichern](#saved-servers).
 
@@ -77,9 +77,9 @@ Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten G
 
 ### Eigenes Zertifikat bereitstellen {#custom-certificates}
 
-1. Beschaffen Sie ein Zertifikat, dessen Subject Alternative Names (SANs) den tatsächlich von Clients verwendeten Hostnamen oder die IP abdecken.
-2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie `--tls-ca <path>`, falls Ihre Bereitstellung eine CA-Kette/ein Bundle benötigt.
-3. Starten Sie CodeNomad neu und prüfen Sie Zertifikat sowie ausgegebene HTTPS-Adresse vom Client-Gerät aus.
+1. Verwenden Sie ein Zertifikat, dessen Subject Alternative Names (SANs) die im Browser geöffnete Adresse abdecken: die angezeigte IP oder den Hostnamen eines [konfigurierten HTTPS-Alias](#upgrading). Verwenden Sie für eine private LAN-IP die [generierte lokale CA](#generated-certificates) oder eine andere CA, der der Browser vertraut.
+2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie bei Bedarf `--tls-ca <path>` für die Zertifikatskette. Terminiert ein Reverse-Proxy die TLS-Verbindung des Browsers, hinterlegen Sie das Browser-Zertifikat am Proxy und konfigurieren Sie das Backend-Zertifikat für die HTTPS-Verbindung des Proxys separat.
+3. Starten Sie CodeNomad neu, wählen Sie die passende **HTTPS-Adresse** für die Kopplung und öffnen Sie den Link in einem Browser, der dem Zertifikat für diese Adresse vertraut.
 
 Eigene Zertifikatsdateien werden beim Start gelesen und niemals von CodeNomad umgeschrieben. Erneuerung und erforderlicher Neustart zum Laden erneuerter Dateien liegen bei Ihnen. `--tlsSANs` konfiguriert erzeugte Zertifikate; es kann einem bereitgestellten Zertifikat keine Namen hinzufügen. Schützen Sie private Schlüssel und vertrauen Sie nur Zertifikaten mit überprüfter Hostidentität.
 
@@ -94,17 +94,21 @@ Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt
 | `tls/server-cert.pem` | Serverzertifikat. |
 | `tls/server-key.pem` | Privater Serverschlüssel; niemals verteilen. |
 
-1. Tragen Sie alle von Clients verwendeten DNS-Namen oder IP-Adressen als kommagetrennte Liste in `CLI_TLS_SANS` in der Startumgebung von CodeNomad ein oder übergeben Sie `--tlsSANs "host.example.test,192.0.2.10"` an einen eigenständigen Server. Ein Platzhalter-Listener nimmt die angezeigten LAN-Adressen nicht in das Zertifikat auf.
+1. Tragen Sie die DNS-Namen oder IP-Adressen für den TLS-Zugriff auf das Backend vor dem Start von CodeNomad kommagetrennt in `CLI_TLS_SANS` ein, oder übergeben Sie einem eigenständigen Server `--tlsSANs "host.example.test,192.0.2.10"`. Geben Sie bei einer Wildcard-Bindung die angezeigte LAN-IP ausdrücklich an, wenn Clients sie verwenden.
 2. Starten Sie das Backend neu, um das Zertifikat zu erzeugen/erneut zu prüfen.
 3. Prüfen Sie Host/CA über einen vertrauenswürdigen Kanal und importieren Sie dann **nur das CA-Zertifikat** in den Vertrauensspeicher jedes vorgesehenen Clients/Browsers. Alternativ verwenden Sie ein öffentlich vertrauenswürdiges Zertifikat.
 
-Das erzeugte Serverzertifikat gilt 30 Tage. Beim Start wird es innerhalb von drei Tagen vor Ablauf, bei fehlenden erforderlichen SANs, fehlgeschlagenen Zertifikatsprüfungen oder fehlender privater Schlüsseldatei erneuert. Die erzeugte CA gilt 365 Tage und wird bei Ablauf, fehlgeschlagenen Zertifikatsprüfungen oder fehlender privater Schlüsseldatei ersetzt; dabei wird auch das Serverzertifikat neu ausgestellt. Clients müssen der Ersatz-CA vertrauen. Es gibt keine kontinuierliche Erneuerung im laufenden Prozess: Planen Sie für Langzeitbereitstellungen einen bewussten Neustart vor Ablauf.
+Verwenden Sie für die Browserkopplung die angezeigte IP oder den konfigurierten HTTPS-Alias und stellen Sie sicher, dass der Browser dem empfangenen Zertifikat vertraut. Bei einem generierten Zertifikat für eine direkte LAN- oder Tailscale-Adresse [koppeln Sie Rune per Link oder QR-Code](remote-control.md#direct-https); Rune prüft das Zertifikat anhand des Fingerabdrucks im Link. Konfigurierte Aliase und bereitgestellte Zertifikate verwenden die normale TLS-Vertrauensprüfung.
 
-Meldet ein Client eine Zertifikatswarnung, halten Sie an und prüfen Sie Hostname, SANs, Vertrauensspeicher und Ablauf. Deaktivieren Sie keine Prüfung und machen Sie das Wegklicken von Warnungen nicht zum Bereitstellungsverfahren. Vertrauenswürdiges HTTPS ist auch für entfernte Browserfunktionen wie [PWA-Installation und Mikrofonzugriff](mobile.md) erforderlich.
+Das generierte Serverzertifikat gilt 30 Tage. Der Server erneuert es beim Start innerhalb von drei Tagen vor Ablauf, bei fehlenden SANs, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei. Die CA gilt 365 Tage und wird beim Start bei Ablauf, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei ersetzt. Dabei wird auch das Serverzertifikat neu ausgestellt. Browser müssen der neuen CA vertrauen. Planen Sie vor Ablauf einen Neustart.
+
+Prüfen Sie bei einer Zertifikatswarnung Hostname, SANs, Truststore und Ablaufdatum. Nutzen Sie vertrauenswürdiges HTTPS für Browserzugriff und [Mikrofon](mobile.md#secure-context).
 
 ## Remote-Server speichern {#saved-servers}
 
 Gekoppelte und lokale Clients können dieselben gespeicherten Server nutzen und verwalten. Verwenden Sie für die direkte Netzwerkverbindung den HTTPS-Kopplungslink des Zielservers. Für dessen Loopback-HTTP-Listener verwenden Sie einen gespeicherten SSH-Server.
+
+Wenn Rune **Kein Kopplungslink für diesen Server.** meldet, kopieren Sie den vollständigen Kopplungslink für den ausgewählten Server.
 
 Öffnen Sie **Einstellungen → Server**: Fügen Sie eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein oder bestätigen Sie die Eingabe mit Enter. Das speichert den Server, ohne ein Projekt zu öffnen. **Server bearbeiten** ändert **URL** oder den optionalen **Name**; Umbenennen bei gleicher URL und TLS-Richtlinie funktioniert offline. Nach der Bestätigung schließt **Entfernen** die Tabs des Servers in diesem Fenster und entfernt seine Einträge aus der Liste der zuletzt verwendeten Projekte. Bei temporären Projekten wählen Sie **Behalten** oder **Verwerfen**; **Verwerfen** löscht ihre Dateien und Unterhaltungen. Andere Projekte und Unterhaltungen bleiben auf dem Server.
 
@@ -122,6 +126,6 @@ Lokale und entfernte Projekte teilen sich das Fenster. **Zuletzt verwendete Tabs
 
 Unter **Einstellungen → Server** wählt **Öffnen** den Server in **Durchsuchen** und verwendet einen bereits geöffneten leeren Tab, falls vorhanden.
 
-### `--connect-server` {#connect-server}
+### Gespeicherten Server erneut verbinden {#connect-server}
 
-`--connect-server <name-or-url>` öffnet unabhängig von `multiBackend` ein separates Remote-Fenster. Geben Sie einen gespeicherten Namen, eine gespeicherte ID oder eine HTTP(S)-URL an. Eine neue URL wird unter ihrem Hostnamen gespeichert. Die URL darf weder Benutzername noch Passwort oder Kopplungscode enthalten. Syntax und Start ohne lokales Fenster stehen in der [Tabelle der Desktop-Startargumente](desktop.md#desktop-cli).
+Ist die Kopplung abgelaufen, fügen Sie einen neuen Link für dieselbe Adresse in das Verbindungsformular des Servers oder Projekts ein.

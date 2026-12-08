@@ -52,7 +52,7 @@ Dans **Groupes d’outils**, désactivez l’œil pour afficher chaque appel sé
 2. Exécutez **Compacter la session** depuis la palette de commandes.
 3. Attendez le résultat du compactage natif ou consultez **Échec du compactage** avant de décider de réessayer.
 
-Le compactage change le contexte utilisé par OpenCode pour poursuivre la session. Il ne promet pas d’effacer les anciens messages enregistrés : la recherche dans tout l’historique et le nettoyage technique peuvent encore atteindre le contenu antérieur. Ne compactez pas à la place de supprimer un historique sensible enregistré.
+Le compactage modifie le contexte qu’OpenCode utilise pour poursuivre la session. Les messages antérieurs enregistrés restent accessibles via la recherche dans tout l’historique et le nettoyage technique.
 
 ## Retirer les outils et raisonnements {#technical-cleanup}
 

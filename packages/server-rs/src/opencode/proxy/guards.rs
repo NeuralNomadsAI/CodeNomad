@@ -255,6 +255,15 @@ pub(crate) async fn verify_ordinary_session_at(
         return Err(carrier_denied());
     }
     let fresh = crate::opencode::session_record_at(app, endpoint, id).await?;
+    check_ordinary_session(id, directory, workspace_id, &fresh)
+}
+
+pub(crate) fn check_ordinary_session(
+    id: &str,
+    directory: &str,
+    workspace_id: Option<&str>,
+    fresh: &Value,
+) -> Result<(), Error> {
     let fresh_ws_id = fresh["location"].get("workspaceID");
     let ws_id_matches = match workspace_id {
         None => fresh_ws_id.is_none(),
@@ -263,7 +272,7 @@ pub(crate) async fn verify_ordinary_session_at(
     if fresh["id"] != id
         || fresh["location"]["directory"] != directory
         || !ws_id_matches
-        || is_carrier_session(id, &fresh)
+        || is_carrier_session(id, fresh)
     {
         return Err(carrier_denied());
     }

@@ -1,11 +1,11 @@
 # Einstellungen und Layout
 
-Das Einstellungsfenster verwendet den Server des ausgewählten Projekts für Projekteinstellungen, Anbieter, Statistiken und Gedächtnis, einschließlich der Bereinigung. Bei einem nicht erreichbaren Server bleiben die Projektaktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Die Einstellungen für Bilder und Websuche gelten für den Server des Projekts, einschließlich seiner globalen Vorgaben.
+Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbieter und Statistiken den Server des gewählten Projekts. **Gedächtnis** und **Aufräumen** nutzen diesen Server bei lokalen und direkten Verbindungen. Über die Weiterleitung für gespeicherte Server sind sie nicht verfügbar. Ist der Server nicht erreichbar, bleiben die Projektfunktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Bild- und Websucheinstellungen folgen dem Projektserver samt globalen Vorgaben.
 
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 
-1. Öffnen Sie **Einstellungen** über das Zahnrad **Einstellungen öffnen** in der Tab-Leiste. Direktzugänge wie **Anbieter verwalten** in der Modellauswahl, das Zahnrad des Missionspanels oder das Zahnrad **Einstellungen** im Benachrichtigungsverlauf öffnen direkt den passenden Abschnitt.
-2. Wählen Sie einen Abschnitt. Lokale Desktop-Fenster öffnen oder fokussieren ein natives Einstellungsfenster; Browser-, Mobil- und Remote-Ansichten verwenden die eingebettete Einstellungsseite.
+1. Verwenden Sie das Zahnrad **Einstellungen öffnen** in der Tab-Leiste. Die Desktop-App öffnet ein natives Fenster, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen Einstellungen in der Hauptansicht.
+2. Wählen Sie einen Abschnitt. **Anbieter verwalten** in der Modellauswahl und das Zahnrad im Benachrichtigungsverlauf öffnen direkt ihre Abschnitte. Das Zahnrad im Missionspanel öffnet die **Einstellungen**; wählen Sie dort **Missionen**.
 3. Prüfen Sie vor dem Verlassen den Geltungsbereich und mögliche **Speichern**-Aktionen.
 
 Die meisten Auswahlen wirken sofort, auch die Missionsvorgaben, die jede Änderung sofort speichern. Einstellungen für Sprach-APIs, eigene Palettenfarben und Konfigurationsdateien erfordern **Speichern**. Klicken oder tippen Sie auf das **i** neben dem Einstellungstitel oder drücken Sie Eingabe für eine kurze Erklärung; ein erneuter Klick schließt sie. Hat die Einstellung einen eigenen Hilfeabschnitt, öffnet das **i** diesen Abschnitt in der Oberflächensprache im Systembrowser oder in einem separaten Tab. **Einstellungen → Info** enthält außerdem die Karte **CodeNomad unterstützen**: **Sponsern oder mitwirken** öffnet die Seite [CodeNomad unterstützen](sponsor.md).
@@ -14,7 +14,7 @@ Die meisten Auswahlen wirken sofort, auch die Missionsvorgaben, die jede Änderu
 | --- | --- |
 | CodeNomad-Konfiguration | Gemeinsame UI-Einstellungen und als **Server-Einstellung** gekennzeichnete Optionen, darunter die Sprach-API, SideCars, Fernsteuerung und Umgebungsvariablen. |
 | Sprach-Engines | Die [Diktier-Engine der Desktop-App](voice.md#desktop-dictation) gilt für alle Projekte auf diesem Gerät. Die [Gesprächs-Engine](voice.md#conversation) gilt für das Desktop-Profil bzw. das Browserprofil und den verbundenen Server. |
-| Fenster-/Projekt-Tab-Layout | Offene Panels, ausgewählte Tabs, Lesezustand und wiederherstellbare Entwürfe/Layout. Dies ist keine OpenCode-Konfiguration. |
+| Fenster-/Projekt-Tab-Layout | CodeNomad-Ansichtszustand: offene Panels, ausgewählte Tabs, Zustand des Lesebereichs sowie wiederherstellbare Entwürfe und Layout. |
 | Globale/projektbezogene OpenCode-Einstellungen | Native Plugin-/Konfigurationsänderungen im angezeigten Umfang. Projektsteuerung benötigt ein aktives Projekt/eine Location. |
 | Desktop-Datenprofil | Native Fenster, Wiederherstellungszustand und Browserspeicher, unabhängig von Konfigurationsdatei und gemeinsamem OpenCode-Dienst. Siehe [Desktop-Fenster und Daten](desktop.md). |
 
@@ -38,7 +38,7 @@ Werden Farben schwer lesbar, wählen Sie **Kontrast → Ein**. Sie können auch 
 
 ## Computer wach halten {#keep-computer-awake}
 
-Unter **Einstellungen → Allgemein** ist **Computer wach halten, solange CodeNomad läuft** standardmäßig deaktiviert. Aktivieren Sie die Option, um den Ruhezustand zu verhindern, solange ein lokales CodeNomad-Fenster geöffnet ist (auch minimiert), auch wenn keine Sitzung arbeitet; der Bildschirm kann sich weiterhin ausschalten. Wenn deaktiviert, hält CodeNomad den Computer nur wach, während eine Sitzung arbeitet. Die Option erscheint nur in lokalen Desktop-App-Fenstern und im nativen Einstellungsfenster; in Browser-/Remote-Ansichten ist sie ausgeblendet.
+In der lokalen Desktop-App ist **Einstellungen → Allgemein → Computer wach halten, solange CodeNomad läuft** standardmäßig deaktiviert. Aktivieren Sie die Einstellung unter Windows, um den Ruhezustand bei einem geöffneten lokalen Fenster zu verhindern, auch wenn es minimiert ist. Bei deaktivierter Einstellung hält aktive Arbeit Windows weiterhin wach. Der Bildschirm kann sich in beiden Fällen abschalten. Unter macOS und Linux speichert die Einstellung den gewünschten Zustand; der Ruhezustand folgt den Systemeinstellungen.
 
 ## Autonome Berechtigungen für neue Unterhaltungen {#new-conversation-permissions}
 
@@ -46,14 +46,12 @@ Unter **Einstellungen → Allgemein** ist **Autonome Berechtigungen für neue Un
 
 ## Dauerhaftes Agentengedächtnis {#agent-memory}
 
-Authentifizierte Nutzer können über Fernsteuerung, verifiziertes HTTPS, LAN oder eine installierte PWA das Gedächtnis des ausgewählten lokalen oder entfernten Projekts prüfen, bearbeiten und **Aufräumen** verwenden.
+Prüfen und bearbeiten Sie das Gedächtnis über eine lokale oder direkte Verbindung. Gekoppelte Browser und installierte PWAs benötigen bei Fernsteuerung oder direktem HTTPS `ui.settings.multiBackend: true` in der `config.yaml` des Hosts.
 
-CodeNomad versucht, veraltete Speicheranweisungen der Sitzung zu entfernen; schlägt auch dies fehl, können die bisherigen Anweisungen bis zur nächsten erfolgreichen Aktualisierung erhalten bleiben.
-
-Öffnen Sie **Einstellungen → Allgemein → Gedächtnis** (im Browser ebenfalls unter **Einstellungen → Allgemein**). Das Gedächtnis ist standardmäßig ausgeschaltet. Aktivieren Sie es, damit der Agent nützliche Fakten und Vorlieben über Unterhaltungen hinweg behält. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; Ausschalten erhält Einträge und Verlauf. Solange es ausgeschaltet ist, erhalten Agenten kein Gedächtniswerkzeug; das Umschalten gilt innerhalb weniger Sekunden auch für laufende Unterhaltungen, ohne Neustart.
+Öffnen Sie unter **Einstellungen → Allgemein** den Bereich **Gedächtnis**. Das Gedächtnis ist standardmäßig deaktiviert. Aktivieren Sie es, damit der Agent nützliche Fakten und Präferenzen über Gespräche hinweg speichern kann. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; beim Deaktivieren bleiben Einträge und Verlauf erhalten. Bei ausgeschaltetem Gedächtnis können Agenten das Werkzeug nicht verwenden. Änderungen gelten nach wenigen Sekunden ohne Neustart. Beim nächsten Prompt versucht CodeNomad, bereits an das Gespräch angehängte Gedächtnisanweisungen zu entfernen. Schlägt das fehl, können sie angehängt bleiben.
 
 - **Über Sie**: bis zu 60 Einträge, gemeinsam für Projekte dieser Konfiguration.
-- **Projekt**: bis zu 200 Einträge. Diese Oberfläche verwendet das in den Einstellungen ausgewählte Projekt; eingebettete Einstellungen verwenden das aktive Projekt des Hauptfensters. Der Server erkennt das Repository an seiner normalisierten Git-Remote-Adresse, ersatzweise am lokalen Repository-Pfad; Worktrees teilen dieses Gedächtnis. Öffnen Sie ein Projekt, um diesen Bereich auszuwählen.
+- **Projekt**: bis zu 200 Einträge. Dieser Bereich nutzt das gewählte Projekt im Desktop-Fenster **Einstellungen** oder das aktive Projekt des Hauptfensters bei eingebetteten Einstellungen. Der Server identifiziert das Repository anhand der normalisierten Git-Remote-Adresse, ersatzweise des lokalen Pfads. Worktrees teilen diesen Speicher. Öffnen Sie ein Projekt, um den Bereich auszuwählen.
 
 1. Wählen Sie einen Bereich, klappen Sie seine Eintragsanzahl auf (zum Beispiel **7/200**) und wählen Sie einen Eintrag. **Neu** und **Geändert** kennzeichnen Änderungen seit der letzten Anzeige der Einträge dieses Bereichs in dieser Browser- oder Desktop-Ansicht; die eingeklappte Zählerzeile zeigt sie ebenfalls, und sie bleiben während des aktuellen Besuchs sichtbar.
 2. Bearbeiten Sie **Titel**, **Typ** (**Fakt**, **Vorliebe** oder **Referenz**) und **Text**, dann **Speichern**. Titel erlauben 60 Zeichen, Texte 2.000. **Abbrechen** stellt den gespeicherten Inhalt wieder her. Wurde der Eintrag anderswo geändert, wählen Sie **Neu laden** und prüfen ihn vor erneutem Speichern.
@@ -62,7 +60,7 @@ CodeNomad versucht, veraltete Speicheranweisungen der Sitzung zu entfernen; schl
 
 **Prüfung erforderlich** markiert verdächtige Anweisungen, die Schutzmaßnahmen umgehen oder Zugangsdaten offenlegen könnten. Diese Einträge bleiben hier bearbeitbar, zählen zum Limit und werden aus Agententiteln und -lesezugriffen ausgeschlossen. Die Prüfung läuft bei jedem Lesen; korrigieren und speichern Sie den Inhalt oder wählen Sie **Vergessen**.
 
-**Aufräumen** fragt nach Bestätigung und öffnet eine neue Unterhaltung im in den Einstellungen angezeigten Projekt, um den ausgewählten Bereich zu prüfen und zusammenzuführen. Unüberprüfbare Einträge und externe Referenzen bleiben erhalten; der Agent berichtet seine Änderungen. Erforderlich sind ein geöffnetes Projekt und aktiviertes, les- und schreibbares Gedächtnis mit mindestens einem unmarkierten Eintrag.
+**Aufräumen** fragt nach Bestätigung und öffnet im Projekt unter **Einstellungen** ein neues Gespräch, um den gewählten Bereich zu prüfen und zusammenzuführen. Nicht überprüfbare Einträge und externe Verweise bleiben erhalten, Änderungen werden gemeldet. Erforderlich sind ein geöffnetes Projekt und ein aktiver, les- und schreibbarer Speicher mit mindestens einem unmarkierten Eintrag.
 
 Das Gedächtnis wird vom Agenten gepflegt. Führt er bereits anderswo eines, etwa `.claude/…/MEMORY.md`, speichert er eine **Referenz** darauf; externe Gedächtnisdateien bleiben eigenständig verwaltet. Die Speicherung bleibt lokal, ohne Remote-Synchronisierung. Konfigurations- und Profilgrenzen beschreibt [Desktop-Fenster und Daten](desktop.md).
 

@@ -5,14 +5,14 @@ Iframe-Vorschauen und SideCars verweigern Verbindungen zu den eigenen Listener-A
 ## Sitzungsbrowser öffnen {#session-browser}
 
 1. Wählen Sie in der Symbolleiste einer Unterhaltung **Web-Vorschau öffnen**.
-2. Geben Sie eine `http://`- oder `https://`-**Vorschau-URL** ohne Zugangsdaten ein und wählen Sie dann **Vorschau öffnen**. Verwenden Sie die Symbolleiste für Navigation, Aktualisieren sowie Zurück/Vorwärts.
-3. Verwenden Sie die Schließen-Schaltfläche der Vorschau, um zum Chat zurückzukehren. Öffnen Sie sie zum Fortsetzen im selben Tab und in derselben Unterhaltung erneut.
+2. Geben Sie in der Vorschau-Symbolleiste unter **Vorschau-URL** eine `http://`- oder `https://`-Adresse ohne Zugangsdaten ein. Wählen Sie **Los** oder drücken Sie Enter. Verwenden Sie in der Symbolleiste **Zurück**, **Vorwärts** und **Aktualisieren**.
+3. Wählen Sie **Vorschau schließen**, um zur Unterhaltung zurückzukehren. Öffnen Sie die Vorschau im selben Tab und in derselben Unterhaltung erneut, um die gespeicherte URL zu laden.
 
 Service Worker bleiben in entfernten Vorschauen deaktiviert.
 
-Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn in der Web-Vorschau dieser Sitzung, auf jedem Client mit verfügbarer Vorschau. Über Remote Control, wenn der Host Web-Vorschauen deaktiviert hält, oder auf einem Client ohne verfügbare Vorschau behalten solche Links ihr normales Browser-Verhalten. Strg+Klick (⌘-Klick auf macOS) oder Mittelklick öffnet den Link stattdessen im Browser.
+Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öffnet ihn im Systembrowser. Dort verweist die Adresse auf Ihr Gerät. Für eine Vorschau auf dem Projektserver wählen Sie **Web-Vorschau öffnen** und geben die URL dort ein.
 
-Die Seite der nativen Vorschau bleibt erhalten, wenn Sie zum Chat zurückkehren oder sie im selben Fenster verschieben.
+Speichern Sie Arbeit auf der Seite, einschließlich noch nicht abgesendeter Formulareingaben, bevor Sie die Vorschau schließen. Beim Schließen endet die laufende Seite. Beim Verschieben einer angedockten Vorschau mit **Hier öffnen** bleibt sie geöffnet.
 
 Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie erneut **Schwebendes Fenster** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Agenten können die Vorschau auch bei minimiertem Fenster verwenden. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar.
 
@@ -20,11 +20,11 @@ Jede Registerkarte speichert ihre Chat-/Vorschauwahl; die Sitzung speichert geme
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Schließen der Vorschau oder des Tabs, Trennen des Servers oder Beenden beendet die Live-Seite. Beim erneuten Öffnen werden Adresse und Verlauf geladen, ungespeicherte Eingaben gehen verloren. Halten Sie interne Ladeadressen privat.
 
+**Web-Vorschau öffnen** bleibt bei einer aktiven Unterhaltung sichtbar. Der Zugriff auf entfernte Vorschauen richtet sich nach der Richtlinie des Hosts.
+
 Auf dem Desktop verhalten sich Remote-Vorschauen wie lokale: Kontextmenüs, Zwischenablage, Link-Ziehen und Downloads funktionieren, unter Windows und Linux auch Drucken und Seitendialoge. Eine interne Ladeadresse, die aus einem Link kopiert oder mit einer Seite gedruckt wird, öffnet sich nur auf diesem Computer, solange die Vorschau geöffnet ist. Kamera, Mikrofon, Standort und Benachrichtigungen bleiben verweigert. Speichern Sie die Arbeit der Seite vor dem Schließen.
 
-Die Vorschau-Bedienelemente erscheinen, sobald der Host und der Server des entfernten Projekts die Verfügbarkeit der Vorschau bestätigen.
-
-Für die Fernsteuerung sind **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig eingeschaltet. Das Ausschalten beendet Vorschauen und ihre WebSockets; nach dem Neuladen wird **Web-Vorschau öffnen** ausgeblendet. Beim Abmelden oder Widerrufen eines gekoppelten Geräts enden dessen Vorschauen und WebSocket-Verbindungen.
+Für die Fernsteuerung ist **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host standardmäßig aktiv. Ausschalten sperrt den Zugriff und beendet laufende Vorschauen und ihre WebSockets. Die Schaltfläche **Web-Vorschau öffnen** bleibt sichtbar. Die Abmeldung in einem gekoppelten Browser löscht sein Geräte-Cookie und entzieht dem Gerät den Vorschauzugriff. Über [**Widerrufen** auf dem Host](remote-control.md#paired-devices) können Sie auch den Gerätezugriff beenden.
 
 ## Geteilte Anmeldungen und Automatisierungsgrenzen {#signins-automation}
 
@@ -34,11 +34,11 @@ Wird der Neustart abgebrochen, listen Sie die offenen Fenster mit `codenomad.ins
 
 Native Vorschauen teilen Cookies, Anmeldungen und Websitespeicher über Projekte/Sitzungen innerhalb derselben Desktop-Engine und desselben Profil-/Konfigurationsbereichs, getrennt vom vertrauenswürdigen CodeNomad-Renderer. Abmelden von einer Website in einer Vorschau betrifft andere Vorschauen desselben Speichers. Dokumente, Formulare, Sitzungsspeicher, Navigationsverläufe und Automatisierungszuordnungen gehören jeweils zur Sitzung.
 
-Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau enthalten. Zeigt eine doppelte Registerkarte **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um dorthin zu wechseln, oder **Hier öffnen**, um die Vorschau im selben Fenster zu verschieben. Die bisherige Registerkarte zeigt dann dieselbe Meldung. Nach dem Schließen der Registerkarte mit der Vorschau lässt sie sich in einer anderen öffnen.
+Jedes Desktop-Fenster kann pro Sitzung höchstens eine native Vorschau haben. Zeigt ein doppelter Tab **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um die Vorschau zu finden, oder **Hier öffnen**, um sie hierher zu verschieben. Bei einer angedockten Vorschau bleibt die laufende Seite ohne Neuladen erhalten. Bei einer schwebenden Vorschau schließt sich die alte Ansicht und eine neue angedockte Vorschau öffnet die gespeicherte Adresse. Der bisherige Tab zeigt dann dieselbe Meldung. Schließen Sie den Tab mit der Vorschau, endet die laufende Seite und ein anderer Tab kann die Vorschau öffnen.
 
 Gibt es in mehreren Fenstern eine Vorschau für dieselbe Sitzung, bevorzugt die Automatisierung zuerst eine verfügbare Seite, dann eine aktive Vorschau und schließlich das zuletzt von ihr verwendete Fenster.
 
-Solange das Projekt in der Desktop-App verbunden ist, können Agenten die Vorschau ihrer Sitzung mit den Browser-Werkzeugen von OpenCode (ab 2.4) öffnen, darin navigieren und Snapshots erstellen. Beim Wechsel des Projekts oder der Unterhaltung bleibt dieselbe Seite geöffnet. Unter Windows sind Eingaben und PNG-Aufnahmen auch im Hintergrund möglich. Falls WebView2 bei ausgeblendeter Vorschau einen Vorgang ablehnt, blenden Sie die Vorschau ein und prüfen Sie die Seite, bevor Sie es erneut versuchen. In einer lokalen Vorschau bezeichnet `localhost` diesen Computer, auch wenn OpenCode in WSL läuft.
+Solange das Projekt in der Desktop-App verbunden ist, können Agenten die Vorschau ihrer Sitzung mit den Browser-Werkzeugen von OpenCode (ab 2.4.2) öffnen, darin navigieren und Snapshots erstellen. Beim Wechsel des Projekts oder der Unterhaltung bleibt dieselbe Seite geöffnet. Unter Windows sind Eingaben und PNG-Aufnahmen auch im Hintergrund möglich. Falls WebView2 bei ausgeblendeter Vorschau einen Vorgang ablehnt, blenden Sie die Vorschau ein und prüfen Sie die Seite, bevor Sie es erneut versuchen. In einer lokalen Vorschau bezeichnet `localhost` diesen Computer, auch wenn OpenCode in WSL läuft. Die Vorschau eines gespeicherten entfernten Projekts läuft über dessen Server; dort meint `localhost` den entfernten Server.
 
 Vor einer Aktion oder Aufnahme erstellt der Agent einen Snapshot der Vorschau. Ändert sich die Vorschau, bricht der Befehl ab, statt eine andere Vorschau zu verwenden.
 
@@ -47,32 +47,30 @@ Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |
 | Windows-Desktop | Eingebettete WebView2-Vorschau; Downloads, Dialoge und Drucken | Öffnen, Navigieren, Snapshots, native Eingabe, PNG-Aufnahmen und Upload über Dateifelder. JavaScript (`browser.evaluate`) ist in direkten Vorschauen verfügbar. | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
-| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren, Snapshots und Auswahl per Skript. Native Maus- und Tastatureingaben, PNG-Aufnahmen, Datei-Uploads und JavaScript-Auswertung sind nicht verfügbar. | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
+| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux, X11-Fenster erforderlich); Downloads; Dialoge und Drucken unter Linux | Öffnen, Navigieren, Snapshots und Auswahl per Skript. Native Maus- und Tastatureingaben, PNG-Aufnahmen, Datei-Uploads und JavaScript-Auswertung sind nicht verfügbar. | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
 | Android-App | Eingebettete Android-WebView-Vorschau | Kein lokales Desktop-Vorschauziel | Passt sich dem verfügbaren Vorschaubereich an |
 | Webbrowser / Remote-Ansicht | Iframe-Fallback | Kein lokales Desktop-Vorschauziel | Nur Abmessungen |
 
 Aktivieren Sie den **Kommentarmodus** in der Vorschau-Symbolleiste (verfügbar in Desktop- und Web-Vorschauen), wählen Sie ein Element auf der Seite, geben Sie Ihre Notiz ein und wählen Sie **Kommentar hinzufügen**, um sie in den Gesprächsentwurf einzufügen. Bei Websites, die eine Iframe-Einbettung in einer Browseransicht blockieren, öffnen Sie sie in einem externen Browser.
 
-Links und Skripte, die ein neues Fenster öffnen, öffnen es im Systembrowser. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen in Ihrem Download-Ordner, ohne eine Datei zu überschreiben oder sich automatisch zu öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Unter Windows und Linux unterstützen Vorschauen `alert`-, `confirm`- und `prompt`-Dialoge der Seite sowie das Drucken.
+Auf dem Desktop lädt ein Link oder Skript, das einen neuen Tab oder ein neues Fenster öffnet, die Seite in derselben Vorschau, wie ein Link auf der Seite; **Zurück** führt zur vorherigen Seite. Unter Windows ist dafür eine Benutzergeste erforderlich. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. In der Desktop-Vorschau landen Downloads im Download-Ordner, lassen vorhandene Dateien unverändert und werden manuell geöffnet. Unter Android blockieren entfernte Vorschauen Downloads; eine uneingeschränkte Vorschau übergibt zulässige Download-URLs an das System. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Unter Windows und Linux unterstützen Vorschauen `alert`-, `confirm`- und `prompt`-Dialoge der Seite sowie das Drucken.
 
 Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fenster schließen oder neu laden.
 
 ## Eine von sechs Ansichtsgrößenvorlagen wählen {#templates}
 
 1. Öffnen Sie die kompakte Schaltfläche **Viewport-Größe** in der Vorschau-Symbolleiste (dargestellt als aktuelles Gerätesymbol mit Pfeil).
-2. Wählen Sie eine Vorlage aus der Liste per Zeiger oder mit Pfeiltasten und Eingabe (`Escape` schließt die Liste und gibt den Fokus an die Schaltfläche zurück). Verwenden Sie Hoch- und Querformatvorlagen direkt; es gibt keine separate Drehsteuerung.
+2. Wählen Sie eine Vorlage mit dem Zeiger oder mit Pfeiltasten und Enter (`Escape` schließt die Liste und setzt den Fokus zurück). Verwenden Sie für die gewünschte Ausrichtung die Hoch- oder Querformat-Vorlage.
 3. Rechnen Sie bei Desktop-Vorschauen mit einem Neuladen beim Aktivieren, Ändern oder Verlassen der mobilen Emulation.
 
-| Vorlage | CSS-Ansichtsgröße |
-| --- | --- |
-| Responsive Ansichtsgröße | Verfügbarer Vorschauplatz |
-| Desktop-Ansichtsgröße | 1440 × 900 |
-| Tablet-Ansichtsgröße | 768 × 1024 |
-| Tablet-Querformat | 1024 × 768 |
-| Mobile Ansichtsgröße | 390 × 844 |
-| Mobiles Querformat | 844 × 390 |
+- **Responsiver Viewport** nutzt den verfügbaren Vorschaubereich.
+- **Desktop-Viewport (1440 x 900)**
+- **Tablet-Viewport (768 x 1024)**
+- **Tablet-Querformat (1024 x 768)**
+- **Mobile-Viewport (390 x 844)**
+- **Mobile-Querformat (844 x 390)**
 
-Unter Windows setzen Mobilvorlagen Android-/Chromium-Identität, Ausrichtung, Touch und Pixeldichte (DPR 2,75) nur auf der zugehörigen Vorschau und laden beim Aktivieren, Ändern oder Verlassen der mobilen Emulation neu. Unter macOS und Linux wenden Mobilvorlagen eine mobile WebKit-Identität an und passen CSS-Viewports unabhängig vom App-Zoom ein, mit Neuladen beim Aktivieren oder Verlassen der mobilen Emulation; native Dichte- und Eingabegrenzen gelten weiterhin. Im Iframe-Fallback eines Webbrowsers ändern Vorlagen nur die Abmessungen. Die Profile dienen als Layoutreferenz; Telefontastaturen, Systemleisten und mobile Texteinstellungen liegen außerhalb ihres Umfangs. Sichern Sie Seitenarbeit vor dem Vorlagenwechsel, da ein Neuladen ungesendeten Seitenzustand verwerfen kann.
+Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität, Ausrichtung, Touch und DPR 2,75. Unter macOS und Linux verwenden sie eine mobile WebKit-Identität und passen den CSS-Viewport unabhängig vom App-Zoom an; native Grenzen für Pixeldichte und Eingabe gelten. Auf allen drei Plattformen lädt die Seite beim Aktivieren, Wechseln und Verlassen der mobilen Emulation neu. Im Browser-Iframe ändern sich nur die Maße. Die Profile dienen als Layoutreferenz. Telefontastaturen, Systemleisten und Texteinstellungen mobiler Betriebssysteme bleiben außen vor. Speichern Sie Ihre Arbeit auf der Seite, bevor Sie die Vorgabe wechseln.
 
 ## SideCar registrieren {#register-sidecar}
 
@@ -86,19 +84,19 @@ Ein laufender SideCar bleibt nach dem Schließen seines Tabs in der Liste der le
 | Auswahl | Exakte Wirkung |
 | --- | --- |
 | HTTPS (Formularstandard) | CodeNomad verbindet sich zum Upstream als `https://127.0.0.1:<port>`. |
-| HTTP | CodeNomad verbindet sich zum Upstream als `http://127.0.0.1:<port>`. Dies ändert die TLS-Einstellung der öffentlichen CodeNomad-Verbindung nicht. |
+| HTTP | CodeNomad verbindet sich mit dem Dienst unter `http://127.0.0.1:<port>`. Die öffentliche CodeNomad-Verbindung behält ihre eigene TLS-Einstellung. |
 | Präfix entfernen (Standard) | `/sidecars/<id>/path` wird als `/path` an den Upstream weitergegeben. |
 | Präfix beibehalten | `/sidecars/<id>/path` wird unverändert weitergegeben. Konfigurieren Sie den eigenen Basispfad des Dienstes entsprechend. |
 
 Registrierung ist von Clients geteilte Serverkonfiguration; sie installiert oder startet den Dienst nicht. Der Port liegt auf dem Backend-Host, nicht auf Ihrem anzeigenden Notebook/Telefon. Entfernen der Registrierung stoppt den separat gestarteten Prozess nicht. Auch Tab-Schließen stoppt ihn nicht.
 
-Prüfen Sie bei Nichterreichbarkeit Prozess und Port auf dem Backend. Lädt HTML, aber scheitern Dateien/WebSockets, prüfen Sie Basispfad und Präfix-Modus des Werkzeugs. Erstellen Sie eine falsche Registrierung mit den vorgesehenen Einstellungen neu; geben Sie den Upstream nicht nur zum Umgehen eines Proxyfehlers öffentlich frei. SideCar-Anwendungen können Terminal oder Dateien mit der Autorität des Serverkontos freigeben; vertrauen Sie ihren Benutzern und ihrer Konfiguration.
+Prüfen Sie bei Nichterreichbarkeit Prozess und Port auf dem Backend. Wenn HTML lädt, Ressourcen oder WebSockets aber fehlschlagen, prüfen Sie Basispfad und Präfixmodus des Tools. Korrigieren Sie die Registrierung über **Bearbeiten** in der vorhandenen SideCar-Zeile unter **Einstellungen → SideCars**. Lassen Sie den Upstream-Dienst an Loopback gebunden. SideCar-Anwendungen können Terminal oder Dateien mit den Rechten des Serverkontos zugänglich machen; vertrauen Sie nur geeigneten Benutzern und Konfigurationen.
 
 Ein SideCar ist eine vertrauenswürdige Erweiterung von CodeNomad, keine Vorschau in einer Sandbox: Seine Seite läuft unter dem eigenen Origin von CodeNomad, sodass seine Skripte CodeNomad mit Ihrem angemeldeten Zugang nutzen können. Registrieren Sie nur Dienste, deren Code Sie vertrauen. CodeNomad leitet seine eigenen Anmelde-Cookies nicht an den Dienst weiter, während die eigenen Cookies des Dienstes erhalten bleiben.
 
-SideCar-Inhalte (`/sidecars/`) und SideCar-WebSockets erfordern standardmäßig eine Loopback-Verbindung auf dem Host. Um sie auch von anderen Geräten zu öffnen, aktivieren Sie auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** und verwenden einen [über direktes HTTPS gekoppelten Browser](remote-control.md#direct-https). Die Registrierung über `/api/sidecars` ist für gekoppelte Geräte und authentifizierte direkte LAN-Clients verfügbar. Inhalte aktiver Vorschauen (`/previews/`) sind mit einem gültigen Berechtigungstoken über direkten LAN-Zugriff verfügbar; Web-Vorschauen der [Fernsteuerung](remote-control.md#remote-surface) bleiben mit ihrem Berechtigungstoken verfügbar, solange sie aktiviert sind.
+SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie für den Zugriff von anderen Geräten auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** und verwenden Sie einen [über direktes HTTPS gekoppelten Browser](remote-control.md#direct-https). Der [Fernsteuerungstunnel](remote-control.md#remote-surface) blockiert die Seiten und WebSockets. Gekoppelte Geräte können weiterhin die Registrierungs-API (`/api/sidecars`) nutzen. Webvorschauen (`/previews/`) verwenden eigene Zugriffstoken und bleiben verfügbar, solange sie aktiviert sind.
 
-Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** seine SideCars auf und aktualisiert ihren Status automatisch. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Sein Tab wird nach einem Neustart nicht wiederhergestellt.
+Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** seine SideCars auf und aktualisiert ihren Status automatisch. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Öffnen Sie den SideCar nach dem Neustart erneut über **Durchsuchen**.
 
 ## OpenVSCode-Server-Rezept {#openvscode}
 

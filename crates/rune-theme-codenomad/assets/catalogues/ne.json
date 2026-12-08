@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: नयाँ जोडी बनाउने लिङ्क टाँस्नुहोस्।",
   "remoteBrowse.pairingExpired": "जोडी बनाउने लिङ्क अमान्य छ वा यसको म्याद सकिएको छ।",
   "remoteBrowse.pairingLink": "नयाँ जोडी बनाउने लिङ्क",
+  "remoteBrowse.pairingLinkInvalid": "यो यस सर्भरको जोडी बनाउने लिङ्क होइन।",
   "remoteBrowse.pairingRateLimited": "जोडी बनाउने धेरै प्रयास भए। पछि फेरि प्रयास गर्नुहोस्।",
   "remoteBrowse.pairingUnavailable": "सर्भरमा रिमोट कन्ट्रोलबाट जोडी बनाउन मिल्दैन।",
   "remoteBrowse.secretEntryForbidden": "प्रमाणहरू प्रविष्ट गर्न HTTPS वा Remote Control प्रयोग गर्नुहोस्।",

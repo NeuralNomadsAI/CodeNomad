@@ -1,6 +1,6 @@
 # CodeNomad
 
-OpenCode için yapay zekâ kodlama kokpiti: projeler, uzun konuşmalar ve Git çalışma ağaçları genelinde çok sayıda ajan çalıştıran geliştiriciler için `codenomad-rs` destekli yerel masaüstü, WebAssembly tarayıcı ve Android çalışma alanı.
+Birçok ajan, proje, uzun konuşma ve Git çalışma ağacını yöneten geliştiriciler için `codenomad-rs` destekli masaüstü, tarayıcı ve mobil OpenCode çalışma alanı.
 
 [CodeNomad'i indirin](download.md)
 
@@ -8,11 +8,11 @@ OpenCode için yapay zekâ kodlama kokpiti: projeler, uzun konuşmalar ve Git ç
 
 ## Uzun işleri Görevlere devredin {#missions}
 
-İşi bir kez tanımlayın. Görevin koordinatörü onu bir görev ağacı olarak planlar, sınırlı işleri yerel OpenCode konuşmalarına devreder ve sonuçları kanıtlarıyla birlikte raporlar. Bir kez, seçilen saatlerde veya aralıklarla ya da doğrulanmış bir proje değişikliğinden sonra çalıştırın; oluşturma, açıkça başlatmanız için duraklatılmış bir Görev kaydeder. İş akışı rehberleri hata ayıklamayı, ürün teslimini ve iki modelin kör bir hakemle karşılaştırılmasını kapsar. Bkz. [Görevler](missions.md).
+Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Görev varsayılan olarak duraklatılmış oluşturulur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bkz. [Görevler](missions.md). Bkz. [İş akışı rehberleri](playbooks.md).
 
 ## Telefonunuzdan çalışmaya devam edin {#phone-access}
 
-Uzaktan Kontrol, bir telefonu, tableti veya başka bir bilgisayarı tek kullanımlık bir bağlantı ya da QR kodu aracılığıyla, gelen bir ağ bağlantı noktası açmadan çalışan CodeNomad arka ucunuzla eşleştirir. Telefondan konuşmaları takip edebilir, soruları ve izinleri yanıtlayabilirsiniz; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. Bkz. [Uzaktan Kontrol](remote-control.md) ve [Mobil ve PWA](mobile.md).
+Uzaktan Kontrol, bir telefonu, tableti veya başka bir bilgisayarı tek kullanımlık bir bağlantı ya da QR kodu aracılığıyla, gelen bir ağ bağlantı noktası açmadan çalışan CodeNomad arka ucunuzla eşleştirir. Telefondan konuşmaları takip edebilir, soruları ve izinleri yanıtlayabilirsiniz; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. Bkz. [Uzaktan Kontrol](remote-control.md) ve [Mobil erişim](mobile.md).
 
 ## Uzun geçmişlerde yolunuzu bulun {#large-histories}
 
@@ -28,7 +28,7 @@ CodeNomad çalışma alanınızı tek, paylaşılan OpenCode arka plan hizmetine
 
 Kamu yardım sitesi CodeNomad, arka ucu veya oturum açma bilgileri olmadan çalışır. Masaüstündeki **Yardım → CodeNomad Yardımı** ve komut paletindeki **Yardımı aç**, onu geçerli kullanıcı arayüzü dilinde ayrı ayrı açar. Dil değişiklikleri saklanan konuşmaları çevirmez.
 
-**Ayarlar**, yerel **Preferences** penceresini yerel bir masaüstü istemcisinde açar; tarayıcı ve uzak istemciler yerleşik ayarları kullanır. **Ayarlar → Provider'lar** gibi yollar her iki yüzeyde de aynı ayarlar bölümünü tanımlar.
+Masaüstü uygulaması kayıtlı uzak projelerden de yerel **Ayarlar** penceresini açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir. **Ayarlar → Provider'lar** gibi yollar iki görünümde de aynı bölümü gösterir.
 
 Hazırlanmış bir ana bilgisayarda bağımsız bir tarayıcı çalışma alanı için, [sunucu kılavuzu](server.md) `codenomad-rs` çalıştırmayı ve kimlik doğrulama/TLS gereksinimlerini açıklar:
 
@@ -41,13 +41,13 @@ codenomad-rs serve --generate-token
 | Yetenek | Yerel masaüstü | Doğrudan tarayıcı (WASM) | Android uygulaması ve Uzaktan Kontrol |
 | --- | --- | --- | --- |
 | Projeler, konuşmalar, dosyalar ve geçmiş | Arka ucun klasörleri ve yerel oturumlar | Bağlı sunucunun klasörleri ve oturumları | Ana bilgisayarın yetkili çalışma alanı yüzeyleri (Android, ekler ve kaydedilen dosyalar için sistem dosya seçicisini kullanır) |
-| Tercihler ve masaüstü pencereleri | Yerel Tercihler ve birden çok masaüstü penceresi | Tarayıcıda yerleşik ayarlar | Yerel olmayan yerleşik ayarlar; yalnızca ana bilgisayara özgü masaüstü denetimleri kullanılamaz |
+| Ayarlar ve pencereler | Yerel ayar penceresi ve birden fazla masaüstü penceresi | Gömülü ayarlar | Mobil ve web’de gömülü ayarlar; masaüstü uygulamasında yerel pencere |
 | Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
 | Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
 | Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Ana bilgisayarın geri döngüsünde parola; başka cihazdan [doğrudan HTTPS eşleştirmesi](remote-control.md#direct-https) | Uzaktan Kontrol veya doğrudan HTTPS ile [bağlantı ya da QR koduyla eşleştirme](mobile.md#connect) |
-| Kurulum ve güncellemeler | İmzalı uygulama içi güncellemelere sahip yerel uygulama | `codenomad-rs` tarafından sunulur; güvenilir HTTPS üzerinden isteğe bağlı tarayıcı PWA'sı | Uygulama içi **Yükle ve yeniden başlat** güncellemelerine sahip imzalı Android `arm64` APK'sı ya da mobil tarayıcı/PWA |
+| Kurulum ve güncellemeler | İmzalı uygulama içi güncellemeleri olan yerel uygulama | `codenomad-rs` tarafından sunulan web uygulaması | Uygulama içi güncellemeli Android `arm64` APK, elle yüklenen iPhone/iPad uygulaması veya mobil tarayıcı |
 
-Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [mobil/PWA](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.
+Sınırlar için [web önizlemeleri ve SideCar’lar](browser-sidecars.md), [Uzaktan Denetim](remote-control.md) ve [mobil erişim](mobile.md) konularına bakın. Proje yolları bağlı ana makinede çözümlenir.
 
 ## Durumun kime ait olduğunu bilin {#state-and-scope}
 
