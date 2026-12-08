@@ -1,0 +1,59 @@
+import assert from "node:assert/strict"
+import path from "node:path"
+import test from "node:test"
+import { compareEvents, locationKey, streamWindows } from "./native-scale-events.mjs"
+
+const root = path.resolve("fixture-root")
+const directory = locationKey({ directory: root })
+const locations = new Set([directory])
+const events = rows => new Map(rows.map(([id, seq, at, fields]) =>
+  [id, { id, seq, at, created: at - 1, sessionID: "one", aggregate: "one", directory, ...fields }]))
+const ids = rows => rows.map(row => row.id)
+
+test("event loss needs a later delivery on the same lane during verified stream overlap", () => {
+  const native = { stream: streamWindows(), events: events([
+    ["before", 1, 21, { created: 19 }],
+    ["skip", 2, 22],
+    ["delivery", 3, 23],
+    ["closed-tail", 4, 25],
+    ["during-gap", 5, 37],
+    ["late-delivery", 6, 43],
+    ["new-delivery", 7, 45],
+    ["open-tail", 8, 48],
+    ["other-lane", 9, 52, { sessionID: "two" }],
+    ["foreign", 10, 54, { directory: locationKey({ directory: path.join(root, "unowned") }) }],
+    ["unknown-location", 11, 55, { directory: undefined }],
+    ["after-cutoff", 12, 72],
+  ]) }
+  native.stream.start(10)
+  native.stream.end(70, "native closed")
+  const subscriber = { stream: streamWindows(), events: events([
+    ["delivery", 3, 24, { times: [24, 26] }],
+    ["late-delivery", 6, 63, { times: [63] }],
+    ["new-delivery", 7, 50, { times: [50] }],
+  ]) }
+  subscriber.stream.start(20)
+  subscriber.stream.end(30, "relay dropped")
+  subscriber.stream.start(40)
+  subscriber.stream.end(60, "relay dropped again")
+  subscriber.stream.start(65)
+  const result = compareEvents(native, subscriber, locations, 68, 70)
+  assert.equal(result.compared, 3)
+  assert.deepEqual(ids(result.missing), ["skip"])
+  assert.deepEqual(ids(result.gaps).sort(), ["before", "closed-tail", "during-gap", "late-delivery", "open-tail", "other-lane"])
+  assert.deepEqual(result.unresolved, [])
+  assert.equal(result.ineligible, 2)
+  assert.deepEqual(ids(result.duplicates), ["delivery"])
+  assert.equal(result.streamGaps.length, 2)
+})
+
+test("an undrained lane is not a miss, and internal workspace selectors are excluded", () => {
+  const native = { stream: streamWindows(), events: events([["tail", 1, 30]]) }
+  const subscriber = { stream: streamWindows(), events: new Map() }
+  native.stream.start(10)
+  subscriber.stream.start(20)
+  const result = compareEvents(native, subscriber, locations, 40, 100)
+  assert.deepEqual(result.missing, [])
+  assert.deepEqual(ids(result.unresolved), ["tail"])
+  assert.equal(locationKey({ directory: root, workspaceID: "foreign" }), undefined)
+})

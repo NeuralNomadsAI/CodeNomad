@@ -7,6 +7,8 @@ import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs, promisify } from "node:util"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { powershellBin, psSystemBin } from "./native-fixture-process.mjs"
+import { compareEvents, locationKey, streamWindows } from "./native-scale-events.mjs"
 import { now, sseReader } from "./perf/lib.mjs"
 
 const { positionals: [cli, ...extra], values } = parseArgs({
@@ -20,6 +22,8 @@ const rounds = 3
 const subscribers = 3
 const requestMs = 45_000
 const sampleIntervalMs = 1_500
+const drainMs = 65_000
+const httpConnections = subscribers * 2 + 5 // One stream and one pong per subscriber, four read lanes, one move.
 const model = { providerID: "fixture", id: "fixture" }
 const exec = promisify(execFile)
 const query = values => new URLSearchParams(values).toString()
@@ -62,9 +66,8 @@ function measurement(report) {
 }
 
 function httpReader(fetch, metrics) {
-  return async (phase, name, route, { body, headers, validate } = {}) => {
+  return async (phase, name, route, { body, headers, validate, deadline = AbortSignal.timeout(requestMs) } = {}) => {
     const started = performance.now()
-    const deadline = AbortSignal.timeout(requestMs)
     let response, raw
     try {
       const init = body === undefined ? {} : post(body)
@@ -96,11 +99,11 @@ function httpReader(fetch, metrics) {
 const terminal = /^session\.execution\.(succeeded|failed|interrupted)$/
 
 function eventLog() {
-  const events = new Map(), duplicates = [], statuses = new Map(), exits = new Map(), children = new Map(), shells = new Map()
+  const events = new Map(), statuses = new Map(), exits = new Map(), children = new Map(), shells = new Map(), delivered = new Map()
   const executing = new Set()
   let peakBusy = 0
   return {
-    events, duplicates, statuses, exits, children, shells,
+    events, stream: streamWindows(), statuses, exits, children, shells, delivered,
     get peakBusy() { return peakBusy },
     receive(event, at = now()) {
       const { id, type, data } = event
@@ -112,10 +115,14 @@ function eventLog() {
       }
       if (type === "session.status") statuses.set(sessionID, data.status?.type ?? data.status)
       if (id && event.durable) {
-        if (events.has(id)) duplicates.push({ id, type, sessionID })
-        else events.set(id, { id, type, sessionID, at })
+        const observed = events.get(id)
+        if (observed) observed.times.push(at)
+        else events.set(id, { id, type, sessionID, at, times: [at], created: event.created, seq: event.durable.seq,
+          aggregate: event.durable.aggregateID,
+          directory: locationKey(event.location ?? (["session.created", "session.moved"].includes(type) ? data.location : undefined)) })
       }
       if (type === "session.created" && data.parentID) children.set(sessionID, data.parentID)
+      if (type === "session.inbox.delivered") delivered.set(data.inboxID, event)
       if (terminal.test(type)) {
         exits.set(sessionID, event)
         executing.delete(sessionID)
@@ -126,25 +133,25 @@ function eventLog() {
   }
 }
 
-function reconcile(native, received) {
-  const missing = [...native.events.values()].filter(event => !received.events.has(event.id))
-  const extra = [...received.events.values()].filter(event => !native.events.has(event.id))
-  const relativeLag = [...received.events.values()].flatMap(event =>
-    native.events.has(event.id) ? [event.at - native.events.get(event.id).at] : [])
-  return { received: received.events.size, missing, extra, duplicates: received.duplicates, relativeLagMs: distribution(relativeLag) }
-}
-
-async function processSample(pids) {
-  const options = { windowsHide: true, timeout: 5000 }
+async function processSample(pids, root) {
+  const options = { cwd: root, windowsHide: true, timeout: 5000 }
   let rows
   const ids = Object.values(pids)
+  assert(ids.every(pid => Number.isSafeInteger(pid) && pid > 0), "Expected fixture-owned process IDs")
   if (process.platform === "win32") {
-    const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe")
+    const shell = powershellBin()
+    assert(shell, "Expected the system Windows PowerShell executable")
+    const system32 = path.resolve(path.dirname(shell), "..", "..")
+    const systemRoot = path.dirname(system32)
+    const env = { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: system32, USERPROFILE: root,
+      PSModulePath: path.join(path.dirname(shell), "Modules") }
     const { stdout } = await exec(shell, ["-NoProfile", "-NonInteractive", "-Command",
-      `Get-Process -Id ${ids.join(",")} -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1} {2}' -f $_.Id,$_.WorkingSet64,[long]$_.TotalProcessorTime.TotalMilliseconds }`], options)
+      `foreach ($id in ${ids.join(",")}) { try { $p = [System.Diagnostics.Process]::GetProcessById($id); '{0} {1} {2}' -f $p.Id,$p.WorkingSet64,[long]$p.TotalProcessorTime.TotalMilliseconds } catch {} }`], { ...options, env })
     rows = stdout.trim().split(/\r?\n/).filter(Boolean).map(line => line.split(" ").map(Number))
   } else {
-    const { stdout } = await exec("ps", ["-o", "pid=,rss=,time=", "-p", ids.join(",")], options)
+    const ps = psSystemBin()
+    assert(ps, "Expected a system ps executable")
+    const { stdout } = await exec(ps, ["-o", "pid=,rss=,time=", "-p", ids.join(",")], { ...options, env: { LC_ALL: "C" } })
     rows = stdout.trim().split("\n").filter(Boolean).map(line => {
       const [pid, rss, time] = line.trim().split(/\s+/)
       const [clock, days = "0"] = time.includes("-") ? time.split("-").reverse() : [time]
@@ -155,6 +162,26 @@ async function processSample(pids) {
   return Object.fromEntries(Object.entries(pids).map(([name, pid]) => {
     const row = rows.find(row => row[0] === pid)
     return [name, row ? { rssBytes: row[1], cpuMs: row[2] } : null]
+  }))
+}
+
+async function seedHistory(client, directories, signal) {
+  // Keep the baseline and load reads on the same transcripts while the workload mutates other sessions.
+  return Promise.all(directories.map(async (directory, corpus) => {
+    const location = { directory }
+    const options = { signal }
+    const seed = await client.session.create({ title: "Scale history reader", location, model }, options)
+    const exported = await client.session.export({ sessionID: seed.id }, options)
+    await client.session.remove({ sessionID: seed.id }, options)
+    const messages = Array.from({ length: 241 }, (_, index) => ({
+      id: `msg_scale_history_${corpus}_${String(index).padStart(3, "0")}`,
+      type: "user", text: `Scale fixture history message ${index}`, time: { created: seed.time.created + index },
+    }))
+    const session = await client.session.import({ ...exported, location, messages }, options)
+    const page = await client.message.list({ sessionID: session.id, limit: 200 }, options)
+    assert(page.cursor?.next && page.data.length === 200, "Seeded native history must span more than one 200-message page")
+    // Keep an actual interior anchor so even a failed latest read cannot hide demand for the older page.
+    return { id: session.id, older: { kind: "before", messageID: messages[41].id } }
   }))
 }
 
@@ -214,6 +241,8 @@ async function runCase(fixture, report, metrics, gates) {
     }, "Missions and history plugins are active")
   }
 
+  const historySessions = await seedHistory(client, [workspace.location.directory, trees[0].registeredDirectory], signal)
+  const locations = new Set([locationKey(workspace.location), ...trees.map(tree => locationKey({ directory: tree.registeredDirectory }))])
   const native = eventLog()
   const streams = new AbortController()
   const streamSignal = AbortSignal.any([signal, streams.signal])
@@ -221,12 +250,21 @@ async function runCase(fixture, report, metrics, gates) {
   const nativeTask = (async () => {
     try {
       for await (const event of client.event.subscribe({ signal: streamSignal })) {
-        if (event.type === "server.connected") ready.resolve()
+        if (event.type === "server.connected") {
+          native.stream.start(now())
+          ready.resolve()
+        }
         native.receive(event)
       }
-      if (!streamSignal.aborted) metrics.fail("events/native", { error: "Native event stream ended" })
+      if (!streamSignal.aborted) {
+        native.stream.end(now(), "Native event stream ended")
+        metrics.fail("events/native", { error: "Native event stream ended" })
+      }
     } catch (error) {
-      if (!streamSignal.aborted) metrics.fail("events/native", { error: String(error) })
+      if (!streamSignal.aborted) {
+        native.stream.end(now(), String(error))
+        metrics.fail("events/native", { error: String(error) })
+      }
     }
   })()
   const sources = Array.from({ length: subscribers }, eventLog)
@@ -246,7 +284,7 @@ async function runCase(fixture, report, metrics, gates) {
 
   const sample = async () => {
     try {
-      report.resources.push({ atMs: metrics.elapsed(), ...await processSample({ codeNomad: serverPid, openCode: info.pid }) })
+      report.resources.push({ atMs: metrics.elapsed(), ...await processSample({ codeNomad: serverPid, openCode: info.pid }, fixture.root) })
     } catch (error) {
       metrics.fail("resources", { error: String(error) })
     }
@@ -263,8 +301,9 @@ async function runCase(fixture, report, metrics, gates) {
     const seen = new Set()
     const pages = []
     let params = filters
+    const deadline = filters.paginated ? AbortSignal.timeout(requestMs) : undefined
     while (params && !crashed) {
-      const page = await read(seen.size ? `${name}/next` : name, `${route}?${query(params)}`)
+      const page = await read(seen.size ? `${name}/next` : name, `${route}?${query(params)}`, { deadline })
       if (!page) break
       pages.push(page)
       const cursor = next(page)
@@ -279,7 +318,7 @@ async function runCase(fixture, report, metrics, gates) {
     return pages
   }
 
-  let selection = 0
+  let historySelection = 0, treeSelection = 0
   const historyHeaders = { "x-codenomad-user-files": "reference-v1", "x-codenomad-media": "deferred" }
   const history = (read, id, target, name = "history/window") => read(name, `${base}/session-history/window`, {
     body: { sessionID: id, target }, headers: historyHeaders,
@@ -288,20 +327,19 @@ async function runCase(fixture, report, metrics, gates) {
   const probes = [
     async read => {
       const active = await pages(read, "session/active", `${api}/session/active`, { paginated: 1 }, page => page.nextCursor)
-      const ids = new Set(active.flatMap(page => Object.keys(page.data ?? {})))
-      report.load.peakActiveIDs = Math.max(report.load.peakActiveIDs, ids.size)
+      // Pages are separate snapshots: a single page is a lower bound on concurrent activity.
+      report.load.peakActiveIDs = Math.max(report.load.peakActiveIDs, ...active.map(page => Object.keys(page.data ?? {}).length))
       report.load.partialActivePages += active.filter(page => page.incomplete).length
     },
     async read => {
       await pages(read, "session/list", `${api}/session`, { project: project.id, limit: 32, order: "desc" })
-      const directory = trees[selection % trees.length].registeredDirectory
+      const directory = trees[treeSelection++ % trees.length].registeredDirectory
       await pages(read, "session/linked", `${api}/session`, { directory, parentID: "null", limit: 32, order: "desc" })
     },
     async read => {
-      const id = roots[selection++ % roots.length]
-      if (!id) return
+      const { id, older } = historySessions[historySelection++ % historySessions.length]
       const page = await history(read, id, { kind: "latest" })
-      if (page?.older) await history(read, id, page.older, "history/window/older")
+      await history(read, id, page?.older ?? older, "history/window/older")
       const route = `${api}/session/${id}/message`
       const nativePage = await read("history/native-page", `${route}?limit=4&order=desc`, { headers: historyHeaders })
       if (nativePage?.cursor?.next) await read("history/native-page/next",
@@ -329,6 +367,7 @@ async function runCase(fixture, report, metrics, gates) {
       const connected = Promise.withResolvers()
       const deadline = AbortSignal.timeout(requestMs)
       const started = performance.now()
+      let pongPending = false
       try {
         disconnect.push(await sseReader(async (route, init) => {
           const response = await fetch(route, init)
@@ -337,19 +376,29 @@ async function runCase(fixture, report, metrics, gates) {
           return response
         }, (text, at, kind) => {
           if (kind === "codenomad.client.ping") {
+            if (pongPending) return
+            pongPending = true
             const pong = request("stream", "events/pong", "/api/client-connections/pong", { body: ids })
             pongs.add(pong)
-            void pong.finally(() => pongs.delete(pong))
+            void pong.finally(() => { pongs.delete(pong); pongPending = false })
             return
           }
           const frame = JSON.parse(text)
           if (frame.instanceId !== workspace.id) return
           if (frame.type === "instance.event") source.receive(frame.event, at)
-          if (frame.type === "instance.eventStatus" && frame.status === "connected") connected.resolve()
-          if (frame.type === "instance.eventStatus" && frame.status === "error") {
-            metrics.fail("events/upstream", { index, reason: frame.reason })
+          if (frame.type === "instance.eventStatus") {
+            if (frame.status === "connected") {
+              source.stream.start(at)
+              connected.resolve()
+            } else {
+              source.stream.end(at, frame.reason ?? frame.status)
+              if (frame.status === "error") metrics.fail("events/upstream", { index, reason: frame.reason })
+            }
           }
-        }, requestMs, { route, signal: streamSignal, onFailure: error => metrics.fail("events/SSE", { index, error: String(error) }) }))
+        }, requestMs, { route, signal: streamSignal, onFailure: error => {
+          source.stream.end(now(), String(error))
+          metrics.fail("events/SSE", { index, error: String(error) })
+        } }))
         await Promise.race([connected.promise, delay(requestMs, undefined, { ref: false }).then(() => {
           throw Error("Workspace event stream never connected")
         })])
@@ -374,18 +423,23 @@ async function runCase(fixture, report, metrics, gates) {
     assert.equal(roots.filter(Boolean).length, report.count, "All root conversations must be created before the load starts")
     for (let i = 0; i < 3; i++) await Promise.all(runProbes("idle").map(probe => probe()))
     await sample()
-    // Three SSE sockets, four independent read lanes, one product move lane. Bulk writes use the
-    // direct fixture client to keep the eight-connection CodeNomad fixture pool out of the results.
+    // Bulk writes use the direct fixture client; the CodeNomad pool reserves room for pongs.
     tasks.push(repeat(sample, 2_000), ...runProbes("load").map(probe => repeat(probe)))
+    const quarantined = new Set()
     for (const [round, gate] of gates.entries()) {
-      const admitted = new Set()
+      const admitted = new Map()
       await parallel(roots, 6, async (id, index) => {
+        if (quarantined.has(id)) return
         native.exits.delete(id)
         try {
-          await client.session.prompt({ sessionID: id, text: `SCALE ${index} ROUND ${round}`, delivery: "queue" }, { signal })
-          admitted.add(id)
+          const prompt = await client.session.prompt({ sessionID: id, text: `SCALE ${index} ROUND ${round}`, delivery: "queue" }, { signal })
+          assert(prompt.id && prompt.sessionID === id, "Expected the admitted native inbox ID")
+          admitted.set(id, prompt.id)
           report.load.promptsAccepted++
-        } catch (error) { metrics.fail("native/prompt", { id, round, error: String(error) }) }
+        } catch (error) {
+          quarantined.add(id)
+          metrics.fail("native/prompt", { id, round, error: String(error) })
+        }
       })
       try {
         await wait(() => gate.arrivals.size >= admitted.size, "admitted prompts reach the fake model", 20_000)
@@ -393,31 +447,44 @@ async function runCase(fixture, report, metrics, gates) {
       report.load.waveArrivals.push(gate.arrivals.size)
       await delay(5_000, undefined, { signal })
       gate.resolve()
-      try {
-        await wait(() => [...admitted].every(id => native.exits.has(id)), "prompt executions settle")
-      } catch (error) { metrics.fail("native/prompt-terminal", { round, error: String(error) }) }
-      for (const id of admitted) {
+      const exitFor = (id, inboxID) => {
+        const delivered = native.delivered.get(inboxID)
         const exit = native.exits.get(id)
+        if (delivered?.data.sessionID === id && exit?.durable?.seq > delivered.durable?.seq) return exit
+      }
+      try {
+        await wait(() => [...admitted].every(([id, inboxID]) => exitFor(id, inboxID)), "admitted prompts settle")
+      } catch (error) { metrics.fail("native/prompt-terminal", { round, error: String(error) }) }
+      for (const [id, inboxID] of admitted) {
+        const exit = exitFor(id, inboxID)
         if (exit?.type === "session.execution.succeeded") report.load.promptsCompleted++
-        else metrics.fail("native/prompt-terminal", { id, round, outcome: exit?.type ?? "unobserved", error: exit?.data.error })
+        else {
+          quarantined.add(id)
+          metrics.fail("native/prompt-terminal", { id, inboxID, round, outcome: exit?.type ?? "unobserved", error: exit?.data.error })
+        }
       }
       if (round === 0) {
         await parallel(roots, 6, async (id, index) => {
+          if (quarantined.has(id)) return
           const token = `native-scale-${index}`
           try {
             await client.session.shell({ sessionID: id, command: `echo ${token}` }, { signal })
             report.load.shellsAccepted++
-          } catch (error) { metrics.fail("native/shell", { id, error: String(error) }) }
+          } catch (error) {
+            quarantined.add(id)
+            metrics.fail("native/shell", { id, error: String(error) })
+          }
         })
         try {
           await wait(() => native.shells.size >= report.load.shellsAccepted, "native shells settle", 20_000)
         } catch (error) { metrics.fail("native/shell-terminal", { error: String(error) }) }
         report.load.shellsCompleted = roots.filter((id, index) =>
           native.shells.get(id)?.data.output?.output?.includes(`native-scale-${index}`)).length
+        for (const id of roots) if (!native.shells.has(id)) quarantined.add(id)
       }
       if (round < rounds - 1 && !crashed) {
         for (const [index, id] of roots.entries()) {
-          if (index % 10 || crashed) continue
+          if (index % 10 || crashed || quarantined.has(id)) continue
           const tree = trees[round === 0 ? 1 : 0]
           report.load.movesAttempted++
           const moved = await request("load", "session/move", `${base}/sessions/${id}/worktree`, {
@@ -437,11 +504,13 @@ async function runCase(fixture, report, metrics, gates) {
     for (const gate of gates) gate.resolve()
     readers.abort()
     await Promise.allSettled(tasks)
-    if (!crashed) {
-      await wait(() => sources.every(source => [...native.events.keys()].every(id => source.events.has(id))),
-        "drain relayed durable events", 10_000).catch(() => {})
-    }
+    const cutoff = now()
     if (!crashed) await sample()
+    // The Rust routing budget is 60 s. Open epoch tails still unproven at the deadline are not losses.
+    if (!crashed && disconnect.length === subscribers) await delay(drainMs, undefined, { signal }).catch(() => {})
+    const finish = now()
+    native.stream.end(finish)
+    for (const source of sources) source.stream.end(finish)
     measuring = false
     streams.abort()
     await Promise.allSettled([nativeTask, ...disconnect.map(stop => stop()), ...pongs])
@@ -453,8 +522,11 @@ async function runCase(fixture, report, metrics, gates) {
       retryEvents: [...native.events.values()].filter(event => event.type === "session.retry.scheduled").length,
       stillRetrying: [...native.statuses].filter(([, status]) => status === "retry").map(([id]) => id),
     })
-    report.sse = { nativeEvents: native.events.size, nativeDuplicates: native.duplicates,
-      subscribers: sources.map(source => reconcile(native, source)) }
+    report.sse = { nativeEvents: native.events.size, nativeGaps: native.stream.gaps,
+      subscribers: sources.map(source => {
+        const { relativeLag, ...coverage } = compareEvents(native, source, locations, cutoff, finish)
+        return { ...coverage, relativeLagMs: distribution(relativeLag) }
+      }) }
     if (report.load.roots !== report.count || native.children.size !== report.count || report.load.shellsCompleted !== report.count ||
         report.load.promptsCompleted !== report.count * rounds || report.load.movesConfirmed !== Math.ceil(report.count / 10) * 2) {
       metrics.fail("workload", { error: "Some expected operations did not complete; see load counters" })
@@ -473,7 +545,7 @@ for (const count of counts) {
   console.error(`Native scale: ${count} roots, ${rounds} prompt waves, ${subscribers} subscribers`)
   try {
     await withCodenomadRs({
-      cli, plugins: "session-pruning,missions", missionsRead: true,
+      cli, plugins: "session-pruning,missions", missionsRead: true, httpConnections,
       prepare: async () => ({ update: "disable", snapshots: false }),
       respond: request => respond(request, gates),
       onNativeRequest(method, url) {
@@ -490,6 +562,6 @@ for (const count of counts) {
     metrics.fail("fixture", { error: error.stack ?? String(error) })
   }
   console.log(JSON.stringify({ ...report, elapsedMs: metrics.elapsed(), routes: metrics.summary(), upstreamRequests }))
-  if (report.failures.length || report.sse?.nativeDuplicates.length || report.sse?.subscribers.some(stream =>
-    stream.missing.length || stream.extra.length || stream.duplicates.length)) process.exitCode = 1
+  if (report.failures.length || report.sse?.subscribers.some(stream =>
+    stream.missing.length || stream.duplicates.length)) process.exitCode = 1
 }

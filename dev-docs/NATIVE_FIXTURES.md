@@ -75,6 +75,8 @@ discarding the profile and exiting.
   `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
 - `missionsRead: true` enables the positional server's Missions reads. The fixture
   callback receives the owned Rust `serverPid` and its `serverClosed` promise.
+  `httpConnections` can reserve additional attested connections for parallel
+  read and heartbeat traffic.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -159,12 +161,15 @@ npm run --silent test:native:scale -- <cli> --counts=2
 The default sweep starts 20, 50 and 100 root conversations in separate private
 fixtures. Each sends three prompts to the loopback provider, delegates to one
 native child and runs a short shell command; selected families move between two
-registered worktrees. It samples the same HTTP reads before and during the workload
-and compares durable session event IDs from three CodeNomad subscribers with an
-independent native stream. The JSON line per case includes status counts, failure
-bodies, deadlines, millisecond percentiles, event discrepancies and sampled RSS
-and cumulative CPU time for both processes. A nonzero exit indicates a failed
-request, missing operation or event, or duplicate delivery.
+registered worktrees. It samples HTTP reads before and during the workload,
+using the same seeded long transcripts for both history samples. Active-session
+continuations share one 45-second deadline; the peak counts only IDs in a
+single response. Each CodeNomad event subscriber is compared with an independent
+native stream during verified overlap for owned Locations. A later delivery on
+the same session lane proves a skipped event; stream gaps and events not
+observed by the drain deadline are reported separately. Each JSON line includes
+status counts, failure bodies, millisecond percentiles, and sampled RSS and
+CPU time. A nonzero exit indicates a request, workload, stream or delivery failure.
 
 ### Login-start
 

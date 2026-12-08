@@ -26,7 +26,7 @@ const postJson = body => ({
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest,
-  missionsRead = false, ...runtimeOptions
+  missionsRead = false, httpConnections, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -106,7 +106,7 @@ export async function withCodenomadRs({
       relay.allowClientPid(host.pid(), host.closed)
       const origin = await host.ready(rustOrigin)
       const serverPid = await host.pid()
-      http = await signInFixture(origin, password, serverPid)
+      http = await signInFixture(origin, password, serverPid, { connections: httpConnections })
       const fetch = (route, init = {}) => http.fetch(route, {
         ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
       })
