@@ -55,17 +55,14 @@ pub(super) fn project(
     let mut keep = HashSet::new();
     for row in &s.messages {
         if let Some(calls) = requested.get(row.id.as_str()) {
-            for (ordinal, call) in row
-                .parts
-                .iter()
-                .filter_map(|part| match part {
-                    Part::Tool(call) => Some(call),
-                    _ => None,
-                })
-                .enumerate()
-            {
-                if calls.contains(call.id.as_str()) {
-                    keep.insert((row.id.as_str(), ordinal as u64));
+            let mut tool = 0usize;
+            for part in &row.parts {
+                if let Part::Tool(call) = part {
+                    let ordinal = call.tool_ordinal.unwrap_or(tool);
+                    if calls.contains(call.id.as_str()) {
+                        keep.insert((row.id.as_str(), ordinal as u64));
+                    }
+                    tool = ordinal + 1;
                 }
             }
         }
@@ -193,6 +190,44 @@ mod tests {
         owner(&mut s).pending.extend(request.tool);
         let (visible, _) = project(&s, vec![marker(Tool, 0), marker(Tool, 1)]);
         assert_eq!(visible.iter().map(|m| m.ordinal).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn pending_tool_source_honors_native_tool_ordinal_under_filtered_window() {
+        use MarkerKind::Tool;
+        let mut s = crate::init();
+        settings::fixture_transcript(
+            &mut s,
+            json!({"toolCallExpansionDefaults":{"tools":{"read":"hidden"}}}),
+        );
+        // Simulate windowFilteredV1 stripping earlier completed tool calls (ordinals 0 and 1)
+        // and annotating the retained active call with its native toolOrdinal.
+        s.messages.push(
+            crate::history::decode_message(&json!({
+                "id":"step","type":"assistant","content":[
+                    {"type":"tool","id":"pending","name":"read","partIndex":3,"toolOrdinal":2,
+                     "state":{"status":"running","input":{}}}
+                ]
+            }))
+            .unwrap()
+            .into(),
+        );
+        let native = json!({"data":[{"id":"form","sessionID":"session","title":"Question",
+            "fields":[{"key":"answer","type":"string"}],
+            "source":{"type":"tool","id":"pending","messageID":"step"}}]});
+        let request = crate::agent_api::forms(&native, "session")
+            .unwrap()
+            .pop()
+            .unwrap();
+        owner(&mut s).pending.extend(request.tool);
+        let (visible, _) = project(&s, vec![marker(Tool, 0), marker(Tool, 1), marker(Tool, 2)]);
+        assert_eq!(
+            visible
+                .iter()
+                .map(|m| (m.ordinal, m.pending))
+                .collect::<Vec<_>>(),
+            [(2, true)]
+        );
     }
 
     #[test]
