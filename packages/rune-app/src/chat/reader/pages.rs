@@ -79,7 +79,12 @@ pub(crate) fn request_page(s: &mut State, edge: HistoryEdge) -> bool {
         || s.reader.as_ref().is_some_and(Reader::has_latest_preview)
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming) && s.reader.is_some()
         || !match edge {
-            HistoryEdge::Before | HistoryEdge::Oldest => s.can_older,
+            HistoryEdge::Before | HistoryEdge::Oldest => {
+                s.can_older
+                    && s.reader
+                        .as_ref()
+                        .is_none_or(|r| !r.reconnect_sync_pending())
+            }
             HistoryEdge::After => s.history_detached && s.reader.is_some(),
         }
     {

@@ -9,7 +9,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     EXPECTED_SERVER, PROOF,
@@ -25,6 +25,43 @@ use crate::{Shared, auth::Principal};
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
+const UI_CONFIG: &str = "/api/storage/config/ui";
+const SERVER_CONFIG: &str = "/api/storage/config/server";
+
+fn touches_host_multi_backend(patch: &Value) -> bool {
+    patch.get("settings").is_some_and(|settings| !settings.is_object() || settings.get("multiBackend").is_some())
+}
+
+fn admit_config_patch(path: &str, patch: &Value, missions_patch: bool, memory_opt_in: bool) -> Option<bool> {
+    if path == UI_CONFIG
+        && (touches_host_multi_backend(patch)
+            || missions_patch && patch.get("patch").is_some_and(touches_host_multi_backend))
+    {
+        return None;
+    }
+    let writes_memory = path == SERVER_CONFIG && patch.get("memoryEnabled").is_some();
+    (!writes_memory || memory_opt_in).then_some(writes_memory)
+}
+
+fn config_write_refused() -> Response {
+    crate::error(Status::FORBIDDEN, "This setting requires host access").into_response()
+}
+
+#[cfg(test)]
+#[test]
+fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_writes() {
+    for settings in [Value::Null, json!(false), json!([]), json!({"multiBackend": null})] {
+        assert_eq!(admit_config_patch(UI_CONFIG, &json!({"settings": settings}), false, true), None);
+        assert_eq!(admit_config_patch(UI_CONFIG, &json!({"patch": {"settings": settings}}), true, true), None);
+    }
+    let locale = json!({"settings": {"locale": "fr"}});
+    assert_eq!(admit_config_patch(UI_CONFIG, &locale, false, false), Some(false));
+    for value in [Value::Null, json!(true), json!(false), json!("arbitrary")] {
+        let patch = json!({"memoryEnabled": value});
+        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, false), None);
+        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, true), Some(true));
+    }
+}
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
     if path.contains('\\')
@@ -100,6 +137,20 @@ pub(super) async fn business(
         || !allowed(req.method(), &path)
         || (voice && (req.method() != Method::GET || path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
     {
+        return refused();
+    }
+    let remote = crate::auth::tls::https_only(&req).is_some();
+    let workspace_route = path
+        .strip_prefix("/workspaces/")
+        .and_then(|tail| tail.split_once("/instance"))
+        .map(|(_, route)| route.trim_end_matches('/'));
+    let instructions_mutation = remote
+        && workspace_route
+            .is_some_and(|route| crate::opencode::proxy::memory_instruction_mutation(route, req.method()));
+    let project_instructions = remote
+        && workspace_route.is_some_and(|route| crate::opencode::proxy::instruction_collection(route, req.method()));
+    let project_config = remote && path == SERVER_CONFIG;
+    if instructions_mutation && !super::explicitly_enabled(&app) {
         return refused();
     }
     let Some(principal) = req.extensions().get::<Principal>().map(|p| p.0.clone()) else { return deny() };
@@ -194,12 +245,45 @@ pub(super) async fn business(
         let done = std::sync::Arc::new(super::super::CancelOnDrop(until.clone()));
         return super::super::proxy::tunnel(response, headers, on_upgrade, until, Some(done)).await;
     }
-    let (parts, body) = req.into_parts();
+    let (parts, mut body) = req.into_parts();
     let method = parts.method;
+    let mut memory_config_write = false;
+    if remote && method == Method::PATCH && matches!(path.as_str(), UI_CONFIG | SERVER_CONFIG) {
+        let bytes = tokio::select! {
+            biased;
+            _ = principal.cancelled() => return deny(),
+            _ = g.signal.cancelled() => return refused(),
+            result = tokio::time::timeout(Duration::from_secs(30), axum::body::to_bytes(body, 2 * 1024 * 1024)) => {
+                match result {
+                    Ok(Ok(bytes)) => bytes,
+                    Ok(Err(_)) => return crate::error(Status::PAYLOAD_TOO_LARGE, "Config patch is too large").into_response(),
+                    Err(_) => return crate::error(Status::REQUEST_TIMEOUT, "Config patch timed out").into_response(),
+                }
+            }
+        };
+        let patch = match crate::shared::fastify::body(&parts.headers, &bytes) {
+            Ok(Some(crate::shared::fastify::Body::Json(patch))) => patch,
+            Ok(None) => Value::Null,
+            Ok(Some(_)) => {
+                return crate::error(Status::BAD_REQUEST, "Config patch must be a JSON object").into_response();
+            }
+            Err(error) => return error.into_response(),
+        };
+        let missions_patch = target.query_pairs().any(|(key, value)| key == "conditional" && value == "missions-v1");
+        let Some(writes_memory) = admit_config_patch(&path, &patch, missions_patch, super::explicitly_enabled(&app))
+        else {
+            return config_write_refused();
+        };
+        memory_config_write = writes_memory;
+        body = Body::from(bytes);
+    }
     let call = async {
         let client = g.credential_client(&app, false).await?;
         if !g.current(&app) || principal.is_cancelled() {
             return Err(ssh::Error::Network);
+        }
+        if (instructions_mutation || memory_config_write) && !super::explicitly_enabled(&app) {
+            return Ok(None);
         }
         let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, &g.server);
         for name in [
@@ -225,6 +309,11 @@ pub(super) async fn business(
             "x-opencode-directory",
             "x-opencode-workspace",
         ] {
+            if (project_instructions || project_config)
+                && matches!(name, "range" | "if-none-match" | "if-modified-since")
+            {
+                continue;
+            }
             if let Some(value) = parts.headers.get(name) {
                 request = request.header(name, value);
             }
@@ -240,14 +329,19 @@ pub(super) async fn business(
         if !matches!(method, Method::GET | Method::HEAD) {
             request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
         }
-        request.send().await.map_err(transport_failure)
+        request.send().await.map(Some).map_err(transport_failure)
     };
     let response = tokio::select! {
         biased;
         _ = principal.cancelled() => return deny(),
         _ = g.signal.cancelled() => return refused(),
         result = tokio::time::timeout(Duration::from_secs(30), call) => match result {
-            Ok(Ok(res)) if g.current(&app) => res,
+            Ok(Ok(Some(res))) if g.current(&app) => res,
+            Ok(Ok(Some(res))) if project_config && method == Method::PATCH && res.status().is_success() => {
+                return (res.status(), [(header::CACHE_CONTROL, "no-store")]).into_response();
+            }
+            Ok(Ok(None)) if memory_config_write => return config_write_refused(),
+            Ok(Ok(None)) => return refused(),
             Ok(Err(ssh::Error::PinMismatch)) => return ssh_failure(ssh::Error::PinMismatch),
             _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
         },
@@ -276,6 +370,51 @@ pub(super) async fn business(
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
+    if (project_instructions || project_config)
+        && status.is_success()
+        && method != Method::HEAD
+        && !super::explicitly_enabled(&app)
+    {
+        let committed_patch = project_config && method == Method::PATCH;
+        // Keep the destination's status if cancellation or a broken upstream body prevents projection.
+        let unsupported = || {
+            if committed_patch {
+                (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
+            } else {
+                endpoint_error(Status::BAD_GATEWAY, "unreachable")
+            }
+        };
+        let value = tokio::select! {
+            biased;
+            _ = principal.cancelled() => return if committed_patch { unsupported() } else { deny() },
+            _ = g.signal.cancelled() => return if committed_patch { unsupported() } else { refused() },
+            result = tokio::time::timeout(Duration::from_secs(30), response.json::<Value>()) => {
+                match result { Ok(Ok(value)) if g.current(&app) => value, _ => return unsupported() }
+            }
+        };
+        let value = if project_instructions {
+            let Some(listing) = crate::opencode::proxy::without_memory_instruction(value) else {
+                return unsupported();
+            };
+            listing
+        } else {
+            let Value::Object(mut server) = value else { return unsupported() };
+            server.remove("memoryEnabled");
+            Value::Object(server)
+        };
+        for name in [
+            header::CONTENT_ENCODING,
+            header::CONTENT_DISPOSITION,
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::ETAG,
+            header::LAST_MODIFIED,
+        ] {
+            headers.remove(name);
+        }
+        headers.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+        return super::super::proxy::make(status, headers, Json(value).into_response().into_body());
+    }
     let body = response.bytes_stream().take_until(async move {
         tokio::select! { _ = principal.cancelled() => {}, _ = g.signal.cancelled() => {} }
     });

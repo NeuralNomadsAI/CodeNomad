@@ -133,6 +133,12 @@ fn openssh_fixture_child() {
             r#"{"path":"/","absolute":"/","folders":[],"files":[]}"#
         } else if request.starts_with(b"GET /api/storage/state/ui ") {
             r#"{"recentFolders":[]}"#
+        } else if request.starts_with(b"GET /api/storage/config/server ") {
+            r#"{"memoryEnabled":true,"logLevel":"INFO"}"#
+        } else if request
+            .starts_with(b"GET /workspaces/fixture/instance/api/experimental/session/ses_1/instructions/entries ")
+        {
+            r#"{"data":[{"key":"codenomad.memory","value":"fixture memory"},{"key":"codenomad.voice-mode","value":"fixture voice"}]}"#
         } else if request.starts_with(b"GET /api/workspaces ") {
             "[]"
         } else if request

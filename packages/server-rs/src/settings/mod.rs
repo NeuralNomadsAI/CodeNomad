@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{App, Error, Shared, error, shared::fastify, unavailable};
 use document::{Doc, Location, Unreadable, merge, owner};
+pub(crate) use normalize::check_memory_patch;
 pub(crate) use normalize::server_log_level;
 use normalize::{
     assert_voice_conversation_patch, check_conversation_default, host_only, normalize_config, normalize_server,
@@ -416,7 +417,7 @@ pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value
         app.releases.record_feed(crate::meta::update_feed(map), &app.settings.location.config);
     }
     let (event_type, value) = match kind {
-        Kind::Config => ("storage.configChanged", sanitized(name, value)),
+        Kind::Config => ("storage.configChanged", sanitized(name, value, false)),
         Kind::State => (
             "storage.stateChanged",
             if matches!(name, "sessionFavorites" | "sessionPermissionBlocks") { json!({}) } else { value },
@@ -446,9 +447,14 @@ pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value
     }
     app.emit(event);
 }
-fn sanitized(name: &str, value: Value) -> Value {
+fn sanitized(name: &str, value: Value, include_memory: bool) -> Value {
     match value {
-        Value::Object(server) if name == "server" => Value::Object(sanitize_server(server)),
+        Value::Object(mut server) if name == "server" => {
+            if !include_memory {
+                server.remove("memoryEnabled");
+            }
+            Value::Object(sanitize_server(server))
+        }
         value => value,
     }
 }
@@ -487,6 +493,7 @@ async fn read_config(
     State(app): State<Shared>,
     Path(name): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
+    memory_opt_in: Option<Extension<crate::auth::remote::MemoryOptInRequired>>,
 ) -> Result<Response, Error> {
     let authoritative = query.iter().any(|(key, value)| key == "authoritative" && value == "1");
     Ok(match name.as_str() {
@@ -497,7 +504,8 @@ async fn read_config(
             } else {
                 app.settings.owner(Kind::Config, "server")
             };
-            Json(sanitize_server(server)).into_response()
+            let include_memory = memory_opt_in.is_none() || crate::previews::backend::explicitly_enabled(&app);
+            Json(sanitized(&name, Value::Object(server), include_memory)).into_response()
         }
         _ => unavailable(),
     })
@@ -509,6 +517,7 @@ async fn patch_config(
     Path(name): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
     channel: Option<Extension<crate::auth::tls::Channel>>,
+    memory_opt_in: Option<Extension<crate::auth::remote::MemoryOptInRequired>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, Error> {
@@ -517,6 +526,13 @@ async fn patch_config(
         Some(fastify::Body::Json(value)) => value,
         Some(fastify::Body::Text(text)) => Value::String(text),
     };
+    if name == "server"
+        && memory_opt_in.is_some()
+        && patch.get("memoryEnabled").is_some()
+        && !crate::previews::backend::explicitly_enabled(&app)
+    {
+        return Err(Failure::HostOnly.response());
+    }
     let mut conditionals = query.into_iter().filter_map(|(key, mode)| (key == "conditional").then_some(mode));
     let conditional = match (conditionals.next(), conditionals.next()) {
         (None, _) => None,
@@ -524,8 +540,11 @@ async fn patch_config(
         (Some(_), Some(_)) => return Err(Failure::Invalid("Unknown conditional patch mode".into()).response()),
     };
     let mut binary_changed = false;
+    // Requests through the HTTPS listener are never local.
+    let remote = channel.is_some();
+    let check_host = |before: &Doc, after: &Doc| if remote { host_only(before, after) } else { Ok(()) };
     let saved = match conditional.as_deref() {
-        Some("missions-v1") => conditional::apply_committed(&app.settings, &name, &patch, |saved| {
+        Some("missions-v1") => conditional::apply_committed(&app.settings, &name, &patch, check_host, |saved| {
             publish(&app, Kind::Config, &name, saved.clone());
         }),
         Some(mode) if mode != "atomic-v1" => Err(Failure::Invalid("Unknown conditional patch mode".into())),
@@ -534,8 +553,6 @@ async fn patch_config(
             if name == "server" {
                 assert_voice_conversation_patch(&patch).map_err(Failure::response)?;
             }
-            // Requests through the HTTPS listener are never local.
-            let remote = channel.is_some();
             app.settings
                 .patch_checked_committed(
                     Kind::Config,
@@ -543,13 +560,12 @@ async fn patch_config(
                     &patch,
                     &[],
                     |before, after| {
-                        if remote {
-                            host_only(before, after)?;
-                        }
+                        check_host(before, after)?;
                         if name == "ui" {
                             check_conversation_default(before, after)?;
                         }
                         if name == "server" {
+                            normalize::check_memory_patch(before, &patch, memory_opt_in.is_some())?;
                             let before_bin = before.get("server").and_then(|s| s.get("opencodeBinary"));
                             let after_bin = after.get("server").and_then(|s| s.get("opencodeBinary"));
                             binary_changed = before_bin != after_bin;
@@ -572,7 +588,9 @@ async fn patch_config(
         })
         .await;
     }
-    Ok(Json(sanitized(&name, saved)).into_response())
+    let include_memory =
+        name != "server" || memory_opt_in.is_none() || crate::previews::backend::explicitly_enabled(&app);
+    Ok(Json(sanitized(&name, saved, include_memory)).into_response())
 }
 
 const SERVER_PROFILES_REVISION: &str = "x-codenomad-server-profiles-revision";

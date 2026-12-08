@@ -1,6 +1,6 @@
 # Ayarlar ve düzen
 
-Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar, istatistikler ve bellek için seçili projenin sunucusunu kullanır; buna **Düzenle** de dahildir. Sunucu erişilemiyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCar’lar yerelde kalır. Görsel ve web araması ayarları proje sunucusunu ve genel varsayılanlarını izler.
+Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar ve istatistikler için seçili projenin sunucusunu kullanır. **Bellek** ve **Düzenle**, yerel ve doğrudan bağlantılarda bu sunucuyu kullanır. Kayıtlı sunucu aktarıcısı üzerinden bu özellikler kullanılamaz. Sunucu erişilemiyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCar’lar yerelde kalır. Görsel ve web araması ayarları proje sunucusunu ve genel varsayılanlarını izler.
 
 ## Ayarları açın ve kapsamını belirleyin {#open-settings}
 
@@ -46,7 +46,7 @@ Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken
 
 ## Kalıcı ajan belleği {#agent-memory}
 
-Seçili projenin belleğini yerel istemcide inceleyip düzenleyin. Doğrudan HTTPS ile kayıtlı sunucuyla eşleştirilmiş masaüstü uygulaması, tarayıcı için gereken izin açılmadan da belleğe erişebilir. Eşleştirilmiş tarayıcı için ana makinenin `ui.settings.multiBackend: true` ayarını açması gerekir.
+Belleği yerel veya doğrudan bağlantıyla inceleyip düzenleyin. Uzaktan Kontrol veya doğrudan HTTPS kullanan eşleştirilmiş tarayıcılar ve yüklü PWA’lar için ana makinenin `config.yaml` dosyasında `ui.settings.multiBackend: true` gerekir.
 
 **Ayarlar → Genel** bölümünde **Bellek** öğesini açın. Bellek varsayılan olarak kapalıdır. Ajanın konuşmalar arasında yararlı bilgileri ve tercihleri saklaması için açın. Seçim bağlı CodeNomad yapılandırmasına uygulanır; kapatıldığında kayıtlar ve geçmiş korunur. Bellek kapalıyken ajanlar bellek aracını kullanamaz. Değişiklik yeniden başlatmadan birkaç saniyede uygulanır. Sonraki istemde CodeNomad, konuşmaya önceden eklenmiş bellek talimatlarını kaldırmayı dener. Temizlik başarısız olursa bu talimatlar konuşmaya bağlı kalabilir.
 

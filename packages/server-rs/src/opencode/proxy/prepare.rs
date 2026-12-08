@@ -403,8 +403,18 @@ pub(super) async fn prepare_relay(
         mutation::MutationOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
     let directory_header = global_form_directory.as_deref().or(account_context_dir.as_deref());
-    let (method_str, upstream) =
-        request::build_upstream_request(&app, &endpoint, head, target, directory_header, input.as_ref());
+    let memory_opt_in_required = head.extensions.get::<crate::auth::remote::MemoryOptInRequired>().is_some();
+    let project_instructions = memory_opt_in_required && super::instruction_collection(&route, &head.method);
+    let guard_memory_mutation = memory_opt_in_required && super::memory_instruction_mutation(&route, &head.method);
+    let (method_str, upstream) = request::build_upstream_request(
+        &app,
+        &endpoint,
+        head,
+        target,
+        directory_header,
+        input.as_ref(),
+        project_instructions,
+    );
     if principal.0.is_cancelled() {
         return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
     }
@@ -485,5 +495,7 @@ pub(super) async fn prepare_relay(
         active_paginated,
         active_deadline,
         proof_budget,
+        project_instructions,
+        guard_memory_mutation,
     })))
 }

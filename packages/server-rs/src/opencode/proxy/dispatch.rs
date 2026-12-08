@@ -51,6 +51,8 @@ pub(super) struct DispatchContext {
     pub active_paginated: bool,
     pub active_deadline: Option<super::active_sessions::ActiveDeadline>,
     pub proof_budget: ProofReadBudget,
+    pub project_instructions: bool,
+    pub guard_memory_mutation: bool,
 }
 
 pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, Error> {
@@ -89,6 +91,8 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         active_paginated,
         active_deadline,
         proof_budget,
+        project_instructions,
+        guard_memory_mutation,
     } = ctx;
     let dispatched_mutation = mutation.is_some();
     let observer = principal.0.clone();
@@ -180,6 +184,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             {
                 return Err(upstream_error());
             }
+            if guard_memory_mutation && !crate::previews::backend::explicitly_enabled(&app) {
+                return Ok(crate::unavailable());
+            }
             if !gate.try_dispatch() {
                 return Ok(crate::auth::unauthorized_before_dispatch());
             }
@@ -228,6 +235,37 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     Err(_) => return Err(upstream_error()),
                 },
             };
+            if project_instructions
+                && response.status().is_success()
+                && !crate::previews::backend::explicitly_enabled(&app)
+            {
+                let listing = tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
+                    _ = super::wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                    result = tokio::time::timeout_at(headers_deadline, response.json::<Value>()) => {
+                        result.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
+                    }
+                };
+                principal.live()?;
+                if !app.native.current(&endpoint) {
+                    return Err(upstream_error());
+                }
+                if !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
+                    return Err(not_found());
+                }
+                let listing = super::without_memory_instruction(listing).ok_or_else(upstream_error)?;
+                let mut out = ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(listing)).into_response();
+                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::shared::stream_abort(
+                    app.clone(),
+                    id,
+                    workspace,
+                    endpoint,
+                    principal.0,
+                )));
+                return Ok(out);
+            }
             let permission_source =
                 if method == "GET" { route.split_once("/permission/").map(|(_, id)| id) } else { None };
             if let Some(session) = session.as_deref()
