@@ -733,6 +733,41 @@ async fn remote_memory_settings_refuses_a_write_if_opt_in_is_revoked_while_waiti
 }
 
 #[tokio::test]
+async fn remote_memory_post_refuses_queued_reads_and_writes_when_opt_in_is_revoked() {
+    let base = temp("remote-memory-post-opt-in");
+    let app = memory_app(&base, crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let configure = |value| {
+        assert!(
+            app.settings
+                .patch(crate::settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":value}}))
+                .is_ok()
+        );
+    };
+    let directory = base.join("memory");
+    let file = directory.join("global/note-1.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let saved = entry("note-1", "Note", "Fixture text");
+    let text = yaml::encode_entry(&saved).unwrap();
+    fs::write(&file, &text).unwrap();
+    for operation in [
+        json!({"action":"list","scope":"global"}),
+        json!({"action":"delete","scope":"global","id":"note-1","revision":model::revision(&saved)}),
+    ] {
+        configure(true);
+        let lock = super::lock::acquire(&directory, None).await.unwrap();
+        let task_app = app.clone();
+        let request = tokio::spawn(async move { service::execute_ui(&task_app, &operation, None, true, None).await });
+        wait_for_memory_lock_candidate(&base).await;
+        configure(false);
+        lock.release().await.unwrap();
+        assert_eq!(request.await.unwrap().unwrap_err().code, Code::Disabled);
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        assert!(!directory.join(".transaction.json").exists());
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
 async fn project_save_acknowledges_the_commit_and_retries_without_another_commit() {
     use axum::{Json, Router, http::StatusCode, routing::get};
     use std::sync::{
@@ -842,6 +877,7 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
     let handler = tokio::spawn(routes::operation(
         axum::extract::State(app.clone()),
         axum::Extension(principal),
+        None,
         None,
         headers,
         body,

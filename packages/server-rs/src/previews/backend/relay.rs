@@ -337,6 +337,9 @@ pub(super) async fn business(
         _ = g.signal.cancelled() => return refused(),
         result = tokio::time::timeout(Duration::from_secs(30), call) => match result {
             Ok(Ok(Some(res))) if g.current(&app) => res,
+            Ok(Ok(Some(res))) if project_config && method == Method::PATCH && res.status().is_success() => {
+                return (res.status(), [(header::CACHE_CONTROL, "no-store")]).into_response();
+            }
             Ok(Ok(None)) if memory_config_write => return config_write_refused(),
             Ok(Ok(None)) => return refused(),
             Ok(Err(ssh::Error::PinMismatch)) => return ssh_failure(ssh::Error::PinMismatch),
@@ -367,19 +370,29 @@ pub(super) async fn business(
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
-    if (project_instructions || project_config) && status.is_success() && method != Method::HEAD {
-        let unsupported = || endpoint_error(Status::BAD_GATEWAY, "unreachable");
+    if (project_instructions || project_config)
+        && status.is_success()
+        && method != Method::HEAD
+        && !super::explicitly_enabled(&app)
+    {
+        let committed_patch = project_config && method == Method::PATCH;
+        // A missing projection must not turn a destination's committed write into a failure.
+        let unsupported = || {
+            if committed_patch {
+                (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
+            } else {
+                endpoint_error(Status::BAD_GATEWAY, "unreachable")
+            }
+        };
         let value = tokio::select! {
             biased;
-            _ = principal.cancelled() => return deny(),
-            _ = g.signal.cancelled() => return refused(),
+            _ = principal.cancelled() => return if committed_patch { unsupported() } else { deny() },
+            _ = g.signal.cancelled() => return if committed_patch { unsupported() } else { refused() },
             result = tokio::time::timeout(Duration::from_secs(30), crate::opencode::read_json(response, 8 * 1024 * 1024)) => {
                 match result { Ok(Ok(value)) if g.current(&app) => value, _ => return unsupported() }
             }
         };
-        let value = if super::explicitly_enabled(&app) {
-            value
-        } else if project_instructions {
+        let value = if project_instructions {
             let Some(listing) = crate::opencode::proxy::without_memory_instruction(value) else {
                 return unsupported();
             };

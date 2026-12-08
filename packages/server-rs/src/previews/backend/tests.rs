@@ -345,7 +345,7 @@ fn relay_app(directory: std::path::PathBuf, settings: crate::settings::Settings,
 async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
     use axum::{
         Extension, Json, Router,
-        body::Body,
+        body::{Body, to_bytes},
         extract::Path,
         http::Request,
         routing::{get, patch},
@@ -364,7 +364,13 @@ async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
             "/api/storage/config/{owner}",
             patch(move |Path(owner): Path<String>, Json(body): Json<Value>| {
                 received.lock().unwrap().push((owner, body.clone()));
-                async move { Json(body) }
+                async move {
+                    if body.get("logLevel").is_some() {
+                        Json(json!({"memoryEnabled":true, "padding": "x".repeat(8 * 1024 * 1024)}))
+                    } else {
+                        Json(body)
+                    }
+                }
             }),
         );
     let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
@@ -404,11 +410,14 @@ async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
     );
     let locale = json!({"settings":{"locale":"fr"}});
     let memory = json!({"memoryEnabled":false});
+    let log_level = json!({"logLevel":"INFO"});
     for (opted_in, owner, body, status) in [
         (false, "ui", locale.clone(), Status::OK),
         (false, "server", memory.clone(), Status::FORBIDDEN),
         (true, "ui", json!({"settings":null}), Status::FORBIDDEN),
         (true, "server", memory.clone(), Status::OK),
+        (false, "server", log_level.clone(), Status::OK),
+        (true, "server", log_level.clone(), Status::OK),
     ] {
         let flag = opted_in.then_some(true);
         assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
@@ -419,10 +428,27 @@ async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
             .body(Body::from(body.to_string()))
             .unwrap();
         let before = seen.lock().unwrap().len();
-        assert_eq!(remote.call(request).await.unwrap().status(), status);
+        let response = remote.call(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        if body == log_level {
+            let bytes = to_bytes(response.into_body(), 9 * 1024 * 1024).await.unwrap();
+            if opted_in {
+                assert!(bytes.len() > 8 * 1024 * 1024);
+            } else {
+                assert!(bytes.is_empty());
+            }
+        }
         assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK));
     }
-    assert_eq!(*seen.lock().unwrap(), [("ui".to_owned(), locale), ("server".to_owned(), memory)]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            ("ui".into(), locale),
+            ("server".into(), memory),
+            ("server".into(), log_level.clone()),
+            ("server".into(), log_level)
+        ]
+    );
     assert!(app.previews.close().await);
     peer_task.abort();
     let _ = std::fs::remove_dir_all(directory);

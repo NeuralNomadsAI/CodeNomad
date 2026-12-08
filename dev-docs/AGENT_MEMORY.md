@@ -230,10 +230,12 @@ its namespace. The UI edits existing agent entries and preserves their session
 provenance. Agent writes record the invoking native session.
 
 `GET /api/memory/settings` reads the sole `server.memoryEnabled` preference;
-absence means disabled. `PUT` takes `{ enabled: boolean }`. Its writes and all
-HTTP configuration patches share the memory repository lock with mutations.
-Mutation callbacks freshly read configuration authority under that lock, then
-reject disabled writes. Human review remains readable while disabled. Disabling
+absence means disabled. `PUT` takes `{ enabled: boolean }` and shares the memory
+repository lock with memory operations. Storage-config `PATCH` takes the config
+write lock. Browser memory operations recheck the host opt-in after acquiring
+the repository lock; mutations check it again before journal publication.
+Mutation callbacks freshly read memory enablement under the repository lock.
+Human review remains readable while memory itself is disabled. Disabling
 uses the lock independently of stored entry parsing, so malformed scopes remain
 disableable. Settings writes refresh authoritative configuration before merging
 to preserve external fields. Speech URL/credential pairing reads that same fresh

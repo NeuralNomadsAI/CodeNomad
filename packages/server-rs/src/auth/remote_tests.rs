@@ -92,13 +92,23 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
             }
         }))
         .into_response(),
-        (Method::GET, "/api/experimental/session/ses_owned/instructions/entries") => Json(json!({
-            "data": [
+        (Method::GET, "/api/experimental/session/ses_owned/instructions/entries") => {
+            let voice = if req.uri().query().is_some_and(|query| query.contains("fixture-large=1")) {
+                "x".repeat(8 * 1024 * 1024)
+            } else {
+                "fixture voice".into()
+            };
+            Json(json!({"data":[
                 {"key":"codenomad.memory","value":"fixture memory"},
-                {"key":"codenomad.voice-mode","value":"fixture voice"}
-            ]
-        }))
-        .into_response(),
+                {"key":"codenomad.voice-mode","value":voice}
+            ]}))
+            .into_response()
+        }
+        (Method::PUT | Method::DELETE, p)
+            if p.starts_with("/api/experimental/session/ses_owned/instructions/entries/") =>
+        {
+            Status::NO_CONTENT.into_response()
+        }
         (Method::GET, "/api/session/ses_foreign") => Json(json!({
             "data": {
                 "id": "ses_foreign",
@@ -464,17 +474,33 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             }
             req.send()
         };
-        let instructions = send(
-            Method::GET,
-            format!("{base}/workspaces/{ws_id}/instance/api/experimental/session/ses_owned/instructions/entries"),
-            None,
-        )
-        .await
-        .unwrap();
+        let entries = "/api/experimental/session/ses_owned/instructions/entries";
+        let instructions_url = format!("{base}/workspaces/{ws_id}/instance{entries}");
+        let instructions = send(Method::GET, instructions_url.clone(), None).await.unwrap();
         assert_eq!(instructions.status(), Status::OK);
         let data = instructions.json::<Value>().await.unwrap()["data"].as_array().unwrap().clone();
         assert_eq!(data.len(), if is_server { 2 } else { 1 });
         assert_eq!(data.last().unwrap()["key"], "codenomad.voice-mode");
+        if !is_server {
+            for method in [Method::PUT, Method::DELETE] {
+                let body = (method == Method::PUT).then(|| json!({"value":"fixture voice"}));
+                let memory =
+                    send(method.clone(), format!("{instructions_url}/codenomad.memory"), body.clone()).await.unwrap();
+                assert_eq!(memory.status(), Status::NOT_IMPLEMENTED);
+                let voice =
+                    send(method.clone(), format!("{instructions_url}/codenomad.voice-mode"), body).await.unwrap();
+                assert_eq!(voice.status(), Status::NO_CONTENT);
+                let calls = native_state.calls.lock().unwrap();
+                assert!(!calls.contains(&format!("{method} {entries}/codenomad.memory")));
+                assert!(calls.contains(&format!("{method} {entries}/codenomad.voice-mode")));
+            }
+            assert!(
+                app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok()
+            );
+            let large = send(Method::GET, format!("{instructions_url}?fixture-large=1"), None).await.unwrap();
+            assert_eq!(large.status(), Status::OK);
+            assert!(large.bytes().await.unwrap().len() > 8 * 1024 * 1024);
+        }
         for route in ["git-stage/literal", "git-unstage/literal", "git-discard/confirmed"] {
             let response = send(
                 Method::POST,

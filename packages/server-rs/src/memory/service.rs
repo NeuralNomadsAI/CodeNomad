@@ -17,6 +17,9 @@ pub fn store(app: &App) -> Store {
 fn preference() -> MemoryError {
     fail(Code::Unreadable, "Memory preference is unavailable")
 }
+fn remote_memory_disabled() -> MemoryError {
+    fail(Code::Disabled, "Remote access to memory is disabled")
+}
 /// `readMemoryEnabled`: absence means disabled; anything but a boolean is unreadable.
 pub fn enabled(app: &App) -> Result<bool> {
     match app.settings.raw_config_owner("server").map_err(|_| preference())?.get("memoryEnabled") {
@@ -56,7 +59,7 @@ pub async fn set_enabled(
             || {},
         )
         .map_err(|e| match e {
-            crate::settings::Failure::HostOnly => fail(Code::Disabled, "Remote access to memory is disabled"),
+            crate::settings::Failure::HostOnly => remote_memory_disabled(),
             _ => preference(),
         })?;
         invalidate(&app.events);
@@ -231,7 +234,13 @@ async fn revalidate_target(
     Ok(())
 }
 
-pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&CancellationToken>) -> Result<Value> {
+pub async fn execute(
+    app: &Shared,
+    input: &Value,
+    t: Target,
+    needs_opt_in: bool,
+    cancel: Option<&CancellationToken>,
+) -> Result<Value> {
     check(cancel)?;
     let op = parse_operation(input).ok_or_else(|| fail(Code::Invalid, "Invalid memory operation"))?;
     let session = match &t {
@@ -250,7 +259,14 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
         return Err(fail(Code::Disabled, "Memory is disabled"));
     }
     let mutation = matches!(op, Operation::Save { .. } | Operation::Delete { .. });
-    let s = store(app);
+    let mut s = store(app);
+    if needs_opt_in {
+        let app = app.clone();
+        s = s.with_access_check(move || {
+            if crate::previews::backend::explicitly_enabled(&app) { Ok(()) } else { Err(remote_memory_disabled()) }
+        });
+        s.check_access()?;
+    }
     if let Operation::List(_) | Operation::Read(..) = &op {
         // Captured before the read: a concurrent later write stays unread next visit.
         let observed = crate::now();
@@ -264,6 +280,7 @@ pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&Can
             false
         };
         revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
+        s.check_access()?;
         if let Operation::List(_) = op {
             if agent {
                 return Ok(json!({"entries": entries.iter().map(|(e, _)| model::header(e)).collect::<Vec<_>>()}));
@@ -345,17 +362,21 @@ pub async fn execute_ui(
     app: &Shared,
     input: &Value,
     context: Option<Value>,
+    needs_opt_in: bool,
     cancel: Option<&CancellationToken>,
 ) -> Result<Value> {
     check(cancel)?;
     let listing = context.is_some() && matches!(parse_operation(input), Some(Operation::List(_)));
     let cleanup = if listing { Some(ui_target(app, &context).await?) } else { None };
-    let mut result = execute(app, input, Target::Ui(context.clone()), cancel).await?;
+    let mut result = execute(app, input, Target::Ui(context.clone()), needs_opt_in, cancel).await?;
     if let Some(directory) = cleanup {
         if ui_target(app, &context).await? != directory {
             return Err(fail(Code::Conflict, "Memory project changed"));
         }
         check(cancel)?;
+        if needs_opt_in && !crate::previews::backend::explicitly_enabled(app) {
+            return Err(remote_memory_disabled());
+        }
         result["cleanupDirectory"] = json!(directory);
     }
     Ok(result)

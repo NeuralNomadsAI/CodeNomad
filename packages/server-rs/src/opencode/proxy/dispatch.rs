@@ -222,7 +222,10 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     Err(_) => return Err(upstream_error()),
                 },
             };
-            if project_instructions && response.status() == Status::OK {
+            if project_instructions
+                && response.status() == Status::OK
+                && !crate::previews::backend::explicitly_enabled(&app)
+            {
                 let listing = tokio::select! {
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
@@ -233,12 +236,22 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     }
                 };
                 principal.live()?;
-                let listing = if crate::previews::backend::explicitly_enabled(&app) {
-                    listing
-                } else {
-                    super::without_memory_instruction(listing).ok_or_else(upstream_error)?
-                };
-                return Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], Json(listing)).into_response());
+                if !app.native.current(&endpoint) {
+                    return Err(upstream_error());
+                }
+                if !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
+                    return Err(not_found());
+                }
+                let listing = super::without_memory_instruction(listing).ok_or_else(upstream_error)?;
+                let mut out = ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(listing)).into_response();
+                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::shared::stream_abort(
+                    app.clone(),
+                    id,
+                    workspace,
+                    endpoint,
+                    principal.0,
+                )));
+                return Ok(out);
             }
             let permission_source =
                 if method == "GET" { route.split_once("/permission/").map(|(_, id)| id) } else { None };

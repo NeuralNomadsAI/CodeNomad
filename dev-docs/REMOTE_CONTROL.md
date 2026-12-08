@@ -406,12 +406,11 @@ credentials follow their separate registry lifetime and revocation rules.
   with synthetic credentials and private paths. Remote browser/device channels
   and relays refuse before host binary discovery or upstream IO; native loopback
   retains the host diagnostic view.
-- `remote-control/memory-remote.test.ts` covers the exact host/relay memory catalog,
-  channel provenance, strict feature flag, schemas, project ownership, proofs and
-  principal revocation before body parsing, during lock waits and before publication.
-  `memory-project-remotes.test.ts` exercises real Git-backed A/B project stores
-  with colliding raw IDs over ingress, a TLS reverse proxy and non-loopback LAN,
-  including destination-owned Tidy up eligibility and strict mutation revisions.
+- Rust tests under `packages/server-rs/src/`: `auth/remote_tests.rs` covers direct
+  and ingress memory admission and instruction proxy routes; `memory/tests.rs`
+  tests opt-in revocation while requests wait for the repository lock;
+  `previews/backend/tests.rs` verifies which config patches reach the SSH
+  destination and how the relay publishes their results.
 - `remote-control/security-sentinels.test.ts` scans admitted Remote Control, TLS reverse-proxy and non-loopback LAN flows over direct and injected SSH TCP-forward transports. Controlled A/B destinations exercise stored password/device identities, private SSH/TLS material, pairing tokens and relay proofs. Captured response bodies/headers, redirect failures, rejected raw targets, exposed URL carriers, persisted state and trace-level application logs are checked together. Relay proofs retain their authorized bootstrap-header/resource-query contract; every other response, state/log field and upstream request keeps them private. Rejected targets retain the fixed namespace log treatment even when path admission refuses their syntax.
 - Remote preview coverage: [Browser Automation](BROWSER_AUTOMATION.md#focused-validation).
 - `codenomad-servers/relay-principal.test.ts` drives real HTTP streams through logout, idle/absolute session expiry, persistent password replacement, device revocation/expiry and tunnel Stop, checking bounded upstream/client closure and isolation of other principals and local-loopback authority.
