@@ -68,6 +68,34 @@ fn chat_runtime(size: (f32, f32)) -> (Runtime<State>, codenomad_client::Receiver
 }
 
 #[test]
+fn stop_session_still_dispatches_after_live_updates_disconnect() {
+    let (mut rt, _commands) = chat_runtime((960.0, 640.0));
+    let (handle, stop) = crate::agent::Handle::test_with_stop();
+    let (events, incoming) = codenomad_client::bounded(1);
+    rt.update(|s, _| {
+        s.agent = Some(crate::agent::Ui::new(handle));
+        s.phase = Phase::Streaming;
+        s.incoming = Some(incoming);
+    });
+    events
+        .try_send(crate::transport::Event::ConnectionLost)
+        .unwrap();
+    rt.frame(0.0);
+    assert!(matches!(
+        rt.state.phase,
+        Phase::StreamDisconnected { running: true }
+    ));
+
+    click(&mut rt, "composer-stop");
+    stop.try_recv().expect("Stop must dispatch an interrupt");
+    click(&mut rt, "composer-stop");
+    assert!(
+        stop.try_recv().is_err(),
+        "only one interrupt may be in flight"
+    );
+}
+
+#[test]
 fn attachment_bar_sits_above_editor_with_compact_icon_remove_and_visible_details() {
     let (mut rt, _rx) = chat_runtime((960.0, 640.0));
     rt.update(|s, _| {
