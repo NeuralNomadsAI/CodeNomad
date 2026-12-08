@@ -2358,6 +2358,11 @@ fn revoked_server_attestation_rejects_queued_prompt_without_http_post() {
             );
             let direct_cmd = backend.prompt_command("compact", "now").await.unwrap_err();
             assert_eq!(direct_cmd, PromptError::Rejected);
+            let direct_shell = backend
+                .prompt_shell("msg_00000000000000000000000000000099", "echo blocked")
+                .await
+                .unwrap_err();
+            assert_eq!(direct_shell, crate::prompt_shell::ShellError::Rejected);
             assert_eq!(
                 posts.load(Ordering::SeqCst),
                 0,
