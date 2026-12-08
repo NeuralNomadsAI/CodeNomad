@@ -494,10 +494,17 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
                 assert!(!calls.contains(&format!("{method} {entries}/codenomad.memory")));
                 assert!(calls.contains(&format!("{method} {entries}/codenomad.voice-mode")));
             }
+            let large_url = format!("{instructions_url}?fixture-large=1");
+            let redacted = send(Method::GET, large_url.clone(), None).await.unwrap();
+            assert_eq!(redacted.status(), Status::OK);
+            let redacted = redacted.json::<Value>().await.unwrap();
+            let rows = redacted["data"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
             assert!(
                 app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok()
             );
-            let large = send(Method::GET, format!("{instructions_url}?fixture-large=1"), None).await.unwrap();
+            let large = send(Method::GET, large_url, None).await.unwrap();
             assert_eq!(large.status(), Status::OK);
             assert!(large.bytes().await.unwrap().len() > 8 * 1024 * 1024);
         }

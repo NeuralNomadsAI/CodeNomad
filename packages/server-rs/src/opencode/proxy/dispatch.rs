@@ -231,7 +231,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = super::wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                    result = tokio::time::timeout_at(headers_deadline, read_json(response, 8 * 1024 * 1024)) => {
+                    result = tokio::time::timeout_at(headers_deadline, response.json::<Value>()) => {
                         result.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
                     }
                 };

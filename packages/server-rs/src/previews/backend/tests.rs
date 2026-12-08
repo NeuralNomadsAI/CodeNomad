@@ -342,19 +342,22 @@ fn relay_app(directory: std::path::PathBuf, settings: crate::settings::Settings,
 }
 
 #[tokio::test]
-async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
+async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     use axum::{
         Extension, Json, Router,
         body::{Body, to_bytes},
         extract::Path,
-        http::Request,
-        routing::{get, patch},
+        http::{Method, Request},
+        routing::{any, get, patch},
     };
     use hyper::service::Service;
     use hyper_util::service::TowerToHyperService;
 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let received = seen.clone();
+    let instruction_writes = Arc::new(Mutex::new(Vec::new()));
+    let received_instructions = instruction_writes.clone();
+    let entries = "/workspaces/fixture/instance/api/experimental/session/ses_1/instructions/entries";
     let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer_addr = peer.local_addr().unwrap();
     let upstream = Router::new()
@@ -371,6 +374,22 @@ async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
                         Json(body)
                     }
                 }
+            }),
+        )
+        .route(
+            entries,
+            get(|| async {
+                Json(json!({"data":[
+                    {"key":"codenomad.memory","value":"fixture memory"},
+                    {"key":"codenomad.voice-mode","value":"x".repeat(8 * 1024 * 1024)}
+                ]}))
+            }),
+        )
+        .route(
+            &format!("{entries}/{{key}}"),
+            any(move |method: Method, Path(key): Path<String>| {
+                received_instructions.lock().unwrap().push((method, key));
+                async { Status::NO_CONTENT }
             }),
         );
     let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
@@ -432,11 +451,9 @@ async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
         assert_eq!(response.status(), status);
         if body == log_level {
             let bytes = to_bytes(response.into_body(), 9 * 1024 * 1024).await.unwrap();
-            if opted_in {
-                assert!(bytes.len() > 8 * 1024 * 1024);
-            } else {
-                assert!(bytes.is_empty());
-            }
+            let saved: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(saved["padding"].as_str().unwrap().len(), 8 * 1024 * 1024);
+            assert_eq!(saved.get("memoryEnabled").and_then(Value::as_bool), flag);
         }
         assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK));
     }
@@ -449,6 +466,38 @@ async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
             ("server".into(), log_level)
         ]
     );
+    assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":null}})).is_ok());
+    let request = |method: Method, suffix: &str, body| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/api/backends/build{entries}{suffix}"))
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(PROOF, &proof)
+            .body(body)
+            .unwrap()
+    };
+    for method in [Method::PUT, Method::DELETE] {
+        let body = || {
+            if method == Method::PUT { Body::from(json!({"value":"fixture voice"}).to_string()) } else { Body::empty() }
+        };
+        let protected = remote.call(request(method.clone(), "/codenomad.memory", body())).await.unwrap();
+        assert_eq!(protected.status(), Status::NOT_FOUND);
+        let allowed = remote.call(request(method.clone(), "/codenomad.voice-mode", body())).await.unwrap();
+        assert_eq!(allowed.status(), Status::NO_CONTENT);
+    }
+    assert_eq!(
+        *instruction_writes.lock().unwrap(),
+        [(Method::PUT, "codenomad.voice-mode".to_owned()), (Method::DELETE, "codenomad.voice-mode".to_owned())]
+    );
+    let projected = remote.call(request(Method::GET, "", Body::empty())).await.unwrap();
+    assert_eq!(projected.status(), Status::OK);
+    let projected: Value =
+        serde_json::from_slice(&to_bytes(projected.into_body(), 9 * 1024 * 1024).await.unwrap()).unwrap();
+    let rows = projected["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["key"], "codenomad.voice-mode");
+    assert_eq!(rows[0]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
     assert!(app.previews.close().await);
     peer_task.abort();
     let _ = std::fs::remove_dir_all(directory);

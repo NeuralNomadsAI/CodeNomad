@@ -376,7 +376,7 @@ pub(super) async fn business(
         && !super::explicitly_enabled(&app)
     {
         let committed_patch = project_config && method == Method::PATCH;
-        // A missing projection must not turn a destination's committed write into a failure.
+        // Keep the destination's status if cancellation or a broken upstream body prevents projection.
         let unsupported = || {
             if committed_patch {
                 (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
@@ -388,7 +388,7 @@ pub(super) async fn business(
             biased;
             _ = principal.cancelled() => return if committed_patch { unsupported() } else { deny() },
             _ = g.signal.cancelled() => return if committed_patch { unsupported() } else { refused() },
-            result = tokio::time::timeout(Duration::from_secs(30), crate::opencode::read_json(response, 8 * 1024 * 1024)) => {
+            result = tokio::time::timeout(Duration::from_secs(30), response.json::<Value>()) => {
                 match result { Ok(Ok(value)) if g.current(&app) => value, _ => return unsupported() }
             }
         };

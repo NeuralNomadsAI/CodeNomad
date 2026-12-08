@@ -77,8 +77,10 @@ pub async fn settings(
 ) -> Result<Response, Response> {
     let remote = channel.is_some();
     server_device(channel.as_deref(), &headers)?;
+    let needs_opt_in = memory_opt_in.is_some();
     if method != Method::PUT {
-        return Ok(finish(remote, service::enabled(&app).map(|e| json!({"enabled": e})), &principal));
+        let result = service::enabled_for_ui(&app, needs_opt_in, &principal.0).await.map(|e| json!({"enabled": e}));
+        return Ok(finish(remote, result, &principal));
     }
     let parsed = body(&headers, &bytes, 1024 * 1024)?;
     let value = parsed
@@ -92,7 +94,6 @@ pub async fn settings(
     };
     let task_app = app.clone();
     let task_cancel = principal.0.clone();
-    let needs_opt_in = memory_opt_in.is_some();
     let result =
         tokio::spawn(async move { service::set_enabled(&task_app, value, needs_opt_in, Some(&task_cancel)).await })
             .await

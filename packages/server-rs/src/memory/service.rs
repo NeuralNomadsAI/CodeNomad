@@ -29,6 +29,20 @@ pub fn enabled(app: &App) -> Result<bool> {
     }
 }
 
+pub async fn enabled_for_ui(app: &App, needs_opt_in: bool, cancel: &CancellationToken) -> Result<bool> {
+    if !needs_opt_in {
+        return enabled(app);
+    }
+    let guard = super::lock::acquire(&store(app).directory, Some(cancel)).await?;
+    let result =
+        if crate::previews::backend::explicitly_enabled(app) { enabled(app) } else { Err(remote_memory_disabled()) };
+    guard.release().await?;
+    if !crate::previews::backend::explicitly_enabled(app) {
+        return Err(remote_memory_disabled());
+    }
+    result
+}
+
 /// `MemoryService.invalidate`: a hint only, without content or identities.
 fn invalidate(events: &crate::events::Hub) {
     events.publish(json!({"type":"memory.changed"}));
