@@ -288,10 +288,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         crate::chat::reader::invalidate(s);
                         if let Some(text) = restored_text
                             && s.draft.text.is_empty()
+                            && s.composer.draft.attachments.is_empty()
+                            && !s.composer.attachments_missing
+                            && s.composer.recall.is_none()
+                            && !s.composer.device.busy()
                             && !s.composer_editing_locked()
                         {
                             s.composer.exit_shell_mode();
-                            s.composer.recall = None;
                             s.draft.replace_text(&text);
                             s.composer.draft_was_empty.set(s.draft.text.is_empty());
                             s.composer.mark_edited();

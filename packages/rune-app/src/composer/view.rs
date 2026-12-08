@@ -1254,6 +1254,7 @@ pub(crate) fn enter_shell_mode(s: &mut State, tx: &mut Tx) {
     s.composer.shell_mode = true;
     s.composer.agent_picker = None;
     s.composer.thinking_picker = None;
+    s.composer.builtin_slash.notice = None;
     s.composer.mark_edited();
     s.composer.picker.reset();
     layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
@@ -1384,6 +1385,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.composer.shell_mode = true;
         s.composer.agent_picker = None;
         s.composer.thinking_picker = None;
+        s.composer.builtin_slash.notice = None;
         s.composer.mark_edited();
         s.composer.picker.reset();
         layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
