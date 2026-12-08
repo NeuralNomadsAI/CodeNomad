@@ -1579,10 +1579,11 @@ mod tests {
         fn dialog_view(open: &bool, cx: &mut rune::Cx<bool>) -> El {
             render(cx, |_| {
                 let mut layers = Vec::new();
-                dialog("confirm", "Confirmer", "Fermer")
-                    .open(*open)
-                    .on_close(|open: &mut bool| *open = false)
-                    .build(&kit(dark()), &mut layers);
+                dialog("confirm", "Confirmer", "Fermer", |open: &mut bool| {
+                    *open = false
+                })
+                .open(*open)
+                .build(&kit(dark()), &mut layers);
                 rune::el().w_full().h_full().children(layers)
             })
         }

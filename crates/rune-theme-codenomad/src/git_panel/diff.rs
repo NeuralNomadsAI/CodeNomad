@@ -5,7 +5,7 @@ use crate::{
     layout::{Layout, dark},
     tokens,
 };
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, row, text};
 
 pub fn header_icon_button<S: 'static>(
     glyph: &'static Glyph,
@@ -66,9 +66,6 @@ pub fn diff_body<S: 'static>(
     get_mut: impl Fn(&mut S) -> &mut crate::git_diff::DiffState + 'static,
     comment: Option<crate::git_diff::LineAction<S>>,
 ) -> El {
-    // rune-kit DiffView always emits a 44 pt Row::File header and sticky overlay; clear its
-    // inner content and clip it above the viewport until rune-kit exposes a headerless option.
-    const KIT_FILE_HEADER_H: f32 = 44.0;
     let kit = crate::kit(dark());
     let locale = crate::catalogue::render_locale(|| "en");
     let code_font = rune::TextStyle {
@@ -79,22 +76,13 @@ pub fn diff_body<S: 'static>(
     let view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
         .code_font(code_font)
-        .file_header(|_, _, _| rune::el())
+        .header_height(0.0)
         .labels(crate::git_diff::diff_labels(locale));
     let view = match comment {
         Some(comment) => view.on_comment(move |s, lines, tx| comment(s, lines, tx)),
         None => view,
     };
-    col()
-        .full_width()
-        .remaining()
-        .clip_rounded(0.0)
-        .child(view.build(state, &kit).pin(
-            Some(0.0),
-            Some(-KIT_FILE_HEADER_H),
-            Some(0.0),
-            Some(0.0),
-        ))
+    view.build(state, &kit)
 }
 
 pub fn chrome() -> El {

@@ -21,6 +21,7 @@ winit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421
 parley_engine = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330" }
 accesskit_windows = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330" }
 accesskit_atspi_common = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330" }
+accesskit_unix = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330" }
 accesskit_macos = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330" }
 sctk-adwaita = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330" }
 # GLib: mutable variant out-pointer correction for the GTK binding family (vendor/README.md).
